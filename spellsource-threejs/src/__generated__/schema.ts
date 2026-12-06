@@ -497,6 +497,14 @@ export type CatalogueCard = {
   lastModified?: Maybe<Scalars['String']['output']>;
 };
 
+export type ChatMessage = {
+  __typename?: 'ChatMessage';
+  id: Scalars['String']['output'];
+  message: Scalars['String']['output'];
+  recipientUserId: Scalars['String']['output'];
+  senderUserId: Scalars['String']['output'];
+};
+
 export type Class = {
   __typename?: 'Class';
   cardScript?: Maybe<Scalars['JSON']['output']>;
@@ -1714,7 +1722,7 @@ export type GameOver = {
 /** ─── Game record types ──────────────────────────────────────── */
 export type GameRecord = {
   __typename?: 'GameRecord';
-  completedAt: Scalars['BigInt']['output'];
+  completedAt?: Maybe<Scalars['BigInt']['output']>;
   completedAtLocalized?: Maybe<Scalars['String']['output']>;
   isBotGame: Scalars['Boolean']['output'];
   playerNames: Array<Scalars['String']['output']>;
@@ -2063,7 +2071,6 @@ export type MessageType = typeof MessageType[keyof typeof MessageType];
 export type Mutation = {
   __typename?: 'Mutation';
   acceptInvite: InviteResponse;
-  /** friends */
   addFriend: Friend;
   archiveCard?: Maybe<ArchiveCardPayload>;
   cancelMatchmaking: Scalars['Boolean']['output'];
@@ -2116,6 +2123,8 @@ export type Mutation = {
   reroll: RogueRun;
   saveCard?: Maybe<SaveCardPayload>;
   saveGeneratedArt?: Maybe<SaveGeneratedArtPayload>;
+  /** friends */
+  sendChatMessage: ChatMessage;
   /** Send an emote during a game. */
   sendEmote: Scalars['Boolean']['output'];
   /** Send a game action in response to an ON_REQUEST_ACTION message. */
@@ -2276,6 +2285,7 @@ export type MutationDeletePublishedCardByIdArgs = {
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationDraftsChooseCardArgs = {
   cardIndex: Scalars['Int']['input'];
+  expectedRound?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -2367,6 +2377,14 @@ export type MutationSaveCardArgs = {
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationSaveGeneratedArtArgs = {
   input: SaveGeneratedArtInput;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationSendChatMessageArgs = {
+  clientMessageId: Scalars['String']['input'];
+  friendId: Scalars['String']['input'];
+  message: Scalars['String']['input'];
 };
 
 
@@ -2696,6 +2714,7 @@ export type Query = Node & {
   cardsInDeckById?: Maybe<CardsInDeck>;
   /** cards */
   catalogueCards: Array<CatalogueCard>;
+  chatMessages: Array<ChatMessage>;
   configuration: ClientConfiguration;
   currentRogueChoice?: Maybe<RogueChoice>;
   /** rogue (existing) */
@@ -2715,6 +2734,7 @@ export type Query = Node & {
   /** drafts */
   draft: DraftState;
   /** friends (snapshot, use subscription for live updates) */
+  editableCards: Array<EditableCard>;
   friends: Array<Friend>;
   /** game records */
   gameRecord?: Maybe<GameRecord>;
@@ -2755,6 +2775,7 @@ export type Query = Node & {
   rogueRunByGame?: Maybe<RogueRun>;
   /** Get a single `RogueRun`. */
   rogueRunById?: Maybe<RogueRun>;
+  steamFriends: Array<Friend>;
   trashCardCost: Scalars['Int']['output'];
   upgradeCardCost: Scalars['Int']['output'];
 };
@@ -2938,6 +2959,12 @@ export type QueryCardsInDeckArgs = {
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryCardsInDeckByIdArgs = {
   id: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryChatMessagesArgs = {
+  friendId: Scalars['String']['input'];
 };
 
 
@@ -3708,6 +3735,7 @@ export type StringListFilter = {
 export type Subscription = {
   __typename?: 'Subscription';
   /** Emits when an editable card is added, changed, or removed. */
+  chatMessageReceived: ChatMessage;
   editableCardUpdated: EditableCard;
   /** Emits friend list changes (added, removed, presence updates). */
   friendUpdated: Friend;
