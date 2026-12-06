@@ -4888,6 +4888,10 @@ public class CustomCardsTests extends TestBase {
 		runGym((context, player, opponent) -> {
 			playCard(context, player, "minion_nilfheim_needlegunner");
 			assertEquals(opponent.getHero().getMaxHp(), opponent.getHero().getHp());
+			playCard(context, opponent, "spell_lunstone");
+			assertEquals(opponent.getHero().getMaxHp(), opponent.getHero().getHp());
+			playCard(context, player, "spell_lunstone");
+			assertEquals(opponent.getHero().getMaxHp() - 2, opponent.getHero().getHp());
 		});
 	}
 
