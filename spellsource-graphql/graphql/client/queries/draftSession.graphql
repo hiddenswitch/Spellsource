@@ -1,0 +1,16 @@
+fragment draftSession on DraftState {
+  cardsRemaining
+  deckId
+  draftIndex
+  currentCardChoices { ...entitySummary }
+  heroClass { ...entitySummary }
+  heroClassChoices { ...entitySummary }
+  losses
+  selectedCardIds
+  status
+  wins
+}
+
+query currentDraft {
+  draft { ...draftSession }
+}

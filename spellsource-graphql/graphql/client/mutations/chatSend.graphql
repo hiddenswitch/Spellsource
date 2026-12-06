@@ -1,0 +1,7 @@
+mutation chatSend($friendId: String!, $message: String!, $clientMessageId: String!) {
+  sendChatMessage(friendId: $friendId, message: $message, clientMessageId: $clientMessageId) {
+    id
+    senderUserId
+    message
+  }
+}

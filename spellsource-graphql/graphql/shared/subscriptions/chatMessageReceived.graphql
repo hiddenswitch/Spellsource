@@ -1,0 +1,3 @@
+subscription chatMessageReceived {
+  chatMessageReceived { id senderUserId recipientUserId message }
+}

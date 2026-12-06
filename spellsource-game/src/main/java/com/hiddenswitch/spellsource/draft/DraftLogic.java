@@ -5,8 +5,6 @@ import com.hiddenswitch.spellsource.rpc.Spellsource.RarityMessage.Rarity;
 import net.demilich.metastone.game.cards.*;
 import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.logic.XORShiftRandom;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.lang.ref.WeakReference;
 import java.util.*;
@@ -19,7 +17,6 @@ import static java.util.stream.Collectors.toList;
  * catalogue cards.
  */
 public class DraftLogic {
-	private static final Logger logger = LoggerFactory.getLogger(DraftLogic.class);
 	/**
 	 * The number of cards per round the player will choose from.
 	 */
@@ -123,12 +120,8 @@ public class DraftLogic {
 	private List<List<String>> createDraftCards(String hero) {
 		ArrayList<List<Card>> draftCards = new ArrayList<>(ROUNDS);
 
-		List<String> equals = Arrays.asList(
-				CardSet.CUSTOM
-		);
-
-		// Until we have enough mean streets cards, don't use it
-		String latestExpansion = CardSet.SPELLSOURCE_BASIC;
+		var basicPools = new EnumMap<Rarity, List<Card>>(Rarity.class);
+		var customPools = new EnumMap<Rarity, List<Card>>(Rarity.class);
 
 		Set<CardType> validCardTypes = new HashSet<>(Arrays.asList(CardType.values()));
 		Set<String> bannedCards = new HashSet<>(context.get().getCardCatalogue().getBannedDraftCards());
@@ -152,52 +145,36 @@ public class DraftLogic {
 				rarity = Rarity.LEGENDARY;
 			}
 
-			// Select the card set. The latest expansion gets a 50% bonus
+			var basic = new ArrayList<>(basicPools.computeIfAbsent(rarity,
+					r -> draftPool(CardSet.SPELLSOURCE_BASIC, hero, bannedCards, r, validCardTypes)));
+			var custom = new ArrayList<>(customPools.computeIfAbsent(rarity,
+					r -> draftPool(CardSet.CUSTOM, hero, bannedCards, r, validCardTypes)));
 			List<Card> draftChoices = new ArrayList<>(CARDS_PER_ROUND);
-
-			while (draftChoices.stream().map(Card::getCardId).distinct().count() < CARDS_PER_ROUND) {
-				float cardSetRoll = roll();
-				DeckFormat format = new DeckFormat();
-				float latestExpansionOdds = EXPANSION_ODDS_FACTOR / (equals.size() + EXPANSION_ODDS_FACTOR);
-				if (cardSetRoll < latestExpansionOdds) {
-					format.withCardSets(latestExpansion);
-				} else {
-					format.withCardSets(equals);
+			for (int slot = 0; slot < CARDS_PER_ROUND; slot++) {
+				if (basic.isEmpty() && custom.isEmpty()) {
+					throw new IllegalStateException("Too few distinct " + rarity + " cards to draft for " + hero);
 				}
-
-				// Get neutral and hero cards
-				CardList classCards = context.get().getCardCatalogue().queryClassCards(format,hero,bannedCards,rarity,validCardTypes);
-
-				CardList neutralCards = context.get().getCardCatalogue().queryNeutrals(format,bannedCards,rarity,validCardTypes);
-
-				// Total five copies of the class cards and then the neutrals
-				CardList cards = classCards.clone()
-						.addAll(classCards)
-						.addAll(classCards)
-						.addAll(classCards)
-						.addAll(classCards)
-						.addAll(neutralCards);
-
-				if (cards.getCount() == 0) {
-                    logger.info("Draft pulled no cards given parameters: draft={}, rarity={}, sets={}", draft, rarity, format.getSets());
-					continue;
-				}
-
-				// Shuffle then choose until we're done
-				cards.shuffle(getRandom());
-
-				final Card nextCard = cards.removeFirst();
-
-				if (draftChoices.stream().anyMatch(c -> Objects.equals(c.getCardId(), nextCard.getCardId()))) {
-					continue;
-				}
-
-				draftChoices.add(nextCard);
+				boolean preferBasic = roll() < EXPANSION_ODDS_FACTOR / (1 + EXPANSION_ODDS_FACTOR);
+				var pool = custom.isEmpty() || (preferBasic && !basic.isEmpty()) ? basic : custom;
+				var chosen = pool.get(getRandom().nextInt(pool.size()));
+				draftChoices.add(chosen);
+				basic.removeIf(card -> card.getCardId().equals(chosen.getCardId()));
+				custom.removeIf(card -> card.getCardId().equals(chosen.getCardId()));
 			}
 
 			draftCards.add(draftChoices);
 		}
 		return draftCards.stream().map(d -> d.stream().map(Card::getCardId).collect(toList())).collect(toList());
+	}
+
+	private List<Card> draftPool(String set, String hero, Set<String> banned, Rarity rarity, Set<CardType> types) {
+		var format = new DeckFormat().withCardSets(set);
+		var catalogue = getContext().getCardCatalogue();
+		var classCards = catalogue.queryClassCards(format, hero, banned, rarity, types);
+		var pool = new ArrayList<Card>();
+		for (int weight = 0; weight < 5; weight++) classCards.forEach(pool::add);
+		catalogue.queryNeutrals(format, banned, rarity, types).forEach(pool::add);
+		return pool;
 	}
 
 	private float roll() {

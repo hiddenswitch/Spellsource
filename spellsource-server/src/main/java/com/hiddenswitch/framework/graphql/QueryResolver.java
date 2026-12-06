@@ -44,7 +44,13 @@ public interface QueryResolver {
     /**
      * friends (snapshot, use subscription for live updates)
      */
+    io.vertx.core.Future<java.util.List<EditableCard>> editableCards() throws Exception;
+
+    io.vertx.core.Future<java.util.List<ChatMessage>> chatMessages(String friendId) throws Exception;
+
     io.vertx.core.Future<java.util.List<Friend>> friends() throws Exception;
+
+    io.vertx.core.Future<java.util.List<Friend>> steamFriends() throws Exception;
 
     /**
      * invites

@@ -26,6 +26,7 @@ import io.vertx.core.streams.ReadStream;
 import io.vertx.core.streams.WriteStream;
 import io.vertx.grpc.server.GrpcServerRequest;
 import io.vertx.sqlclient.Row;
+import io.vertx.sqlclient.SqlClient;
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
 import net.demilich.metastone.game.cards.CardCatalogue;
@@ -371,7 +372,11 @@ public class Legacy {
 	}
 
 	public static Future<List<String>> getAllValidDeckIds(String userId) {
-		return withExecutor(queryExecutor -> queryExecutor
+		return getAllValidDeckIds(userId, Environment.sqlClient());
+	}
+
+	private static Future<List<String>> getAllValidDeckIds(String userId, SqlClient client) {
+		return new ReactiveClassicGenericQueryExecutor(Environment.jooqAkaDaoConfiguration(), client)
 				.findManyRow(dsl ->
 						// retrieves all decks that are premade and which the user has not explicitly deleted (the share of)
 						// and all the user's decks they've created and not deleted
@@ -408,7 +413,7 @@ public class Legacy {
 														// this deck is shared with the user - it is not a premade deck, there is a recipient id, and it has not been trashed by the recipient
 														DECKS.IS_PREMADE.eq(false).and(DECK_SHARES.SHARE_RECIPIENT_ID.isNotNull().and(DECK_SHARES.TRASHED_BY_RECIPIENT.eq(false)))
 												)))
-				.map(rows -> rows.stream().map(row -> row.getString(0)).toList()));
+				.map(rows -> rows.stream().map(row -> row.getString(0)).toList());
 	}
 
 	private static boolean canEditDeck(DecksGetResponse deck, String userId) {
@@ -529,79 +534,100 @@ public class Legacy {
 				});
 	}
 
-	private static Future<DecksGetResponse> getDeck(CardCatalogue cardCatalogue, String deckId) {
-		return Environment.withConnection(delegate -> {
-			var configuration = Environment.jooqAkaDaoConfiguration();
-			var queryExecutor = new ReactiveClassicGenericQueryExecutor(configuration, delegate);
-			var decks = new DecksDao(configuration, delegate);
-			var playerEntityAttributesDao = new DeckPlayerAttributeTuplesDao(configuration, delegate);
-			var cardsFut = queryExecutor.findManyRow(dsl -> dsl.select(
-									CARDS_IN_DECK.ID,
-									CARDS_IN_DECK.DECK_ID,
-									CARDS_IN_DECK.CARD_ID)
-							.from(CARDS_IN_DECK)
-							.where(CARDS_IN_DECK.DECK_ID.eq(deckId)))
-					.onFailure(Environment.onFailure());
-			var decksFut = decks.findOneById(deckId);
-			var playerEntityAttributesFut = playerEntityAttributesDao.findManyByDeckId(Collections.singletonList(deckId));
-
-			return Future.join(cardsFut, decksFut, playerEntityAttributesFut)
-					.compose(res -> {
-						var cards = res.<List<Row>>resultAt(0);
-						var deck = res.<Decks>resultAt(1);
-						var playerEntityAttributes = res.<List<DeckPlayerAttributeTuples>>resultAt(2);
-						var reply = DecksGetResponse.newBuilder();
-						var inventoryCollection = InventoryCollection.newBuilder();
-
-						var validCardIds = new ArrayList<String>(cards.size());
-						var i = 0;
-						for (var cardRecordRow : cards) {
-							var cardId = cardRecordRow.getString(CARDS_IN_DECK.CARD_ID.getName());
-							net.demilich.metastone.game.cards.Card card;
-							try {
-								card = cardCatalogue.getCardById(cardId);
-							} catch (RuntimeException ignored) {
-								continue;
-							}
-							if (card == null) {
-								continue;
-							}
-							validCardIds.add(cardId);
-							inventoryCollection.addInventory(CardRecord
-									.newBuilder()
-									.setId(cardRecordRow.getLong(CARDS_IN_DECK.ID.getName()))
-									// TODO: Do we really need to transmit the complete entity here?
-									.setEntity(Entity.newBuilder()
-											.setId(i)
-											.setName(card.getName())
-											.setCardId(cardId))
-									.addCollectionIds(deck.getId())
-									.build());
-							i++;
-						}
-
-						inventoryCollection.setId(deck.getId())
-								.setDeckType(InventoryCollection.InventoryCollectionDeckType.forNumber(deck.getDeckType()))
-								.setFormat(deck.getFormat())
-								.setHeroClass(deck.getHeroClass())
-								.setName(deck.getName())
-								.setType(InventoryCollection.InventoryCollectionType.DECK)
-								.setIsStandardDeck(deck.getIsPremade())
-								.setUserId(deck.getCreatedBy())
-								.setValidationReport((ValidationReport.Builder) validateDeck(cardCatalogue, validCardIds, deck.getHeroClass(), deck.getFormat()));
-
-						for (var playerEntityAttribute : playerEntityAttributes) {
-							inventoryCollection.addPlayerEntityAttributes(AttributeValueTuple.newBuilder()
-									.setAttribute(PlayerEntityAttributesMessage.PlayerEntityAttributes.forNumber(playerEntityAttribute.getAttribute()))
-									.setStringValue(playerEntityAttribute.getStringValue())
-									.build());
-						}
-
-						reply.setCollection(inventoryCollection);
-						reply.setInventoryIdsSize(inventoryCollection.getInventoryCount());
-						return Future.succeededFuture(reply.build());
-					});
+	/** Validate the current deck contents and access settings, including a rescinded deck share. */
+	public static Future<Void> validateConstructedDeck(SqlClient client, CardCatalogue catalogue, String userId, String deckId) {
+		if (deckId == null || catalogue == null) return Future.failedFuture("Select a constructed deck");
+		return getAllValidDeckIds(userId, client).compose(ids -> {
+			if (!ids.contains(deckId)) return Future.failedFuture("Deck unavailable");
+			// Re-read the underlying cards instead of using the deck preview cache. An
+			// invitation can outlive a deck edit or a change in the published catalogue.
+			return readDeck(client, catalogue, deckId).compose(response -> {
+				var collection = response.getCollection();
+				if (collection.getDeckType() != InventoryCollection.InventoryCollectionDeckType.CONSTRUCTED) {
+					return Future.failedFuture("Select a constructed deck");
+				}
+				var report = collection.getValidationReport();
+				if (!report.getValid()) return Future.failedFuture("Invalid deck: " + String.join(" ", report.getErrorsList()));
+				return Future.succeededFuture();
+			});
 		});
+	}
+
+	private static Future<DecksGetResponse> getDeck(CardCatalogue cardCatalogue, String deckId) {
+		return Environment.withConnection(conn -> readDeck(conn, cardCatalogue, deckId));
+	}
+
+	private static Future<DecksGetResponse> readDeck(SqlClient delegate, CardCatalogue cardCatalogue, String deckId) {
+		var configuration = Environment.jooqAkaDaoConfiguration();
+		var queryExecutor = new ReactiveClassicGenericQueryExecutor(configuration, delegate);
+		var decks = new DecksDao(configuration, delegate);
+		var playerEntityAttributesDao = new DeckPlayerAttributeTuplesDao(configuration, delegate);
+		var cardsFut = queryExecutor.findManyRow(dsl -> dsl.select(
+								CARDS_IN_DECK.ID,
+								CARDS_IN_DECK.DECK_ID,
+								CARDS_IN_DECK.CARD_ID)
+						.from(CARDS_IN_DECK)
+						.where(CARDS_IN_DECK.DECK_ID.eq(deckId)))
+				.onFailure(Environment.onFailure());
+		var decksFut = decks.findOneById(deckId);
+		var playerEntityAttributesFut = playerEntityAttributesDao.findManyByDeckId(Collections.singletonList(deckId));
+
+		return Future.join(cardsFut, decksFut, playerEntityAttributesFut)
+				.compose(res -> {
+					var cards = res.<List<Row>>resultAt(0);
+					var deck = res.<Decks>resultAt(1);
+					var playerEntityAttributes = res.<List<DeckPlayerAttributeTuples>>resultAt(2);
+					var reply = DecksGetResponse.newBuilder();
+					var inventoryCollection = InventoryCollection.newBuilder();
+
+					var validCardIds = new ArrayList<String>(cards.size());
+					var i = 0;
+					for (var cardRecordRow : cards) {
+						var cardId = cardRecordRow.getString(CARDS_IN_DECK.CARD_ID.getName());
+						net.demilich.metastone.game.cards.Card card;
+						try {
+							card = cardCatalogue.getCardById(cardId);
+						} catch (RuntimeException ignored) {
+							continue;
+						}
+						if (card == null) {
+							continue;
+						}
+						validCardIds.add(cardId);
+						inventoryCollection.addInventory(CardRecord
+								.newBuilder()
+								.setId(cardRecordRow.getLong(CARDS_IN_DECK.ID.getName()))
+								// TODO: Do we really need to transmit the complete entity here?
+								.setEntity(Entity.newBuilder()
+										.setId(i)
+										.setName(card.getName())
+										.setCardId(cardId))
+								.addCollectionIds(deck.getId())
+								.build());
+						i++;
+					}
+
+					inventoryCollection.setId(deck.getId())
+							.setDeckType(InventoryCollection.InventoryCollectionDeckType.forNumber(deck.getDeckType()))
+							.setFormat(deck.getFormat())
+							.setHeroClass(deck.getHeroClass())
+							.setName(deck.getName())
+							.setType(InventoryCollection.InventoryCollectionType.DECK)
+							.setIsStandardDeck(deck.getIsPremade())
+							.setUserId(deck.getCreatedBy())
+							.setValidationReport((ValidationReport.Builder) validateDeck(cardCatalogue, validCardIds, deck.getHeroClass(), deck.getFormat()));
+
+					for (var playerEntityAttribute : playerEntityAttributes) {
+						inventoryCollection.addPlayerEntityAttributes(AttributeValueTuple.newBuilder()
+								.setAttribute(PlayerEntityAttributesMessage.PlayerEntityAttributes.forNumber(playerEntityAttribute.getAttribute()))
+								.setStringValue(playerEntityAttribute.getStringValue())
+								.build());
+					}
+
+					reply.setCollection(inventoryCollection);
+					reply.setInventoryIdsSize(inventoryCollection.getInventoryCount());
+					return Future.succeededFuture(reply.build());
+				});
 	}
 
 	private static ValidationReportOrBuilder validateDeck(CardCatalogue cardCatalogue, List<String> cardIds, String heroClass, String deckFormat) {

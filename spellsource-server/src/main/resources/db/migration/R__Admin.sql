@@ -16,3 +16,7 @@ grant all on all sequences in schema spellsource to admin;
 
 grant all on schema keycloak to admin;
 grant all on table keycloak.user_entity to admin;
+
+-- Resolve realm-scoped friend codes and verified Steam identities.
+grant select (id, name) on keycloak.realm to admin;
+grant select (realm_id, user_id, identity_provider, federated_user_id) on keycloak.federated_identity to admin;

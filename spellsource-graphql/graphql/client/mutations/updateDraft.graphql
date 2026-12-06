@@ -1,0 +1,9 @@
+mutation updateDraft($start: Boolean!, $retire: Boolean!) {
+  startOrModifyDraft(input: {startDraft: $start, retireEarly: $retire}) { ...draftSession }
+}
+mutation pickDraftHero($index: Int!) {
+  draftsChooseHero(heroIndex: $index) { ...draftSession }
+}
+mutation pickDraftCard($index: Int!, $round: Int!) {
+  draftsChooseCard(cardIndex: $index, expectedRound: $round) { ...draftSession }
+}

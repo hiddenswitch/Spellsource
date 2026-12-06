@@ -1,0 +1,3 @@
+mutation sendSocialInvite($input: InvitePostInput!) {
+  sendInvite(input: $input) { invite { ...socialInvite } }
+}

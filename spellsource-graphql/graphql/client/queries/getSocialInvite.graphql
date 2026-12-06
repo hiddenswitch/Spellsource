@@ -1,0 +1,3 @@
+query getSocialInvite($id: String!) {
+  invite(inviteId: $id) { invite { ...socialInvite } }
+}

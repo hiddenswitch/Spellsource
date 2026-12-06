@@ -45,6 +45,12 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            - name: STEAM_WEB_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: spellsource-steam-web-api
+                  key: key
+                  optional: true
             - name: "JAVA_TOOL_OPTIONS"
               value: "-Djgroups.dns.query={{ include "spellsource.fullname" . }}internal.{{ .Release.Namespace }}.svc.cluster.local -Dlogback.configurationFile=/app/logback.xml {{ .Values.extraJavaOptions }}"
           {{- if .Values.configmap.jaeger.enabled}}

@@ -1,0 +1,3 @@
+mutation acceptSocialInvite($input: AcceptInviteInput!) {
+  acceptInvite(input: $input) { invite { ...socialInvite } }
+}

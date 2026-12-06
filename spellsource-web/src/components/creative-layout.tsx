@@ -27,6 +27,9 @@ export const pages = [
   <li key={4}>
     <Link href={"/credits"}>Credits</Link>
   </li>,
+  <li key="linked-accounts">
+    <a href="/api/auth/profile?view=linked">Linked accounts</a>
+  </li>,
   <li key={5}>
     <AuthButton />
   </li>,

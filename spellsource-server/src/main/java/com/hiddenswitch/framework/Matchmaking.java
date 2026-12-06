@@ -364,6 +364,12 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 		var lobbySize = (int) configuration.getLobbySize();
 		boolean botOpponent = Boolean.TRUE.equals(configuration.getBotOpponent());
 		var liveStates = mapParallel(tickets, ticket -> await(verifyTicketLive(vertx, ticket, botOpponent)));
+		if (Boolean.TRUE.equals(configuration.getPrivateLobby()) && Boolean.TRUE.equals(configuration.getOnce())
+				&& configuration.getId().startsWith("invite-") && liveStates.contains(false)) {
+			await(com.hiddenswitch.framework.impl.SocialInvites.abandonPrivateQueue(configuration.getId()));
+			for (var ticket : tickets) finishTicketSpanCancelled(ticket.getUserId(), "invitation_disconnected");
+			return;
+		}
 		List<MatchmakingTickets> liveTickets = new ArrayList<>(tickets.size());
 		int playableCount;
 		try (var scope = openScope(vertx)) {

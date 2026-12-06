@@ -1,0 +1,3 @@
+query ownedEditableCards {
+  editableCards { id ownerUserId source }
+}

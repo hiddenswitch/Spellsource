@@ -1,0 +1,6 @@
+fragment socialFriend on Friend {
+  friendId
+  friendName
+  presence
+  since
+}

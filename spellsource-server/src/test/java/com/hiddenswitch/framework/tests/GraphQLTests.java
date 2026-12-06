@@ -290,8 +290,8 @@ public class GraphQLTests extends FrameworkTestBase {
 					null, token));
 
 			var config = res.getJsonObject("data").getJsonObject("configuration");
-			assertNotNull(config.getString("keycloakResetPasswordUrl"));
-			assertNotNull(config.getString("keycloakAccountManagementUrl"));
+			assertEquals("/realms/hiddenswitch/login-actions/reset-credentials", java.net.URI.create(config.getString("keycloakResetPasswordUrl")).getPath());
+			assertEquals("/realms/hiddenswitch/account/", java.net.URI.create(config.getString("keycloakAccountManagementUrl")).getPath());
 		});
 	}
 
@@ -739,19 +739,161 @@ public class GraphQLTests extends FrameworkTestBase {
 	// ── Error handling / unimplemented stubs ─────────────────────
 
 	@Test
-	public void testUnimplementedEndpointsReturnErrors(Vertx vertx, VertxTestContext testContext) {
+	public void testPlayerDraftLifecycle(Vertx vertx, VertxTestContext testContext) {
 		testVirtual(vertx, testContext, () -> {
 			await(startAll(vertx));
-			var webClient = graphqlClient(vertx);
-			var data = await(createAccountViaGraphQL(webClient, UUID.randomUUID() + "@test.com", UUID.randomUUID().toString(), "password"));
-			var token = extractToken(data);
-
-			var draftRes = await(graphql(webClient, "{ draft { status } }", null, token));
-			assertNotNull(draftRes.getJsonArray("errors"), "draft should return errors");
-
-			var friendsRes = await(graphql(webClient, "{ friends { friendId } }", null, token));
-			assertNotNull(friendsRes.getJsonArray("errors"), "friends should return errors");
+			var client = graphqlClient(vertx);
+			var token = extractToken(await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(), "password")));
+			var start = await(graphql(client, "mutation { startOrModifyDraft(input:{startDraft:true}) { deckId status heroClassChoices { cardId } } }", null, token));
+			assertNull(start.getJsonArray("errors"), start.toString());
+			assertEquals("SELECT_HERO", start.getJsonObject("data").getJsonObject("startOrModifyDraft").getString("status"));
+			var hero = await(graphql(client, "mutation { draftsChooseHero(heroIndex:0) { draftIndex currentCardChoices { cardId } } }", null, token));
+			assertNull(hero.getJsonArray("errors"), hero.toString());
+			assertEquals(3, hero.getJsonObject("data").getJsonObject("draftsChooseHero").getJsonArray("currentCardChoices").size());
+			String choose = "mutation { draftsChooseCard(cardIndex:0,expectedRound:0) { draftIndex selectedCardIds } }";
+			assertNull(await(graphql(client, choose, null, token)).getJsonArray("errors"));
+			assertNotNull(await(graphql(client, choose, null, token)).getJsonArray("errors"));
+			var resumed = await(graphql(client, "{ draft { draftIndex selectedCardIds } }", null, token));
+			assertEquals(1, resumed.getJsonObject("data").getJsonObject("draft").getInteger("draftIndex"));
+			var retired = await(graphql(client, "mutation { startOrModifyDraft(input:{retireEarly:true}) { status } }", null, token));
+			assertEquals("RETIRED", retired.getJsonObject("data").getJsonObject("startOrModifyDraft").getString("status"));
 		});
+	}
+
+	@Test
+	public void testOwnedCardEditingAndGameHistory(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			await(startAll(vertx));
+			var client = graphqlClient(vertx);
+			var owner = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(), "password"));
+			var other = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(), "password"));
+			var token = extractToken(owner);
+			var otherToken = extractToken(other);
+			var put = "mutation($card: PutCardInput!){putCard(input:$card){editableCardId cardScriptErrors}}";
+			var card = new JsonObject().put("source","{}");
+			var created = await(graphql(client, put, new JsonObject().put("card",card), token));
+			assertNull(created.getJsonArray("errors"),created.toString());
+			var id = created.getJsonObject("data").getJsonObject("putCard").getString("editableCardId");
+			card.put("editableCardId",id);
+			assertNotNull(await(graphql(client, put, new JsonObject().put("card",card), otherToken)).getJsonArray("errors"));
+			var list = "{ editableCards { id } }";
+			assertEquals(id, await(graphql(client,list,null,token)).getJsonObject("data").getJsonArray("editableCards").getJsonObject(0).getString("id"));
+			assertTrue(await(graphql(client,list,null,otherToken)).getJsonObject("data").getJsonArray("editableCards").isEmpty());
+			var removed = await(graphql(client,"mutation($id:String!){deleteCard(editableCardId:$id)}",new JsonObject().put("id",id),token));
+			assertTrue(removed.getJsonObject("data").getBoolean("deleteCard"));
+			assertTrue(await(graphql(client,list,null,token)).getJsonObject("data").getJsonArray("editableCards").isEmpty());
+
+			var sql = Environment.sqlClient();
+			var gameId = await(sql.query("insert into spellsource.games default values returning id").execute()).iterator().next().getLong(0);
+			await(sql.preparedQuery("insert into spellsource.game_users(game_id,user_id) values ($1,$2)")
+					.execute(io.vertx.sqlclient.Tuple.of(gameId,owner.getJsonObject("userEntity").getString("id"))));
+			await(sql.preparedQuery("update spellsource.games set status='FINISHED' where id=$1").execute(io.vertx.sqlclient.Tuple.of(gameId)));
+			var record = "query($id:String!){gameRecordIds gameRecord(gameId:$id){completedAt playerNames isBotGame}}";
+			var args = new JsonObject().put("id",gameId.toString());
+			var mine = await(graphql(client,record,args,token));
+			assertNull(mine.getJsonArray("errors"),mine.toString());
+			assertTrue(mine.getJsonObject("data").getJsonArray("gameRecordIds").contains(gameId.toString()));
+			assertNotNull(mine.getJsonObject("data").getJsonObject("gameRecord").getValue("completedAt"));
+			var theirs = await(graphql(client,record,args,otherToken));
+			assertNull(theirs.getJsonObject("data").getValue("gameRecord"));
+			assertTrue(theirs.getJsonObject("data").getJsonArray("gameRecordIds").isEmpty());
+		});
+	}
+
+	@Test
+	public void testDirectChatConsentHistoryAndRetry(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			await(startAll(vertx));
+			var client = graphqlClient(vertx);
+			var sender = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(), "password"));
+			var receiver = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(), "password"));
+			var a = sender.getJsonObject("userEntity").getString("id");
+			var b = receiver.getJsonObject("userEntity").getString("id");
+			var token = extractToken(sender);
+			var args = new JsonObject().put("id", b).put("key", UUID.randomUUID().toString());
+			var send = "mutation($id:String!,$key:String!){ sendChatMessage(friendId:$id,message:\"hi\",clientMessageId:$key){ id message senderUserId }}";
+			assertNotNull(await(graphql(client, send, args, token)).getJsonArray("errors"));
+			await(Environment.sqlClient().preparedQuery("insert into spellsource.friends(id,friend) values ($1,$2),($2,$1)").execute(io.vertx.sqlclient.Tuple.of(a,b)));
+			var sent = await(graphql(client, send, args, token));
+			assertNull(sent.getJsonArray("errors"), sent.toString());
+			assertEquals(sent.getJsonObject("data"), await(graphql(client, send, args, token)).getJsonObject("data"));
+			var history = await(graphql(client, "query($id:String!){chatMessages(friendId:$id){senderUserId message}}",new JsonObject().put("id",a),extractToken(receiver)));
+			var messages = history.getJsonObject("data").getJsonArray("chatMessages");
+			assertEquals(1, messages.size());
+			assertEquals(a, messages.getJsonObject(0).getString("senderUserId"));
+		});
+	}
+
+	@Test
+	public void testSocialInviteConsentAndConstructedPair(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			await(startAllWithMatchmaking(vertx));
+			var client = graphqlClient(vertx);
+			var alice = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(),"password"));
+			var bob = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(),"password"));
+			String a = extractToken(alice), b = extractToken(bob);
+			String send = "mutation($i:InvitePostInput!){sendInvite(input:$i){invite{id status queueId}}}";
+			String accept = "mutation($i:AcceptInviteInput!){acceptInvite(input:$i){invite{id status queueId}}}";
+			String bobId = bob.getJsonObject("userEntity").getString("id");
+			var profileResult = await(graphql(client,"{account{username privacyToken}}",null,b));
+			assertNull(profileResult.getValue("errors"),profileResult::encode);
+			var profile = profileResult.getJsonObject("data").getJsonObject("account");
+			var args = new JsonObject().put("i",new JsonObject().put("friend",true).put("toUserNameWithToken",
+					profile.getString("username")+"#"+profile.getString("privacyToken")));
+			var reply = await(graphql(client,send,args,a));
+			assertNull(reply.getValue("errors"),reply::encode);
+			String requestId = reply.getJsonObject("data").getJsonObject("sendInvite").getJsonObject("invite").getString("id");
+			args = new JsonObject().put("i",new JsonObject().put("inviteId",requestId));
+			assertNotNull(await(graphql(client,accept,args,a)).getValue("errors"));
+			assertNull(await(graphql(client,accept,args,b)).getValue("errors"));
+			assertEquals(bobId,await(graphql(client,"{friends{friendId}}",null,a)).getJsonObject("data").getJsonArray("friends").getJsonObject(0).getString("friendId"));
+			assertEquals(alice.getJsonObject("userEntity").getString("id"),await(graphql(client,"{friends{friendId}}",null,b)).getJsonObject("data").getJsonArray("friends").getJsonObject(0).getString("friendId"));
+			var sockets = vertx.createWebSocketClient();
+			Future<String> first = subscribeForPrivateMatch(sockets, a);
+			Future<String> second = subscribeForPrivateMatch(sockets, b);
+			var visible = await(graphql(client,"{decks{collection{id validationReport{valid}}}}",null,b));
+			String deckId = visible.getJsonObject("data").getJsonArray("decks").stream()
+					.map(JsonObject.class::cast).map(node -> node.getJsonObject("collection"))
+					.filter(deck -> deck.getJsonObject("validationReport").getBoolean("valid"))
+					.findFirst().orElseThrow().getString("id");
+			String incomplete = await(graphql(client, "mutation { createDeck(input:{name:\"Incomplete\",heroClass:\"ANY\",format:\"Spellsource\",cardIds:[]}){deckId} }", null,a))
+					.getJsonObject("data").getJsonObject("createDeck").getString("deckId");
+			assertNotNull(await(graphql(client,send,new JsonObject().put("i",new JsonObject().put("deckId",incomplete)),a)).getValue("errors"));
+
+			reply = await(graphql(client,send,new JsonObject().put("i",new JsonObject().put("deckId",deckId)),a));
+			assertNull(reply.getValue("errors"),reply::encode);
+			var challenge = reply.getJsonObject("data").getJsonObject("sendInvite").getJsonObject("invite");
+			args=new JsonObject().put("i",new JsonObject().put("inviteId",challenge.getString("id")).put("deckId",deckId));
+			var accepted=await(graphql(client,accept,args,b));
+			assertNull(accepted.getValue("errors"),accepted::encode);
+			assertEquals("ACCEPTED",accepted.getJsonObject("data").getJsonObject("acceptInvite").getJsonObject("invite").getString("status"));
+			assertNull(await(graphql(client,accept,args,b)).getValue("errors"),"accept is idempotent");
+			var game = await(first.timeout(30,TimeUnit.SECONDS));
+			assertEquals(game,await(second.timeout(30,TimeUnit.SECONDS)));
+			await(sockets.close());
+		});
+	}
+
+	private Future<String> subscribeForPrivateMatch(io.vertx.core.http.WebSocketClient sockets,String token) {
+		var ws = await(sockets.connect(new WebSocketConnectOptions().setHost("localhost")
+				.setPort(GRAPHQL_PORT).setURI("/graphql").addSubProtocol("graphql-transport-ws")));
+		var ready = Promise.<Void>promise();
+		var game = Promise.<String>promise();
+		ws.textMessageHandler(text -> {
+			var message = new JsonObject(text);
+			switch (message.getString("type")) {
+				case "connection_ack" -> ready.tryComplete();
+				case "next" -> game.tryComplete(message.getJsonObject("payload").getJsonObject("data").getJsonObject("matchFound").getString("gameId"));
+				case "error" -> game.tryFail(text);
+			}
+		});
+		ws.exceptionHandler(error -> { ready.tryFail(error); game.tryFail(error); });
+		await(ws.writeTextMessage(new JsonObject().put("type","connection_init").put("payload",new JsonObject()
+				.put("Authorization","Bearer "+token)).encode()));
+		await(ready.future().timeout(10,TimeUnit.SECONDS));
+		await(ws.writeTextMessage(new JsonObject().put("type","subscribe").put("id","match").put("payload",
+				new JsonObject().put("query","subscription { matchFound { gameId } }")).encode()));
+		return game.future();
 	}
 
 	@Test

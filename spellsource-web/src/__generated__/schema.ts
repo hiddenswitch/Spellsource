@@ -500,6 +500,14 @@ export type CatalogueCard = {
   lastModified?: Maybe<Scalars['String']['output']>;
 };
 
+export type ChatMessage = {
+  __typename?: 'ChatMessage';
+  id: Scalars['String']['output'];
+  message: Scalars['String']['output'];
+  recipientUserId: Scalars['String']['output'];
+  senderUserId: Scalars['String']['output'];
+};
+
 export type Class = {
   __typename?: 'Class';
   cardScript?: Maybe<Scalars['JSON']['output']>;
@@ -1717,7 +1725,7 @@ export type GameOver = {
 /** ─── Game record types ──────────────────────────────────────── */
 export type GameRecord = {
   __typename?: 'GameRecord';
-  completedAt: Scalars['BigInt']['output'];
+  completedAt?: Maybe<Scalars['BigInt']['output']>;
   completedAtLocalized?: Maybe<Scalars['String']['output']>;
   isBotGame: Scalars['Boolean']['output'];
   playerNames: Array<Scalars['String']['output']>;
@@ -2066,7 +2074,6 @@ export type MessageType = typeof MessageType[keyof typeof MessageType];
 export type Mutation = {
   __typename?: 'Mutation';
   acceptInvite: InviteResponse;
-  /** friends */
   addFriend: Friend;
   archiveCard?: Maybe<ArchiveCardPayload>;
   cancelMatchmaking: Scalars['Boolean']['output'];
@@ -2119,6 +2126,8 @@ export type Mutation = {
   reroll: RogueRun;
   saveCard?: Maybe<SaveCardPayload>;
   saveGeneratedArt?: Maybe<SaveGeneratedArtPayload>;
+  /** friends */
+  sendChatMessage: ChatMessage;
   /** Send an emote during a game. */
   sendEmote: Scalars['Boolean']['output'];
   /** Send a game action in response to an ON_REQUEST_ACTION message. */
@@ -2279,6 +2288,7 @@ export type MutationDeletePublishedCardByIdArgs = {
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationDraftsChooseCardArgs = {
   cardIndex: Scalars['Int']['input'];
+  expectedRound?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -2370,6 +2380,14 @@ export type MutationSaveCardArgs = {
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationSaveGeneratedArtArgs = {
   input: SaveGeneratedArtInput;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationSendChatMessageArgs = {
+  clientMessageId: Scalars['String']['input'];
+  friendId: Scalars['String']['input'];
+  message: Scalars['String']['input'];
 };
 
 
@@ -2699,6 +2717,7 @@ export type Query = Node & {
   cardsInDeckById?: Maybe<CardsInDeck>;
   /** cards */
   catalogueCards: Array<CatalogueCard>;
+  chatMessages: Array<ChatMessage>;
   configuration: ClientConfiguration;
   currentRogueChoice?: Maybe<RogueChoice>;
   /** rogue (existing) */
@@ -2718,6 +2737,7 @@ export type Query = Node & {
   /** drafts */
   draft: DraftState;
   /** friends (snapshot, use subscription for live updates) */
+  editableCards: Array<EditableCard>;
   friends: Array<Friend>;
   /** game records */
   gameRecord?: Maybe<GameRecord>;
@@ -2758,6 +2778,7 @@ export type Query = Node & {
   rogueRunByGame?: Maybe<RogueRun>;
   /** Get a single `RogueRun`. */
   rogueRunById?: Maybe<RogueRun>;
+  steamFriends: Array<Friend>;
   trashCardCost: Scalars['Int']['output'];
   upgradeCardCost: Scalars['Int']['output'];
 };
@@ -2941,6 +2962,12 @@ export type QueryCardsInDeckArgs = {
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryCardsInDeckByIdArgs = {
   id: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryChatMessagesArgs = {
+  friendId: Scalars['String']['input'];
 };
 
 
@@ -3711,6 +3738,7 @@ export type StringListFilter = {
 export type Subscription = {
   __typename?: 'Subscription';
   /** Emits when an editable card is added, changed, or removed. */
+  chatMessageReceived: ChatMessage;
   editableCardUpdated: EditableCard;
   /** Emits friend list changes (added, removed, presence updates). */
   friendUpdated: Friend;
@@ -4130,6 +4158,7 @@ export type ResolversTypes = {
   CardsInDecksOrderBy: ResolverTypeWrapper<Partial<CardsInDecksOrderBy>>;
   CardsOrderBy: ResolverTypeWrapper<Partial<CardsOrderBy>>;
   CatalogueCard: ResolverTypeWrapper<Partial<CatalogueCard>>;
+  ChatMessage: ResolverTypeWrapper<Partial<ChatMessage>>;
   Class: ResolverTypeWrapper<Partial<Class>>;
   ClassCondition: ResolverTypeWrapper<Partial<ClassCondition>>;
   ClassFilter: ResolverTypeWrapper<Partial<ClassFilter>>;
@@ -4345,6 +4374,7 @@ export type ResolversParentTypes = {
   CardsInDecksConnection: Partial<CardsInDecksConnection>;
   CardsInDecksEdge: Partial<CardsInDecksEdge>;
   CatalogueCard: Partial<CatalogueCard>;
+  ChatMessage: Partial<ChatMessage>;
   Class: Partial<Class>;
   ClassCondition: Partial<ClassCondition>;
   ClassFilter: Partial<ClassFilter>;
@@ -4633,6 +4663,13 @@ export type CatalogueCardResolvers<ContextType = any, ParentType extends Resolve
   createdBy?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   id?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   lastModified?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+};
+
+export type ChatMessageResolvers<ContextType = any, ParentType extends ResolversParentTypes['ChatMessage'] = ResolversParentTypes['ChatMessage']> = {
+  id?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  message?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  recipientUserId?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  senderUserId?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
 };
 
 export type ClassResolvers<ContextType = any, ParentType extends ResolversParentTypes['Class'] = ResolversParentTypes['Class']> = {
@@ -4968,7 +5005,7 @@ export type GameOverResolvers<ContextType = any, ParentType extends ResolversPar
 };
 
 export type GameRecordResolvers<ContextType = any, ParentType extends ResolversParentTypes['GameRecord'] = ResolversParentTypes['GameRecord']> = {
-  completedAt?: Resolver<ResolversTypes['BigInt'], ParentType, ContextType>;
+  completedAt?: Resolver<Maybe<ResolversTypes['BigInt']>, ParentType, ContextType>;
   completedAtLocalized?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   isBotGame?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   playerNames?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
@@ -5147,6 +5184,7 @@ export type MutationResolvers<ContextType = any, ParentType extends ResolversPar
   reroll?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationRerollArgs, 'choiceId'>>;
   saveCard?: Resolver<Maybe<ResolversTypes['SaveCardPayload']>, ParentType, ContextType, RequireFields<MutationSaveCardArgs, 'input'>>;
   saveGeneratedArt?: Resolver<Maybe<ResolversTypes['SaveGeneratedArtPayload']>, ParentType, ContextType, RequireFields<MutationSaveGeneratedArtArgs, 'input'>>;
+  sendChatMessage?: Resolver<ResolversTypes['ChatMessage'], ParentType, ContextType, RequireFields<MutationSendChatMessageArgs, 'clientMessageId' | 'friendId' | 'message'>>;
   sendEmote?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationSendEmoteArgs, 'entityId' | 'message'>>;
   sendGameAction?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationSendGameActionArgs, 'actionIndex' | 'repliesTo'>>;
   sendInvite?: Resolver<ResolversTypes['InviteResponse'], ParentType, ContextType, RequireFields<MutationSendInviteArgs, 'input'>>;
@@ -5238,6 +5276,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   cardsInDeck?: Resolver<Maybe<ResolversTypes['CardsInDeck']>, ParentType, ContextType, RequireFields<QueryCardsInDeckArgs, 'nodeId'>>;
   cardsInDeckById?: Resolver<Maybe<ResolversTypes['CardsInDeck']>, ParentType, ContextType, RequireFields<QueryCardsInDeckByIdArgs, 'id'>>;
   catalogueCards?: Resolver<Array<ResolversTypes['CatalogueCard']>, ParentType, ContextType>;
+  chatMessages?: Resolver<Array<ResolversTypes['ChatMessage']>, ParentType, ContextType, RequireFields<QueryChatMessagesArgs, 'friendId'>>;
   configuration?: Resolver<ResolversTypes['ClientConfiguration'], ParentType, ContextType>;
   currentRogueChoice?: Resolver<Maybe<ResolversTypes['RogueChoice']>, ParentType, ContextType, Partial<QueryCurrentRogueChoiceArgs>>;
   currentRogueClasses?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
@@ -5249,6 +5288,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   deckShareByDeckIdAndShareRecipientId?: Resolver<Maybe<ResolversTypes['DeckShare']>, ParentType, ContextType, RequireFields<QueryDeckShareByDeckIdAndShareRecipientIdArgs, 'deckId' | 'shareRecipientId'>>;
   decks?: Resolver<Array<ResolversTypes['DecksGetResponse']>, ParentType, ContextType>;
   draft?: Resolver<ResolversTypes['DraftState'], ParentType, ContextType>;
+  editableCards?: Resolver<Array<ResolversTypes['EditableCard']>, ParentType, ContextType>;
   friends?: Resolver<Array<ResolversTypes['Friend']>, ParentType, ContextType>;
   gameRecord?: Resolver<Maybe<ResolversTypes['GameRecord']>, ParentType, ContextType, RequireFields<QueryGameRecordArgs, 'gameId'>>;
   gameRecordIds?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
@@ -5271,6 +5311,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   rogueRunByDeck?: Resolver<Maybe<ResolversTypes['RogueRun']>, ParentType, ContextType, RequireFields<QueryRogueRunByDeckArgs, 'deck'>>;
   rogueRunByGame?: Resolver<Maybe<ResolversTypes['RogueRun']>, ParentType, ContextType, RequireFields<QueryRogueRunByGameArgs, 'game'>>;
   rogueRunById?: Resolver<Maybe<ResolversTypes['RogueRun']>, ParentType, ContextType, RequireFields<QueryRogueRunByIdArgs, 'id'>>;
+  steamFriends?: Resolver<Array<ResolversTypes['Friend']>, ParentType, ContextType>;
   trashCardCost?: Resolver<ResolversTypes['Int'], ParentType, ContextType, RequireFields<QueryTrashCardCostArgs, 'cardId' | 'rogueId'>>;
   upgradeCardCost?: Resolver<ResolversTypes['Int'], ParentType, ContextType, RequireFields<QueryUpgradeCardCostArgs, 'cardId' | 'rogueId'>>;
 };
@@ -5383,6 +5424,7 @@ export type SpellActionResolvers<ContextType = any, ParentType extends Resolvers
 };
 
 export type SubscriptionResolvers<ContextType = any, ParentType extends ResolversParentTypes['Subscription'] = ResolversParentTypes['Subscription']> = {
+  chatMessageReceived?: SubscriptionResolver<ResolversTypes['ChatMessage'], "chatMessageReceived", ParentType, ContextType>;
   editableCardUpdated?: SubscriptionResolver<ResolversTypes['EditableCard'], "editableCardUpdated", ParentType, ContextType>;
   friendUpdated?: SubscriptionResolver<ResolversTypes['Friend'], "friendUpdated", ParentType, ContextType>;
   gameMessages?: SubscriptionResolver<ResolversTypes['ServerGameMessage'], "gameMessages", ParentType, ContextType, Partial<SubscriptionGameMessagesArgs>>;
@@ -5472,6 +5514,7 @@ export type Resolvers<ContextType = any> = {
   CardsInDecksConnection?: CardsInDecksConnectionResolvers<ContextType>;
   CardsInDecksEdge?: CardsInDecksEdgeResolvers<ContextType>;
   CatalogueCard?: CatalogueCardResolvers<ContextType>;
+  ChatMessage?: ChatMessageResolvers<ContextType>;
   Class?: ClassResolvers<ContextType>;
   ClassesConnection?: ClassesConnectionResolvers<ContextType>;
   ClassesEdge?: ClassesEdgeResolvers<ContextType>;
