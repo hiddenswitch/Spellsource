@@ -1990,6 +1990,8 @@ public class SpellsourceRareAuditTests extends TestBase {
 	public void testMinionDeliveryDealer() {
 		runGym((context, player, opponent) -> {
 			playMinionCard(context, player, "minion_delivery_dealer");
+			// A random unit can leave play before endTurn returns. Use a two-cost unit that stays on the board.
+			overrideRandomCard(context, "minion_beauregard_bouncer");
 			context.endTurn();
 			assertEquals(2, player.getMinions().size());
 			assertEquals(1, opponent.getMinions().size());
