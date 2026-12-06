@@ -395,6 +395,13 @@ type ClientConfiguration {
     graphQlUrl: String
 }
 
+type ChatMessage {
+  id: String!
+  senderUserId: String!
+  recipientUserId: String!
+  message: String!
+}
+
 type Friend {
     friendId: String!
     friendName: String!
@@ -498,7 +505,7 @@ type MatchFound {
 # ─── Game record types ────────────────────────────────────────
 
 type GameRecord {
-    completedAt: BigInt!
+    completedAt: BigInt
     completedAtLocalized: String
     isBotGame: Boolean!
     playerNames: [String!]!
@@ -734,7 +741,10 @@ type Query {
     draft: DraftState!
 
     # friends (snapshot, use subscription for live updates)
+    editableCards: [EditableCard!]!
+    chatMessages(friendId: String!): [ChatMessage!]!
     friends: [Friend!]!
+    steamFriends: [Friend!]!
 
     # invites
     invite(inviteId: String!): InviteResponse!
@@ -773,9 +783,10 @@ type Mutation {
     # drafts
     startOrModifyDraft(input: DraftsPostInput!): DraftState!
     draftsChooseHero(heroIndex: Int!): DraftState!
-    draftsChooseCard(cardIndex: Int!): DraftState!
+    draftsChooseCard(cardIndex: Int!, expectedRound: Int): DraftState!
 
     # friends
+    sendChatMessage(friendId: String!, message: String!, clientMessageId: String!): ChatMessage!
     addFriend(friendId: String, usernameWithToken: String): Friend!
     removeFriend(friendId: String!): Boolean!
 
@@ -841,5 +852,6 @@ type Subscription {
     inviteUpdated: Invite!
 
     """Emits when an editable card is added, changed, or removed."""
+    chatMessageReceived: ChatMessage!
     editableCardUpdated: EditableCard!
 }

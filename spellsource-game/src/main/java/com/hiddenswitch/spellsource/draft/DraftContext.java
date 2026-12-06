@@ -36,6 +36,10 @@ public class DraftContext implements Consumer<Handler<AsyncResult<DraftContext>>
 	public DraftContext() {
 	}
 
+	public DraftContext(CardCatalogue catalogue) {
+		this.cardCatalogue = catalogue;
+	}
+
 	/**
 	 * Starts a draft.
 	 *

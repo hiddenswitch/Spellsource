@@ -75,7 +75,6 @@ public class Accounts {
 	public static final String DEFAULTS = "Defaults";
 	public static final String GUEST_PREFIX = "Guest_";
 	protected static final String KEYCLOAK_LOGIN_PATH = "/realms/hiddenswitch/protocol/openid-connect/token";
-	protected static final String KEYCLOAK_FORGOT_PASSWORD_PATH = "/realms/hiddenswitch/login-actions/reset-credentials";
 	private static final Logger LOGGER = LoggerFactory.getLogger(Accounts.class);
 	private static final WeakVertxMap<Keycloak> keycloakReference = new WeakVertxMap<>(Accounts::keycloakConstructor);
 	private static final java.util.concurrent.ConcurrentHashMap<String, JWTAuthOptions> JWT_AUTH_OPTIONS_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
@@ -270,11 +269,11 @@ public class Accounts {
 			@Override
 			public Future<ClientConfiguration> getConfiguration(Empty request) {
 				var config = Environment.getConfiguration();
-				var authUrl = config.getKeycloak().getPublicAuthUrl();
+				var realmUrl = publicRealmUrl();
 				return Future.succeededFuture(ClientConfiguration.newBuilder()
 						.setAccounts(AccountsConfiguration.newBuilder()
-								.setKeycloakResetPasswordUrl(URI.create(authUrl + KEYCLOAK_FORGOT_PASSWORD_PATH).normalize().toString())
-								.setKeycloakAccountManagementUrl(URI.create(authUrl + KEYCLOAK_LOGIN_PATH).normalize().toString())
+								.setKeycloakResetPasswordUrl(realmUrl.resolve("login-actions/reset-credentials").toString())
+								.setKeycloakAccountManagementUrl(realmUrl.resolve("account/").toString())
 								.build())
 						.setGraphQl(ClientConfiguration.GraphQlConfiguration
 								.newBuilder()
@@ -562,6 +561,11 @@ public class Accounts {
 					return realm;
 				})
 				.onFailure(Environment.onFailure());
+	}
+
+	public static URI publicRealmUrl() {
+		var keycloak = Environment.getConfiguration().getKeycloak();
+		return URI.create(keycloak.getPublicAuthUrl() + "/realms/" + keycloak.getRealmId() + "/").normalize();
 	}
 
 	public static String keycloakAuthUrl() {

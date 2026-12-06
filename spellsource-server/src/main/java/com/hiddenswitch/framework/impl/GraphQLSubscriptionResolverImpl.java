@@ -10,7 +10,6 @@ import io.vertx.core.Vertx;
 import io.vertx.core.eventbus.MessageConsumer;
 import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Tuple;
-import org.apache.commons.lang3.NotImplementedException;
 import org.reactivestreams.Publisher;
 import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
@@ -67,17 +66,22 @@ public class GraphQLSubscriptionResolverImpl implements SubscriptionResolver, Gr
 
 	@Override
 	public Publisher<Friend> friendUpdated() throws Exception {
-		throw new NotImplementedException();
+		return SocialInvites.updates("social.friend." + SocialInvites.me(), Friend.class);
 	}
 
 	@Override
 	public Publisher<Invite> inviteUpdated() throws Exception {
-		throw new NotImplementedException();
+		return SocialInvites.updates("social.invite." + SocialInvites.me(), Invite.class);
+	}
+
+	@Override
+	public Publisher<ChatMessage> chatMessageReceived() throws Exception {
+		return SocialInvites.updates("chat.message." + SocialInvites.me(), ChatMessage.class);
 	}
 
 	@Override
 	public Publisher<EditableCard> editableCardUpdated() throws Exception {
-		throw new NotImplementedException();
+		return SocialInvites.updates("card.edit." + SocialInvites.me(), EditableCard.class);
 	}
 
 	private static final java.util.Map<String, MatchFoundSubscription> ACTIVE_SUBSCRIPTIONS = new java.util.concurrent.ConcurrentHashMap<>();
@@ -153,9 +157,7 @@ public class GraphQLSubscriptionResolverImpl implements SubscriptionResolver, Gr
 				prepareConsumer.unregister();
 				if (isCurrent && !matched.get()) {
 					Matchmaking.finishTicketSpanCancelled(userId, "cancelled");
-					withDslContext(dsl -> dsl.deleteFrom(MATCHMAKING_TICKETS)
-							.where(MATCHMAKING_TICKETS.USER_ID.eq(userId)))
-							.otherwiseEmpty();
+					SocialInvites.leaveMatchmaking(userId).onFailure(Environment.onFailure());
 				}
 			}
 		}

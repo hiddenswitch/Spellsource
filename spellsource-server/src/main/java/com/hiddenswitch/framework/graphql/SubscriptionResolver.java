@@ -33,6 +33,8 @@ mulligan, event, and game over.
     /**
      * Emits when an editable card is added, changed, or removed.
      */
+    org.reactivestreams.Publisher<ChatMessage> chatMessageReceived() throws Exception;
+
     org.reactivestreams.Publisher<EditableCard> editableCardUpdated() throws Exception;
 
 }

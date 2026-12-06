@@ -1,0 +1,7 @@
+query chatHistory($friendId: String!) {
+  chatMessages(friendId: $friendId) {
+    id
+    senderUserId
+    message
+  }
+}

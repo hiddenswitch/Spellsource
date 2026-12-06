@@ -1,0 +1,3 @@
+mutation deleteSocialInvite($id: String!) {
+  deleteInvite(inviteId: $id) { invite { ...socialInvite } }
+}

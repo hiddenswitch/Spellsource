@@ -35,11 +35,13 @@ public interface MutationResolver {
 
     io.vertx.core.Future<DraftState> draftsChooseHero(int heroIndex) throws Exception;
 
-    io.vertx.core.Future<DraftState> draftsChooseCard(int cardIndex) throws Exception;
+    io.vertx.core.Future<DraftState> draftsChooseCard(int cardIndex, Integer expectedRound) throws Exception;
 
     /**
      * friends
      */
+    io.vertx.core.Future<ChatMessage> sendChatMessage(String friendId, String message, String clientMessageId) throws Exception;
+
     io.vertx.core.Future<Friend> addFriend(String friendId, String usernameWithToken) throws Exception;
 
     io.vertx.core.Future<Boolean> removeFriend(String friendId) throws Exception;

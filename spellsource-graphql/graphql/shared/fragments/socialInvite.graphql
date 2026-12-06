@@ -1,0 +1,12 @@
+fragment socialInvite on Invite {
+  id
+  expiresAt
+  fromName
+  fromUserId
+  toName
+  toUserId
+  friendId
+  message
+  queueId
+  status
+}

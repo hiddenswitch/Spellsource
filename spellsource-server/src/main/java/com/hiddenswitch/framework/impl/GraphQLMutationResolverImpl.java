@@ -34,6 +34,11 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		this.cardCatalogue = cardCatalogue;
 	}
 
+	@Override
+	public Future<ChatMessage> sendChatMessage(String friendId, String message, String clientMessageId) {
+		return DirectMessages.send(friendId, message, clientMessageId);
+	}
+
 	// ── auth ─────────────────────────────────────────────────
 
 	@Override
@@ -356,93 +361,51 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 
 	@Override
 	public Future<DraftState> startOrModifyDraft(DraftsPostInput input) throws Exception {
-		return Future.failedFuture("not yet implemented");
+		var action = Boolean.TRUE.equals(input.getRetireEarly()) ? PlayerDrafts.Action.RETIRE
+				: Boolean.TRUE.equals(input.getStartDraft()) ? PlayerDrafts.Action.START : PlayerDrafts.Action.READ;
+		return PlayerDrafts.run(cardCatalogue, action, 0, null);
 	}
 
 	@Override
 	public Future<DraftState> draftsChooseHero(int heroIndex) throws Exception {
-		return Future.failedFuture("not yet implemented");
+		return PlayerDrafts.run(cardCatalogue, PlayerDrafts.Action.HERO, heroIndex, null);
 	}
 
 	@Override
-	public Future<DraftState> draftsChooseCard(int cardIndex) throws Exception {
-		return Future.failedFuture("not yet implemented");
+	public Future<DraftState> draftsChooseCard(int cardIndex, Integer expectedRound) throws Exception {
+		return PlayerDrafts.run(cardCatalogue, PlayerDrafts.Action.CARD, cardIndex, expectedRound);
 	}
 
 	// ── friends ──────────────────────────────────────────────
 
 	@Override
 	public Future<Friend> addFriend(String friendId, String usernameWithToken) throws Exception {
-		var userId = Accounts.userId();
-		if (userId == null) {
-			return Future.failedFuture("must be authenticated");
-		}
-
-		// Resolve the friend's user ID — either directly or by username#token lookup
-		Future<String> resolvedFriendId;
-		if (friendId != null && !friendId.isEmpty()) {
-			resolvedFriendId = Future.succeededFuture(friendId);
-		} else if (usernameWithToken != null && !usernameWithToken.isEmpty()) {
-			var parts = usernameWithToken.split("#");
-			var username = parts[0];
-			var dao = new UserEntityDao(Environment.jooqAkaDaoConfiguration(), Environment.sqlClient());
-			resolvedFriendId = dao.findManyByUsername(List.of(username))
-					.map(users -> {
-						if (users.isEmpty()) {
-							throw new RuntimeException("user not found: " + username);
-						}
-						return users.get(0).getId();
-					});
-		} else {
-			return Future.failedFuture("must provide friendId or usernameWithToken");
-		}
-
-		return resolvedFriendId.compose(resolvedId -> withDslContext(dsl -> dsl
-				.insertInto(com.hiddenswitch.framework.schema.spellsource.tables.Friends.FRIENDS,
-						com.hiddenswitch.framework.schema.spellsource.tables.Friends.FRIENDS.ID,
-						com.hiddenswitch.framework.schema.spellsource.tables.Friends.FRIENDS.FRIEND)
-				.values(userId, resolvedId)
-				.onConflictDoNothing())
-				.compose(v -> {
-					var dao = new UserEntityDao(Environment.jooqAkaDaoConfiguration(), Environment.sqlClient());
-					return dao.findOneById(resolvedId);
-				})
-				.map(userEntity -> new Friend.Builder()
-						.setFriendId(userEntity.getId())
-						.setFriendName(userEntity.getUsername())
-						.setPresence(Presence.OFFLINE)
-						.setSince(System.currentTimeMillis())
-						.build()));
+		// Old clients call addFriend directly. Preserve their return type while routing
+		// the request through the same consent flow as sendInvite.
+		return SocialInvites.send(cardCatalogue, SocialInvites.me(), new InvitePostInput(friendId, usernameWithToken, null, null, true, null))
+				.map(reply -> new Friend(reply.getInvite().getToUserId(), reply.getInvite().getToName(), Presence.UNKNOWN, System.currentTimeMillis()));
 	}
 
 	@Override
 	public Future<Boolean> removeFriend(String friendId) throws Exception {
-		var userId = Accounts.userId();
-		if (userId == null) {
-			return Future.failedFuture("must be authenticated");
-		}
-		return withDslContext(dsl -> dsl
-				.deleteFrom(com.hiddenswitch.framework.schema.spellsource.tables.Friends.FRIENDS)
-				.where(com.hiddenswitch.framework.schema.spellsource.tables.Friends.FRIENDS.ID.eq(userId)
-						.and(com.hiddenswitch.framework.schema.spellsource.tables.Friends.FRIENDS.FRIEND.eq(friendId))))
-				.map(deleted -> deleted > 0);
+		return SocialInvites.remove(SocialInvites.me(), friendId);
 	}
 
 	// ── invites ──────────────────────────────────────────────
 
 	@Override
 	public Future<InviteResponse> sendInvite(InvitePostInput input) throws Exception {
-		return Future.failedFuture("not yet implemented");
+		return SocialInvites.send(cardCatalogue, SocialInvites.me(), input);
 	}
 
 	@Override
 	public Future<InviteResponse> acceptInvite(AcceptInviteInput input) throws Exception {
-		return Future.failedFuture("not yet implemented");
+		return SocialInvites.respond(cardCatalogue, SocialInvites.me(), input.getInviteId(), input.getDeckId(), true);
 	}
 
 	@Override
 	public Future<InviteResponse> deleteInvite(String inviteId) throws Exception {
-		return Future.failedFuture("not yet implemented");
+		return SocialInvites.respond(cardCatalogue, SocialInvites.me(), inviteId, null, false);
 	}
 
 	// ── matchmaking ──────────────────────────────────────────
@@ -452,6 +415,9 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		var userId = Accounts.userId();
 		if (userId == null) {
 			return Future.failedFuture("must be authenticated");
+		}
+		if (input.getQueueId().startsWith(SocialInvites.PRIVATE_QUEUE_PREFIX)) {
+			return Future.failedFuture("Accept the invitation to join this queue");
 		}
 		com.hiddenswitch.framework.Matchmaking.startTicketSpan(
 				userId,
@@ -612,6 +578,8 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 
 		var cardId = input.getEditableCardId();
 		var source = input.getSource();
+		if ((cardId == null || cardId.isEmpty()) && source.isBlank()) source = "{}";
+		var savedSource = source;
 		var errors = new java.util.ArrayList<String>();
 
 		// Parse the card source as JSON
@@ -628,7 +596,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 
 		var isNew = cardId == null || cardId.isEmpty();
 		var resolvedCardId = isNew
-				? java.util.UUID.randomUUID().toString()
+				? userId + "_" + java.util.UUID.randomUUID()
 				: cardId;
 
 		return withExecutor(queryExecutor -> {
@@ -646,9 +614,13 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 						.set(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.LAST_MODIFIED,
 								java.time.OffsetDateTime.now())
 						.where(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.ID.eq(resolvedCardId)
-								.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.CREATED_BY.eq(userId))));
+								.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.CREATED_BY.eq(userId))
+								.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.IS_ARCHIVED.isFalse())
+								.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.IS_PUBLISHED.isFalse())));
 			}
-		}).map(v -> new PutCardResult.Builder()
+		}).compose(count -> count > 0 ? Future.succeededFuture() : Future.failedFuture("Editable card unavailable"))
+				.onSuccess(v -> publishCardChange(resolvedCardId, userId, savedSource))
+				.map(v -> new PutCardResult.Builder()
 				.setCardId(resolvedCardId)
 				.setEditableCardId(resolvedCardId)
 				.setCardScriptErrors(errors)
@@ -665,8 +637,16 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 				.update(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS)
 				.set(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.IS_ARCHIVED, true)
 				.where(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.ID.eq(editableCardId)
-						.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.CREATED_BY.eq(userId))))
-				.map(deleted -> deleted > 0);
+						.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.CREATED_BY.eq(userId))
+						.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.IS_PUBLISHED.isFalse())
+						.and(com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS.IS_ARCHIVED.isFalse())))
+				.map(deleted -> deleted > 0)
+				.onSuccess(deleted -> { if (deleted) publishCardChange(editableCardId, userId, ""); });
+	}
+
+	private static void publishCardChange(String id, String owner, String source) {
+		Vertx.currentContext().owner().eventBus().publish("card.edit." + owner,
+				io.vertx.core.json.JsonObject.mapFrom(new EditableCard(id, owner, source)));
 	}
 
 	// ── rogue (existing) ─────────────────────────────────────

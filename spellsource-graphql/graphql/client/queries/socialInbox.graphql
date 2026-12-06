@@ -1,0 +1,5 @@
+query socialInbox {
+  account { username privacyToken }
+  friends { ...socialFriend }
+  invites { ...socialInvite }
+}

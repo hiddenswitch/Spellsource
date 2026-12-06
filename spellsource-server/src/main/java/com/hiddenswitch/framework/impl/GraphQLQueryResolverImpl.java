@@ -13,7 +13,6 @@ import io.vertx.core.json.JsonObject;
 import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 
-import java.net.URI;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -31,6 +30,26 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 		this.cardCatalogue = cardCatalogue;
 	}
 
+	@Override
+	public Future<List<EditableCard>> editableCards() {
+		var user = Accounts.userId();
+		if (user == null) return Future.failedFuture("Sign in to edit cards");
+		return Environment.sqlClient().preparedQuery("""
+				select distinct on (id) id, card_script::text as source from spellsource.cards
+				where created_by=$1 and not is_archived and not is_published and card_script is not null
+				order by id, succession desc
+				""").execute(io.vertx.sqlclient.Tuple.of(user)).map(rows -> {
+			var cards = new java.util.ArrayList<EditableCard>();
+			rows.forEach(row -> cards.add(new EditableCard(row.getString("id"), user, row.getString("source"))));
+			return cards;
+		});
+	}
+
+	@Override
+	public Future<List<ChatMessage>> chatMessages(String friendId) {
+		return DirectMessages.history(friendId);
+	}
+
 	// ── auth ─────────────────────────────────────────────────
 
 	@Override
@@ -41,10 +60,10 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	@Override
 	public Future<ClientConfiguration> configuration() throws Exception {
 		var config = Environment.getConfiguration();
-		var authUrl = config.getKeycloak().getPublicAuthUrl();
+		var realmUrl = Accounts.publicRealmUrl();
 		return Future.succeededFuture(new ClientConfiguration.Builder()
-			.setKeycloakResetPasswordUrl(URI.create(authUrl + "/realms/hiddenswitch/login-actions/reset-credentials").normalize().toString())
-			.setKeycloakAccountManagementUrl(URI.create(authUrl + "/realms/hiddenswitch/protocol/openid-connect/token").normalize().toString())
+			.setKeycloakResetPasswordUrl(realmUrl.resolve("login-actions/reset-credentials").toString())
+			.setKeycloakAccountManagementUrl(realmUrl.resolve("account/").toString())
 			.setGraphQlUrl(config.getGraphql().getUrl())
 			.build());
 	}
@@ -138,7 +157,7 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 			.build();
 	}
 
-	private Entity protoToGraphqlEntity(com.hiddenswitch.spellsource.rpc.Spellsource.Entity proto) {
+	static Entity protoToGraphqlEntity(com.hiddenswitch.spellsource.rpc.Spellsource.Entity proto) {
 		return new Entity.Builder()
 			.setId(proto.getId())
 			.setName(proto.getName())
@@ -208,7 +227,7 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 			.build();
 	}
 
-	private Art protoToGraphqlArt(com.hiddenswitch.spellsource.rpc.Spellsource.Art proto) {
+	private static Art protoToGraphqlArt(com.hiddenswitch.spellsource.rpc.Spellsource.Art proto) {
 		if (proto == null) {
 			return null;
 		}
@@ -254,7 +273,7 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 		return builder.build();
 	}
 
-	private ArtColor protoToGraphqlColor(com.hiddenswitch.spellsource.rpc.Spellsource.Color proto) {
+	private static ArtColor protoToGraphqlColor(com.hiddenswitch.spellsource.rpc.Spellsource.Color proto) {
 		return new ArtColor.Builder()
 				.setR(proto.getR())
 				.setG(proto.getG())
@@ -272,12 +291,12 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 			return Future.failedFuture("must be authenticated");
 		}
 		return Accounts.user(userId)
-			.map(ue -> new UserEntity.Builder()
+			.compose(ue -> SocialInvites.privacyToken(userId).map(code -> new UserEntity.Builder()
 				.setId(ue.getId())
 				.setUsername(ue.getUsername())
 				.setEmail(ue.getEmail())
-				.setPrivacyToken("")
-				.build());
+				.setPrivacyToken(code)
+				.build()));
 	}
 
 	@Override
@@ -377,30 +396,31 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 
 	@Override
 	public Future<DraftState> draft() throws Exception {
-		// Drafts are not yet implemented in the gRPC Legacy service either (stubs return unimplemented)
-		return Future.failedFuture("not yet implemented");
+		return PlayerDrafts.run(cardCatalogue, PlayerDrafts.Action.READ, 0, null);
 	}
 
 	// ── friends ──────────────────────────────────────────────
 
 	@Override
 	public Future<List<Friend>> friends() throws Exception {
-		// Friends are managed via server-streaming in gRPC; query snapshot not available without DB schema
-		return Future.failedFuture("not yet implemented");
+		return SocialInvites.friends(SocialInvites.me());
+	}
+
+	@Override
+	public Future<List<Friend>> steamFriends() {
+		return SteamFriends.linkedFriends(SocialInvites.me());
 	}
 
 	// ── invites ──────────────────────────────────────────────
 
 	@Override
 	public Future<InviteResponse> invite(String inviteId) throws Exception {
-		// Invites not yet migrated
-		return Future.failedFuture("not yet implemented");
+		return SocialInvites.get(SocialInvites.me(), inviteId);
 	}
 
 	@Override
 	public Future<List<Invite>> invites() throws Exception {
-		// Invites not yet migrated
-		return Future.failedFuture("not yet implemented");
+		return SocialInvites.list(SocialInvites.me());
 	}
 
 	// ── matchmaking ──────────────────────────────────────────
@@ -409,7 +429,7 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	public Future<List<MatchmakingQueue>> matchmakingQueues() throws Exception {
 		var dao = new MatchmakingQueuesDao(Environment.jooqAkaDaoConfiguration(), Environment.sqlClient());
 		return dao.findAll()
-			.map(queues -> queues.stream().map(q -> new MatchmakingQueue.Builder()
+			.map(queues -> queues.stream().filter(q -> !Boolean.TRUE.equals(q.getPrivateLobby())).map(q -> new MatchmakingQueue.Builder()
 				.setQueueId(q.getId())
 				.setName(q.getName())
 				.setDescription(q.getName())
@@ -435,14 +455,45 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 
 	@Override
 	public Future<GameRecord> gameRecord(String gameId) throws Exception {
-		// Game records not yet migrated — needs game_records table access
-		return Future.failedFuture("not yet implemented");
+		var user = Accounts.userId();
+		if (user == null) return Future.failedFuture("Sign in to read game history");
+		long id;
+		try {
+			id = Long.parseLong(gameId);
+		} catch (NumberFormatException ignored) {
+			return Future.succeededFuture(null);
+		}
+		return Environment.sqlClient().preparedQuery("""
+				select g.completed_at, array_agg(u.username order by p.player_index) as names,
+				       bool_or(bot.id is not null) as bot_game
+				from spellsource.games g join spellsource.game_users p on p.game_id = g.id
+				join keycloak.user_entity u on u.id = p.user_id
+				left join spellsource.bot_users bot on bot.id = p.user_id
+				where g.id = $1 and g.status = 'FINISHED'
+				  and exists (select 1 from spellsource.game_users me where me.game_id = g.id and me.user_id = $2)
+				group by g.id
+				""").execute(io.vertx.sqlclient.Tuple.of(id, user)).map(rows -> {
+			if (rows.size() == 0) return null;
+			var row = rows.iterator().next();
+			var completed = row.getOffsetDateTime("completed_at");
+			return new GameRecord(completed == null ? null : completed.toInstant().toEpochMilli(),
+					completed == null ? null : completed.toString(),
+					row.getBoolean("bot_game"), List.of(row.getArrayOfStrings("names")));
+		});
 	}
 
 	@Override
 	public Future<List<String>> gameRecordIds() throws Exception {
-		// Game record IDs not yet migrated
-		return Future.failedFuture("not yet implemented");
+		var user = Accounts.userId();
+		if (user == null) return Future.failedFuture("Sign in to read game history");
+		return Environment.sqlClient().preparedQuery("""
+				select g.id from spellsource.game_users me join spellsource.games g on g.id = me.game_id
+				where me.user_id = $1 and g.status = 'FINISHED' order by coalesce(g.completed_at, g.created_at) desc, g.id desc
+				""").execute(io.vertx.sqlclient.Tuple.of(user)).map(rows -> {
+			var ids = new java.util.ArrayList<String>();
+			rows.forEach(row -> ids.add(row.getLong("id").toString()));
+			return ids;
+		});
 	}
 
 	// ── rogue (existing) ─────────────────────────────────────
