@@ -3312,6 +3312,8 @@ public class SpellsourceEpicAuditTests extends TestBase {
 		runGym((context, player, opponent) -> {
 			Card phoenix = receiveCard(context, player, "minion_thunderclap_phoenix");
 			assertEquals(8, costOf(context, player, phoenix));
+			playCard(context, opponent, "spell_lunstone");
+			assertEquals(8, costOf(context, player, phoenix));
 			playCard(context, player, "spell_lunstone");
 			assertEquals(7, costOf(context, player, phoenix));
 			playMinionCard(context, player, phoenix);
