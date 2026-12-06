@@ -1335,11 +1335,19 @@ public class SpellsourceLegendaryAuditTests extends TestBase {
 			assertTrue(kirra.hasAttribute(Attribute.TAUNT));
 			destroy(context, kirra);
 			assertEquals(3, player.getMinions().size());
+		});
 
+		runGym((context, player, opponent) -> {
+			playMinionCard(context, player, "minion_neutral_test");
+			playMinionCard(context, opponent, "minion_neutral_test");
+			playMinionCard(context, opponent, "minion_neutral_test");
 			Minion grudge = playMinionCard(context, player, "minion_the_grudge");
 			destroy(context, grudge);
-			assertEquals(0, player.getMinions().size(), "The Grudge should destroy all 3 other units");
+			assertEquals(0, player.getMinions().size());
+			assertEquals(0, opponent.getMinions().size());
+		});
 
+		runGym((context, player, opponent) -> {
 			player.getHero().setHp(12);
 			Minion stallius = playMinionCard(context, player, "minion_stallius_the_horned"); // 4/20
 			assertEquals(20, player.getHero().getHp());
