@@ -7,7 +7,7 @@
   "baseHp": 2,
   "rarity": "RARE",
   "race": "FAE",
-  "description": "Whenever you summon a Fae, gain +2 Attack this turn.",
+  "description": "Whenever you summon a Fae, gain +2/+0 this turn.",
   "trigger": {
     "eventTrigger": {
       "class": "MinionSummonedTrigger",

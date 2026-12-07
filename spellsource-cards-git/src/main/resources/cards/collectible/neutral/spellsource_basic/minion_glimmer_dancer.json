@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "EPIC",
   "race": "FAE",
-  "description": "Opener: If you played another card this turn, give your other Fae +2 Health.",
+  "description": "Opener: If you played another card this turn, give your other Fae +0/+2.",
   "battlecry": {
     "condition": {
       "class": "ComparisonCondition",

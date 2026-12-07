@@ -6,7 +6,7 @@
   "damage": 2,
   "durability": 4,
   "rarity": "RARE",
-  "description": "<b>Decay</b>. Your champion has +2 Attack.",
+  "description": "<b>Decay</b>. Your champion has +2/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "TurnEndTrigger",

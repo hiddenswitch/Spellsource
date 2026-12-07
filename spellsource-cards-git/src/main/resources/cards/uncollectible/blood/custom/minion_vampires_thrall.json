@@ -6,7 +6,7 @@
   "baseAttack": 1,
   "baseHp": 2,
   "rarity": "FREE",
-  "description": "Units adjacent to this one have +1 Health.",
+  "description": "Units adjacent to this one have +0/+1.",
   "collectible": false,
   "fileFormatVersion": 1,
   "auras": [

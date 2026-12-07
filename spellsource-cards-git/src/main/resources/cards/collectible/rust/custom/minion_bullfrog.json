@@ -7,7 +7,7 @@
   "baseHp": 2,
   "rarity": "COMMON",
   "race": "BEAST",
-  "description": "At the start of each turn, gain +1 Health.",
+  "description": "At the start of each turn, gain +0/+1.",
   "trigger": {
     "eventTrigger": {
       "class": "TurnStartTrigger",

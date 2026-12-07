@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "TWILIGHT",
   "rarity": "FREE",
-  "description": "Gain +2 Attack and Extra Strike this turn.",
+  "description": "Gain +2/+0 and Extra Strike this turn.",
   "targetSelection": "NONE",
   "spell": {
     "class": "HeroPowerSpell",

@@ -4,14 +4,14 @@
   "type": "HERO_POWER",
   "heroClass": "BLUEGREY",
   "rarity": "FREE",
-  "description": "Passive Skill. Your Dragons have +3 Attack.",
+  "description": "Passive Skill. Your Dragons have +3/+0.",
   "condition": {
     "class": "OrCondition"
   },
   "targetSelection": "NONE",
   "spell": {
     "class": "HeroPowerSpell",
-    "description": "Your Dragons have +3 Attack.",
+    "description": "Your Dragons have +3/+0.",
     "spell": {
       "class": "AddEnchantmentSpell",
       "target": "FRIENDLY_PLAYER",

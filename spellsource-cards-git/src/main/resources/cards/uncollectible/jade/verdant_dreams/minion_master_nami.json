@@ -6,7 +6,7 @@
   "baseAttack": 6,
   "baseHp": 6,
   "rarity": "LEGENDARY",
-  "description": "After you summon an Elemental, give it +3 Health and Elusive",
+  "description": "After you summon an Elemental, give it +0/+3 and Elusive",
   "trigger": {
     "eventTrigger": {
       "class": "MinionSummonedTrigger",

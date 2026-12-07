@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "AMBER",
   "rarity": "FREE",
-  "description": "Give an ally +1 Attack and Toxic.",
+  "description": "Give an ally +1/+0 and Toxic.",
   "targetSelection": "FRIENDLY_CHARACTERS",
   "spell": {
     "class": "HeroPowerSpell",

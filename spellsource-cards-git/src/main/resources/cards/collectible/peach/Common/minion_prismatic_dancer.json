@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 5,
   "rarity": "COMMON",
-  "description": "After a spell is cast on this, gain +1 Attack.",
+  "description": "After a spell is cast on this, gain +1/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "TargetAcquisitionTrigger",

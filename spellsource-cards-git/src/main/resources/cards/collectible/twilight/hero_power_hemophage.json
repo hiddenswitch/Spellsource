@@ -5,7 +5,7 @@
   "type": "HERO_POWER",
   "heroClass": "TWILIGHT",
   "rarity": "FREE",
-  "description": "Gain +1 Attack and Lifedrain this turn.",
+  "description": "Gain +1/+0 and Lifedrain this turn.",
   "targetSelection": "NONE",
   "spell": {
     "class": "HeroPowerSpell",

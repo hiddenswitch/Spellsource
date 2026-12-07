@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "FREE",
   "race": "BEAST",
-  "description": "Whenever you cast a spell, gain +1 Health.",
+  "description": "Whenever you cast a spell, gain +0/+1.",
   "trigger": {
     "eventTrigger": {
       "class": "SpellCastedTrigger",

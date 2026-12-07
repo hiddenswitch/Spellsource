@@ -6,7 +6,7 @@
   "damage": 5,
   "durability": 3,
   "rarity": "COMMON",
-  "description": "Supremacy: Gain +1 Attack.",
+  "description": "Supremacy: Gain +1/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "AfterPhysicalAttackTrigger",

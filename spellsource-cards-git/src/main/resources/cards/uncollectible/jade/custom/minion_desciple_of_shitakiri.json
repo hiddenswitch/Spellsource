@@ -6,7 +6,7 @@
   "baseAttack": 1,
   "baseHp": 6,
   "rarity": "RARE",
-  "description": "Whenever an allied unit Deflects, gain +2 Attack.",
+  "description": "Whenever an allied unit Deflects, gain +2/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "LoseDeflectTrigger",

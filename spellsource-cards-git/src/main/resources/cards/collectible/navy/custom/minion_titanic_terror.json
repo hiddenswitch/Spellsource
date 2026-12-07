@@ -6,7 +6,7 @@
   "baseAttack": 8,
   "baseHp": 8,
   "rarity": "RARE",
-  "description": "Whenever you cast a spell, gain +4 Attack this turn.",
+  "description": "Whenever you cast a spell, gain +4/+0 this turn.",
   "trigger": {
     "eventTrigger": {
       "class": "SpellCastedTrigger",

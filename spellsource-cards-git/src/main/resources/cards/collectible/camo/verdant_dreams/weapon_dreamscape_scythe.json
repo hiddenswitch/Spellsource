@@ -6,7 +6,7 @@
   "damage": 3,
   "durability": 3,
   "rarity": "EPIC",
-  "description": "After your champion attacks, give a random allied Demon and Dragon +3 Attack.",
+  "description": "After your champion attacks, give a random allied Demon and Dragon +3/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "AfterPhysicalAttackTrigger",

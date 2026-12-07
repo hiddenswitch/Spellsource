@@ -6,7 +6,7 @@
   "baseAttack": 1,
   "baseHp": 4,
   "rarity": "COMMON",
-  "description": "Opener: Gain +3 Attack until your next turn.",
+  "description": "Opener: Gain +3/+0 until your next turn.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

@@ -5,7 +5,7 @@
   "type": "HERO_POWER",
   "heroClass": "BLOOD",
   "rarity": "FREE",
-  "description": "Give your champion +2 Health.",
+  "description": "Give your champion +0/+2.",
   "targetSelection": "NONE",
   "spell": {
     "class": "HeroPowerSpell",

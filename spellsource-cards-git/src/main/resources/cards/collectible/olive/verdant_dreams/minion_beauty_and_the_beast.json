@@ -6,7 +6,7 @@
   "baseAttack": 3,
   "baseHp": 3,
   "rarity": "LEGENDARY",
-  "description": "Dash. At the end of each turn, swap Attack and Health, then gain +2 Health.",
+  "description": "Dash. At the end of each turn, swap Attack and Health, then gain +0/+2.",
   "trigger": {
     "eventTrigger": {
       "class": "TurnEndTrigger",

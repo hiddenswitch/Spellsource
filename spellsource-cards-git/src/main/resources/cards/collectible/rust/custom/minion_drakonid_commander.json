@@ -7,7 +7,7 @@
   "baseHp": 6,
   "rarity": "FREE",
   "race": "DRAGON",
-  "description": "Opener: Give a character +4 Attack this turn.",
+  "description": "Opener: Give a character +4/+0 this turn.",
   "battlecry": {
     "targetSelection": "ANY",
     "spell": {

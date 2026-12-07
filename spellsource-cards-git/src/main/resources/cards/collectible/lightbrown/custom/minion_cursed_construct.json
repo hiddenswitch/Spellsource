@@ -6,7 +6,7 @@
   "baseAttack": 4,
   "baseHp": 1,
   "rarity": "COMMON",
-  "description": "<b>Opener:<b> If you have 6 or more cards in hand, gain +4 Health.",
+  "description": "<b>Opener:<b> If you have 6 or more cards in hand, gain +0/+4.",
   "battlecry": {
     "condition": {
       "class": "CardCountCondition",

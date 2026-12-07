@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "RUST",
   "rarity": "FREE",
-  "description": "Skill: Give a character +2 Attack this turn.",
+  "description": "Skill: Give a character +2/+0 this turn.",
   "targetSelection": "ANY",
   "spell": {
     "class": "HeroPowerSpell",
