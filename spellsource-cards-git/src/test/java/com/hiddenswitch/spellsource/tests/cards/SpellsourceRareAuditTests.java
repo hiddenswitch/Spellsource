@@ -21,6 +21,21 @@ import static org.junit.jupiter.api.Assertions.*;
 @Execution(ExecutionMode.CONCURRENT)
 public class SpellsourceRareAuditTests extends TestBase {
 
+	@Test
+	public void testTriggerSourceSurvivesLeavingPlay() {
+		runGym((context, player, opponent) -> {
+			Minion host = playMinionCard(context, player, "minion_neutral_test");
+			var trigger = new net.demilich.metastone.game.spells.trigger.Enchantment();
+			trigger.setHostReference(host.getReference());
+			var event = new net.demilich.metastone.game.events.TriggerFired(context, trigger);
+			destroy(context, host);
+			assertFalse(host.isInPlay());
+			assertTrue(event.getSource().isInPlay());
+			assertEquals(host.getId(), event.getSource().getId());
+			assertTrue(event.getSource().isReadOnly());
+		});
+	}
+
 	private Minion playMinionCardWithBattlecry(GameContext context, Player player, String cardId, Actor target) {
 		playCard(context, player, cardId, target);
 		return player.getMinions().isEmpty() ? null : player.getMinions().get(player.getMinions().size() - 1);

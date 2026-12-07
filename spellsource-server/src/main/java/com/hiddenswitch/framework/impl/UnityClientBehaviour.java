@@ -426,15 +426,16 @@ public class UnityClientBehaviour implements Behaviour {
 				.setGameState(getClientGameState(playerId, workingContext));
 		var messageEvent = GameEvent.newBuilder();
 		if (event instanceof TriggerFired triggerEvent) {
-			var triggerFired = GameEvent.TriggerFiredMessage.newBuilder()
-					.setTriggerSourceId(triggerEvent.getEnchantment().getHostReference().getId());
+			var triggerFired = GameEvent.TriggerFiredMessage.newBuilder();
+			if (triggerEvent.getHostReference() != null) {
+				triggerFired.setTriggerSourceId(triggerEvent.getHostReference().getId());
+			}
 			messageEvent
 					.setEventType(GameEventType.TRIGGER_FIRED)
 					.setTriggerFired(triggerFired);
 			var source = triggerEvent.getSource();
 			if (source != null && (source.isInPlay() || source.getOwner() == playerId)) {
 				messageEvent.setSource(ModelConversions.getEntity(workingContext, source, playerId));
-				triggerFired.setTriggerSourceId(source.getId());
 			}
 		} else if (event instanceof GameAction action) {
 			var sourceEntity = event.getSource(workingContext);
