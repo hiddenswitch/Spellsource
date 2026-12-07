@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "CAMO",
   "rarity": "EPIC",
-  "description": "Put a copy of your units into your hand. Then, give your units Hidden for a turn.",
+  "description": "Put a copy of your units into your hand. Then, give your units Hidden.",
   "targetSelection": "NONE",
   "spell": {
     "class": "MetaSpell",
@@ -17,10 +17,6 @@
         "class": "AddAttributeSpell",
         "target": "FRIENDLY_MINIONS",
         "attribute": "STEALTH",
-        "revertTrigger": {
-          "class": "TurnStartTrigger",
-          "targetPlayer": "SELF"
-        },
         "name": "Espionage"
       }
     ]

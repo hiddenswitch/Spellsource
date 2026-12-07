@@ -5097,6 +5097,12 @@ card.getZone());
 	public List<Enchantment> addEnchantments(@NotNull Player player, @NotNull Entity effectSource,
 	 @NotNull Card enchantmentSource, @NotNull Entity host, boolean force,
 	  Predicate<? super AbstractEnchantmentDesc<?>> predicate) {
+		if (host instanceof Minion && host.getZone() == Zones.BATTLEFIELD && enchantmentSource == host.getSourceCard()
+				&& host.hasAttribute(Attribute.STEALTH) && player.hasAttribute(Attribute.HIDDEN_DURATION)
+				&& !Enchantment.hasActiveAttributeEnchantment(context, host, Attribute.STEALTH)) {
+			var timed = AddAttributeSpell.withHiddenExpiry(context, player, AddAttributeSpell.create(Attribute.STEALTH));
+			Enchantment.attachAddAttributeEnchantment(context, player, timed, enchantmentSource, host, Attribute.STEALTH);
+		}
 		var desc = enchantmentSource.getSourceCard().getDesc();
 		if (!force && (host.getZone() == Zones.DECK || host.getZone() == Zones.HAND)
 				&& !desc.hasHandOrDeckEnchantments()

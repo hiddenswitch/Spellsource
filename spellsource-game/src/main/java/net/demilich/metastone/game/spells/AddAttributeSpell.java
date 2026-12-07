@@ -2,13 +2,23 @@ package net.demilich.metastone.game.spells;
 
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
+import net.demilich.metastone.game.cards.Attribute;
+import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.entities.Entity;
 import net.demilich.metastone.game.spells.desc.SpellArg;
 import net.demilich.metastone.game.spells.desc.SpellDesc;
+import net.demilich.metastone.game.spells.desc.condition.ComparisonCondition;
+import net.demilich.metastone.game.spells.desc.condition.ConditionArg;
+import net.demilich.metastone.game.spells.desc.condition.ConditionDesc;
+import net.demilich.metastone.game.spells.desc.filter.ComparisonOperation;
+import net.demilich.metastone.game.spells.desc.trigger.EventTriggerArg;
+import net.demilich.metastone.game.spells.desc.valueprovider.CurrentTurnValueProvider;
+import net.demilich.metastone.game.spells.desc.valueprovider.ValueProviderDesc;
 import net.demilich.metastone.game.spells.trigger.Enchantment;
 import net.demilich.metastone.game.spells.trigger.EventTrigger;
+import net.demilich.metastone.game.spells.trigger.TurnEndTrigger;
 import net.demilich.metastone.game.targeting.EntityReference;
-import net.demilich.metastone.game.cards.Attribute;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -106,7 +116,24 @@ public class AddAttributeSpell extends Spell {
 		}
 		boolean alreadyHad = target.hasAttribute(attribute);
 		context.getLogic().applyAttribute(target, attribute, source);
+		if (attribute == Attribute.STEALTH && !(target instanceof Card)
+				&& player.hasAttribute(Attribute.HIDDEN_DURATION)
+				&& !desc.containsKey(SpellArg.SECOND_REVERT_TRIGGER)) {
+			desc = withHiddenExpiry(context, player, desc);
+		}
 		Enchantment.attachAddAttributeEnchantment(context, player, desc, source, target, attribute, alreadyHad);
 	}
-}
 
+	public static SpellDesc withHiddenExpiry(GameContext context, Player player, SpellDesc desc) {
+		var condition = new ConditionDesc(ComparisonCondition.class);
+		condition.put(ConditionArg.VALUE1, new ValueProviderDesc(CurrentTurnValueProvider.class).create());
+		condition.put(ConditionArg.OPERATION, ComparisonOperation.GREATER_OR_EQUAL);
+		condition.put(ConditionArg.VALUE2, context.getTurn() + player.getAttributeValue(Attribute.HIDDEN_DURATION) - 1);
+		var trigger = TurnEndTrigger.create(TargetPlayer.BOTH);
+		trigger.put(EventTriggerArg.QUEUE_CONDITION, condition.create());
+		var timed = desc.cloneAndUnfreeze();
+		var expiry = desc.containsKey(SpellArg.REVERT_TRIGGER) ? SpellArg.SECOND_REVERT_TRIGGER : SpellArg.REVERT_TRIGGER;
+		timed.put(expiry, trigger);
+		return timed;
+	}
+}

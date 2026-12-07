@@ -86,7 +86,7 @@
         "height": 15
       }
     ],
-    "tooltip": "Can't be targeted by the opponent until this does damage."
+    "tooltip": "Enemies can't target this for 3 turns, counting the turn Hidden is gained. Attacking or dealing damage reveals it early."
   },
   {
     "type": "Attribute_GUARD",

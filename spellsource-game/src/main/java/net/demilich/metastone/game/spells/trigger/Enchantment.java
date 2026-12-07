@@ -616,6 +616,10 @@ public class Enchantment extends Entity implements Trigger {
 		}
 		boolean hadNative = alreadyHadAttribute && !hasActiveAttributeEnchantment(context, target, attribute);
 		Enchantment ench = createInlineEnchantment(desc, source, target);
+		if (target instanceof Card && attribute == Attribute.STEALTH && player.hasAttribute(Attribute.HIDDEN_DURATION)) {
+			// The actor starts its own Hidden timer when this card is summoned.
+			ench.setCopyToActor(false);
+		}
 		ench.appliedAttribute = attribute;
 		ench.hadNativeAttribute = hadNative;
 		context.getLogic().addEnchantment(player, ench, source, target);

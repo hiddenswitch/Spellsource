@@ -1,0 +1,19 @@
+{
+  "name": "Hidden Duration",
+  "type": "ENCHANTMENT",
+  "heroClass": "ANY",
+  "rarity": "FREE",
+  "description": "Hidden expires at the end of the third turn, counting the turn it is gained.",
+  "onInitialized": {
+    "class": "SetAttributeSpell",
+    "target": "FRIENDLY_PLAYER",
+    "attribute": "HIDDEN_DURATION",
+    "value": 3
+  },
+  "attributes": {
+    "HIDDEN": true
+  },
+  "collectible": false,
+  "set": "CORE",
+  "fileFormatVersion": 1
+}

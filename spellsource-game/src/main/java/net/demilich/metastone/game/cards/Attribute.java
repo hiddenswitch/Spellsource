@@ -1574,6 +1574,8 @@ public enum Attribute {
 	 * Internal marker indicating that format rule enchantments have been applied to the player.
 	 */
 	FORMAT_RULES_APPLIED,
+	/** Number of turn ends that Hidden lasts in this format. */
+	HIDDEN_DURATION,
 	/**
 	 * The last attribute specially marked as unused, for enumeration purposes.
 	 */
