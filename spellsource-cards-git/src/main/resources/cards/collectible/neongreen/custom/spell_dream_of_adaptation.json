@@ -6,17 +6,23 @@
   "rarity": "EPIC",
   "description": "Discard a 1-cost spell. Change your skill into that spell.",
   "spell": {
-    "class": "DiscardSpell",
-    "target": "FRIENDLY_HAND",
-    "randomTarget": true,
-    "spell": {
-      "class": "custom.SpellToHeroPowerSpell",
-      "target": "OUTPUT"
+    "class": "DiscoverSpell",
+    "cardSource": {
+      "class": "HandSource"
     },
-    "filter": {
+    "cardFilter": {
       "class": "CardFilter",
       "cardType": "SPELL",
       "manaCost": 1
+    },
+    "howMany": 10,
+    "exclusive": true,
+    "spell": {
+      "class": "DiscardSpell",
+      "spell": {
+        "class": "custom.SpellToHeroPowerSpell",
+        "target": "OUTPUT"
+      }
     }
   },
   "collectible": true,
