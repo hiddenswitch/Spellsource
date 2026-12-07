@@ -1,5 +1,6 @@
 package net.demilich.metastone.game.decks;
 
+import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.cards.*;
 import net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue;
@@ -137,6 +138,9 @@ public class GameDeck implements Serializable, Cloneable, Deck {
 	}
 
 	public void setHeroCard(Card heroCard) {
+		if (heroCard != null && heroCard.getCardType() != CardType.HERO) {
+			throw new IllegalArgumentException("Deck hero must be a hero card: " + heroCard.getCardId());
+		}
 		this.heroCard = heroCard;
 	}
 
