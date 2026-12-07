@@ -3313,6 +3313,8 @@ public class SpellsourceRareAuditTests extends TestBase {
 		runGym((context, player, opponent) -> {
 			Card s = receiveCard(context, player, "spell_lunstone");
 			playCard(context, player, s);
+			s.moveOrAddTo(context, Zones.REMOVED_FROM_PLAY);
+			playCard(context, opponent, "spell_revelation");
 			Minion enemy = playMinionCard(context, opponent, "minion_neutral_test_1");
 			Minion mage = playMinionCard(context, player, "minion_ebon_marshmage");
 			context.endTurn();
