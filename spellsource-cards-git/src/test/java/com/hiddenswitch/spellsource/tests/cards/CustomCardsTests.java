@@ -3059,6 +3059,32 @@ public class CustomCardsTests extends TestBase {
 	}
 
 	@Test
+	public void testWhispersCopiesFifiModifiedDeckUnit() {
+		runGym((context, player, opponent) -> {
+			Card original = putOnTopOfDeck(context, player, "minion_test_3_2_fae");
+			var handle = overrideRandomCard(context, "minion_test_dodge");
+			Card fifi = receiveCard(context, player, "minion_fifi_fizzlewarp");
+			context.getLogic().fireGameEvent(new GameStartEvent(context, player));
+			handle.stop();
+			context.getLogic().discardCard(player, fifi);
+
+			Card deckCard = player.getDeck().get(0);
+			assertEquals(original.getName(), deckCard.getName());
+			playCard(context, player, "spell_whispers_of_ruin");
+			assertEquals(1, player.getDeck().size());
+			assertEquals(1, player.getHand().size());
+			Card copy = player.getHand().get(0);
+			assertNotEquals(deckCard.getId(), copy.getId());
+			assertEquals(deckCard.getName(), copy.getName());
+			assertEquals(deckCard.getBaseAttack(), copy.getBaseAttack());
+			assertEquals(deckCard.getBaseHp(), copy.getBaseHp());
+			assertEquals(deckCard.getBaseManaCost(), copy.getBaseManaCost());
+			assertEquals(Race.FAE, copy.getRace());
+			assertTrue(playMinionCard(context, player, copy).hasAttribute(Attribute.DIVINE_SHIELD));
+		});
+	}
+
+	@Test
 	public void testFifiFizzlewarp() {
 		// Test that cards that have race-filtered battlecries work correctly after Fifi Fizzlewarp
 		runGym((context, player, opponent) -> {
