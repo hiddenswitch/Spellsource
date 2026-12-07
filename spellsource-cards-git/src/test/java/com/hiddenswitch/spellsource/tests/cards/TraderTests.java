@@ -1,6 +1,7 @@
 package com.hiddenswitch.spellsource.tests.cards;
 
 import net.demilich.metastone.game.cards.Card;
+import net.demilich.metastone.game.cards.CardArrayList;
 import net.demilich.metastone.game.cards.CardCatalogue;
 import net.demilich.metastone.game.decks.FixedCardsDeckFormat;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
@@ -12,6 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
+import java.util.List;
+
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +41,35 @@ public class TraderTests extends TestBase {
 			player.setMana(legendaryCost);
 			playCard(context, player, legendary);
 			assertEquals(1, player.getMana(), "gained 1 mana from randomly casting a card");
+		});
+	}
+
+	@Test
+	public void testUusyaiEarwormAfterHoffisOpener() {
+		runGym((context, player, opponent) -> {
+			putOnTopOfDeck(context, player, "minion_uusyai_the_illustrious");
+			context.getLogic().fireGameEvent(new GameStartEvent(context, player));
+			Card legendary = receiveCard(context, player, "minion_test_legendary");
+			context.setDeckFormat(new FixedCardsDeckFormat("spell_test_gain_1_mana"));
+			playCard(context, player, "minion_hoffis_the_dunewalker");
+			Minion enemy = playMinionCard(context, opponent, 1, 3);
+
+			// Earworm was made uncollectible. Restore only the random spell pool for this replay.
+			var format = new FixedCardsDeckFormat("spell_earworm");
+			context.setDeckFormat(format);
+			var catalogue = context.getCardCatalogue();
+			assertTrue(catalogue.query(format).isEmpty());
+			var historical = mock(CardCatalogue.class, delegatesTo(catalogue));
+			doReturn(new CardArrayList(List.of(catalogue.getCardById("spell_earworm"))))
+					.when(historical).query(format);
+			context.setCardCatalogue(historical);
+
+			playCard(context, player, legendary);
+			assertTrue(player.getMinions().contains(enemy), "Earworm takes the opposing unit");
+			assertTrue(opponent.getMinions().isEmpty());
+			assertTrue(player.getMinions().stream().anyMatch(m -> m.getSourceCard().getId() == legendary.getId()),
+					"The enchanted legendary survives its random cast");
+			assertEquals(1, player.getMinions().stream().filter(m -> m.getSourceCard().getCardId().equals("token_sandpile")).count());
 		});
 	}
 
