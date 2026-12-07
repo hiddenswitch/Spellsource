@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "BLUEGREY",
   "rarity": "FREE",
-  "description": "Give a unit +3/+0 and Hidden for a turn.",
+  "description": "Give a unit +3/+0 and Hidden.",
   "targetSelection": "MINIONS",
   "spell": {
     "class": "MetaSpell",
@@ -17,10 +17,6 @@
       {
         "class": "AddAttributeSpell",
         "attribute": "STEALTH",
-        "revertTrigger": {
-          "class": "TurnStartTrigger",
-          "targetPlayer": "SELF"
-        },
         "name": "Smoke Flash"
       }
     ]
