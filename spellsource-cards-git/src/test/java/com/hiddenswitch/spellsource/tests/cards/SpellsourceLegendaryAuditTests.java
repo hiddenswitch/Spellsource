@@ -956,11 +956,14 @@ public class SpellsourceLegendaryAuditTests extends TestBase {
 		// The Pyrite Monarch: Opener: If you played 10 Elementals this game, fill your hand with Artifacts.
 		// The Diamond Sultan: Opener: If you've played 5 Artifacts this game, replace your Skill with "Source an Artifact".
 		runGym((context, player, opponent) -> {
+			var monarch = receiveCard(context, player, "minion_the_pyrite_monarch");
 			for (int i = 0; i < 10; i++) {
+				assertFalse(context.getLogic().conditionMet(player.getId(), monarch), "Elementals played: " + i);
 				Minion e = playMinionCard(context, player, "minion_alemental");
 				destroy(context, e);
 			}
-			playMinionCard(context, player, "minion_the_pyrite_monarch");
+			assertTrue(context.getLogic().conditionMet(player.getId(), monarch));
+			playCard(context, player, monarch);
 			assertEquals(10, player.getHand().size());
 			assertTrue(player.getHand().stream().allMatch(c -> c.hasAttribute(Attribute.ARTIFACT)));
 
