@@ -18,12 +18,10 @@
         "class": "ReceiveCardSpell",
         "cardFilter": {
           "class": "CardFilter",
-          "attribute": "PLAYED_FROM_HAND_OR_DECK",
-          "cardType": "SPELL",
-          "operation": "HAS"
+          "cardType": "SPELL"
         },
         "cardSource": {
-          "class": "GraveyardCardsSource",
+          "class": "PlayedCardsSource",
           "targetPlayer": "SELF"
         },
         "targetPlayer": "SELF"
