@@ -432,10 +432,15 @@ public class SpellsourceLegendaryAuditTests extends TestBase {
 			shuffleToDeck(context, player, "minion_neutral_test");
 			playCard(context, player, "spell_dream_of_ascendance");
 
+			Card stars = receiveCard(context, player, "token_the_stars_are_falling");
+			int startingCost = costOf(context, player, stars);
 			int oppHp = opponent.getHero().getHp();
 			playCard(context, player, soar, opponent.getHero());
 			assertEquals(oppHp - 2, opponent.getHero().getHp());
-			assertEquals(1, player.getHand().size(), "Firebolt should also draw a card");
+			assertEquals(startingCost - 1, costOf(context, player, stars));
+			assertEquals(2, player.getHand().size(), "Firebolt should also draw a card");
+			playCard(context, opponent, "token_firebolt", player.getHero());
+			assertEquals(startingCost - 1, costOf(context, player, stars));
 		});
 	}
 
