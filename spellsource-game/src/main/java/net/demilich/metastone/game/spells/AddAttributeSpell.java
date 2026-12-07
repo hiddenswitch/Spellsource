@@ -130,7 +130,7 @@ public class AddAttributeSpell extends Spell {
 		condition.put(ConditionArg.OPERATION, ComparisonOperation.GREATER_OR_EQUAL);
 		condition.put(ConditionArg.VALUE2, context.getTurn() + player.getAttributeValue(Attribute.HIDDEN_DURATION) - 1);
 		var trigger = TurnEndTrigger.create(TargetPlayer.BOTH);
-		trigger.put(EventTriggerArg.FIRE_CONDITION, condition.create());
+		trigger.put(EventTriggerArg.QUEUE_CONDITION, condition.create());
 		var timed = desc.cloneAndUnfreeze();
 		var expiry = desc.containsKey(SpellArg.REVERT_TRIGGER) ? SpellArg.SECOND_REVERT_TRIGGER : SpellArg.REVERT_TRIGGER;
 		timed.put(expiry, trigger);
