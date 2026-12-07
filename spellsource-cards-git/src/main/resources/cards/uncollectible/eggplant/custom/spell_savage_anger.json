@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "EGGPLANT",
   "rarity": "FREE",
-  "description": "The next unit you summon this turn has +4 Attack.",
+  "description": "The next unit you summon this turn has +4/+0.",
   "targetSelection": "NONE",
   "spell": {
     "class": "AddEnchantmentSpell",

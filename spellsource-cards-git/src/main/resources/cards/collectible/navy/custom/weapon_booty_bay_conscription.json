@@ -6,7 +6,7 @@
   "damage": 0,
   "durability": 3,
   "rarity": "EPIC",
-  "description": "Whenever you summon a Spirit, give it +1 Health.",
+  "description": "Whenever you summon a Spirit, give it +0/+1.",
   "trigger": {
     "eventTrigger": {
       "class": "MinionSummonedTrigger",

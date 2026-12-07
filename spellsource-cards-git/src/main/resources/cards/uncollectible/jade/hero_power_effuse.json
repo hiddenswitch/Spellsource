@@ -5,7 +5,7 @@
   "type": "HERO_POWER",
   "heroClass": "JADE",
   "rarity": "FREE",
-  "description": "Restore #1 Health. +1 Attack this turn.",
+  "description": "Restore #1 Health. +1/+0 this turn.",
   "targetSelection": "ANY",
   "spell": {
     "class": "HeroPowerSpell",

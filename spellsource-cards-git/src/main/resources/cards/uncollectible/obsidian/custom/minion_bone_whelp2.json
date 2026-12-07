@@ -7,7 +7,7 @@
   "baseHp": 1,
   "rarity": "COMMON",
   "race": "DRAGON",
-  "description": "Your other units have +1 Attack.",
+  "description": "Your other units have +1/+0.",
   "aura": {
     "class": "BuffAura",
     "target": "OTHER_FRIENDLY_MINIONS",

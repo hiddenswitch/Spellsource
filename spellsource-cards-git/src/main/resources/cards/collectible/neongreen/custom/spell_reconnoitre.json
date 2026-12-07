@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "NEONGREEN",
   "rarity": "FREE",
-  "description": "Summon two 0/2 Xenodrones, then give your Xenodrones +1 Attack.",
+  "description": "Summon two 0/2 Xenodrones, then give your Xenodrones +1/+0.",
   "targetSelection": "NONE",
   "spell": {
     "class": "MetaSpell",

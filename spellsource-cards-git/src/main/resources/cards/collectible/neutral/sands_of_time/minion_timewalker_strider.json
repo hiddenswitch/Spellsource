@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 2,
   "rarity": "COMMON",
-  "description": "After this attacks, gain +2 Attack.",
+  "description": "After this attacks, gain +2/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "AfterPhysicalAttackTrigger",

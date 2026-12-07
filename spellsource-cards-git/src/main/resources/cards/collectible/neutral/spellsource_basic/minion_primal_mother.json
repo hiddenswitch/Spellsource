@@ -6,7 +6,7 @@
   "baseAttack": 3,
   "baseHp": 3,
   "rarity": "COMMON",
-  "description": "Dash. After this attacks and kills a unit, gain +3 Health.",
+  "description": "Dash. After this attacks and kills a unit, gain +0/+3.",
   "trigger": {
     "eventTrigger": {
       "class": "AfterPhysicalAttackTrigger",

@@ -6,7 +6,7 @@
   "baseAttack": 4,
   "baseHp": 4,
   "rarity": "EPIC",
-  "description": "Dash. Opener: Gain +2 Attack if you have a Demon. Repeat with +2 Health for Dragons.",
+  "description": "Dash. Opener: Gain +2/+0 if you have a Demon. Repeat with +0/+2 for Dragons.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

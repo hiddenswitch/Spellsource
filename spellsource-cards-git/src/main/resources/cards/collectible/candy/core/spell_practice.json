@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "CANDY",
   "rarity": "COMMON",
-  "description": "Give a unit +3 Attack.",
+  "description": "Give a unit +3/+0.",
   "targetSelection": "MINIONS",
   "spell": {
     "class": "BuffSpell",

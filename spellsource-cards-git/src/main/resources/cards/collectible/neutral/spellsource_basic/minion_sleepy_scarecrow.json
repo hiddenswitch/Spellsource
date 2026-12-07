@@ -6,7 +6,7 @@
   "baseAttack": 0,
   "baseHp": 3,
   "rarity": "COMMON",
-  "description": "Guard. Whenever this takes damage, gain +2 Attack.",
+  "description": "Guard. Whenever this takes damage, gain +2/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "DamageReceivedTrigger",

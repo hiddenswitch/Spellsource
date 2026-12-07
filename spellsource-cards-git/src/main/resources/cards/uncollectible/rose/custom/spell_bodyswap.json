@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "ROSE",
   "rarity": "EPIC",
-  "description": "Give a unit +10 Health. Swap its Health with your champion's Health.",
+  "description": "Give a unit +0/+10. Swap its Health with your champion's Health.",
   "targetSelection": "MINIONS",
   "spell": {
     "class": "MetaSpell",

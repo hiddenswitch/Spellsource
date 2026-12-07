@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 1,
   "rarity": "RARE",
-  "description": "Opener: Give an allied Dragon +2 Health.",
+  "description": "Opener: Give an allied Dragon +0/+2.",
   "battlecry": {
     "targetSelection": "FRIENDLY_MINIONS",
     "spell": {

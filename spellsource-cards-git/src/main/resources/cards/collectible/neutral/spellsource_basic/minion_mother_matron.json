@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "FREE",
   "race": "FAE",
-  "description": "Your other Fae have +1 Attack.",
+  "description": "Your other Fae have +1/+0.",
   "aura": {
     "class": "BuffAura",
     "target": "OTHER_FRIENDLY_MINIONS",

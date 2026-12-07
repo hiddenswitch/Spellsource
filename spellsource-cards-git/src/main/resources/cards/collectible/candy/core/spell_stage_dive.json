@@ -7,7 +7,7 @@
   "name": "Stage Dive",
   "rarity": "EPIC",
   "heroClass": "CANDY",
-  "description": "Give a unit +3 Attack and Immune this turn.",
+  "description": "Give a unit +3/+0 and Immune this turn.",
   "targetSelection": "MINIONS",
   "spell": {
     "class": "MetaSpell",

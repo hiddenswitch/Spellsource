@@ -5,7 +5,7 @@
   "type": "HERO_POWER",
   "heroClass": "NEONGREEN",
   "rarity": "FREE",
-  "description": "Give your Xenodrones +1 Attack, then summon a 0/1 Xenodrone.",
+  "description": "Give your Xenodrones +1/+0, then summon a 0/1 Xenodrone.",
   "targetSelection": "NONE",
   "spell": {
     "class": "HeroPowerSpell",

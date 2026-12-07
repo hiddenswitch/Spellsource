@@ -6,7 +6,7 @@
   "baseAttack": 1,
   "baseHp": 4,
   "rarity": "COMMON",
-  "description": "Whenever Health is Drained, gain +1 Attack.",
+  "description": "Whenever Health is Drained, gain +1/+0.",
   "trigger": {
     "eventTrigger": {
       "class": "DrainTrigger"

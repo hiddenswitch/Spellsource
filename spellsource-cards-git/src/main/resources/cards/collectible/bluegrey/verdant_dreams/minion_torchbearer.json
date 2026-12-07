@@ -7,7 +7,7 @@
   "baseHp": 1,
   "rarity": "COMMON",
   "race": "DEMON",
-  "description": "Opener: Give your champion +2 Attack this turn.",
+  "description": "Opener: Give your champion +2/+0 this turn.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

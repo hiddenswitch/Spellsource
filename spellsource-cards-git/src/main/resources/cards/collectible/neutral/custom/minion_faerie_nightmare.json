@@ -7,7 +7,7 @@
   "baseHp": 1,
   "rarity": "COMMON",
   "race": "DRAGON",
-  "description": "Opener: If you're holding a Dragon, gain +2 Health.",
+  "description": "Opener: If you're holding a Dragon, gain +0/+2.",
   "battlecry": {
     "condition": {
       "class": "HoldsCardCondition",

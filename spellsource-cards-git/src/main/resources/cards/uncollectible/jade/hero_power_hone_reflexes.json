@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "JADE",
   "rarity": "FREE",
-  "description": "Gain +3 Attack this turn.",
+  "description": "Gain +3/+0 this turn.",
   "spell": {
     "class": "HeroPowerSpell",
     "spell": {

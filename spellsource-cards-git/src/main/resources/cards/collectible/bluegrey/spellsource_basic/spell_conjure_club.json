@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "BLUEGREY",
   "rarity": "FREE",
-  "description": "Give your champion +3 Attack this turn.",
+  "description": "Give your champion +3/+0 this turn.",
   "targetSelection": "NONE",
   "spell": {
     "class": "TemporaryAttackSpell",

@@ -7,7 +7,7 @@
   "baseHp": 1,
   "rarity": "COMMON",
   "race": "SPIRIT",
-  "description": "Opener: Give your other Spirits +1 Attack.",
+  "description": "Opener: Give your other Spirits +1/+0.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {
