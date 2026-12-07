@@ -1598,9 +1598,15 @@ public class SpellsourceEpicAuditTests extends TestBase {
 	@Test
 	public void testSpellDreamOfAdaptation() {
 		runGym((context, player, opponent) -> {
-			receiveCard(context, player, "spell_high_note"); // 1-cost spell
+			receiveCard(context, player, "spell_high_note");
+			receiveCard(context, player, "spell_pacify");
+			overrideDiscover(context, player, actions -> {
+				assertEquals(2, actions.size());
+				return actions.stream().filter(action -> action.getCard().getCardId().equals("spell_high_note")).findFirst().orElseThrow();
+			});
 			playCard(context, player, "spell_dream_of_adaptation");
-			assertEquals(0, player.getHand().size());
+			assertEquals(1, player.getHand().size());
+			assertEquals("spell_pacify", player.getHand().get(0).getCardId());
 			assertEquals("High Note", player.getHeroPowerZone().get(0).getName());
 		});
 	}

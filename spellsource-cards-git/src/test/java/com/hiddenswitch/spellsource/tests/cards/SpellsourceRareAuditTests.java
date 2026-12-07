@@ -4027,8 +4027,10 @@ public class SpellsourceRareAuditTests extends TestBase {
 		runGym((context, player, opponent) -> {
 			shuffleToDeck(context, player, "minion_neutral_test_1");
 			shuffleToDeck(context, player, "minion_neutral_test_6_7");
+			shuffleToDeck(context, player, "minion_neutral_test_6_7");
 			playCard(context, player, "spell_tainted_grasp");
-			assertEquals(1, player.getHand().size());
+			assertEquals(2, player.getHand().size());
+			assertEquals(1, player.getDeck().size());
 			assertEquals("minion_neutral_test_6_7", player.getHand().get(0).getCardId());
 		});
 	}
