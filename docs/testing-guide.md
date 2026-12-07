@@ -131,3 +131,15 @@ Server coverage can be run with `./gradlew.bat :spellsource-server:test --tests 
 The current Vert.x gRPC code generator requires JDK 24 or newer. On Windows, set `JAVA_HOME` to a JDK 24 installation before running Gradle.
 
 For manual restart/restore testing, start the stack once with `./gradlew.bat :spellsource-server:run`. After reaching a checkpoint in a bot match, stop only that Java process with `Ctrl+C`, then run the same command again. PostgreSQL, Redis, Keycloak, and GraphQL stay running through the restart; use `./gradlew.bat :spellsource-server:purgeLocalServices` only when a clean local state is wanted.
+
+## Changing Rogue Run rules
+
+Start with `spellsource-server/src/main/java/com/hiddenswitch/framework/impl/RogueManager.java`. Match completion goes through `handleGameEnd` and `progressRun`. Reward selection, rerolls, upgrades and trashing have their own operations in the same class. Preserve ownership checks on player-triggered mutations and keep changes confined to the run's deck.
+
+The initial storage schema is in `spellsource-server/src/main/resources/db/migration/V12__Rogue.sql`. For a schema change, add a new Flyway migration so existing player runs can be upgraded. If the public request or response changes, update the server GraphQL schema and the matching operations under `spellsource-graphql/graphql`. The Unity run screen consumes these operations in `RogueRunControllerNew`.
+
+Exercise the initial deck, match outcome, reward choice, progress, and isolation from other runs with the server integration tests.
+
+```sh
+./gradlew :spellsource-server:test --tests '*RogueRunTests'
+```
