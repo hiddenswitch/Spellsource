@@ -15,12 +15,22 @@ public final class TriggerFired implements Notification {
 
 	private final WeakReference<Enchantment> enchantment;
 	private final EntityReference eventTarget;
-	private final WeakReference<Entity> source;
+	private final EntityReference hostReference;
+	private final Entity source;
 
 	public TriggerFired(GameContext context, Enchantment enchantment) {
 		this.enchantment = new WeakReference<>(enchantment);
-		this.source = new WeakReference<>(context.resolveSingleTarget(enchantment.getHostReference()));
+		this.hostReference = enchantment.getHostReference();
+		Entity host = hostReference == null ? null : context.resolveSingleTarget(hostReference);
+		this.source = host == null ? null : host.clone();
+		if (source != null) {
+			source.freeze();
+		}
 		this.eventTarget = context.getEventTargetStack().peek();
+	}
+
+	public EntityReference getHostReference() {
+		return hostReference;
 	}
 
 	public Enchantment getEnchantment() {
@@ -29,7 +39,7 @@ public final class TriggerFired implements Notification {
 
 	@Override
 	public Entity getSource() {
-		return source.get();
+		return source;
 	}
 
 	@Override
