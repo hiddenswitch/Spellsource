@@ -2,6 +2,7 @@ package com.hiddenswitch.spellsource.tests.cards;
 
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
 import net.demilich.metastone.game.cards.Attribute;
+import net.demilich.metastone.game.decks.FixedCardsDeckFormat;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.entities.minions.Minion;
 import net.demilich.metastone.game.spells.trigger.Opener;
@@ -421,6 +422,27 @@ public class SpellsourceLegendaryAuditTests extends TestBase {
 			destroy(context, sybil);
 			assertEquals(10, player.getDeck().size());
 			assertTrue(player.getDeck().stream().allMatch(c -> "token_the_stars_are_falling".equals(c.getCardId())));
+		});
+	}
+
+	@Test
+	public void testTransmogrifterActivatesGuardWithoutTriggeringOpener() {
+		runGym((context, player, opponent) -> {
+			context.setDeckFormat(new FixedCardsDeckFormat("minion_saloon_barkeep"));
+			putOnTopOfDeck(context, player, "spell_lunstone");
+			playCard(context, player, "weapon_the_transmogrifter");
+
+			for (int i = 0; i < 2; i++) {
+				Minion transformed = playMinionCard(context, player, "token_knight");
+				assertEquals("minion_saloon_barkeep", transformed.getSourceCard().getCardId());
+				assertTrue(transformed.hasAttribute(Attribute.TAUNT));
+				playMinionCard(context, player, "minion_neutral_test");
+				assertEquals(1, player.getDeck().size(), "Transforming or playing the next unit must not draw");
+			}
+
+			playMinionCard(context, player, "minion_saloon_barkeep");
+			assertTrue(player.getDeck().isEmpty(), "Playing the Barkeep itself triggers its opener");
+			assertEquals("spell_lunstone", player.getHand().get(0).getCardId());
 		});
 	}
 
