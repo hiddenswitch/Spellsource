@@ -1576,6 +1576,8 @@ public enum Attribute {
 	FORMAT_RULES_APPLIED,
 	/** Number of turn ends that Hidden lasts in this format. */
 	HIDDEN_DURATION,
+	/** Maximum number of units this player may have on the battlefield. */
+	MAX_BOARD_SIZE,
 	/**
 	 * The last attribute specially marked as unused, for enumeration purposes.
 	 */

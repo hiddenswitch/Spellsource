@@ -14,7 +14,7 @@ public class CanSummonCondition extends Condition {
 	}
 
 	@Override
-	public boolean isFulfilled(GameContext context, Player player, Entity source, Entity target) {
+	protected boolean isFulfilled(GameContext context, Player player, ConditionDesc desc, Entity source, Entity target) {
 		return context.getLogic().canSummonMoreMinions(player);
 	}
 

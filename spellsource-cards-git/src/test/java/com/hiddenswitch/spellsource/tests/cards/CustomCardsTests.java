@@ -28,6 +28,8 @@ import net.demilich.metastone.game.spells.desc.SpellDesc;
 import net.demilich.metastone.game.spells.desc.source.CardSourceArg;
 import net.demilich.metastone.game.spells.desc.source.CardSourceDesc;
 import net.demilich.metastone.game.spells.desc.source.TopCardsOfDeckSource;
+import net.demilich.metastone.game.spells.desc.valueprovider.MaxBoardSizeValueProvider;
+import net.demilich.metastone.game.spells.desc.valueprovider.ValueProviderDesc;
 import net.demilich.metastone.game.targeting.EntityReference;
 import net.demilich.metastone.game.targeting.TargetSelection;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones;
@@ -50,6 +52,36 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Execution(ExecutionMode.CONCURRENT)
 public class CustomCardsTests extends TestBase {
+
+	@Test
+	public void formatRuleSetsBoardCapacityForBothPlayers() {
+		var standard = getDefaultFormat();
+		var rules = new ArrayList<>(standard.getRuleCardsList());
+		rules.add("enchantment_rule_six_unit_battlefield");
+		var smaller = standard.clone().setRuleCards(rules.toArray(String[]::new));
+		for (var format : List.of(smaller, standard)) {
+			var context = createContext(HeroClass.TEST, HeroClass.TEST, true, format);
+			var logic = context.getLogic();
+			int capacity = format == smaller ? 6 : 7;
+			for (var player : context.getPlayers()) {
+				for (int index = 0; index < capacity; index++) {
+					var unit = context.getCardById("minion_neutral_test").minion();
+					assertTrue(logic.summon(player.getId(), unit, player, -1, false));
+				}
+				assertFalse(logic.canSummonMoreMinions(player));
+				var inHand = receiveCard(context, player, "minion_neutral_test");
+				player.setMana(10);
+				assertFalse(logic.canPlayCard(player, inHand));
+				assertFalse(logic.summon(player.getId(), context.getCardById("minion_neutral_test").minion(), player, -1, false));
+				var value = new ValueProviderDesc(MaxBoardSizeValueProvider.class).create();
+				assertEquals(capacity, value.getValue(context, player, null, player));
+				destroy(context, player.getMinions().get(0));
+				assertTrue(logic.canPlayCard(player, inHand));
+				playMinionCard(context, player, "permanent_formless_wormhole");
+				assertEquals(capacity - 1, player.getMinions().size(), "Formless Wormhole destroys itself on a full board");
+			}
+		}
+	}
 
 	@Test
 	public void testVohkrovanis() {

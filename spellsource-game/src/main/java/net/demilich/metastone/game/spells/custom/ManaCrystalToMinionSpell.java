@@ -5,7 +5,6 @@ import net.demilich.metastone.game.Player;
 import net.demilich.metastone.game.cards.Card;
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
 import net.demilich.metastone.game.entities.Entity;
-import net.demilich.metastone.game.logic.GameLogic;
 import net.demilich.metastone.game.spells.SpellUtils;
 import net.demilich.metastone.game.spells.SummonSpell;
 import net.demilich.metastone.game.spells.desc.SpellDesc;
@@ -19,7 +18,7 @@ public class ManaCrystalToMinionSpell extends SummonSpell {
 		int maxMana = player.getMaxMana();
 		int summonCount = 0;
 		// Summon minions per summoncount
-		while (player.getMinions().size() < GameLogic.MAX_MINIONS && maxMana > 0) {
+		while (context.getLogic().canSummonMoreMinions(player) && maxMana > 0) {
 			Card card = SpellUtils.getCard(context, desc);
 			if (card.getCardType() != CardType.MINION) {
 				throw new UnsupportedOperationException("not a minion");
