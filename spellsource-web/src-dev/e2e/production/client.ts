@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page, type WebSocket } from "@playwright/test";
+import { expect, test as base, type APIRequestContext, type Page, type WebSocket } from "@playwright/test";
 
 /**
  * Helpers for driving the Unity WebGL client through playwright. The client
@@ -143,7 +143,8 @@ export async function currentGameId(request: APIRequestContext, origin: string, 
  * Play as Guest, then Single Player with the first starter deck, and return
  * once the client has connected to the created game.
  */
-export async function driveGuestIntoMatch(page: Page, graphql: Awaited<ReturnType<typeof watchGraphQL>>, touch = false) {
+async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof watchGraphQL>>, touch: boolean,
+  onAccountCreated: (origin: string, token: string) => void) {
   const click = async (fx: number, fy: number) => {
     const bounds = await page.locator("canvas").boundingBox();
     if (!bounds) throw new Error("The game canvas is not visible");
@@ -170,6 +171,7 @@ export async function driveGuestIntoMatch(page: Page, graphql: Awaited<ReturnTyp
   );
   const userId: string = created.userEntity.id;
   const token: string = created.accessToken.token;
+  onAccountCreated(graphql.origin, token);
 
   // Canvas screens can be visible before accepting input. Retry the menu/deck
   // selection until the real game connection confirms that setup completed.
@@ -189,3 +191,27 @@ export async function driveGuestIntoMatch(page: Page, graphql: Awaited<ReturnTyp
   await page.waitForTimeout(5_000); // let the mulligan render so the match is genuinely under way
   return { userId, token };
 }
+
+type DriveGuestIntoMatch = (page: Page, graphql: Awaited<ReturnType<typeof watchGraphQL>>, touch?: boolean)
+  => Promise<{ userId: string; token: string }>;
+
+export const test = base.extend<{ driveGuestIntoMatch: DriveGuestIntoMatch }>({
+  driveGuestIntoMatch: async ({ request }, use) => {
+    const guests: { origin: string; token: string }[] = [];
+    await use((page, graphql, touch = false) =>
+      startGuestMatch(page, graphql, touch, (origin, token) => guests.push({ origin, token })));
+
+    // Bot matches have no inactivity timeout. Release each new guest's match
+    // even if an assertion failed, the tab closed, or setup stopped at mulligan.
+    for (const { origin, token } of guests) {
+      if (!await currentGameId(request, origin, token)) continue;
+      const response = await request.post(`${origin}/graphql`, {
+        headers: { Authorization: `Bearer ${token}` },
+        data: { query: "mutation { concedeGame }" },
+      });
+      expect(response.ok()).toBeTruthy();
+      expect((await response.json()).data?.concedeGame).toBe(true);
+      await expect.poll(() => currentGameId(request, origin, token)).toBeFalsy();
+    }
+  },
+});

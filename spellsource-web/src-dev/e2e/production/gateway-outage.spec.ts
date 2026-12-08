@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { promises as dns } from "node:dns";
 import { graphqlHosts } from "./hosts";
 import { acceptedClients, addToxic, clearToxics, dockerAvailable, hostResolverRules, setEnabled, startToxiproxy, stopToxiproxy } from "./toxiproxy";
-import { currentGameId, driveGuestIntoMatch, waitForClient, watchConsole, watchGraphQL, watchSockets } from "./client";
+import { currentGameId, test, waitForClient, watchConsole, watchGraphQL, watchSockets } from "./client";
 
 /**
  * Network resilience of the browser client during a match, measured through a
@@ -46,7 +46,7 @@ test.describe("gateway outage during a match", () => {
   test.afterEach(() => clearToxics());
 
   for (const scenario of ["reset", "closed", "blackhole", "offline", "lookup-failure"] as const) {
-    test(`${scenario}: reconnecting screen appears promptly and the match resumes`, async ({ page, request }, testInfo) => {
+    test(`${scenario}: reconnecting screen appears promptly and the match resumes`, async ({ page, request, driveGuestIntoMatch }, testInfo) => {
       test.setTimeout(6 * 60_000);
       const graphql = await watchGraphQL(page);
       const console_ = watchConsole(page);
