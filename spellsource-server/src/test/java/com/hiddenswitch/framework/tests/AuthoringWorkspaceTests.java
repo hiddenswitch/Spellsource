@@ -615,13 +615,18 @@ public class AuthoringWorkspaceTests {
 							.put("n", base64UrlUnsigned(pub.getModulus()))
 							.put("e", base64UrlUnsigned(pub.getPublicExponent()))));
 
+			var keys = jwksJson.getJsonArray("keys");
+			for (int i = 2; i <= 17; i++) {
+				keys.add(keys.getJsonObject(0).copy().put("kid", "test-rs256-kid-" + i));
+			}
+
 			try (Connection conn = DriverManager.getConnection(jdbcUrl, "admin", "password");
 			     PreparedStatement ps = conn.prepareStatement("SELECT auth.sync_keycloak_jwks(?::jsonb, ?)")) {
 				ps.setString(1, jwksJson.encode());
 				ps.setString(2, issuer);
 				try (ResultSet rs = ps.executeQuery()) {
 					assertTrue(rs.next());
-					assertEquals(1, rs.getInt(1));
+					assertEquals(keys.size(), rs.getInt(1));
 				}
 			}
 
