@@ -4,6 +4,7 @@ import com.hiddenswitch.framework.*;
 import com.hiddenswitch.framework.impl.ClusteredGames;
 import com.hiddenswitch.framework.impl.RogueManager;
 import com.hiddenswitch.framework.impl.ServerGameContext;
+import com.hiddenswitch.framework.schema.spellsource.enums.RogueRunState;
 import com.hiddenswitch.framework.schema.spellsource.tables.pojos.MatchmakingQueues;
 import com.hiddenswitch.framework.tests.impl.FrameworkTestBase;
 import com.hiddenswitch.spellsource.rpc.Spellsource;
@@ -729,7 +730,7 @@ public class GraphQLTests extends FrameworkTestBase {
 	// ── Rogue Tests ──────────────────────────────────────────────
 
 	@Test
-	public void testStartRogueRunViaGraphQL(Vertx vertx, VertxTestContext testContext) {
+	public void testCompleteRogueRunViaGraphQL(Vertx vertx, VertxTestContext testContext) {
 		testVirtual(vertx, testContext, () -> {
 			RogueManager.initCardCatalogue();
 			await(startAll(vertx));
@@ -742,7 +743,17 @@ public class GraphQLTests extends FrameworkTestBase {
 					null, token));
 
 			assertNull(res.getJsonArray("errors"), "should not have errors: " + res);
-			assertNotNull(res.getJsonObject("data").getJsonObject("startRogueRun").getValue("id"));
+			var id = res.getJsonObject("data").getJsonObject("startRogueRun").getValue("id").toString();
+			var variables = new JsonObject().put("id", id);
+			for (int encounter = 1; encounter <= RogueManager.WIN_COUNT; encounter++) {
+				var result = await(graphql(webClient, "mutation($id: BigInt!) { skipBoss(rogueId: $id) { id } }", variables, token));
+				assertNull(result.getJsonArray("errors"), "Encounter " + encounter + ": " + result);
+				assertEquals(id, result.getJsonObject("data").getJsonObject("skipBoss").getValue("id").toString());
+			}
+			var finished = await(RogueManager.getRogueRun(Long.parseLong(id)));
+			assertEquals(RogueManager.WIN_COUNT, finished.getBossesDefeated());
+			assertEquals(RogueRunState.FINISHED, finished.getState());
+			assertNotNull(finished.getEndedAt());
 		});
 	}
 
