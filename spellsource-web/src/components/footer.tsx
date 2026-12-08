@@ -21,6 +21,9 @@ function Footer({ pages }: { pages?: any }) {
             <Link href="https://discord.gg/HmbESh2">Discord</Link>
           </Col>
           <Col xs={"auto"}>
+            <Link href="/privacy">Privacy</Link>
+          </Col>
+          <Col xs={"auto"}>
             <Link href="/contribute">Contribute</Link>
           </Col>
         </Row>
