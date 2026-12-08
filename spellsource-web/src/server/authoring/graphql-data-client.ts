@@ -1,3 +1,4 @@
+import {pngDimensions} from "../../lib/png-dimensions";
 import { randomUUID } from "crypto";
 import { graphqlHost } from "../../lib/config";
 import type {
@@ -1234,30 +1235,22 @@ export class AuthoringGraphQLDataClient {
     entry: ArtVariationBadgeEntry;
   }): Promise<void> {
     try {
+      const entry = params.entry;
+      let width = entry.width, height = entry.height;
+      if (!width || !height) {
+        const {getS3Object} = await import("../../lib/s3-storage");
+        const {body} = await getS3Object({key: `sha256/${entry.sha256}.png`});
+        ({width, height} = pngDimensions(body));
+      }
       await this.executeGraphQL(
-        `mutation RegisterAuthoringArtAsset($input: CreateAuthoringArtAssetInput!) {
-          createAuthoringArtAsset(input: $input) {
+        `mutation RegisterProjectArtAsset($project: UUID!, $entry: JSON!) {
+          registerProjectArtAsset(input: {targetProject: $project, entry: $entry}) {
             authoringArtAsset { sha256 }
           }
         }`,
         {
-          input: {
-            authoringArtAsset: {
-              sha256: params.entry.sha256,
-              projectId: params.projectId,
-              ownerSub: this.auth.userSub,
-              s3Key1X: `sha256/${params.entry.sha256}.png`,
-              s3KeyPreview8X: `preview8x/${params.entry.sha256}.png`,
-              s3KeyRaw: `raw/${params.entry.sha256}.png`,
-              artW: 80,
-              artH: 64,
-              scale: 1,
-              modelUri: params.entry.modelUri,
-              prompt: params.entry.prompt,
-              seed: String(params.entry.seed ?? 0),
-              rankScore: params.entry.rankScore ?? 1.0,
-            },
-          },
+          project: params.projectId,
+          entry: {...entry, width, height, scale: entry.scale ?? (entry.modelUri === "pixel-canvas-editor" ? 1 : 8)},
         }
       );
     } catch (error) {

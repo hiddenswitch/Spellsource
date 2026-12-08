@@ -1,3 +1,4 @@
+import { pngDimensions } from "../../../lib/png-dimensions";
 import { createHash } from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { putS3Object } from "../../../lib/s3-storage";
@@ -54,13 +55,10 @@ export default async function authoringArtUploadHandler(
       : trimmed;
 
   const pngBytes = Buffer.from(rawBase64, "base64");
-  if (
-    pngBytes.length < 24 ||
-    pngBytes[0] !== 0x89 ||
-    pngBytes[1] !== 0x50 ||
-    pngBytes[2] !== 0x4e ||
-    pngBytes[3] !== 0x47
-  ) {
+  let dimensions: {width: number; height: number};
+  try {
+    dimensions = pngDimensions(pngBytes);
+  } catch {
     res.status(400).json({ error: "Payload must be a valid PNG image" });
     return;
   }
@@ -100,6 +98,8 @@ export default async function authoringArtUploadHandler(
         projectId: body.projectId,
         entry: {
           badge: "ASE",
+          ...dimensions,
+          scale: 1,
           sha256,
           artUrl,
           prompt: body.prompt || `Assigned pixel art for ${body.cardKey || "card"}`,
@@ -107,7 +107,7 @@ export default async function authoringArtUploadHandler(
           modelUri: "pixel-canvas-editor",
           createdAt: new Date().toISOString(),
         },
-      }).catch(() => undefined);
+      });
     }
 
     res.status(200).json({ sha256, artUrl });
