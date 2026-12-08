@@ -239,7 +239,7 @@
     "nextStatement": [
       "Source_I"
     ],
-    "tooltip": "Used to make lists of Sources.\n(Remember you can always\nDuplicate with right-click)"
+    "tooltip": "Used to make lists of Sources.\n(To duplicate, choose Actions, then the block.)"
   },
   {
     "type": "Source_GraveyardCardAndActorCardSource",

@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useRef } from "react";
+import React, { forwardRef, useEffect, useRef, useState } from "react";
 import Blockly, { BlocklyOptions, Theme, WorkspaceSvg } from "blockly";
 
 export interface SimpleReactBlocklyProps {
@@ -17,6 +17,9 @@ export interface SimpleReactBlocklyRef {
 export default forwardRef<SimpleReactBlocklyRef, SimpleReactBlocklyProps>((props, ref) => {
   const innerBlocklyDiv = useRef<HTMLDivElement>(null);
 
+  const workspaceRef = useRef<WorkspaceSvg | null>(null);
+  const [choosingActions, setChoosingActions] = useState(false);
+
   const options = props.workspaceConfiguration;
 
   const refreshWorkspace = () => {
@@ -27,6 +30,7 @@ export default forwardRef<SimpleReactBlocklyRef, SimpleReactBlocklyProps>((props
     const scale = workspace.getScale();
     workspace.dispose();
     const newWorkspace = Blockly.inject(innerBlocklyDiv.current!, props.workspaceConfiguration);
+    workspaceRef.current = newWorkspace;
     newWorkspace.addChangeListener(props.workspaceDidChange);
     Blockly.serialization.workspaces.load(state, newWorkspace);
     newWorkspace.setScale(scale);
@@ -40,6 +44,7 @@ export default forwardRef<SimpleReactBlocklyRef, SimpleReactBlocklyProps>((props
 
   useEffect(() => {
     const workspace = Blockly.inject(innerBlocklyDiv.current!, props.workspaceConfiguration);
+    workspaceRef.current = workspace;
     workspace.addChangeListener(props.workspaceDidChange);
     props.init?.(workspace);
 
@@ -63,5 +68,34 @@ export default forwardRef<SimpleReactBlocklyRef, SimpleReactBlocklyProps>((props
     }
   }, [props.workspaceConfiguration?.theme, ref]);
 
-  return <div ref={innerBlocklyDiv} className={props.wrapperDivClassName} />;
+  return (
+    <div className={`${props.wrapperDivClassName} d-flex flex-column`}>
+      <div className="d-flex align-items-center gap-2">
+        <button type="button" className="btn btn-sm btn-secondary" aria-pressed={choosingActions}
+          onClick={() => setChoosingActions(!choosingActions)}>
+          {choosingActions ? "Cancel" : "Actions"}
+        </button>
+        {choosingActions && <span role="status">Choose a block or the workspace.</span>}
+      </div>
+      <div ref={innerBlocklyDiv} className="flex-grow-1" style={{ minHeight: 0 }}
+        onPointerDownCapture={(event) => {
+          if (!choosingActions || event.button !== 0) return;
+          // Keep Blockly from starting a drag or copying a flyout block on this gesture.
+          event.stopPropagation();
+          event.preventDefault();
+        }}
+        onClickCapture={(event) => {
+          const workspace = workspaceRef.current;
+          if (!choosingActions || !workspace) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const target = event.target as Element;
+          const id = target.closest("g[data-id]")?.getAttribute("data-id");
+          const block = id && (workspace.getBlockById(id) || workspace.getFlyout()?.getWorkspace().getBlockById(id));
+          (block || workspace).showContextMenu(event.nativeEvent);
+          setChoosingActions(false);
+        }}
+      />
+    </div>
+  );
 });
