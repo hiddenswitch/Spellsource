@@ -1,19 +1,33 @@
-# Apply in a dedicated user-{sub}-sandbox namespace. The web workload uses
-# the dedicated spellsource-authoring-web service account in spellsource.
+# Static Flux-managed authoring sandbox namespace (`spellsource-users`).
+# `spellsource-authoring-web` (in `spellsource`) has zero cluster-scoped permissions
+# and is bound solely to `sandboxclaims`, `sandboxes`, and `pods/exec` inside `spellsource-users`.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spellsource-users
+  labels:
+    app.kubernetes.io/part-of: spellsource-authoring-sandbox
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: sandbox-runner
+  namespace: spellsource-users
+  labels:
+    app.kubernetes.io/part-of: spellsource-authoring-sandbox
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: sandbox-runner
+  name: spellsource-authoring-sandbox-client
+  namespace: spellsource-users
+  labels:
+    app.kubernetes.io/part-of: spellsource-authoring-sandbox
 rules:
   - apiGroups: [extensions.agents.x-k8s.io]
     resources: [sandboxclaims]
-    verbs: [create, get, patch]
+    verbs: [create, get, patch, delete]
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes]
     verbs: [get]
@@ -24,42 +38,44 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: sandbox-runner
+  name: spellsource-authoring-web
+  namespace: spellsource-users
+  labels:
+    app.kubernetes.io/part-of: spellsource-authoring-sandbox
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: sandbox-runner
-subjects:
-  - kind: ServiceAccount
-    name: sandbox-runner
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: mint-sandbox-runner
-rules:
-  - apiGroups: [""]
-    resources: [serviceaccounts/token]
-    resourceNames: [sandbox-runner]
-    verbs: [create]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: mint-sandbox-runner
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: mint-sandbox-runner
+  name: spellsource-authoring-sandbox-client
 subjects:
   - kind: ServiceAccount
     name: spellsource-authoring-web
     namespace: spellsource
 ---
+apiVersion: crd.projectcalico.org/v1
+kind: NetworkPolicy
+metadata:
+  name: spellsource-users-zero-ingress-egress
+  namespace: spellsource-users
+  labels:
+    app.kubernetes.io/part-of: spellsource-authoring-sandbox
+spec:
+  order: 500
+  selector: all()
+  types:
+    - Ingress
+    - Egress
+  ingress:
+    - action: Deny
+  egress:
+    - action: Deny
+---
 apiVersion: extensions.agents.x-k8s.io/v1alpha1
 kind: SandboxTemplate
 metadata:
   name: spellsource-authoring-sandbox
+  namespace: spellsource-users
+  labels:
+    app.kubernetes.io/part-of: spellsource-authoring-sandbox
 spec:
   envVarsInjectionPolicy: Disallowed
   networkPolicyManagement: Managed
@@ -68,6 +84,7 @@ spec:
     egress: []
   podTemplate:
     spec:
+      serviceAccountName: sandbox-runner
       nodeSelector:
         kubernetes.io/os: linux
         kubernetes.io/arch: amd64

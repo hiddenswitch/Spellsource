@@ -31,7 +31,7 @@ test("a path-based operation requires the project sandbox", async () => {
 test("a worker error is reported to the calling chat tool", async () => {
   const worker = new KubernetesAuthoringSandboxClient({userSub: "qa", projectId: "palette"});
   jest.spyOn(worker, "isKubernetesMode").mockReturnValue(true);
-  jest.spyOn(worker as any, "mintTenantSandboxToken").mockResolvedValue("test");
+  jest.spyOn(worker as any, "getSandboxClientBearerToken").mockReturnValue("test");
   jest.spyOn(worker as any, "ensureSandboxReady").mockResolvedValue("worker");
   jest.spyOn(worker as any, "execInSandboxPod").mockResolvedValue(JSON.stringify({
     ok: false, error: "Invalid palette color",
