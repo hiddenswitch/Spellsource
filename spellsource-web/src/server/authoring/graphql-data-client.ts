@@ -1985,10 +1985,45 @@ function unescapeJsonPointer(segment: string): string {
 function applyCardPatchesLocally(baseCardsMap: CardsMap, patches: Rfc6902PatchOp[]): CardsMap {
   const next: CardsMap = JSON.parse(JSON.stringify(baseCardsMap));
   for (const patch of patches) {
-    const parts = patch.path.split("/").filter(Boolean).map(unescapeJsonPointer);
+    const parts = patch.path.replace(/^\//, "").split("/").map(unescapeJsonPointer);
     if (parts[0] !== "cards_map" || !parts[1]) continue;
     const cardKey = parts[1];
-    if (parts.length === 2) {
+    if (parts.length > 4) {
+      const value = patch.op === "remove" ? undefined : JSON.parse(JSON.stringify(patch.value ?? null));
+      let parent: unknown = next;
+      for (const segment of parts.slice(1, -1)) {
+        if (parent === null || typeof parent !== "object" ||
+            (Array.isArray(parent) && !/^(0|[1-9][0-9]*)$/.test(segment)) ||
+            !Object.prototype.hasOwnProperty.call(parent, segment)) {
+          throw new Error(`Missing parent in card patch: ${patch.path}`);
+        }
+        parent = (parent as Record<string, unknown>)[segment];
+      }
+      const key = parts[parts.length - 1];
+      if (Array.isArray(parent)) {
+        const append = key === "-" && patch.op === "add";
+        const index = append ? parent.length : Number(key);
+        if (!append && !/^(0|[1-9][0-9]*)$/.test(key)) {
+          throw new Error(`Invalid array index in card patch: ${patch.path}`);
+        }
+        if (!Number.isSafeInteger(index) || index > parent.length ||
+            (index === parent.length && patch.op !== "add")) {
+          throw new Error(`Invalid array index in card patch: ${patch.path}`);
+        }
+        if (patch.op === "remove") parent.splice(index, 1);
+        else if (patch.op === "add") parent.splice(index, 0, value);
+        else parent[index] = value;
+      } else {
+        if (!parent || typeof parent !== "object" ||
+            (patch.op !== "add" && !Object.prototype.hasOwnProperty.call(parent, key))) {
+          throw new Error(`Missing target in card patch: ${patch.path}`);
+        }
+        if (patch.op === "remove") delete (parent as Record<string, unknown>)[key];
+        else Object.defineProperty(parent, key, {
+          value, enumerable: true, writable: true, configurable: true,
+        });
+      }
+    } else if (parts.length === 2) {
       if (patch.op === "remove") {
         delete next[cardKey];
       } else if (patch.value && typeof patch.value === "object") {
