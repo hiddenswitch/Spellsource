@@ -719,22 +719,21 @@ public class Environment {
 	private static final ConcurrentHashMap<String, String> ART_HASH_BY_NAME = new ConcurrentHashMap<>();
 	private static final java.util.concurrent.atomic.AtomicLong ART_REVISION = new java.util.concurrent.atomic.AtomicLong();
 	private static final AtomicBoolean ART_INDEX_INITIALIZED = new AtomicBoolean(false);
-	private static final AtomicBoolean S3_ART_STORAGE_INITIALIZED = new AtomicBoolean(false);
-	private static final AtomicReference<S3ArtStorage> S3_ART_STORAGE = new AtomicReference<>();
+	private static boolean s3ArtStorageInitialized;
+	private static S3ArtStorage s3ArtStorage;
 
-	public static @Nullable S3ArtStorage resolveS3ArtStorage() {
-		if (S3_ART_STORAGE_INITIALIZED.compareAndSet(false, true)) {
+	public static synchronized @Nullable S3ArtStorage resolveS3ArtStorage() {
+		if (!s3ArtStorageInitialized) {
 			var cfg = S3ArtStorage.Config.fromEnv(System.getenv());
-			if (cfg != null) {
-				S3_ART_STORAGE.compareAndSet(null, new S3ArtStorage(cfg));
-			}
+			s3ArtStorage = cfg == null ? null : new S3ArtStorage(cfg);
+			s3ArtStorageInitialized = true;
 		}
-		return S3_ART_STORAGE.get();
+		return s3ArtStorage;
 	}
 
-	public static void setS3ArtStorageForTesting(@Nullable S3ArtStorage storage) {
-		S3_ART_STORAGE_INITIALIZED.set(true);
-		S3_ART_STORAGE.set(storage);
+	public static synchronized void setS3ArtStorageForTesting(@Nullable S3ArtStorage storage) {
+		s3ArtStorage = storage;
+		s3ArtStorageInitialized = true;
 	}
 
 	public static void evictArtFromMemoryCacheForTesting(@NotNull String hash) {
@@ -779,14 +778,18 @@ public class Environment {
 	public static String registerArt(String name, byte[] pngBytes) {
 		ensureArtIndexInitialized();
 		var hash = Hashing.sha256().hashBytes(pngBytes).toString();
-		ART_BY_HASH.put(hash, pngBytes);
-		if (name != null && !name.isEmpty()) {
-			ART_HASH_BY_NAME.put(name, hash);
-		}
-		ART_REVISION.incrementAndGet();
+		indexRegisteredArt(name, pngBytes, hash);
 		var s3 = resolveS3ArtStorage();
 		if (s3 != null) {
-			Thread.ofVirtual().name("s3-art-upload-" + hash).start(() -> persistArtToS3WithRetry(s3, hash, pngBytes));
+			Thread.ofVirtual().name("s3-art-upload-" + hash).start(() -> {
+				try {
+					persistArtToS3WithRetry(s3, hash, pngBytes);
+				} catch (IOException e) {
+					LOGGER.warn("Failed to persist art sha256/{}.png", hash, e);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			});
 		}
 		return hash;
 	}
@@ -794,40 +797,37 @@ public class Environment {
 	public static Future<String> registerArtDurable(@Nullable String name, byte @NotNull [] pngBytes) {
 		ensureArtIndexInitialized();
 		var hash = Hashing.sha256().hashBytes(pngBytes).toString();
+		var s3 = resolveS3ArtStorage();
+		if (s3 == null) {
+			indexRegisteredArt(name, pngBytes, hash);
+			return Future.succeededFuture(hash);
+		}
+		return executeBlocking(() -> {
+			persistArtToS3WithRetry(s3, hash, pngBytes);
+			indexRegisteredArt(name, pngBytes, hash);
+			return hash;
+		});
+	}
+
+	private static void indexRegisteredArt(@Nullable String name, byte[] pngBytes, String hash) {
 		ART_BY_HASH.put(hash, pngBytes);
 		if (name != null && !name.isEmpty()) {
 			ART_HASH_BY_NAME.put(name, hash);
 		}
 		ART_REVISION.incrementAndGet();
-		var s3 = resolveS3ArtStorage();
-		if (s3 == null) {
-			return Future.succeededFuture(hash);
-		}
-		return executeBlocking(() -> {
-			persistArtToS3WithRetry(s3, hash, pngBytes);
-			return hash;
-		});
 	}
 
-	private static void persistArtToS3WithRetry(@NotNull S3ArtStorage s3, @NotNull String hash, byte @NotNull [] pngBytes) {
-		Exception lastError = null;
-		for (int attempt = 1; attempt <= 3; attempt++) {
+	private static void persistArtToS3WithRetry(S3ArtStorage s3, String hash, byte[] pngBytes)
+			throws IOException, InterruptedException {
+		for (int attempt = 1; ; attempt++) {
 			try {
 				s3.putArt(hash, pngBytes);
 				return;
-			} catch (Exception e) {
-				lastError = e;
-				if (attempt < 3) {
-					try {
-						Thread.sleep(100L * attempt);
-					} catch (InterruptedException ie) {
-						Thread.currentThread().interrupt();
-						break;
-					}
-				}
+			} catch (IOException e) {
+				if (attempt == 3) throw e;
+				Thread.sleep(100L * attempt);
 			}
 		}
-		LOGGER.warn("Failed to persist art sha256/{}.png to S3 after retries", hash, lastError);
 	}
 
 	public static long getArtRevision() {

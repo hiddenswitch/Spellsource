@@ -79,6 +79,8 @@ public class AuthoringWorkspaceTests {
 	@Test
 	void testS3ArtReadThroughSigV4AndLocalFallback() throws Exception {
 		var s3Objects = new ConcurrentHashMap<String, byte[]>();
+		var rejectWrites = new java.util.concurrent.atomic.AtomicBoolean();
+		var failedWrites = new java.util.concurrent.atomic.AtomicInteger();
 		var lastAuthHeader = new AtomicReference<String>();
 
 		HttpServer mockS3 = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -91,8 +93,13 @@ public class AuthoringWorkspaceTests {
 			}
 			if ("PUT".equals(method)) {
 				byte[] body = exchange.getRequestBody().readAllBytes();
-				s3Objects.put(path, body);
-				exchange.sendResponseHeaders(200, -1);
+				if (rejectWrites.get()) {
+					failedWrites.incrementAndGet();
+					exchange.sendResponseHeaders(503, -1);
+				} else {
+					s3Objects.put(path, body);
+					exchange.sendResponseHeaders(200, -1);
+				}
 			} else if ("GET".equals(method)) {
 				byte[] found = s3Objects.get(path);
 				if (found == null) {
@@ -162,6 +169,23 @@ public class AuthoringWorkspaceTests {
 					.putHeader("If-None-Match", "\"" + expectedHash + "\"")
 					.send().toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
 			assertEquals(304, cachedResp.statusCode());
+
+			// A failed replacement must leave the previously saved sprite available.
+			rejectWrites.set(true);
+			byte[] replacement = Arrays.copyOf(fakePng, fakePng.length + 1);
+			String replacementHash = Hashing.sha256().hashBytes(replacement).toString();
+			var revision = Environment.getArtRevision();
+			assertThrows(java.util.concurrent.ExecutionException.class, () ->
+					Environment.registerArtDurable("draft_ember_bolt_icon", replacement)
+							.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS));
+			assertEquals(3, failedWrites.get());
+			assertEquals(expectedHash, Environment.getArtHashByName("draft_ember_bolt_icon"));
+			assertNull(Environment.getArtBytesByHash(replacementHash));
+			assertEquals(revision, Environment.getArtRevision());
+			rejectWrites.set(false);
+			assertEquals(replacementHash, Environment.registerArtDurable("draft_ember_bolt_icon", replacement)
+					.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS));
+			assertEquals(replacementHash, Environment.getArtHashByName("draft_ember_bolt_icon"));
 
 			// Clean fallback when S3 is unconfigured
 			Environment.setS3ArtStorageForTesting(null);

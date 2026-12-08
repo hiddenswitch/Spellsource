@@ -73,7 +73,7 @@ export default async function authoringArtUploadHandler(
         key: `sha256/${sha256}.png`,
         body: pngBytes,
         contentType: "image/png",
-      }).catch(() => undefined);
+      });
     }
 
     // 2. Register durably on spellsource-server (writes S3ArtStorage + Environment ART_BY_HASH + bumps ART_REVISION)
