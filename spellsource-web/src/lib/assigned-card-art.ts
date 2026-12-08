@@ -1,4 +1,4 @@
-import type { AuthoringCardEntry } from "./authoring-types";
+import type { ArtVariationBadgeEntry, AuthoringCardEntry } from "./authoring-types";
 
 export function contentAddressedArtHash(value?: string | null): string | undefined {
   const match = /^(?:([a-f0-9]{64})|\/art\/([a-f0-9]{64})\.png)$/i.exec(value?.trim() ?? "");
@@ -16,4 +16,16 @@ export function assignCardArt(entry: AuthoringCardEntry, reference: string): Aut
     ...(hash !== previous ? {asepriteBase64: null, asepriteUri: null} : {}),
     cardDesc: {...entry.cardDesc, art: {...art, sprite: {...art?.sprite, named: `/art/${hash}.png`}}},
   };
+}
+
+
+// A thread can hold multiple proposals for one card after regeneration.
+export function latestCardArtProposals(badges: Iterable<ArtVariationBadgeEntry>) {
+  const latest = new Map<string, ArtVariationBadgeEntry>();
+  for (const badge of badges) {
+    if (!badge.cardKey) continue;
+    const previous = latest.get(badge.cardKey);
+    if (!previous || previous.createdAt < badge.createdAt) latest.set(badge.cardKey, badge);
+  }
+  return latest;
 }

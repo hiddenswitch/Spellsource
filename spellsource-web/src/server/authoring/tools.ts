@@ -1,5 +1,5 @@
 import { tool } from "ai";
-import { assignCardArt } from "../../lib/assigned-card-art";
+import { assignCardArt, latestCardArtProposals } from "../../lib/assigned-card-art";
 import { referenceEditModelUri } from "../../lib/art-prompt";
 import { z } from "zod";
 import type {
@@ -338,11 +338,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           if (keys.has(cardKey)) throw new Error(`Duplicate card: ${cardKey}`);
           keys.add(cardKey);
         }
-        const existing = new Map<string, ArtVariationBadgeEntry>();
-        for (const badge of Object.values(generationContext.badges ?? {})) {
-          if (badge.cardKey && (!existing.has(badge.cardKey) || existing.get(badge.cardKey)!.createdAt < badge.createdAt))
-            existing.set(badge.cardKey, badge);
-        }
+        const existing = latestCardArtProposals(Object.values(generationContext.badges ?? {}));
         const items: ArtVariationBadgeEntry[] = [];
         for (const [index, { cardKey, brief }] of cards.entries()) {
           const prior = existing.get(cardKey);
