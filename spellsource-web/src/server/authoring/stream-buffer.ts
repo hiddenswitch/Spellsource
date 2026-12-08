@@ -41,6 +41,13 @@ export function allocateArtVariationBadges(
         badges: {},
       };
 
+  if (items.length === 1 && items[0].cardKey && items[0].renderJobId) {
+    const [item] = items;
+    const prior = Object.values(base.badges).find(entry => entry.cardKey === item.cardKey &&
+      entry.renderJobId === item.renderJobId && entry.sha256 === item.sha256);
+    if (prior) return { nextContext: base, allocated: [prior], seriesPrefix: prior.badge.replace(/[0-9]+$/, "") };
+  }
+
   const seriesPrefix = seriesIndexToLetters(base.nextSeriesIndex);
   const allocated: ArtVariationBadgeEntry[] = items.map((item, idx) => {
     const badge = `${seriesPrefix}${idx + 1}`;
