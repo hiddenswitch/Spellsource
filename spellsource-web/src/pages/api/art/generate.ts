@@ -30,6 +30,27 @@ export interface RedisArtJobResult {
     rankScore?: number;
   }[];
   error?: string;
+  statusUrl?: string;
+}
+
+interface WorkerEvent {
+  job_id?: string;
+  event?: string;
+  status?: string;
+  variations?: { sha256: string; art_url: string; seed: number; rank_score?: number }[];
+  urls?: string[];
+  items?: RedisArtJobResult["items"];
+  error?: string;
+}
+
+function terminalArtResult(jobId: string, event: WorkerEvent): RedisArtJobResult | undefined {
+  const status = event.event ?? event.status;
+  if (status === "FAILED") return { jobId, status, urls: [], error: event.error || "Art generation failed" };
+  if (status !== "COMPLETED") return undefined;
+  const items = event.items ?? event.variations?.map(v => ({
+    sha256: v.sha256, url: v.art_url, seed: v.seed, rankScore: v.rank_score,
+  }));
+  return { jobId, status, items, urls: event.urls ?? (items ?? []).map(item => item.url || `/art/${item.sha256}.png`) };
 }
 
 export const ART_JOBS_STREAM_KEY = "spellsource:art:jobs";
@@ -87,7 +108,7 @@ export async function enqueueFlux3RedisArtJob(
     };
 
     if (args.async) {
-      await pubClient.xadd(
+      const entryId = await pubClient.xadd(
         ART_JOBS_STREAM_KEY,
         "*",
         "job_id",
@@ -98,6 +119,7 @@ export async function enqueueFlux3RedisArtJob(
       return {
         jobId,
         status: "QUEUED",
+        statusUrl: `/api/art/generate?entry=${entryId}`,
         urls: [],
       };
     }
@@ -117,33 +139,11 @@ export async function enqueueFlux3RedisArtJob(
 
         subClient.on("message", (ch, rawMessage) => {
           try {
-            const parsed = JSON.parse(rawMessage) as {
-              job_id?: string;
-              event?: string;
-              variations?: { sha256: string; art_url: string; seed: number; rank_score?: number }[];
-              status?: string;
-              urls?: string[];
-              items?: RedisArtJobResult["items"];
-              error?: string;
-            };
-            if (ch === ART_EVENTS_CHANNEL_PREFIX && parsed.job_id !== jobId) return;
-            const status = parsed.event ?? parsed.status;
-            if (status === "COMPLETED") {
-              const items = parsed.items ?? parsed.variations?.map(v => ({
-                sha256: v.sha256, url: v.art_url, seed: v.seed, rankScore: v.rank_score,
-              }));
-              const urls =
-                parsed.urls ??
-                (items ?? []).map((item) => item.url || `/art/${item.sha256}.png`);
-              resolve({
-                jobId,
-                status: "COMPLETED",
-                urls,
-                items,
-              });
-            } else if (status === "FAILED") {
-              reject(new GraphQLError(parsed.error || "flux3-pixel generation failed"));
-            }
+            const event = JSON.parse(rawMessage) as WorkerEvent;
+            if (ch === ART_EVENTS_CHANNEL_PREFIX && event.job_id !== jobId) return;
+            const result = terminalArtResult(jobId, event);
+            if (result?.status === "FAILED") reject(new GraphQLError(result.error!));
+            else if (result) resolve(result);
           } catch {
             // ignore non-terminal status frames
           }
@@ -159,6 +159,31 @@ export async function enqueueFlux3RedisArtJob(
     }
   } finally {
     await pubClient.quit().catch(() => undefined);
+  }
+}
+
+export async function readOwnedArtResult(entry: string, userSub: string): Promise<RedisArtJobResult | null> {
+  const redisUrl = resolveArtRedisUrl();
+  if (!redisUrl || !/^\d+-\d+$/.test(entry)) return null;
+  const redis = new Redis(redisUrl, { maxRetriesPerRequest: 2 });
+  try {
+    const [row] = await redis.xrange(ART_JOBS_STREAM_KEY, entry, entry);
+    if (!row) return null;
+    const fields = row[1];
+    const payloadIndex = fields.findIndex((field, index) => index % 2 === 0 && field === "payload");
+    if (payloadIndex < 0) return null;
+    const payload = JSON.parse(fields[payloadIndex + 1]);
+    if (payload.userSub !== userSub) return null;
+    const raw = await redis.get(`${ART_JOBS_STREAM_KEY}:result:${entry}`);
+    if (!raw) {
+      if (Date.now() - Number(entry.split("-")[0]) >= 86_400_000) {
+        return { jobId: payload.jobId, status: "FAILED", error: "This art request has expired", urls: [] };
+      }
+      return { jobId: payload.jobId, status: "QUEUED", urls: [] };
+    }
+    return terminalArtResult(payload.jobId, JSON.parse(raw)) ?? null;
+  } finally {
+    await redis.quit().catch(() => undefined);
   }
 }
 
@@ -213,6 +238,16 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
   }
 
   try {
+    if (req.method === "GET") {
+      res.setHeader("Cache-Control", "private, no-store");
+      const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId);
+      if (!result) return res.status(404).json({ error: "Art request unavailable" });
+      return res.status(200).json(result);
+    }
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "GET, POST");
+      return res.status(405).end();
+    }
     const parsedBody: ExtendedGenerateArtArgs =
       typeof req.body === "string" ? JSON.parse(req.body) : req.body;
     const result = await generateArt({ ...parsedBody, userSub: userId });
