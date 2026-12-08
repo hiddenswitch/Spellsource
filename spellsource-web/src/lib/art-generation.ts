@@ -59,6 +59,7 @@ export const generateArt = async (p1: any) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        async: true,
         positiveText: promptText("positive_text"),
         negativeText: promptText("negative_text"),
         seed: resolveArtSeed(block.getFieldValue("seed")),
@@ -67,7 +68,17 @@ export const generateArt = async (p1: any) => {
       }),
       signal: request.signal,
     });
-    const result = await response.json();
+    let result = await response.json();
+    if (response.ok && result?.status === "QUEUED") {
+      const statusUrl = result.statusUrl;
+      while (result.status === "QUEUED") {
+        await waitForArtPoll(request.signal);
+        const status = await fetch(statusUrl, { signal: request.signal, cache: "no-store" });
+        result = await status.json();
+        if (!status.ok || result.status === "FAILED") throw new Error(result?.error || "Could not generate card art");
+      }
+      result = result.urls;
+    }
     if (!response.ok || !isArray(result) || !result.length) {
       throw new Error(result?.error || "Could not generate card art");
     }
@@ -81,6 +92,21 @@ export const generateArt = async (p1: any) => {
     }
   }
 };
+
+function waitForArtPoll(signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) throw new DOMException("Art request stopped", "AbortError");
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, 2000);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
 
 async function resolveReferenceArt(reference: Blockly.Block, signal: AbortSignal) {
   const source = reference.getFieldValue("src") || Blockly.Blocks[reference.type].art?.src;
