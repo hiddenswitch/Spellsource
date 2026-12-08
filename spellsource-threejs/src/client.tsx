@@ -63,7 +63,7 @@ const ConnectedGameView: FunctionComponent<{ onExit: () => void }> = ({ onExit }
       <CardReveal revealedCard={revealedCard} />
       <TurnTimer timers={state.timers} isLocalPlayerTurn={state.isLocalPlayerTurn} />
 
-      {state.phase === "mulligan" && state.mulliganCards.length > 0 && <MulliganOverlay cards={state.mulliganCards} onConfirm={sendMulligan} onHoverStart={setHoveredEntity} onHoverEnd={() => setHoveredEntity(null)} />}
+      {state.phase === "mulligan" && state.mulliganCards.length > 0 && <MulliganOverlay key={state.mulliganMessageId} cards={state.mulliganCards} onConfirm={sendMulligan} onHoverStart={setHoveredEntity} onHoverEnd={() => setHoveredEntity(null)} />}
 
       {discoverCards.length > 0 && <DiscoverOverlay cards={discoverCards} actions={state.actions} onAction={sendAction} onHoverStart={setHoveredEntity} onHoverEnd={() => setHoveredEntity(null)} />}
 
