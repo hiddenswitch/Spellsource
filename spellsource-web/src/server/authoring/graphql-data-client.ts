@@ -817,6 +817,22 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async getBulkRecodeBatch(id: string): Promise<BulkRecodeBatch | null> {
+    try {
+      const data = await this.executeGraphQL<{ authoringBulkBatchById: BulkRecodeBatch | null }>(
+        `query GetBulkRecodeBatch($id: UUID!) {
+          authoringBulkBatchById(id: $id) {
+            id projectId baseRevisionId appliedRevisionId status rows: rowsJson createdAt createdBySub
+          }
+        }`, { id }
+      );
+      return data.authoringBulkBatchById;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      return getLocalTenantStore(this.auth.userSub).batches.get(id) ?? null;
+    }
+  }
+
   async createBulkRecodeBatch(params: {
     projectId: string;
     baseRevisionId: string;

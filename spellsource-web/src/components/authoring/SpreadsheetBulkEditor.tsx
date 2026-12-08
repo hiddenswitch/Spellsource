@@ -47,7 +47,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   const [approvedKeys, setApprovedKeys] = useState<Set<string>>(new Set());
   const [lastAppliedSnapshot, setLastAppliedSnapshot] = useState<{
     batchId?: string;
-    baseCardsMap: CardsMap;
+    appliedRevisionId: string;
     batchCardKeys: string[];
   } | null>(null);
 
@@ -209,7 +209,6 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   const handleApplyApprovedRows = async () => {
     if (!reviewBatch) return;
     setErrorMsg(null);
-    const preApplySnapshot: CardsMap = JSON.parse(JSON.stringify(cardsMap));
     const appliedList = Array.from(approvedKeys);
 
     const res = await fetch("/api/authoring/bulk-recode", {
@@ -218,7 +217,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       body: JSON.stringify({
         action: "apply_approved",
         projectId,
-        baseRevisionId,
+        baseRevisionId: reviewBatch.baseRevisionId,
         batchId: reviewBatch.id,
         rows: reviewBatch.rows,
         approvedCardKeys: appliedList,
@@ -232,7 +231,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
 
     setLastAppliedSnapshot({
       batchId: reviewBatch.id,
-      baseCardsMap: preApplySnapshot,
+      appliedRevisionId: json.revision.id,
       batchCardKeys: appliedList,
     });
     setReviewBatch(null);
@@ -254,7 +253,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         action: "revert_batch",
         projectId,
         batchId: lastAppliedSnapshot.batchId,
-        baseCardsMap: lastAppliedSnapshot.baseCardsMap,
+        baseRevisionId: lastAppliedSnapshot.appliedRevisionId,
         batchCardKeys: lastAppliedSnapshot.batchCardKeys,
       }),
     });
