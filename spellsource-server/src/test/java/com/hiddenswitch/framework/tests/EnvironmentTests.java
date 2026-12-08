@@ -22,6 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class EnvironmentTests extends FrameworkTestBase {
+	// The GraphQL sub-probe can take 2 seconds. Kubernetes allows 5 seconds for readiness.
+	private static final int READINESS_TIMEOUT_MS = 4500;
+
 
 	@Test
 	public void testMigrationsAreIdempotent(Vertx vertx, VertxTestContext vertxTestContext) {
@@ -121,7 +124,7 @@ public class EnvironmentTests extends FrameworkTestBase {
 				assertEquals(503, await(ready.send()).statusCode(), "GraphQL errors can arrive with HTTP 200");
 				assertEquals(200, await(client.get(8080, "127.0.0.1", "/liveness").send()).statusCode());
 				response.set(null);
-				assertEquals(503, await(ready.timeout(4500).send()).statusCode(), "A stalled resolver must fail within the kubelet deadline");
+				assertEquals(503, await(ready.timeout(READINESS_TIMEOUT_MS).send()).statusCode(), "A stalled resolver must fail within the kubelet deadline");
 				response.set("{\"data\":{\"configuration\":{\"__typename\":\"ClientConfiguration\"}}}");
 				assertEquals(200, await(ready.send()).statusCode());
 			} finally {
@@ -146,7 +149,7 @@ public class EnvironmentTests extends FrameworkTestBase {
 									.timeout(900)
 									.send(),
 							webClient.get(8080, Environment.getHostIpAddress(), "/readiness")
-									.timeout(900)
+									.timeout(READINESS_TIMEOUT_MS)
 									.send(),
 							webClient.get(8080, Environment.getHostIpAddress(), "/metrics")
 									.timeout(900)
