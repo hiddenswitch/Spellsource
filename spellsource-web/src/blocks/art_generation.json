@@ -8,7 +8,7 @@
     "hat": "cap",
     "message0": "Art Factory",
     "args0": [],
-    "message1": "Seed %1 %2",
+    "message1": "Seed %1 %2   Images %3",
     "args1": [
       {
         "type": "field_number",
@@ -20,6 +20,14 @@
         "type": "field_button",
         "text": "Randomize",
         "callbackKey": "randomizeSeed"
+      },
+      {
+        "type": "field_number",
+        "name": "batch_size",
+        "value": 1,
+        "min": 1,
+        "max": 8,
+        "precision": 1
       }
     ],
     "message2": "Portrait of %1",
@@ -38,8 +46,16 @@
         "text": "text, watermark"
       }
     ],
-    "message4": "Generate: %1 %2",
+    "message4": "Reference image (optional) %1",
     "args4": [
+      {
+        "type": "input_value",
+        "name": "reference",
+        "check": "Art"
+      }
+    ],
+    "message5": "Generate: %1 %2",
+    "args5": [
       {
         "type": "field_button",
         "name": "button",
@@ -62,7 +78,7 @@
     "hat": "cap",
     "message0": "Art Factory",
     "args0": [],
-    "message1": "Seed %1 %2",
+    "message1": "Seed %1 %2   Images %3",
     "args1": [
       {
         "type": "field_number",
@@ -74,6 +90,14 @@
         "type": "field_button",
         "text": "Randomize",
         "callbackKey": "randomizeSeed"
+      },
+      {
+        "type": "field_number",
+        "name": "batch_size",
+        "value": 1,
+        "min": 1,
+        "max": 8,
+        "precision": 1
       }
     ],
     "message2": "Portrait of a(n) %1",
@@ -101,8 +125,16 @@
         }
       }
     ],
-    "message5": "Generate: %1 %2",
+    "message5": "Reference image (optional) %1",
     "args5": [
+      {
+        "type": "input_value",
+        "name": "reference",
+        "check": "Art"
+      }
+    ],
+    "message6": "Generate: %1 %2",
+    "args6": [
       {
         "type": "field_button",
         "name": "button",

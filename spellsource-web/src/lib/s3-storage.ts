@@ -18,7 +18,6 @@ export interface S3StorageEnv {
 export function resolveS3Config(overrides?: S3StorageEnv): {
   clientConfig: S3ClientConfig;
   bucketName: string;
-  hasCredentials: boolean;
 } {
   const endpointUrl =
     (overrides?.endpointUrl ?? process.env.S3_ENDPOINT_URL ?? "").trim() || undefined;
@@ -55,7 +54,6 @@ export function resolveS3Config(overrides?: S3StorageEnv): {
   return {
     clientConfig,
     bucketName,
-    hasCredentials: Boolean(accessKeyId || endpointUrl),
   };
 }
 
@@ -82,12 +80,9 @@ export async function putS3Object(params: {
   contentType?: string;
   bucketName?: string;
 }): Promise<void> {
-  const { bucketName, hasCredentials } = resolveS3Config({
+  const { bucketName } = resolveS3Config({
     bucketName: params.bucketName,
   });
-  if (!hasCredentials) {
-    return;
-  }
   const s3 = getS3Client();
   await s3.send(
     new PutObjectCommand({
