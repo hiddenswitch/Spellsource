@@ -6,11 +6,22 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import ChatPane from "../../components/authoring/ChatPane";
+import CodeMirrorEditor, { SideBySideCardDiff } from "../../components/authoring/CodeMirrorEditor";
 import { Buffer } from "buffer";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
+import ParticleTimelineEditor from "../../components/authoring/ParticleTimelineEditor";
 import PixelCanvasEditor from "../../components/authoring/PixelCanvasEditor";
+import RogueEncounterBuilder from "../../components/authoring/RogueEncounterBuilder";
 import SpreadsheetBulkEditor from "../../components/authoring/SpreadsheetBulkEditor";
-import UnityAuthoringEmbed, { type UnityAuthoringMode } from "../../components/authoring/UnityAuthoringEmbed";
+import StyleSheetBatchPanel from "../../components/authoring/StyleSheetBatchPanel";
+import UnityAuthoringEmbed, {
+  dispatchUnityBridgeCommand,
+  type UnityAuthoringMode,
+} from "../../components/authoring/UnityAuthoringEmbed";
+import {
+  broadcastAuthoringProjectUpdate,
+  useAuthoringProjectSync,
+} from "../../components/authoring/useAuthoringProjectSync";
 import CardDisplay from "../../components/collection/card-display";
 import type {
   ArtVariationBadgeEntry,
@@ -167,19 +178,36 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   }, [selectedCardKey, project?.headRevisionId]);
 
-  const applyNewRevision = useCallback((revision: AuthoringRevision) => {
-    setProject((prev) =>
-      prev
-        ? {
-            ...prev,
-            headRevisionId: revision.id,
-            headRevision: revision,
-            revisions: [revision, ...(prev.revisions ?? []).filter((r) => r.id !== revision.id)],
-          }
-        : prev
-    );
-    setActiveConflict(null);
-  }, []);
+  const applyNewRevision = useCallback(
+    (revision: AuthoringRevision) => {
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              headRevisionId: revision.id,
+              headRevision: revision,
+              revisions: [revision, ...(prev.revisions ?? []).filter((r) => r.id !== revision.id)],
+            }
+          : prev
+      );
+      setActiveConflict(null);
+      if (projectId) {
+        broadcastAuthoringProjectUpdate(projectId, revision.id);
+      }
+    },
+    [projectId]
+  );
+
+  const syncState = useAuthoringProjectSync({
+    projectId,
+    threadId: project?.chatThread?.id ?? null,
+    headRevisionId: project?.headRevisionId ?? null,
+    accessToken,
+    enabled: Boolean(projectId && project),
+    onRemoteRevisionDetected: () => {
+      void loadProject();
+    },
+  });
 
   const commitActiveCardUpdate = async (
     nextDesc: AuthoringCardEntry["cardDesc"],
@@ -602,6 +630,21 @@ const AuthoringWorkspacePage: React.FC = () => {
               </>
             )}
 
+            <span
+              data-testid="authoring-sync-badge"
+              style={{
+                fontSize: 11,
+                padding: "3px 8px",
+                borderRadius: 12,
+                background: syncState.wsConnected ? "#17332a" : "#1e223d",
+                border: `1px solid ${syncState.wsConnected ? "#48a97b" : "#3c4473"}`,
+                color: syncState.wsConnected ? "#a8f0c6" : "#cfd5f0",
+              }}
+              title={`Real-time project sync (${syncState.transport})`}
+            >
+              {syncState.wsConnected ? "Live WS Sync" : "Multi-Tab Sync"}
+            </span>
+
             <Link
               href={blocklyHref}
               style={{
@@ -940,35 +983,62 @@ const AuthoringWorkspacePage: React.FC = () => {
                           </label>
                         </div>
 
-                        {/* Scope-specific Rogue Encounter Panel */}
+                        {/* Scope-specific Interactive Rogue Encounter Builder */}
                         {project.scope === "ROGUE_ENCOUNTER" && (
-                          <div
-                            style={{
-                              background: "#1a182d",
-                              padding: 12,
-                              borderRadius: 8,
-                              border: "1px solid #4c3d75",
-                              fontSize: 12,
+                          <RogueEncounterBuilder
+                            projectId={project.id}
+                            headRevisionId={project.headRevisionId}
+                            cardsMap={cardsMap}
+                            encounterSpec={project.headRevision?.encounterSpec}
+                            onCommitEncounter={async ({
+                              cardsMap: nextCards,
+                              encounterSpec: nextEncounter,
+                              summary,
+                            }) => {
+                              const res = await fetch("/api/authoring/projects", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  operation: "commit_patch",
+                                  projectId: project.id,
+                                  expectedBaseRevisionId: project.headRevisionId,
+                                  proposedCardsMap: nextCards,
+                                  encounterSpec: nextEncounter,
+                                  summary,
+                                }),
+                              });
+                              const json = await res.json();
+                              if (res.status === 409 && json.conflict) {
+                                setActiveConflict(json.conflict);
+                                setActiveTab("tests_revisions");
+                                return;
+                              }
+                              if (res.ok && json.revision) {
+                                applyNewRevision(json.revision);
+                                setStatusBanner(
+                                  `Saved Rogue Encounter (Rev #${json.revision.revisionNumber})`
+                                );
+                              }
                             }}
-                          >
-                            <strong>Rogue Run Encounter Configuration</strong>
-                            <div style={{ marginTop: 6, opacity: 0.85 }}>
-                              Boss Hero:{" "}
-                              <code>{project.headRevision?.encounterSpec?.bossHeroCardKey}</code> ·
-                              Boss Skill:{" "}
-                              <code>
-                                {project.headRevision?.encounterSpec?.bossHeroPowerCardKey}
-                              </code>{" "}
-                              · Level:{" "}
-                              {project.headRevision?.encounterSpec?.encounterLevel ?? 3} · Treasures:{" "}
-                              {(
-                                project.headRevision?.encounterSpec?.rewardTreasureCardKeys ?? []
-                              ).join(", ")}
-                            </div>
-                          </div>
+                            onLaunchSeededEncounter={async (seed) => {
+                              setPreviewMode("live_match");
+                              setActiveTab("play_webgl");
+                              await fetch("/api/authoring/projects", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  operation: "start_match",
+                                  projectId: project.id,
+                                  expectedBaseRevisionId: project.headRevisionId,
+                                  mode: "ROGUE_ENCOUNTER",
+                                  scenario: { seed },
+                                }),
+                              });
+                            }}
+                          />
                         )}
 
-                        {/* Canonical CardDesc JSON Editor */}
+                        {/* Canonical CardDesc JSON Editor (CodeMirror 6) */}
                         <div
                           style={{
                             background: "#15182b",
@@ -1019,20 +1089,12 @@ const AuthoringWorkspacePage: React.FC = () => {
                           {jsonError && (
                             <div style={{ fontSize: 11, color: "#ff8a8a" }}>{jsonError}</div>
                           )}
-                          <textarea
-                            rows={16}
+                          <CodeMirrorEditor
                             value={jsonDraft}
-                            onChange={(e) => setJsonDraft(e.target.value)}
-                            style={{
-                              width: "100%",
-                              fontFamily: "monospace",
-                              fontSize: 12,
-                              background: "#0b0d17",
-                              color: "#d9e2ff",
-                              border: "1px solid #2b3154",
-                              borderRadius: 6,
-                              padding: 10,
-                            }}
+                            onChange={setJsonDraft}
+                            language="json"
+                            height="310px"
+                            ariaLabel="Canonical CardDesc JSON editor"
                           />
                         </div>
                       </div>
@@ -1155,6 +1217,53 @@ const AuthoringWorkspacePage: React.FC = () => {
                           Generate A1..A4 Variations in Chat
                         </button>
                       </div>
+
+                      {/* 2x2 Style-Reference Sheet Composer & 16-Color Faction Palette Panel */}
+                      <StyleSheetBatchPanel
+                        projectId={project.id}
+                        defaultStyleSheetArtHash={lockedStyleSheetHash || project.defaultStyleSheetArtHash}
+                        defaultPaletteHexes={project.defaultPaletteHexes}
+                        gallery={artGallery}
+                        cardsMap={cardsMap}
+                        onLockStyleConfig={async ({
+                          defaultStyleSheetArtHash: nextHash,
+                          defaultPaletteHexes: nextHexes,
+                        }) => {
+                          setLockedStyleSheetHash(nextHash);
+                          const res = await fetch("/api/authoring/projects", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              operation: "set_style_config",
+                              projectId: project.id,
+                              defaultStyleSheetArtHash: nextHash,
+                              defaultPaletteHexes: nextHexes,
+                            }),
+                          });
+                          if (res.ok) {
+                            const json = (await res.json()) as { project?: AuthoringProject };
+                            if (json.project) {
+                              setProject((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      defaultStyleSheetArtHash: json.project!.defaultStyleSheetArtHash,
+                                      defaultPaletteHexes: json.project!.defaultPaletteHexes,
+                                    }
+                                  : prev
+                              );
+                            }
+                            setStatusBanner(
+                              nextHash
+                                ? `Locked 512x512 style sheet (${nextHash.slice(0, 8)}) and 16-color faction palette`
+                                : "Updated 16-color faction palette"
+                            );
+                          }
+                        }}
+                        onBatchGenerateSetArt={(promptTemplate) => {
+                          setChatPrefill(promptTemplate);
+                        }}
+                      />
 
                       {/* Variation Gallery */}
                       {artGallery.length > 0 && (
@@ -1307,70 +1416,41 @@ const AuthoringWorkspacePage: React.FC = () => {
                         }}
                       />}
 
-                      {/* ParticleHierarchySpec v1.0 Spell VFX Previewer (#1963) */}
-                      <div
-                        style={{
-                          background: "#15182b",
-                          padding: 12,
-                          borderRadius: 8,
-                          border: "1px solid #2b3154",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 8,
+                      {/* Interactive ParticleHierarchySpec v1.0 Spell VFX Timeline Builder (#1963) */}
+                      <ParticleTimelineEditor
+                        value={particleJsonText}
+                        exportedSpriteSheets={exportedSheets}
+                        onChange={(nextJson) => setParticleJsonText(nextJson)}
+                        onSaveToCard={async (nextJson) => {
+                          setParticleJsonText(nextJson);
+                          if (!activeEntry) return;
+                          await commitActiveCardUpdate(
+                            {
+                              ...activeEntry.cardDesc,
+                              art: {
+                                ...(activeEntry.cardDesc.art ?? {}),
+                                particleHierarchyJson: nextJson,
+                              },
+                            },
+                            `Attached ParticleHierarchySpec VFX to ${selectedCardKey}`
+                          );
                         }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <strong style={{ fontSize: 12 }}>
-                            Animated spell effect
-                          </strong>
-                          <div style={{ display: "flex", gap: 6 }}>
-                            <button
-                              type="button"
-                              disabled={!activeEntry || !particleJsonText.trim()}
-                              onClick={async () => {
-                                if (!activeEntry) return;
-                                await commitActiveCardUpdate(
-                                  {
-                                    ...activeEntry.cardDesc,
-                                    art: {
-                                      ...(activeEntry.cardDesc.art ?? {}),
-                                      particleHierarchyJson: particleJsonText,
-                                    },
-                                  },
-                                  `Attached ParticleHierarchySpec VFX to ${selectedCardKey}`
-                                );
-                              }}
-                              style={{ fontSize: 12 }}
-                            >
-                              Save VFX to Card
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPreviewMode("vfx_preview");
-                                setActiveTab("play_webgl");
-                              }}
-                              style={{ fontSize: 12 }}
-                            >
-                              Scrub in Unity WebGL →
-                            </button>
-                          </div>
-                        </div>
-                        <textarea
-                          rows={8}
-                          value={particleJsonText}
-                          onChange={(e) => setParticleJsonText(e.target.value)}
-                          style={{
-                            fontFamily: "monospace",
-                            fontSize: 11,
-                            background: "#0b0d17",
-                            color: "#d9e2ff",
-                            border: "1px solid #2b3154",
-                            borderRadius: 6,
-                            padding: 8,
-                          }}
-                        />
-                      </div>
+                        onScrubInWebGL={(nextJson, timestampSec) => {
+                          setParticleJsonText(nextJson);
+                          setPreviewMode("vfx_preview");
+                          setActiveTab("play_webgl");
+                          dispatchUnityBridgeCommand({
+                            action: "load_hierarchy_json",
+                            particleHierarchyJson: nextJson,
+                          });
+                          dispatchUnityBridgeCommand({
+                            action: "control_particles",
+                            playbackAction: "simulate",
+                            simulationTime: timestampSec,
+                            time: timestampSec,
+                          });
+                        }}
+                      />
                     </div>
                   )}
 
@@ -1463,6 +1543,16 @@ const AuthoringWorkspacePage: React.FC = () => {
                                 Card <code>{c.cardKey}</code> overlapping fields:{" "}
                                 <strong>{c.conflictingFields.join(", ")}</strong>
                               </div>
+                              {c.headCardDesc && c.proposedCardDesc && (
+                                <div style={{ marginTop: 6 }}>
+                                  <SideBySideCardDiff
+                                    beforeJson={c.headCardDesc}
+                                    afterJson={c.proposedCardDesc}
+                                    beforeLabel="Latest HEAD"
+                                    afterLabel="Your Proposed Edit"
+                                  />
+                                </div>
+                              )}
                               <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                                 <button
                                   type="button"
@@ -1537,19 +1627,12 @@ const AuthoringWorkspacePage: React.FC = () => {
                           </button>
                         </div>
 
-                        <textarea
-                          rows={8}
+                        <CodeMirrorEditor
                           value={testSource}
-                          onChange={(e) => setTestSource(e.target.value)}
-                          style={{
-                            fontFamily: "monospace",
-                            fontSize: 12,
-                            background: "#0b0d17",
-                            color: "#d9e2ff",
-                            border: "1px solid #2b3154",
-                            borderRadius: 6,
-                            padding: 8,
-                          }}
+                          onChange={setTestSource}
+                          language={testLanguage === "JAVA" ? "java" : "groovy"}
+                          height="190px"
+                          ariaLabel="Sandbox JUnit 6 and Groovy test editor"
                         />
 
                         {sandboxReport && (

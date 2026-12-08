@@ -56,29 +56,24 @@ subjects:
     name: spellsource-authoring-web
     namespace: spellsource
 ---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: isolate-authoring-sandboxes
-spec:
-  podSelector: {}
-  policyTypes: [Ingress, Egress]
-  ingress: []
-  egress: []
----
 apiVersion: extensions.agents.x-k8s.io/v1alpha1
 kind: SandboxTemplate
 metadata:
   name: spellsource-authoring-sandbox
 spec:
   envVarsInjectionPolicy: Disallowed
-  networkPolicyManagement: Unmanaged
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress: []
   podTemplate:
     spec:
       nodeSelector:
         kubernetes.io/os: linux
         kubernetes.io/arch: amd64
       automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: harbor
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -88,7 +83,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: worker
-          image: harbor.appmana.com/appmana-shared/spellsource-authoring-sandbox@sha256:7198da9593f8ead89781ba0f8a10f5dadd169344377ce25bdfd1f27cbbc4024e
+          image: harbor.appmana.com/appmana/spellsource-authoring-sandbox:0.10.16-e983519d@sha256:7760058abddfae6d65e30cde36d175659c4d2d95496ca6578d7051340c6b5ac5
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false

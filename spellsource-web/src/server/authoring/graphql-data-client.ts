@@ -1645,6 +1645,66 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async setProjectStyleConfig(params: {
+    projectId: string;
+    defaultStyleSheetArtHash?: string | null;
+    defaultPaletteHexes?: string[];
+  }): Promise<AuthoringProject> {
+    try {
+      const data = await this.executeGraphQL<{
+        updateAuthoringProjectById: {
+          authoringProject: AuthoringProject;
+        };
+      }>(
+        `mutation SetAuthoringProjectStyleConfig($input: UpdateAuthoringProjectByIdInput!) {
+          updateAuthoringProjectById(input: $input) {
+            authoringProject {
+              id
+              ownerSub
+              slug
+              title
+              scope
+              headRevisionId
+              defaultStyleSheetArtHash
+              defaultPaletteHexes
+              isShared
+              sharedCardKey
+              forkedFromProjectId
+              isArchived
+              createdAt
+              updatedAt
+            }
+          }
+        }`,
+        {
+          input: {
+            id: params.projectId,
+            authoringProjectPatch: {
+              defaultStyleSheetArtHash: params.defaultStyleSheetArtHash ?? null,
+              ...(params.defaultPaletteHexes
+                ? { defaultPaletteHexes: params.defaultPaletteHexes }
+                : {}),
+            },
+          },
+        }
+      );
+      return data.updateAuthoringProjectById.authoringProject;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const proj = store.projects.get(params.projectId);
+      if (!proj) {
+        throw new Error("Project not found");
+      }
+      proj.defaultStyleSheetArtHash = params.defaultStyleSheetArtHash ?? undefined;
+      if (params.defaultPaletteHexes) {
+        proj.defaultPaletteHexes = params.defaultPaletteHexes;
+      }
+      proj.updatedAt = new Date().toISOString();
+      return proj;
+    }
+  }
+
   async getSharedCardPreview(params: {
     projectId: string;
     cardKey?: string | null;

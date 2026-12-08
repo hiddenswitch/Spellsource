@@ -431,6 +431,7 @@ export function useAuthoringProjectSync({
           const delayMs = Math.min(10000, 500 * Math.pow(2, retryCount));
           retryCount += 1;
           reconnectTimer = setTimeout(connectWebSocket, delayMs);
+          (reconnectTimer as unknown as { unref?: () => void })?.unref?.();
         }
       };
 

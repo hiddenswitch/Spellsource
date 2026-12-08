@@ -74,9 +74,26 @@ class KubernetesApiError extends Error {
 const CONTROLLER_SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 const CONTROLLER_CA_CERT_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
 
+export const DEFAULT_AUTHORING_SANDBOX_IMAGE =
+  "harbor.appmana.com/appmana/spellsource-authoring-sandbox:0.10.16-e983519d@sha256:7760058abddfae6d65e30cde36d175659c4d2d95496ca6578d7051340c6b5ac5";
+
+const RESERVED_SYSTEM_NAMESPACES = new Set([
+  "default",
+  "kube-system",
+  "kube-public",
+  "kube-node-lease",
+  "spellsource",
+  "appmana",
+  "flux-system",
+  "agent-sandbox-system",
+]);
+
 /**
  * Isolated per-user, per-project Kubernetes sandbox client driving
  * `kubernetes-sigs/agent-sandbox` (`sandboxes.agents.x-k8s.io/v1alpha1`) pods:
+ * - Idempotently provisions `Namespace/user-<sub>-sandbox`, `ServiceAccount/sandbox-runner`,
+ *   tenant `Role`/`RoleBinding`, optional registry pull secret, and zero-egress
+ *   `SandboxTemplate/spellsource-authoring-sandbox` when missing (`404`).
  * - Authenticates strictly via short-lived `TokenRequest` tokens minted for
  *   `ServiceAccount/sandbox-runner` inside `user-<sub>-sandbox`.
  * - Zero secrets (`envVarsInjectionPolicy: Disallowed`) and zero egress inside the pod.
@@ -89,12 +106,14 @@ export class KubernetesAuthoringSandboxClient {
   private readonly userSub: string;
   private readonly projectId: string;
   private readonly templateName: string;
+  private readonly sandboxImage: string;
   private readonly idleShutdownSeconds: number;
 
   constructor(params: {
     userSub: string;
     projectId: string;
     templateName?: string;
+    sandboxImage?: string;
     idleShutdownSeconds?: number;
   }) {
     if (!params.userSub) {
@@ -106,6 +125,9 @@ export class KubernetesAuthoringSandboxClient {
       params.templateName ??
       process.env.AUTHORING_SANDBOX_TEMPLATE ??
       "spellsource-authoring-sandbox";
+    this.sandboxImage =
+      params.sandboxImage ??
+      (process.env.AUTHORING_SANDBOX_IMAGE?.trim() || DEFAULT_AUTHORING_SANDBOX_IMAGE);
     this.idleShutdownSeconds = params.idleShutdownSeconds ?? 900;
   }
 
@@ -139,14 +161,350 @@ export class KubernetesAuthoringSandboxClient {
     return undefined;
   }
 
+  private async ensureResourceExists<T>(params: {
+    getUrl: string;
+    createUrl: string;
+    bearerToken: string;
+    manifest: Record<string, unknown>;
+  }): Promise<T | undefined> {
+    try {
+      return await this.k8sHttpsJson<T>({
+        url: params.getUrl,
+        method: "GET",
+        bearerToken: params.bearerToken,
+      });
+    } catch (error) {
+      if (!(error instanceof KubernetesApiError) || error.status !== 404) {
+        throw error;
+      }
+    }
+
+    try {
+      return await this.k8sHttpsJson<T>({
+        url: params.createUrl,
+        method: "POST",
+        bearerToken: params.bearerToken,
+        body: params.manifest,
+      });
+    } catch (createError) {
+      if (!(createError instanceof KubernetesApiError) || createError.status !== 409) {
+        throw createError;
+      }
+      return await this.k8sHttpsJson<T>({
+        url: params.getUrl,
+        method: "GET",
+        bearerToken: params.bearerToken,
+      });
+    }
+  }
+
+  /**
+   * Idempotently ensures the isolated tenant namespace (`user-<sub>-sandbox`),
+   * optional Harbor imagePullSecret, `ServiceAccount/sandbox-runner`,
+   * strictly scoped tenant `Role` + `RoleBinding`, and zero-egress
+   * `SandboxTemplate/spellsource-authoring-sandbox` exist before minting a `TokenRequest`.
+   */
+  public async ensureTenantSandboxEnvironment(
+    namespace: string,
+    controllerToken?: string
+  ): Promise<void> {
+    if (RESERVED_SYSTEM_NAMESPACES.has(namespace)) {
+      throw new Error(`Refusing to provision authoring sandbox resources in reserved namespace ${namespace}.`);
+    }
+
+    const token =
+      controllerToken ??
+      process.env.K8S_CONTROLLER_BEARER_TOKEN ??
+      fs.readFileSync(CONTROLLER_SA_TOKEN_PATH, "utf8").trim();
+    const serviceAccount = process.env.AUTHORING_SANDBOX_SERVICE_ACCOUNT || "sandbox-runner";
+    const origin = this.getApiServerOrigin();
+    const ns = encodeURIComponent(namespace);
+    const sa = encodeURIComponent(serviceAccount);
+    const partOfLabels = {
+      "app.kubernetes.io/part-of": "spellsource-authoring-sandbox",
+      "app.kubernetes.io/managed-by": "spellsource-authoring-web",
+    };
+
+    // 1. Namespace/user-<sub>-sandbox
+    await this.ensureResourceExists({
+      getUrl: `${origin}/api/v1/namespaces/${ns}`,
+      createUrl: `${origin}/api/v1/namespaces`,
+      bearerToken: token,
+      manifest: {
+        apiVersion: "v1",
+        kind: "Namespace",
+        metadata: {
+          name: namespace,
+          labels: partOfLabels,
+        },
+      },
+    });
+
+    // 2. Optional image pull secret (copied from controller namespace when missing)
+    const pullSecretName = (process.env.AUTHORING_SANDBOX_PULL_SECRET ?? "harbor").trim();
+    let hasPullSecret = false;
+    if (pullSecretName && pullSecretName.toLowerCase() !== "none") {
+      const encodedSecret = encodeURIComponent(pullSecretName);
+      try {
+        await this.k8sHttpsJson({
+          url: `${origin}/api/v1/namespaces/${ns}/secrets/${encodedSecret}`,
+          method: "GET",
+          bearerToken: token,
+        });
+        hasPullSecret = true;
+      } catch (secretErr) {
+        if (!(secretErr instanceof KubernetesApiError) || secretErr.status !== 404) {
+          throw secretErr;
+        }
+        const sourceNamespace =
+          process.env.AUTHORING_CONTROLLER_NAMESPACE?.trim() ||
+          process.env.POD_NAMESPACE?.trim() ||
+          "spellsource";
+        try {
+          const sourceSecret = await this.k8sHttpsJson<{
+            data?: Record<string, string>;
+            type?: string;
+          }>({
+            url: `${origin}/api/v1/namespaces/${encodeURIComponent(sourceNamespace)}/secrets/${encodedSecret}`,
+            method: "GET",
+            bearerToken: token,
+          });
+          const dockerCfg = sourceSecret.data?.[".dockerconfigjson"];
+          if (dockerCfg) {
+            try {
+              await this.k8sHttpsJson({
+                url: `${origin}/api/v1/namespaces/${ns}/secrets`,
+                method: "POST",
+                bearerToken: token,
+                body: {
+                  apiVersion: "v1",
+                  kind: "Secret",
+                  type: sourceSecret.type || "kubernetes.io/dockerconfigjson",
+                  metadata: {
+                    name: pullSecretName,
+                    namespace,
+                    labels: partOfLabels,
+                  },
+                  data: {
+                    ".dockerconfigjson": dockerCfg,
+                  },
+                },
+              });
+            } catch (copyErr) {
+              if (!(copyErr instanceof KubernetesApiError) || copyErr.status !== 409) {
+                throw copyErr;
+              }
+            }
+            hasPullSecret = true;
+          }
+        } catch (sourceErr) {
+          if (!(sourceErr instanceof KubernetesApiError) || sourceErr.status !== 404) {
+            throw sourceErr;
+          }
+        }
+      }
+    }
+
+    // 3. ServiceAccount/sandbox-runner (automountServiceAccountToken: false)
+    await this.ensureResourceExists({
+      getUrl: `${origin}/api/v1/namespaces/${ns}/serviceaccounts/${sa}`,
+      createUrl: `${origin}/api/v1/namespaces/${ns}/serviceaccounts`,
+      bearerToken: token,
+      manifest: {
+        apiVersion: "v1",
+        kind: "ServiceAccount",
+        metadata: {
+          name: serviceAccount,
+          namespace,
+          labels: partOfLabels,
+        },
+        automountServiceAccountToken: false,
+      },
+    });
+
+    // 4. Tenant Role & RoleBinding strictly scoped to sandboxes/sandboxclaims and pods/exec
+    await this.ensureResourceExists({
+      getUrl: `${origin}/apis/rbac.authorization.k8s.io/v1/namespaces/${ns}/roles/${sa}`,
+      createUrl: `${origin}/apis/rbac.authorization.k8s.io/v1/namespaces/${ns}/roles`,
+      bearerToken: token,
+      manifest: {
+        apiVersion: "rbac.authorization.k8s.io/v1",
+        kind: "Role",
+        metadata: {
+          name: serviceAccount,
+          namespace,
+          labels: partOfLabels,
+        },
+        rules: [
+          {
+            apiGroups: ["extensions.agents.x-k8s.io"],
+            resources: ["sandboxclaims"],
+            verbs: ["create", "get", "patch"],
+          },
+          {
+            apiGroups: ["agents.x-k8s.io"],
+            resources: ["sandboxes"],
+            verbs: ["get"],
+          },
+          {
+            apiGroups: [""],
+            resources: ["pods/exec"],
+            verbs: ["get", "create"],
+          },
+        ],
+      },
+    });
+
+    await this.ensureResourceExists({
+      getUrl: `${origin}/apis/rbac.authorization.k8s.io/v1/namespaces/${ns}/rolebindings/${sa}`,
+      createUrl: `${origin}/apis/rbac.authorization.k8s.io/v1/namespaces/${ns}/rolebindings`,
+      bearerToken: token,
+      manifest: {
+        apiVersion: "rbac.authorization.k8s.io/v1",
+        kind: "RoleBinding",
+        metadata: {
+          name: serviceAccount,
+          namespace,
+          labels: partOfLabels,
+        },
+        roleRef: {
+          apiGroup: "rbac.authorization.k8s.io",
+          kind: "Role",
+          name: serviceAccount,
+        },
+        subjects: [
+          {
+            kind: "ServiceAccount",
+            name: serviceAccount,
+            namespace,
+          },
+        ],
+      },
+    });
+
+    // 5. SandboxTemplate/spellsource-authoring-sandbox (Managed zero-ingress/zero-egress, uid 1000, readOnlyRootFilesystem)
+    const templateUrl = `${origin}/apis/extensions.agents.x-k8s.io/v1alpha1/namespaces/${ns}/sandboxtemplates`;
+    const templateGetUrl = `${templateUrl}/${encodeURIComponent(this.templateName)}`;
+    const desiredTemplateSpec = {
+      envVarsInjectionPolicy: "Disallowed",
+      networkPolicyManagement: "Managed",
+      networkPolicy: {
+        ingress: [],
+        egress: [],
+      },
+      podTemplate: {
+        spec: {
+          nodeSelector: {
+            "kubernetes.io/os": "linux",
+            "kubernetes.io/arch": "amd64",
+          },
+          automountServiceAccountToken: false,
+          ...(hasPullSecret ? { imagePullSecrets: [{ name: pullSecretName }] } : {}),
+          securityContext: {
+            runAsNonRoot: true,
+            runAsUser: 1000,
+            runAsGroup: 1000,
+            fsGroup: 1000,
+            seccompProfile: {
+              type: "RuntimeDefault",
+            },
+          },
+          containers: [
+            {
+              name: "worker",
+              image: this.sandboxImage,
+              securityContext: {
+                readOnlyRootFilesystem: true,
+                allowPrivilegeEscalation: false,
+                capabilities: {
+                  drop: ["ALL"],
+                },
+              },
+              resources: {
+                requests: { cpu: "250m", memory: "512Mi" },
+                limits: { cpu: "2", memory: "2Gi" },
+              },
+              volumeMounts: [
+                { name: "tmp", mountPath: "/tmp" },
+                { name: "art", mountPath: "/workspace/art" },
+              ],
+              readinessProbe: {
+                exec: {
+                  command: ["test", "-S", "/tmp/spellsource-sandbox.sock"],
+                },
+                periodSeconds: 2,
+              },
+            },
+          ],
+          volumes: [
+            { name: "tmp", emptyDir: { sizeLimit: "128Mi" } },
+            { name: "art", emptyDir: { sizeLimit: "128Mi" } },
+          ],
+        },
+      },
+    };
+
+    const existingTemplate = await this.ensureResourceExists<{
+      spec?: {
+        networkPolicyManagement?: string;
+        podTemplate?: {
+          spec?: {
+            imagePullSecrets?: Array<{ name?: string }>;
+            containers?: Array<{ image?: string }>;
+          };
+        };
+      };
+    }>({
+      getUrl: templateGetUrl,
+      createUrl: templateUrl,
+      bearerToken: token,
+      manifest: {
+        apiVersion: "extensions.agents.x-k8s.io/v1alpha1",
+        kind: "SandboxTemplate",
+        metadata: {
+          name: this.templateName,
+          namespace,
+          labels: partOfLabels,
+        },
+        spec: desiredTemplateSpec,
+      },
+    });
+
+    const currentImage = existingTemplate?.spec?.podTemplate?.spec?.containers?.[0]?.image;
+    const currentNetPol = existingTemplate?.spec?.networkPolicyManagement;
+    const currentHasPullSecret = Boolean(
+      existingTemplate?.spec?.podTemplate?.spec?.imagePullSecrets?.some(
+        (s) => s.name === pullSecretName
+      )
+    );
+    if (
+      existingTemplate &&
+      (currentImage !== this.sandboxImage ||
+        currentNetPol !== "Managed" ||
+        (hasPullSecret && !currentHasPullSecret))
+    ) {
+      await this.k8sHttpsJson({
+        url: templateGetUrl,
+        method: "PATCH",
+        bearerToken: token,
+        contentType: "application/merge-patch+json",
+        body: {
+          spec: desiredTemplateSpec,
+        },
+      });
+    }
+  }
+
   /**
    * Mints a short-lived tenant-scoped `ServiceAccount/sandbox-runner` token inside
-   * `user-<sub>-sandbox` using the Kubernetes `TokenRequest` API (`authentication.k8s.io/v1`).
+   * `user-<sub>-sandbox` using the Kubernetes `TokenRequest` API (`authentication.k8s.io/v1`),
+   * idempotently provisioning the tenant sandbox namespace and template first when missing.
    */
   private async mintTenantSandboxToken(namespace: string): Promise<string> {
     const controllerToken =
       process.env.K8S_CONTROLLER_BEARER_TOKEN ??
       fs.readFileSync(CONTROLLER_SA_TOKEN_PATH, "utf8").trim();
+    await this.ensureTenantSandboxEnvironment(namespace, controllerToken);
     const serviceAccount = process.env.AUTHORING_SANDBOX_SERVICE_ACCOUNT || "sandbox-runner";
     const url = `${this.getApiServerOrigin()}/api/v1/namespaces/${encodeURIComponent(
       namespace
@@ -262,8 +620,8 @@ export class KubernetesAuthoringSandboxClient {
 
       const timeout = setTimeout(() => {
         ws.terminate();
-        reject(new Error("Sandbox pods/exec timed out after 15s"));
-      }, 15_000);
+        reject(new Error("Sandbox pods/exec timed out after 30s"));
+      }, 30_000);
 
       ws.on("open", () => {
         // Channel 0 = stdin in Kubernetes v4.channel.k8s.io exec protocol
@@ -427,6 +785,7 @@ export class KubernetesAuthoringSandboxClient {
           command: "validate_and_jit_cards",
           cards: rawCards,
           smokeGames: params.fuzzGames ?? 5,
+          timeoutMs: 10000,
         })
       );
 
@@ -463,7 +822,8 @@ export class KubernetesAuthoringSandboxClient {
 
       for (const c of validateJson.cards ?? []) {
         const valid = Boolean(c.valid) && (c.errors?.length ?? 0) === 0;
-        if (!valid) allPassed = false;
+        const smokePassed = valid && (validateJson.smokeErrors?.length ?? 0) === 0;
+        if (!smokePassed) allPassed = false;
         cardResults[c.cardId] = {
           validSchema: valid,
           jitCompiled: valid && (c.jitCompiledNodes ?? 0) >= 0,
@@ -473,9 +833,9 @@ export class KubernetesAuthoringSandboxClient {
         };
         testAssertions.push({
           name: `SmokeTest[${c.cardId}]`,
-          passed: valid && (validateJson.smokeErrors?.length ?? 0) === 0,
+          passed: smokePassed,
           durationMs: 15,
-          message: valid
+          message: smokePassed
             ? `CardValidation + DescBytecodeCompiler (${c.jitCompiledNodes ?? 0} nodes) + ${fuzzPlayed} gym games passed`
             : (c.errors ?? []).concat(validateJson.smokeErrors ?? []).join("; "),
         });

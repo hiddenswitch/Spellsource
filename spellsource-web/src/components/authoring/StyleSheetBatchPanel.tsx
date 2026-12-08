@@ -373,6 +373,7 @@ async function loadImageElement(src: string): Promise<HTMLImageElement | null> {
       }
     };
     const timer = setTimeout(() => finish(null), 1500);
+    (timer as unknown as { unref?: () => void })?.unref?.();
     img.onload = () => {
       clearTimeout(timer);
       finish(img);

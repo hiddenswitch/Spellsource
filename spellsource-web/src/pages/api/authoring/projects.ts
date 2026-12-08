@@ -57,10 +57,13 @@ export default async function authoringProjectsHandler(
           | "commit_patch"
           | "submit_treasure"
           | "set_sharing"
+          | "set_style_config"
           | "fork_shared_project"
           | "start_match"
           | "steer_match"
           | "save_snapshot";
+        defaultStyleSheetArtHash?: string | null;
+        defaultPaletteHexes?: string[];
         title?: string;
         scope?: ProjectScope;
         initialCardsMap?: CardsMap;
@@ -156,6 +159,20 @@ export default async function authoringProjectsHandler(
           }
           throw err;
         }
+      }
+
+      if (op === "set_style_config") {
+        if (!body.projectId) {
+          res.status(400).json({ error: "projectId is required" });
+          return;
+        }
+        const project = await gqlClient.setProjectStyleConfig({
+          projectId: body.projectId,
+          defaultStyleSheetArtHash: body.defaultStyleSheetArtHash ?? null,
+          defaultPaletteHexes: body.defaultPaletteHexes,
+        });
+        res.status(200).json({ project });
+        return;
       }
 
       if (op === "fork_shared_project") {
