@@ -57,6 +57,10 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     cardsMap[key] && hash !== contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named)
   );
 
+  const showArtwork = gallery.length > 0 || Object.values(cardsMap).some(entry =>
+    entry.artHash || contentAddressedArtHash(entry.cardDesc.art?.sprite?.named)
+  );
+
   const suggestedArt = useMemo(() => {
     const suggestions: Record<string, string> = {};
     for (const [key, entry] of latestCardArtProposals(gallery)) {
@@ -401,7 +405,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
           <thead>
             <tr style={{ background: "#191d33", textAlign: "left" }}>
-              {gallery.length > 0 && <th style={{ padding: 8 }}>Artwork</th>}
+              {showArtwork && <th style={{ padding: 8 }}>Artwork</th>}
               <th style={{ padding: 8 }}>Status</th>
               <th style={{ padding: 8 }}>Card Key</th>
               <th style={{ padding: 8 }}>Name</th>
@@ -438,11 +442,11 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                       : "transparent",
                   }}
                 >
-                  {gallery.length > 0 && (
+                  {showArtwork && (
                     <td style={{ padding: "4px 8px" }}>
                       {previewHash && <img src={`/art/${previewHash}.png`} alt="" width={48} height={48}
                         style={{ imageRendering: "pixelated", objectFit: "contain" }} />}
-                      <select aria-label={`Artwork for ${cardKey}`} disabled={!base || savingArt}
+                      {gallery.length > 0 && <select aria-label={`Artwork for ${cardKey}`} disabled={!base || savingArt}
                         value={artSelections[cardKey] ?? ""} onChange={e => {
                           const hash = e.target.value;
                           setArtSelections(prev => {
@@ -454,7 +458,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                         }}>
                         <option value="">Keep current art</option>
                         {gallery.map(item => <option key={item.badge} value={item.sha256}>{item.badge} {item.cardKey}</option>)}
-                      </select>
+                      </select>}
                     </td>
                   )}
                   <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>
