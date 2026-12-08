@@ -39,7 +39,7 @@ function HeroPlaySection() {
       />
 
       <div className={styles.heroPlayContainer}>
-        <h1 className={styles.heroSectionTitle}>Mobile Beta</h1>
+        <h1 className={styles.heroSectionTitle}>Download the beta</h1>
         <h3 className={styles.playSectionBody}>iOS Users</h3>
         <h4 className={styles.playSectionBody}>
           You can find the iOS Beta <a href="https://testflight.apple.com/join/pkMfO2qa">here</a>. You will be prompted
@@ -53,10 +53,9 @@ function HeroPlaySection() {
           follow the instructions in the welcome message to participate in testing. You must be logged into Google Play
           to join the testing program. Your e-mail will be shared with the developers.
         </h4>
-        <h3 className={styles.playSectionBody}>PC Users</h3>
+        <h3 className={styles.playSectionBody}>Windows and macOS</h3>
         <h4 className={styles.playSectionBody}>
-          For users on other browsers, go to our <a href="https://discord.gg/HmbESh2">Discord</a> and ask for the Steam
-          key.
+          <a href="/download#steam">Get the Spellsource Steam beta</a> and install it from your Steam library.
         </h4>
       </div>
       <div className={styles.heroImageContainer}>
