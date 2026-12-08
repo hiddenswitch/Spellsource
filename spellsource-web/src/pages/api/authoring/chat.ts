@@ -193,7 +193,7 @@ export default async function authoringChatHandler(
       onChunk: ({ chunk }) => {
         replayBuffer.appendChunk(chunk as unknown as Record<string, unknown>);
       },
-      onFinish: async ({ text, usage, steps }) => {
+      onFinish: async ({ usage, steps }) => {
         try {
           await replayBuffer.finalize("COMPLETE");
           await gqlClient.upsertChatMessage({
@@ -202,17 +202,16 @@ export default async function authoringChatHandler(
             projectId,
             authorSub: userSub,
             role: "assistant",
-            partsJson: [
-              { type: "text", text },
-              ...steps.flatMap((s) =>
-                s.toolResults.map((tr) => ({
-                  type: "tool-result",
-                  toolName: tr.toolName,
-                  toolCallId: tr.toolCallId,
-                  output: tr.output,
-                }))
-              ),
-            ],
+            partsJson: steps.flatMap(step => [
+              ...(step.text ? [{ type: "text", text: step.text }] : []),
+              ...step.toolResults.map(tr => ({
+                type: "tool-result",
+                toolName: tr.toolName,
+                toolCallId: tr.toolCallId,
+                input: tr.input,
+                output: tr.output,
+              })),
+            ]),
             producedRevisionId,
             modelId: choice.modelId,
             promptTokens: usage?.inputTokens ?? 0,

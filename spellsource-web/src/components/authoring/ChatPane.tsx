@@ -8,6 +8,8 @@ import {
   useAui,
 } from "@assistant-ui/react";
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
+import type { UIMessage } from "ai";
+import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import type {
   ArtVariationBadgeEntry,
   AuthoringGameSnapshot,
@@ -18,6 +20,7 @@ import type {
 } from "../../lib/authoring-types";
 
 interface ChatToolCallbacks {
+  restoredToolIds?: ReadonlySet<string>;
   onCardsPatched?: (revisionId: string, cardsMap: CardsMap) => void;
   onAssignArtBadge?: (badge: ArtVariationBadgeEntry) => void;
   onDeriveArtBadge?: (badge: ArtVariationBadgeEntry) => void;
@@ -42,11 +45,11 @@ const CardPatchToolCard = makeAssistantToolUI<
   }
 >({
   toolName: "upsert_cards",
-  render: ({ args, result, status }) => {
+  render: ({ args, result, status, toolCallId }) => {
     const callbacks = useContext(ChatToolCallbacksContext);
 
     useEffect(() => {
-      if (result?.status === "COMMITTED" && result.revisionId && result.cardsMap) {
+      if (!callbacks.restoredToolIds?.has(toolCallId) && result?.status === "COMMITTED" && result.revisionId && result.cardsMap) {
         callbacks.onCardsPatched?.(result.revisionId, result.cardsMap);
       }
     }, [result?.status, result?.revisionId]);
@@ -299,11 +302,11 @@ const SnapshotToolCard = makeAssistantToolUI<
   }
 >({
   toolName: "manage_game_session",
-  render: ({ args, result }) => {
+  render: ({ args, result, toolCallId }) => {
     const callbacks = useContext(ChatToolCallbacksContext);
 
     useEffect(() => {
-      if (result?.session) {
+      if (result?.session && !callbacks.restoredToolIds?.has(toolCallId)) {
         callbacks.onLiveSessionStarted?.(result.session);
       }
     }, [result?.session?.id]);
@@ -371,7 +374,33 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   onPrefillConsumed?: () => void;
 }
 
-export const ChatPane: React.FC<ChatPaneProps> = ({
+export const ChatPane: React.FC<ChatPaneProps> = props => <SavedConversation key={props.threadId} {...props} />;
+
+const SavedConversation: React.FC<ChatPaneProps> = props => {
+  const [history, setHistory] = useState<UIMessage[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setHistory(null);
+    setFailed(false);
+    (async () => {
+      const res = await fetch(`/api/authoring/stream-resume?threadId=${encodeURIComponent(props.threadId)}&afterSeq=0`, {signal: controller.signal});
+      if (controller.signal.aborted) return;
+      if (res.status === 404) { setHistory([]); return; }
+      if (!res.ok) throw new Error("Could not load chat");
+      const data = await res.json();
+      if (!controller.signal.aborted) setHistory(restoreAuthoringMessages(data.messages, data.events));
+    })().catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [props.threadId, attempt]);
+  if (failed) return <div role="alert">Could not load this conversation. <button onClick={() => setAttempt(n => n + 1)}>Retry</button></div>;
+  if (!history) return <div role="status">Loading conversation…</div>;
+  return <AuthoringConversation {...props} key={props.threadId} history={history} />;
+};
+
+const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> = ({
+  history,
   projectId,
   threadId,
   selectedModelId,
@@ -381,7 +410,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onPrefillConsumed,
   ...callbacks
 }) => {
-  const [resumeNote, setResumeNote] = useState<string | null>(null);
+  const restoredToolIds = useMemo(() => new Set(history.flatMap(message =>
+    message.parts.flatMap(part => "toolCallId" in part ? [part.toolCallId] : [])
+  )), [history]);
 
   const requestOptions = useRef({ selectedModelId, dimetricView, styleSheetReference });
   requestOptions.current = { selectedModelId, dimetricView, styleSheetReference };
@@ -400,40 +431,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     [projectId, threadId]
   );
 
-  const runtime = useChatRuntime({
-    transport,
-  });
-
-  // Recover any mid-turn streamed events after browser reload
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(
-          `/api/authoring/stream-resume?threadId=${encodeURIComponent(threadId)}&afterSeq=0`
-        );
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as {
-          status?: string;
-          lastSeq?: number;
-          events?: unknown[];
-        };
-        if (!cancelled && (data.lastSeq ?? 0) > 0) {
-          setResumeNote(
-            `Recovered ${data.events?.length ?? 0} stream chunk(s) up to seq #${data.lastSeq} (${data.status})`
-          );
-        }
-      } catch {
-        // offline or new thread
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [threadId]);
+  const runtime = useChatRuntime({ transport, messages: history });
 
   return (
-    <ChatToolCallbacksContext.Provider value={callbacks}>
+    <ChatToolCallbacksContext.Provider value={{...callbacks, restoredToolIds}}>
       <AssistantRuntimeProvider runtime={runtime}>
         <ExternalPrefillInjector
           prefillPrompt={prefillPrompt}
@@ -465,9 +466,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             }}
           >
             <strong>Conversational Card & Art Architect</strong>
-            {resumeNote && (
-              <span style={{ fontSize: 11, color: "#81b29a" }}>{resumeNote}</span>
-            )}
+
           </div>
 
           <ThreadPrimitive.Viewport
