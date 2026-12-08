@@ -146,7 +146,6 @@ export default async function bulkRecodeHandler(
     rows?: BulkRecodeRow[];
     approvedCardKeys?: string[];
     batchCardKeys?: string[];
-    baseCardsMap?: CardsMap;
     modelId?: string;
   };
 
@@ -165,15 +164,26 @@ export default async function bulkRecodeHandler(
 
   const action = body.action ?? "commit_recode";
 
+  const savedBatch = body.batchId && (action === "apply_approved" || action === "revert_batch")
+    ? await gqlClient.getBulkRecodeBatch(body.batchId) : null;
+  if (body.batchId && (!savedBatch || savedBatch.projectId !== projectId)) {
+    return res.status(404).json({ error: "Batch not found in this project" });
+  }
+
   if (action === "apply_approved") {
-    const rows = body.rows ?? [];
+    if (savedBatch && savedBatch.status !== "READY_FOR_REVIEW") {
+      return res.status(409).json({ error: "This batch is no longer awaiting review." });
+    }
+    const rows = savedBatch?.rows ?? body.rows ?? [];
     const approvedSet = new Set(body.approvedCardKeys ?? rows.map((r) => r.cardKey));
-    const currentMap = project.headRevision?.cardsMap ?? {};
-    const { patches, nextCardsMap } = buildBatchApplyPatches(currentMap, rows, approvedSet);
+    const baseId = savedBatch?.baseRevisionId ?? body.baseRevisionId ?? project.headRevisionId;
+    const base = project.revisions?.find(revision => revision.id === baseId);
+    if (!base) return res.status(409).json({ error: "The reviewed revision is unavailable." });
+    const { patches, nextCardsMap } = buildBatchApplyPatches(base.cardsMap, rows, approvedSet);
 
     const committed = await gqlClient.commitProjectPatch({
       projectId,
-      expectedBaseRevisionId: body.baseRevisionId ?? project.headRevisionId,
+      expectedBaseRevisionId: baseId,
       patches,
       proposedCardsMap: nextCardsMap,
       source: "BULK_APPLY",
@@ -181,7 +191,7 @@ export default async function bulkRecodeHandler(
     });
 
     if (!committed.ok) {
-      res.status(409).json({ conflict: committed.conflict });
+      res.status(409).json({ error: "A reviewed card changed. Review the latest revision before retrying.", conflict: committed.conflict });
       return;
     }
 
@@ -199,14 +209,21 @@ export default async function bulkRecodeHandler(
   }
 
   if (action === "revert_batch") {
-    const currentMap = project.headRevision?.cardsMap ?? {};
-    const baseMap = body.baseCardsMap ?? currentMap;
-    const keys = body.batchCardKeys ?? Object.keys(baseMap);
-    const { patches, revertedCardsMap } = buildBatchRevertPatches(currentMap, baseMap, keys);
+    if (savedBatch && savedBatch.status !== "APPLIED") {
+      return res.status(409).json({ error: "Only an applied batch can be reverted." });
+    }
+    const appliedId = savedBatch?.appliedRevisionId ?? body.baseRevisionId;
+    const applied = project.revisions?.find(revision => revision.id === appliedId);
+    const parent = project.revisions?.find(revision => revision.id === applied?.parentRevisionId);
+    if (!applied || !parent || applied.source !== "BULK_APPLY") {
+      return res.status(409).json({ error: "The applied batch revision is unavailable." });
+    }
+    const keys = body.batchCardKeys ?? savedBatch?.rows.map(row => row.cardKey) ?? [];
+    const { patches, revertedCardsMap } = buildBatchRevertPatches(applied.cardsMap, parent.cardsMap, keys);
 
     const committed = await gqlClient.commitProjectPatch({
       projectId,
-      expectedBaseRevisionId: project.headRevisionId,
+      expectedBaseRevisionId: applied.id,
       patches,
       proposedCardsMap: revertedCardsMap,
       source: "REVERT",
@@ -214,7 +231,7 @@ export default async function bulkRecodeHandler(
     });
 
     if (!committed.ok) {
-      res.status(409).json({ conflict: committed.conflict });
+      res.status(409).json({ error: "A reviewed card changed. Review the latest revision before retrying.", conflict: committed.conflict });
       return;
     }
 
@@ -222,7 +239,8 @@ export default async function bulkRecodeHandler(
       await gqlClient.updateBulkRecodeBatch({
         batchId: body.batchId,
         status: "REVERTED",
-        rows: body.rows ?? [],
+        rows: savedBatch?.rows ?? body.rows ?? [],
+        appliedRevisionId: applied.id,
       });
     }
 
