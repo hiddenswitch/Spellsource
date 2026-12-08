@@ -269,9 +269,13 @@ public class ServerGameContext extends GameContext implements Deployable {
 			return;
 		}
 
-		await(withDslContext(dsl -> dsl.update(Tables.GAMES)
-				.set(Tables.GAMES.STATUS, GameStateEnum.STARTED)
-				.where(Tables.GAMES.ID.eq(Long.valueOf(gameId)))));
+		await(withDslContext(dsl -> {
+			var update = dsl.update(Tables.GAMES).set(Tables.GAMES.STATUS, GameStateEnum.STARTED);
+			if (isResumableBotMatch()) {
+				update.set(Tables.GAMES.TRACE, getTrace().toJson());
+			}
+			return update.where(Tables.GAMES.ID.eq(Long.valueOf(gameId)));
+		}));
 
 		getLogic().contextReady();
 
@@ -568,6 +572,15 @@ public class ServerGameContext extends GameContext implements Deployable {
 
 	/** Installs an engine state rebuilt from a persisted deterministic trace. */
 	public void restoreFromTrace(@NotNull Trace trace) {
+		if (trace.getMulligans() == null) {
+			if (!trace.getActions().isEmpty()) {
+				throw new IllegalStateException("trace has actions before its mulligan");
+			}
+			// The configurations already contain the original ordered decks. Running
+			// init with their original seed deals the same hand and requests a mulligan.
+			setLogic(new GameLogic(trace.getSeed()));
+			return;
+		}
 		var replayed = trace.replayContext(false, null, getCardCatalogue());
 		if (replayed.updateAndGetGameOver()) {
 			throw new IllegalStateException("persisted trace already represents a finished game");

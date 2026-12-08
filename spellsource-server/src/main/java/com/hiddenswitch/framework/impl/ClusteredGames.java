@@ -151,7 +151,6 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 		var id = row.getLong("id");
 		try {
 			var trace = Objects.requireNonNull(Trace.load(row.getJsonObject("trace").encode()));
-			Objects.requireNonNull(trace.getMulligans(), "trace has no completed mulligans");
 			return createResumedSession(id.toString(), userId, row.getShort("player_index"), row.getString("deck_id"), trace).getGameId();
 		} catch (Throwable cause) {
 			LOGGER.warn("Cannot restore persisted game {} for {}; abandoning it", id, userId, cause);
