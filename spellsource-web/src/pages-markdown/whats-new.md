@@ -10,6 +10,17 @@ header: true
 Thanks for playing this beta of Spellsource! Read more at [our website](https://spellsource.com) and join our
 [Discord](https://discord.gg/HmbESh2)!
 
+### 4.0.12 (December 8, 2026)
+
+Authoring Studio, Rogue Run, and mobile pixel-art polish across iOS, Android, desktop, and WebGL.
+
+- **Card, Pixel-Art & Spell VFX Authoring Studio**: Create custom cards, sets, and Rogue Run encounters at [spellsource.com/authoring](https://spellsource.com/authoring) with `2:1` dimetric pixel-art sprite generation, `.aseprite` editing, animated spell particle VFX timelines, spreadsheet bulk editing, and instant Unity WebGL playtesting.
+- **Official Home at spellsource.com**: Migrated web, account login, GraphQL, subscriptions, and WebGL hosting to [spellsource.com](https://spellsource.com) with automatic redirects from `playspellsource.com`.
+- **Rogue Run Treasures & Glossary**: Author custom equipment treasures directly during Rogue Run reward choices, explore the updated tap glossary, and preview draft cards in the authentic Large Card frame.
+- **Hand & Touch Controls**: Fixed dragging and dropping cards from the hand onto the battlefield, migrated pointer handling to Unity's EventSystem and Input System, cheated the resting hand down into asymmetric safe zones on modern phones, and added pixel-art left and right hand edge icons.
+- **Redesigned Mulligan & Battlefield Graveyards**: Replaced the scrolling mulligan tray with a full-size `2x2` / `4x1` card grid featuring small-card split art-and-text layout and a toggleable arcane blue energy glow highlight, and added progressive `1..7` pixel-art graveyard tombstones on the battlefield.
+- **Menus, Single-Player Deck Browser & Pixel VFX**: Added a two-column `1:1` pixel-scale landscape main menu, Dynamic-Island-aware corner navigation buttons, full-bleed menu and "VS" screen backdrops, hero-colored deck tiles with diffused thumbnails and embossed action icons, instant deck-list card previews, crisp `2x` card bottom icons with sprite-window rarity gems and unit shadows, Bresenham pixel targeting lines, and restored 60 FPS one-shot mana and spell particle effects.
+
 ### 0.10.0 (January 4, 2023)
 
 Game health restored.

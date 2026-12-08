@@ -15,6 +15,9 @@ export const pages = [
   <li key={0}>
     <Link href={"/collection"}>Collection</Link>
   </li>,
+  <li key="authoring">
+    <Link href={"/authoring"}>Authoring</Link>
+  </li>,
   <li key={1}>
     <Link href={"/card-editor"}>Editor</Link>
   </li>,
