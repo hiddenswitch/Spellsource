@@ -137,6 +137,7 @@ export interface AuthoringProject {
   headRevisionId: string;
   headRevision?: AuthoringRevision;
   revisions?: AuthoringRevision[];
+  chatThread?: { id: string; generationContextJson: GenerationContextJson };
   defaultStyleSheetArtHash?: string | null;
   defaultPaletteHexes?: string[];
   isShared?: boolean;

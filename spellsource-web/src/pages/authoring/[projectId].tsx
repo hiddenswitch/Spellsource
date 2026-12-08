@@ -95,6 +95,11 @@ const AuthoringWorkspacePage: React.FC = () => {
       snapshots: AuthoringGameSnapshot[];
     };
     setProject(json.project);
+    const savedBadges = json.project.chatThread?.generationContextJson?.badges ?? {};
+    setArtGallery(live => [
+      ...live.filter(item => !savedBadges[item.badge]),
+      ...Object.values(savedBadges),
+    ]);
     setSnapshots(json.snapshots ?? []);
     if (json.project.defaultStyleSheetArtHash) {
       setLockedStyleSheetHash(json.project.defaultStyleSheetArtHash);
@@ -618,7 +623,7 @@ const AuthoringWorkspacePage: React.FC = () => {
             <Panel defaultSize="38%" minSize="22%">
               <ChatPane
                 projectId={project.id}
-                threadId={`thread-${project.id}`}
+                threadId={project.chatThread?.id ?? project.id}
                 selectedModelId={selectedModelId}
                 dimetricView={dimetric2to1View}
                 styleSheetReference={lockedStyleSheetHash.trim()}
@@ -1072,6 +1077,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                       projectId={project.id}
                       baseRevisionId={project.headRevisionId}
                       cardsMap={cardsMap}
+                      gallery={artGallery}
                       onRevisionCommitted={applyNewRevision}
                       onPreviewCardInWebGL={(cardKey) => {
                         setSelectedCardKey(cardKey);
@@ -1181,6 +1187,8 @@ const AuthoringWorkspacePage: React.FC = () => {
                                   gap: 8,
                                 }}
                               >
+                                <img src={`/art/${item.sha256}.png`} alt={item.prompt} width={64} height={64}
+                                  loading="lazy" style={{ objectFit: "contain", imageRendering: "pixelated" }} />
                                 <strong style={{ color: "#fab982" }}>{item.badge}</strong>
                                 <span>{item.sha256.slice(0, 8)}</span>
                                 <button
@@ -1655,4 +1663,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   );
 };
 
-export default AuthoringWorkspacePage;
+export default function ProjectPage() {
+  const router = useRouter();
+  return <AuthoringWorkspacePage key={String(router.query.projectId ?? "")} />;
+}

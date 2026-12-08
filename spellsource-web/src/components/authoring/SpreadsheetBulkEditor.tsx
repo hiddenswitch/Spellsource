@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
+import { assignCardArt, contentAddressedArtHash } from "../../lib/assigned-card-art";
 import CardDisplay from "../collection/card-display";
 import type {
+  ArtVariationBadgeEntry,
   AuthoringCardEntry,
   AuthoringRevision,
   BulkRecodeBatch,
@@ -18,6 +20,7 @@ export interface SpreadsheetBulkEditorProps {
   projectId: string;
   baseRevisionId: string;
   cardsMap: CardsMap;
+  gallery?: ArtVariationBadgeEntry[];
   onRevisionCommitted: (revision: AuthoringRevision) => void;
   onPreviewCardInWebGL?: (cardKey: string, cardDesc: AuthoringCardEntry["cardDesc"]) => void;
 }
@@ -29,6 +32,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   projectId,
   baseRevisionId,
   cardsMap,
+  gallery = [],
   onRevisionCommitted,
   onPreviewCardInWebGL,
 }) => {
@@ -44,6 +48,39 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     baseCardsMap: CardsMap;
     batchCardKeys: string[];
   } | null>(null);
+
+  const [artSelections, setArtSelections] = useState<Record<string, string>>({});
+  const [savingArt, setSavingArt] = useState(false);
+  const artChanges = Object.entries(artSelections).filter(([key, hash]) =>
+    cardsMap[key] && hash !== contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named)
+  );
+
+  const saveArt = async () => {
+    if (!artChanges.length || savingArt) return;
+    setSavingArt(true);
+    setErrorMsg(null);
+    try {
+      const next = { ...cardsMap };
+      for (const [key, hash] of artChanges) next[key] = assignCardArt(next[key], hash);
+      const res = await fetch("/api/authoring/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "commit_patch", projectId, expectedBaseRevisionId: baseRevisionId,
+          proposedCardsMap: next, summary: `Assigned artwork to ${artChanges.length} cards`,
+        }),
+      });
+      const data = await res.json();
+      if (res.status === 409) throw new Error("These cards changed in another revision. Reload the project to review the latest art.");
+      if (!res.ok || !data.revision) throw new Error(data.error || "Could not save the artwork.");
+      setArtSelections({});
+      onRevisionCommitted(data.revision);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSavingArt(false);
+    }
+  };
 
   const allCardKeys = useMemo(() => {
     const keys = new Set<string>([...Object.keys(cardsMap), ...Object.keys(stagedEdits)]);
@@ -248,6 +285,11 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
           + Add Card Row
         </button>
 
+        {artChanges.length > 0 && (
+          <button type="button" disabled={savingArt} onClick={saveArt}>
+            Save artwork ({artChanges.length})
+          </button>
+        )}
         {pureStatRows.length > 0 && (
           <button
             type="button"
@@ -340,6 +382,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
           <thead>
             <tr style={{ background: "#191d33", textAlign: "left" }}>
+              {gallery.length > 0 && <th style={{ padding: 8 }}>Artwork</th>}
               <th style={{ padding: 8 }}>Status</th>
               <th style={{ padding: 8 }}>Card Key</th>
               <th style={{ padding: 8 }}>Name</th>
@@ -360,6 +403,8 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                 ...(base ?? {}),
                 ...(staged?.editedFields ?? {}),
               };
+              const assignedHash = contentAddressedArtHash(base?.art?.sprite?.named) ?? cardsMap[cardKey]?.artHash;
+              const previewHash = artSelections[cardKey] ?? assignedHash;
               const isWeapon = (merged.type || "MINION").toUpperCase() === "WEAPON";
 
               return (
@@ -374,6 +419,25 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                       : "transparent",
                   }}
                 >
+                  {gallery.length > 0 && (
+                    <td style={{ padding: "4px 8px" }}>
+                      {previewHash && <img src={`/art/${previewHash}.png`} alt="" width={48} height={48}
+                        style={{ imageRendering: "pixelated", objectFit: "contain" }} />}
+                      <select aria-label={`Artwork for ${cardKey}`} disabled={!base || savingArt}
+                        value={artSelections[cardKey] ?? ""} onChange={e => {
+                          const hash = e.target.value;
+                          setArtSelections(prev => {
+                            const next = { ...prev };
+                            if (hash) next[cardKey] = hash;
+                            else delete next[cardKey];
+                            return next;
+                          });
+                        }}>
+                        <option value="">Keep current art</option>
+                        {gallery.map(item => <option key={item.badge} value={item.sha256}>{item.badge}</option>)}
+                      </select>
+                    </td>
+                  )}
                   <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>
                     {!staged ? (
                       <span style={{ opacity: 0.55 }}>Clean</span>

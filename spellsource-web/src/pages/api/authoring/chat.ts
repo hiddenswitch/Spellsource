@@ -1,3 +1,4 @@
+import { authoringMessageId } from "../../../server/authoring/message-id";
 import { randomUUID } from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 import {
@@ -94,7 +95,8 @@ export default async function authoringChatHandler(
       return;
     }
 
-    const thread = await gqlClient.ensureChatThread(projectId, body.threadId);
+    const requestedThread = body.threadId === `thread-${projectId}` ? undefined : body.threadId;
+    const thread = await gqlClient.ensureChatThread(projectId, requestedThread ?? project.chatThread?.id ?? projectId);
     let generationContext = thread.generationContextJson ?? {
       nextSeriesIndex: 0,
       badges: {},
@@ -103,7 +105,7 @@ export default async function authoringChatHandler(
     const lastUserMessage = uiMessages[uiMessages.length - 1];
     if (lastUserMessage && lastUserMessage.role === "user") {
       await gqlClient.upsertChatMessage({
-        id: lastUserMessage.id || randomUUID(),
+        id: authoringMessageId(thread.id, lastUserMessage.id),
         threadId: thread.id,
         projectId,
         authorSub: userSub,
