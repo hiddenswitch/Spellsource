@@ -1,0 +1,3 @@
+query RogueStarterDeck($heroClass: String!) {
+  rogueStarterDeck(heroClass: $heroClass)
+}
