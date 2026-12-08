@@ -3272,6 +3272,7 @@ export type RogueRun = Node & {
   deckByDeck?: Maybe<Deck>;
   /** Reads a single `Deck` that is related to this `RogueRun`. */
   deckByOpponentDeck?: Maybe<Deck>;
+  bossNames?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   endedAt?: Maybe<Scalars['Datetime']['output']>;
   game?: Maybe<Scalars['BigInt']['output']>;
   gold: Scalars['Int']['output'];
@@ -3353,6 +3354,8 @@ export type RogueRunFilter = {
   /** Filter by the object’s `deckByDeck` relation. */
   deckByDeck?: InputMaybe<DeckFilter>;
   /** Filter by the object’s `deckByOpponentDeck` relation. */
+  /** Filter by the object’s `bossNames` field. */
+  bossNames?: InputMaybe<StringListFilter>;
   deckByOpponentDeck?: InputMaybe<DeckFilter>;
   /** A related `deckByOpponentDeck` exists. */
   deckByOpponentDeckExists?: InputMaybe<Scalars['Boolean']['input']>;
@@ -5360,6 +5363,7 @@ export type RogueRunResolvers<ContextType = any, ParentType extends ResolversPar
   endedAt?: Resolver<Maybe<ResolversTypes['Datetime']>, ParentType, ContextType>;
   game?: Resolver<Maybe<ResolversTypes['BigInt']>, ParentType, ContextType>;
   gold?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  bossNames?: Resolver<Maybe<Array<Maybe<ResolversTypes['String']>>>, ParentType, ContextType>;
   heroClass?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   id?: Resolver<ResolversTypes['BigInt'], ParentType, ContextType>;
   lives?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;

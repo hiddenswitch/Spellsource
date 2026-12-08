@@ -3269,6 +3269,7 @@ export type RogueChoicesOrderBy = typeof RogueChoicesOrderBy[keyof typeof RogueC
 /** ─── Rogue types (existing) ────────────────────────────────── */
 export type RogueRun = Node & {
   __typename?: 'RogueRun';
+  bossNames?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   bossesDefeated: Scalars['Int']['output'];
   currentChoice?: Maybe<RogueChoice>;
   deck: Scalars['String']['output'];
@@ -3350,6 +3351,8 @@ export type RogueRunCondition = {
 export type RogueRunFilter = {
   /** Checks for all expressions in this list. */
   and?: InputMaybe<Array<RogueRunFilter>>;
+  /** Filter by the object’s `bossNames` field. */
+  bossNames?: InputMaybe<StringListFilter>;
   /** Filter by the object’s `bossesDefeated` field. */
   bossesDefeated?: InputMaybe<IntFilter>;
   /** Filter by the object’s `deck` field. */

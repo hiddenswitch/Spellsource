@@ -30,6 +30,51 @@ import static org.junit.jupiter.api.Assertions.*;
 public class RogueRunTests extends FrameworkTestBase {
 
 
+	private static List<String> bossNames(long runId, String viewer) {
+		var names = org.jooq.impl.DSL.field("(select spellsource.rogue_run_boss_names(r) from spellsource.rogue_run r where id = {0})",
+			String[].class, org.jooq.impl.DSL.val(runId));
+		return Arrays.asList(await(Environment.callRoutine(names).withUserId(viewer).execute(row -> row.getArrayOfStrings(0))));
+	}
+
+	@Test
+	public void bossPreviewBecomesThePlayedDeckAndHistorySurvivesRetries(Vertx vertx, VertxTestContext ctx) {
+		testVirtual(vertx, ctx, () -> {
+			RogueManager.initCardCatalogue();
+			var client = new Client(vertx);
+			await(startGateway(vertx));
+			await(client.createAndLogin());
+			var owner = client.getUserEntity().getId();
+			var runId = await(RogueManager.startRogueRun(HeroClass.TEST, 77L, owner));
+			var run = await(RogueManager.getRogueRun(runId));
+			var opening = bossNames(run.getId(), owner);
+			assertEquals(2, opening.size(), "Only the current and next boss are revealed at the start");
+			assertTrue(opening.stream().noneMatch(String::isBlank));
+			assertTrue(bossNames(run.getId(), java.util.UUID.randomUUID().toString()).isEmpty());
+			run = await(RogueManager.makeAnyChoices(run.getId()));
+			run = await(RogueManager.progressRun(run, true));
+			var advanced = bossNames(run.getId(), owner);
+			assertEquals(3, advanced.size());
+			assertEquals(opening, advanced.subList(0, 2), "The preview becomes the actual second boss");
+			var expected = Legacy.getPremadeDecks().stream().filter(deck -> opening.get(1).equals(deck.getName())).findFirst().orElseThrow();
+			var cards = await(Environment.callRoutine(Routines.getCardsInDeck(run.getOpponentDeck())).execute(row -> row.getString(0)));
+			var expectedCards = new ArrayList<>(expected.getCardIds());
+			expectedCards.add("level_2");
+			assertEquals(expectedCards.stream().sorted().toList(), cards.stream().sorted().toList());
+			run = await(RogueManager.progressRun(run, false));
+			assertEquals(advanced, bossNames(run.getId(), owner));
+			// Reproduce an active run immediately after migration: only its current deck was recoverable.
+			await(Environment.sqlClient().preparedQuery("delete from spellsource.rogue_boss_encounter where run_id = $1 and level <> 2")
+				.execute(io.vertx.sqlclient.Tuple.of(run.getId())));
+			RogueManager.fillMissingBossPreviews();
+			var recovered = bossNames(run.getId(), owner);
+			assertNull(recovered.get(0));
+			assertEquals(advanced.get(1), recovered.get(1));
+			assertNotNull(recovered.get(2));
+			RogueManager.fillMissingBossPreviews();
+			assertEquals(recovered, bossNames(run.getId(), owner));
+		});
+	}
+
 	@Test
 	public void testStartRogueRun(Vertx vertx, VertxTestContext vertxTestContext) {
 		testVirtual(vertx, vertxTestContext, () -> {
