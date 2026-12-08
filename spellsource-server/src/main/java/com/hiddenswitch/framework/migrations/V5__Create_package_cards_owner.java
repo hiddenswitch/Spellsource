@@ -3,11 +3,10 @@ package com.hiddenswitch.framework.migrations;
 import com.hiddenswitch.framework.Accounts;
 import org.flywaydb.core.api.migration.BaseJavaMigration;
 import org.flywaydb.core.api.migration.Context;
-import org.keycloak.representations.idm.CredentialRepresentation;
-import org.keycloak.representations.idm.UserRepresentation;
 
-import java.util.Collections;
 import java.util.UUID;
+
+import static io.vertx.await.Async.await;
 
 public class V5__Create_package_cards_owner extends BaseJavaMigration {
 	@Override
@@ -17,7 +16,7 @@ public class V5__Create_package_cards_owner extends BaseJavaMigration {
 
 	@Override
 	public void migrate(Context context) throws Exception {
-		var userEntity = Accounts.createUser("noreply@hiddenswitch.com", "Spellsource", UUID.randomUUID().toString()).toCompletionStage().toCompletableFuture().join();
-		Accounts.disableUser(userEntity.getId()).toCompletionStage().toCompletableFuture().join();
+		var userEntity = await(Accounts.createUser("noreply@hiddenswitch.com", "Spellsource", UUID.randomUUID().toString()));
+		await(Accounts.disableUser(userEntity.getId()));
 	}
 }
