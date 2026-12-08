@@ -61,7 +61,8 @@ const Download = () => {
         <section className="mt-4">
           <h4 id="ios-users">iOS Users</h4>
           <p>
-            You can find the iOS Beta <a href="https://testflight.apple.com/join/pkMfO2qa">here</a>. You will be prompted to join our TestFlight group, which is Apple's testing service. You will remain anonymous when you join Testflight this way.
+            <a href="https://testflight.apple.com/join/pkMfO2qa">Join the Spellsource beta in TestFlight</a>.
+            If Apple says the beta is closed to new testers, you can <Link href="/game">play in your browser</Link>.
           </p>
           <h4 id="android-users">Android Users</h4>
           <p>
