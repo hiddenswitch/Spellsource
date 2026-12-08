@@ -682,6 +682,10 @@ public class GraphQLTests extends FrameworkTestBase {
 			// cancel
 			var cancelRes = await(graphql(webClient, "mutation { cancelMatchmaking }", null, token));
 			assertNull(cancelRes.getJsonArray("errors"), "should not have errors: " + cancelRes);
+			assertTrue(cancelRes.getJsonObject("data").getBoolean("cancelMatchmaking"), "cancel removes the pending ticket");
+			var repeated = await(graphql(webClient, "mutation { cancelMatchmaking }", null, token));
+			assertNull(repeated.getJsonArray("errors"));
+			assertFalse(repeated.getJsonObject("data").getBoolean("cancelMatchmaking"), "no ticket remains");
 		});
 	}
 
