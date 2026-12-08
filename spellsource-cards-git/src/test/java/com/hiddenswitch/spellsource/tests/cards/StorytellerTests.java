@@ -61,6 +61,31 @@ public class StorytellerTests extends TestBase {
 	}
 
 	@Test
+	public void engagingStoryDrawsAndCinderslingerDamageFinishBeforeOpponentActs() {
+		runGym((context, player, opponent) -> {
+			playMinionCard(context, player, "minion_cinderslinger");
+			var witness = playMinionCard(context, opponent, "minion_test_4_5");
+			var first = receiveCard(context, player, "minion_barnacled_dweller");
+			var second = receiveCard(context, player, "minion_blood_cultist");
+			for (int i = 0; i < 3; i++) {
+				player.getDeck().addCard(context.getCardCatalogue(), "spell_lunstone");
+			}
+			playCard(context, player, "spell_engaging_story");
+			int health = witness.getHp();
+			context.endTurn();
+			assertEquals(health - 2, witness.getHp());
+			assertEquals(4, player.getHand().size());
+			assertEquals(opponent.getId(), context.getActivePlayerId());
+			playMinionCard(context, opponent, "minion_test_3_2");
+			context.endTurn();
+			assertEquals(player.getId(), context.getActivePlayerId());
+			assertTrue(player.getHand().contains(first));
+			assertTrue(player.getHand().contains(second));
+			assertEquals(1, player.getMinions().size());
+		});
+	}
+
+	@Test
 	public void testMagicWordMishap() {
 		runGym(((context, player, opponent) -> {
 			Minion yeti = playMinionCard(context, player, "minion_test_4_5");
