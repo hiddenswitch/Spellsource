@@ -1,10 +1,8 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { comfyUrl } from "../../../lib/config";
-import sdxl from "../../../__generated__/sdxl-ordinary.json";
-import { PromptNode } from "../../../__generated__/comfyclient";
 import { GraphQLError } from "graphql";
-import { MutationGenerateArtArgs } from "../../../lib/art-generation";
+import { getPrompt, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { putS3Object, storeContentAddressedArt } from "../../../lib/s3-storage";
 import { randomUUID } from "crypto";
 import Redis from "ioredis";
@@ -42,24 +40,6 @@ export function resolveArtRedisUrl(): string | undefined {
   return url.length > 0 ? url : undefined;
 }
 
-export const getPrompt = (args: MutationGenerateArtArgs) => {
-  const { positiveText, negativeText, seed } = args;
-
-  const promptText = JSON.stringify(sdxl)
-    .replace("$POSITIVE_TEXT", (positiveText ?? "").trim())
-    .replace("$NEGATIVE_TEXT", (negativeText ?? "").trim());
-
-  const prompt = JSON.parse(promptText) as Record<string, PromptNode>;
-
-  for (const node of Object.values(prompt)) {
-    if (node.class_type === "KSampler") {
-      node.inputs["seed"] = Number(seed) || Math.floor(Math.random() * 10000000);
-    }
-  }
-
-  return prompt;
-};
-
 export async function enqueueFlux3RedisArtJob(
   args: ExtendedGenerateArtArgs & { userSub?: string; timeoutMs?: number }
 ): Promise<RedisArtJobResult> {
@@ -70,7 +50,7 @@ export async function enqueueFlux3RedisArtJob(
 
   const jobId = randomUUID();
   const batchSize = Math.min(8, Math.max(1, Number(args.batchSize ?? 1)));
-  const numericSeed = Number(args.seed) || Math.floor(Math.random() * 1_000_000_000);
+  const numericSeed = resolveArtSeed(args.seed);
   const modelUri =
     args.modelUri || "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
 

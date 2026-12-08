@@ -1,11 +1,9 @@
-import sdxl from "../__generated__/sdxl-ordinary.json";
+import { getPrompt, resolveArtSeed } from "./art-prompt";
 import { FieldButton } from "../components/blockly/field-button";
 import { argsList, newBlock } from "./blockly-utils";
 import Blockly, { BlockSvg, WorkspaceSvg } from "blockly";
 import { ContextType } from "react";
 import { BlocklyDataContext } from "../pages/card-editor";
-import { client as api, PromptNode } from "../__generated__/comfyclient";
-import { comfyUrl } from "./config";
 import { isArray } from "lodash";
 
 type BlockWithPrivate = Blockly.Block & {
@@ -20,12 +18,6 @@ export type ImageDef = {
   height: number;
   width: number;
 };
-
-export interface MutationGenerateArtArgs {
-  positiveText: string;
-  negativeText: string;
-  seed: string;
-}
 
 export const randomizeSeed = (p1: any) => {
   const field = p1 as FieldButton;
@@ -46,19 +38,12 @@ export const generateArt = async (p1: any) => {
     return;
   }
 
-  api.setConfig({
-    baseUrl: comfyUrl,
-  });
-
-  const promptText = JSON.stringify(sdxl).replace("$POSITIVE_TEXT", block.getFieldValue("positive_text").trim()).replace("$NEGATIVE_TEXT", block.getFieldValue("negative_text").trim());
-
-  const prompt = JSON.parse(promptText) as Record<string, PromptNode>;
-
-  for (let node of Object.values(prompt)) {
-    if (node.class_type === "KSampler") {
-      node.inputs["seed"] = parseInt(block.getFieldValue("seed"));
-    }
-  }
+  const args = {
+    positiveText: block.getFieldValue("positive_text"),
+    negativeText: block.getFieldValue("negative_text"),
+    seed: resolveArtSeed(block.getFieldValue("seed")),
+  };
+  const prompt = getPrompt(args);
 
   block.setFieldValue("Stop", "button");
   block.setFieldValue(`Processing...`, "counter");
@@ -73,11 +58,7 @@ export const generateArt = async (p1: any) => {
 
   fetch("/api/art/generate", {
     method: "POST",
-    body: JSON.stringify({
-      positiveText: block.getFieldValue("positive_text"),
-      negativeText: block.getFieldValue("negative_text"),
-      seed: parseInt(block.getFieldValue("seed")),
-    }),
+    body: JSON.stringify(args),
   })
     .then(async (res) => {
       const body = await res.json();
