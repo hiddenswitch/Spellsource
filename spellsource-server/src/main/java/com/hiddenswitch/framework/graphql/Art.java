@@ -17,11 +17,13 @@ public class Art implements java.io.Serializable {
     private ArtPrefab spell;
     private ArtSprite sprite;
     private ArtSprite spriteShadow;
+    private String statusIcon;
+    private String particleHierarchyJson;
 
     public Art() {
     }
 
-    public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow) {
+    public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson) {
         this.body = body;
         this.highlight = highlight;
         this.loop = loop;
@@ -34,6 +36,8 @@ public class Art implements java.io.Serializable {
         this.spell = spell;
         this.sprite = sprite;
         this.spriteShadow = spriteShadow;
+        this.statusIcon = statusIcon;
+        this.particleHierarchyJson = particleHierarchyJson;
     }
 
     public ArtFont getBody() {
@@ -120,6 +124,20 @@ public class Art implements java.io.Serializable {
         this.spriteShadow = spriteShadow;
     }
 
+    public String getStatusIcon() {
+        return statusIcon;
+    }
+    public void setStatusIcon(String statusIcon) {
+        this.statusIcon = statusIcon;
+    }
+
+    public String getParticleHierarchyJson() {
+        return particleHierarchyJson;
+    }
+    public void setParticleHierarchyJson(String particleHierarchyJson) {
+        this.particleHierarchyJson = particleHierarchyJson;
+    }
+
 
 
     public static Art.Builder builder() {
@@ -140,6 +158,8 @@ public class Art implements java.io.Serializable {
         private ArtPrefab spell;
         private ArtSprite sprite;
         private ArtSprite spriteShadow;
+        private String statusIcon;
+        private String particleHierarchyJson;
 
         public Builder() {
         }
@@ -204,9 +224,19 @@ public class Art implements java.io.Serializable {
             return this;
         }
 
+        public Builder setStatusIcon(String statusIcon) {
+            this.statusIcon = statusIcon;
+            return this;
+        }
+
+        public Builder setParticleHierarchyJson(String particleHierarchyJson) {
+            this.particleHierarchyJson = particleHierarchyJson;
+            return this;
+        }
+
 
         public Art build() {
-            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow);
+            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson);
         }
 
     }

@@ -1,0 +1,1933 @@
+package com.hiddenswitch.framework.impl;
+
+import com.hiddenswitch.framework.Environment;
+import com.hiddenswitch.framework.Games;
+import com.hiddenswitch.framework.graphql.*;
+import com.hiddenswitch.spellsource.rpc.Spellsource;
+import com.hiddenswitch.spellsource.rpc.Spellsource.ActionTypeMessage.ActionType;
+import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
+import com.hiddenswitch.spellsource.rpc.Spellsource.MessageTypeMessage.MessageType;
+import com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones;
+import io.vertx.core.Future;
+import io.vertx.core.Vertx;
+import io.vertx.core.eventbus.MessageConsumer;
+import io.vertx.core.eventbus.MessageProducer;
+import io.vertx.core.json.Json;
+import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
+import io.vertx.sqlclient.Tuple;
+import net.demilich.metastone.game.GameContext;
+import net.demilich.metastone.game.Player;
+import net.demilich.metastone.game.actions.EndTurnAction;
+import net.demilich.metastone.game.actions.GameAction;
+import net.demilich.metastone.game.behaviour.Behaviour;
+import net.demilich.metastone.game.behaviour.ChooseLastBehaviour;
+import net.demilich.metastone.game.cards.*;
+import net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue;
+import net.demilich.metastone.game.cards.catalogues.ConcatenatedCardCatalogues;
+import net.demilich.metastone.game.cards.catalogues.ListCardCatalogue;
+import net.demilich.metastone.game.cards.desc.CardDesc;
+import net.demilich.metastone.game.decks.DeckCreateRequest;
+import net.demilich.metastone.game.decks.DeckFormat;
+import net.demilich.metastone.game.decks.GameDeck;
+import net.demilich.metastone.game.entities.Actor;
+import net.demilich.metastone.game.entities.Entity;
+import net.demilich.metastone.game.entities.HasCard;
+import net.demilich.metastone.game.entities.heroes.Hero;
+import net.demilich.metastone.game.entities.heroes.HeroClass;
+import net.demilich.metastone.game.entities.minions.Minion;
+import net.demilich.metastone.game.entities.weapons.Weapon;
+import net.demilich.metastone.game.logic.*;
+import net.demilich.metastone.game.targeting.EntityReference;
+import net.demilich.metastone.game.targeting.IdFactoryImpl;
+import net.demilich.metastone.game.targeting.TargetSelection;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Manages isolated per-project authoring matches, live board/opponent steering, and
+ * durable 3-tier game snapshot compatibility ({@code PINNED}, {@code FAST_FORWARD}, {@code TRANSPLANT}).
+ */
+public final class AuthoringMatchManager {
+	private static final Logger LOGGER = LoggerFactory.getLogger(AuthoringMatchManager.class);
+	private static final AtomicLong SYNTHETIC_GAME_ID_SEQ = new AtomicLong(900_000_000L);
+
+	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_ID = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_GAME_ID = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, StoredSnapshot> SNAPSHOTS_CACHE = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, StoredRevision> IN_MEMORY_REVISIONS = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, String> IN_MEMORY_PROJECT_HEAD = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, String> IN_MEMORY_PROJECT_OWNER = new ConcurrentHashMap<>();
+
+	private AuthoringMatchManager() {
+	}
+
+	public record StoredRevision(
+			@NotNull String projectId,
+			@NotNull String revisionId,
+			@NotNull String ownerSub,
+			@NotNull Map<String, CardDesc> draftCards,
+			@Nullable JsonObject encounterSpec
+	) {
+	}
+
+	public record StoredSnapshot(
+			@NotNull String snapshotId,
+			@NotNull String projectId,
+			@Nullable String parentSnapshotId,
+			@NotNull String pinnedRevisionId,
+			@NotNull String ownerSub,
+			@NotNull String label,
+			@NotNull JsonObject cardsManifestJson,
+			@NotNull JsonObject traceJson,
+			@NotNull JsonObject gameStateJson,
+			@Nullable JsonObject scenarioSpecJson,
+			int turnNumber,
+			int activePlayerId
+	) {
+	}
+
+	private record ActionSignature(
+			int step,
+			int activePlayerId,
+			ActionType actionType,
+			String sourceCardId,
+			String targetCardId
+	) {
+	}
+
+	private record ResolvedMatchContext(
+			@NotNull GameContext context,
+			@NotNull CardCatalogue activeCatalogue,
+			@NotNull Map<String, CardDesc> activeDraftCards,
+			@Nullable AuthoringSnapshotCompatibilityMode appliedTier,
+			@Nullable String behavioralDiffSummary,
+			@Nullable JsonObject scenarioSpecJson,
+			boolean startedMidTurn
+	) {
+	}
+
+	/**
+	 * Registers an in-memory project revision for fast deterministic JUnit testing without requiring Docker/Postgres.
+	 */
+	public static void registerRevisionForTesting(
+			@NotNull String projectId,
+			@NotNull String revisionId,
+			@NotNull String ownerSub,
+			@NotNull Map<String, CardDesc> draftCards,
+			@Nullable JsonObject encounterSpec,
+			boolean setAsHead
+	) {
+		var cloned = new LinkedHashMap<String, CardDesc>();
+		for (var e : draftCards.entrySet()) {
+			var copy = e.getValue().clone();
+			if (copy.getId() == null || copy.getId().isEmpty()) {
+				copy.setId(e.getKey());
+			}
+			cloned.put(copy.getId(), copy);
+		}
+		IN_MEMORY_PROJECT_OWNER.put(projectId, ownerSub);
+		IN_MEMORY_REVISIONS.put(projectId + ":" + revisionId,
+				new StoredRevision(projectId, revisionId, ownerSub, cloned, encounterSpec));
+		if (setAsHead) {
+			IN_MEMORY_PROJECT_HEAD.put(projectId, revisionId);
+		}
+	}
+
+	public static void clearInMemoryStateForTesting() {
+		for (var s : SESSIONS_BY_ID.values()) {
+			s.close();
+		}
+		SESSIONS_BY_ID.clear();
+		SESSIONS_BY_GAME_ID.clear();
+		SNAPSHOTS_CACHE.clear();
+		IN_MEMORY_REVISIONS.clear();
+		IN_MEMORY_PROJECT_HEAD.clear();
+		IN_MEMORY_PROJECT_OWNER.clear();
+	}
+
+	public static Future<AuthoringMatchConnection> startAuthoringMatch(
+			@NotNull String userId,
+			@NotNull StartAuthoringMatchInput input,
+			@Nullable CardCatalogue baseCatalogue
+	) {
+		ClasspathCardCatalogue.INSTANCE.loadCardsFromPackage();
+		final CardCatalogue effectiveBase = baseCatalogue != null ? baseCatalogue : ClasspathCardCatalogue.INSTANCE;
+
+		return loadProjectRevision(userId, input.getProjectId(), input.getRevisionId(), input.getDraftCardsOverride())
+				.compose(rev -> {
+					Future<StoredSnapshot> snapFut = input.getFromSnapshotId() != null && !input.getFromSnapshotId().isBlank()
+							? loadSnapshot(userId, input.getProjectId(), input.getFromSnapshotId())
+							: Future.succeededFuture(null);
+
+					return snapFut.compose(snapshot -> Environment.executeBlocking(() -> {
+						var resolved = buildMatchContext(userId, input, rev, snapshot, effectiveBase);
+						var sessionId = UUID.randomUUID().toString();
+						var gameId = Long.toString(SYNTHETIC_GAME_ID_SEQ.incrementAndGet());
+						var playerKey = "authoring-" + sessionId;
+						var playerSecret = UUID.randomUUID().toString();
+						var mode = input.getMode() != null ? input.getMode() : AuthoringMatchMode.BOT;
+
+						var session = new LiveAuthoringSession(
+								sessionId,
+								gameId,
+								input.getProjectId(),
+								rev.revisionId(),
+								snapshot != null ? snapshot.snapshotId() : null,
+								userId,
+								playerKey,
+								playerSecret,
+								mode,
+								resolved.appliedTier(),
+								resolved.behavioralDiffSummary(),
+								resolved.context(),
+								resolved.activeCatalogue(),
+								resolved.activeDraftCards(),
+								resolved.scenarioSpecJson(),
+								resolved.startedMidTurn()
+						);
+
+						SESSIONS_BY_ID.put(sessionId, session);
+						SESSIONS_BY_GAME_ID.put(gameId, session);
+						session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null);
+						session.awaitQuiescent(10_000L);
+						return session;
+					})).compose(session -> persistLiveSessionAsync(session)
+							.map(v -> session.toConnectionPayload()));
+				});
+	}
+
+	public static Future<AuthoringMatchSteerResult> steerAuthoringMatch(
+			@NotNull String userId,
+			@NotNull SteerAuthoringMatchInput input
+	) {
+		var session = findAuthorizedSession(userId, input.getSessionId(), input.getGameId());
+		if (session == null) {
+			return Future.failedFuture("Authoring match session not found or unauthorized");
+		}
+		return Environment.executeBlocking(() -> session.steer(input))
+				.compose(result -> persistLiveSessionAsync(session).map(v -> result));
+	}
+
+	public static Future<AuthoringMatchSteerResult> getAuthoringMatchState(
+			@NotNull String userId,
+			@Nullable String sessionId,
+			@Nullable String gameId
+	) {
+		var session = findAuthorizedSession(userId, sessionId, gameId);
+		if (session == null) {
+			return Future.succeededFuture(null);
+		}
+		return Future.succeededFuture(session.toSteerResult(true, "Active authoring session state"));
+	}
+
+	public static Future<AuthoringGameSnapshotPayload> saveAuthoringSnapshot(
+			@NotNull String userId,
+			@NotNull SaveAuthoringSnapshotInput input
+	) {
+		var session = findAuthorizedSession(userId, input.getSessionId(), input.getGameId());
+		if (session == null) {
+			return Future.failedFuture("Authoring match session not found or unauthorized");
+		}
+		if (!session.projectId.equals(input.getProjectId())) {
+			return Future.failedFuture("Session does not belong to project " + input.getProjectId());
+		}
+		return Environment.executeBlocking(() -> {
+			var stored = session.captureSnapshot(
+					input.getParentSnapshotId(),
+					input.getLabel() != null && !input.getLabel().isBlank()
+							? input.getLabel().trim()
+							: "Turn " + session.getTurnNumber() + " Snapshot"
+			);
+			SNAPSHOTS_CACHE.put(stored.snapshotId(), stored);
+			return stored;
+		}).compose(stored -> persistSnapshotAsync(stored).map(v -> new AuthoringGameSnapshotPayload.Builder()
+				.setSnapshotId(stored.snapshotId())
+				.setProjectId(stored.projectId())
+				.setPinnedRevisionId(stored.pinnedRevisionId())
+				.setLabel(stored.label())
+				.setTurnNumber(stored.turnNumber())
+				.setActivePlayerId(stored.activePlayerId())
+				.setTraceJson(stored.traceJson().getMap())
+				.setGameStateJson(stored.gameStateJson().getMap())
+				.setCardsManifestJson(stored.cardsManifestJson().getMap())
+				.build()));
+	}
+
+	/**
+	 * Executes a Player 0 action on an authoring session synchronously and waits until the turn loop settles.
+	 */
+	public static void performPlayerAction(
+			@NotNull String userId,
+			@NotNull String sessionId,
+			int actionIndex
+	) {
+		var session = findAuthorizedSession(userId, sessionId, null);
+		if (session == null) {
+			throw new IllegalArgumentException("Authoring session not found or unauthorized: " + sessionId);
+		}
+		session.submitPlayerAction(actionIndex);
+	}
+
+	public static List<GameAction> getValidPlayerActions(@NotNull String userId, @NotNull String sessionId) {
+		var session = findAuthorizedSession(userId, sessionId, null);
+		if (session == null) {
+			throw new IllegalArgumentException("Authoring session not found or unauthorized: " + sessionId);
+		}
+		return session.getParkedPlayerActions();
+	}
+
+	public static @Nullable GameContext inspectLiveContextForTesting(@NotNull String sessionId) {
+		var s = SESSIONS_BY_ID.get(sessionId);
+		return s != null ? s.context : null;
+	}
+
+	private static @Nullable LiveAuthoringSession findAuthorizedSession(
+			@NotNull String userId,
+			@Nullable String sessionId,
+			@Nullable String gameId
+	) {
+		LiveAuthoringSession session = null;
+		if (sessionId != null && !sessionId.isBlank()) {
+			session = SESSIONS_BY_ID.get(sessionId);
+		} else if (gameId != null && !gameId.isBlank()) {
+			session = SESSIONS_BY_GAME_ID.get(gameId);
+		}
+		if (session == null || !Objects.equals(session.ownerSub, userId)) {
+			return null;
+		}
+		return session;
+	}
+
+	// ─── Catalogue & Revision Loading ──────────────────────────────────────────
+
+	public static CardCatalogue buildOverlayCatalogue(
+			@NotNull Map<String, CardDesc> draftCards,
+			@NotNull CardCatalogue baseCatalogue
+	) {
+		if (draftCards.isEmpty()) {
+			return baseCatalogue;
+		}
+		var draftList = new ListCardCatalogue();
+		var prepared = new ArrayList<CardDesc>(draftCards.size());
+		for (var entry : draftCards.entrySet()) {
+			var desc = entry.getValue().clone();
+			if (desc.getId() == null || desc.getId().isBlank()) {
+				desc.setId(entry.getKey());
+			}
+			if (desc.getSet() == null || desc.getSet().isBlank()) {
+				desc.setSet("CUSTOM");
+			}
+			if (desc.getHeroClass() == null && (desc.getHeroClasses() == null || desc.getHeroClasses().length == 0)) {
+				desc.setHeroClass(HeroClass.ANY);
+			}
+			prepared.add(desc);
+		}
+		draftList.loadCards(prepared);
+		return new ConcatenatedCardCatalogues(List.of(draftList, baseCatalogue));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, CardDesc> parseCardsMap(@Nullable Object rawCardsMap) {
+		var result = new LinkedHashMap<String, CardDesc>();
+		if (rawCardsMap == null) {
+			return result;
+		}
+		JsonObject obj;
+		if (rawCardsMap instanceof JsonObject jo) {
+			obj = jo;
+		} else if (rawCardsMap instanceof Map<?, ?> m) {
+			obj = new JsonObject((Map<String, Object>) m);
+		} else if (rawCardsMap instanceof String s && !s.isBlank()) {
+			obj = new JsonObject(s);
+		} else {
+			return result;
+		}
+
+		for (var cardKey : obj.fieldNames()) {
+			var rawEntry = obj.getValue(cardKey);
+			if (!(rawEntry instanceof JsonObject) && !(rawEntry instanceof Map<?, ?>)) {
+				continue;
+			}
+			var entryObj = rawEntry instanceof JsonObject jo
+					? jo
+					: new JsonObject((Map<String, Object>) rawEntry);
+			var descObj = entryObj.containsKey("cardDesc") && entryObj.getValue("cardDesc") instanceof JsonObject
+					? entryObj.getJsonObject("cardDesc").copy()
+					: entryObj.copy();
+			if (!descObj.containsKey("id") || descObj.getString("id") == null || descObj.getString("id").isBlank()) {
+				descObj.put("id", cardKey);
+			}
+			var artHash = entryObj.getString("artHash");
+			var desc = Json.decodeValue(descObj.encode(), CardDesc.class);
+			if (artHash != null && !artHash.isBlank()) {
+				// Trigger S3 read-through into Environment memory cache if available and attach /art/<sha256>.png
+				Environment.getArtBytesByHash(artHash);
+				var existingArt = desc.getArt() != null ? desc.getArt().toBuilder() : Spellsource.Art.newBuilder();
+				existingArt.setSprite(Spellsource.Sprite.newBuilder().setNamed("/art/" + artHash.toLowerCase(Locale.ROOT) + ".png"));
+				desc.setArt(existingArt.build());
+			}
+			result.put(desc.getId(), desc);
+		}
+		return result;
+	}
+
+	private static JsonObject serializeCardsManifest(Map<String, CardDesc> draftCards) {
+		var out = new JsonObject();
+		for (var e : draftCards.entrySet()) {
+			out.put(e.getKey(), new JsonObject().put("cardDesc", new JsonObject(Json.encode(e.getValue()))));
+		}
+		return out;
+	}
+
+	private static Future<StoredRevision> loadProjectRevision(
+			String userId,
+			String projectId,
+			@Nullable String revisionId,
+			@Nullable Object draftCardsOverride
+	) {
+		var knownOwner = IN_MEMORY_PROJECT_OWNER.get(projectId);
+		if (knownOwner != null) {
+			if (!knownOwner.equals(userId)) {
+				return Future.failedFuture("Not authorized to access project " + projectId);
+			}
+			var targetRevId = (revisionId != null && !revisionId.isBlank())
+					? revisionId
+					: IN_MEMORY_PROJECT_HEAD.get(projectId);
+			var stored = targetRevId != null ? IN_MEMORY_REVISIONS.get(projectId + ":" + targetRevId) : null;
+			if (stored == null) {
+				return Future.failedFuture("Revision " + targetRevId + " not found in project " + projectId);
+			}
+			if (draftCardsOverride != null) {
+				var merged = new LinkedHashMap<>(stored.draftCards());
+				merged.putAll(parseCardsMap(draftCardsOverride));
+				return Future.succeededFuture(new StoredRevision(projectId, stored.revisionId(), userId, merged, stored.encounterSpec()));
+			}
+			return Future.succeededFuture(stored);
+		}
+
+		if (Vertx.currentContext() == null) {
+			if (draftCardsOverride != null) {
+				var revId = revisionId != null && !revisionId.isBlank() ? revisionId : "ephemeral-rev";
+				return Future.succeededFuture(new StoredRevision(projectId, revId, userId, parseCardsMap(draftCardsOverride), null));
+			}
+			return Future.failedFuture("Project not found: " + projectId);
+		}
+
+		UUID projectUuid;
+		try {
+			projectUuid = UUID.fromString(projectId);
+		} catch (IllegalArgumentException e) {
+			return Future.failedFuture("Invalid project UUID: " + projectId);
+		}
+
+		String sql;
+		Tuple params;
+		if (revisionId != null && !revisionId.isBlank()) {
+			sql = """
+					SELECT r.id, r.cards_map, r.encounter_spec
+					FROM spellsource.authoring_revisions r
+					JOIN spellsource.authoring_project_members m ON m.project_id = r.project_id
+					WHERE r.project_id = $1 AND r.id = $2 AND m.user_sub = $3 AND m.role IN ('OWNER', 'EDITOR')
+					""";
+			params = Tuple.of(projectUuid, UUID.fromString(revisionId), userId);
+		} else {
+			sql = """
+					SELECT r.id, r.cards_map, r.encounter_spec
+					FROM spellsource.authoring_projects p
+					JOIN spellsource.authoring_revisions r ON r.id = p.head_revision_id
+					JOIN spellsource.authoring_project_members m ON m.project_id = p.id
+					WHERE p.id = $1 AND m.user_sub = $2 AND m.role IN ('OWNER', 'EDITOR')
+					""";
+			params = Tuple.of(projectUuid, userId);
+		}
+
+		return Environment.sqlClient().preparedQuery(sql).execute(params).compose(rows -> {
+			if (rows.size() == 0) {
+				return Future.failedFuture("Project or revision not found or unauthorized");
+			}
+			var row = rows.iterator().next();
+			var resolvedRevId = row.getUUID("id").toString();
+			var draftCards = parseCardsMap(row.getJsonObject("cards_map"));
+			if (draftCardsOverride != null) {
+				draftCards.putAll(parseCardsMap(draftCardsOverride));
+			}
+			return Future.succeededFuture(new StoredRevision(
+					projectId,
+					resolvedRevId,
+					userId,
+					draftCards,
+					row.getJsonObject("encounter_spec")
+			));
+		});
+	}
+
+	private static Future<StoredSnapshot> loadSnapshot(String userId, String projectId, String snapshotId) {
+		var cached = SNAPSHOTS_CACHE.get(snapshotId);
+		if (cached != null) {
+			if (!cached.projectId().equals(projectId) || !cached.ownerSub().equals(userId)) {
+				return Future.failedFuture("Snapshot not found or unauthorized");
+			}
+			return Future.succeededFuture(cached);
+		}
+		if (Vertx.currentContext() == null) {
+			return Future.failedFuture("Snapshot not found: " + snapshotId);
+		}
+		return Environment.sqlClient().preparedQuery("""
+				SELECT s.id, s.project_id, s.parent_snapshot_id, s.pinned_revision_id, s.label,
+				       s.cards_manifest_json, s.trace_json, s.game_state_json, s.scenario_spec_json,
+				       s.turn_number, s.active_player_id
+				FROM spellsource.authoring_game_snapshots s
+				JOIN spellsource.authoring_project_members m ON m.project_id = s.project_id
+				WHERE s.id = $1 AND s.project_id = $2 AND m.user_sub = $3 AND m.role IN ('OWNER', 'EDITOR')
+				""")
+				.execute(Tuple.of(UUID.fromString(snapshotId), UUID.fromString(projectId), userId))
+				.compose(rows -> {
+					if (rows.size() == 0) {
+						return Future.failedFuture("Snapshot not found or unauthorized");
+					}
+					var r = rows.iterator().next();
+					var snap = new StoredSnapshot(
+							r.getUUID("id").toString(),
+							r.getUUID("project_id").toString(),
+							r.getUUID("parent_snapshot_id") != null ? r.getUUID("parent_snapshot_id").toString() : null,
+							r.getUUID("pinned_revision_id").toString(),
+							userId,
+							r.getString("label"),
+							r.getJsonObject("cards_manifest_json"),
+							r.getJsonObject("trace_json"),
+							r.getJsonObject("game_state_json"),
+							r.getJsonObject("scenario_spec_json"),
+							r.getInteger("turn_number"),
+							r.getInteger("active_player_id")
+					);
+					SNAPSHOTS_CACHE.put(snap.snapshotId(), snap);
+					return Future.succeededFuture(snap);
+				});
+	}
+
+	// ─── 3-Tier Snapshot Replay & Match Initialization ─────────────────────────
+
+	private static ResolvedMatchContext buildMatchContext(
+			String userId,
+			StartAuthoringMatchInput input,
+			StoredRevision headRevision,
+			@Nullable StoredSnapshot snapshot,
+			CardCatalogue baseCatalogue
+	) {
+		var headCatalogue = buildOverlayCatalogue(headRevision.draftCards(), baseCatalogue);
+
+		if (snapshot != null) {
+			var requestedTier = input.getCompatibilityMode() != null
+					? input.getCompatibilityMode()
+					: AuthoringSnapshotCompatibilityMode.PINNED;
+			var pinnedCards = parseCardsMap(snapshot.cardsManifestJson());
+			var pinnedCatalogue = buildOverlayCatalogue(pinnedCards, baseCatalogue);
+
+			if (requestedTier == AuthoringSnapshotCompatibilityMode.PINNED) {
+				var replayed = replaySnapshotDeterministic(snapshot, pinnedCatalogue, null);
+				return new ResolvedMatchContext(
+						replayed,
+						pinnedCatalogue,
+						pinnedCards,
+						AuthoringSnapshotCompatibilityMode.PINNED,
+						"Exact deterministic replay at pinned revision " + snapshot.pinnedRevisionId(),
+						snapshot.scenarioSpecJson(),
+						true
+				);
+			}
+
+			if (requestedTier == AuthoringSnapshotCompatibilityMode.TRANSPLANT) {
+				var transplanted = AuthoringGameStateSerializer.transplant(snapshot.gameStateJson(), headCatalogue);
+				return new ResolvedMatchContext(
+						transplanted,
+						headCatalogue,
+						headRevision.draftCards(),
+						AuthoringSnapshotCompatibilityMode.TRANSPLANT,
+						"Transplanted saved GameState onto revision " + headRevision.revisionId(),
+						null,
+						true
+				);
+			}
+
+			// Tier 2: FAST_FORWARD — replay against pinned first for action signatures & baseline state,
+			// then replay against HEAD validating (actionType, sourceCardId, targetCardId) step-by-step!
+			var expectedSigs = new ArrayList<ActionSignature>();
+			var pinnedCtx = replaySnapshotDeterministic(snapshot, pinnedCatalogue, expectedSigs);
+
+			try {
+				var actualSigs = new ArrayList<ActionSignature>();
+				var fastForwardCtx = replaySnapshotValidatingFastForward(snapshot, headCatalogue, expectedSigs, actualSigs);
+				if (fastForwardCtx.getTrace() != null && fastForwardCtx.getTrace().isTraceErrors()) {
+					throw new IllegalStateException("Trace replay emitted traceErrors under HEAD revision");
+				}
+				var diffSummary = computeBehavioralDiffSummary(pinnedCtx, fastForwardCtx, headRevision.revisionId());
+				return new ResolvedMatchContext(
+						fastForwardCtx,
+						headCatalogue,
+						headRevision.draftCards(),
+						AuthoringSnapshotCompatibilityMode.FAST_FORWARD,
+						diffSummary,
+						snapshot.scenarioSpecJson(),
+						true
+				);
+			} catch (Exception divergence) {
+				LOGGER.info("Snapshot {} FAST_FORWARD diverged on revision {} ({}); falling back to Tier 3 TRANSPLANT",
+						snapshot.snapshotId(), headRevision.revisionId(), divergence.getMessage());
+				var transplanted = AuthoringGameStateSerializer.transplant(snapshot.gameStateJson(), headCatalogue);
+				return new ResolvedMatchContext(
+						transplanted,
+						headCatalogue,
+						headRevision.draftCards(),
+						AuthoringSnapshotCompatibilityMode.TRANSPLANT,
+						"Historical trace diverged (" + divergence.getMessage()
+								+ "); transplanted saved GameState onto revision " + headRevision.revisionId(),
+						null,
+						true
+				);
+			}
+		}
+
+		// Custom ScenarioInput
+		if (input.getScenario() != null) {
+			var scenarioJson = JsonObject.mapFrom(input.getScenario());
+			var ctx = buildScenarioContext(userId, scenarioJson, headCatalogue);
+			return new ResolvedMatchContext(
+					ctx,
+					headCatalogue,
+					headRevision.draftCards(),
+					null,
+					null,
+					scenarioJson,
+					true
+			);
+		}
+
+		// ROGUE_ENCOUNTER mode
+		if (input.getMode() == AuthoringMatchMode.ROGUE_ENCOUNTER
+				|| input.getRogueEncounter() != null
+				|| headRevision.encounterSpec() != null) {
+			var rogueJson = input.getRogueEncounter() != null
+					? JsonObject.mapFrom(input.getRogueEncounter())
+					: (headRevision.encounterSpec() != null ? headRevision.encounterSpec() : new JsonObject());
+			var ctx = buildRogueEncounterContext(userId, rogueJson, headRevision.draftCards(), headCatalogue);
+			return new ResolvedMatchContext(
+					ctx,
+					headCatalogue,
+					headRevision.draftCards(),
+					null,
+					null,
+					null,
+					false
+			);
+		}
+
+		// Standard BOT / HOTSEAT_STEERED authoring match with draft cards in Player 0's deck
+		var ctx = buildStandardDraftDeckContext(userId, headRevision.draftCards(), headCatalogue);
+		return new ResolvedMatchContext(
+				ctx,
+				headCatalogue,
+				headRevision.draftCards(),
+				null,
+				null,
+				null,
+				false
+		);
+	}
+
+	private static ActionSignature extractActionSignature(int step, GameContext ctx, GameAction action) {
+		String sourceCardId = "";
+		if (action instanceof HasCard hc && hc.getSourceCard() != null) {
+			sourceCardId = Objects.toString(hc.getSourceCard().getCardId(), "");
+		} else if (action.getSourceReference() != null && !action.getSourceReference().equals(EntityReference.NONE)) {
+			try {
+				var src = ctx.resolveSingleTarget(action.getSourceReference());
+				if (src != null && src.getSourceCard() != null) {
+					sourceCardId = Objects.toString(src.getSourceCard().getCardId(), "");
+				}
+			} catch (Exception ignored) {
+			}
+		}
+
+		String targetCardId = "";
+		if (action.getTargetReference() != null && !action.getTargetReference().equals(EntityReference.NONE)) {
+			try {
+				var tgt = ctx.resolveSingleTarget(action.getTargetReference());
+				if (tgt != null && tgt.getSourceCard() != null) {
+					targetCardId = Objects.toString(tgt.getSourceCard().getCardId(), "");
+				}
+			} catch (Exception ignored) {
+			}
+		}
+		return new ActionSignature(step, ctx.getActivePlayerId(), action.getActionType(), sourceCardId, targetCardId);
+	}
+
+	private static GameContext replaySnapshotDeterministic(
+			StoredSnapshot snapshot,
+			CardCatalogue catalogue,
+			@Nullable List<ActionSignature> recordedSigs
+	) {
+		var trace = Trace.load(snapshot.traceJson().encode());
+		if (snapshot.scenarioSpecJson() != null) {
+			var ctx = buildScenarioContext(snapshot.ownerSub(), snapshot.scenarioSpecJson(), catalogue);
+			var actions = trace.getActions() != null ? trace.getActions() : List.<Integer>of();
+			for (int step = 0; step < actions.size(); step++) {
+				var valid = ctx.getValidActions();
+				int idx = actions.get(step);
+				if (idx < 0 || idx >= valid.size()) {
+					throw new IllegalStateException("Step " + step + " action index " + idx + " out of bounds (" + valid.size() + ")");
+				}
+				var chosen = valid.get(idx);
+				chosen.setId(idx);
+				if (recordedSigs != null) {
+					recordedSigs.add(extractActionSignature(step, ctx, chosen));
+				}
+				executeSingleReplayedAction(ctx, chosen);
+			}
+			return ctx;
+		}
+
+		var stepCounter = new AtomicInteger(0);
+		var actions = trace.getActions() != null ? trace.getActions() : List.<Integer>of();
+		return trace.replayContext(false, ctx -> {
+			int step = stepCounter.getAndIncrement();
+			if (step < actions.size()) {
+				var valid = ctx.getValidActions();
+				int idx = actions.get(step);
+				if (idx >= 0 && idx < valid.size() && recordedSigs != null) {
+					recordedSigs.add(extractActionSignature(step, ctx, valid.get(idx)));
+				}
+			}
+		}, catalogue);
+	}
+
+	private static GameContext replaySnapshotValidatingFastForward(
+			StoredSnapshot snapshot,
+			CardCatalogue headCatalogue,
+			List<ActionSignature> expectedSigs,
+			List<ActionSignature> actualSigs
+	) {
+		var trace = Trace.load(snapshot.traceJson().encode());
+		var actions = trace.getActions() != null ? trace.getActions() : List.<Integer>of();
+
+		if (snapshot.scenarioSpecJson() != null) {
+			var ctx = buildScenarioContext(snapshot.ownerSub(), snapshot.scenarioSpecJson(), headCatalogue);
+			for (int step = 0; step < actions.size(); step++) {
+				var valid = ctx.getValidActions();
+				int idx = actions.get(step);
+				if (idx < 0 || idx >= valid.size()) {
+					throw new IllegalStateException("Step " + step + " action index " + idx + " out of bounds (valid=" + valid.size() + ")");
+				}
+				var chosen = valid.get(idx);
+				chosen.setId(idx);
+				var actualSig = extractActionSignature(step, ctx, chosen);
+				if (step < expectedSigs.size()) {
+					validateSignatureMatch(expectedSigs.get(step), actualSig);
+				}
+				actualSigs.add(actualSig);
+				executeSingleReplayedAction(ctx, chosen);
+			}
+			return ctx;
+		}
+
+		var stepCounter = new AtomicInteger(0);
+		var replayed = trace.replayContext(false, ctx -> {
+			int step = stepCounter.getAndIncrement();
+			if (step >= actions.size()) {
+				return;
+			}
+			var valid = ctx.getValidActions();
+			int idx = actions.get(step);
+			if (idx < 0 || idx >= valid.size()) {
+				throw new IllegalStateException("Step " + step + " action index " + idx + " out of bounds (valid=" + valid.size() + ")");
+			}
+			var actualSig = extractActionSignature(step, ctx, valid.get(idx));
+			if (step < expectedSigs.size()) {
+				validateSignatureMatch(expectedSigs.get(step), actualSig);
+			}
+			actualSigs.add(actualSig);
+		}, headCatalogue);
+
+		if (actualSigs.size() != expectedSigs.size()) {
+			throw new IllegalStateException("Replayed " + actualSigs.size() + " of " + expectedSigs.size() + " historical actions");
+		}
+		return replayed;
+	}
+
+	private static void validateSignatureMatch(ActionSignature expected, ActionSignature actual) {
+		if (expected.activePlayerId() != actual.activePlayerId()
+				|| expected.actionType() != actual.actionType()
+				|| !Objects.equals(expected.sourceCardId(), actual.sourceCardId())
+				|| !Objects.equals(expected.targetCardId(), actual.targetCardId())) {
+			throw new IllegalStateException(String.format(
+					"Step %d expected (%s, src=%s, tgt=%s) but HEAD produced (%s, src=%s, tgt=%s)",
+					expected.step(),
+					expected.actionType(), expected.sourceCardId(), expected.targetCardId(),
+					actual.actionType(), actual.sourceCardId(), actual.targetCardId()
+			));
+		}
+	}
+
+	private static void executeSingleReplayedAction(GameContext ctx, GameAction chosen) {
+		int activeId = ctx.getActivePlayerId();
+		ctx.getTrace().addAction(chosen);
+		ctx.performAction(activeId, chosen);
+		if (chosen.getActionType() == ActionType.END_TURN) {
+			ctx.endTurn();
+			if (!ctx.updateAndGetGameOver()) {
+				ctx.startTurn(ctx.getActivePlayerId());
+			}
+		}
+	}
+
+	private static String computeBehavioralDiffSummary(
+			GameContext pinnedCtx,
+			GameContext headCtx,
+			String revisionId
+	) {
+		var diffs = new ArrayList<String>();
+		for (int pid = 0; pid < 2; pid++) {
+			var pOld = pinnedCtx.getPlayer(pid);
+			var pNew = headCtx.getPlayer(pid);
+			if (pOld.getHero().getHp() != pNew.getHero().getHp()) {
+				int delta = pNew.getHero().getHp() - pOld.getHero().getHp();
+				diffs.add(String.format("Player %d Hero HP: %d -> %d (%+d)",
+						pid, pOld.getHero().getHp(), pNew.getHero().getHp(), delta));
+			}
+			if (pOld.getHero().getArmor() != pNew.getHero().getArmor()) {
+				int delta = pNew.getHero().getArmor() - pOld.getHero().getArmor();
+				diffs.add(String.format("Player %d Armor: %d -> %d (%+d)",
+						pid, pOld.getHero().getArmor(), pNew.getHero().getArmor(), delta));
+			}
+			if (pOld.getMana() != pNew.getMana() || pOld.getMaxMana() != pNew.getMaxMana()) {
+				diffs.add(String.format("Player %d Mana: %d/%d -> %d/%d",
+						pid, pOld.getMana(), pOld.getMaxMana(), pNew.getMana(), pNew.getMaxMana()));
+			}
+			if (pOld.getHand().size() != pNew.getHand().size()) {
+				diffs.add(String.format("Player %d Hand size: %d -> %d",
+						pid, pOld.getHand().size(), pNew.getHand().size()));
+			}
+			var oldBoard = describeMinions(pOld.getMinions());
+			var newBoard = describeMinions(pNew.getMinions());
+			if (!oldBoard.equals(newBoard)) {
+				diffs.add(String.format("Player %d Board: [%s] -> [%s]", pid, oldBoard, newBoard));
+			}
+		}
+		if (diffs.isEmpty()) {
+			return "Fast-forwarded onto revision " + revisionId + " with identical board state at Turn " + headCtx.getTurn();
+		}
+		return "Fast-forwarded onto revision " + revisionId + ": " + String.join("; ", diffs);
+	}
+
+	private static String describeMinions(List<Minion> minions) {
+		var parts = new ArrayList<String>(minions.size());
+		for (var m : minions) {
+			parts.add(m.getSourceCard().getCardId() + "(" + m.getAttack() + "/" + m.getHp() + ")");
+		}
+		return String.join(", ", parts);
+	}
+
+	// ─── Scenario, Rogue Encounter & Standard Context Builders ─────────────────
+
+	private static GameContext buildScenarioContext(
+			String userId,
+			JsonObject scenarioJson,
+			CardCatalogue catalogue
+	) {
+		long seed = scenarioJson.getLong("seed", 42L) != null ? scenarioJson.getLong("seed", 42L) : 42L;
+		var baseFormat = catalogue.spellsource() != null ? catalogue.spellsource() : catalogue.all();
+		var format = new DeckFormat()
+				.withName(baseFormat.getName())
+				.withCardSets(catalogue.all().getSets())
+				.setRuleCards(baseFormat.getRuleCards())
+				.setSecondPlayerBonusCards(new String[0]);
+
+		var ctx = new GameContext(catalogue, format);
+		var logic = new GameLogic(new IdFactoryImpl(), seed) {
+			@Override
+			public int determineBeginner(int... playerIds) {
+				return GameContext.PLAYER_1;
+			}
+		};
+		logic.setContext(ctx);
+		ctx.setLogic(logic);
+
+		var p0Spec = scenarioJson.getJsonObject("player0", new JsonObject());
+		var p1Spec = scenarioJson.getJsonObject("player1", new JsonObject());
+		var specs = List.of(p0Spec != null ? p0Spec : new JsonObject(), p1Spec != null ? p1Spec : new JsonObject());
+
+		for (int pid = 0; pid < 2; pid++) {
+			var spec = specs.get(pid);
+			var heroClass = spec.getString("heroClass", HeroClass.BROWN);
+			if (heroClass == null || heroClass.isBlank()) {
+				heroClass = HeroClass.BROWN;
+			}
+			Player player;
+			try {
+				player = new Player(heroClass, catalogue);
+			} catch (Exception e) {
+				player = new Player(HeroClass.BROWN, catalogue);
+			}
+			player.setId(pid);
+			player.getAttributes().put(Attribute.USER_ID, pid == 0 ? userId : "authoring-bot");
+			player.setName(pid == 0 ? "Author" : "Scenario Opponent");
+			ctx.setPlayer(pid, player);
+		}
+
+		ctx.setBehaviour(0, new ChooseLastBehaviour());
+		ctx.setBehaviour(1, new ChooseLastBehaviour());
+		ctx.init();
+		ctx.startTurn(GameContext.PLAYER_1);
+
+		for (int pid = 0; pid < 2; pid++) {
+			var p = ctx.getPlayer(pid);
+			p.getHand().clear();
+			p.getDeck().clear();
+			p.getSetAsideZone().clear();
+			applyPlayerScenarioSpec(ctx, pid, specs.get(pid), catalogue);
+		}
+		logic.endOfSequence();
+
+		var scenarioTrace = ctx.getTrace();
+		scenarioTrace.setSeed(seed);
+		scenarioTrace.setStartState(ctx.getGameStateCopy());
+		scenarioTrace.setMulligans(List.of());
+		scenarioTrace.setActions(new ArrayList<>());
+		return ctx;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void applyPlayerScenarioSpec(
+			GameContext ctx,
+			int pid,
+			JsonObject spec,
+			CardCatalogue catalogue
+	) {
+		var logic = ctx.getLogic();
+		var player = ctx.getPlayer(pid);
+
+		var heroCardId = spec.getString("heroCardId");
+		if (heroCardId != null && !heroCardId.isBlank()) {
+			var heroCard = catalogue.getCardById(heroCardId);
+			if (heroCard.getCardType() == CardType.HERO) {
+				Hero customHero = heroCard.hero();
+				customHero.setId(player.getHero().getId());
+				customHero.setOwner(pid);
+				player.setHero(customHero);
+				player.updateLookup(customHero);
+			}
+		}
+
+		var heroPowerCardId = spec.getString("heroPowerCardId");
+		if (heroPowerCardId != null && !heroPowerCardId.isBlank()) {
+			var hpCard = catalogue.getCardById(heroPowerCardId);
+			hpCard.setId(logic.generateId());
+			hpCard.setOwner(pid);
+			player.getHeroPowerZone().clear();
+			hpCard.moveOrAddTo(ctx, Zones.HERO_POWER);
+		}
+
+		var deckCardIds = spec.getJsonArray("deckCardIds");
+		if (deckCardIds != null) {
+			player.getDeck().clear();
+			for (int i = 0; i < deckCardIds.size(); i++) {
+				var cid = deckCardIds.getString(i);
+				if (cid != null && !cid.isBlank()) {
+					var c = catalogue.getCardById(cid);
+					c.setId(logic.generateId());
+					c.setOwner(pid);
+					c.moveOrAddTo(ctx, Zones.DECK);
+				}
+			}
+		}
+
+		var equipmentIds = spec.getJsonArray("equipmentCardIds");
+		if (equipmentIds != null) {
+			for (int i = 0; i < equipmentIds.size(); i++) {
+				var eid = equipmentIds.getString(i);
+				if (eid != null && !eid.isBlank()) {
+					var eCard = catalogue.getCardById(eid);
+					if (eCard.getDesc().getOnInitialized() != null) {
+						ctx.setIgnoreEvents(true);
+						logic.castSpell(pid, eCard.getDesc().getOnInitialized(), player.getReference(),
+								EntityReference.NONE, TargetSelection.NONE, false, null);
+						ctx.setIgnoreEvents(false);
+					}
+				}
+			}
+		}
+
+		var handCardIds = spec.getJsonArray("handCardIds");
+		if (handCardIds != null) {
+			player.getHand().clear();
+			for (int i = 0; i < handCardIds.size(); i++) {
+				var cid = handCardIds.getString(i);
+				if (cid != null && !cid.isBlank()) {
+					logic.receiveCard(pid, catalogue.getCardById(cid));
+				}
+			}
+		}
+
+		var boardMinions = spec.getJsonArray("boardMinions");
+		if (boardMinions != null) {
+			for (int i = 0; i < boardMinions.size(); i++) {
+				var mSpec = boardMinions.getJsonObject(i);
+				var cid = mSpec.getString("cardId");
+				if (cid == null || cid.isBlank()) {
+					continue;
+				}
+				var card = catalogue.getCardById(cid);
+				if (card.getCardType() == CardType.MINION) {
+					Minion minion = card.minion();
+					if (logic.summon(pid, minion, card, -1, false)) {
+						minion.getAttributes().remove(Attribute.SUMMONING_SICKNESS);
+						if (mSpec.getInteger("attack") != null) {
+							int atk = mSpec.getInteger("attack");
+							minion.setBaseAttack(atk);
+							minion.setAttack(atk);
+						}
+						if (mSpec.getInteger("hp") != null) {
+							int hp = mSpec.getInteger("hp");
+							minion.setBaseHp(hp);
+							logic.setHpAndMaxHp(minion, hp);
+						}
+						var attrsObj = mSpec.getValue("attributes");
+						if (attrsObj instanceof JsonObject jo) {
+							for (var k : jo.fieldNames()) {
+								try {
+									minion.getAttributes().put(Attribute.valueOf(k), jo.getValue(k));
+								} catch (IllegalArgumentException ignored) {
+								}
+							}
+						} else if (attrsObj instanceof Map<?, ?> map) {
+							for (var entry : ((Map<String, Object>) map).entrySet()) {
+								try {
+									minion.getAttributes().put(Attribute.valueOf(entry.getKey()), entry.getValue());
+								} catch (IllegalArgumentException ignored) {
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		var graveyardIds = spec.getJsonArray("graveyardCardIds");
+		if (graveyardIds != null) {
+			for (int i = 0; i < graveyardIds.size(); i++) {
+				var cid = graveyardIds.getString(i);
+				if (cid != null && !cid.isBlank()) {
+					var c = catalogue.getCardById(cid);
+					Entity e;
+					if (c.getCardType() == CardType.MINION) {
+						Actor m = c.minion();
+						m.setId(logic.generateId());
+						m.setOwner(pid);
+						e = m;
+					} else {
+						c.setId(logic.generateId());
+						c.setOwner(pid);
+						e = c;
+					}
+					e.moveOrAddTo(ctx, Zones.GRAVEYARD);
+				}
+			}
+		}
+
+		int maxMana = spec.getInteger("maxMana", spec.getInteger("mana", 1));
+		int mana = spec.getInteger("mana", maxMana);
+		player.setMaxMana(maxMana);
+		player.setMana(mana);
+
+		if (spec.getInteger("maxHp") != null) {
+			player.getHero().setMaxHp(spec.getInteger("maxHp"));
+		}
+		if (spec.getInteger("hp") != null) {
+			int hp = spec.getInteger("hp");
+			if (hp > player.getHero().getMaxHp()) {
+				player.getHero().setMaxHp(hp);
+			}
+			player.getHero().setHp(hp);
+		}
+		if (spec.getInteger("armor") != null) {
+			player.getHero().getAttributes().put(Attribute.ARMOR, spec.getInteger("armor"));
+		}
+	}
+
+	private static GameContext buildRogueEncounterContext(
+			String userId,
+			JsonObject rogueJson,
+			Map<String, CardDesc> draftCards,
+			CardCatalogue catalogue
+	) {
+		long seed = rogueJson.getLong("seed", 1337L) != null ? rogueJson.getLong("seed", 1337L) : 1337L;
+		var playerHeroClass = Objects.requireNonNullElse(rogueJson.getString("playerHeroClass"), HeroClass.COPPER);
+		var bossHeroClass = Objects.requireNonNullElse(rogueJson.getString("bossHeroClass"), HeroClass.RED);
+
+		var playerDeckIds = jsonArrayToStrings(rogueJson.getJsonArray("playerDeckCardIds"));
+		if (playerDeckIds.isEmpty()) {
+			playerDeckIds = buildFallbackDeckIds(playerHeroClass, draftCards, catalogue, 15);
+		}
+		for (var eq : jsonArrayToStrings(rogueJson.getJsonArray("playerEquipmentCardIds"))) {
+			playerDeckIds.add(eq);
+		}
+		// Auto-include any draft equipment treasures if not already listed
+		for (var desc : draftCards.values()) {
+			if (desc.getType() == CardType.ENCHANTMENT
+					&& desc.getAttributes() != null
+					&& Boolean.TRUE.equals(desc.getAttributes().get(Attribute.EQUIPMENT))
+					&& !playerDeckIds.contains(desc.getId())) {
+				playerDeckIds.add(desc.getId());
+			}
+		}
+
+		var bossDeckIds = jsonArrayToStrings(rogueJson.getJsonArray("bossDeckCardIds"));
+		if (bossDeckIds.isEmpty()) {
+			bossDeckIds = buildFallbackDeckIds(bossHeroClass, Map.of(), catalogue, 20);
+		}
+		var scalingId = rogueJson.getString("scalingEnchantmentCardId");
+		if (scalingId != null && !scalingId.isBlank()) {
+			bossDeckIds.add(scalingId);
+		}
+
+		var format = new DeckFormat()
+				.withName("Rogue")
+				.withCardSets(catalogue.all().getSets())
+				.setRuleCards(CardCatalogue.DEFAULT_RULE_CARDS);
+
+		var p0Deck = new GameDeck(catalogue, playerHeroClass, playerDeckIds);
+		p0Deck.setFormat(format);
+		var p1Deck = new GameDeck(catalogue, bossHeroClass, bossDeckIds);
+		p1Deck.setFormat(format);
+
+		var ctx = new GameContext(catalogue, format);
+		var p0 = Player.forUser(userId, 0, p0Deck);
+		p0.setName("Author");
+		var p1 = Player.forUser("rogue-boss", 1, p1Deck);
+		p1.setName("Rogue Boss");
+
+		var bossHeroCardId = rogueJson.getString("bossHeroCardId");
+		if (bossHeroCardId != null && !bossHeroCardId.isBlank()) {
+			var heroCard = catalogue.getCardById(bossHeroCardId);
+			if (heroCard.getCardType() == CardType.HERO) {
+				Hero bossHero = heroCard.hero();
+				var bossHpCardId = rogueJson.getString("bossHeroPowerCardId");
+				if (bossHpCardId != null && !bossHpCardId.isBlank()) {
+					p1.getHeroPowerZone().clear();
+					p1.getHeroPowerZone().add(catalogue.getCardById(bossHpCardId));
+				}
+				p1.setHero(bossHero);
+			}
+		} else if (rogueJson.getString("bossHeroPowerCardId") != null && !rogueJson.getString("bossHeroPowerCardId").isBlank()) {
+			p1.getHeroPowerZone().clear();
+			p1.getHeroPowerZone().add(catalogue.getCardById(rogueJson.getString("bossHeroPowerCardId")));
+		}
+
+		ctx.setPlayer(0, p0);
+		ctx.setPlayer(1, p1);
+		var logic = new GameLogic(new IdFactoryImpl(), seed);
+		logic.setContext(ctx);
+		ctx.setLogic(logic);
+		return ctx;
+	}
+
+	private static GameContext buildStandardDraftDeckContext(
+			String userId,
+			Map<String, CardDesc> draftCards,
+			CardCatalogue catalogue
+	) {
+		String heroClass = HeroClass.BROWN;
+		for (var d : draftCards.values()) {
+			if (d.getHeroClass() != null && !d.getHeroClass().equals(HeroClass.ANY) && !d.getHeroClass().equals("TEST")) {
+				if (catalogue.getHeroCard(d.getHeroClass()) != null) {
+					heroClass = d.getHeroClass();
+					break;
+				}
+			}
+		}
+		var p0Ids = buildFallbackDeckIds(heroClass, draftCards, catalogue, 30);
+		var p1Ids = buildFallbackDeckIds(HeroClass.RED, Map.of(), catalogue, 30);
+
+		var baseFmt = catalogue.spellsource() != null ? catalogue.spellsource() : catalogue.all();
+		var format = new DeckFormat()
+				.withName(baseFmt.getName())
+				.withCardSets(catalogue.all().getSets())
+				.setRuleCards(baseFmt.getRuleCards())
+				.setSecondPlayerBonusCards(baseFmt.getSecondPlayerBonusCards());
+
+		GameDeck d0 = new GameDeck(catalogue, heroClass, p0Ids);
+		d0.setFormat(format);
+		GameDeck d1 = new GameDeck(catalogue, HeroClass.RED, p1Ids);
+		d1.setFormat(format);
+
+		var ctx = new GameContext(catalogue, format);
+		var p0 = Player.forUser(userId, 0, d0);
+		p0.setName("Author");
+		var p1 = Player.forUser("authoring-bot", 1, d1);
+		p1.setName("Authoring Bot");
+		ctx.setPlayer(0, p0);
+		ctx.setPlayer(1, p1);
+		var logic = new GameLogic(new IdFactoryImpl(), 20261208L);
+		logic.setContext(ctx);
+		ctx.setLogic(logic);
+		return ctx;
+	}
+
+	private static List<String> buildFallbackDeckIds(
+			String heroClass,
+			Map<String, CardDesc> draftCards,
+			CardCatalogue catalogue,
+			int targetSize
+	) {
+		var ids = new ArrayList<String>();
+		for (var desc : draftCards.values()) {
+			if (desc.getType() == CardType.MINION || desc.getType() == CardType.SPELL || desc.getType() == CardType.WEAPON) {
+				if (desc.isCollectible()) {
+					ids.add(desc.getId());
+					if (ids.size() < targetSize) {
+						ids.add(desc.getId());
+					}
+				}
+			}
+		}
+		var neutrals = catalogue.queryNeutrals(catalogue.spellsource() != null ? catalogue.spellsource() : catalogue.all());
+		int idx = 0;
+		while (ids.size() < targetSize && !neutrals.isEmpty()) {
+			ids.add(neutrals.get(idx % neutrals.size()).getCardId());
+			idx++;
+		}
+		return ids;
+	}
+
+	private static List<String> jsonArrayToStrings(@Nullable JsonArray arr) {
+		if (arr == null) {
+			return new ArrayList<>();
+		}
+		var out = new ArrayList<String>(arr.size());
+		for (int i = 0; i < arr.size(); i++) {
+			var s = arr.getString(i);
+			if (s != null && !s.isBlank()) {
+				out.add(s);
+			}
+		}
+		return out;
+	}
+
+	// ─── Live Virtual-Thread Session & Steering Engine ─────────────────────────
+
+	private static final class LiveAuthoringSession {
+		final String sessionId;
+		final String gameId;
+		final String projectId;
+		final String activeRevisionId;
+		final @Nullable String originSnapshotId;
+		final String ownerSub;
+		final String playerKey;
+		final String playerSecret;
+		final AuthoringMatchMode mode;
+		final @Nullable AuthoringSnapshotCompatibilityMode appliedTier;
+		final @Nullable String behavioralDiffSummary;
+		final GameContext context;
+		final CardCatalogue activeCatalogue;
+		final Map<String, CardDesc> activeDraftCards;
+		final @Nullable JsonObject scenarioSpecJson;
+		final boolean startedMidTurn;
+
+		final ReentrantLock stateLock = new ReentrantLock();
+		final AuthoringPlayer0Behaviour player0Behaviour;
+		final AuthoringSteerableBehaviour opponentBehaviour;
+		final AtomicBoolean closed = new AtomicBoolean(false);
+		final AtomicInteger callbackSeq = new AtomicInteger(1);
+
+		private volatile CompletableFuture<Void> quiescentSignal = new CompletableFuture<>();
+		private Thread gameThread;
+		private @Nullable Vertx vertx;
+		private @Nullable MessageConsumer<Spellsource.ClientToServerMessage> clientConsumer;
+		private @Nullable MessageConsumer<String> inGameConsumer;
+		private @Nullable MessageConsumer<String> concedeConsumer;
+		private @Nullable MessageProducer<Spellsource.ServerToClientMessage> clientWriter;
+
+		LiveAuthoringSession(
+				String sessionId,
+				String gameId,
+				String projectId,
+				String activeRevisionId,
+				@Nullable String originSnapshotId,
+				String ownerSub,
+				String playerKey,
+				String playerSecret,
+				AuthoringMatchMode mode,
+				@Nullable AuthoringSnapshotCompatibilityMode appliedTier,
+				@Nullable String behavioralDiffSummary,
+				GameContext context,
+				CardCatalogue activeCatalogue,
+				Map<String, CardDesc> activeDraftCards,
+				@Nullable JsonObject scenarioSpecJson,
+				boolean startedMidTurn
+		) {
+			this.sessionId = sessionId;
+			this.gameId = gameId;
+			this.projectId = projectId;
+			this.activeRevisionId = activeRevisionId;
+			this.originSnapshotId = originSnapshotId;
+			this.ownerSub = ownerSub;
+			this.playerKey = playerKey;
+			this.playerSecret = playerSecret;
+			this.mode = mode;
+			this.appliedTier = appliedTier;
+			this.behavioralDiffSummary = behavioralDiffSummary;
+			this.context = context;
+			this.activeCatalogue = activeCatalogue;
+			this.activeDraftCards = activeDraftCards;
+			this.scenarioSpecJson = scenarioSpecJson;
+			this.startedMidTurn = startedMidTurn;
+
+			this.player0Behaviour = new AuthoringPlayer0Behaviour(this::onParkedAtActionBoundary);
+			this.opponentBehaviour = new AuthoringSteerableBehaviour(this::onParkedAtActionBoundary);
+			if (mode == AuthoringMatchMode.HOTSEAT_STEERED) {
+				this.opponentBehaviour.setMode(AuthoringOpponentMode.PAUSE_ON_TURN, null);
+			}
+			this.context.setBehaviour(0, this.player0Behaviour);
+			this.context.setBehaviour(1, this.opponentBehaviour);
+		}
+
+		void start(@Nullable Vertx vertx) {
+			this.vertx = vertx;
+			if (vertx != null) {
+				var bus = vertx.eventBus();
+				this.clientWriter = bus.publisher(Games.getMessagesFromServerAddress(ownerSub));
+				this.clientConsumer = bus.consumer(Games.getMessagesFromClientAddress(ownerSub), msg -> handleClientMessage(msg.body()));
+				this.inGameConsumer = bus.consumer(Games.ADDRESS_IS_IN_GAME + ownerSub, msg -> msg.reply(gameId));
+				this.concedeConsumer = bus.consumer(Games.ADDRESS_CONCEDE_GAME + ownerSub, msg -> {
+					close();
+					msg.reply(true);
+				});
+			}
+
+			this.gameThread = Thread.ofVirtual()
+					.name("authoring-match-" + sessionId)
+					.start(this::runGameLoop);
+		}
+
+		private void runGameLoop() {
+			try {
+				if (!startedMidTurn) {
+					context.init();
+				}
+				var resumeMidTurn = startedMidTurn && context.getTurnState() == TurnState.TURN_IN_PROGRESS;
+				while (!closed.get() && !context.updateAndGetGameOver() && context.getTurn() <= GameLogic.TURN_LIMIT) {
+					if (resumeMidTurn) {
+						resumeMidTurn = false;
+					} else {
+						context.startTurn(context.getActivePlayerId());
+					}
+					pushClientStateAndActionsIfParked();
+					while (!closed.get() && context.takeActionInTurn()) {
+						// Loop through actions in current turn
+					}
+				}
+			} catch (CancellationException ignored) {
+			} catch (Throwable t) {
+				LOGGER.warn("Authoring match {} terminated with error", sessionId, t);
+			} finally {
+				onParkedAtActionBoundary();
+			}
+		}
+
+		private void onParkedAtActionBoundary() {
+			pushClientStateAndActionsIfParked();
+			quiescentSignal.complete(null);
+		}
+
+		void awaitQuiescent(long timeoutMillis) {
+			try {
+				quiescentSignal.get(timeoutMillis, TimeUnit.MILLISECONDS);
+			} catch (Exception e) {
+				throw new IllegalStateException("Timed out waiting for authoring match " + sessionId + " to settle", e);
+			}
+		}
+
+		private synchronized void resetQuiescent() {
+			if (quiescentSignal.isDone()) {
+				quiescentSignal = new CompletableFuture<>();
+			}
+		}
+
+		void submitPlayerAction(int actionIndex) {
+			if (closed.get() || context.updateAndGetGameOver()) {
+				throw new IllegalStateException("Authoring match has already ended");
+			}
+			resetQuiescent();
+			if (!player0Behaviour.deliverAction(actionIndex)) {
+				quiescentSignal.complete(null);
+				throw new IllegalStateException("Not currently awaiting a Player 0 action (activePlayerId=" + context.getActivePlayerId() + ")");
+			}
+			awaitQuiescent(10_000L);
+		}
+
+		List<GameAction> getParkedPlayerActions() {
+			return player0Behaviour.getPendingActions();
+		}
+
+		int getTurnNumber() {
+			stateLock.lock();
+			try {
+				return context.getTurn();
+			} finally {
+				stateLock.unlock();
+			}
+		}
+
+		AuthoringMatchSteerResult steer(SteerAuthoringMatchInput input) {
+			String summary;
+			switch (input.getCommand()) {
+				case DRAW_OR_INJECT_CARD -> {
+					stateLock.lock();
+					try {
+						int pid = input.getPlayerIndex() != null ? input.getPlayerIndex() : 0;
+						if (pid != 0 && pid != 1) {
+							throw new IllegalArgumentException("playerIndex must be 0 or 1");
+						}
+						var player = context.getPlayer(pid);
+						var logic = context.getLogic();
+						Card card;
+						if (input.getCardDescJson() != null && !input.getCardDescJson().isBlank()) {
+							var desc = Json.decodeValue(input.getCardDescJson(), CardDesc.class);
+							if (desc.getId() == null || desc.getId().isBlank()) {
+								desc.setId("adhoc_" + UUID.randomUUID().toString().substring(0, 8));
+							}
+							if (desc.getHeroClass() == null) {
+								desc.setHeroClass(HeroClass.ANY);
+							}
+							card = desc.create();
+							context.addTempCard(card);
+						} else if (input.getCardId() != null && !input.getCardId().isBlank()) {
+							card = context.getCardById(input.getCardId());
+						} else {
+							throw new IllegalArgumentException("DRAW_OR_INJECT_CARD requires cardId or cardDescJson");
+						}
+
+						var targetZone = input.getZone() != null ? input.getZone() : AuthoringSteerZone.HAND;
+						switch (targetZone) {
+							case HAND -> {
+								logic.receiveCard(pid, card);
+								summary = "Injected " + card.getCardId() + " into Player " + pid + " HAND";
+							}
+							case BATTLEFIELD -> {
+								if (card.getCardType() == CardType.MINION) {
+									Minion m = card.minion();
+									logic.summon(pid, m, card, -1, false);
+									summary = "Summoned " + card.getCardId() + " onto Player " + pid + " BATTLEFIELD";
+								} else if (card.getCardType() == CardType.WEAPON) {
+									Weapon w = card.weapon();
+									logic.equipWeapon(pid, w, card, false);
+									summary = "Equipped " + card.getCardId() + " for Player " + pid;
+								} else {
+									logic.receiveCard(pid, card);
+									summary = "Non-actor card " + card.getCardId() + " placed into Player " + pid + " HAND";
+								}
+							}
+							case TOP_OF_DECK -> {
+								logic.insertIntoDeck(player, card, player.getDeck().size());
+								summary = "Placed " + card.getCardId() + " on TOP_OF_DECK for Player " + pid;
+							}
+							default -> throw new IllegalArgumentException("Unsupported zone: " + targetZone);
+						}
+						logic.endOfSequence();
+						refreshParkedValidActions();
+					} finally {
+						stateLock.unlock();
+					}
+					pushClientStateAndActionsIfParked();
+					return toSteerResult(true, summary);
+				}
+
+				case SET_PLAYER_RESOURCES -> {
+					stateLock.lock();
+					try {
+						int pid = input.getPlayerIndex() != null ? input.getPlayerIndex() : 0;
+						if (pid != 0 && pid != 1) {
+							throw new IllegalArgumentException("playerIndex must be 0 or 1");
+						}
+						var player = context.getPlayer(pid);
+						if (input.getMaxMana() != null) {
+							player.setMaxMana(Math.max(0, Math.min(10, input.getMaxMana())));
+						}
+						if (input.getMana() != null) {
+							player.setMana(Math.max(0, input.getMana()));
+						}
+						if (input.getHp() != null) {
+							int hp = Math.max(1, input.getHp());
+							if (hp > player.getHero().getMaxHp()) {
+								player.getHero().setMaxHp(hp);
+							}
+							player.getHero().setHp(hp);
+						}
+						if (input.getArmor() != null) {
+							player.getHero().getAttributes().put(Attribute.ARMOR, Math.max(0, input.getArmor()));
+						}
+						context.getLogic().endOfSequence();
+						refreshParkedValidActions();
+						summary = String.format("Updated Player %d resources (mana=%d/%d, hp=%d, armor=%d)",
+								pid, player.getMana(), player.getMaxMana(), player.getHero().getHp(), player.getHero().getArmor());
+					} finally {
+						stateLock.unlock();
+					}
+					pushClientStateAndActionsIfParked();
+					return toSteerResult(true, summary);
+				}
+
+				case SET_OPPONENT_MODE -> {
+					var newMode = input.getOpponentMode() != null ? input.getOpponentMode() : AuthoringOpponentMode.AI_AUTO;
+					boolean wasPaused = opponentBehaviour.isPausedWaitingForStep();
+					boolean willAdvance = wasPaused && (newMode == AuthoringOpponentMode.AI_AUTO
+							|| (newMode == AuthoringOpponentMode.FORCE_ACTION_INDEX && input.getForcedActionIndex() != null));
+					if (willAdvance) {
+						resetQuiescent();
+					}
+					opponentBehaviour.setMode(newMode, input.getForcedActionIndex());
+					if (willAdvance) {
+						awaitQuiescent(10_000L);
+					}
+					summary = "Opponent mode set to " + newMode
+							+ (input.getForcedActionIndex() != null ? " (forcedActionIndex=" + input.getForcedActionIndex() + ")" : "");
+					return toSteerResult(true, summary);
+				}
+
+				case ADVANCE_BOT_STEP -> {
+					if (!opponentBehaviour.isPausedWaitingForStep()) {
+						return toSteerResult(false, "Opponent is not currently paused waiting for a step");
+					}
+					resetQuiescent();
+					boolean advanced = opponentBehaviour.advanceSingleStep();
+					if (advanced) {
+						awaitQuiescent(10_000L);
+					}
+					return toSteerResult(advanced, advanced
+							? "Advanced opponent by 1 action (now Turn " + context.getTurn() + ", activePlayer=" + context.getActivePlayerId() + ")"
+							: "No pending opponent action");
+				}
+
+				default -> throw new IllegalArgumentException("Unsupported steer command: " + input.getCommand());
+			}
+		}
+
+		private void refreshParkedValidActions() {
+			var refreshed = context.getValidActions();
+			for (int i = 0; i < refreshed.size(); i++) {
+				refreshed.get(i).setId(i);
+			}
+			if (context.getActivePlayerId() == 0) {
+				player0Behaviour.updatePendingActions(refreshed);
+			} else {
+				opponentBehaviour.updatePendingActions(refreshed);
+			}
+		}
+
+		StoredSnapshot captureSnapshot(@Nullable String parentSnapshotId, String label) {
+			stateLock.lock();
+			try {
+				var snapId = UUID.randomUUID().toString();
+				var traceJson = context.getTrace() != null ? context.getTrace().toJson() : new JsonObject();
+				var gameStateJson = AuthoringGameStateSerializer.serialize(context);
+				var manifestJson = serializeCardsManifest(activeDraftCards);
+				return new StoredSnapshot(
+						snapId,
+						projectId,
+						parentSnapshotId,
+						activeRevisionId,
+						ownerSub,
+						label,
+						manifestJson,
+						traceJson,
+						gameStateJson,
+						scenarioSpecJson,
+						context.getTurn(),
+						context.getActivePlayerId()
+				);
+			} finally {
+				stateLock.unlock();
+			}
+		}
+
+		private GameState toGraphQLGameState() {
+			stateLock.lock();
+			try {
+				var protoState = UnityClientBehaviour.getClientGameState(0, context.getGameStateCopy()).build();
+				var msg = Spellsource.ServerToClientMessage.newBuilder()
+						.setMessageType(MessageType.ON_UPDATE)
+						.setLocalPlayerId(0)
+						.setGameState(protoState)
+						.build();
+				return GraphQLGameBridge.toGraphQL(msg).getGameState();
+			} finally {
+				stateLock.unlock();
+			}
+		}
+
+		AuthoringMatchConnection toConnectionPayload() {
+			return new AuthoringMatchConnection.Builder()
+					.setSessionId(sessionId)
+					.setGameId(gameId)
+					.setPlayerKey(playerKey)
+					.setPlayerSecret(playerSecret)
+					.setActiveRevisionId(activeRevisionId)
+					.setAppliedCompatibilityTier(appliedTier)
+					.setBehavioralDiffSummary(behavioralDiffSummary)
+					.setTurnNumber(context.getTurn())
+					.setActivePlayerId(context.getActivePlayerId())
+					.setGameState(toGraphQLGameState())
+					.build();
+		}
+
+		AuthoringMatchSteerResult toSteerResult(boolean applied, String summary) {
+			return new AuthoringMatchSteerResult.Builder()
+					.setSessionId(sessionId)
+					.setGameId(gameId)
+					.setApplied(applied)
+					.setOpponentMode(opponentBehaviour.getMode())
+					.setPendingBotActionsCount(opponentBehaviour.getPendingActionsCount())
+					.setTurnNumber(context.getTurn())
+					.setActivePlayerId(context.getActivePlayerId())
+					.setSummary(summary)
+					.setGameState(toGraphQLGameState())
+					.build();
+		}
+
+		private void handleClientMessage(Spellsource.ClientToServerMessage message) {
+			if (closed.get()) {
+				return;
+			}
+			switch (message.getMessageType()) {
+				case PINGPONG -> {
+					if (clientWriter != null) {
+						clientWriter.write(Spellsource.ServerToClientMessage.newBuilder()
+								.setMessageType(MessageType.PINGPONG)
+								.setLocalPlayerId(0)
+								.setId(message.getRepliesTo())
+								.build());
+					}
+				}
+				case FIRST_MESSAGE -> pushClientStateAndActionsIfParked();
+				case UPDATE_ACTION -> {
+					resetQuiescent();
+					player0Behaviour.deliverAction(message.getActionIndex());
+				}
+				case CONCEDE -> close();
+				default -> {
+				}
+			}
+		}
+
+		private void pushClientStateAndActionsIfParked() {
+			var writer = this.clientWriter;
+			if (writer == null) {
+				return;
+			}
+			stateLock.lock();
+			try {
+				var stateCopy = context.getGameStateCopy();
+				var protoState = UnityClientBehaviour.getClientGameState(0, stateCopy);
+				var changes = ModelConversions.visibleEntities(stateCopy);
+
+				if (context.updateAndGetGameOver()) {
+					var go = Spellsource.GameOver.newBuilder()
+							.setLocalPlayerWon(context.getWinner() != null && context.getWinner().getId() == 0);
+					if (context.getWinner() != null) {
+						go.setWinningPlayerId(context.getWinner().getId());
+					}
+					writer.write(Spellsource.ServerToClientMessage.newBuilder()
+							.setMessageType(MessageType.ON_GAME_END)
+							.setLocalPlayerId(0)
+							.setChanges(changes)
+							.setGameState(protoState)
+							.setGameOver(go)
+							.build());
+					return;
+				}
+
+				writer.write(Spellsource.ServerToClientMessage.newBuilder()
+						.setMessageType(MessageType.ON_UPDATE)
+						.setLocalPlayerId(0)
+						.setChanges(changes)
+						.setGameState(protoState)
+						.build());
+
+				if (context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()) {
+					var valid = player0Behaviour.getPendingActions();
+					for (int i = 0; i < valid.size(); i++) {
+						valid.get(i).setId(i);
+					}
+					var working = GameContext.fromState(stateCopy);
+					writer.write(Spellsource.ServerToClientMessage.newBuilder()
+							.setId(Integer.toString(callbackSeq.getAndIncrement()))
+							.setMessageType(MessageType.ON_REQUEST_ACTION)
+							.setLocalPlayerId(0)
+							.setChanges(changes)
+							.setGameState(protoState)
+							.setActions(ModelConversions.getClientActions(working, valid, 0))
+							.build());
+				}
+			} catch (Exception e) {
+				LOGGER.debug("Failed to push client update for authoring session {}", sessionId, e);
+			} finally {
+				stateLock.unlock();
+			}
+		}
+
+		void close() {
+			if (!closed.compareAndSet(false, true)) {
+				return;
+			}
+			player0Behaviour.close();
+			opponentBehaviour.close();
+			if (gameThread != null) {
+				gameThread.interrupt();
+			}
+			if (clientConsumer != null) {
+				clientConsumer.unregister();
+			}
+			if (inGameConsumer != null) {
+				inGameConsumer.unregister();
+			}
+			if (concedeConsumer != null) {
+				concedeConsumer.unregister();
+			}
+			if (clientWriter != null) {
+				clientWriter.close();
+			}
+		}
+	}
+
+	private static final class AuthoringPlayer0Behaviour implements Behaviour {
+		private final ReentrantLock lock = new ReentrantLock();
+		private final Runnable onParkedCallback;
+		private volatile List<GameAction> pendingActions = List.of();
+		private CompletableFuture<Integer> actionFuture;
+		private volatile boolean closed;
+
+		AuthoringPlayer0Behaviour(Runnable onParkedCallback) {
+			this.onParkedCallback = onParkedCallback;
+		}
+
+		boolean isAwaitingAction() {
+			lock.lock();
+			try {
+				return actionFuture != null && !actionFuture.isDone();
+			} finally {
+				lock.unlock();
+			}
+		}
+
+		List<GameAction> getPendingActions() {
+			return pendingActions;
+		}
+
+		void updatePendingActions(List<GameAction> refreshed) {
+			lock.lock();
+			try {
+				if (actionFuture != null && !actionFuture.isDone()) {
+					this.pendingActions = refreshed != null ? List.copyOf(refreshed) : List.of();
+				}
+			} finally {
+				lock.unlock();
+			}
+		}
+
+		boolean deliverAction(int actionIndex) {
+			CompletableFuture<Integer> target = null;
+			lock.lock();
+			try {
+				if (actionFuture != null && !actionFuture.isDone()) {
+					target = actionFuture;
+					actionFuture = null;
+				}
+			} finally {
+				lock.unlock();
+			}
+			if (target != null) {
+				target.complete(actionIndex);
+				return true;
+			}
+			return false;
+		}
+
+		void close() {
+			CompletableFuture<Integer> target;
+			lock.lock();
+			try {
+				closed = true;
+				pendingActions = List.of();
+				target = actionFuture;
+				actionFuture = null;
+			} finally {
+				lock.unlock();
+			}
+			if (target != null) {
+				target.cancel(true);
+			}
+		}
+
+		@Override
+		public String getName() {
+			return "AuthoringPlayer0Behaviour";
+		}
+
+		@Override
+		public List<Card> mulligan(GameContext context, Player player, List<Card> cards) {
+			return Collections.emptyList();
+		}
+
+		@Override
+		public @Nullable GameAction requestAction(GameContext context, Player player, List<GameAction> validActions) {
+			if (closed) {
+				throw new CancellationException("Authoring session closed");
+			}
+			if (validActions == null || validActions.isEmpty()) {
+				return new EndTurnAction(player.getId());
+			}
+			for (int i = 0; i < validActions.size(); i++) {
+				validActions.get(i).setId(i);
+			}
+
+			CompletableFuture<Integer> wait;
+			lock.lock();
+			try {
+				if (closed) {
+					throw new CancellationException("Authoring session closed");
+				}
+				this.pendingActions = List.copyOf(validActions);
+				this.actionFuture = new CompletableFuture<>();
+				wait = this.actionFuture;
+			} finally {
+				lock.unlock();
+			}
+
+			if (onParkedCallback != null) {
+				onParkedCallback.run();
+			}
+
+			int chosenIdx;
+			try {
+				chosenIdx = wait.join();
+			} catch (Exception e) {
+				throw new CancellationException("Authoring Player 0 action cancelled");
+			} finally {
+				var latest = this.pendingActions;
+				this.pendingActions = List.of();
+				// Use latest refreshed list if steering mutated board while parked
+				validActions = latest.isEmpty() ? context.getValidActions() : latest;
+			}
+
+			if (validActions.isEmpty()) {
+				return new EndTurnAction(player.getId());
+			}
+			for (int i = 0; i < validActions.size(); i++) {
+				validActions.get(i).setId(i);
+			}
+			if (chosenIdx < 0 || chosenIdx >= validActions.size()) {
+				throw new IllegalArgumentException("Invalid actionIndex " + chosenIdx + " (valid 0.." + (validActions.size() - 1) + ")");
+			}
+			return validActions.get(chosenIdx);
+		}
+
+		@Override
+		public boolean isHuman() {
+			return true;
+		}
+
+		@Override
+		public void onGameOver(GameContext context, int playerId, int winningPlayerId) {
+		}
+
+		@Override
+		public Behaviour clone() {
+			return this;
+		}
+	}
+
+	// ─── Best-Effort Database Persistence When Vert.x SQL Pool Is Active ───────
+
+	private static Future<Void> persistLiveSessionAsync(LiveAuthoringSession session) {
+		if (Vertx.currentContext() == null || IN_MEMORY_PROJECT_OWNER.containsKey(session.projectId)) {
+			return Future.succeededFuture();
+		}
+		var client = Environment.sqlClient();
+		if (client == null) {
+			return Future.succeededFuture();
+		}
+		try {
+			UUID sessionUuid = UUID.fromString(session.sessionId);
+			UUID projectUuid = UUID.fromString(session.projectId);
+			UUID revUuid = UUID.fromString(session.activeRevisionId);
+			UUID originUuid = session.originSnapshotId != null ? UUID.fromString(session.originSnapshotId) : null;
+			String tier = session.appliedTier != null ? session.appliedTier.name() : "FRESH";
+			var traceJson = session.context.getTrace() != null ? session.context.getTrace().toJson() : new JsonObject();
+			var stateJson = AuthoringGameStateSerializer.serialize(session.context);
+
+			return client.preparedQuery("""
+					INSERT INTO spellsource.authoring_live_sessions (
+					  id, project_id, origin_snapshot_id, active_revision_id, owner_sub,
+					  mode, compatibility_tier, behavioral_diff_summary, status,
+					  latest_trace_json, latest_state_json, updated_at
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ACTIVE', $9, $10, clock_timestamp())
+					ON CONFLICT (id) DO UPDATE SET
+					  latest_trace_json = excluded.latest_trace_json,
+					  latest_state_json = excluded.latest_state_json,
+					  updated_at = clock_timestamp()
+					""")
+					.execute(Tuple.from(Arrays.asList(
+							sessionUuid, projectUuid, originUuid, revUuid, session.ownerSub,
+							session.mode.name(), tier, session.behavioralDiffSummary, traceJson, stateJson
+					)))
+					.onFailure(err -> LOGGER.debug("Skipping SQL live-session persistence: {}", err.getMessage()))
+					.otherwiseEmpty()
+					.mapEmpty();
+		} catch (Exception ignored) {
+			return Future.succeededFuture();
+		}
+	}
+
+	private static Future<Void> persistSnapshotAsync(StoredSnapshot snap) {
+		if (Vertx.currentContext() == null || IN_MEMORY_PROJECT_OWNER.containsKey(snap.projectId())) {
+			return Future.succeededFuture();
+		}
+		var client = Environment.sqlClient();
+		if (client == null) {
+			return Future.succeededFuture();
+		}
+		try {
+			UUID snapUuid = UUID.fromString(snap.snapshotId());
+			UUID projectUuid = UUID.fromString(snap.projectId());
+			UUID parentUuid = snap.parentSnapshotId() != null ? UUID.fromString(snap.parentSnapshotId()) : null;
+			UUID revUuid = UUID.fromString(snap.pinnedRevisionId());
+
+			return client.preparedQuery("""
+					INSERT INTO spellsource.authoring_game_snapshots (
+					  id, project_id, parent_snapshot_id, pinned_revision_id, label,
+					  cards_manifest_json, trace_json, game_state_json, scenario_spec_json,
+					  turn_number, active_player_id, created_by_sub
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+					""")
+					.execute(Tuple.from(Arrays.asList(
+							snapUuid, projectUuid, parentUuid, revUuid, snap.label(),
+							snap.cardsManifestJson(), snap.traceJson(), snap.gameStateJson(),
+							snap.scenarioSpecJson(), snap.turnNumber(), snap.activePlayerId(), snap.ownerSub()
+					)))
+					.onFailure(err -> LOGGER.debug("Skipping SQL snapshot persistence: {}", err.getMessage()))
+					.otherwiseEmpty()
+					.mapEmpty();
+		} catch (Exception ignored) {
+			return Future.succeededFuture();
+		}
+	}
+}

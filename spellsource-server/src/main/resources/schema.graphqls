@@ -250,6 +250,8 @@ type Art {
     spell: ArtPrefab
     sprite: ArtSprite
     spriteShadow: ArtSprite
+    statusIcon: String
+    particleHierarchyJson: String
 }
 
 # ─── Core game entity types ──────────────────────────────────
@@ -647,6 +649,209 @@ type RogueChoice {
     id: BigInt!
 }
 
+# ─── Authoring Workspace Gameplay, Snapshots & Art Broker ─────
+
+enum AuthoringMatchMode {
+    BOT
+    HOTSEAT_STEERED
+    ROGUE_ENCOUNTER
+}
+
+enum AuthoringSnapshotCompatibilityMode {
+    PINNED
+    FAST_FORWARD
+    TRANSPLANT
+}
+
+enum AuthoringSteerCommandType {
+    DRAW_OR_INJECT_CARD
+    SET_PLAYER_RESOURCES
+    SET_OPPONENT_MODE
+    ADVANCE_BOT_STEP
+}
+
+enum AuthoringSteerZone {
+    HAND
+    BATTLEFIELD
+    TOP_OF_DECK
+}
+
+enum AuthoringOpponentMode {
+    AI_AUTO
+    PAUSE_ON_TURN
+    FORCE_ACTION_INDEX
+}
+
+enum AuthoringArtJobStatus {
+    QUEUED
+    RUNNING
+    COMPLETED
+    FAILED
+}
+
+input AuthoringBoardMinionInput {
+    cardId: String!
+    attack: Int
+    hp: Int
+    attributes: JSON
+}
+
+input AuthoringPlayerScenarioInput {
+    heroClass: String
+    heroCardId: String
+    heroPowerCardId: String
+    hp: Int
+    maxHp: Int
+    armor: Int
+    mana: Int
+    maxMana: Int
+    handCardIds: [String!]
+    boardMinions: [AuthoringBoardMinionInput!]
+    deckCardIds: [String!]
+    graveyardCardIds: [String!]
+    equipmentCardIds: [String!]
+}
+
+input ScenarioInput {
+    player0: AuthoringPlayerScenarioInput
+    player1: AuthoringPlayerScenarioInput
+    seed: BigInt
+}
+
+input AuthoringRogueEncounterInput {
+    bossHeroCardId: String
+    bossHeroClass: String
+    bossHeroPowerCardId: String
+    scalingEnchantmentCardId: String
+    bossDeckCardIds: [String!]
+    playerHeroClass: String
+    playerDeckCardIds: [String!]
+    playerEquipmentCardIds: [String!]
+    seed: BigInt
+}
+
+input StartAuthoringMatchInput {
+    projectId: String!
+    revisionId: String
+    mode: AuthoringMatchMode
+    scenario: ScenarioInput
+    rogueEncounter: AuthoringRogueEncounterInput
+    fromSnapshotId: String
+    compatibilityMode: AuthoringSnapshotCompatibilityMode
+    draftCardsOverride: JSON
+}
+
+input SteerAuthoringMatchInput {
+    sessionId: String
+    gameId: String
+    command: AuthoringSteerCommandType!
+    playerIndex: Int
+    cardId: String
+    cardDescJson: String
+    zone: AuthoringSteerZone
+    mana: Int
+    maxMana: Int
+    hp: Int
+    armor: Int
+    opponentMode: AuthoringOpponentMode
+    forcedActionIndex: Int
+}
+
+input SaveAuthoringSnapshotInput {
+    projectId: String!
+    sessionId: String
+    gameId: String
+    parentSnapshotId: String
+    label: String
+}
+
+input RequestAuthoringArtInput {
+    projectId: String!
+    threadId: String
+    cardKey: String
+    prompt: String!
+    modelUri: String
+    batchSize: Int
+    artWidth: Int
+    artHeight: Int
+    scale: Int
+    seed: BigInt
+    backgroundSource: String
+    styleSheetArtHash: String
+    referenceArtHash: String
+    paletteHexes: [String!]
+    bboxesJson: JSON
+    idempotencyKey: String
+}
+
+type AuthoringMatchConnection {
+    sessionId: String!
+    gameId: String!
+    playerKey: String!
+    playerSecret: String!
+    activeRevisionId: String!
+    appliedCompatibilityTier: AuthoringSnapshotCompatibilityMode
+    behavioralDiffSummary: String
+    turnNumber: Int!
+    activePlayerId: Int!
+    gameState: GameState
+}
+
+type AuthoringMatchSteerResult {
+    sessionId: String!
+    gameId: String!
+    applied: Boolean!
+    opponentMode: AuthoringOpponentMode!
+    pendingBotActionsCount: Int!
+    turnNumber: Int!
+    activePlayerId: Int!
+    summary: String!
+    gameState: GameState
+}
+
+type AuthoringGameSnapshotPayload {
+    snapshotId: String!
+    projectId: String!
+    pinnedRevisionId: String!
+    label: String!
+    turnNumber: Int!
+    activePlayerId: Int!
+    traceJson: JSON!
+    gameStateJson: JSON!
+    cardsManifestJson: JSON!
+}
+
+type AuthoringArtJobPayload {
+    jobId: String!
+    streamEntryId: String!
+    projectId: String!
+    threadId: String
+    cardKey: String
+    status: AuthoringArtJobStatus!
+    modelUri: String!
+    batchSize: Int!
+    variationBadges: [String!]!
+    artHashes: [String!]!
+    contactSheetHash: String
+    errorMessage: String
+}
+
+type AuthoringProjectRevisionEvent {
+    projectId: String!
+    revisionId: String!
+    revisionNumber: Int!
+    autoMerged: Boolean!
+}
+
+type AuthoringThreadStreamEvent {
+    id: BigInt!
+    threadId: String!
+    projectId: String!
+    messageId: String!
+    seq: Int!
+    chunkJson: JSON!
+}
+
 # ─── Input types ──────────────────────────────────────────────
 
 input CreateAccountInput {
@@ -763,6 +968,10 @@ type Query {
     rerollCost(rogueId: BigInt!): Int!
     trashCardCost(rogueId: BigInt!, cardId: String!): Int!
     upgradeCardCost(rogueId: BigInt!, cardId: String!): Int!
+
+    # authoring workspace
+    authoringMatchState(sessionId: String, gameId: String): AuthoringMatchSteerResult
+    authoringArtJob(jobId: String!): AuthoringArtJobPayload
 }
 
 # ─── Mutation ─────────────────────────────────────────────────
@@ -828,6 +1037,12 @@ type Mutation {
     trashCard(rogueId: BigInt!, cardId: String!): RogueRun!
     skipBoss(rogueId: BigInt!): RogueRun!
     upgradeCard(rogueId: BigInt!, cardId: String!): RogueRun!
+
+    # authoring workspace gameplay, snapshots & art generation
+    startAuthoringMatch(input: StartAuthoringMatchInput!): AuthoringMatchConnection!
+    steerAuthoringMatch(input: SteerAuthoringMatchInput!): AuthoringMatchSteerResult!
+    saveAuthoringSnapshot(input: SaveAuthoringSnapshotInput!): AuthoringGameSnapshotPayload!
+    requestAuthoringArtGeneration(input: RequestAuthoringArtInput!): AuthoringArtJobPayload!
 }
 
 # ─── Subscription ─────────────────────────────────────────────
@@ -854,4 +1069,9 @@ type Subscription {
     """Emits when an editable card is added, changed, or removed."""
     chatMessageReceived: ChatMessage!
     editableCardUpdated: EditableCard!
+
+    """Authoring workspace real-time subscriptions."""
+    artJobUpdated(projectId: String!): AuthoringArtJobPayload!
+    projectRevisionUpdated(projectId: String!): AuthoringProjectRevisionEvent!
+    authoringThreadEvents(threadId: String!, afterSeq: Int): AuthoringThreadStreamEvent!
 }

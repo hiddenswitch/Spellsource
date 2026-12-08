@@ -700,6 +700,44 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 				.map(RogueRun::new);
 	}
 
+	// ── authoring workspace ──────────────────────────────────
+
+	@Override
+	public Future<AuthoringMatchConnection> startAuthoringMatch(StartAuthoringMatchInput input) throws Exception {
+		var userId = Accounts.userId();
+		if (userId == null) {
+			return Future.failedFuture("must be authenticated");
+		}
+		return AuthoringMatchManager.startAuthoringMatch(userId, input, cardCatalogue);
+	}
+
+	@Override
+	public Future<AuthoringMatchSteerResult> steerAuthoringMatch(SteerAuthoringMatchInput input) throws Exception {
+		var userId = Accounts.userId();
+		if (userId == null) {
+			return Future.failedFuture("must be authenticated");
+		}
+		return AuthoringMatchManager.steerAuthoringMatch(userId, input);
+	}
+
+	@Override
+	public Future<AuthoringGameSnapshotPayload> saveAuthoringSnapshot(SaveAuthoringSnapshotInput input) throws Exception {
+		var userId = Accounts.userId();
+		if (userId == null) {
+			return Future.failedFuture("must be authenticated");
+		}
+		return AuthoringMatchManager.saveAuthoringSnapshot(userId, input);
+	}
+
+	@Override
+	public Future<AuthoringArtJobPayload> requestAuthoringArtGeneration(RequestAuthoringArtInput input) throws Exception {
+		var userId = Accounts.userId();
+		if (userId == null) {
+			return Future.failedFuture("must be authenticated");
+		}
+		return ArtBrokerService.requestArtGeneration(userId, input);
+	}
+
 	// ── helpers ──────────────────────────────────────────────
 
 	private DecksGetResponse protoToGraphqlDeck(com.hiddenswitch.spellsource.rpc.Spellsource.DecksGetResponse proto) {

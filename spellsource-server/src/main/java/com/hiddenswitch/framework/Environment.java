@@ -715,6 +715,28 @@ public class Environment {
 	private static final ConcurrentHashMap<String, String> ART_HASH_BY_NAME = new ConcurrentHashMap<>();
 	private static final java.util.concurrent.atomic.AtomicLong ART_REVISION = new java.util.concurrent.atomic.AtomicLong();
 	private static final AtomicBoolean ART_INDEX_INITIALIZED = new AtomicBoolean(false);
+	private static final AtomicBoolean S3_ART_STORAGE_INITIALIZED = new AtomicBoolean(false);
+	private static final AtomicReference<S3ArtStorage> S3_ART_STORAGE = new AtomicReference<>();
+
+	public static @Nullable S3ArtStorage resolveS3ArtStorage() {
+		if (S3_ART_STORAGE_INITIALIZED.compareAndSet(false, true)) {
+			var cfg = S3ArtStorage.Config.fromEnv(System.getenv());
+			if (cfg != null) {
+				S3_ART_STORAGE.compareAndSet(null, new S3ArtStorage(cfg));
+			}
+		}
+		return S3_ART_STORAGE.get();
+	}
+
+	public static void setS3ArtStorageForTesting(@Nullable S3ArtStorage storage) {
+		S3_ART_STORAGE_INITIALIZED.set(true);
+		S3_ART_STORAGE.set(storage);
+	}
+
+	public static void evictArtFromMemoryCacheForTesting(@NotNull String hash) {
+		ART_BY_HASH.remove(hash.toLowerCase(Locale.ROOT));
+		ART_REVISION.incrementAndGet();
+	}
 
 	public static void ensureArtIndexInitialized() {
 		if (!ART_INDEX_INITIALIZED.compareAndSet(false, true)) {
@@ -758,7 +780,50 @@ public class Environment {
 			ART_HASH_BY_NAME.put(name, hash);
 		}
 		ART_REVISION.incrementAndGet();
+		var s3 = resolveS3ArtStorage();
+		if (s3 != null) {
+			Thread.ofVirtual().name("s3-art-upload-" + hash).start(() -> persistArtToS3WithRetry(s3, hash, pngBytes));
+		}
 		return hash;
+	}
+
+	public static Future<String> registerArtDurable(@Nullable String name, byte @NotNull [] pngBytes) {
+		ensureArtIndexInitialized();
+		var hash = Hashing.sha256().hashBytes(pngBytes).toString();
+		ART_BY_HASH.put(hash, pngBytes);
+		if (name != null && !name.isEmpty()) {
+			ART_HASH_BY_NAME.put(name, hash);
+		}
+		ART_REVISION.incrementAndGet();
+		var s3 = resolveS3ArtStorage();
+		if (s3 == null) {
+			return Future.succeededFuture(hash);
+		}
+		return executeBlocking(() -> {
+			persistArtToS3WithRetry(s3, hash, pngBytes);
+			return hash;
+		});
+	}
+
+	private static void persistArtToS3WithRetry(@NotNull S3ArtStorage s3, @NotNull String hash, byte @NotNull [] pngBytes) {
+		Exception lastError = null;
+		for (int attempt = 1; attempt <= 3; attempt++) {
+			try {
+				s3.putArt(hash, pngBytes);
+				return;
+			} catch (Exception e) {
+				lastError = e;
+				if (attempt < 3) {
+					try {
+						Thread.sleep(100L * attempt);
+					} catch (InterruptedException ie) {
+						Thread.currentThread().interrupt();
+						break;
+					}
+				}
+			}
+		}
+		LOGGER.warn("Failed to persist art sha256/{}.png to S3 after retries", hash, lastError);
 	}
 
 	public static long getArtRevision() {
@@ -778,7 +843,30 @@ public class Environment {
 			return null;
 		}
 		ensureArtIndexInitialized();
-		return ART_BY_HASH.get(hash.toLowerCase(Locale.ROOT));
+		var normalized = hash.toLowerCase(Locale.ROOT);
+		var inMemory = ART_BY_HASH.get(normalized);
+		if (inMemory != null) {
+			return inMemory;
+		}
+		if (!S3ArtStorage.isValidSha256(normalized)) {
+			return null;
+		}
+		var s3 = resolveS3ArtStorage();
+		if (s3 == null) {
+			return null;
+		}
+		var fetched = s3.getArt(normalized);
+		if (fetched == null) {
+			return null;
+		}
+		var actualHash = Hashing.sha256().hashBytes(fetched).toString();
+		if (!actualHash.equals(normalized)) {
+			LOGGER.error("S3 read-through content-hash mismatch for expected {} vs actual {}", normalized, actualHash);
+			return null;
+		}
+		ART_BY_HASH.putIfAbsent(normalized, fetched);
+		ART_REVISION.incrementAndGet();
+		return fetched;
 	}
 
 	public static void registerArtRoutes(Router router) {
@@ -789,23 +877,47 @@ public class Environment {
 				return;
 			}
 			var hash = file.substring(0, file.length() - 4).toLowerCase(Locale.ROOT);
-			var bytes = getArtBytesByHash(hash);
-			if (bytes == null) {
-				ctx.response().setStatusCode(404).end();
-				return;
-			}
 			var etag = "\"" + hash + "\"";
-			ctx.response()
-					.putHeader("Cache-Control", "public, max-age=31536000, immutable")
-					.putHeader("ETag", etag)
-					.putHeader("Content-Type", "image/png");
 			var ifNoneMatch = ctx.request().getHeader("If-None-Match");
-			if (ifNoneMatch != null && (ifNoneMatch.equals(etag) || ifNoneMatch.equals(hash) || ifNoneMatch.equals("W/" + etag))) {
-				ctx.response().setStatusCode(304).end();
+
+			ensureArtIndexInitialized();
+			var inMemory = ART_BY_HASH.get(hash);
+			if (inMemory != null) {
+				writeArtHttpResponse(ctx, hash, etag, ifNoneMatch, inMemory);
 				return;
 			}
-			ctx.response().setStatusCode(200).end(Buffer.buffer(bytes));
+
+			executeBlocking(ctx.vertx(), () -> getArtBytesByHash(hash))
+					.onSuccess(bytes -> {
+						if (bytes == null) {
+							ctx.response().setStatusCode(404).end();
+							return;
+						}
+						writeArtHttpResponse(ctx, hash, etag, ifNoneMatch, bytes);
+					})
+					.onFailure(err -> {
+						LOGGER.warn("Error serving /art/{}.png", hash, err);
+						ctx.response().setStatusCode(500).end();
+					});
 		});
+	}
+
+	private static void writeArtHttpResponse(
+			io.vertx.ext.web.RoutingContext ctx,
+			String hash,
+			String etag,
+			@Nullable String ifNoneMatch,
+			byte[] bytes
+	) {
+		ctx.response()
+				.putHeader("Cache-Control", "public, max-age=31536000, immutable")
+				.putHeader("ETag", etag)
+				.putHeader("Content-Type", "image/png");
+		if (ifNoneMatch != null && (ifNoneMatch.equals(etag) || ifNoneMatch.equals(hash) || ifNoneMatch.equals("W/" + etag))) {
+			ctx.response().setStatusCode(304).end();
+			return;
+		}
+		ctx.response().setStatusCode(200).end(Buffer.buffer(bytes));
 	}
 
 	public record PgArgs(PgConnectOptions connectionOptions, PoolOptions poolOptions) {

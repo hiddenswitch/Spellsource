@@ -317,6 +317,8 @@ public final class GraphQLGameBridge {
 				.setSpell(proto.hasSpell() ? new ArtPrefab.Builder().setNamed(proto.getSpell().getNamed()).build() : null)
 				.setSprite(proto.hasSprite() ? new ArtSprite.Builder().setNamed(proto.getSprite().getNamed()).build() : null)
 				.setSpriteShadow(proto.hasSpriteShadow() ? new ArtSprite.Builder().setNamed(proto.getSpriteShadow().getNamed()).build() : null)
+				.setStatusIcon(proto.getStatusIcon().isEmpty() ? null : proto.getStatusIcon())
+				.setParticleHierarchyJson(proto.getParticleHierarchyJson().isEmpty() ? null : proto.getParticleHierarchyJson())
 				.build();
 	}
 

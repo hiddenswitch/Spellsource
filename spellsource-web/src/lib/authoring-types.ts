@@ -1,0 +1,301 @@
+import type { CardDef } from "../components/collection/card-display";
+
+export type ProjectScope = "SINGLE_CARD" | "HERO_CLASS_OR_SET" | "ROGUE_ENCOUNTER";
+
+export type RevisionSource =
+  | "USER_EDIT"
+  | "CHAT_TOOL"
+  | "BULK_APPLY"
+  | "REVERT"
+  | "IMPORT";
+
+export type ValidationStatus = "PENDING" | "PASSED" | "FAILED";
+
+export interface AuthoringCardDesc {
+  id?: string;
+  name?: string;
+  type?: string;
+  heroClass?: string;
+  heroClasses?: string[];
+  rarity?: string;
+  baseManaCost?: number;
+  baseAttack?: number;
+  baseHp?: number;
+  damage?: number;
+  durability?: number;
+  description?: string;
+  heroPower?: string;
+  race?: string;
+  targetSelection?: string;
+  collectible?: boolean;
+  fileFormatVersion?: number;
+  battlecry?: Record<string, unknown>;
+  deathrattle?: Record<string, unknown>;
+  spell?: Record<string, unknown>;
+  secret?: Record<string, unknown>;
+  quest?: Record<string, unknown>;
+  trigger?: Record<string, unknown>;
+  triggers?: Record<string, unknown>[];
+  aura?: Record<string, unknown>;
+  auras?: Record<string, unknown>[];
+  attributes?: Record<string, unknown>;
+  art?: {
+    primary?: { r: number; g: number; b: number; a: number };
+    secondary?: { r: number; g: number; b: number; a: number };
+    highlight?: { r: number; g: number; b: number; a: number };
+    shadow?: { r: number; g: number; b: number; a: number };
+    particleHierarchyJson?: string;
+    sprite?: { named?: string; shadow?: string };
+    [key: string]: unknown;
+  };
+  rogueInfo?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface AuthoringCardEntry {
+  cardKey: string;
+  cardDesc: AuthoringCardDesc;
+  artHash?: string | null;
+  asepriteUri?: string | null;
+  asepriteBase64?: string | null;
+  blocklyWorkspace?: Record<string, unknown> | string | null;
+  dirtyDescriptionOnly?: boolean;
+}
+
+export type CardsMap = Record<string, AuthoringCardEntry>;
+
+export interface RogueEncounterSpec {
+  bossHeroCardKey?: string;
+  bossHeroPowerCardKey?: string;
+  scalingEnchantmentCardKey?: string;
+  encounterLevel?: number;
+  bossDeckCardIds?: string[];
+  rewardTreasureCardKeys?: string[];
+  rogueChoiceCardKeys?: string[];
+  seed?: number;
+}
+
+export interface AuthoringTestEntry {
+  testKey: string;
+  language: "JAVA" | "GROOVY";
+  source: string;
+  targetCardKeys?: string[];
+  lastPassed?: boolean;
+  lastOutput?: string;
+}
+
+export type TestsMap = Record<string, AuthoringTestEntry>;
+
+export interface SandboxCardTestAssertion {
+  name: string;
+  passed: boolean;
+  durationMs: number;
+  message?: string;
+  transcript?: string[];
+}
+
+export interface SandboxValidationReport {
+  status: ValidationStatus;
+  sandboxBackend: "kubernetes-agent-sandbox" | "local-fallback";
+  durationMs: number;
+  cardResults: Record<
+    string,
+    {
+      validSchema: boolean;
+      jitCompiled: boolean;
+      fuzzGamesPlayed: number;
+      warnings: string[];
+      errors: string[];
+    }
+  >;
+  testAssertions: SandboxCardTestAssertion[];
+}
+
+export interface AuthoringRevision {
+  id: string;
+  projectId: string;
+  parentRevisionId?: string | null;
+  mergeParentRevisionId?: string | null;
+  revisionNumber: number;
+  authorSub: string;
+  source: RevisionSource;
+  summary: string;
+  cardsMap: CardsMap;
+  encounterSpec?: RogueEncounterSpec | null;
+  testsMap: TestsMap;
+  validationStatus: ValidationStatus;
+  validationReport?: SandboxValidationReport | null;
+  createdAt: string;
+}
+
+export interface AuthoringProject {
+  id: string;
+  ownerSub: string;
+  slug: string;
+  title: string;
+  scope: ProjectScope;
+  headRevisionId: string;
+  headRevision?: AuthoringRevision;
+  revisions?: AuthoringRevision[];
+  defaultStyleSheetArtHash?: string | null;
+  defaultPaletteHexes?: string[];
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Rfc6902PatchOp {
+  op: "add" | "replace" | "remove";
+  path: string;
+  value?: unknown;
+}
+
+export interface RevisionConflictItem {
+  cardKey: string;
+  conflictingFields: string[];
+  baseCardDesc?: Record<string, unknown> | null;
+  headCardDesc?: Record<string, unknown> | null;
+  proposedCardDesc?: Record<string, unknown> | null;
+}
+
+export interface RevisionConflictPayload {
+  kind: "REVISION_CONFLICT";
+  projectId: string;
+  expectedBaseRevisionId: string;
+  actualHeadRevisionId: string;
+  conflicts: RevisionConflictItem[];
+}
+
+export type BulkBatchStatus =
+  | "STAGED"
+  | "RECODING"
+  | "TESTING"
+  | "READY_FOR_REVIEW"
+  | "APPLIED"
+  | "REVERTED";
+
+export interface BulkRecodeRow {
+  cardKey: string;
+  originalCardDesc: AuthoringCardEntry["cardDesc"];
+  editedFields: Partial<AuthoringCardEntry["cardDesc"]>;
+  needsLlmRecode: boolean;
+  proposedCardDesc?: AuthoringCardEntry["cardDesc"];
+  consistencyWarnings?: string[];
+  consistencyErrors?: string[];
+  sandboxPassed?: boolean;
+  sandboxAssertions?: SandboxCardTestAssertion[];
+  approved?: boolean;
+}
+
+export interface BulkRecodeBatch {
+  id: string;
+  projectId: string;
+  baseRevisionId: string;
+  status: BulkBatchStatus;
+  rows: BulkRecodeRow[];
+  appliedRevisionId?: string | null;
+  createdBySub: string;
+  createdAt: string;
+}
+
+export type SnapshotCompatibilityMode = "PINNED" | "FAST_FORWARD" | "TRANSPLANT";
+
+export interface AuthoringGameSnapshot {
+  id: string;
+  projectId: string;
+  parentSnapshotId?: string | null;
+  pinnedRevisionId: string;
+  label: string;
+  cardsManifestJson: CardsMap;
+  traceJson: Record<string, unknown>;
+  gameStateJson: Record<string, unknown>;
+  scenarioSpecJson?: Record<string, unknown> | null;
+  turnNumber: number;
+  activePlayerId: number;
+  behavioralDiffSummary?: string | null;
+  compatibilityBadge?: SnapshotCompatibilityMode;
+  createdBySub: string;
+  createdAt: string;
+}
+
+export type LiveSessionMode = "BOT" | "HOTSEAT_STEERED" | "ROGUE_ENCOUNTER";
+
+export interface AuthoringLiveSession {
+  id: string;
+  projectId: string;
+  originSnapshotId?: string | null;
+  activeRevisionId: string;
+  serverGameId?: string | number | null;
+  playerKey?: string;
+  playerSecret?: string;
+  mode: LiveSessionMode;
+  controlledPlayerMask: number;
+  status: "ACTIVE" | "PAUSED" | "ENDED";
+  compatibilityMode?: SnapshotCompatibilityMode;
+  behavioralDiffSummary?: string;
+  updatedAt: string;
+}
+
+export interface ArtVariationBadgeEntry {
+  badge: string;
+  sha256: string;
+  artUrl: string;
+  preview8xUrl?: string;
+  prompt: string;
+  seed: number;
+  modelUri: string;
+  projection?: "orthogonal" | "iso_2to1";
+  backgroundSource?: "border" | "rect" | "none";
+  rankScore?: number;
+  createdAt: string;
+}
+
+export interface GenerationContextJson {
+  nextSeriesIndex: number;
+  badges: Record<string, ArtVariationBadgeEntry>;
+}
+
+export interface AuthoringStreamEventRecord {
+  id?: number;
+  threadId: string;
+  projectId: string;
+  messageId: string;
+  seq: number;
+  chunkJson: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface InlineSpriteSheetSpec {
+  name: string;
+  base64Png: string;
+  gridCols: number;
+  gridRows: number;
+  frameCount: number;
+  fps: number;
+  pixelsPerUnit: 50;
+  pivotX: number;
+  pivotY: number;
+}
+
+export interface ParticleHierarchyNodeSpec {
+  id: string;
+  phase: "onCast" | "missile" | "onHit" | "ambient";
+  textureName?: string;
+  maxParticles: number;
+  emissionRate: number;
+  lifetimeSeconds: number;
+  speed: number;
+  sizePixels: number;
+  gradientMode: "Fixed";
+  colorStopsHex: string[];
+  fpsLatch: 10;
+}
+
+export interface ParticleHierarchySpec {
+  schemaVersion: "1.0";
+  effectCategory: "PROJECTILE" | "AOE_NOVA" | "BUFF_AURA" | "BEAM" | "IMPACT";
+  durationSeconds: number;
+  pixelsPerUnit: 50;
+  inlineTextures: InlineSpriteSheetSpec[];
+  nodes: ParticleHierarchyNodeSpec[];
+}

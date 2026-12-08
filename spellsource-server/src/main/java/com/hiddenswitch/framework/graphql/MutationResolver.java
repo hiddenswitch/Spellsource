@@ -124,4 +124,15 @@ public interface MutationResolver {
 
     io.vertx.core.Future<RogueRun> upgradeCard(java.lang.Long rogueId, String cardId) throws Exception;
 
+    /**
+     * authoring workspace gameplay, snapshots & art generation
+     */
+    io.vertx.core.Future<AuthoringMatchConnection> startAuthoringMatch(StartAuthoringMatchInput input) throws Exception;
+
+    io.vertx.core.Future<AuthoringMatchSteerResult> steerAuthoringMatch(SteerAuthoringMatchInput input) throws Exception;
+
+    io.vertx.core.Future<AuthoringGameSnapshotPayload> saveAuthoringSnapshot(SaveAuthoringSnapshotInput input) throws Exception;
+
+    io.vertx.core.Future<AuthoringArtJobPayload> requestAuthoringArtGeneration(RequestAuthoringArtInput input) throws Exception;
+
 }

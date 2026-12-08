@@ -1,0 +1,298 @@
+import { randomUUID } from "crypto";
+import Redis from "ioredis";
+import { redisUri } from "../../lib/config";
+import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
+
+export type QuotaResourceKind = "LLM_STREAM" | "BULK_RECODE" | "ART_JOB";
+
+export type UsageLedgerKind = "LLM_TURN" | "SANDBOX_EXEC" | "ART_GEN";
+
+export interface QuotaLimitsConfig {
+  maxConcurrentLlmStreams: number;
+  maxConcurrentBulkBatches: number;
+  maxConcurrentArtJobs: number;
+  maxBulkRowsPerBatch: number;
+  maxArtVariationsPerJob: number;
+  dailyLlmTurnsLimit: number;
+  dailyGpuImagesLimit: number;
+  leaseTtlSeconds: number;
+}
+
+export const DEFAULT_QUOTA_LIMITS: QuotaLimitsConfig = {
+  maxConcurrentLlmStreams: 2,
+  maxConcurrentBulkBatches: 1,
+  maxConcurrentArtJobs: 2,
+  maxBulkRowsPerBatch: 50,
+  maxArtVariationsPerJob: 8,
+  dailyLlmTurnsLimit: 300,
+  dailyGpuImagesLimit: 200,
+  leaseTtlSeconds: 180,
+};
+
+export class AuthoringQuotaExceededError extends Error {
+  public readonly statusCode = 429;
+  public readonly resourceKind: QuotaResourceKind;
+
+  constructor(resourceKind: QuotaResourceKind, message: string) {
+    super(message);
+    this.name = "AuthoringQuotaExceededError";
+    this.resourceKind = resourceKind;
+  }
+}
+
+export interface QuotaLease {
+  leaseId: string;
+  userSub: string;
+  kind: QuotaResourceKind;
+  release: () => Promise<void>;
+}
+
+export interface UsageLedgerEvent {
+  userSub: string;
+  projectId?: string;
+  kind: UsageLedgerKind;
+  modelOrQueue: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+  gpuImages?: number;
+  sandboxMs?: number;
+  idempotencyKey?: string;
+}
+
+/**
+ * Redis-backed sliding-window & active-stream concurrency limiter (`ioredis`)
+ * with clean in-memory fallback when Redis is unavailable in local dev / unit tests.
+ *
+ * Enforces:
+ * - max 2 simultaneous LLM streams per user
+ * - max 1 active bulk-recode batch (<= 50 rows/batch) per user
+ * - max 2 concurrent GPU art jobs (<= 8 variations/job) per user
+ * Plus `authoring_usage_ledger` recording over GraphQL (and optional Lago metering).
+ */
+export class AuthoringQuotaManager {
+  private readonly limits: QuotaLimitsConfig;
+  private redis: Redis | null = null;
+  private redisDisabled = false;
+  private readonly memoryLeases = new Map<string, Map<string, number>>();
+  private readonly memoryRolling = new Map<string, number[]>();
+
+  constructor(
+    limits: Partial<QuotaLimitsConfig> = {},
+    options?: { forceInMemory?: boolean; redisClient?: Redis }
+  ) {
+    this.limits = { ...DEFAULT_QUOTA_LIMITS, ...limits };
+    if (options?.forceInMemory) {
+      this.redisDisabled = true;
+    } else if (options?.redisClient) {
+      this.redis = options.redisClient;
+    }
+  }
+
+  private async getRedis(): Promise<Redis | null> {
+    if (this.redisDisabled) return null;
+    if (this.redis) return this.redis;
+    const url = (process.env.REDIS_URL ?? process.env.REDIS_URI ?? redisUri ?? "").trim();
+    if (!url || process.env.NODE_ENV === "test") {
+      this.redisDisabled = true;
+      return null;
+    }
+    try {
+      const client = new Redis(url, {
+        maxRetriesPerRequest: 1,
+        connectTimeout: 1500,
+        lazyConnect: true,
+      });
+      await client.connect();
+      this.redis = client;
+      return client;
+    } catch {
+      this.redisDisabled = true;
+      return null;
+    }
+  }
+
+  private maxConcurrencyFor(kind: QuotaResourceKind): number {
+    switch (kind) {
+      case "LLM_STREAM":
+        return this.limits.maxConcurrentLlmStreams;
+      case "BULK_RECODE":
+        return this.limits.maxConcurrentBulkBatches;
+      case "ART_JOB":
+        return this.limits.maxConcurrentArtJobs;
+    }
+  }
+
+  async acquireLease(
+    userSub: string,
+    kind: QuotaResourceKind,
+    units = 1
+  ): Promise<QuotaLease> {
+    if (!userSub) {
+      throw new AuthoringQuotaExceededError(kind, "Authenticated userSub required for quota lease.");
+    }
+
+    if (kind === "BULK_RECODE" && units > this.limits.maxBulkRowsPerBatch) {
+      throw new AuthoringQuotaExceededError(
+        kind,
+        `Bulk recode batch size (${units}) exceeds maximum of ${this.limits.maxBulkRowsPerBatch} rows.`
+      );
+    }
+
+    if (kind === "ART_JOB" && units > this.limits.maxArtVariationsPerJob) {
+      throw new AuthoringQuotaExceededError(
+        kind,
+        `Art variation count (${units}) exceeds maximum of ${this.limits.maxArtVariationsPerJob} per job.`
+      );
+    }
+
+    const maxConcurrent = this.maxConcurrencyFor(kind);
+    const leaseId = randomUUID();
+    const nowMs = Date.now();
+    const ttlMs = this.limits.leaseTtlSeconds * 1000;
+    const activeSetKey = `spellsource:quota:active:${kind}:${userSub}`;
+    const rollingKey = `spellsource:quota:daily:${kind}:${userSub}`;
+    const dayWindowMs = 24 * 60 * 60 * 1000;
+    const dailyCap =
+      kind === "ART_JOB" ? this.limits.dailyGpuImagesLimit : this.limits.dailyLlmTurnsLimit;
+
+    const redis = await this.getRedis();
+    if (redis) {
+      await redis.zremrangebyscore(activeSetKey, "-inf", nowMs);
+      const activeCount = await redis.zcard(activeSetKey);
+      if (activeCount >= maxConcurrent) {
+        throw new AuthoringQuotaExceededError(
+          kind,
+          `Too many concurrent ${kind} operations (${activeCount}/${maxConcurrent} active).`
+        );
+      }
+
+      await redis.zremrangebyscore(rollingKey, "-inf", nowMs - dayWindowMs);
+      const dailyUsed = await redis.zcard(rollingKey);
+      if (dailyUsed + units > dailyCap) {
+        throw new AuthoringQuotaExceededError(
+          kind,
+          `24h rolling quota exceeded for ${kind} (${dailyUsed}/${dailyCap}).`
+        );
+      }
+
+      await redis.zadd(activeSetKey, nowMs + ttlMs, leaseId);
+      await redis.pexpire(activeSetKey, ttlMs * 2);
+      for (let i = 0; i < units; i++) {
+        await redis.zadd(rollingKey, nowMs, `${leaseId}:${i}`);
+      }
+      await redis.pexpire(rollingKey, dayWindowMs);
+
+      let released = false;
+      return {
+        leaseId,
+        userSub,
+        kind,
+        release: async () => {
+          if (released) return;
+          released = true;
+          await redis.zrem(activeSetKey, leaseId).catch(() => undefined);
+        },
+      };
+    }
+
+    // Clean deterministic in-memory sliding window + concurrency store
+    let activeMap = this.memoryLeases.get(activeSetKey);
+    if (!activeMap) {
+      activeMap = new Map();
+      this.memoryLeases.set(activeSetKey, activeMap);
+    }
+    for (const [id, expiresAt] of activeMap.entries()) {
+      if (expiresAt <= nowMs) {
+        activeMap.delete(id);
+      }
+    }
+    if (activeMap.size >= maxConcurrent) {
+      throw new AuthoringQuotaExceededError(
+        kind,
+        `Too many concurrent ${kind} operations (${activeMap.size}/${maxConcurrent} active).`
+      );
+    }
+
+    const windowEntries = (this.memoryRolling.get(rollingKey) ?? []).filter(
+      (ts) => ts > nowMs - dayWindowMs
+    );
+    if (windowEntries.length + units > dailyCap) {
+      throw new AuthoringQuotaExceededError(
+        kind,
+        `24h rolling quota exceeded for ${kind} (${windowEntries.length}/${dailyCap}).`
+      );
+    }
+    for (let i = 0; i < units; i++) {
+      windowEntries.push(nowMs);
+    }
+    this.memoryRolling.set(rollingKey, windowEntries);
+    activeMap.set(leaseId, nowMs + ttlMs);
+
+    let released = false;
+    return {
+      leaseId,
+      userSub,
+      kind,
+      release: async () => {
+        if (released) return;
+        released = true;
+        activeMap?.delete(leaseId);
+      },
+    };
+  }
+
+  async recordUsage(
+    gqlClient: AuthoringGraphQLDataClient | null,
+    event: UsageLedgerEvent
+  ): Promise<void> {
+    const idempotencyKey = event.idempotencyKey ?? randomUUID();
+    if (gqlClient) {
+      await gqlClient
+        .recordUsageLedger({
+          ...event,
+          idempotencyKey,
+        })
+        .catch((err) => {
+          console.warn("Non-fatal: failed to record usage ledger over GraphQL:", err);
+        });
+    }
+
+    const lagoApiUrl = process.env.LAGO_API_URL?.trim();
+    const lagoApiKey = process.env.LAGO_API_KEY?.trim();
+    if (lagoApiUrl && lagoApiKey) {
+      await fetch(`${lagoApiUrl.replace(/\/+$/, "")}/api/v1/events`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${lagoApiKey}`,
+        },
+        body: JSON.stringify({
+          event: {
+            transaction_id: idempotencyKey,
+            external_subscription_id: event.userSub,
+            code: `spellsource_${event.kind.toLowerCase()}`,
+            timestamp: Math.floor(Date.now() / 1000),
+            properties: {
+              model_or_queue: event.modelOrQueue,
+              prompt_tokens: event.promptTokens ?? 0,
+              completion_tokens: event.completionTokens ?? 0,
+              cached_tokens: event.cachedTokens ?? 0,
+              gpu_images: event.gpuImages ?? 0,
+              sandbox_ms: event.sandboxMs ?? 0,
+            },
+          },
+        }),
+      }).catch(() => undefined);
+    }
+  }
+}
+
+let defaultQuotaManager: AuthoringQuotaManager | null = null;
+
+export function getAuthoringQuotaManager(): AuthoringQuotaManager {
+  if (!defaultQuotaManager) {
+    defaultQuotaManager = new AuthoringQuotaManager();
+  }
+  return defaultQuotaManager;
+}

@@ -75,7 +75,13 @@ const CardEditor = (props: InferGetStaticPropsType<typeof getStaticProps>) => {
 
   const ready = Object.values(classes).length > 0 && getGeneratedArt.data && typeof window !== "undefined";
 
-  const myCards = useMemo(() => (getMyCards.data?.allCards?.nodes ?? []).flatMap((card) => (card?.blocklyWorkspace ? [card] : [])), [getMyCards.data]);
+  const myCards = useMemo(
+    () =>
+      (getMyCards.data?.allCards?.nodes ?? []).flatMap((card) =>
+        card?.blocklyWorkspace || card?.cardScript ? [card] : []
+      ),
+    [getMyCards.data]
+  );
 
   const refreshMyCards = getMyCards.refetch; // TODO get .reobserve working
   const refreshGeneratedArt = getGeneratedArt.refetch;

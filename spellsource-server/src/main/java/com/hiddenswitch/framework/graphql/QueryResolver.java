@@ -84,4 +84,11 @@ public interface QueryResolver {
 
     io.vertx.core.Future<Integer> upgradeCardCost(java.lang.Long rogueId, String cardId) throws Exception;
 
+    /**
+     * authoring workspace
+     */
+    io.vertx.core.Future<AuthoringMatchSteerResult> authoringMatchState(String sessionId, String gameId) throws Exception;
+
+    io.vertx.core.Future<AuthoringArtJobPayload> authoringArtJob(String jobId) throws Exception;
+
 }

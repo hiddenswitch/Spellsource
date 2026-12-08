@@ -57,3 +57,4 @@ include 'vertx-jooq-fork:vertx-jooq-generate'
 include 'spellsource-ts-proto'
 
 include 'spellsource-threejs'
+include 'spellsource-authoring-sandbox'

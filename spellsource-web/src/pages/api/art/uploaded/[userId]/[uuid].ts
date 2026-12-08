@@ -1,34 +1,23 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { awsAccessKeyId, awsBucketName, awsSecretAccessKey } from "../../../../../lib/config";
 import { NextApiRequest, NextApiResponse } from "next";
+import { getS3Object } from "../../../../../lib/s3-storage";
 
-const s3 = new S3Client({
-  region: "us-west-2",
-  credentials: {
-    accessKeyId: awsAccessKeyId,
-    secretAccessKey: awsSecretAccessKey,
-  },
-});
+export default async function uploadedArtHandler(req: NextApiRequest, res: NextApiResponse) {
+  const userId = Array.isArray(req.query["userId"]) ? req.query["userId"][0] : req.query["userId"];
+  const uuid = Array.isArray(req.query["uuid"]) ? req.query["uuid"][0] : req.query["uuid"];
 
-export default async (req: NextApiRequest, res: NextApiResponse) => {
-  const userId = req.query["userId"];
-  const uuid = req.query["uuid"];
-
-  const key = `images/uploaded/${userId}/${uuid}`;
+  if (!userId || !uuid) {
+    res.status(400).json({ error: "Missing userId or uuid" });
+    return;
+  }
 
   try {
-    const data = await s3.send(
-      new GetObjectCommand({
-        Bucket: awsBucketName,
-        Key: key,
-      })
-    );
-
+    const data = await getS3Object({ key: `images/uploaded/${userId}/${uuid}` });
     res
       .status(200)
-      .setHeader("Content-Type", data.ContentType ?? "")
-      .send(data.Body);
-  } catch (e: any) {
-    res.status(e?.["$metadata"]?.["httpStatusCode"] || 500).json(e);
+      .setHeader("Content-Type", data.contentType || "image/png")
+      .send(data.body);
+  } catch (e: unknown) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode || 500;
+    res.status(status).json({ error: e instanceof Error ? e.message : String(e) });
   }
-};
+}

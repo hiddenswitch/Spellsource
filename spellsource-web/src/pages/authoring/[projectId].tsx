@@ -1,0 +1,1374 @@
+import Head from "next/head";
+import Link from "next/link";
+import { useRouter } from "next/router";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useSession } from "next-auth/react";
+import { Group, Panel, Separator } from "react-resizable-panels";
+import ChatPane from "../../components/authoring/ChatPane";
+import PixelCanvasEditor from "../../components/authoring/PixelCanvasEditor";
+import SpreadsheetBulkEditor from "../../components/authoring/SpreadsheetBulkEditor";
+import UnityAuthoringEmbed from "../../components/authoring/UnityAuthoringEmbed";
+import CardDisplay from "../../components/collection/card-display";
+import type {
+  ArtVariationBadgeEntry,
+  AuthoringCardEntry,
+  AuthoringGameSnapshot,
+  AuthoringProject,
+  AuthoringRevision,
+  CardsMap,
+  InlineSpriteSheetSpec,
+  LiveSessionMode,
+  ParticleHierarchySpec,
+  RevisionConflictPayload,
+  SandboxValidationReport,
+  SnapshotCompatibilityMode,
+  TestsMap,
+} from "../../lib/authoring-types";
+import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
+
+type RightWorkspaceTab =
+  | "inspector"
+  | "spreadsheet"
+  | "pixel_vfx"
+  | "play_webgl"
+  | "tests_revisions";
+
+const DEFAULT_PARTICLE_SPEC: ParticleHierarchySpec = {
+  schemaVersion: "1.0",
+  effectCategory: "PROJECTILE",
+  durationSeconds: 0.8,
+  pixelsPerUnit: 50,
+  inlineTextures: [],
+  nodes: [
+    {
+      id: "ember_missile_core",
+      phase: "missile",
+      maxParticles: 24,
+      emissionRate: 30,
+      lifetimeSeconds: 0.4,
+      speed: 7,
+      sizePixels: 8,
+      gradientMode: "Fixed",
+      colorStopsHex: ["#fff3b0", "#e09f3e", "#9e2a2b"],
+      fpsLatch: 10,
+    },
+  ],
+};
+
+const AuthoringWorkspacePage: React.FC = () => {
+  const router = useRouter();
+  const projectId = typeof router.query.projectId === "string" ? router.query.projectId : "";
+  const { data: session } = useSession();
+  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
+
+  const [project, setProject] = useState<AuthoringProject | null>(null);
+  const [snapshots, setSnapshots] = useState<AuthoringGameSnapshot[]>([]);
+  const [activeTab, setActiveTab] = useState<RightWorkspaceTab>("inspector");
+  const [selectedCardKey, setSelectedCardKey] = useState<string>("");
+  const [jsonDraft, setJsonDraft] = useState<string>("");
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [availableModels, setAvailableModels] = useState<
+    { id: string; label: string; selfHosted: boolean }[]
+  >([]);
+  const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [chatPrefill, setChatPrefill] = useState<string | null>(null);
+
+  // Pixel Art & VFX Studio State
+  const [artGallery, setArtGallery] = useState<ArtVariationBadgeEntry[]>([]);
+  const [lockedStyleSheetHash, setLockedStyleSheetHash] = useState<string>("");
+  const [dimetric2to1View, setDimetric2to1View] = useState<boolean>(false);
+  const [exportedSheets, setExportedSheets] = useState<InlineSpriteSheetSpec[]>([]);
+  const [particleJsonText, setParticleJsonText] = useState<string>(() =>
+    JSON.stringify(DEFAULT_PARTICLE_SPEC, null, 2)
+  );
+
+  // Tests & Revisions State
+  const [testLanguage, setTestLanguage] = useState<"GROOVY" | "JAVA">("GROOVY");
+  const [testSource, setTestSource] = useState<string>(
+    `runGym { ctx, player, opponent ->\n  def card = receiveCard(ctx, player, "minion_beetle_knight")\n  playCard(ctx, player, card)\n  assert player.minions.size() >= 1\n}`
+  );
+  const [sandboxReport, setSandboxReport] = useState<SandboxValidationReport | null>(null);
+  const [runningTests, setRunningTests] = useState(false);
+  const [activeConflict, setActiveConflict] = useState<RevisionConflictPayload | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+
+  const loadProject = useCallback(async () => {
+    if (!projectId) return;
+    const res = await fetch(`/api/authoring/projects?projectId=${encodeURIComponent(projectId)}`);
+    if (!res.ok) return;
+    const json = (await res.json()) as {
+      project: AuthoringProject;
+      snapshots: AuthoringGameSnapshot[];
+    };
+    setProject(json.project);
+    setSnapshots(json.snapshots ?? []);
+    if (json.project.defaultStyleSheetArtHash) {
+      setLockedStyleSheetHash(json.project.defaultStyleSheetArtHash);
+    }
+    const keys = Object.keys(json.project.headRevision?.cardsMap ?? {});
+    if (keys.length > 0) {
+      setSelectedCardKey((prev) => (prev && keys.includes(prev) ? prev : keys[0]));
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadProject();
+  }, [loadProject]);
+
+  useEffect(() => {
+    fetch("/api/authoring/chat")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.models?.length) {
+          setAvailableModels(d.models);
+          setSelectedModelId(d.models[0].id);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const cardsMap: CardsMap = useMemo(
+    () => project?.headRevision?.cardsMap ?? {},
+    [project?.headRevision?.cardsMap]
+  );
+
+  const activeEntry: AuthoringCardEntry | undefined = selectedCardKey
+    ? cardsMap[selectedCardKey]
+    : undefined;
+
+  useEffect(() => {
+    if (activeEntry) {
+      setJsonDraft(JSON.stringify(activeEntry.cardDesc, null, 2));
+      setJsonError(null);
+      if (activeEntry.cardDesc.art?.particleHierarchyJson) {
+        setParticleJsonText(activeEntry.cardDesc.art.particleHierarchyJson);
+      }
+    }
+  }, [selectedCardKey, project?.headRevisionId]);
+
+  const applyNewRevision = useCallback((revision: AuthoringRevision) => {
+    setProject((prev) =>
+      prev
+        ? {
+            ...prev,
+            headRevisionId: revision.id,
+            headRevision: revision,
+            revisions: [revision, ...(prev.revisions ?? []).filter((r) => r.id !== revision.id)],
+          }
+        : prev
+    );
+    setActiveConflict(null);
+  }, []);
+
+  const commitActiveCardUpdate = async (
+    nextDesc: AuthoringCardEntry["cardDesc"],
+    summary: string
+  ) => {
+    if (!project || !selectedCardKey) return;
+    const check = validateAndNormalizeCardDesc(selectedCardKey, nextDesc);
+    const nextMap: CardsMap = {
+      ...cardsMap,
+      [selectedCardKey]: {
+        ...(cardsMap[selectedCardKey] ?? { cardKey: selectedCardKey }),
+        cardKey: selectedCardKey,
+        cardDesc: check.normalizedCardDesc,
+      },
+    };
+
+    const res = await fetch("/api/authoring/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operation: "commit_patch",
+        projectId: project.id,
+        expectedBaseRevisionId: project.headRevisionId,
+        proposedCardsMap: nextMap,
+        summary,
+      }),
+    });
+    const json = await res.json();
+    if (res.status === 409 && json.conflict) {
+      setActiveConflict(json.conflict);
+      setActiveTab("tests_revisions");
+      return;
+    }
+    if (res.ok && json.revision) {
+      applyNewRevision(json.revision);
+      setStatusBanner(
+        `Saved Rev #${json.revision.revisionNumber}` +
+          (check.warnings.length ? ` (${check.warnings[0]})` : "")
+      );
+    }
+  };
+
+  const handleAssignArtBadge = async (badgeEntry: ArtVariationBadgeEntry) => {
+    if (!activeEntry) return;
+    const nextDesc: AuthoringCardEntry["cardDesc"] = {
+      ...activeEntry.cardDesc,
+      art: {
+        ...(activeEntry.cardDesc.art ?? {}),
+        sprite: {
+          ...(activeEntry.cardDesc.art?.sprite ?? {}),
+          named: badgeEntry.artUrl,
+        },
+      },
+    };
+    await commitActiveCardUpdate(nextDesc, `Assigned art badge ${badgeEntry.badge} to ${selectedCardKey}`);
+  };
+
+  const handleRunSandboxTests = async () => {
+    if (!project) return;
+    setRunningTests(true);
+    try {
+      const testsMap: TestsMap = {
+        ...(project.headRevision?.testsMap ?? {}),
+        [`custom_${testLanguage.toLowerCase()}_test`]: {
+          testKey: `custom_${testLanguage.toLowerCase()}_test`,
+          language: testLanguage,
+          source: testSource,
+        },
+      };
+      const res = await fetch("/api/authoring/sandbox-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: project.id,
+          cardsMap,
+          testsMap,
+          fuzzGames: 5,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.report) {
+        setSandboxReport(json.report);
+      }
+    } finally {
+      setRunningTests(false);
+    }
+  };
+
+  const blocklyHref = useMemo(() => {
+    if (!activeEntry) return "/card-editor";
+    return `/card-editor?card=${encodeURIComponent(
+      JSON.stringify({
+        id: selectedCardKey,
+        ...activeEntry.cardDesc,
+      })
+    )}`;
+  }, [activeEntry, selectedCardKey]);
+
+  if (!projectId || !project) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          background: "#0f111d",
+          color: "#e9ecf8",
+          display: "grid",
+          placeItems: "center",
+          fontFamily: "system-ui, sans-serif",
+        }}
+      >
+        <div>Loading Spellsource Authoring Workspace…</div>
+      </div>
+    );
+  }
+
+  const isWeapon = (activeEntry?.cardDesc.type ?? "MINION").toUpperCase() === "WEAPON";
+
+  return (
+    <>
+      <Head>
+        <title>{project.title} — Spellsource Authoring</title>
+      </Head>
+
+      <div
+        style={{
+          height: "100vh",
+          width: "100vw",
+          display: "flex",
+          flexDirection: "column",
+          background: "#0e101c",
+          color: "#e9ecf8",
+          overflow: "hidden",
+          fontFamily: "system-ui, -apple-system, sans-serif",
+        }}
+      >
+        {/* Workspace Chrome Bar */}
+        <header
+          style={{
+            height: 48,
+            padding: "0 14px",
+            borderBottom: "1px solid #262b47",
+            background: "#141729",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            flexShrink: 0,
+          }}
+        >
+          <Link
+            href="/authoring"
+            style={{
+              color: "#fab982",
+              textDecoration: "none",
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            ← Projects
+          </Link>
+          <strong style={{ fontSize: 14 }}>{project.title}</strong>
+          <span
+            style={{
+              fontSize: 10,
+              padding: "2px 7px",
+              borderRadius: 10,
+              background: "#262d52",
+              color: "#9ec4f0",
+            }}
+          >
+            {project.scope}
+          </span>
+          <span style={{ fontSize: 11, opacity: 0.7 }}>
+            Rev #{project.headRevision?.revisionNumber ?? 1} ({project.headRevisionId.slice(0, 8)})
+          </span>
+
+          {statusBanner && (
+            <span style={{ fontSize: 11, color: "#81b29a" }}>{statusBanner}</span>
+          )}
+
+          <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
+            {availableModels.length > 0 && (
+              <select
+                value={selectedModelId}
+                onChange={(e) => setSelectedModelId(e.target.value)}
+                title="Active Server-Side AI SDK Model"
+                style={{
+                  background: "#0f111d",
+                  color: "#fff",
+                  border: "1px solid #323861",
+                  borderRadius: 4,
+                  padding: "3px 8px",
+                  fontSize: 12,
+                }}
+              >
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} {m.selfHosted ? "[vLLM]" : "[OpenAI]"}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {selectedCardKey && (
+              <Link
+                href={`/try/${encodeURIComponent(selectedCardKey)}?projectId=${encodeURIComponent(
+                  project.id
+                )}`}
+                style={{
+                  fontSize: 12,
+                  padding: "4px 10px",
+                  borderRadius: 5,
+                  background: "#243b55",
+                  border: "1px solid #4a78a8",
+                  color: "#fff",
+                  textDecoration: "none",
+                }}
+              >
+                Share / Try Link
+              </Link>
+            )}
+
+            <Link
+              href={blocklyHref}
+              style={{
+                fontSize: 12,
+                padding: "4px 10px",
+                borderRadius: 5,
+                background: "#1e223d",
+                border: "1px solid #3c4473",
+                color: "#e9ecf8",
+                textDecoration: "none",
+              }}
+            >
+              Open in Blockly
+            </Link>
+          </div>
+        </header>
+
+        {/* Resizable Split-Pane Body */}
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <Group orientation="horizontal" id="spellsource-authoring-split">
+            {/* LEFT PANE: Conversational Thread */}
+            <Panel defaultSize="38%" minSize="22%">
+              <ChatPane
+                projectId={project.id}
+                threadId={`thread-${project.id}`}
+                selectedModelId={selectedModelId}
+                prefillPrompt={chatPrefill}
+                onPrefillConsumed={() => setChatPrefill(null)}
+                onCardsPatched={() => {
+                  void loadProject();
+                }}
+                onAssignArtBadge={(badge) => {
+                  void handleAssignArtBadge(badge);
+                }}
+                onDeriveArtBadge={(badge) => {
+                  setChatPrefill(
+                    `Generate 4 variations of ${badge.badge}${
+                      dimetric2to1View ? " in 2:1 dimetric view" : ""
+                    }`
+                  );
+                }}
+                onArtGridReceived={(items) => {
+                  setArtGallery((prev) => {
+                    const existing = new Set(prev.map((p) => p.badge));
+                    return [...items.filter((i) => !existing.has(i.badge)), ...prev];
+                  });
+                }}
+                onRestoreRevision={async (revId) => {
+                  const target = project.revisions?.find((r) => r.id === revId);
+                  if (!target) return;
+                  const res = await fetch("/api/authoring/projects", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      operation: "commit_patch",
+                      projectId: project.id,
+                      expectedBaseRevisionId: project.headRevisionId,
+                      proposedCardsMap: target.cardsMap,
+                      summary: `Restored cards from Rev #${target.revisionNumber}`,
+                    }),
+                  });
+                  const json = await res.json();
+                  if (res.ok && json.revision) applyNewRevision(json.revision);
+                }}
+                onOpenSnapshot={() => {
+                  setActiveTab("play_webgl");
+                }}
+                onLiveSessionStarted={() => {
+                  setActiveTab("play_webgl");
+                }}
+              />
+            </Panel>
+
+            <Separator
+              style={{
+                width: 6,
+                background: "#1c2038",
+                cursor: "col-resize",
+                borderLeft: "1px solid #2b3154",
+                borderRight: "1px solid #2b3154",
+              }}
+            />
+
+            {/* RIGHT PANE: 5 Synchronized Workspace Tabs */}
+            <Panel defaultSize="62%" minSize="32%">
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  height: "100%",
+                  background: "#0f111d",
+                }}
+              >
+                {/* Synchronized Tab Bar + Active Card Selector */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 4,
+                    padding: "6px 12px",
+                    background: "#15182b",
+                    borderBottom: "1px solid #262b47",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  {(
+                    [
+                      ["inspector", "1. Inspector"],
+                      ["spreadsheet", "2. Spreadsheet Bulk Editor"],
+                      ["pixel_vfx", "3. Pixel Art & VFX Studio"],
+                      ["play_webgl", "4. Play & Preview (Unity WebGL)"],
+                      ["tests_revisions", "5. Tests & Revisions"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setActiveTab(id)}
+                      style={{
+                        padding: "6px 12px",
+                        borderRadius: 5,
+                        border:
+                          activeTab === id ? "1px solid #fab982" : "1px solid transparent",
+                        background: activeTab === id ? "#27213d" : "transparent",
+                        color: activeTab === id ? "#fab982" : "#cfd5f0",
+                        fontSize: 12,
+                        fontWeight: activeTab === id ? 600 : 400,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+
+                  <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ fontSize: 11, opacity: 0.75 }}>Card:</span>
+                    <select
+                      value={selectedCardKey}
+                      onChange={(e) => setSelectedCardKey(e.target.value)}
+                      style={{
+                        background: "#0f111d",
+                        color: "#fff",
+                        border: "1px solid #323861",
+                        borderRadius: 4,
+                        padding: "3px 8px",
+                        fontSize: 12,
+                      }}
+                    >
+                      {Object.keys(cardsMap).map((k) => (
+                        <option key={k} value={k}>
+                          {k} ({cardsMap[k]?.cardDesc.name || k})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Tab Body */}
+                <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+                  {/* TAB 1: INSPECTOR */}
+                  {activeTab === "inspector" && activeEntry && (
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "minmax(260px, 1fr) 260px",
+                        gap: 18,
+                        alignItems: "start",
+                      }}
+                    >
+                      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                        {/* Visual Form */}
+                        <div
+                          style={{
+                            background: "#15182b",
+                            padding: 12,
+                            borderRadius: 8,
+                            border: "1px solid #2b3154",
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr",
+                            gap: 10,
+                            fontSize: 12,
+                          }}
+                        >
+                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            Name
+                            <input
+                              type="text"
+                              value={activeEntry.cardDesc.name ?? ""}
+                              onChange={(e) =>
+                                void commitActiveCardUpdate(
+                                  { ...activeEntry.cardDesc, name: e.target.value },
+                                  `Renamed ${selectedCardKey}`
+                                )
+                              }
+                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
+                            />
+                          </label>
+
+                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            Type
+                            <select
+                              value={(activeEntry.cardDesc.type ?? "MINION").toUpperCase()}
+                              onChange={(e) =>
+                                void commitActiveCardUpdate(
+                                  { ...activeEntry.cardDesc, type: e.target.value },
+                                  `Changed ${selectedCardKey} type`
+                                )
+                              }
+                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
+                            >
+                              {[
+                                "MINION",
+                                "SPELL",
+                                "WEAPON",
+                                "HERO",
+                                "HERO_POWER",
+                                "CLASS",
+                                "ENCHANTMENT",
+                                "ROGUE_CHOICE",
+                              ].map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            Hero Class
+                            <input
+                              type="text"
+                              value={activeEntry.cardDesc.heroClass ?? "ANY"}
+                              onChange={(e) =>
+                                void commitActiveCardUpdate(
+                                  {
+                                    ...activeEntry.cardDesc,
+                                    heroClass: e.target.value.toUpperCase(),
+                                  },
+                                  `Updated ${selectedCardKey} heroClass`
+                                )
+                              }
+                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
+                            />
+                          </label>
+
+                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            Mana Cost
+                            <input
+                              type="number"
+                              value={activeEntry.cardDesc.baseManaCost ?? 0}
+                              onChange={(e) =>
+                                void commitActiveCardUpdate(
+                                  {
+                                    ...activeEntry.cardDesc,
+                                    baseManaCost: Number(e.target.value),
+                                  },
+                                  `Updated ${selectedCardKey} baseManaCost`
+                                )
+                              }
+                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
+                            />
+                          </label>
+
+                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            {isWeapon ? "Weapon Damage" : "Base Attack"}
+                            <input
+                              type="number"
+                              value={
+                                isWeapon
+                                  ? activeEntry.cardDesc.damage ?? 1
+                                  : activeEntry.cardDesc.baseAttack ?? 0
+                              }
+                              onChange={(e) =>
+                                void commitActiveCardUpdate(
+                                  {
+                                    ...activeEntry.cardDesc,
+                                    ...(isWeapon
+                                      ? { damage: Number(e.target.value) }
+                                      : { baseAttack: Number(e.target.value) }),
+                                  },
+                                  `Updated ${selectedCardKey} attack/damage`
+                                )
+                              }
+                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
+                            />
+                          </label>
+
+                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            {isWeapon ? "Weapon Durability" : "Base HP"}
+                            <input
+                              type="number"
+                              value={
+                                isWeapon
+                                  ? activeEntry.cardDesc.durability ?? 2
+                                  : activeEntry.cardDesc.baseHp ?? 1
+                              }
+                              onChange={(e) =>
+                                void commitActiveCardUpdate(
+                                  {
+                                    ...activeEntry.cardDesc,
+                                    ...(isWeapon
+                                      ? { durability: Number(e.target.value) }
+                                      : { baseHp: Number(e.target.value) }),
+                                  },
+                                  `Updated ${selectedCardKey} hp/durability`
+                                )
+                              }
+                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
+                            />
+                          </label>
+
+                          <label
+                            style={{
+                              gridColumn: "1 / -1",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 4,
+                            }}
+                          >
+                            Card Text (`description`)
+                            <textarea
+                              rows={2}
+                              value={activeEntry.cardDesc.description ?? ""}
+                              onChange={(e) =>
+                                void commitActiveCardUpdate(
+                                  { ...activeEntry.cardDesc, description: e.target.value },
+                                  `Updated ${selectedCardKey} description`
+                                )
+                              }
+                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "6px 8px" }}
+                            />
+                          </label>
+                        </div>
+
+                        {/* Scope-specific Rogue Encounter Panel */}
+                        {project.scope === "ROGUE_ENCOUNTER" && (
+                          <div
+                            style={{
+                              background: "#1a182d",
+                              padding: 12,
+                              borderRadius: 8,
+                              border: "1px solid #4c3d75",
+                              fontSize: 12,
+                            }}
+                          >
+                            <strong>Rogue Run Encounter Configuration</strong>
+                            <div style={{ marginTop: 6, opacity: 0.85 }}>
+                              Boss Hero:{" "}
+                              <code>{project.headRevision?.encounterSpec?.bossHeroCardKey}</code> ·
+                              Boss Skill:{" "}
+                              <code>
+                                {project.headRevision?.encounterSpec?.bossHeroPowerCardKey}
+                              </code>{" "}
+                              · Level:{" "}
+                              {project.headRevision?.encounterSpec?.encounterLevel ?? 3} · Treasures:{" "}
+                              {(
+                                project.headRevision?.encounterSpec?.rewardTreasureCardKeys ?? []
+                              ).join(", ")}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Canonical CardDesc JSON Editor */}
+                        <div
+                          style={{
+                            background: "#15182b",
+                            padding: 12,
+                            borderRadius: 8,
+                            border: "1px solid #2b3154",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 8,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                            }}
+                          >
+                            <strong style={{ fontSize: 12 }}>
+                              Canonical `CardDesc` JSON (`net.demilich.metastone.game.cards.desc.CardDesc`)
+                            </strong>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                try {
+                                  const parsed = JSON.parse(jsonDraft);
+                                  setJsonError(null);
+                                  void commitActiveCardUpdate(
+                                    parsed,
+                                    `Edited ${selectedCardKey} CardDesc JSON`
+                                  );
+                                } catch (e) {
+                                  setJsonError(e instanceof Error ? e.message : String(e));
+                                }
+                              }}
+                              style={{
+                                fontSize: 12,
+                                padding: "3px 10px",
+                                background: "#2a6f4e",
+                                color: "#fff",
+                                border: "1px solid #48a97b",
+                                borderRadius: 4,
+                              }}
+                            >
+                              Validate & Commit JSON
+                            </button>
+                          </div>
+                          {jsonError && (
+                            <div style={{ fontSize: 11, color: "#ff8a8a" }}>{jsonError}</div>
+                          )}
+                          <textarea
+                            rows={16}
+                            value={jsonDraft}
+                            onChange={(e) => setJsonDraft(e.target.value)}
+                            style={{
+                              width: "100%",
+                              fontFamily: "monospace",
+                              fontSize: 12,
+                              background: "#0b0d17",
+                              color: "#d9e2ff",
+                              border: "1px solid #2b3154",
+                              borderRadius: 6,
+                              padding: 10,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Live CardDisplay Preview */}
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: 10,
+                          background: "#15182b",
+                          padding: 14,
+                          borderRadius: 8,
+                          border: "1px solid #2b3154",
+                        }}
+                      >
+                        <strong style={{ fontSize: 12 }}>Live Card Preview</strong>
+                        <CardDisplay
+                          {...(activeEntry.cardDesc as Record<string, unknown>)}
+                          baseAttack={
+                            activeEntry.cardDesc.baseAttack ?? activeEntry.cardDesc.damage
+                          }
+                          baseHp={
+                            activeEntry.cardDesc.baseHp ?? activeEntry.cardDesc.durability
+                          }
+                        />
+                        <Link
+                          href={blocklyHref}
+                          style={{
+                            fontSize: 12,
+                            color: "#fab982",
+                            textDecoration: "underline",
+                          }}
+                        >
+                          Round-Trip in Blockly `/card-editor` →
+                        </Link>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 2: SPREADSHEET BULK EDITOR */}
+                  {activeTab === "spreadsheet" && (
+                    <SpreadsheetBulkEditor
+                      projectId={project.id}
+                      baseRevisionId={project.headRevisionId}
+                      cardsMap={cardsMap}
+                      onRevisionCommitted={applyNewRevision}
+                      onPreviewCardInWebGL={(cardKey) => {
+                        setSelectedCardKey(cardKey);
+                        setActiveTab("play_webgl");
+                      }}
+                    />
+                  )}
+
+                  {/* TAB 3: PIXEL ART & VFX STUDIO */}
+                  {activeTab === "pixel_vfx" && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                      {/* Studio Header: 2:1 Dimetric Toggle (#1962) + 2x2 Style-Reference Sheet Lock */}
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 12,
+                          alignItems: "center",
+                          background: "#15182b",
+                          padding: "10px 12px",
+                          borderRadius: 8,
+                          border: "1px solid #2b3154",
+                          fontSize: 12,
+                        }}
+                      >
+                        <label style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
+                          <input
+                            type="checkbox"
+                            checked={dimetric2to1View}
+                            onChange={(e) => setDimetric2to1View(e.target.checked)}
+                          />
+                          2:1 Dimetric Battlefield POV (`iso_2to1`, #1962)
+                        </label>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <span>2x2 Style-Reference Sheet Lock:</span>
+                          <input
+                            type="text"
+                            value={lockedStyleSheetHash}
+                            onChange={(e) => setLockedStyleSheetHash(e.target.value)}
+                            placeholder="A1..An badge or 512x512 style sheet hash"
+                            style={{
+                              width: 220,
+                              background: "#0e101d",
+                              color: "#fff",
+                              border: "1px solid #323861",
+                              padding: "3px 8px",
+                            }}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChatPrefill(
+                              `Generate 4 flux3-pixel variations for ${
+                                activeEntry?.cardDesc.name || selectedCardKey
+                              }${dimetric2to1View ? " in 2:1 dimetric view" : ""}`
+                            )
+                          }
+                          style={{
+                            marginLeft: "auto",
+                            padding: "4px 12px",
+                            borderRadius: 5,
+                            background: "#6b3e26",
+                            border: "1px solid #fab982",
+                            color: "#fff",
+                          }}
+                        >
+                          Generate A1..A4 Variations in Chat
+                        </button>
+                      </div>
+
+                      {/* Variation Gallery */}
+                      {artGallery.length > 0 && (
+                        <div
+                          style={{
+                            background: "#15182b",
+                            padding: 12,
+                            borderRadius: 8,
+                            border: "1px solid #2b3154",
+                          }}
+                        >
+                          <strong style={{ fontSize: 12 }}>
+                            Generated `A1..An` Variation Contact Sheet Gallery
+                          </strong>
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 8,
+                              flexWrap: "wrap",
+                              marginTop: 8,
+                            }}
+                          >
+                            {artGallery.map((item) => (
+                              <div
+                                key={item.badge}
+                                style={{
+                                  padding: 8,
+                                  borderRadius: 6,
+                                  background: "#0f111d",
+                                  border: "1px solid #323861",
+                                  fontSize: 11,
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                }}
+                              >
+                                <strong style={{ color: "#fab982" }}>{item.badge}</strong>
+                                <span>{item.sha256.slice(0, 8)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAssignArtBadge(item)}
+                                  style={{ fontSize: 11 }}
+                                >
+                                  Assign to {selectedCardKey}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setLockedStyleSheetHash(item.sha256)}
+                                  style={{ fontSize: 11 }}
+                                >
+                                  Lock as Style Ref
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Embedded .ase / .aseprite Pixel & Animation Editor */}
+                      <PixelCanvasEditor
+                        cardName={selectedCardKey || "sprite"}
+                        onSendSelectionToChat={(sel) => {
+                          setChatPrefill(
+                            `Edit region (${sel.rect.x}, ${sel.rect.y}, ${sel.rect.width}x${sel.rect.height}) on frame ${
+                              sel.frameIndex + 1
+                            } layer "${sel.layerName}" of ${selectedCardKey} via edit_aseprite_asset: `
+                          );
+                        }}
+                        onAssignCardArtPng={async (pngDataUrl) => {
+                          if (!activeEntry) return;
+                          await commitActiveCardUpdate(
+                            {
+                              ...activeEntry.cardDesc,
+                              art: {
+                                ...(activeEntry.cardDesc.art ?? {}),
+                                sprite: { named: pngDataUrl },
+                              },
+                            },
+                            `Assigned edited .aseprite 1x PNG to ${selectedCardKey}`
+                          );
+                        }}
+                        onExportUnitySpriteSheet={(spec) => {
+                          setExportedSheets([spec]);
+                          setStatusBanner(
+                            `Exported 50 PPU InlineSpriteSheetSpec (${spec.frameCount} frame(s))`
+                          );
+                        }}
+                      />
+
+                      {/* ParticleHierarchySpec v1.0 Spell VFX Previewer (#1963) */}
+                      <div
+                        style={{
+                          background: "#15182b",
+                          padding: 12,
+                          borderRadius: 8,
+                          border: "1px solid #2b3154",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                          <strong style={{ fontSize: 12 }}>
+                            Animated Spell VFX (`ParticleHierarchySpec` v1.0, 50 PPU, 10 FPS Stepped — #1963)
+                          </strong>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!activeEntry) return;
+                                await commitActiveCardUpdate(
+                                  {
+                                    ...activeEntry.cardDesc,
+                                    art: {
+                                      ...(activeEntry.cardDesc.art ?? {}),
+                                      particleHierarchyJson: particleJsonText,
+                                    },
+                                  },
+                                  `Attached ParticleHierarchySpec VFX to ${selectedCardKey}`
+                                );
+                              }}
+                              style={{ fontSize: 12 }}
+                            >
+                              Save VFX to Card
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab("play_webgl")}
+                              style={{ fontSize: 12 }}
+                            >
+                              Scrub in Unity WebGL →
+                            </button>
+                          </div>
+                        </div>
+                        <textarea
+                          rows={8}
+                          value={particleJsonText}
+                          onChange={(e) => setParticleJsonText(e.target.value)}
+                          style={{
+                            fontFamily: "monospace",
+                            fontSize: 11,
+                            background: "#0b0d17",
+                            color: "#d9e2ff",
+                            border: "1px solid #2b3154",
+                            borderRadius: 6,
+                            padding: 8,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 4: PLAY & PREVIEW (UNITY WEBGL) */}
+                  {activeTab === "play_webgl" && (
+                    <UnityAuthoringEmbed
+                      projectId={project.id}
+                      revisionId={project.headRevisionId}
+                      cardsMap={cardsMap}
+                      selectedCardKey={selectedCardKey}
+                      accessToken={accessToken}
+                      snapshots={snapshots}
+                      spriteSheets={exportedSheets}
+                      particleHierarchyJson={particleJsonText}
+                      onStartMatch={async (opts: {
+                        mode: LiveSessionMode;
+                        fromSnapshotId?: string;
+                        compatibilityMode?: SnapshotCompatibilityMode;
+                      }) => {
+                        const res = await fetch("/api/authoring/projects", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            operation: "start_match",
+                            projectId: project.id,
+                            expectedBaseRevisionId: project.headRevisionId,
+                            mode: opts.mode,
+                            fromSnapshotId: opts.fromSnapshotId,
+                            compatibilityMode: opts.compatibilityMode,
+                          }),
+                        });
+                        const json = await res.json();
+                        return res.ok ? json.session : null;
+                      }}
+                      onSteerMatch={async (opts) => {
+                        await fetch("/api/authoring/projects", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            operation: "steer_match",
+                            sessionId: opts.sessionId,
+                            steerAction: opts.action,
+                            steerPayload: opts.payload,
+                          }),
+                        });
+                      }}
+                      onSaveSnapshot={async (label) => {
+                        const res = await fetch("/api/authoring/projects", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            operation: "save_snapshot",
+                            projectId: project.id,
+                            expectedBaseRevisionId: project.headRevisionId,
+                            snapshotLabel: label,
+                            cardsManifestJson: cardsMap,
+                          }),
+                        });
+                        const json = await res.json();
+                        if (res.ok && json.snapshot) {
+                          setSnapshots((prev) => [json.snapshot, ...prev]);
+                        }
+                      }}
+                    />
+                  )}
+
+                  {/* TAB 5: TESTS & REVISIONS */}
+                  {activeTab === "tests_revisions" && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                      {/* 3-Way Conflict Resolution Card */}
+                      {activeConflict && (
+                        <div
+                          style={{
+                            background: "#311822",
+                            border: "2px solid #e07a5f",
+                            borderRadius: 8,
+                            padding: 12,
+                            fontSize: 12,
+                          }}
+                        >
+                          <strong>
+                            3-Way Revision Conflict Detected (Base{" "}
+                            {activeConflict.expectedBaseRevisionId.slice(0, 6)} vs HEAD{" "}
+                            {activeConflict.actualHeadRevisionId.slice(0, 6)})
+                          </strong>
+                          {activeConflict.conflicts.map((c) => (
+                            <div key={c.cardKey} style={{ marginTop: 8 }}>
+                              <div>
+                                Card <code>{c.cardKey}</code> overlapping fields:{" "}
+                                <strong>{c.conflictingFields.join(", ")}</strong>
+                              </div>
+                              <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveConflict(null);
+                                    void loadProject();
+                                  }}
+                                >
+                                  Keep Latest HEAD
+                                </button>
+                                {c.proposedCardDesc && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setActiveConflict(null);
+                                      await loadProject();
+                                      await commitActiveCardUpdate(
+                                        c.proposedCardDesc as AuthoringCardEntry["cardDesc"],
+                                        `Resolved 3-way conflict on ${c.cardKey} with proposed edits`
+                                      );
+                                    }}
+                                  >
+                                    Force Apply Proposed
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Isolated Sandbox JUnit 6 / Groovy Test Editor */}
+                      <div
+                        style={{
+                          background: "#15182b",
+                          padding: 12,
+                          borderRadius: 8,
+                          border: "1px solid #2b3154",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <strong style={{ fontSize: 13 }}>
+                            Isolated Kubernetes Sandbox JUnit 6 (`TestBase.runGym`) Runner
+                          </strong>
+                          <select
+                            value={testLanguage}
+                            onChange={(e) => setTestLanguage(e.target.value as "GROOVY" | "JAVA")}
+                            style={{ marginLeft: "auto", background: "#0e101d", color: "#fff", fontSize: 12 }}
+                          >
+                            <option value="GROOVY">Groovy 4 Script</option>
+                            <option value="JAVA">Java 25 JUnit 6</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={runningTests}
+                            onClick={handleRunSandboxTests}
+                            style={{
+                              fontSize: 12,
+                              padding: "4px 12px",
+                              background: "#2a6f4e",
+                              color: "#fff",
+                              border: "1px solid #48a97b",
+                              borderRadius: 4,
+                            }}
+                          >
+                            {runningTests
+                              ? "Running in Sandbox…"
+                              : "Run CardValidation + JIT + JUnit"}
+                          </button>
+                        </div>
+
+                        <textarea
+                          rows={8}
+                          value={testSource}
+                          onChange={(e) => setTestSource(e.target.value)}
+                          style={{
+                            fontFamily: "monospace",
+                            fontSize: 12,
+                            background: "#0b0d17",
+                            color: "#d9e2ff",
+                            border: "1px solid #2b3154",
+                            borderRadius: 6,
+                            padding: 8,
+                          }}
+                        />
+
+                        {sandboxReport && (
+                          <div
+                            style={{
+                              padding: 10,
+                              borderRadius: 6,
+                              background: "#0f1322",
+                              border:
+                                sandboxReport.status === "PASSED"
+                                  ? "1px solid #48a97b"
+                                  : "1px solid #c95b6b",
+                              fontSize: 12,
+                            }}
+                          >
+                            <div>
+                              <strong>Status: {sandboxReport.status}</strong> · Backend:{" "}
+                              <code>{sandboxReport.sandboxBackend}</code> ·{" "}
+                              {sandboxReport.durationMs}ms
+                            </div>
+                            {sandboxReport.testAssertions.map((a, i) => (
+                              <div
+                                key={i}
+                                style={{
+                                  marginTop: 4,
+                                  color: a.passed ? "#81b29a" : "#e07a5f",
+                                }}
+                              >
+                                {a.passed ? "✓" : "✗"} {a.name}: {a.message}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Immutable Revision History DAG */}
+                      <div
+                        style={{
+                          background: "#15182b",
+                          padding: 12,
+                          borderRadius: 8,
+                          border: "1px solid #2b3154",
+                        }}
+                      >
+                        <strong style={{ fontSize: 13 }}>
+                          Immutable Append-Only Revision History DAG
+                        </strong>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+                          {(project.revisions ?? (project.headRevision ? [project.headRevision] : [])).map(
+                            (rev) => (
+                              <div
+                                key={rev.id}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 10,
+                                  padding: "6px 10px",
+                                  borderRadius: 5,
+                                  background:
+                                    rev.id === project.headRevisionId ? "#23294a" : "#101220",
+                                  fontSize: 12,
+                                }}
+                              >
+                                <strong>Rev #{rev.revisionNumber}</strong>
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    padding: "1px 6px",
+                                    borderRadius: 8,
+                                    background: "#2e355c",
+                                  }}
+                                >
+                                  {rev.source}
+                                </span>
+                                <span>{rev.summary}</span>
+                                <span style={{ marginLeft: "auto", fontSize: 11, opacity: 0.7 }}>
+                                  {new Date(rev.createdAt).toLocaleTimeString()}
+                                </span>
+                                {rev.id !== project.headRevisionId && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await fetch("/api/authoring/projects", {
+                                        method: "POST",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({
+                                          operation: "commit_patch",
+                                          projectId: project.id,
+                                          expectedBaseRevisionId: project.headRevisionId,
+                                          proposedCardsMap: rev.cardsMap,
+                                          summary: `Restored state from Rev #${rev.revisionNumber}`,
+                                        }),
+                                      });
+                                      const json = await res.json();
+                                      if (res.ok && json.revision) applyNewRevision(json.revision);
+                                    }}
+                                    style={{ fontSize: 11 }}
+                                  >
+                                    Restore
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Panel>
+          </Group>
+        </div>
+      </div>
+    </>
+  );
+};
+
+export default AuthoringWorkspacePage;

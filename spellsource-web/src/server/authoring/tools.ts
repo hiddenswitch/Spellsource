@@ -1,0 +1,529 @@
+import { createHash } from "crypto";
+import { tool } from "ai";
+import { z } from "zod";
+import type {
+  ArtVariationBadgeEntry,
+  AuthoringCardEntry,
+  CardsMap,
+  GenerationContextJson,
+  ParticleHierarchySpec,
+  Rfc6902PatchOp,
+  TestsMap,
+} from "../../lib/authoring-types";
+import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
+import { enqueueFlux3RedisArtJob, resolveArtRedisUrl } from "../../pages/api/art/generate";
+import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
+import type { KubernetesAuthoringSandboxClient } from "./k8s-sandbox-client";
+import type { AuthoringQuotaManager } from "./quotas";
+import { allocateArtVariationBadges, resolveSingleBadge } from "./stream-buffer";
+
+/**
+ * Byte-stable system prompt for vLLM / OpenAI prefix-cache hits (zero per-request
+ * timestamps or volatile pod names interpolated inside the static prefix).
+ */
+export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art & Rogue Encounter Authoring Architect.
+You design playable, balanced content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
+
+CRITICAL SPELLSOURCE CARDDESC RULES:
+1. Never invent duplicate schemas. Every collectible card, token, hero class ("type": "CLASS"), format ("type": "FORMAT"), Rogue passive treasure ("type": "ENCHANTMENT", attributes.EQUIPMENT = true), and Rogue reward choice ("type": "ROGUE_CHOICE") is a CardDesc.
+2. Keyword-Attribute Synchronization:
+   - "Opener:" -> cardDesc.battlecry = { targetSelection: "NONE"|"ANY"|..., spell: { class: "...", ... } } AND cardDesc.attributes.BATTLECRY = true.
+   - "Aftermath:" -> cardDesc.deathrattle = { class: "...", ... } (UNWRAPPED SpellDesc, NEVER { spell: ... }!) AND cardDesc.attributes.DEATHRATTLES = true.
+   - Guard -> TAUNT: true; Dash -> RUSH: true; Charge -> CHARGE: true; Dodge -> DIVINE_SHIELD: true; Hidden -> STEALTH: true; Drain -> LIFESTEAL: true; Toxic -> POISONOUS: true; Double Attack -> WINDFURY: true; Elusive -> UNTARGETABLE_BY_SPELLS: true.
+3. Pixel Art & Variations:
+   - Use generate_card_art_variations to produce batched flux3-pixel (FLUX.3 Klein Distilled @ 16 steps, CFG 1.0) variations badged A1..An, B1..Bn.
+   - When the user says "assign A2 to <card>" or "use B3", resolve the badge via upsert_cards (assignBadgeOrArtHash).
+   - Use edit_aseprite_asset for localized pixel, palette, 50 PPU slice pivot, or frame-tag edits (leaving untouched pixels bit-identical).
+   - Use build_spell_vfx to author 50 PPU 10 FPS stepped ParticleHierarchySpec v1.0 JSON on CardDesc.art.particleHierarchyJson.
+4. Verification & Live Play:
+   - Always verify drafted or modified mechanics with validate_and_test_cards in the project's isolated sandbox.
+   - Use manage_game_session to launch scenarios, steer live matches, or save/fork durable snapshots.`;
+
+export interface AuthoringToolExecutionContext {
+  userSub: string;
+  projectId: string;
+  threadId: string;
+  gqlClient: AuthoringGraphQLDataClient;
+  sandboxClient: KubernetesAuthoringSandboxClient;
+  quotaManager: AuthoringQuotaManager;
+  getHeadState: () => Promise<{
+    headRevisionId: string;
+    cardsMap: CardsMap;
+    testsMap: TestsMap;
+    generationContext: GenerationContextJson;
+  }>;
+  onGenerationContextUpdated: (ctx: GenerationContextJson) => Promise<void>;
+  onRevisionProduced?: (revisionId: string) => void;
+}
+
+function escapePointer(key: string): string {
+  return key.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
+  return {
+    upsert_cards: tool({
+      description:
+        "Create or update one or more Spellsource cards (or assign an A1..An art badge / SHA256 hash) via optimistic CAS commitProjectPatch with automatic keyword-attribute consistency validation.",
+      inputSchema: z.object({
+        summary: z.string().describe("Concise revision commit summary"),
+        cards: z
+          .array(
+            z.object({
+              cardKey: z
+                .string()
+                .describe("Logical card key, e.g. minion_beetle_knight or spell_ember_bolt"),
+              cardDesc: z
+                .record(z.string(), z.unknown())
+                .optional()
+                .describe("Canonical Spellsource CardDesc JSON object"),
+              assignBadgeOrArtHash: z
+                .string()
+                .optional()
+                .describe("Variation badge like 'A2' or 64-char SHA256 art hash to assign"),
+            })
+          )
+          .min(1),
+      }),
+      execute: async ({ summary, cards }) => {
+        const state = await ctx.getHeadState();
+        const nextCardsMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
+        const patches: Rfc6902PatchOp[] = [];
+        const consistencyNotes: Record<string, { warnings: string[]; errors: string[] }> = {};
+
+        for (const item of cards) {
+          const existing = nextCardsMap[item.cardKey];
+          const mergedRawDesc = (item.cardDesc ??
+            existing?.cardDesc ?? {
+              name: item.cardKey,
+              type: "MINION",
+              baseManaCost: 1,
+              baseAttack: 1,
+              baseHp: 1,
+            }) as AuthoringCardEntry["cardDesc"];
+
+          let artHash = existing?.artHash ?? null;
+          if (item.assignBadgeOrArtHash) {
+            const resolvedBadge = resolveSingleBadge(
+              item.assignBadgeOrArtHash,
+              state.generationContext
+            );
+            artHash = resolvedBadge
+              ? resolvedBadge.sha256
+              : item.assignBadgeOrArtHash.replace(/^\/art\/|\.png$/g, "");
+            mergedRawDesc.art = {
+              ...(mergedRawDesc.art ?? {}),
+              sprite: {
+                ...(mergedRawDesc.art?.sprite ?? {}),
+                named: `/art/${artHash}.png`,
+              },
+            };
+          }
+
+          const check = validateAndNormalizeCardDesc(item.cardKey, mergedRawDesc);
+          consistencyNotes[item.cardKey] = {
+            warnings: check.warnings,
+            errors: check.errors,
+          };
+
+          const updatedEntry: AuthoringCardEntry = {
+            ...(existing ?? {}),
+            cardKey: item.cardKey,
+            cardDesc: check.normalizedCardDesc,
+            artHash,
+            dirtyDescriptionOnly: false,
+          };
+
+          nextCardsMap[item.cardKey] = updatedEntry;
+          patches.push({
+            op: existing ? "replace" : "add",
+            path: `/cards_map/${escapePointer(item.cardKey)}`,
+            value: updatedEntry,
+          });
+        }
+
+        const result = await ctx.gqlClient.commitProjectPatch({
+          projectId: ctx.projectId,
+          expectedBaseRevisionId: state.headRevisionId,
+          patches,
+          proposedCardsMap: nextCardsMap,
+          source: "CHAT_TOOL",
+          summary,
+        });
+
+        if (!result.ok) {
+          return {
+            kind: "data-cardPatch" as const,
+            status: "CONFLICT" as const,
+            conflict: result.conflict,
+            consistencyNotes,
+          };
+        }
+
+        ctx.onRevisionProduced?.(result.revision.id);
+
+        return {
+          kind: "data-cardPatch" as const,
+          status: "COMMITTED" as const,
+          revisionId: result.revision.id,
+          revisionNumber: result.revision.revisionNumber,
+          summary: result.revision.summary,
+          updatedCardKeys: cards.map((c) => c.cardKey),
+          cardsMap: result.revision.cardsMap,
+          consistencyNotes,
+        };
+      },
+    }),
+
+    validate_and_test_cards: tool({
+      description:
+        "Run CardValidation, DescBytecodeCompiler hidden-class JIT, GameStateValueBehaviour fuzz smoke games, and optional Java/Groovy JUnit 6 TestBase.runGym scripts inside the isolated project Kubernetes sandbox.",
+      inputSchema: z.object({
+        fuzzGames: z.number().int().min(1).max(25).optional(),
+        groovyOrJavaTest: z
+          .object({
+            testKey: z.string(),
+            language: z.enum(["GROOVY", "JAVA"]),
+            source: z.string(),
+          })
+          .optional(),
+      }),
+      execute: async ({ fuzzGames, groovyOrJavaTest }) => {
+        const state = await ctx.getHeadState();
+        const testsMap: TestsMap = { ...(state.testsMap ?? {}) };
+        if (groovyOrJavaTest) {
+          testsMap[groovyOrJavaTest.testKey] = groovyOrJavaTest;
+        }
+
+        const report = await ctx.sandboxClient.validateAndTestCards({
+          cardsMap: state.cardsMap,
+          testsMap,
+          fuzzGames: fuzzGames ?? 5,
+        });
+
+        await ctx.quotaManager.recordUsage(ctx.gqlClient, {
+          userSub: ctx.userSub,
+          projectId: ctx.projectId,
+          kind: "SANDBOX_EXEC",
+          modelOrQueue: report.sandboxBackend,
+          sandboxMs: report.durationMs,
+        });
+
+        return {
+          kind: "data-testReport" as const,
+          revisionId: state.headRevisionId,
+          report,
+        };
+      },
+    }),
+
+    generate_card_art_variations: tool({
+      description:
+        "Enqueue a batched flux3-pixel (FLUX.3 Klein Distilled @ 16 steps, CFG 1.0) pixel-art variation job on Redis Stream spellsource:art:jobs, returning progressive badged cells (A1..An, B1..Bn). Backticked briefs bypass -cv3 rewriting verbatim.",
+      inputSchema: z.object({
+        brief: z
+          .string()
+          .describe(
+            "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
+          ),
+        batchSize: z.number().int().min(1).max(8).default(4),
+        view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
+        backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
+        referenceBadge: z
+          .string()
+          .optional()
+          .describe("Optional prior badge like 'A2' to derive variations from"),
+      }),
+      execute: async ({ brief, batchSize, view, backgroundSource, referenceBadge }) => {
+        const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize);
+        try {
+          const state = await ctx.getHeadState();
+          const refEntry = referenceBadge
+            ? resolveSingleBadge(referenceBadge, state.generationContext)
+            : undefined;
+
+          const enhanced = await ctx.sandboxClient.callInPodArtMcpTool<{
+            enhancedPrompt: string;
+            verbatim: boolean;
+          }>({
+            toolName: "art_lora_enhance_prompt",
+            arguments: {
+              brief: refEntry ? `${brief} (variation of ${refEntry.prompt})` : brief,
+              model: "flux3-pixel",
+              view,
+              background_mode: backgroundSource,
+            },
+          });
+
+          const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
+          const modelUri = "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
+          const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
+          let rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = [];
+
+          if (resolveArtRedisUrl()) {
+            const job = await enqueueFlux3RedisArtJob({
+              positiveText: enhanced.enhancedPrompt,
+              negativeText: "",
+              seed: String(baseSeed),
+              batchSize,
+              backgroundSource,
+              projection,
+              modelUri,
+              projectId: ctx.projectId,
+              userSub: ctx.userSub,
+              timeoutMs: 45_000,
+            });
+            rawItems = (job.items ?? []).map((item, idx) => ({
+              sha256: item.sha256,
+              artUrl: item.url || `/art/${item.sha256}.png`,
+              preview8xUrl: item.preview8xUrl,
+              prompt: enhanced.enhancedPrompt,
+              seed: item.seed ?? baseSeed + idx,
+              modelUri,
+              projection,
+              backgroundSource,
+              rankScore: item.rankScore ?? 0.99,
+              createdAt: new Date().toISOString(),
+            }));
+          }
+
+          // Offline / local dev deterministic content-addressed placeholder metadata when Redis worker is scaled to 0 locally
+          if (rawItems.length === 0) {
+            for (let i = 0; i < batchSize; i++) {
+              const seed = baseSeed + i;
+              const sha256 = createHash("sha256")
+                .update(`${modelUri}:${enhanced.enhancedPrompt}:${seed}`)
+                .digest("hex");
+              rawItems.push({
+                sha256,
+                artUrl: `/art/${sha256}.png`,
+                prompt: enhanced.enhancedPrompt,
+                seed,
+                modelUri,
+                projection,
+                backgroundSource,
+                rankScore: 0.989,
+                createdAt: new Date().toISOString(),
+              });
+            }
+          }
+
+          const { nextContext, allocated, seriesPrefix } = allocateArtVariationBadges(
+            state.generationContext,
+            rawItems
+          );
+          await ctx.onGenerationContextUpdated(nextContext);
+
+          for (const entry of allocated) {
+            await ctx.gqlClient.registerArtAsset({
+              projectId: ctx.projectId,
+              entry,
+            });
+          }
+
+          await ctx.quotaManager.recordUsage(ctx.gqlClient, {
+            userSub: ctx.userSub,
+            projectId: ctx.projectId,
+            kind: "ART_GEN",
+            modelOrQueue: modelUri,
+            gpuImages: allocated.length,
+          });
+
+          return {
+            kind: "data-artGrid" as const,
+            seriesPrefix,
+            prompt: enhanced.enhancedPrompt,
+            modelUri,
+            view,
+            backgroundSource,
+            items: allocated,
+          };
+        } finally {
+          await lease.release();
+        }
+      },
+    }),
+
+    edit_aseprite_asset: tool({
+      description:
+        "Invoke binary-free in-pod spellsource_art_mcp (art_ase_* / art_pixel_*) to inspect, apply localized pixel/layer/50-PPU-slice-pivot edits, palettize faction ramps, or lint Spellsource style rules on an .aseprite asset.",
+      inputSchema: z.object({
+        cardKey: z.string(),
+        operation: z.enum([
+          "art_ase_inspect",
+          "art_ase_apply_ops",
+          "art_ase_export_unity_sheet",
+          "art_pixel_snap_and_fix",
+          "art_pixel_palettize",
+          "art_pixel_lint_rules",
+        ]),
+        opArguments: z.record(z.string(), z.unknown()),
+      }),
+      execute: async ({ cardKey, operation, opArguments }) => {
+        const result = await ctx.sandboxClient.callInPodArtMcpTool({
+          toolName: operation,
+          arguments: {
+            card_key: cardKey,
+            ...opArguments,
+          },
+        });
+        return {
+          kind: "data-asepriteOp" as const,
+          cardKey,
+          operation,
+          result,
+        };
+      },
+    }),
+
+    build_spell_vfx: tool({
+      description:
+        "Build a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0) via art_vfx_build_spell_hierarchy, attach it to CardDesc.art.particleHierarchyJson, and emit a Unity WebGL preview command.",
+      inputSchema: z.object({
+        cardKey: z.string(),
+        effectCategory: z
+          .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
+          .default("PROJECTILE"),
+        durationSeconds: z.number().min(0.2).max(5.0).default(0.8),
+        colorStopsHex: z.array(z.string()).min(1).max(6).default(["#fff3b0", "#e09f3e", "#9e2a2b"]),
+      }),
+      execute: async ({ cardKey, effectCategory, durationSeconds, colorStopsHex }) => {
+        const vfxOut = await ctx.sandboxClient.callInPodArtMcpTool<{
+          particleHierarchySpec: ParticleHierarchySpec;
+          particleHierarchyJson: string;
+        }>({
+          toolName: "art_vfx_build_spell_hierarchy",
+          arguments: {
+            effect_category: effectCategory,
+            duration_seconds: durationSeconds,
+            nodes: [
+              {
+                id: `${cardKey}_core`,
+                phase: effectCategory === "PROJECTILE" ? "missile" : "onHit",
+                maxParticles: 28,
+                emissionRate: 35,
+                lifetimeSeconds: Math.min(0.6, durationSeconds),
+                speed: effectCategory === "PROJECTILE" ? 8 : 3,
+                sizePixels: 8,
+                gradientMode: "Fixed",
+                colorStopsHex,
+                fpsLatch: 10,
+              },
+            ],
+          },
+        });
+
+        const state = await ctx.getHeadState();
+        const entry = state.cardsMap[cardKey];
+        if (entry) {
+          const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
+          nextMap[cardKey].cardDesc.art = {
+            ...(nextMap[cardKey].cardDesc.art ?? {}),
+            particleHierarchyJson: vfxOut.particleHierarchyJson,
+          };
+          const commitRes = await ctx.gqlClient.commitProjectPatch({
+            projectId: ctx.projectId,
+            expectedBaseRevisionId: state.headRevisionId,
+            patches: [
+              {
+                op: "replace",
+                path: `/cards_map/${escapePointer(cardKey)}`,
+                value: nextMap[cardKey],
+              },
+            ],
+            proposedCardsMap: nextMap,
+            source: "CHAT_TOOL",
+            summary: `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
+          });
+          if (commitRes.ok) {
+            ctx.onRevisionProduced?.(commitRes.revision.id);
+          }
+        }
+
+        return {
+          kind: "data-webglCommand" as const,
+          cardKey,
+          webglCommand: {
+            command: "set_authoring_mode",
+            mode: "vfx_preview",
+            particleHierarchyJson: vfxOut.particleHierarchyJson,
+          },
+          particleHierarchySpec: vfxOut.particleHierarchySpec,
+        };
+      },
+    }),
+
+    manage_game_session: tool({
+      description:
+        "Start a live authoring match (or reopen/fork a snapshot under PINNED, FAST_FORWARD, or TRANSPLANT compatibility), steer an active match (inject cards, set mana/HP, pause/step bot), or save a durable snapshot.",
+      inputSchema: z.object({
+        operation: z.enum(["start_match", "steer_match", "save_snapshot"]),
+        mode: z.enum(["BOT", "HOTSEAT_STEERED", "ROGUE_ENCOUNTER"]).optional(),
+        fromSnapshotId: z.string().optional(),
+        compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
+        scenario: z.record(z.string(), z.unknown()).optional(),
+        sessionId: z.string().optional(),
+        steerAction: z
+          .enum([
+            "DRAW_OR_INJECT_CARD",
+            "SET_PLAYER_RESOURCES",
+            "SET_OPPONENT_MODE",
+            "ADVANCE_BOT_STEP",
+          ])
+          .optional(),
+        steerPayload: z.record(z.string(), z.unknown()).optional(),
+        snapshotLabel: z.string().optional(),
+      }),
+      execute: async (args) => {
+        const state = await ctx.getHeadState();
+
+        if (args.operation === "start_match") {
+          const session = await ctx.gqlClient.startAuthoringMatch({
+            projectId: ctx.projectId,
+            revisionId: state.headRevisionId,
+            mode: args.mode ?? "BOT",
+            scenario: args.scenario,
+            fromSnapshotId: args.fromSnapshotId,
+            compatibilityMode: args.compatibilityMode,
+          });
+          return {
+            kind: "data-liveSession" as const,
+            operation: "start_match" as const,
+            session,
+            webglCommand: {
+              command: "connect_authoring_match",
+              playerKey: session.playerKey,
+              playerSecret: session.playerSecret,
+            },
+          };
+        }
+
+        if (args.operation === "steer_match") {
+          const outcome = await ctx.gqlClient.steerAuthoringMatch({
+            sessionId: args.sessionId ?? "active",
+            action: args.steerAction ?? "DRAW_OR_INJECT_CARD",
+            payload: args.steerPayload ?? {},
+          });
+          return {
+            kind: "data-liveSession" as const,
+            operation: "steer_match" as const,
+            outcome,
+          };
+        }
+
+        const snapshot = await ctx.gqlClient.saveAuthoringSnapshot({
+          projectId: ctx.projectId,
+          pinnedRevisionId: state.headRevisionId,
+          sessionId: args.sessionId,
+          label: args.snapshotLabel ?? `Snapshot @ Rev ${state.headRevisionId.slice(0, 8)}`,
+          cardsManifestJson: state.cardsMap,
+        });
+        return {
+          kind: "data-snapshotSaved" as const,
+          operation: "save_snapshot" as const,
+          snapshot,
+        };
+      },
+    }),
+  };
+}

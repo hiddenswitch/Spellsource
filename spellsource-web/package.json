@@ -10,6 +10,7 @@
   },
   "scripts": {
     "test": "yarn playwright test",
+    "test-unit": "jest",
     "test-production": "yarn playwright test -c playwright.production.config.ts",
     "test-android": "yarn playwright test -c playwright.android.config.ts",
     "playwrightInstall": "yarn playwright install",
@@ -24,8 +25,13 @@
   "author": "Benjamin Berman",
   "license": "AGPL-3.0-or-later",
   "dependencies": {
+    "@ai-sdk/openai": "^4.0.130",
+    "@ai-sdk/openai-compatible": "^3.0.100",
+    "@ai-sdk/react": "^4.0.196",
     "@apollo/client": "4.3.5",
     "@apollo/server": "5.5.1",
+    "@assistant-ui/react": "^0.15.38",
+    "@assistant-ui/react-ai-sdk": "^1.4.25",
     "@aws-sdk/client-s3": "3.1156.0",
     "@graphql-tools/utils": "13.1.3",
     "@hey-api/client-fetch": "^0.5.1",
@@ -37,6 +43,7 @@
     "@types/node-fetch": "^2.6.4",
     "@types/react-loadable": "^5.5.6",
     "acorn": "^8.2.4",
+    "ai": "^7.1.1",
     "aseprite": "^0.3.0",
     "bootstrap": "^5.2.3",
     "browser-headers": "^0.4.1",
@@ -45,6 +52,7 @@
     "elasticlunr": "^0.9.5",
     "enumify": "^2.0.0",
     "es6-promise": "^4.2.8",
+    "fflate": "^0.8.4",
     "form-data": "^4.0.0",
     "glob": "13.0.6",
     "graphql": "16.14.2",
@@ -70,6 +78,7 @@
     "react-dnd-html5-backend": "^16.0.1",
     "react-dnd-touch-backend": "^16.0.1",
     "react-dom": "19.3.1",
+    "react-resizable-panels": "^4.27.2",
     "react-spring": "10.0.4",
     "react-use": "^17.4.0",
     "recursive-omit-by": "^2.0.0",
@@ -93,7 +102,8 @@
     "three-mesh-ui": "^6.5.4",
     "ts-node": "^10.9.1",
     "url-parse": "^1.5.10",
-    "webpack": "^5.76.2"
+    "webpack": "^5.76.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@graphql-codegen/cli": "7.4.6",
