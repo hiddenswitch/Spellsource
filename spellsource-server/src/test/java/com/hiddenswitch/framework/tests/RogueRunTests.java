@@ -390,6 +390,18 @@ public class RogueRunTests extends FrameworkTestBase {
 					"A draw/aborted game (winningUser == null) must NOT increment bossesDefeated");
 			assertEquals(livesBefore - 1, run2AfterDraw.getLives(),
 					"A non-win (winningUser == null) must decrement lives");
+
+			// Finish the last boss through the game-end handler, then repeat its delivery.
+			await(RogueManager.updateRogueRun(run2.getId(), r -> r.set(ROGUE_RUN.BOSSES_DEFEATED, RogueManager.WIN_COUNT - 1)));
+			await(RogueManager.handleGameStart(run2.getDeck(), gameId));
+			var victory = await(RogueManager.handleGameEnd(gameId, run2.getPlayer()));
+			assertEquals(run2.getId(), victory.getId());
+			assertEquals(RogueRunState.FINISHED, victory.getState());
+			assertEquals(RogueManager.WIN_COUNT, victory.getBossesDefeated());
+			assertNotNull(victory.getEndedAt());
+			var repeated = await(RogueManager.handleGameEnd(gameId, run2.getPlayer()));
+			assertEquals(victory.getBossesDefeated(), repeated.getBossesDefeated());
+			assertEquals(victory.getEndedAt(), repeated.getEndedAt());
 		});
 	}
 
