@@ -1,21 +1,16 @@
 # Purpose-built ~650 MB warm JDK 25 + Groovy 4 + Python 3.13 authoring sandbox image
 # Runs non-root (uid 1000) under zero-egress SandboxTemplate/spellsource-authoring-sandbox.
-FROM ubuntu:24.04
+FROM eclipse-temurin:25-jdk-noble AS jdk
+FROM python:3.13-slim-trixie
 
-ENV DEBIAN_FRONTEND=noninteractive \
+COPY --from=jdk /opt/java/openjdk /opt/java/openjdk
+
+ENV JAVA_HOME=/opt/java/openjdk \
     PYTHONUNBUFFERED=1 \
     LANG=C.UTF-8 \
     SPELLSOURCE_ART_ROOT=/workspace/art \
     SPELLSOURCE_SANDBOX_SOCK=/tmp/spellsource-sandbox.sock \
-    PATH="/opt/spellsource-sandbox/venv/bin:${PATH}"
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates \
-      openjdk-25-jdk-headless \
-      python3.13 \
-      python3.13-venv \
-      python3-pip \
-    && rm -rf /var/lib/apt/lists/*
+    PATH="/opt/spellsource-sandbox/venv/bin:/opt/java/openjdk/bin:${PATH}"
 
 # Ensure non-root uid 1000 sandbox user exists and install fast Unix-socket pods/exec forwarder
 RUN (id -u 1000 >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash sandbox) \
