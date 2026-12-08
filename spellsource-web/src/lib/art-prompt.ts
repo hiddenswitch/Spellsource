@@ -28,3 +28,5 @@ export function getPrompt({ positiveText, negativeText, seed, batchSize }: Mutat
   }
   return prompt;
 }
+
+export const referenceEditModelUri = "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118";

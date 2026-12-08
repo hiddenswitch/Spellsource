@@ -2,7 +2,7 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { comfyUrl } from "../../../lib/config";
 import { GraphQLError } from "graphql";
-import { artBatchSize, getPrompt, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
+import { artBatchSize, getPrompt, referenceEditModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
 import { randomUUID } from "crypto";
 import Redis from "ioredis";
@@ -73,7 +73,7 @@ export async function enqueueFlux3RedisArtJob(
   const batchSize = artBatchSize(args.batchSize);
   const numericSeed = resolveArtSeed(args.seed);
   const modelUri =
-    args.modelUri || "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
+    args.referenceArtHash ? referenceEditModelUri : args.modelUri || "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
 
   const pubClient = new Redis(redisUrl, { maxRetriesPerRequest: 2, lazyConnect: true });
   await pubClient.connect();
@@ -89,8 +89,8 @@ export async function enqueueFlux3RedisArtJob(
       userSub: args.userSub ?? "anonymous",
       projectId: args.projectId ?? "",
       modelUri,
-      checkpoint: "flux3_image_klein_bf16",
-      steps: 16,
+      checkpoint: args.referenceArtHash ? "qwen_image_2.1_int8_convrot" : "flux3_image_klein_bf16",
+      steps: args.referenceArtHash ? 40 : 16,
       cfg: 1.0,
       batchSize,
       seed: numericSeed,
