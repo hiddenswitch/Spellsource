@@ -1,3 +1,4 @@
+import { cardStats } from "./card-stats";
 import Blockly, { Block, BlockSvg, Field, WorkspaceSvg } from "blockly";
 import * as JsonConversionUtils from "./json-conversion-utils";
 import { CardDef } from "../components/collection/card-display";
@@ -25,6 +26,8 @@ export function cardMessage(card: CardDef) {
   }
   if (card.type === "MINION") {
     ret += (card.baseAttack ?? 0) + "/" + (card.baseHp ?? 0);
+  } else if (card.type === "WEAPON") {
+    ret += "Item " + (cardStats(card)?.join("/") ?? "0/0");
   } else if (card.type === "CLASS") {
     return card.name;
   } else {

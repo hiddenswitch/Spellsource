@@ -9,23 +9,10 @@ interface CollectionCardProps {
 }
 
 const CollectionCard: FunctionComponent<CollectionCardProps> = (props) => {
-  let card = props.card;
-
-  let art = {
-    ...card.art,
-  };
-
+  const { card } = props;
   return (
     <span className={styles.span}>
-      <CardDisplay
-        name={card.name}
-        baseManaCost={card.baseManaCost}
-        description={card.description}
-        art={art}
-        baseAttack={card.baseAttack}
-        baseHp={card.baseHp}
-        type={card.type}
-      />
+      <CardDisplay {...card} />
       <Link href={"/card-editor?card=" + card.id}>Open in Card Editor</Link>
     </span>
   );

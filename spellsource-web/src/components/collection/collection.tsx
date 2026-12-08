@@ -1,3 +1,4 @@
+import { cardStats } from "../../lib/card-stats";
 import { useQuery } from "@apollo/client/react";
 import { useSession } from "next-auth/react";
 import React, { FunctionComponent, useEffect, useMemo, useState } from "react";
@@ -66,7 +67,7 @@ const CardRow: FunctionComponent<{
         {classes[cardScript.heroClass] ?? "Any"}
       </td>
       <td>{toTitleCaseCorrected(cardScript.type)}</td>
-      <td>{!cardScript.baseAttack && !cardScript.baseHp && !cardScript.durability ? "n/a" : `${cardScript.baseAttack ?? 0}/${cardScript.baseHp ?? cardScript.durability ?? 0}`}</td>
+      <td>{cardStats(cardScript)?.join("/") ?? "n/a"}</td>
       <td>{cardScript.description?.replaceAll(new RegExp("[$#\\[\\]]", "g"), "") ?? ""}</td>
       <td>
         <Link href={`/card-editor?card=${encodeURIComponent(card.id!)}`} target={"_blank"}>
@@ -79,7 +80,7 @@ const CardRow: FunctionComponent<{
 
 const CardTile: FunctionComponent<{ card: CatalogueEntry; collection: CollectionProps }> = ({ card, collection }) => {
   const cardScript = card.cardScript as CardDef;
-  const stats = !cardScript.baseAttack && !cardScript.baseHp && !cardScript.durability ? "" : `${cardScript.baseAttack ?? 0}/${cardScript.baseHp ?? cardScript.durability ?? 0}`;
+  const stats = cardStats(cardScript)?.join("/") ?? "";
   const namedSprite = cardScript.art?.sprite?.named as unknown;
   const typeArtwork = cardScript.type === "SPELL" ? "/static/assets/editor/Spell%20UI%20Icon%20Color.png" : cardScript.type === "WEAPON" ? "/static/assets/editor/Attack%20Icon%20Color.png" : cardScript.type === "HERO" || cardScript.type === "HERO_POWER" ? "/static/assets/editor/Supremacy%20Icon%20Color.png" : "/static/card-images/selkie.png";
   const spriteUrl = typeof namedSprite === "string" ? `/api/art/${encodeURIComponent(namedSprite)}` : namedSprite && typeof namedSprite === "object" && "src" in namedSprite && typeof namedSprite.src === "string" ? namedSprite.src : typeArtwork;

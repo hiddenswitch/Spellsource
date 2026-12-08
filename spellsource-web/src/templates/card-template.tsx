@@ -1,3 +1,4 @@
+import { cardStats } from "../lib/card-stats";
 import React from "react";
 import PublicSiteLayout, { ContentPanel, PublicPageHeader } from "../components/public-site-layout";
 import CardDisplay, { CardDef } from "../components/collection/card-display";
@@ -5,13 +6,9 @@ import Link from "next/link";
 
 const CardProperties = (props: { card: CardDef }) => {
   const { card } = props; // data.card holds your post data
-  const { name, description, type, baseManaCost, baseAttack, baseHp, rarity, art, id } = card;
-  let typeAndStats;
-  if (type === "MINION") {
-    typeAndStats = "(" + baseAttack + ", " + baseHp + ") " + type;
-  } else {
-    typeAndStats = type;
-  }
+  const { name, description, type, baseManaCost, rarity } = card;
+  const stats = cardStats(card);
+  const typeAndStats = stats ? `(${stats.join(", ")}) ${type}` : type;
 
   return (
     <>
@@ -20,7 +17,7 @@ const CardProperties = (props: { card: CardDef }) => {
       </h2>
       <p>{rarity}</p>
       <div>
-        <CardDisplay name={name} baseManaCost={baseManaCost} description={description} art={art} baseAttack={baseAttack} baseHp={baseHp} type={type} />
+        <CardDisplay {...card} />
       </div>
       <h3>{typeAndStats}</h3>
       <p>{description}</p>

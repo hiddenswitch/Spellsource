@@ -1,3 +1,4 @@
+import { cardStats } from "../../lib/card-stats";
 import React from "react";
 import * as styles from "./card-display.module.scss";
 
@@ -103,16 +104,7 @@ function CardDisplay(props: DeepPartial<CardDef>) {
     })}`;
   };
 
-  const checkTokens = () => {
-    if (
-      (props.baseAttack === null || props.baseAttack === undefined) &&
-      (props.baseHp === null || props.baseHp === undefined)
-    ) {
-      return `none`;
-    } else {
-      return `initial`;
-    }
-  };
+  const stats = cardStats(props);
 
   return (
     <div className={styles.cardDisplayTemplate}>
@@ -172,12 +164,14 @@ function CardDisplay(props: DeepPartial<CardDef>) {
         </>
       )}
       <Image src={windowBackground} className={styles.windowBackground} alt="" />
-      <div style={{ display: checkTokens() }}>
-        <Image src={baseAttack} className={styles.attackToken} alt="" />
-        <p className={styles.baseAttack}>{props.baseAttack || 0}</p>
-        <Image src={baseHp} className={styles.hpToken} alt="" />
-        <p className={styles.baseHp}>{props.baseHp || 0}</p>
-      </div>
+      {stats && (
+        <div>
+          <Image src={baseAttack} className={styles.attackToken} alt="" />
+          <p className={styles.baseAttack}>{stats[0]}</p>
+          <Image src={baseHp} className={styles.hpToken} alt="" />
+          <p className={styles.baseHp}>{stats[1]}</p>
+        </div>
+      )}
       <div className={styles.heroAndShadow}>
         <img src={art.sprite.named["src"] || "/api/art/" + art.sprite.named} className={styles.hero} alt=" " />
         <img src={art.sprite.shadow["src"] || "/api/art/" + art.sprite.shadow} className={styles.heroShadow} alt="" />
