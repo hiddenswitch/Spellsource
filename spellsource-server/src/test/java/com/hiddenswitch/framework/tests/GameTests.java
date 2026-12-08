@@ -1965,6 +1965,7 @@ public class GameTests extends FrameworkTestBase {
 					var liveDeployments = vertx.deploymentIDs().size();
 					testContext.verify(() -> {
 						assertEquals(1, clusteredGamesRef.get().getHostedGameCount());
+						assertEquals(1.0, io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
 						assertTrue(liveConsumers.size() >= 8,
 								"Expected at least 8 dynamic EventBus consumers during 2-player game, found: " + liveConsumers);
 						assertTrue(liveProducers >= 4,
@@ -1982,8 +1983,10 @@ public class GameTests extends FrameworkTestBase {
 					w2.future().result().end();
 					return awaitZeroDynamicResources(vertx, baselineDeploymentsRef.get());
 				})
-				.onSuccess(ignored -> testContext.verify(() ->
-						assertEquals(0, clusteredGamesRef.get().getHostedGameCount())))
+				.onSuccess(ignored -> testContext.verify(() -> {
+					assertEquals(0, clusteredGamesRef.get().getHostedGameCount());
+					assertEquals(0.0, io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
+				}))
 				// 2. Matchmaking enqueue + immediate cancellation: verify all matchmaking consumers and tickets are cleaned up
 				.compose(ignored -> {
 					var cancelDone = Promise.<Void>promise();

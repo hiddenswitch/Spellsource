@@ -12,6 +12,7 @@ import com.hiddenswitch.spellsource.rpc.Spellsource.ClientToServerMessage;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ServerToClientMessage;
 import io.github.jklingsporn.vertx.jooq.shared.postgres.JSONToJsonObjectConverter;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.BaseUnits;
 import io.vertx.core.*;
 import io.vertx.core.eventbus.MessageConsumer;
@@ -29,6 +30,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static com.hiddenswitch.framework.schema.keycloak.Keycloak.KEYCLOAK;
@@ -45,6 +47,12 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 			.description("The number of games created.")
 			.baseUnit(BaseUnits.EVENTS)
 			.register(globalRegistry);
+	private static final Set<ClusteredGames> hosts = ConcurrentHashMap.newKeySet();
+	static {
+		Gauge.builder("games.hosted", hosts, active -> active.stream().mapToInt(ClusteredGames::getHostedGameCount).sum())
+				.description("Game sessions currently hosted by this server process, including disconnected sessions.")
+				.register(globalRegistry);
+	}
 	private static final Logger LOGGER = LoggerFactory.getLogger(ClusteredGames.class);
 	private final Map<String, ServerGameContext> contexts = new ConcurrentHashMap<>();
 	private SqlCachedCardCatalogue cardCatalogue;
@@ -70,6 +78,7 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 				() -> await(registration.completion()),
 				() -> await(restoreRegistration.completion())
 		);
+		hosts.add(this);
 	}
 
 	public void registerContext(@NotNull String gameId, @NotNull ServerGameContext context) {
@@ -238,6 +247,7 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 			context.stopVirtual();
 			context.close();
 		}
+		hosts.remove(this);
 		LOGGER.trace("stop: Unregistered");
 	}
 }
