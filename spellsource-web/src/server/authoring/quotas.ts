@@ -126,7 +126,8 @@ export class AuthoringQuotaManager {
   async acquireLease(
     userSub: string,
     kind: QuotaResourceKind,
-    units = 1
+    units = 1,
+    keepAlive = false
   ): Promise<QuotaLease> {
     if (!userSub) {
       throw new AuthoringQuotaExceededError(kind, "Authenticated userSub required for quota lease.");
@@ -156,6 +157,23 @@ export class AuthoringQuotaManager {
     const dailyCap =
       kind === "ART_JOB" ? this.limits.dailyGpuImagesLimit : this.limits.dailyLlmTurnsLimit;
 
+    function createLease(renew: () => Promise<unknown>, remove: () => Promise<unknown>): QuotaLease {
+      const timer = keepAlive ? setInterval(() => {
+        void renew().catch(() => undefined);
+      }, Math.max(1, Math.floor(ttlMs / 3))) : undefined;
+      timer?.unref?.();
+      let released = false;
+      return {
+        leaseId, userSub, kind,
+        release: async () => {
+          if (released) return;
+          released = true;
+          clearInterval(timer);
+          await remove();
+        },
+      };
+    }
+
     const redis = await this.getRedis();
     if (redis) {
       await redis.zremrangebyscore(activeSetKey, "-inf", nowMs);
@@ -183,17 +201,10 @@ export class AuthoringQuotaManager {
       }
       await redis.pexpire(rollingKey, dayWindowMs);
 
-      let released = false;
-      return {
-        leaseId,
-        userSub,
-        kind,
-        release: async () => {
-          if (released) return;
-          released = true;
-          await redis.zrem(activeSetKey, leaseId).catch(() => undefined);
-        },
-      };
+      return createLease(
+        () => redis.multi().zadd(activeSetKey, "XX", Date.now() + ttlMs, leaseId).pexpire(activeSetKey, ttlMs * 2).exec(),
+        () => redis.zrem(activeSetKey, leaseId).catch(() => undefined)
+      );
     }
 
     // Clean deterministic in-memory sliding window + concurrency store
@@ -229,17 +240,10 @@ export class AuthoringQuotaManager {
     this.memoryRolling.set(rollingKey, windowEntries);
     activeMap.set(leaseId, nowMs + ttlMs);
 
-    let released = false;
-    return {
-      leaseId,
-      userSub,
-      kind,
-      release: async () => {
-        if (released) return;
-        released = true;
-        activeMap?.delete(leaseId);
-      },
-    };
+    return createLease(
+      async () => { if (activeMap.has(leaseId)) activeMap.set(leaseId, Date.now() + ttlMs); },
+      async () => activeMap.delete(leaseId)
+    );
   }
 
   async recordUsage(

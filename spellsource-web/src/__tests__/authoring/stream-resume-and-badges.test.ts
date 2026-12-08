@@ -140,3 +140,19 @@ describe("Stream resume cursor recovery, A1..An badge resolution, SeaweedFS S3 &
     await b1.release();
   });
 });
+
+test("a running art job keeps its concurrency slot until release", async () => {
+  jest.useFakeTimers();
+  try {
+    const quotas = new AuthoringQuotaManager(
+      { maxConcurrentArtJobs: 1, leaseTtlSeconds: 3 }, { forceInMemory: true }
+    );
+    const lease = await quotas.acquireLease("artist", "ART_JOB", 1, true);
+    jest.advanceTimersByTime(10_000);
+    await expect(quotas.acquireLease("artist", "ART_JOB")).rejects.toThrow(AuthoringQuotaExceededError);
+    await lease.release();
+    await (await quotas.acquireLease("artist", "ART_JOB")).release();
+  } finally {
+    jest.useRealTimers();
+  }
+});

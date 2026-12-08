@@ -130,6 +130,8 @@ export async function enqueueFlux3RedisArtJob(
     const timeoutMs = args.timeoutMs ?? 90_000;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    let entryId: string | null = null;
     try {
       await subClient.subscribe(channel, ART_EVENTS_CHANNEL_PREFIX);
       const completionPromise = new Promise<RedisArtJobResult>((resolve, reject) => {
@@ -137,23 +139,44 @@ export async function enqueueFlux3RedisArtJob(
           reject(new GraphQLError(`Timed out waiting for flux3-pixel job ${jobId}`));
         }, timeoutMs);
 
+        function accept(event: WorkerEvent) {
+          const result = terminalArtResult(jobId, event);
+          if (result?.status === "FAILED") reject(new GraphQLError(result.error!));
+          else if (result) resolve(result);
+        }
+
+        // A worker may finish during a Pub/Sub reconnect. Its terminal status is
+        // retained with the same entry ID as the original submission.
+        let checking = false;
+        poll = setInterval(async () => {
+          if (!entryId || checking) return;
+          checking = true;
+          try {
+            const raw = await pubClient.get(`${ART_JOBS_STREAM_KEY}:result:${entryId}`);
+            if (raw) accept(JSON.parse(raw));
+          } catch {
+            // Redis may also be reconnecting. The next poll retries the read.
+          } finally {
+            checking = false;
+          }
+        }, 5000);
         subClient.on("message", (ch, rawMessage) => {
           try {
             const event = JSON.parse(rawMessage) as WorkerEvent;
             if (ch === ART_EVENTS_CHANNEL_PREFIX && event.job_id !== jobId) return;
-            const result = terminalArtResult(jobId, event);
-            if (result?.status === "FAILED") reject(new GraphQLError(result.error!));
-            else if (result) resolve(result);
+            accept(event);
           } catch {
             // ignore non-terminal status frames
           }
         });
       });
 
-      const submission = pubClient.xadd(ART_JOBS_STREAM_KEY, "*", "job_id", jobId, "payload", JSON.stringify(payload));
+      const submission = pubClient.xadd(ART_JOBS_STREAM_KEY, "*", "job_id", jobId, "payload", JSON.stringify(payload))
+        .then(id => { entryId = id; });
       const [, result] = await Promise.all([submission, completionPromise]);
       return result;
     } finally {
+      clearInterval(poll);
       clearTimeout(timer);
       await subClient.quit().catch(() => undefined);
     }
