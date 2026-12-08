@@ -1,14 +1,12 @@
 import { createAuthoringAgentTools } from "../../server/authoring/tools";
-import { enqueueFlux3RedisArtJob, resolveArtRedisUrl } from "../../pages/api/art/generate";
+import { submitArtPrompt } from "../../pages/api/art/generate";
 
 jest.mock("ai", () => ({tool: (definition: unknown) => definition}));
 jest.mock("../../pages/api/art/generate", () => ({
-  enqueueFlux3RedisArtJob: jest.fn(),
-  resolveArtRedisUrl: jest.fn(),
+  submitArtPrompt: jest.fn(),
 }));
 
-const redisUrl = resolveArtRedisUrl as jest.MockedFunction<typeof resolveArtRedisUrl>;
-const enqueue = enqueueFlux3RedisArtJob as jest.MockedFunction<typeof enqueueFlux3RedisArtJob>;
+const enqueue = submitArtPrompt as jest.MockedFunction<typeof submitArtPrompt>;
 
 const reference = "a".repeat(64);
 const sheet = "b".repeat(64);
@@ -33,7 +31,6 @@ function fixture(dimetricView = false) {
 
 beforeEach(() => {
   jest.resetAllMocks();
-  redisUrl.mockReturnValue("redis://localhost");
 });
 
 test("a variation submits the source image and the locked sheet and registers the worker result", async () => {
@@ -42,10 +39,10 @@ test("a variation submits the source image and the locked sheet and registers th
   });
   const {run, appendArtSeries, enhance} = fixture();
   await run("a1");
-  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "qwen2_1_edit_rgba", art_width: 64, art_height: 64})}));
-  expect(enqueueFlux3RedisArtJob).toHaveBeenCalledWith(expect.objectContaining({
+  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel", art_width: 64, art_height: 64})}));
+  expect(submitArtPrompt).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
-    backgroundSource: "none", modelUri: "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118"
+    backgroundSource: "border", modelUri: "models:/flux3-pixel/56"
   }), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
@@ -61,8 +58,8 @@ test("a locked style sheet alone keeps text generation on Flux", async () => {
 });
 
 test.each(["unknown reference", "missing worker", "empty result"])("%s cannot create a gallery asset", async failure => {
-  if (failure === "missing worker") redisUrl.mockReturnValue(undefined);
   enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: []});
+  if (failure === "missing worker") enqueue.mockRejectedValue(new Error("unavailable"));
   const {run, appendArtSeries, release} = fixture();
   await expect(run(failure === "unknown reference" ? "Z9" : "A1")).rejects.toThrow();
   expect(appendArtSeries).not.toHaveBeenCalled();

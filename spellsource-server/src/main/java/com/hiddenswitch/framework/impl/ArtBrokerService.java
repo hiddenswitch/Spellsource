@@ -14,9 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
-import org.redisson.api.RStream;
 import org.redisson.api.RTopic;
-import org.redisson.api.stream.StreamAddArgs;
 import org.redisson.client.codec.StringCodec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,38 +24,33 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Brokers scale-from-0 {@code flux3-pixel} / {@code qwen_image21-pixel} / {@code krea2-pixel}
- * GPU art generation jobs onto Redis Stream {@code spellsource:art:jobs} ({@code XADD} for KEDA + Kueue)
- * and bridges real-time art, revision, and conversational thread stream events over GraphQL Subscriptions.
+ * Submits art workflows to ComfyUI and publishes authoring updates to GraphQL subscribers.
  */
 public final class ArtBrokerService {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ArtBrokerService.class);
 
-	public static final String REDIS_ART_JOBS_STREAM = "spellsource:art:jobs";
 	public static final String REDIS_ART_EVENTS_TOPIC = "spellsource:art:events";
 	public static final String PG_REVISION_CHANNEL = "spellsource_authoring_revision_v1";
 	public static final String PG_THREAD_STREAM_CHANNEL = "spellsource_authoring_stream_v1";
 	public static final String DEFAULT_MODEL_URI = "models:/flux3-pixel/56";
 
 	@FunctionalInterface
-	public interface StreamTransport {
-		@NotNull String xadd(@NotNull String streamKey, @NotNull Map<String, String> fields);
+	public interface PromptTransport {
+		@NotNull String submit(@NotNull JsonObject job) throws Exception;
 	}
 
 	private static final ConcurrentHashMap<String, AuthoringArtJobPayload> JOBS_BY_ID = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, String> IDEMPOTENCY_TO_JOB_ID = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, AtomicInteger> THREAD_BATCH_COUNTER = new ConcurrentHashMap<>();
-	private static final AtomicLong SYNTHETIC_STREAM_SEQ = new AtomicLong(1L);
 	private static final AtomicBoolean REDIS_EVENTS_SUBSCRIBED = new AtomicBoolean(false);
-	private static volatile @Nullable StreamTransport customTransportForTesting;
+	private static volatile @Nullable PromptTransport customTransportForTesting;
 
 	private ArtBrokerService() {
 	}
 
-	public static void setStreamTransportForTesting(@Nullable StreamTransport transport) {
+	public static void setPromptTransportForTesting(@Nullable PromptTransport transport) {
 		customTransportForTesting = transport;
 	}
 
@@ -84,22 +77,18 @@ public final class ArtBrokerService {
 		var requestedModel = (input.getModelUri() != null && !input.getModelUri().isBlank())
 				? input.getModelUri().trim()
 				: DEFAULT_MODEL_URI;
-		var hasReference = input.getReferenceArtHash() != null && !input.getReferenceArtHash().isBlank();
-		var modelUri = hasReference ? "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118" : requestedModel;
-		var lowerModel = requestedModel.toLowerCase(Locale.ROOT);
-		if (lowerModel.contains("minimax_h3") || lowerModel.contains("hunyuan_image3")) {
-			return Future.failedFuture(
-					"Model " + requestedModel + " is not production-ready; use models:/flux3-pixel/56, qwen_image21-pixel, or krea2-pixel");
-		}
+		if (!DEFAULT_MODEL_URI.equals(requestedModel)) return Future.failedFuture("Unsupported art model: " + requestedModel);
+		var modelUri = DEFAULT_MODEL_URI;
 
 		int batchSize = input.getBatchSize() != null ? input.getBatchSize() : 4;
 		if (batchSize < 1 || batchSize > 8) {
 			return Future.failedFuture("batchSize must be between 1 and 8");
 		}
 
-		int scale = input.getScale() != null ? input.getScale() : (!hasReference && lowerModel.contains("qwen_image21-pixel") ? 16 : 8);
+		int scale = input.getScale() != null ? input.getScale() : 8;
 		int artW = input.getArtWidth() != null ? input.getArtWidth() : 64;
 		int artH = input.getArtHeight() != null ? input.getArtHeight() : 64;
+		if (scale < 1 || scale > 64 || artW < 1 || artH < 1 || (long) artW * scale > 2048 || (long) artH * scale > 2048) return Future.failedFuture("Invalid art dimensions");
 		if ((artW * scale) % 16 != 0 || (artH * scale) % 16 != 0) {
 			return Future.failedFuture(String.format(
 					"Canvas dimensions (%dx%d at %dx scale) must be multiples of 16", artW * scale, artH * scale, scale));
@@ -159,16 +148,8 @@ public final class ArtBrokerService {
 					.put("variationBadges", new JsonArray(badges))
 					.put("createdAt", Instant.now().toString());
 
-			var streamFields = Map.of(
-					"jobId", jobId,
-					"projectId", input.getProjectId(),
-					"ownerSub", userId,
-					"modelUri", modelUri,
-					"batchSize", Integer.toString(batchSize),
-					"payload", jobJson.encode()
-			);
-
-			String streamEntryId = enqueueToRedisStream(streamFields);
+			var transport = customTransportForTesting;
+			String streamEntryId = transport == null ? ComfyArtClient.submit(jobJson) : transport.submit(jobJson);
 
 			var payload = new AuthoringArtJobPayload.Builder()
 					.setJobId(jobId)
@@ -190,6 +171,7 @@ public final class ArtBrokerService {
 
 			recordUsageLedgerBestEffort(userId, input.getProjectId(), modelUri, batchSize, input.getIdempotencyKey());
 			publishArtEventLocal(payload);
+			if (transport == null) observePrompt(Vertx.currentContext().owner(), payload, System.currentTimeMillis() + 1800000L);
 			return payload;
 		}));
 	}
@@ -213,14 +195,23 @@ public final class ArtBrokerService {
 		return sb.toString();
 	}
 
-	private static String enqueueToRedisStream(Map<String, String> fields) {
-		var custom = customTransportForTesting;
-		if (custom != null) {
-			return custom.xadd(REDIS_ART_JOBS_STREAM, fields);
-		}
-		RStream<String, String> stream = Environment.redisson().getStream(REDIS_ART_JOBS_STREAM, StringCodec.INSTANCE);
-		var id = stream.add(StreamAddArgs.entries(fields));
-		return id != null ? id.toString() : (System.currentTimeMillis() + "-" + SYNTHETIC_STREAM_SEQ.getAndIncrement());
+	private static void observePrompt(Vertx vertx, AuthoringArtJobPayload job, long deadline) {
+		vertx.setTimer(2000, timer -> Environment.executeBlocking(vertx,
+				() -> ComfyArtClient.results(job.getStreamEntryId(), job.getBatchSize())).onComplete(reply -> {
+			if (reply.succeeded() && reply.result() == null && System.currentTimeMillis() < deadline) {
+				observePrompt(vertx, job, deadline);
+				return;
+			}
+			var update = JsonObject.mapFrom(job);
+			boolean done = reply.succeeded() && reply.result() != null;
+			update.put("status", done ? "COMPLETED" : "FAILED");
+			if (done) update.put("artHashes", new JsonArray(reply.result()));
+			else update.put("errorMessage", reply.failed() ? reply.cause().getMessage() : "Art request expired");
+			Environment.redisson().getTopic(REDIS_ART_EVENTS_TOPIC, StringCodec.INSTANCE).publishAsync(update.encode())
+					.whenComplete((ignored, error) -> {
+						if (error != null) vertx.runOnContext(v -> publishArtEventLocal(decodeArtJobPayload(update)));
+					});
+		}));
 	}
 
 	private static void ensureRedisEventsListener() {
@@ -236,52 +227,9 @@ public final class ArtBrokerService {
 			topic.addListener(String.class, (channel, msg) -> {
 				try {
 					var json = new JsonObject(msg);
-					var jobId = json.getString("jobId", json.getString("job_id"));
-					if (jobId == null) return;
-					var existing = jobId != null ? JOBS_BY_ID.get(jobId) : null;
-					var projectId = json.getString("projectId", json.getString("project_id", existing != null ? existing.getProjectId() : ""));
-					var statusStr = json.getString("status", json.getString("event", "RUNNING"));
-					if ("STARTED".equals(statusStr)) statusStr = "RUNNING";
-					var hashesArr = json.getJsonArray("artHashes", new JsonArray());
-					var hashes = new ArrayList<String>(hashesArr.size());
-					for (int i = 0; i < hashesArr.size(); i++) {
-						hashes.add(hashesArr.getString(i));
-					}
-					for (var variation : json.getJsonArray("variations", new JsonArray())) {
-						hashes.add(((JsonObject) variation).getString("sha256"));
-					}
-					var badgesArr = json.getJsonArray("variationBadges");
-					List<String> badges;
-					if (badgesArr != null) {
-						badges = new ArrayList<>(badgesArr.size());
-						for (int i = 0; i < badgesArr.size(); i++) {
-							badges.add(badgesArr.getString(i));
-						}
-					} else if (existing != null) {
-						badges = existing.getVariationBadges();
-					} else {
-						badges = List.of();
-					}
-
-					var updated = new AuthoringArtJobPayload.Builder()
-							.setJobId(jobId != null ? jobId : "")
-							.setStreamEntryId(json.getString("streamEntryId", existing != null ? existing.getStreamEntryId() : ""))
-							.setProjectId(projectId)
-							.setThreadId(json.getString("threadId", existing != null ? existing.getThreadId() : null))
-							.setCardKey(json.getString("cardKey", existing != null ? existing.getCardKey() : null))
-							.setStatus(AuthoringArtJobStatus.valueOf(statusStr))
-							.setModelUri(json.getString("modelUri", existing != null ? existing.getModelUri() : DEFAULT_MODEL_URI))
-							.setBatchSize(json.getInteger("batchSize", existing != null ? existing.getBatchSize() : hashes.size()))
-							.setVariationBadges(badges)
-							.setArtHashes(hashes)
-							.setContactSheetHash(json.getString("contactSheetHash", json.getString("grid_sha256")))
-							.setErrorMessage(json.getString("errorMessage", json.getString("error")))
-							.build();
-
-					if (jobId != null) {
-						JOBS_BY_ID.put(jobId, updated);
-					}
-					vertx.eventBus().publish("authoring.art." + projectId, JsonObject.mapFrom(updated));
+					var update = decodeArtJobPayload(json);
+					JOBS_BY_ID.put(update.getJobId(), update);
+					vertx.eventBus().publish("authoring.art." + update.getProjectId(), json);
 				} catch (Exception e) {
 					LOGGER.warn("Malformed message on {}", REDIS_ART_EVENTS_TOPIC, e);
 				}

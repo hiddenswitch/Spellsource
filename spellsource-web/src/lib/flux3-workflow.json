@@ -1,0 +1,198 @@
+{
+  "model": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "flux3-image-klein-int8-convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "adapter": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "model": [
+        "model",
+        0
+      ],
+      "lora_name": "flux3-pixel-v56.safetensors",
+      "strength_model": 1
+    }
+  },
+  "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "type": "flux3",
+      "device": "default"
+    }
+  },
+  "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "positive": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "clip",
+        0
+      ]
+    }
+  },
+  "zero": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "positive",
+        0
+      ]
+    }
+  },
+  "ref0": {
+    "class_type": "LoadImageFromURL",
+    "inputs": {
+      "value": ""
+    }
+  },
+  "ref1": {
+    "class_type": "LoadImageFromURL",
+    "inputs": {
+      "value": ""
+    }
+  },
+  "references": {
+    "class_type": "ReferenceMultiLatent",
+    "inputs": {
+      "positive": [
+        "positive",
+        0
+      ],
+      "negative": [
+        "zero",
+        0
+      ],
+      "vae": [
+        "vae",
+        0
+      ],
+      "resolution": "keep resolution",
+      "images.image0": [
+        "ref0",
+        0
+      ],
+      "images.image1": [
+        "ref1",
+        0
+      ]
+    }
+  },
+  "latent": {
+    "class_type": "EmptyFlux2LatentImage",
+    "inputs": {
+      "width": 512,
+      "height": 512,
+      "batch_size": 1
+    }
+  },
+  "sampler": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "adapter",
+        0
+      ],
+      "positive": [
+        "references",
+        0
+      ],
+      "negative": [
+        "references",
+        1
+      ],
+      "latent_image": [
+        "latent",
+        0
+      ],
+      "seed": 0,
+      "steps": 16,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1
+    }
+  },
+  "decoded": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "sampler",
+        0
+      ],
+      "vae": [
+        "vae",
+        0
+      ]
+    }
+  },
+  "native": {
+    "class_type": "PixelArtFixSprite",
+    "inputs": {
+      "image": [
+        "decoded",
+        0
+      ],
+      "scale": 8,
+      "alpha_mode": "rgb",
+      "palette": "drawn:0.02",
+      "background_source": "border",
+      "background_hex": "",
+      "upscale_factor": 8,
+      "spec": "spellsource",
+      "projection": "orthogonal"
+    }
+  },
+  "hash": {
+    "class_type": "HashImage",
+    "inputs": {
+      "images": [
+        "native",
+        0
+      ]
+    }
+  },
+  "uris": {
+    "class_type": "UriFormat",
+    "inputs": {
+      "images": [
+        "native",
+        0
+      ],
+      "image_hashes": [
+        "hash",
+        0
+      ],
+      "uri_template": "{output}/{image_hash}.png",
+      "metadata_uri_extension": ".json",
+      "image_hash_format_name": "image_hash",
+      "uuid_format_name": "uuid4",
+      "batch_index_format_name": "batch_index",
+      "output_dir_format_name": "output"
+    }
+  },
+  "save": {
+    "class_type": "SaveImagesResponse",
+    "inputs": {
+      "images": [
+        "native",
+        0
+      ],
+      "uris": [
+        "uris",
+        0
+      ],
+      "pil_save_format": "png"
+    }
+  }
+}

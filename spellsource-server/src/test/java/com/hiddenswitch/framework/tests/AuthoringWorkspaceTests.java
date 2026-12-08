@@ -419,10 +419,9 @@ public class AuthoringWorkspaceTests {
 		String projectId = "proj-art-" + UUID.randomUUID();
 		AuthoringMatchManager.registerRevisionForTesting(projectId, "rev-1", userA, Map.of(), null, true);
 
-		var pushedJobs = new CopyOnWriteArrayList<Map<String, String>>();
-		ArtBrokerService.setStreamTransportForTesting((streamKey, payload) -> {
-			assertEquals(ArtBrokerService.REDIS_ART_JOBS_STREAM, streamKey);
-			pushedJobs.add(new LinkedHashMap<>(payload));
+		var pushedJobs = new CopyOnWriteArrayList<io.vertx.core.json.JsonObject>();
+		ArtBrokerService.setPromptTransportForTesting(payload -> {
+			pushedJobs.add(payload);
 			return "1700000000000-" + pushedJobs.size();
 		});
 
@@ -460,7 +459,7 @@ public class AuthoringWorkspaceTests {
 							.setThreadId("thread-1")
 							.setCardKey("minion_cinder_imp")
 							.setPrompt("This is an RGBA image with transparency. Spellsource pixel art imp. The image has alpha channel and the background is transparent.")
-							.setModelUri("models:/qwen_image21-pixel/12")
+							.setModelUri("models:/flux3-pixel/56")
 							.setBatchSize(4)
 							.setArtWidth(32)
 							.setReferenceArtHash("a".repeat(64))
@@ -473,13 +472,13 @@ public class AuthoringWorkspaceTests {
 			assertEquals(List.of("A1", "A2", "A3", "A4"), batch1.getVariationBadges());
 			assertEquals(AuthoringArtJobStatus.QUEUED, batch1.getStatus());
 			assertEquals(1, pushedJobs.size());
-			var request = new io.vertx.core.json.JsonObject(pushedJobs.get(0).get("payload"));
+			var request = pushedJobs.get(0);
 			assertEquals(512, request.getInteger("width"));
 			assertEquals(768, request.getInteger("height"));
 			assertEquals(List.of("sha256/" + "a".repeat(64) + ".png", "sha256/" + "b".repeat(64) + ".png"),
 					request.getJsonArray("styleSheetS3Keys").getList());
 
-			// Idempotent retry returns same job without duplicate XADD
+			// Idempotent retry returns same job without duplicate submission
 			var batch1Retry = runOnVertx(() -> ArtBrokerService.requestArtGeneration(userA,
 					new RequestAuthoringArtInput.Builder()
 							.setProjectId(projectId)

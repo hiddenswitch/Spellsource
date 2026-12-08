@@ -1,6 +1,6 @@
 import { tool } from "ai";
 import { assignCardArt, latestCardArtProposals } from "../../lib/assigned-card-art";
-import { referenceEditModelUri } from "../../lib/art-prompt";
+import { artModelUri } from "../../lib/art-prompt";
 import { z } from "zod";
 import type {
   ArtVariationBadgeEntry,
@@ -12,7 +12,7 @@ import type {
   TestsMap,
 } from "../../lib/authoring-types";
 import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
-import { enqueueFlux3RedisArtJob, resolveArtRedisUrl } from "../../pages/api/art/generate";
+import { submitArtPrompt } from "../../pages/api/art/generate";
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import type { KubernetesAuthoringSandboxClient } from "./k8s-sandbox-client";
 import type { AuthoringQuotaManager } from "./quotas";
@@ -95,8 +95,6 @@ async function generateArtSeries(ctx: AuthoringToolExecutionContext,
     };
     const referenceArtHash = referenceHash(referenceBadge);
     const styleSheetArtHash = referenceHash(ctx.styleSheetReference);
-    if (referenceArtHash) backgroundSource = "none";
-    if (!resolveArtRedisUrl()) throw new Error("Art generation worker is unavailable");
 
     const enhanced = await ctx.sandboxClient.callInPodArtMcpTool<{
       enhancedPrompt: string;
@@ -105,7 +103,7 @@ async function generateArtSeries(ctx: AuthoringToolExecutionContext,
       toolName: "art_lora_enhance_prompt",
       arguments: {
         brief,
-        model: referenceArtHash ? "qwen2_1_edit_rgba" : "flux3-pixel",
+        model: "flux3-pixel",
         art_width: 64,
         art_height: 64,
         view,
@@ -114,9 +112,9 @@ async function generateArtSeries(ctx: AuthoringToolExecutionContext,
     });
 
     const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
-    const modelUri = referenceArtHash ? referenceEditModelUri : "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
+    const modelUri = artModelUri;
     const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
-    const job = await enqueueFlux3RedisArtJob({
+    const job = await submitArtPrompt({
       positiveText: enhanced.enhancedPrompt,
       negativeText: "",
       seed: String(baseSeed),
