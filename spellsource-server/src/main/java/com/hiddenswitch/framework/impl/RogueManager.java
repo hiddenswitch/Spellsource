@@ -418,18 +418,20 @@ public class RogueManager {
 	}
 
 	public static Future<RogueRun> progressRun(RogueRun rogueRun, boolean bossDefeated) {
-		var random = new XORShiftRandom(rogueRun.getSeedState());
-		var deck = await(getDeck(rogueRun.getDeck()));
+		if (rogueRun.getState() == RogueRunState.FINISHED) {
+			return Future.succeededFuture(rogueRun);
+		}
 
 		var newBossesDefeated = bossDefeated ? rogueRun.getBossesDefeated() + 1 : rogueRun.getBossesDefeated();
 		if (newBossesDefeated >= WIN_COUNT) {
-			await(updateRogueRun(rogueRun.getId(), r -> r.set(ROGUE_RUN.BOSSES_DEFEATED, newBossesDefeated)));
-
-			var result =
-				await(Environment.callRoutine(Routines.endRogueRun(rogueRun.getId())).execute(RowMappers.getRogueRunMapper()));
-
-			return Future.succeededFuture(result);
+			return updateRogueRun(rogueRun.getId(), r -> r
+					.set(ROGUE_RUN.BOSSES_DEFEATED, WIN_COUNT)
+					.set(ROGUE_RUN.STATE, RogueRunState.FINISHED)
+					.set(ROGUE_RUN.ENDED_AT, org.jooq.impl.DSL.currentOffsetDateTime()));
 		}
+
+		var random = new XORShiftRandom(rogueRun.getSeedState());
+		var deck = await(getDeck(rogueRun.getDeck()));
 
 		var newGold = rogueRun.getGold() + (bossDefeated ? newBossesDefeated : 0);
 		var newState = bossDefeated ? RogueRunState.CHOICE : RogueRunState.PRE_MATCH;
