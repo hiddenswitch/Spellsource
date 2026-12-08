@@ -498,6 +498,7 @@ type Query implements Node {
 
   """rogue (existing)"""
   currentRogueClasses: [String!]!
+  rogueStarterDeck(heroClass: String!): [String!]!
   rerollCost(rogueId: BigInt!): Int!
   trashCardCost(rogueId: BigInt!, cardId: String!): Int!
   upgradeCardCost(rogueId: BigInt!, cardId: String!): Int!
