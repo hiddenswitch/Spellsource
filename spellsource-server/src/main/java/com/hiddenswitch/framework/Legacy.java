@@ -201,22 +201,8 @@ public class Legacy {
 										.asRuntimeException());
 							}
 
-							// Player entity attribute update
-							if (updateCommand.hasSetPlayerEntityAttribute()) {
-								var setAttributeCommand = updateCommand.getSetPlayerEntityAttribute();
-								switch (setAttributeCommand.getAttribute()) {
-									case SIGNATURE:
-										futs.add(queryExecutor.execute(dsl -> dsl.insertInto(DECK_PLAYER_ATTRIBUTE_TUPLES,
-												DECK_PLAYER_ATTRIBUTE_TUPLES.ATTRIBUTE,
-												DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID,
-												DECK_PLAYER_ATTRIBUTE_TUPLES.STRING_VALUE).values(
-												PlayerEntityAttributesMessage.PlayerEntityAttributes.SIGNATURE_VALUE,
-												deckId,
-												setAttributeCommand.getStringValue())));
-										break;
-									default:
-										break;
-								}
+							if (updateCommand.hasSetPlayerEntityAttribute() || !updateCommand.getUnsetPlayerEntityAttribute().isEmpty()) {
+								futs.add(queryExecutor.execute(dsl -> deckAttributeUpdate(dsl, deckId, updateCommand)));
 							}
 
 							// Card records update
@@ -486,6 +472,20 @@ public class Legacy {
 		}
 
 		return returnArray;
+	}
+
+	public static Query deckAttributeUpdate(DSLContext dsl, String deckId, DecksUpdateCommand command) {
+		if (!command.getUnsetPlayerEntityAttribute().isEmpty()) {
+			var attribute = PlayerEntityAttributesMessage.PlayerEntityAttributes.valueOf(command.getUnsetPlayerEntityAttribute());
+			return dsl.deleteFrom(DECK_PLAYER_ATTRIBUTE_TUPLES)
+					.where(DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID.eq(deckId), DECK_PLAYER_ATTRIBUTE_TUPLES.ATTRIBUTE.eq(attribute.getNumber()));
+		}
+		var value = command.getSetPlayerEntityAttribute();
+		return dsl.insertInto(DECK_PLAYER_ATTRIBUTE_TUPLES, DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID,
+						DECK_PLAYER_ATTRIBUTE_TUPLES.ATTRIBUTE, DECK_PLAYER_ATTRIBUTE_TUPLES.STRING_VALUE)
+				.values(deckId, value.getAttribute().getNumber(), value.getStringValue())
+				.onConflict(DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID, DECK_PLAYER_ATTRIBUTE_TUPLES.ATTRIBUTE)
+				.doUpdate().set(DECK_PLAYER_ATTRIBUTE_TUPLES.STRING_VALUE, value.getStringValue());
 	}
 
 	public static Future<DecksGetResponse> getDeck(CardCatalogue cardCatalogue, String deckId, String userId) {

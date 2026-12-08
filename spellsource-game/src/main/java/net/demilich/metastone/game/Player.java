@@ -246,6 +246,17 @@ public class Player extends Entity implements Serializable {
 		return hand;
 	}
 
+	public Card resolveSignature(GameContext context) {
+		if (getAttribute(Attribute.SIGNATURE) instanceof String id && !id.isBlank()) {
+			try {
+				return context.getCardById(id);
+			} catch (NullPointerException missingCard) {
+				// A saved deck can refer to a card that has since left the catalogue.
+			}
+		}
+		return context.getCardById(GameLogic.DEFAULT_SIGNATURE);
+	}
+
 	/**
 	 * Retrieves the hero specified inside the {@link #heroZone} field, an {@link EntityZone} that typically holds just
 	 * one hero object for the player.

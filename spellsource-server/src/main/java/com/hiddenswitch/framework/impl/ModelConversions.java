@@ -463,10 +463,17 @@ public class ModelConversions {
 				.setGameStarted(player.hasAttribute(Attribute.GAME_STARTED));
 			playerEntities.add(playerEntity.build());
 			// The heroes may have wound up in the graveyard
-			var heroEntity = getEntity(workingContext, player.getHero(), localPlayerId);
+			var hero = player.getHero();
+			var heroEntity = getEntity(workingContext, hero, localPlayerId);
 
 			if (heroEntity == null) {
 				continue;
+			}
+
+			if (hero != null && (player.hasAttribute(Attribute.SIGNATURE) || HeroClass.CANDY.equals(hero.getHeroClass()))) {
+				var signature = player.resolveSignature(workingContext);
+				heroEntity.addTooltips(Tooltip.newBuilder().addKeywords("signature")
+						.setText("<b>Signature:</b> " + signature.getName() + ". Other cards can interact with this spell."));
 			}
 
 			// Include the player's mana, locked mana and max mana in the hero entity for convenience
