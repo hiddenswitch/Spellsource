@@ -14,11 +14,17 @@ public class AuthoringMatchSteerResult implements java.io.Serializable {
     private int activePlayerId;
     private String summary;
     private GameState gameState;
+    private GameActions actions;
+    private GameOver gameOver;
 
     public AuthoringMatchSteerResult() {
     }
 
     public AuthoringMatchSteerResult(String sessionId, String gameId, boolean applied, AuthoringOpponentMode opponentMode, int pendingBotActionsCount, int turnNumber, int activePlayerId, String summary, GameState gameState) {
+        this(sessionId, gameId, applied, opponentMode, pendingBotActionsCount, turnNumber, activePlayerId, summary, gameState, null, null);
+    }
+
+    public AuthoringMatchSteerResult(String sessionId, String gameId, boolean applied, AuthoringOpponentMode opponentMode, int pendingBotActionsCount, int turnNumber, int activePlayerId, String summary, GameState gameState, GameActions actions, GameOver gameOver) {
         this.sessionId = sessionId;
         this.gameId = gameId;
         this.applied = applied;
@@ -28,6 +34,8 @@ public class AuthoringMatchSteerResult implements java.io.Serializable {
         this.activePlayerId = activePlayerId;
         this.summary = summary;
         this.gameState = gameState;
+        this.actions = actions;
+        this.gameOver = gameOver;
     }
 
     public String getSessionId() {
@@ -93,6 +101,20 @@ public class AuthoringMatchSteerResult implements java.io.Serializable {
         this.gameState = gameState;
     }
 
+    public GameActions getActions() {
+        return actions;
+    }
+    public void setActions(GameActions actions) {
+        this.actions = actions;
+    }
+
+    public GameOver getGameOver() {
+        return gameOver;
+    }
+    public void setGameOver(GameOver gameOver) {
+        this.gameOver = gameOver;
+    }
+
 
 
     public static AuthoringMatchSteerResult.Builder builder() {
@@ -110,6 +132,8 @@ public class AuthoringMatchSteerResult implements java.io.Serializable {
         private int activePlayerId;
         private String summary;
         private GameState gameState;
+        private GameActions actions;
+        private GameOver gameOver;
 
         public Builder() {
         }
@@ -159,9 +183,19 @@ public class AuthoringMatchSteerResult implements java.io.Serializable {
             return this;
         }
 
+        public Builder setActions(GameActions actions) {
+            this.actions = actions;
+            return this;
+        }
+
+        public Builder setGameOver(GameOver gameOver) {
+            this.gameOver = gameOver;
+            return this;
+        }
+
 
         public AuthoringMatchSteerResult build() {
-            return new AuthoringMatchSteerResult(sessionId, gameId, applied, opponentMode, pendingBotActionsCount, turnNumber, activePlayerId, summary, gameState);
+            return new AuthoringMatchSteerResult(sessionId, gameId, applied, opponentMode, pendingBotActionsCount, turnNumber, activePlayerId, summary, gameState, actions, gameOver);
         }
 
     }

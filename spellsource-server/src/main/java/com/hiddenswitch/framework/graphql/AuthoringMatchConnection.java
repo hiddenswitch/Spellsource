@@ -15,11 +15,17 @@ public class AuthoringMatchConnection implements java.io.Serializable {
     private int turnNumber;
     private int activePlayerId;
     private GameState gameState;
+    private GameActions actions;
+    private GameOver gameOver;
 
     public AuthoringMatchConnection() {
     }
 
     public AuthoringMatchConnection(String sessionId, String gameId, String playerKey, String playerSecret, String activeRevisionId, AuthoringSnapshotCompatibilityMode appliedCompatibilityTier, String behavioralDiffSummary, int turnNumber, int activePlayerId, GameState gameState) {
+        this(sessionId, gameId, playerKey, playerSecret, activeRevisionId, appliedCompatibilityTier, behavioralDiffSummary, turnNumber, activePlayerId, gameState, null, null);
+    }
+
+    public AuthoringMatchConnection(String sessionId, String gameId, String playerKey, String playerSecret, String activeRevisionId, AuthoringSnapshotCompatibilityMode appliedCompatibilityTier, String behavioralDiffSummary, int turnNumber, int activePlayerId, GameState gameState, GameActions actions, GameOver gameOver) {
         this.sessionId = sessionId;
         this.gameId = gameId;
         this.playerKey = playerKey;
@@ -30,6 +36,8 @@ public class AuthoringMatchConnection implements java.io.Serializable {
         this.turnNumber = turnNumber;
         this.activePlayerId = activePlayerId;
         this.gameState = gameState;
+        this.actions = actions;
+        this.gameOver = gameOver;
     }
 
     public String getSessionId() {
@@ -102,6 +110,20 @@ public class AuthoringMatchConnection implements java.io.Serializable {
         this.gameState = gameState;
     }
 
+    public GameActions getActions() {
+        return actions;
+    }
+    public void setActions(GameActions actions) {
+        this.actions = actions;
+    }
+
+    public GameOver getGameOver() {
+        return gameOver;
+    }
+    public void setGameOver(GameOver gameOver) {
+        this.gameOver = gameOver;
+    }
+
 
 
     public static AuthoringMatchConnection.Builder builder() {
@@ -120,6 +142,8 @@ public class AuthoringMatchConnection implements java.io.Serializable {
         private int turnNumber;
         private int activePlayerId;
         private GameState gameState;
+        private GameActions actions;
+        private GameOver gameOver;
 
         public Builder() {
         }
@@ -174,9 +198,19 @@ public class AuthoringMatchConnection implements java.io.Serializable {
             return this;
         }
 
+        public Builder setActions(GameActions actions) {
+            this.actions = actions;
+            return this;
+        }
+
+        public Builder setGameOver(GameOver gameOver) {
+            this.gameOver = gameOver;
+            return this;
+        }
+
 
         public AuthoringMatchConnection build() {
-            return new AuthoringMatchConnection(sessionId, gameId, playerKey, playerSecret, activeRevisionId, appliedCompatibilityTier, behavioralDiffSummary, turnNumber, activePlayerId, gameState);
+            return new AuthoringMatchConnection(sessionId, gameId, playerKey, playerSecret, activeRevisionId, appliedCompatibilityTier, behavioralDiffSummary, turnNumber, activePlayerId, gameState, actions, gameOver);
         }
 
     }

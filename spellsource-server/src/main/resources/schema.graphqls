@@ -795,6 +795,8 @@ type AuthoringMatchConnection {
     turnNumber: Int!
     activePlayerId: Int!
     gameState: GameState
+    actions: GameActions
+    gameOver: GameOver
 }
 
 type AuthoringMatchSteerResult {
@@ -807,6 +809,8 @@ type AuthoringMatchSteerResult {
     activePlayerId: Int!
     summary: String!
     gameState: GameState
+    actions: GameActions
+    gameOver: GameOver
 }
 
 type AuthoringGameSnapshotPayload {
@@ -1040,6 +1044,8 @@ type Mutation {
 
     # authoring workspace gameplay, snapshots & art generation
     startAuthoringMatch(input: StartAuthoringMatchInput!): AuthoringMatchConnection!
+    startSharedAuthoringMatch(projectId: String, cardKey: String!): AuthoringMatchConnection!
+    playAuthoringMatchAction(sessionId: String!, playerSecret: String!, actionIndex: Int!): AuthoringMatchSteerResult!
     steerAuthoringMatch(input: SteerAuthoringMatchInput!): AuthoringMatchSteerResult!
     saveAuthoringSnapshot(input: SaveAuthoringSnapshotInput!): AuthoringGameSnapshotPayload!
     requestAuthoringArtGeneration(input: RequestAuthoringArtInput!): AuthoringArtJobPayload!

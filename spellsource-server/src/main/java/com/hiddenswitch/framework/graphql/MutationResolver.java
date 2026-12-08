@@ -129,6 +129,10 @@ public interface MutationResolver {
      */
     io.vertx.core.Future<AuthoringMatchConnection> startAuthoringMatch(StartAuthoringMatchInput input) throws Exception;
 
+    io.vertx.core.Future<AuthoringMatchConnection> startSharedAuthoringMatch(String projectId, String cardKey) throws Exception;
+
+    io.vertx.core.Future<AuthoringMatchSteerResult> playAuthoringMatchAction(String sessionId, String playerSecret, int actionIndex) throws Exception;
+
     io.vertx.core.Future<AuthoringMatchSteerResult> steerAuthoringMatch(SteerAuthoringMatchInput input) throws Exception;
 
     io.vertx.core.Future<AuthoringGameSnapshotPayload> saveAuthoringSnapshot(SaveAuthoringSnapshotInput input) throws Exception;

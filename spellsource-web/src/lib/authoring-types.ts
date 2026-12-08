@@ -139,9 +139,93 @@ export interface AuthoringProject {
   revisions?: AuthoringRevision[];
   defaultStyleSheetArtHash?: string | null;
   defaultPaletteHexes?: string[];
+  isShared?: boolean;
+  sharedCardKey?: string | null;
+  forkedFromProjectId?: string | null;
   isArchived: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SharedAuthoringCardPreview {
+  projectId: string;
+  projectTitle: string;
+  scope: ProjectScope;
+  headRevisionId: string;
+  revisionNumber: number;
+  cardKey: string;
+  cardDesc: AuthoringCardDesc;
+  cardsMap: CardsMap;
+  isShared: boolean;
+  canEditProject: boolean;
+  viewerAuthenticated: boolean;
+}
+
+export interface PlayableMatchEntity {
+  id: number;
+  cardId: string;
+  name: string;
+  description: string;
+  cardType: string;
+  entityType: string;
+  owner: number;
+  manaCost?: number | null;
+  baseManaCost?: number | null;
+  attack?: number | null;
+  baseAttack?: number | null;
+  hp?: number | null;
+  baseHp?: number | null;
+  maxHp?: number | null;
+  armor?: number | null;
+  mana?: number;
+  maxMana?: number;
+  playable?: boolean;
+  taunt?: boolean;
+  location?: {
+    zone: string;
+    player: number;
+    index: number;
+  } | null;
+  art?: {
+    sprite?: { named?: string | null } | null;
+  } | null;
+}
+
+export interface PlayableSpellAction {
+  action: number;
+  actionType: string;
+  sourceId: number;
+  description: string;
+  choices?: PlayableSpellAction[];
+  targetKeyToActions?: {
+    action: number;
+    target: number;
+    friendlyBattlefieldIndex: number;
+  }[];
+}
+
+export interface PlayableMatchSnapshot {
+  sessionId: string;
+  gameId: string;
+  playerKey?: string;
+  playerSecret: string;
+  activeRevisionId?: string;
+  turnNumber: number;
+  activePlayerId: number;
+  summary?: string;
+  gameState?: {
+    entities: PlayableMatchEntity[];
+    isLocalPlayerTurn: boolean;
+    turnNumber: number;
+    turnState: string;
+  } | null;
+  actions?: {
+    all: PlayableSpellAction[];
+  } | null;
+  gameOver?: {
+    localPlayerWon: boolean;
+    winningPlayerId?: number | null;
+  } | null;
 }
 
 export interface Rfc6902PatchOp {

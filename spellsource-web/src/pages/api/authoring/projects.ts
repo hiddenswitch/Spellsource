@@ -55,6 +55,8 @@ export default async function authoringProjectsHandler(
         operation?:
           | "create_project"
           | "commit_patch"
+          | "set_sharing"
+          | "fork_shared_project"
           | "start_match"
           | "steer_match"
           | "save_snapshot";
@@ -62,6 +64,10 @@ export default async function authoringProjectsHandler(
         scope?: ProjectScope;
         initialCardsMap?: CardsMap;
         projectId?: string;
+        sourceProjectId?: string;
+        cardKey?: string;
+        isShared?: boolean;
+        sharedCardKey?: string | null;
         expectedBaseRevisionId?: string;
         patches?: Rfc6902PatchOp[];
         proposedCardsMap?: CardsMap;
@@ -117,6 +123,52 @@ export default async function authoringProjectsHandler(
         return;
       }
 
+      if (op === "set_sharing") {
+        if (!body.projectId || typeof body.isShared !== "boolean") {
+          res.status(400).json({ error: "projectId and boolean isShared are required" });
+          return;
+        }
+        try {
+          const project = await gqlClient.setProjectSharing({
+            projectId: body.projectId,
+            isShared: body.isShared,
+            sharedCardKey: body.sharedCardKey ?? null,
+          });
+          res.status(200).json({ project });
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/owner|permission|unauthorized|not found|42501/i.test(msg)) {
+            res.status(403).json({ error: msg });
+            return;
+          }
+          throw err;
+        }
+      }
+
+      if (op === "fork_shared_project") {
+        if (!body.sourceProjectId) {
+          res.status(400).json({ error: "sourceProjectId is required" });
+          return;
+        }
+        try {
+          const project = await gqlClient.forkSharedProject({
+            sourceProjectId: body.sourceProjectId,
+            cardKey: body.cardKey ?? null,
+            newTitle: body.title ?? null,
+          });
+          res.status(201).json({ project });
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/private|not found|permission|unauthorized|42501/i.test(msg)) {
+            res.status(403).json({ error: msg });
+            return;
+          }
+          throw err;
+        }
+      }
+
       if (op === "start_match") {
         const matchSession = await gqlClient.startAuthoringMatch({
           projectId: body.projectId!,
@@ -155,6 +207,11 @@ export default async function authoringProjectsHandler(
 
     res.status(405).json({ error: "Method not allowed" });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/Project not found|unauthorized|permission|row-level security|42501/i.test(msg)) {
+      res.status(403).json({ error: msg });
+      return;
+    }
+    res.status(500).json({ error: msg });
   }
 }

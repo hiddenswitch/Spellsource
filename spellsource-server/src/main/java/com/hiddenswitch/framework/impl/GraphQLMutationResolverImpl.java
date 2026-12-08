@@ -712,6 +712,18 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 	}
 
 	@Override
+	public Future<AuthoringMatchConnection> startSharedAuthoringMatch(String projectId, String cardKey) throws Exception {
+		var userId = Accounts.userId();
+		return AuthoringMatchManager.startSharedAuthoringMatch(userId, projectId, cardKey, cardCatalogue);
+	}
+
+	@Override
+	public Future<AuthoringMatchSteerResult> playAuthoringMatchAction(String sessionId, String playerSecret, int actionIndex) throws Exception {
+		var userId = Accounts.userId();
+		return AuthoringMatchManager.playAuthoringMatchAction(userId, sessionId, playerSecret, actionIndex);
+	}
+
+	@Override
 	public Future<AuthoringMatchSteerResult> steerAuthoringMatch(SteerAuthoringMatchInput input) throws Exception {
 		var userId = Accounts.userId();
 		if (userId == null) {

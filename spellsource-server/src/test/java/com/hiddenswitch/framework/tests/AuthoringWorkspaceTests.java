@@ -871,8 +871,176 @@ public class AuthoringWorkspaceTests {
 					}
 				});
 				conn.rollback();
+
+				// ── V21 Shared Card Previews & Permissions (#1960) ──
+				// 1. While private (is_shared = false), anonymous and User B get NULL from get_shared_authoring_card
+				enterAuthoringAppTx(conn, "");
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT (spellsource.get_shared_authoring_card(?, NULL)).project_id")) {
+					ps.setObject(1, projectAId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertNull(rs.getObject(1), "Anonymous caller must not see private project via get_shared_authoring_card");
+					}
+				}
+				conn.rollback();
+
+				enterAuthoringAppTx(conn, tokenB);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT (spellsource.get_shared_authoring_card(?, NULL)).project_id")) {
+					ps.setObject(1, projectAId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertNull(rs.getObject(1), "Non-owner User B must not see private project via get_shared_authoring_card");
+					}
+				}
+				assertThrows(SQLException.class, () -> {
+					try (PreparedStatement ps = conn.prepareStatement(
+							"SELECT spellsource.set_authoring_project_sharing(?, true, NULL)")) {
+						ps.setObject(1, projectAId);
+						ps.executeQuery().close();
+					}
+				});
+				assertThrows(SQLException.class, () -> {
+					try (PreparedStatement ps = conn.prepareStatement(
+							"SELECT spellsource.fork_shared_authoring_project(?, NULL, 'Illegal Private Fork')")) {
+						ps.setObject(1, projectAId);
+						ps.executeQuery().close();
+					}
+				});
+				conn.rollback();
+
+				// 2. Owner (User A) shares projectAId; now anonymous & User B can view preview, only User A has can_edit_project=true
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT (spellsource.set_authoring_project_sharing(?, true, 'minion_pyro_adept')).is_shared")) {
+					ps.setObject(1, projectAId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertTrue(rs.getBoolean(1));
+					}
+				}
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT p.can_edit_project, p.is_shared, p.card_key FROM spellsource.get_shared_authoring_card(?, NULL) p")) {
+					ps.setObject(1, projectAId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertTrue(rs.getBoolean(1), "Owner must have can_edit_project = true");
+						assertTrue(rs.getBoolean(2));
+						assertEquals("minion_pyro_adept", rs.getString(3));
+					}
+				}
+				conn.commit();
+
+				// Anonymous sees shared preview with can_edit_project = false and viewer_authenticated = false
+				enterAuthoringAppTx(conn, "");
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT p.project_id, p.can_edit_project, p.viewer_authenticated FROM spellsource.get_shared_authoring_card(?, NULL) p")) {
+					ps.setObject(1, projectAId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(projectAId, rs.getObject(1, UUID.class));
+						assertFalse(rs.getBoolean(2));
+						assertFalse(rs.getBoolean(3));
+					}
+				}
+				conn.rollback();
+
+				// User B sees shared preview with can_edit_project = false, CANNOT overwrite User A's project, CAN fork their own copy!
+				enterAuthoringAppTx(conn, tokenB);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT p.project_id, p.can_edit_project, p.viewer_authenticated FROM spellsource.get_shared_authoring_card(?, NULL) p")) {
+					ps.setObject(1, projectAId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(projectAId, rs.getObject(1, UUID.class));
+						assertFalse(rs.getBoolean(2), "Non-owner User B must have can_edit_project = false");
+						assertTrue(rs.getBoolean(3));
+					}
+				}
+				assertThrows(SQLException.class, () -> callCommitPatch(conn, projectAId, rev2Id, new JsonObject()));
+				conn.rollback();
+
+				enterAuthoringAppTx(conn, tokenB);
+				UUID forkedProjectId;
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT f.id, f.owner_sub, f.forked_from_project_id, f.is_shared FROM spellsource.fork_shared_authoring_project(?, 'minion_pyro_adept', 'User B Fork') f")) {
+					ps.setObject(1, projectAId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						forkedProjectId = rs.getObject(1, UUID.class);
+						assertNotNull(forkedProjectId);
+						assertEquals("user-b-uuid-0002", rs.getString(2));
+						assertEquals(projectAId, rs.getObject(3, UUID.class));
+						assertFalse(rs.getBoolean(4), "Forked project starts private by default");
+					}
+				}
+				conn.commit();
 			}
 		}
+	}
+
+	@Test
+	void testSharedCardPlayableDraftMatchAndPermissionChecks() throws Exception {
+		AuthoringMatchManager.clearInMemoryStateForTesting();
+		String ownerA = "owner-user-1960";
+		String viewerB = "viewer-user-1960";
+		String projectId = "proj-shared-1960-" + UUID.randomUUID();
+		var sharedSpell = buildDamageSpellCard("spell_shared_meteor_1960", "Shared Meteor", 3, 6);
+		AuthoringMatchManager.registerRevisionForTesting(
+				projectId, "rev-1", ownerA, Map.of("spell_shared_meteor_1960", sharedSpell), null, true);
+
+		// 1. Private project: guest and viewerB are rejected; ownerA succeeds
+		ExecutionErrorGuard.expectFailure(
+				() -> runOnVertx(() -> AuthoringMatchManager.startSharedAuthoringMatch(null, projectId, "spell_shared_meteor_1960", null)),
+				"private");
+		ExecutionErrorGuard.expectFailure(
+				() -> runOnVertx(() -> AuthoringMatchManager.startSharedAuthoringMatch(viewerB, projectId, "spell_shared_meteor_1960", null)),
+				"private");
+
+		// 2. Owner shares project: guest can launch playable match and cast Shared Meteor on enemy hero!
+		AuthoringMatchManager.setProjectSharedForTesting(projectId, true);
+		AuthoringMatchConnection guestConn = runOnVertx(() ->
+				AuthoringMatchManager.startSharedAuthoringMatch(null, projectId, "spell_shared_meteor_1960", null));
+		assertNotNull(guestConn.getGameState());
+		assertNotNull(guestConn.getActions());
+		assertFalse(guestConn.getActions().getAll().isEmpty());
+
+		var liveCtx = AuthoringMatchManager.inspectLiveContextForTesting(guestConn.getSessionId());
+		assertNotNull(liveCtx);
+		assertTrue(liveCtx.getPlayer1().getHand().stream().anyMatch(c -> "spell_shared_meteor_1960".equals(c.getCardId())),
+				"Shared custom card must be equipped in Player 0's starting hand");
+
+		// Wrong secret is rejected
+		ExecutionErrorGuard.expectFailure(
+				() -> runOnVertx(() -> AuthoringMatchManager.playAuthoringMatchAction(null, guestConn.getSessionId(), "wrong-secret", 0)),
+				"not authorized");
+
+		// Find action targeting enemy hero with Shared Meteor and play it via playAuthoringMatchAction!
+		int enemyHeroId = liveCtx.getPlayer2().getHero().getId();
+		int meteorActionIdx = -1;
+		for (var sa : guestConn.getActions().getAll()) {
+			if (sa.getTargetKeyToActions() != null) {
+				for (var pair : sa.getTargetKeyToActions()) {
+					if (pair.getTarget() == enemyHeroId) {
+						var srcEntity = guestConn.getGameState().getEntities().stream()
+								.filter(e -> e.getId() == sa.getSourceId())
+								.findFirst()
+								.orElse(null);
+						if (srcEntity != null && "spell_shared_meteor_1960".equals(srcEntity.getCardId())) {
+							meteorActionIdx = pair.getAction();
+							break;
+						}
+					}
+				}
+			}
+		}
+		assertTrue(meteorActionIdx >= 0, "Expected playable Shared Meteor action targeting enemy hero");
+		int finalIdx = meteorActionIdx;
+		AuthoringMatchSteerResult afterCast = runOnVertx(() ->
+				AuthoringMatchManager.playAuthoringMatchAction(null, guestConn.getSessionId(), guestConn.getPlayerSecret(), finalIdx));
+		assertTrue(afterCast.getApplied());
+		assertEquals(24, liveCtx.getPlayer2().getHero().getHp(), "Casting Shared Meteor must deal 6 damage to enemy hero (30 -> 24)");
 	}
 
 	// ─── Helpers ───────────────────────────────────────────────────────────────

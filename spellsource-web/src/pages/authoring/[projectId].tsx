@@ -91,11 +91,24 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [runningTests, setRunningTests] = useState(false);
   const [activeConflict, setActiveConflict] = useState<RevisionConflictPayload | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [togglingShare, setTogglingShare] = useState(false);
+
+  const requestedCardQuery =
+    typeof router.query.card === "string" ? router.query.card : "";
 
   const loadProject = useCallback(async () => {
     if (!projectId) return;
     const res = await fetch(`/api/authoring/projects?projectId=${encodeURIComponent(projectId)}`);
-    if (!res.ok) return;
+    if (!res.ok) {
+      setLoadError(
+        res.status === 401
+          ? "Sign in is required to open this authoring project."
+          : "Project not found or you do not have permission to access it."
+      );
+      return;
+    }
+    setLoadError(null);
     const json = (await res.json()) as {
       project: AuthoringProject;
       snapshots: AuthoringGameSnapshot[];
@@ -107,9 +120,14 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
     const keys = Object.keys(json.project.headRevision?.cardsMap ?? {});
     if (keys.length > 0) {
-      setSelectedCardKey((prev) => (prev && keys.includes(prev) ? prev : keys[0]));
+      setSelectedCardKey((prev) => {
+        if (requestedCardQuery && keys.includes(requestedCardQuery)) {
+          return requestedCardQuery;
+        }
+        return prev && keys.includes(prev) ? prev : keys[0];
+      });
     }
-  }, [projectId]);
+  }, [projectId, requestedCardQuery]);
 
   useEffect(() => {
     void loadProject();
@@ -257,6 +275,91 @@ const AuthoringWorkspacePage: React.FC = () => {
     )}`;
   }, [activeEntry, selectedCardKey]);
 
+  const handleToggleProjectSharing = async () => {
+    if (!project || togglingShare) return;
+    setTogglingShare(true);
+    try {
+      const nextShared = !project.isShared;
+      const res = await fetch("/api/authoring/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "set_sharing",
+          projectId: project.id,
+          isShared: nextShared,
+          sharedCardKey: selectedCardKey || project.sharedCardKey || null,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.project) {
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                isShared: json.project.isShared,
+                sharedCardKey: json.project.sharedCardKey,
+              }
+            : prev
+        );
+        setStatusBanner(
+          json.project.isShared
+            ? `Shared preview enabled for ${selectedCardKey}`
+            : "Project sharing disabled (Private)"
+        );
+      } else if (json.error) {
+        setStatusBanner(json.error);
+      }
+    } finally {
+      setTogglingShare(false);
+    }
+  };
+
+  if (loadError) {
+    return (
+      <div
+        data-testid="authoring-project-access-denied"
+        style={{
+          minHeight: "100vh",
+          background: "#0f111d",
+          color: "#e9ecf8",
+          display: "grid",
+          placeItems: "center",
+          fontFamily: "system-ui, sans-serif",
+          padding: 24,
+        }}
+      >
+        <div
+          style={{
+            maxWidth: 480,
+            background: "#15182b",
+            border: "1px solid #3a2b3f",
+            borderRadius: 10,
+            padding: 24,
+            textAlign: "center",
+          }}
+        >
+          <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Access Restricted</h2>
+          <p style={{ margin: "0 0 16px", fontSize: 14, opacity: 0.85 }}>{loadError}</p>
+          <Link
+            href="/authoring"
+            style={{
+              display: "inline-block",
+              padding: "8px 16px",
+              borderRadius: 6,
+              background: "#fab982",
+              color: "#131524",
+              fontWeight: 700,
+              textDecoration: "none",
+              fontSize: 13,
+            }}
+          >
+            Back to My Projects
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (!projectId || !project) {
     return (
       <div
@@ -362,22 +465,48 @@ const AuthoringWorkspacePage: React.FC = () => {
             )}
 
             {selectedCardKey && (
-              <Link
-                href={`/try/${encodeURIComponent(selectedCardKey)}?projectId=${encodeURIComponent(
-                  project.id
-                )}`}
-                style={{
-                  fontSize: 12,
-                  padding: "4px 10px",
-                  borderRadius: 5,
-                  background: "#243b55",
-                  border: "1px solid #4a78a8",
-                  color: "#fff",
-                  textDecoration: "none",
-                }}
-              >
-                Share / Try Link
-              </Link>
+              <>
+                <button
+                  type="button"
+                  data-testid="toggle-share-project-btn"
+                  disabled={togglingShare}
+                  onClick={() => void handleToggleProjectSharing()}
+                  style={{
+                    fontSize: 12,
+                    padding: "4px 10px",
+                    borderRadius: 5,
+                    background: project.isShared ? "#2a6f4e" : "#2b2f4c",
+                    border: project.isShared ? "1px solid #48a97b" : "1px solid #474e7a",
+                    color: "#fff",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                  }}
+                >
+                  {togglingShare
+                    ? "Updating…"
+                    : project.isShared
+                    ? "Shared ✓ (Make Private)"
+                    : "Share Card"}
+                </button>
+
+                <Link
+                  href={`/try/${encodeURIComponent(selectedCardKey)}?projectId=${encodeURIComponent(
+                    project.id
+                  )}`}
+                  data-testid="open-shared-preview-link"
+                  style={{
+                    fontSize: 12,
+                    padding: "4px 10px",
+                    borderRadius: 5,
+                    background: "#243b55",
+                    border: "1px solid #4a78a8",
+                    color: "#fff",
+                    textDecoration: "none",
+                  }}
+                >
+                  Open Shared Preview
+                </Link>
+              </>
             )}
 
             <Link

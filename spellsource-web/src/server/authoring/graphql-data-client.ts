@@ -12,11 +12,13 @@ import type {
   CardsMap,
   GenerationContextJson,
   LiveSessionMode,
+  PlayableMatchSnapshot,
   ProjectScope,
   RevisionConflictPayload,
   RevisionSource,
   Rfc6902PatchOp,
   RogueEncounterSpec,
+  SharedAuthoringCardPreview,
   SnapshotCompatibilityMode,
   TestsMap,
 } from "../../lib/authoring-types";
@@ -350,9 +352,9 @@ export class AuthoringGraphQLDataClient {
 
   constructor(
     auth: AuthoringUserAuth,
-    options?: { endpoint?: string; fetchImpl?: typeof fetch }
+    options?: { endpoint?: string; fetchImpl?: typeof fetch; allowAnonymous?: boolean }
   ) {
-    if (!auth.userSub) {
+    if (!auth.userSub && !options?.allowAnonymous) {
       throw new Error("AuthoringGraphQLDataClient requires an authenticated userSub.");
     }
     this.auth = auth;
@@ -373,9 +375,10 @@ export class AuthoringGraphQLDataClient {
 
   async executeGraphQL<TData>(
     query: string,
-    variables?: Record<string, unknown>
+    variables?: Record<string, unknown>,
+    allowAnonymous = false
   ): Promise<TData> {
-    if (!this.auth.accessToken && process.env.KUBERNETES_SERVICE_HOST) {
+    if (!allowAnonymous && !this.auth.accessToken && process.env.KUBERNETES_SERVICE_HOST) {
       throw new Error("Missing Keycloak Bearer accessToken for RLS-enforced GraphQL operation.");
     }
 
@@ -431,6 +434,9 @@ export class AuthoringGraphQLDataClient {
               headRevisionId
               defaultStyleSheetArtHash
               defaultPaletteHexes
+              isShared
+              sharedCardKey
+              forkedFromProjectId
               isArchived
               createdAt
               updatedAt
@@ -480,6 +486,9 @@ export class AuthoringGraphQLDataClient {
               headRevisionId
               defaultStyleSheetArtHash
               defaultPaletteHexes
+              isShared
+              sharedCardKey
+              forkedFromProjectId
               isArchived
               createdAt
               updatedAt
@@ -1566,6 +1575,390 @@ export class AuthoringGraphQLDataClient {
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
     }
+  }
+
+  async setProjectSharing(params: {
+    projectId: string;
+    isShared: boolean;
+    sharedCardKey?: string | null;
+  }): Promise<AuthoringProject> {
+    try {
+      const data = await this.executeGraphQL<{
+        setAuthoringProjectSharing: {
+          authoringProject: AuthoringProject;
+        };
+      }>(
+        `mutation SetAuthoringProjectSharing($input: SetAuthoringProjectSharingInput!) {
+          setAuthoringProjectSharing(input: $input) {
+            authoringProject {
+              id
+              ownerSub
+              slug
+              title
+              scope
+              headRevisionId
+              isShared
+              sharedCardKey
+              forkedFromProjectId
+              isArchived
+              createdAt
+              updatedAt
+            }
+          }
+        }`,
+        {
+          input: {
+            pProjectId: params.projectId,
+            pIsShared: params.isShared,
+            pSharedCardKey: params.sharedCardKey ?? null,
+          },
+        }
+      );
+      return data.setAuthoringProjectSharing.authoringProject;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const proj = store.projects.get(params.projectId);
+      if (!proj || proj.ownerSub !== this.auth.userSub) {
+        throw new Error("Only the project owner can change sharing settings");
+      }
+      proj.isShared = params.isShared;
+      if (params.sharedCardKey) proj.sharedCardKey = params.sharedCardKey;
+      proj.updatedAt = new Date().toISOString();
+      return proj;
+    }
+  }
+
+  async getSharedCardPreview(params: {
+    projectId: string;
+    cardKey?: string | null;
+  }): Promise<SharedAuthoringCardPreview | null> {
+    try {
+      const data = await this.executeGraphQL<{
+        getSharedAuthoringCard?: SharedAuthoringCardPreview | null;
+      }>(
+        `query GetSharedAuthoringCard($projectId: UUID!, $cardKey: String) {
+          getSharedAuthoringCard(pProjectId: $projectId, pCardKey: $cardKey) {
+            projectId
+            projectTitle
+            scope
+            headRevisionId
+            revisionNumber
+            cardKey
+            cardDesc
+            cardsMap
+            isShared
+            canEditProject
+            viewerAuthenticated
+          }
+        }`,
+        {
+          projectId: params.projectId,
+          cardKey: params.cardKey ?? null,
+        },
+        true
+      );
+      const preview = data.getSharedAuthoringCard;
+      if (!preview || !preview.projectId) {
+        return null;
+      }
+      return preview;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      for (const [, store] of localStoresByTenant.entries()) {
+        const proj = store.projects.get(params.projectId);
+        if (!proj || proj.isArchived) continue;
+        const isOwner = Boolean(this.auth.userSub && proj.ownerSub === this.auth.userSub);
+        if (!proj.isShared && !isOwner) return null;
+        const rev = store.revisions.get(proj.headRevisionId);
+        if (!rev) return null;
+        const keys = Object.keys(rev.cardsMap);
+        const resolvedKey =
+          (params.cardKey && rev.cardsMap[params.cardKey] ? params.cardKey : undefined) ??
+          (proj.sharedCardKey && rev.cardsMap[proj.sharedCardKey] ? proj.sharedCardKey : undefined) ??
+          keys[0];
+        if (!resolvedKey) return null;
+        return {
+          projectId: proj.id,
+          projectTitle: proj.title,
+          scope: proj.scope,
+          headRevisionId: rev.id,
+          revisionNumber: rev.revisionNumber,
+          cardKey: resolvedKey,
+          cardDesc: rev.cardsMap[resolvedKey].cardDesc,
+          cardsMap: rev.cardsMap,
+          isShared: Boolean(proj.isShared),
+          canEditProject: isOwner,
+          viewerAuthenticated: Boolean(this.auth.userSub),
+        };
+      }
+      return null;
+    }
+  }
+
+  async forkSharedProject(params: {
+    sourceProjectId: string;
+    cardKey?: string | null;
+    newTitle?: string | null;
+  }): Promise<AuthoringProject> {
+    try {
+      const data = await this.executeGraphQL<{
+        forkSharedAuthoringProject: {
+          authoringProject: AuthoringProject & {
+            headRevision?: AuthoringRevision | null;
+          };
+        };
+      }>(
+        `mutation ForkSharedAuthoringProject($input: ForkSharedAuthoringProjectInput!) {
+          forkSharedAuthoringProject(input: $input) {
+            authoringProject {
+              id
+              ownerSub
+              slug
+              title
+              scope
+              headRevisionId
+              isShared
+              sharedCardKey
+              forkedFromProjectId
+              isArchived
+              createdAt
+              updatedAt
+              headRevision: authoringRevisionByHeadRevisionId {
+                id
+                projectId
+                revisionNumber
+                authorSub
+                source
+                summary
+                cardsMap
+                testsMap
+                validationStatus
+                createdAt
+              }
+            }
+          }
+        }`,
+        {
+          input: {
+            pSourceProjectId: params.sourceProjectId,
+            pCardKey: params.cardKey ?? null,
+            pNewTitle: params.newTitle ?? null,
+          },
+        }
+      );
+      const proj = data.forkSharedAuthoringProject.authoringProject;
+      return {
+        ...proj,
+        headRevision: proj.headRevision ?? undefined,
+        revisions: proj.headRevision ? [proj.headRevision] : [],
+      };
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const preview = await this.getSharedCardPreview({
+        projectId: params.sourceProjectId,
+        cardKey: params.cardKey,
+      });
+      if (!preview) {
+        throw new Error("Shared authoring project not found or private");
+      }
+      const created = await this.createProject({
+        title: params.newTitle || `${preview.cardDesc.name || preview.projectTitle} (Fork)`,
+        scope: preview.scope,
+        initialCardsMap: preview.cardsMap,
+      });
+      created.forkedFromProjectId = preview.projectId;
+      return created;
+    }
+  }
+
+  async startSharedAuthoringMatch(params: {
+    projectId?: string | null;
+    cardKey: string;
+  }): Promise<PlayableMatchSnapshot> {
+    const data = await this.executeGraphQL<{
+      startSharedAuthoringMatch: PlayableMatchSnapshot;
+    }>(
+      `mutation StartSharedAuthoringMatch($projectId: String, $cardKey: String!) {
+        startSharedAuthoringMatch(projectId: $projectId, cardKey: $cardKey) {
+          sessionId
+          gameId
+          playerKey
+          playerSecret
+          activeRevisionId
+          turnNumber
+          activePlayerId
+          gameOver {
+            localPlayerWon
+            winningPlayerId
+          }
+          gameState {
+            isLocalPlayerTurn
+            turnNumber
+            turnState
+            entities {
+              id
+              cardId
+              name
+              description
+              cardType
+              entityType
+              owner
+              manaCost
+              baseManaCost
+              attack
+              baseAttack
+              hp
+              baseHp
+              maxHp
+              armor
+              mana
+              maxMana
+              playable
+              taunt
+              location {
+                zone
+                player
+                index
+              }
+              art {
+                sprite {
+                  named
+                }
+              }
+            }
+          }
+          actions {
+            all {
+              action
+              actionType
+              sourceId
+              description
+              choices {
+                action
+                actionType
+                sourceId
+                description
+                targetKeyToActions {
+                  action
+                  target
+                  friendlyBattlefieldIndex
+                }
+              }
+              targetKeyToActions {
+                action
+                target
+                friendlyBattlefieldIndex
+              }
+            }
+          }
+        }
+      }`,
+      {
+        projectId: params.projectId ?? null,
+        cardKey: params.cardKey,
+      },
+      true
+    );
+    return data.startSharedAuthoringMatch;
+  }
+
+  async playAuthoringMatchAction(params: {
+    sessionId: string;
+    playerSecret: string;
+    actionIndex: number;
+  }): Promise<PlayableMatchSnapshot> {
+    const data = await this.executeGraphQL<{
+      playAuthoringMatchAction: PlayableMatchSnapshot;
+    }>(
+      `mutation PlayAuthoringMatchAction($sessionId: String!, $playerSecret: String!, $actionIndex: Int!) {
+        playAuthoringMatchAction(
+          sessionId: $sessionId
+          playerSecret: $playerSecret
+          actionIndex: $actionIndex
+        ) {
+          sessionId
+          gameId
+          turnNumber
+          activePlayerId
+          summary
+          gameOver {
+            localPlayerWon
+            winningPlayerId
+          }
+          gameState {
+            isLocalPlayerTurn
+            turnNumber
+            turnState
+            entities {
+              id
+              cardId
+              name
+              description
+              cardType
+              entityType
+              owner
+              manaCost
+              baseManaCost
+              attack
+              baseAttack
+              hp
+              baseHp
+              maxHp
+              armor
+              mana
+              maxMana
+              playable
+              taunt
+              location {
+                zone
+                player
+                index
+              }
+              art {
+                sprite {
+                  named
+                }
+              }
+            }
+          }
+          actions {
+            all {
+              action
+              actionType
+              sourceId
+              description
+              choices {
+                action
+                actionType
+                sourceId
+                description
+                targetKeyToActions {
+                  action
+                  target
+                  friendlyBattlefieldIndex
+                }
+              }
+              targetKeyToActions {
+                action
+                target
+                friendlyBattlefieldIndex
+              }
+            }
+          }
+        }
+      }`,
+      {
+        sessionId: params.sessionId,
+        playerSecret: params.playerSecret,
+        actionIndex: params.actionIndex,
+      },
+      true
+    );
+    return {
+      ...data.playAuthoringMatchAction,
+      playerSecret: params.playerSecret,
+    };
   }
 }
 

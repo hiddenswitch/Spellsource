@@ -67,6 +67,7 @@ public final class AuthoringMatchManager {
 	private static final ConcurrentHashMap<String, StoredRevision> IN_MEMORY_REVISIONS = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, String> IN_MEMORY_PROJECT_HEAD = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, String> IN_MEMORY_PROJECT_OWNER = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, Boolean> IN_MEMORY_PROJECT_SHARED = new ConcurrentHashMap<>();
 
 	private AuthoringMatchManager() {
 	}
@@ -143,6 +144,10 @@ public final class AuthoringMatchManager {
 		}
 	}
 
+	public static void setProjectSharedForTesting(@NotNull String projectId, boolean isShared) {
+		IN_MEMORY_PROJECT_SHARED.put(projectId, isShared);
+	}
+
 	public static void clearInMemoryStateForTesting() {
 		for (var s : SESSIONS_BY_ID.values()) {
 			s.close();
@@ -153,6 +158,7 @@ public final class AuthoringMatchManager {
 		IN_MEMORY_REVISIONS.clear();
 		IN_MEMORY_PROJECT_HEAD.clear();
 		IN_MEMORY_PROJECT_OWNER.clear();
+		IN_MEMORY_PROJECT_SHARED.clear();
 	}
 
 	public static Future<AuthoringMatchConnection> startAuthoringMatch(
@@ -204,6 +210,140 @@ public final class AuthoringMatchManager {
 					})).compose(session -> persistLiveSessionAsync(session)
 							.map(v -> session.toConnectionPayload()));
 				});
+	}
+
+	public static Future<AuthoringMatchConnection> startSharedAuthoringMatch(
+			@Nullable String callerUserId,
+			@Nullable String projectId,
+			@NotNull String cardKey,
+			@Nullable CardCatalogue baseCatalogue
+	) {
+		if (cardKey.isBlank()) {
+			return Future.failedFuture("cardKey is required");
+		}
+		ClasspathCardCatalogue.INSTANCE.loadCardsFromPackage();
+		final CardCatalogue effectiveBase = baseCatalogue != null ? baseCatalogue : ClasspathCardCatalogue.INSTANCE;
+
+		return loadSharedProjectRevision(callerUserId, projectId, cardKey.trim(), effectiveBase)
+				.compose(rev -> Environment.executeBlocking(() -> {
+					var overlay = buildOverlayCatalogue(rev.draftCards(), effectiveBase);
+					Card targetCard;
+					try {
+						targetCard = overlay.getCardById(cardKey.trim());
+					} catch (Exception e) {
+						targetCard = null;
+					}
+					if (targetCard == null) {
+						throw new IllegalArgumentException("Shared card not found in catalogue: " + cardKey);
+					}
+
+					var rawHeroClass = targetCard.getDesc() != null ? targetCard.getDesc().getHeroClass() : null;
+					var heroClass = (rawHeroClass != null
+							&& !rawHeroClass.isBlank()
+							&& !HeroClass.ANY.equals(rawHeroClass)
+							&& !HeroClass.INHERIT.equals(rawHeroClass))
+							? rawHeroClass
+							: HeroClass.BLUE;
+
+					int startMana = Math.max(1, Math.min(10, targetCard.getBaseManaCost()));
+					var handIds = new JsonArray();
+					var equipIds = new JsonArray();
+					if (targetCard.getCardType() == CardType.HERO_POWER || targetCard.getCardType() == CardType.CLASS || targetCard.getCardType() == CardType.FORMAT) {
+						equipIds.add(targetCard.getCardId());
+					} else {
+						handIds.add(targetCard.getCardId());
+					}
+					var fillerDeck = buildFallbackDeckIds(heroClass, rev.draftCards(), overlay, 16);
+					for (int i = 0; i < Math.min(2, fillerDeck.size()); i++) {
+						handIds.add(fillerDeck.get(i));
+					}
+					var deckArr = new JsonArray();
+					for (var cid : fillerDeck) {
+						deckArr.add(cid);
+					}
+					var botDeck = buildFallbackDeckIds(HeroClass.RED, Map.of(), effectiveBase, 16);
+					var botHand = new JsonArray();
+					for (int i = 0; i < Math.min(3, botDeck.size()); i++) {
+						botHand.add(botDeck.get(i));
+					}
+					var botDeckArr = new JsonArray();
+					for (var cid : botDeck) {
+						botDeckArr.add(cid);
+					}
+
+					var scenarioJson = new JsonObject()
+							.put("seed", 1960L)
+							.put("player0", new JsonObject()
+									.put("heroClass", heroClass)
+									.put("mana", startMana)
+									.put("maxMana", startMana)
+									.put("handCardIds", handIds)
+									.put("equipmentCardIds", equipIds)
+									.put("deckCardIds", deckArr))
+							.put("player1", new JsonObject()
+									.put("heroClass", HeroClass.RED)
+									.put("mana", Math.max(1, startMana - 1))
+									.put("maxMana", Math.max(1, startMana - 1))
+									.put("handCardIds", botHand)
+									.put("deckCardIds", botDeckArr));
+
+					var sessionOwner = (callerUserId != null && callerUserId.equals(rev.ownerSub()) && projectId != null && !projectId.isBlank())
+							? callerUserId
+							: "ephemeral:" + UUID.randomUUID();
+					var ctx = buildScenarioContext(sessionOwner, scenarioJson, overlay);
+
+					var sessionId = UUID.randomUUID().toString();
+					var gameId = Long.toString(SYNTHETIC_GAME_ID_SEQ.incrementAndGet());
+					var playerKey = "authoring-shared-" + sessionId;
+					var playerSecret = UUID.randomUUID().toString();
+
+					var session = new LiveAuthoringSession(
+							sessionId,
+							gameId,
+							rev.projectId(),
+							rev.revisionId(),
+							null,
+							sessionOwner,
+							playerKey,
+							playerSecret,
+							AuthoringMatchMode.BOT,
+							null,
+							"Shared card preview match (" + targetCard.getName() + ")",
+							ctx,
+							overlay,
+							rev.draftCards(),
+							scenarioJson,
+							true
+					);
+
+					SESSIONS_BY_ID.put(sessionId, session);
+					SESSIONS_BY_GAME_ID.put(gameId, session);
+					session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null);
+					session.awaitQuiescent(10_000L);
+					return session;
+				})).compose(session -> persistLiveSessionAsync(session)
+						.map(v -> session.toConnectionPayload()));
+	}
+
+	public static Future<AuthoringMatchSteerResult> playAuthoringMatchAction(
+			@Nullable String callerUserId,
+			@NotNull String sessionId,
+			@NotNull String playerSecret,
+			int actionIndex
+	) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		if (session == null) {
+			return Future.failedFuture("Authoring match session not found");
+		}
+		boolean secretValid = !playerSecret.isBlank() && Objects.equals(session.playerSecret, playerSecret);
+		boolean ownerValid = callerUserId != null && !session.ownerSub.startsWith("ephemeral:") && Objects.equals(session.ownerSub, callerUserId);
+		if (!secretValid && !ownerValid) {
+			return Future.failedFuture("Not authorized to act on authoring match session");
+		}
+		return Environment.executeBlocking(() -> {
+			session.submitPlayerAction(actionIndex);
+			return session.toSteerResult(true, "Executed action #" + actionIndex + " (Turn " + session.getTurnNumber() + ")");
+		}).compose(res -> persistLiveSessionAsync(session).map(v -> res));
 	}
 
 	public static Future<AuthoringMatchSteerResult> steerAuthoringMatch(
@@ -387,6 +527,90 @@ public final class AuthoringMatchManager {
 			out.put(e.getKey(), new JsonObject().put("cardDesc", new JsonObject(Json.encode(e.getValue()))));
 		}
 		return out;
+	}
+
+	private static Future<StoredRevision> loadSharedProjectRevision(
+			@Nullable String callerUserId,
+			@Nullable String projectId,
+			@NotNull String cardKey,
+			@NotNull CardCatalogue effectiveBase
+	) {
+		if (projectId == null || projectId.isBlank()) {
+			return Future.succeededFuture(new StoredRevision(
+					"catalog-" + cardKey,
+					"catalog",
+					callerUserId != null ? callerUserId : "ephemeral:catalog",
+					Map.of(),
+					null
+			));
+		}
+
+		var knownOwner = IN_MEMORY_PROJECT_OWNER.get(projectId);
+		if (knownOwner != null) {
+			boolean isShared = Boolean.TRUE.equals(IN_MEMORY_PROJECT_SHARED.get(projectId));
+			boolean isOwner = callerUserId != null && knownOwner.equals(callerUserId);
+			if (!isShared && !isOwner) {
+				return Future.failedFuture("Shared authoring card not found or project is private");
+			}
+			var headRevId = IN_MEMORY_PROJECT_HEAD.get(projectId);
+			var stored = headRevId != null ? IN_MEMORY_REVISIONS.get(projectId + ":" + headRevId) : null;
+			if (stored == null) {
+				return Future.failedFuture("Shared authoring revision not found");
+			}
+			return Future.succeededFuture(stored);
+		}
+
+		if (Vertx.currentContext() == null || Environment.sqlClient() == null) {
+			return Future.failedFuture("Shared authoring project not found: " + projectId);
+		}
+
+		UUID projectUuid;
+		try {
+			projectUuid = UUID.fromString(projectId.trim());
+		} catch (IllegalArgumentException e) {
+			return Future.failedFuture("Invalid shared project UUID: " + projectId);
+		}
+
+		String sql = """
+				SELECT p.owner_sub,
+				       p.is_shared,
+				       r.id AS revision_id,
+				       r.cards_map,
+				       r.encounter_spec,
+				       ($2::text IS NOT NULL AND EXISTS (
+				         SELECT 1 FROM spellsource.authoring_project_members m
+				         WHERE m.project_id = p.id AND m.user_sub = $2::text
+				       )) AS is_member
+				FROM spellsource.authoring_projects p
+				JOIN spellsource.authoring_revisions r ON r.id = p.head_revision_id
+				WHERE p.id = $1 AND p.is_archived = false
+				""";
+
+		return Environment.sqlClient()
+				.preparedQuery(sql)
+				.execute(Tuple.of(projectUuid, callerUserId))
+				.compose(rows -> {
+					if (rows.size() == 0) {
+						return Future.failedFuture("Shared authoring project not found");
+					}
+					var row = rows.iterator().next();
+					var ownerSub = row.getString("owner_sub");
+					boolean isShared = Boolean.TRUE.equals(row.getBoolean("is_shared"));
+					boolean isMember = Boolean.TRUE.equals(row.getBoolean("is_member"));
+					boolean isOwner = callerUserId != null && callerUserId.equals(ownerSub);
+					if (!isShared && !isOwner && !isMember) {
+						return Future.failedFuture("Shared authoring card not found or project is private");
+					}
+					var revId = row.getUUID("revision_id").toString();
+					var draftCards = parseCardsMap(row.getJsonObject("cards_map"));
+					return Future.succeededFuture(new StoredRevision(
+							projectId.trim(),
+							revId,
+							ownerSub,
+							draftCards,
+							row.getJsonObject("encounter_spec")
+					));
+				});
 	}
 
 	private static Future<StoredRevision> loadProjectRevision(
@@ -1559,22 +1783,45 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		private GameState toGraphQLGameState() {
+		private record SnapshotGraphQLBundle(GameState gameState, @Nullable GameActions actions, @Nullable GameOver gameOver) {
+		}
+
+		private SnapshotGraphQLBundle toGraphQLBundle() {
 			stateLock.lock();
 			try {
-				var protoState = UnityClientBehaviour.getClientGameState(0, context.getGameStateCopy()).build();
-				var msg = Spellsource.ServerToClientMessage.newBuilder()
+				var stateCopy = context.getGameStateCopy();
+				var protoState = UnityClientBehaviour.getClientGameState(0, stateCopy);
+				var msgBuilder = Spellsource.ServerToClientMessage.newBuilder()
 						.setMessageType(MessageType.ON_UPDATE)
 						.setLocalPlayerId(0)
-						.setGameState(protoState)
-						.build();
-				return GraphQLGameBridge.toGraphQL(msg).getGameState();
+						.setGameState(protoState);
+
+				if (context.updateAndGetGameOver()) {
+					var go = Spellsource.GameOver.newBuilder()
+							.setLocalPlayerWon(context.getWinner() != null && context.getWinner().getId() == 0);
+					if (context.getWinner() != null) {
+						go.setWinningPlayerId(context.getWinner().getId());
+					}
+					msgBuilder.setMessageType(MessageType.ON_GAME_END).setGameOver(go);
+				} else if (context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()) {
+					var valid = player0Behaviour.getPendingActions();
+					for (int i = 0; i < valid.size(); i++) {
+						valid.get(i).setId(i);
+					}
+					var working = GameContext.fromState(stateCopy);
+					msgBuilder.setMessageType(MessageType.ON_REQUEST_ACTION)
+							.setActions(ModelConversions.getClientActions(working, valid, 0));
+				}
+
+				var gqlMsg = GraphQLGameBridge.toGraphQL(msgBuilder.build());
+				return new SnapshotGraphQLBundle(gqlMsg.getGameState(), gqlMsg.getActions(), gqlMsg.getGameOver());
 			} finally {
 				stateLock.unlock();
 			}
 		}
 
 		AuthoringMatchConnection toConnectionPayload() {
+			var bundle = toGraphQLBundle();
 			return new AuthoringMatchConnection.Builder()
 					.setSessionId(sessionId)
 					.setGameId(gameId)
@@ -1585,11 +1832,14 @@ public final class AuthoringMatchManager {
 					.setBehavioralDiffSummary(behavioralDiffSummary)
 					.setTurnNumber(context.getTurn())
 					.setActivePlayerId(context.getActivePlayerId())
-					.setGameState(toGraphQLGameState())
+					.setGameState(bundle.gameState())
+					.setActions(bundle.actions())
+					.setGameOver(bundle.gameOver())
 					.build();
 		}
 
 		AuthoringMatchSteerResult toSteerResult(boolean applied, String summary) {
+			var bundle = toGraphQLBundle();
 			return new AuthoringMatchSteerResult.Builder()
 					.setSessionId(sessionId)
 					.setGameId(gameId)
@@ -1599,7 +1849,9 @@ public final class AuthoringMatchManager {
 					.setTurnNumber(context.getTurn())
 					.setActivePlayerId(context.getActivePlayerId())
 					.setSummary(summary)
-					.setGameState(toGraphQLGameState())
+					.setGameState(bundle.gameState())
+					.setActions(bundle.actions())
+					.setGameOver(bundle.gameOver())
 					.build();
 		}
 
@@ -1858,7 +2110,9 @@ public final class AuthoringMatchManager {
 	// ─── Best-Effort Database Persistence When Vert.x SQL Pool Is Active ───────
 
 	private static Future<Void> persistLiveSessionAsync(LiveAuthoringSession session) {
-		if (Vertx.currentContext() == null || IN_MEMORY_PROJECT_OWNER.containsKey(session.projectId)) {
+		if (Vertx.currentContext() == null
+				|| IN_MEMORY_PROJECT_OWNER.containsKey(session.projectId)
+				|| session.ownerSub.startsWith("ephemeral:")) {
 			return Future.succeededFuture();
 		}
 		var client = Environment.sqlClient();
