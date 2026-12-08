@@ -21,6 +21,10 @@ export default forwardRef<SimpleReactBlocklyRef, SimpleReactBlocklyProps>((props
   const [choosingActions, setChoosingActions] = useState(false);
 
   const options = props.workspaceConfiguration;
+  const changeListener = useRef(props.workspaceDidChange);
+  useEffect(() => {
+    changeListener.current = props.workspaceDidChange;
+  }, [props.workspaceDidChange]);
 
   const refreshWorkspace = () => {
     if (!ref || typeof ref === "function") return;
@@ -31,7 +35,7 @@ export default forwardRef<SimpleReactBlocklyRef, SimpleReactBlocklyProps>((props
     workspace.dispose();
     const newWorkspace = Blockly.inject(innerBlocklyDiv.current!, props.workspaceConfiguration);
     workspaceRef.current = newWorkspace;
-    newWorkspace.addChangeListener(props.workspaceDidChange);
+    newWorkspace.addChangeListener(() => changeListener.current());
     Blockly.serialization.workspaces.load(state, newWorkspace);
     newWorkspace.setScale(scale);
     props.init?.(newWorkspace);
@@ -45,7 +49,7 @@ export default forwardRef<SimpleReactBlocklyRef, SimpleReactBlocklyProps>((props
   useEffect(() => {
     const workspace = Blockly.inject(innerBlocklyDiv.current!, props.workspaceConfiguration);
     workspaceRef.current = workspace;
-    workspace.addChangeListener(props.workspaceDidChange);
+    workspace.addChangeListener(() => changeListener.current());
     props.init?.(workspace);
 
     const state = { workspace, innerBlocklyDiv: innerBlocklyDiv.current, refreshWorkspace };

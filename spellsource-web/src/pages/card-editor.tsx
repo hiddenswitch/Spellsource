@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@apollo/client/react";
-import React, { createContext, useMemo, useRef } from "react";
+import React, { createContext, useEffect, useMemo, useRef, useState } from "react";
 import Layout from "../components/card-editor-layout";
 import * as styles from "../templates/template-styles.module.scss";
 import { GetStaticPropsContext, InferGetStaticPropsType } from "next";
@@ -41,7 +41,9 @@ export const BlocklyDataContext = createContext({ ready: false } as InferGetStat
 });
 
 const CardEditor = (props: InferGetStaticPropsType<typeof getStaticProps>) => {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   const userId = session?.token?.sub ?? "";
 
   const catalogue = useQuery(GetCatalogueCardsDocument);
@@ -73,7 +75,7 @@ const CardEditor = (props: InferGetStaticPropsType<typeof getStaticProps>) => {
   const getGeneratedArt = useQuery(GetGeneratedArtDocument);
   const generatedArt = (getGeneratedArt.data?.allGeneratedArts?.nodes ?? []).flatMap((f) => (!!f ? [f] : []));
 
-  const ready = Object.values(classes).length > 0 && getGeneratedArt.data && typeof window !== "undefined";
+  const ready = mounted && status !== "loading";
 
   const myCards = useMemo(
     () =>
