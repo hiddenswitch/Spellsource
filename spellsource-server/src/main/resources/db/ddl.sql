@@ -998,7 +998,9 @@ CREATE TABLE spellsource.rogue_choice (
     index integer DEFAULT 0 NOT NULL,
     can_reroll boolean DEFAULT false NOT NULL,
     repopulate boolean DEFAULT false NOT NULL,
-    type spellsource.rogue_choice_type DEFAULT 'STANDARD'::spellsource.rogue_choice_type NOT NULL
+    type spellsource.rogue_choice_type DEFAULT 'STANDARD'::spellsource.rogue_choice_type NOT NULL,
+    pack_size integer DEFAULT 1 NOT NULL,
+    CONSTRAINT rogue_choice_pack_size CHECK (pack_size = 1 OR (pack_size BETWEEN 3 AND 5 AND type = 'STANDARD' AND can_pick = 1 AND NOT repopulate AND cardinality(cards) = 3 * pack_size))
 );
 
 
@@ -1009,6 +1011,8 @@ ALTER TABLE spellsource.rogue_choice OWNER TO admin;
 --
 
 COMMENT ON TABLE spellsource.rogue_choice IS '@omit create,update,delete';
+
+COMMENT ON COLUMN spellsource.rogue_choice.pack_size IS 'Number of consecutive cards awarded together. Individual rewards have a pack size of one.';
 
 
 --

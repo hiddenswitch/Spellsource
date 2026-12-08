@@ -41,6 +41,7 @@ import static net.demilich.metastone.game.GameContext.PLAYER_1;
 public class RogueManager {
 
 	public static final int WIN_COUNT = 8;
+	private static final int REWARD_PACK_COUNT = 3;
 
 	public static final SqlCachedCardCatalogue cardCatalogue = new SqlCachedCardCatalogue();
 
@@ -117,9 +118,7 @@ public class RogueManager {
 			context.setActivePlayerId(player.getId());
 			context.getLogic().getRandom().setState(seedState);
 
-			for (var index : choices) {
-				var cardId = choice.getCards()[index];
-
+			for (String cardId : selectedRewardCards(choice, choices)) {
 				var card = cardCatalogue.getCardById(cardId);
 				card.setId(context.getLogic().generateId());
 				card.setOwner(PLAYER_1);
@@ -172,6 +171,17 @@ public class RogueManager {
 			(newChoice == null || newChoice.getId() == null) ? RogueRunState.PRE_MATCH : RogueRunState.CHOICE).set(ROGUE_RUN.SEED_STATE, finalSeedState)));
 
 		return Future.succeededFuture(rogueRun.getId());
+	}
+
+	private static List<String> selectedRewardCards(RogueChoice choice, List<Integer> selections) {
+		var cards = Arrays.asList(choice.getCards());
+		var result = new ArrayList<String>();
+		int packSize = choice.getPackSize();
+		for (int index : selections) {
+			int start = index - index % packSize;
+			result.addAll(cards.subList(start, start + packSize));
+		}
+		return result;
 	}
 
 	public static Future<RogueChoice> currentRogueChoice(long rogueId) {
@@ -228,6 +238,9 @@ public class RogueManager {
 		var newChoices =
 			getCardChoices(random, rogueRun.getHeroClass(), choice.getType(), choice.getCards().length, deck).toArray(String[]::new);
 
+		if (choice.getPackSize() > 1 && newChoices.length != choice.getCards().length) {
+			return Future.failedFuture("The available cards cannot fill these reward packs");
+		}
 		await(updateRogueChoice(choiceId, c -> c.set(ROGUE_CHOICE.CARDS, newChoices)));
 		await(updateRogueRun(rogueRun.getId(),
 			r -> r.set(ROGUE_RUN.GOLD, rogueRun.getGold() - cost).set(ROGUE_RUN.SEED_STATE, random.getState())));
@@ -305,9 +318,19 @@ public class RogueManager {
 				await(addNewRogueChoice(r -> r.setType(RogueChoiceType.EQUIPMENT).setRogueRun(rogueRun.getId()).setIndex(0).setCards(equipment.toArray(String[]::new)).setCanPick(1)));
 			}
 
-			var cards = getCardChoices(random, rogueRun.getHeroClass(), RogueChoiceType.STANDARD, 3, deck);
-			if (!cards.isEmpty()) {
-				await(addNewRogueChoice(r -> r.setType(RogueChoiceType.STANDARD).setRogueRun(rogueRun.getId()).setIndex(1).setCards(cards.toArray(String[]::new)).setCanPick(3).setRepopulate(true).setCanReroll(true)));
+			int desiredPackSize = 3 + random.nextInt(3);
+			var cards = getCardChoices(random, rogueRun.getHeroClass(), RogueChoiceType.STANDARD,
+				REWARD_PACK_COUNT * desiredPackSize, deck);
+			int packSize = cards.size() / REWARD_PACK_COUNT;
+			if (packSize >= 3) {
+				var offered = cards.subList(0, REWARD_PACK_COUNT * packSize).toArray(String[]::new);
+				await(addNewRogueChoice(r -> r.setType(RogueChoiceType.STANDARD).setRogueRun(rogueRun.getId())
+					.setIndex(1).setCards(offered).setPackSize(packSize).setCanPick(1).setCanReroll(true)));
+			} else if (!cards.isEmpty()) {
+				// Restricted formats with fewer than nine eligible cards still offer individual rewards.
+				var offered = cards.stream().limit(3).toArray(String[]::new);
+				await(addNewRogueChoice(r -> r.setType(RogueChoiceType.STANDARD).setRogueRun(rogueRun.getId())
+					.setIndex(1).setCards(offered).setCanPick(offered.length).setRepopulate(true).setCanReroll(true)));
 			}
 
 			await(Environment.withDslContext(dsl -> dsl.update(CARDS_IN_DECK).set(CARDS_IN_DECK.CARD_ID,

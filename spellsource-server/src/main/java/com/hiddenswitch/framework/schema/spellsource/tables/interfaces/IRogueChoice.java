@@ -98,6 +98,20 @@ public interface IRogueChoice extends VertxPojo, Serializable {
      */
     public RogueChoiceType getType();
 
+    /**
+     * Setter for <code>spellsource.rogue_choice.pack_size</code>. Number of
+     * consecutive cards awarded together. Individual rewards have a pack size
+     * of one.
+     */
+    public IRogueChoice setPackSize(Integer value);
+
+    /**
+     * Getter for <code>spellsource.rogue_choice.pack_size</code>. Number of
+     * consecutive cards awarded together. Individual rewards have a pack size
+     * of one.
+     */
+    public Integer getPackSize();
+
     // -------------------------------------------------------------------------
     // FROM and INTO
     // -------------------------------------------------------------------------
@@ -124,6 +138,7 @@ public interface IRogueChoice extends VertxPojo, Serializable {
                 setOrThrow(this::setCanReroll,json::getBoolean,"can_reroll","java.lang.Boolean");
                 setOrThrow(this::setRepopulate,json::getBoolean,"repopulate","java.lang.Boolean");
                 setOrThrow(this::setType,key -> java.util.Arrays.stream(com.hiddenswitch.framework.schema.spellsource.enums.RogueChoiceType.values()).filter(td -> td.getLiteral().equals(json.getString(key))).findFirst().orElse(null),"type","com.hiddenswitch.framework.schema.spellsource.enums.RogueChoiceType");
+                setOrThrow(this::setPackSize,json::getInteger,"pack_size","java.lang.Integer");
                 return this;
         }
 
@@ -139,6 +154,7 @@ public interface IRogueChoice extends VertxPojo, Serializable {
                 json.put("can_reroll",getCanReroll());
                 json.put("repopulate",getRepopulate());
                 json.put("type",getType()==null?null:getType().getLiteral());
+                json.put("pack_size",getPackSize());
                 return json;
         }
 
