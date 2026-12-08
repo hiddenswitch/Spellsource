@@ -89,7 +89,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 	 Zones.SECRET, Zones.QUEST, Zones.HERO_POWER, Zones.HERO, Zones.WEAPON, Zones.DISCOVER, Zones.REMOVED_FROM_PLAY,
 	  Zones.SET_ASIDE_ZONE, Zones.ENCHANTMENT, Zones.PLAYER};
 	/**
-	 * The maximum number of {@link Minion} entities that can be on a {@link Zones#BATTLEFIELD}.
+	 * The default maximum number of {@link Minion} entities on one battlefield.
 	 */
 	public static final int MAX_MINIONS = 7;
 	/**
@@ -781,6 +781,9 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 			&& card.getOwner() != Entity.NO_OWNER) {
 			return false;
 		}
+		if (isCardType(card.getCardType(), CardType.MINION) && !canSummonMoreMinions(player)) {
+			return false;
+		}
 		var manaCost = getModifiedManaCost(player, card);
 
 		var costAuras = SpellUtils.getAuras(context, playerId, CardCostInsteadAura.class);
@@ -830,8 +833,6 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 			}
 
 			return card.canBeCast(context, player);
-		} else if (isCardType(card.getCardType(), CardType.MINION)) {
-			return canSummonMoreMinions(player);
 		}
 
 		if (isCardType(card.getCardType(), CardType.SPELL)) {
@@ -898,6 +899,13 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 			&& player.getQuests().stream().map(Quest::getSourceCard).map(Card::getCardId).noneMatch(cid -> cid.equals(card.getCardId()));
 	}
 
+	/** Returns the battlefield capacity configured by the player's format rules. */
+	public int getMaxBoardSize(Player player) {
+		return player.getAttributes().containsKey(Attribute.MAX_BOARD_SIZE)
+			? Math.max(0, player.getAttributeValue(Attribute.MAX_BOARD_SIZE))
+			: MAX_MINIONS;
+	}
+
 	/**
 	 * Determines whether or not a player can summon more minions.
 	 *
@@ -905,7 +913,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 	 * @return {@code true} if the player can summon more minions.
 	 */
 	public boolean canSummonMoreMinions(Player player) {
-		return player.getMinions().size() < MAX_MINIONS;
+		return player.getMinions().size() < getMaxBoardSize(player);
 	}
 
 	/**
@@ -4941,9 +4949,8 @@ card.getZone());
 	 * must pay to summon the minion.
 	 * <p>
 	 * This method returns {@code false} if the summon failed, typically due to a rule violation. The caller is 
-	 * responsible for handling a failed summon. Summons can fail because players can normally have a maximum of
-	  * {@link #MAX_MINIONS} minions on the battlefield at any time. Once {@link #MAX_MINIONS} friendly minions are on 
-	  * the field, the player will not be able to summon further minions. Minion cards and summon effects such as 
+	 * responsible for handling a failed summon. A player can summon up to the limit returned by
+	 * {@link #getMaxBoardSize(Player)}. Minion cards and summon effects such as
 	 * Totemic Call will not be playable, and any minion Battlecries and Deathrattles that summon other minions will be
 	   * wasted.
 	 * <p>

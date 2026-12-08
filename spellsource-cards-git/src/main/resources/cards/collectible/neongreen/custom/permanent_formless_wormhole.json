@@ -22,12 +22,8 @@
       "eventTrigger": {
         "class": "BoardChangedTrigger",
         "fireCondition": {
-          "class": "MinionCountCondition",
-          "value": {
-            "class": "MaxBoardSizeValueProvider"
-          },
-          "operation": "EQUAL",
-          "targetPlayer": "SELF"
+          "class": "CanSummonCondition",
+          "invert": true
         }
       },
       "spell": {

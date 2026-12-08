@@ -1,0 +1,20 @@
+{
+  "name": "Six-Unit Battlefield",
+  "baseManaCost": 0,
+  "type": "ENCHANTMENT",
+  "heroClass": "ANY",
+  "rarity": "FREE",
+  "description": "Each player can have up to six units on the battlefield.",
+  "onInitialized": {
+    "class": "SetAttributeSpell",
+    "target": "FRIENDLY_PLAYER",
+    "attribute": "MAX_BOARD_SIZE",
+    "value": 6
+  },
+  "attributes": {
+    "HIDDEN": true
+  },
+  "collectible": false,
+  "set": "CORE",
+  "fileFormatVersion": 1
+}
