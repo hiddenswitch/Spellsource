@@ -1,6 +1,6 @@
 import React from 'react'
 import type { Entity } from '../../../__generated__/client'
-import { CardType } from '../../../__generated__/client'
+import { CardType, EntityType } from '../../../__generated__/client'
 import { StatBadge } from './stat-badge'
 import styles from './overlay.module.css'
 
@@ -42,6 +42,9 @@ export const CardTooltip: React.FC<CardTooltipProps> = ({ entity, mouseX, mouseY
       </div>
       {entity.description && (
         <div className={styles.tooltipDesc}>{entity.description}</div>
+      )}
+      {entity.entityType === EntityType.Hero && entity.tooltips.map(tooltip =>
+        <div className={styles.tooltipDesc} key={tooltip.text}>{tooltip.text.replace(/<\/?b>/gi, '')}</div>
       )}
       <div className={styles.tooltipStats}>
         {entity.manaCost !== undefined && entity.manaCost !== null && (

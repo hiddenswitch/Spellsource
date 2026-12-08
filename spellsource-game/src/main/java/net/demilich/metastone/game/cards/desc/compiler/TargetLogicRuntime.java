@@ -464,18 +464,10 @@ public final class TargetLogicRuntime {
 			targets.remove(source);
 			return targets;
 		});
-		register(EntityReference.FRIENDLY_SIGNATURE, (logic, context, player, source) -> {
-			if (player.getAttribute(Attribute.SIGNATURE) instanceof String sig) {
-				return singleTargetAsList(context.getCardById(sig));
-			}
-			return singleTargetAsList(context.getCardById(GameLogic.DEFAULT_SIGNATURE));
-		});
-		register(EntityReference.ENEMY_SIGNATURE, (logic, context, player, source) -> {
-			if (context.getOpponent(player).getAttribute(Attribute.SIGNATURE) instanceof String) {
-				return singleTargetAsList(context.getCardById((String) player.getAttribute(Attribute.SIGNATURE)));
-			}
-			return singleTargetAsList(context.getCardById(GameLogic.DEFAULT_SIGNATURE));
-		});
+		register(EntityReference.FRIENDLY_SIGNATURE, (logic, context, player, source) ->
+				singleTargetAsList(player.resolveSignature(context)));
+		register(EntityReference.ENEMY_SIGNATURE, (logic, context, player, source) ->
+				singleTargetAsList(context.getOpponent(player).resolveSignature(context)));
 		register(EntityReference.FRIENDLY_SECRETS, (logic, context, player, source) ->
 				new ArrayList<>(player.getSecrets()));
 		register(EntityReference.ENEMY_PERMANENTS, (logic, context, player, source) -> {

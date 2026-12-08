@@ -21,6 +21,7 @@ import net.demilich.metastone.game.logic.XORShiftRandom;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -376,6 +377,28 @@ public class GraphQLTests extends FrameworkTestBase {
 			var updatedCollection = updateRes.getJsonObject("data").getJsonObject("updateDeck").getJsonObject("collection");
 			assertEquals("Updated Deck", updatedCollection.getString("name"));
 			assertEquals(1, updatedCollection.getJsonArray("inventory").size(), "should have added one card");
+
+			for (var signature : List.of("token_berry", "spell_future_sight", "token_berry")) {
+				var result = await(graphql(webClient, """
+						mutation ChangeSignature($input: DecksUpdateInput!) {
+						  updateDeck(input: $input) { collection { playerEntityAttributes { attribute stringValue } } }
+						}""", new JsonObject().put("input", new JsonObject().put("deckId", deckId)
+						.put("setPlayerEntityAttribute", new JsonObject().put("attribute", "SIGNATURE")
+								.put("stringValue", signature))), token));
+				assertNull(result.getJsonArray("errors"), result::encode);
+				var attributes = result.getJsonObject("data").getJsonObject("updateDeck").getJsonObject("collection")
+						.getJsonArray("playerEntityAttributes");
+				assertEquals(1, attributes.size());
+				assertEquals(signature, attributes.getJsonObject(0).getString("stringValue"));
+			}
+			var cleared = await(graphql(webClient, """
+					mutation ClearSignature($input: DecksUpdateInput!) {
+					  updateDeck(input: $input) { collection { playerEntityAttributes { attribute } } }
+					}""", new JsonObject().put("input", new JsonObject().put("deckId", deckId)
+					.put("unsetPlayerEntityAttribute", "SIGNATURE")), token));
+			assertNull(cleared.getJsonArray("errors"), cleared::encode);
+			assertTrue(cleared.getJsonObject("data").getJsonObject("updateDeck").getJsonObject("collection")
+					.getJsonArray("playerEntityAttributes").isEmpty());
 		});
 	}
 

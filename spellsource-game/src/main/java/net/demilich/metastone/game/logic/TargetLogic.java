@@ -546,17 +546,9 @@ public class TargetLogic implements Serializable {
 			targets.remove(source);
 			return targets;
 		} else if (targetKey.equals(EntityReference.FRIENDLY_SIGNATURE)) {
-			if (player.getAttribute(Attribute.SIGNATURE) instanceof String) {
-				return singleTargetAsList(context.getCardById((String) player.getAttribute(Attribute.SIGNATURE)));
-			} else {
-				return singleTargetAsList(context.getCardById(GameLogic.DEFAULT_SIGNATURE));
-			}
+			return singleTargetAsList(player.resolveSignature(context));
 		} else if (targetKey.equals(EntityReference.ENEMY_SIGNATURE)) {
-			if (context.getOpponent(player).getAttribute(Attribute.SIGNATURE) instanceof String) {
-				return singleTargetAsList(context.getCardById((String) player.getAttribute(Attribute.SIGNATURE)));
-			} else {
-				return singleTargetAsList(context.getCardById(GameLogic.DEFAULT_SIGNATURE));
-			}
+			return singleTargetAsList(context.getOpponent(player).resolveSignature(context));
 		} else if (targetKey.equals(EntityReference.FRIENDLY_SECRETS)) {
 			return new ArrayList<>(player.getSecrets());
 		} else if (targetKey.equals(EntityReference.ENEMY_PERMANENTS)) {

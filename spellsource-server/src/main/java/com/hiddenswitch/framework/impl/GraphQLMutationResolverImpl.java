@@ -228,6 +228,10 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 							return Future.failedFuture("not authorized to edit this deck");
 						}
 
+						if (updateCommand.hasSetPlayerEntityAttribute() || !updateCommand.getUnsetPlayerEntityAttribute().isEmpty()) {
+							futs.add(queryExecutor.execute(dsl -> Legacy.deckAttributeUpdate(dsl, deckId, updateCommand)));
+						}
+
 						if (updateCommand.hasPushCardIds()) {
 							futs.add(queryExecutor.execute(dsl -> {
 								var insert = dsl.insertInto(com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK,
