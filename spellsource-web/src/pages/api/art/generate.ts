@@ -14,6 +14,7 @@ export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
   modelUri?: string;
   projectId?: string;
   styleSheetArtHash?: string;
+  referenceArtHash?: string;
   paletteHexes?: string[];
   async?: boolean;
 }
@@ -73,6 +74,7 @@ export async function enqueueFlux3RedisArtJob(
       backgroundSource: args.backgroundSource ?? "border",
       projection: args.projection ?? "orthogonal",
       styleSheetArtHash: args.styleSheetArtHash ?? "",
+      referenceArtHash: args.referenceArtHash ?? "",
       paletteHexes: args.paletteHexes ?? [],
       createdAt: new Date().toISOString(),
     };
