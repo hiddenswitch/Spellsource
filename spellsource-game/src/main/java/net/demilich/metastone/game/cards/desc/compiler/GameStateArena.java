@@ -739,6 +739,7 @@ public final class GameStateArena implements Serializable {
 	public void zoneExchange(int slot, int player, Zones zone, Entity entity1, Entity entity2) {
 		int i = zoneIndexOf(slot, player, zone, entity1);
 		int j = zoneIndexOf(slot, player, zone, entity2);
+		net.demilich.metastone.game.entities.minions.Minion.exchangeBattlefieldSlots(entity1, entity2);
 		unshareZone(slot);
 		Entity[] arr = zoneArrays[slot];
 		arr[i] = entity2;

@@ -202,6 +202,7 @@ public class EntityZone<E extends Entity> extends AbstractList<E> implements
 	protected void exchange(E entity1, E entity2) {
 		int i = entity1.getIndex();
 		int j = entity2.getIndex();
+		net.demilich.metastone.game.entities.minions.Minion.exchangeBattlefieldSlots(entity1, entity2);
 		internal.set(i, entity2);
 		internal.set(j, entity1);
 		internal.get(i).setEntityLocation(EntityLocation.of(zone, player, i));

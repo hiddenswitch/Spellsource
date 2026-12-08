@@ -18,6 +18,20 @@ public final class Minion extends Actor {
 		setSourceCard(sourceCard);
 	}
 
+	/** Physical slot for fixed battlefields, dense position on ordinary battlefields. */
+	public int getBattlefieldSlot() {
+		return hasAttribute(Attribute.BATTLEFIELD_SLOT) ? getAttributeValue(Attribute.BATTLEFIELD_SLOT) - 1 : getIndex();
+	}
+
+	public static void exchangeBattlefieldSlots(net.demilich.metastone.game.entities.Entity first, net.demilich.metastone.game.entities.Entity second) {
+		if (first instanceof Minion a && second instanceof Minion b && a.getZone() == Zones.BATTLEFIELD
+			&& (a.hasAttribute(Attribute.BATTLEFIELD_SLOT) || b.hasAttribute(Attribute.BATTLEFIELD_SLOT))) {
+			int slot = a.getBattlefieldSlot();
+			a.setAttribute(Attribute.BATTLEFIELD_SLOT, b.getBattlefieldSlot() + 1);
+			b.setAttribute(Attribute.BATTLEFIELD_SLOT, slot + 1);
+		}
+	}
+
 	@Override
 	public Minion clone() {
 		return (Minion) super.clone();

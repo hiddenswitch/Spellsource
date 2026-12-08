@@ -29,6 +29,17 @@ import java.util.Collection;
  * using {@link #PlayMinionCardAction(EntityReference, OpenerDesc)}.
  */
 public final class PlayMinionCardAction extends PlayCardAction implements OpenerOverridable {
+	private Integer battlefieldSlot;
+
+	@Override
+	public Integer getBattlefieldSlot() {
+		return battlefieldSlot;
+	}
+
+	public void setBattlefieldSlot(Integer battlefieldSlot) {
+		this.battlefieldSlot = battlefieldSlot;
+	}
+
 	private OpenerDesc opener;
 	private boolean resolveOpener = true;
 
@@ -61,7 +72,7 @@ public final class PlayMinionCardAction extends PlayCardAction implements Opener
 			context.getLogic().magnetize(playerId, card, (Minion) nextTo);
 		} else {
 			minion.getAttributes().remove(Attribute.MAGNETIC);
-			context.getLogic().summon(playerId, minion, card, index, getResolveOpener());
+			context.getLogic().summon(playerId, minion, card, index, getResolveOpener(), battlefieldSlot);
 		}
 	}
 
