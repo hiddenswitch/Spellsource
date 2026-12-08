@@ -14,16 +14,11 @@ const schemaRetryDelayMs = parseInt(process.env.SPELLSOURCE_SCHEMA_RETRY_DELAY_M
 // HTTP executor — used for queries and mutations.
 const httpExecutor = buildHTTPExecutor({
   endpoint: spellsourceEndpoint,
-  fetch: (url, init, context, info) => {
-    const req = context as AuthRequest;
-
-    if (req?.token && init) {
-      const headers = new Headers(init.headers);
-      headers.set("Authorization", `Bearer ${req.token}`);
-      init.headers = headers;
-    }
-
-    return fetch(url, init);
+  // Each upstream request must run with its caller's credentials.
+  deduplicateInflightRequests: false,
+  headers: (request): Record<string, string> => {
+    const token = (request?.context as AuthRequest | undefined)?.token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
   },
 });
 
