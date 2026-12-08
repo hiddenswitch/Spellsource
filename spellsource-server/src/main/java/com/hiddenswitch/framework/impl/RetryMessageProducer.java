@@ -49,6 +49,7 @@ public class RetryMessageProducer<T> implements MessageProducer<T> {
 	private Future<Void> write(QueueItem<T> item, int retries) {
 		return producer
 				.write(item.message)
+				.onSuccess(v -> advanceQueue(item, null))
 				.recover(t -> {
 					synchronized (this) {
 						if (shouldRetry(t, retries)) {
@@ -65,10 +66,6 @@ public class RetryMessageProducer<T> implements MessageProducer<T> {
 					}
 					advanceQueue(item, t);
 					return Future.failedFuture(t);
-				})
-				.compose(v -> {
-					advanceQueue(item, null);
-					return Future.succeededFuture();
 				});
 	}
 
