@@ -1906,6 +1906,7 @@ public class GameTests extends FrameworkTestBase {
 		var client1 = new Client(vertx);
 		var client2 = new Client(vertx);
 		var baselineDeploymentsRef = new AtomicInteger();
+		var baselineHostedGames = new AtomicInteger();
 		var deckIdRef = new AtomicReference<String>();
 		var clusteredGamesRef = new AtomicReference<ClusteredGames>();
 
@@ -1924,6 +1925,7 @@ public class GameTests extends FrameworkTestBase {
 				})
 				.compose(ignored -> {
 					baselineDeploymentsRef.set(vertx.deploymentIDs().size());
+					baselineHostedGames.set((int) io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
 					return client1.legacy().decksGetAll(Empty.getDefaultInstance());
 				})
 				.compose(decks -> {
@@ -1965,7 +1967,7 @@ public class GameTests extends FrameworkTestBase {
 					var liveDeployments = vertx.deploymentIDs().size();
 					testContext.verify(() -> {
 						assertEquals(1, clusteredGamesRef.get().getHostedGameCount());
-						assertEquals(1.0, io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
+						assertEquals(baselineHostedGames.get() + 1.0, io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
 						assertTrue(liveConsumers.size() >= 8,
 								"Expected at least 8 dynamic EventBus consumers during 2-player game, found: " + liveConsumers);
 						assertTrue(liveProducers >= 4,
@@ -1985,7 +1987,7 @@ public class GameTests extends FrameworkTestBase {
 				})
 				.onSuccess(ignored -> testContext.verify(() -> {
 					assertEquals(0, clusteredGamesRef.get().getHostedGameCount());
-					assertEquals(0.0, io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
+					assertEquals(baselineHostedGames.get(), io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
 				}))
 				// 2. Matchmaking enqueue + immediate cancellation: verify all matchmaking consumers and tickets are cleaned up
 				.compose(ignored -> {
