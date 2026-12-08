@@ -610,7 +610,9 @@ export class KubernetesAuthoringSandboxClient {
         })
       );
 
-      return JSON.parse(rawOut.split("\n")[0]) as T;
+      const result = JSON.parse(rawOut.split("\n")[0]);
+      if (result.ok === false) throw new Error(result.error || "Sandbox art operation failed.");
+      return result as T;
     }
 
     // Deterministic local dev fallback for `-cv3` prompt enhancement & `ParticleHierarchySpec`
@@ -628,42 +630,44 @@ export class KubernetesAuthoringSandboxClient {
       return { enhancedPrompt, verbatim: isVerbatim } as unknown as T;
     }
 
+    let args: Record<string, unknown>;
     if (call.toolName === "art_vfx_build_spell_hierarchy") {
-      const relative = "spellsource-authoring-sandbox/python";
-      const pythonRoot = [path.resolve(relative), path.resolve("..", relative)]
-        .find(dir => fs.existsSync(path.join(dir, "spellsource_art_mcp", "cli.py")));
-      if (!pythonRoot) throw new Error("The local Spellsource art tools are unavailable.");
       // Locally, accept inline project art only. Sandbox filesystem operations belong in the pod.
       const { name, effect_category, duration_seconds, palette_hexes, sprites } = call.arguments;
       const inputs = Array.isArray(sprites) ? sprites.map(sprite => {
         if (typeof sprite?.aseprite_base64 !== "string") throw new Error("Expected an inline Aseprite document.");
         return { name: sprite.name, aseprite_base64: sprite.aseprite_base64 };
       }) : undefined;
-      const request = JSON.stringify({ tool: call.toolName, arguments: {
-        name, effect_category, duration_seconds, palette_hexes, sprites: inputs,
-      } });
-      return new Promise<T>((resolve, reject) => {
-        const child = execFile("python3", ["-m", "spellsource_art_mcp.cli"], {
-          cwd: pythonRoot, timeout: 15000, maxBuffer: 16 * 1024 * 1024,
-        }, (err, stdout) => {
-          try {
-            const result = JSON.parse(stdout);
-            if (err || result.ok === false) throw new Error(result.error || "Local effect generation failed.");
-            resolve(result as T);
-          } catch (error) {
-            reject(error);
-          }
-        });
-        child.stdin?.on("error", reject);
-        child.stdin?.end(request + "\n");
-      });
+      args = { name, effect_category, duration_seconds, palette_hexes, sprites: inputs };
+    } else if (call.toolName.startsWith("art_pixel_") && typeof call.arguments.base64_png === "string" &&
+        !call.arguments.path && !call.arguments.output_png_path && !call.arguments.workspace_root) {
+      const { base64_png, scale, max_colors, mode, palette, frame_index,
+        expected_outline_hex, max_palette_colors } = call.arguments;
+      args = { base64_png, scale, max_colors, mode, palette, frame_index, expected_outline_hex, max_palette_colors };
+    } else {
+      throw new Error(`${call.toolName} requires the project sandbox. Local pixel tools accept inline PNG data.`);
     }
 
-    return {
-      ok: true,
-      toolName: call.toolName,
-      arguments: call.arguments,
-      sandboxBackend: "local-fallback",
-    } as unknown as T;
+    const relative = "spellsource-authoring-sandbox/python";
+    const pythonRoot = [path.resolve(relative), path.resolve("..", relative)]
+      .find(dir => fs.existsSync(path.join(dir, "spellsource_art_mcp", "cli.py")));
+    if (!pythonRoot) throw new Error("The local Spellsource art tools are unavailable.");
+    const request = JSON.stringify({ tool: call.toolName, arguments: args });
+    return new Promise<T>((resolve, reject) => {
+      const child = execFile("python3", ["-m", "spellsource_art_mcp.cli"], {
+        cwd: pythonRoot, timeout: 15000, maxBuffer: 16 * 1024 * 1024,
+      }, (err, stdout) => {
+        try {
+          if (!stdout.trim() && err) throw err;
+          const result = JSON.parse(stdout);
+          if (err || result.ok === false) throw new Error(result.error || "Local art operation failed.");
+          resolve(result as T);
+        } catch (error) {
+          reject(error);
+        }
+      });
+      child.stdin?.on("error", reject);
+      child.stdin?.end(request + "\n");
+    });
   }
 }
