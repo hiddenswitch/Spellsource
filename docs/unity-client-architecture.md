@@ -228,6 +228,10 @@ Simple controller that:
 3. Tracks which cards the player toggles for discard
 4. On confirm, calls `GameController.EndWithMulligan(discardedIndices)`
 
+The opening hand below shows selection and deselection in a constructed match. Click a card to mark it for replacement. Click it again to keep it. Press **Mulligan** to submit the marked cards together.
+
+![Opening hand with one card marked, then two, followed by deselection and a final single-card selection](images/mulligan-card-selection.gif)
+
 Auto-mulligan option exists (controlled by `m_AutoMulligan` flag on GameController) that immediately accepts the starting hand.
 
 ---
