@@ -293,6 +293,9 @@ public class RogueRunTests extends FrameworkTestBase {
 			var run1Cards = await(Environment.callRoutine(Routines.getCardsInDeck(run1.getDeck())).execute(row -> row.getString(0)));
 			var run2Cards = await(Environment.callRoutine(Routines.getCardsInDeck(run2.getDeck())).execute(row -> row.getString(0)));
 			assertTrue(run1Cards.contains("level_2"), "Run 1 should advance to level_2");
+			var opponentCards = await(Environment.callRoutine(Routines.getCardsInDeck(run1.getOpponentDeck())).execute(row -> row.getString(0)));
+			assertEquals(List.of("level_2"), opponentCards.stream().filter(card -> card.startsWith("level_")).toList(),
+					"The next boss should play at the new encounter level");
 			assertTrue(run2Cards.contains("level_1"), "Run 2 must still have level_1 (not overwritten by Run 1's progressRun)");
 			assertFalse(run2Cards.contains("level_2"), "Run 2 must not be corrupted with level_2");
 
