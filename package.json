@@ -15,8 +15,8 @@
   "resolutions": {
     "blockly": "10.0.0",
     "graphql": "16.14.2",
-    "@types/node": "26.6.5",
-    "@types/react": "19.3.0",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "typescript": "5.9.3",
     "postgraphile": "5.1.5",
@@ -28,7 +28,7 @@
     "typescript": "5.9.3"
   },
   "devDependencies": {
-    "@types/node": "26.6.5",
+    "@types/node": "26.6.11",
     "ts-node": "^10.9.2"
   },
   "packageManager": "yarn@4.18.1",

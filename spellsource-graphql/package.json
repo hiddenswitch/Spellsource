@@ -11,7 +11,7 @@
   "author": "Benjamin Berman",
   "license": "AGPL-3.0-or-later",
   "dependencies": {
-    "@apollo/server": "5.5.1",
+    "@apollo/server": "5.5.4",
     "@as-integrations/express5": "1.1.2",
     "@graphql-tools/schema": "11.0.6",
     "@graphql-tools/stitch": "10.4.0",
@@ -39,6 +39,7 @@
     "@types/cors": "^2.8.14",
     "@types/express": "5.0.6",
     "@types/jsonwebtoken": "^9",
+    "@types/node": "26.6.11",
     "@types/ws": "^8",
     "nodemon": "^3.1.9",
     "ts-node": "^10.9.1",
