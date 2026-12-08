@@ -59,6 +59,11 @@ export async function enqueueFlux3RedisArtJob(
   await pubClient.connect();
 
   try {
+    const references = new Set([args.referenceArtHash, args.styleSheetArtHash].filter(Boolean));
+    const styleSheetS3Keys = Array.from(references, hash => {
+      if (typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash)) throw new Error("Invalid art reference hash");
+      return `sha256/${hash.toLowerCase()}.png`;
+    });
     const payload = {
       jobId,
       userSub: args.userSub ?? "anonymous",
@@ -69,6 +74,9 @@ export async function enqueueFlux3RedisArtJob(
       cfg: 1.0,
       batchSize,
       seed: numericSeed,
+      styleSheetS3Keys,
+      prompt: (args.positiveText ?? "").trim(),
+      negative_prompt: (args.negativeText ?? "").trim(),
       positivePrompt: (args.positiveText ?? "").trim(),
       negativePrompt: (args.negativeText ?? "").trim(),
       backgroundSource: args.backgroundSource ?? "border",
@@ -100,34 +108,41 @@ export async function enqueueFlux3RedisArtJob(
     const channel = `${ART_EVENTS_CHANNEL_PREFIX}:${jobId}`;
     const timeoutMs = args.timeoutMs ?? 90_000;
 
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      await subClient.subscribe(channel, ART_EVENTS_CHANNEL_PREFIX);
       const completionPromise = new Promise<RedisArtJobResult>((resolve, reject) => {
-        const timer = setTimeout(() => {
+        timer = setTimeout(() => {
           reject(new GraphQLError(`Timed out waiting for flux3-pixel job ${jobId}`));
         }, timeoutMs);
 
         subClient.on("message", (ch, rawMessage) => {
-          if (ch !== channel) return;
           try {
             const parsed = JSON.parse(rawMessage) as {
+              job_id?: string;
+              event?: string;
+              variations?: { sha256: string; art_url: string; seed: number; rank_score?: number }[];
               status?: string;
               urls?: string[];
               items?: RedisArtJobResult["items"];
               error?: string;
             };
-            if (parsed.status === "COMPLETED") {
-              clearTimeout(timer);
+            if (ch === ART_EVENTS_CHANNEL_PREFIX && parsed.job_id !== jobId) return;
+            const status = parsed.event ?? parsed.status;
+            if (status === "COMPLETED") {
+              const items = parsed.items ?? parsed.variations?.map(v => ({
+                sha256: v.sha256, url: v.art_url, seed: v.seed, rankScore: v.rank_score,
+              }));
               const urls =
                 parsed.urls ??
-                (parsed.items ?? []).map((item) => item.url || `/art/${item.sha256}.png`);
+                (items ?? []).map((item) => item.url || `/art/${item.sha256}.png`);
               resolve({
                 jobId,
                 status: "COMPLETED",
                 urls,
-                items: parsed.items,
+                items,
               });
-            } else if (parsed.status === "FAILED") {
-              clearTimeout(timer);
+            } else if (status === "FAILED") {
               reject(new GraphQLError(parsed.error || "flux3-pixel generation failed"));
             }
           } catch {
@@ -136,18 +151,11 @@ export async function enqueueFlux3RedisArtJob(
         });
       });
 
-      await subClient.subscribe(channel);
-      await pubClient.xadd(
-        ART_JOBS_STREAM_KEY,
-        "*",
-        "job_id",
-        jobId,
-        "payload",
-        JSON.stringify(payload)
-      );
-
-      return await completionPromise;
+      const submission = pubClient.xadd(ART_JOBS_STREAM_KEY, "*", "job_id", jobId, "payload", JSON.stringify(payload));
+      const [, result] = await Promise.all([submission, completionPromise]);
+      return result;
     } finally {
+      clearTimeout(timer);
       await subClient.quit().catch(() => undefined);
     }
   } finally {

@@ -289,7 +289,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
             modelUri,
             projection,
             backgroundSource,
-            rankScore: item.rankScore ?? 0.99,
+            rankScore: item.rankScore,
             createdAt: new Date().toISOString(),
           }));
           if (!rawItems.length) throw new Error("Art worker returned no image assets");

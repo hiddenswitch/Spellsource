@@ -103,6 +103,14 @@ public final class ArtBrokerService {
 					"Canvas dimensions (%dx%d at %dx scale) must be multiples of 16", artW * scale, artH * scale, scale));
 		}
 
+		var referenceKeys = new JsonArray();
+		for (String hash : new String[]{input.getReferenceArtHash(), input.getStyleSheetArtHash()}) {
+			if (hash == null || hash.isBlank()) continue;
+			if (!hash.matches("(?i)[0-9a-f]{64}")) return Future.failedFuture("Invalid art reference hash");
+			var key = "sha256/" + hash.toLowerCase(Locale.ROOT) + ".png";
+			if (!referenceKeys.contains(key)) referenceKeys.add(key);
+		}
+
 		if (input.getIdempotencyKey() != null && !input.getIdempotencyKey().isBlank()) {
 			var existingJobId = IDEMPOTENCY_TO_JOB_ID.get(userId + ":" + input.getIdempotencyKey());
 			if (existingJobId != null) {
@@ -134,6 +142,9 @@ public final class ArtBrokerService {
 					.put("batchSize", batchSize)
 					.put("artWidth", artW)
 					.put("artHeight", artH)
+					.put("width", artW * scale)
+					.put("height", artH * scale)
+					.put("styleSheetS3Keys", referenceKeys)
 					.put("canvasWidth", artW * scale)
 					.put("canvasHeight", artH * scale)
 					.put("scale", scale)
@@ -223,14 +234,19 @@ public final class ArtBrokerService {
 			topic.addListener(String.class, (channel, msg) -> {
 				try {
 					var json = new JsonObject(msg);
-					var jobId = json.getString("jobId");
+					var jobId = json.getString("jobId", json.getString("job_id"));
+					if (jobId == null) return;
 					var existing = jobId != null ? JOBS_BY_ID.get(jobId) : null;
-					var projectId = json.getString("projectId", existing != null ? existing.getProjectId() : "");
-					var statusStr = json.getString("status", "RUNNING");
+					var projectId = json.getString("projectId", json.getString("project_id", existing != null ? existing.getProjectId() : ""));
+					var statusStr = json.getString("status", json.getString("event", "RUNNING"));
+					if ("STARTED".equals(statusStr)) statusStr = "RUNNING";
 					var hashesArr = json.getJsonArray("artHashes", new JsonArray());
 					var hashes = new ArrayList<String>(hashesArr.size());
 					for (int i = 0; i < hashesArr.size(); i++) {
 						hashes.add(hashesArr.getString(i));
+					}
+					for (var variation : json.getJsonArray("variations", new JsonArray())) {
+						hashes.add(((JsonObject) variation).getString("sha256"));
 					}
 					var badgesArr = json.getJsonArray("variationBadges");
 					List<String> badges;
@@ -256,8 +272,8 @@ public final class ArtBrokerService {
 							.setBatchSize(json.getInteger("batchSize", existing != null ? existing.getBatchSize() : hashes.size()))
 							.setVariationBadges(badges)
 							.setArtHashes(hashes)
-							.setContactSheetHash(json.getString("contactSheetHash"))
-							.setErrorMessage(json.getString("errorMessage"))
+							.setContactSheetHash(json.getString("contactSheetHash", json.getString("grid_sha256")))
+							.setErrorMessage(json.getString("errorMessage", json.getString("error")))
 							.build();
 
 					if (jobId != null) {

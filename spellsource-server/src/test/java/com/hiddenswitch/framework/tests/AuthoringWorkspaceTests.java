@@ -439,7 +439,9 @@ public class AuthoringWorkspaceTests {
 							.setModelUri("models:/qwen_image21-pixel/12")
 							.setBatchSize(4)
 							.setArtWidth(32)
-							.setArtHeight(32)
+							.setReferenceArtHash("a".repeat(64))
+							.setStyleSheetArtHash("b".repeat(64))
+							.setArtHeight(48)
 							.setScale(16)
 							.setIdempotencyKey("idem-key-1")
 							.build()));
@@ -447,6 +449,11 @@ public class AuthoringWorkspaceTests {
 			assertEquals(List.of("A1", "A2", "A3", "A4"), batch1.getVariationBadges());
 			assertEquals(AuthoringArtJobStatus.QUEUED, batch1.getStatus());
 			assertEquals(1, pushedJobs.size());
+			var request = new io.vertx.core.json.JsonObject(pushedJobs.get(0).get("payload"));
+			assertEquals(512, request.getInteger("width"));
+			assertEquals(768, request.getInteger("height"));
+			assertEquals(List.of("sha256/" + "a".repeat(64) + ".png", "sha256/" + "b".repeat(64) + ".png"),
+					request.getJsonArray("styleSheetS3Keys").getList());
 
 			// Idempotent retry returns same job without duplicate XADD
 			var batch1Retry = runOnVertx(() -> ArtBrokerService.requestArtGeneration(userA,
