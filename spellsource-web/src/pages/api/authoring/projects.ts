@@ -55,6 +55,7 @@ export default async function authoringProjectsHandler(
         operation?:
           | "create_project"
           | "commit_patch"
+          | "submit_treasure"
           | "set_sharing"
           | "fork_shared_project"
           | "start_match"
@@ -68,6 +69,7 @@ export default async function authoringProjectsHandler(
         cardKey?: string;
         isShared?: boolean;
         sharedCardKey?: string | null;
+        revisionId?: string;
         expectedBaseRevisionId?: string;
         patches?: Rfc6902PatchOp[];
         proposedCardsMap?: CardsMap;
@@ -120,6 +122,16 @@ export default async function authoringProjectsHandler(
           return;
         }
         res.status(200).json({ revision: result.revision });
+        return;
+      }
+
+      if (op === "submit_treasure") {
+        if (!body.revisionId || !body.cardKey) {
+          res.status(400).json({ error: "Choose a saved card to submit" });
+          return;
+        }
+        const submission = await gqlClient.submitRogueTreasure(body.revisionId, body.cardKey);
+        res.status(200).json({ submission });
         return;
       }
 
@@ -208,7 +220,7 @@ export default async function authoringProjectsHandler(
     res.status(405).json({ error: "Method not allowed" });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (/Project not found|unauthorized|permission|row-level security|42501/i.test(msg)) {
+    if (/Card unavailable for submission|Project not found|unauthorized|permission|row-level security|42501/i.test(msg)) {
       res.status(403).json({ error: msg });
       return;
     }

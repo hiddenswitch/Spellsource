@@ -938,6 +938,35 @@ public class AuthoringWorkspaceTests {
 				});
 				conn.rollback();
 
+				// Submission uses the saved revision before sharing or starting a run.
+				enterAuthoringAppTx(conn, tokenA);
+				String submitTreasure = "SELECT id, review_status, card_desc->>'description' FROM spellsource.submit_rogue_treasure(?, 'minion_pyro_adept')";
+				UUID submissionId;
+				try (var submit = conn.prepareStatement(submitTreasure)) {
+					submit.setObject(1, rev2Id);
+					try (var row = submit.executeQuery()) {
+						assertTrue(row.next());
+						submissionId = row.getObject(1, UUID.class);
+						assertEquals("PENDING", row.getString(2));
+						assertEquals("Vanilla.", row.getString(3));
+					}
+					try (var retry = submit.executeQuery()) {
+						assertTrue(retry.next());
+						assertEquals(submissionId, retry.getObject(1, UUID.class));
+					}
+				}
+				conn.commit();
+				enterAuthoringAppTx(conn, tokenB);
+				try (var query = conn.prepareStatement("SELECT id FROM spellsource.rogue_treasure_submissions WHERE id = ?")) {
+					query.setObject(1, submissionId);
+					assertFalse(query.executeQuery().next());
+				}
+				try (var submit = conn.prepareStatement(submitTreasure)) {
+					submit.setObject(1, rev2Id);
+					assertEquals("42501", assertThrows(SQLException.class, submit::executeQuery).getSQLState());
+				}
+				conn.rollback();
+
 				// ── V21 Shared Card Previews & Permissions (#1960) ──
 				// 1. While private (is_shared = false), anonymous and User B get NULL from get_shared_authoring_card
 				enterAuthoringAppTx(conn, "");

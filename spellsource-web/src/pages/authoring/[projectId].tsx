@@ -72,6 +72,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [togglingShare, setTogglingShare] = useState(false);
+  const [submittingTreasure, setSubmittingTreasure] = useState(false);
   const [addingToRogueRun, setAddingToRogueRun] = useState(false);
 
   const requestedCardQuery =
@@ -301,6 +302,29 @@ const AuthoringWorkspacePage: React.FC = () => {
       }
     } finally {
       setTogglingShare(false);
+    }
+  };
+
+  const submitTreasure = async () => {
+    if (!project || !activeEntry || submittingTreasure) return;
+    setSubmittingTreasure(true);
+    try {
+      const res = await fetch("/api/authoring/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "submit_treasure",
+          revisionId: project.headRevisionId,
+          cardKey: selectedCardKey,
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || "Treasure submission failed");
+      setStatusBanner(`Treasure review for ${activeEntry.cardDesc.name} is ${result.submission.reviewStatus.toLowerCase()}.`);
+    } catch (error) {
+      setStatusBanner(error instanceof Error ? error.message : "Treasure submission failed");
+    } finally {
+      setSubmittingTreasure(false);
     }
   };
 
@@ -537,6 +561,17 @@ const AuthoringWorkspacePage: React.FC = () => {
                 >
                   Open Shared Preview
                 </Link>
+
+                {session?.token?.sub === project.ownerSub && (
+                  <button
+                    type="button"
+                    disabled={submittingTreasure}
+                    onClick={() => void submitTreasure()}
+                    title="Submit this saved card for review as a community Rogue Run treasure"
+                  >
+                    {submittingTreasure ? "Submitting…" : "Submit treasure for review"}
+                  </button>
+                )}
 
                 <button
                   type="button"
