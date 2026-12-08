@@ -14,20 +14,21 @@ const reference = "a".repeat(64);
 const sheet = "b".repeat(64);
 const output = "c".repeat(64);
 
-function fixture() {
+function fixture(dimetricView = false) {
+  const enhance = jest.fn().mockResolvedValue({enhancedPrompt: "a green sprite"});
   const release = jest.fn();
   const registerArtAsset = jest.fn();
   const execute = createAuthoringAgentTools({
-    projectId: "project", userSub: "artist", threadId: "thread", styleSheetReference: sheet,
+    projectId: "project", userSub: "artist", dimetricView, threadId: "thread", styleSheetReference: sheet,
     quotaManager: {acquireLease: async () => ({release}), recordUsage: jest.fn()},
     gqlClient: {registerArtAsset},
-    sandboxClient: {callInPodArtMcpTool: async () => ({enhancedPrompt: "a green sprite"})},
+    sandboxClient: {callInPodArtMcpTool: enhance},
     getHeadState: async () => ({generationContext: {badges: {A1: {sha256: reference}}, nextSeriesIndex: 1}}),
     onGenerationContextUpdated: jest.fn(),
   } as any).generate_card_art_variations.execute!;
-  return {run: (referenceBadge = "A1") => execute({
-    brief: "a green sprite", referenceBadge, batchSize: 1, view: "2:1 dimetric", backgroundSource: "border"
-  }, {} as any), release, registerArtAsset};
+  return {run: (referenceBadge = "A1", view: "2:1 dimetric" | "front-facing" = "2:1 dimetric") => execute({
+    brief: "a green sprite", referenceBadge, batchSize: 1, view, backgroundSource: "border"
+  }, {} as any), release, registerArtAsset, enhance};
 }
 
 beforeEach(() => {
@@ -54,4 +55,17 @@ test.each(["unknown reference", "missing worker", "empty result"])("%s cannot cr
   await expect(run(failure === "unknown reference" ? "Z9" : "A1")).rejects.toThrow();
   expect(registerArtAsset).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  [true, "front-facing", "2:1 dimetric", "iso_2to1"],
+  [false, "front-facing", "front-facing", "orthogonal"],
+  [false, "2:1 dimetric", "2:1 dimetric", "iso_2to1"],
+] as const)("studio setting %s and tool view %s reach the prompt, worker and gallery", async (enabled, view, promptView, projection) => {
+  enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
+  const {run, enhance, registerArtAsset} = fixture(enabled);
+  await run("A1", view);
+  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({view: promptView})}));
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}));
+  expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({entry: expect.objectContaining({projection})}));
 });
