@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "RARE",
   "race": "DRAGON",
-  "description": "Opener: Receive a 4/4 Demon. Invoke (3): Summon it instead.",
+  "description": "Opener: Receive a 4/4/4 Demon. Invoke (3): Summon it instead.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {
@@ -20,7 +20,7 @@
       "spell1": {
         "class": "InvokeOptionSpell",
         "name": "Don't Supplicate",
-        "description": "Receive the 4/4 Demon",
+        "description": "Receive the 4/4/4 Demon",
         "spell": {
           "class": "ReceiveCardSpell",
           "card": "token_flaming_oni",

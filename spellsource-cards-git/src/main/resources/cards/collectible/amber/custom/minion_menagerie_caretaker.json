@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "RARE",
   "race": "BEAST",
-  "description": "Opener: Receive a 1/1 Beast, Dragon, and Fae.",
+  "description": "Opener: Receive a 1/1/1 Beast, Dragon, and Fae.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

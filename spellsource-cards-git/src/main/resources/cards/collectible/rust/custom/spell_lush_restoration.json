@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "RUST",
   "rarity": "LEGENDARY",
-  "description": "Quest: Restore #20 Health to allies. Reward: Zaevanicus.",
+  "description": "Quest: Restore #20 Health to allies. Reward: 5/8/8 Zaevanicus.",
   "quest": {
     "class": "HealingTrigger",
     "sourcePlayer": "SELF",

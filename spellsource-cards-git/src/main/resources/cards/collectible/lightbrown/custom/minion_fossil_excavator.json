@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 3,
   "rarity": "RARE",
-  "description": "At the end of each turn, shuffle a Fossil into your deck.",
+  "description": "At the end of each turn, shuffle a 4-Cost Fossil into your deck.",
   "trigger": {
     "eventTrigger": {
       "class": "TurnEndTrigger",

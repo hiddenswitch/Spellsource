@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "ROSE",
   "rarity": "COMMON",
-  "description": "Summon a 4/4 Beast with Dash. Shuffle 3 copies of it into your deck.",
+  "description": "Summon a 4/4 Beast with Dash. Shuffle three 4/4/4 copies of it into your deck.",
   "targetSelection": "NONE",
   "spell": {
     "class": "SummonSpell",

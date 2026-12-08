@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "NAVY",
   "rarity": "COMMON",
-  "description": "Receive four 2/2 Knights.",
+  "description": "Receive four 1/2/2 Knights.",
   "targetSelection": "NONE",
   "spell": {
     "class": "ReceiveCardSpell",

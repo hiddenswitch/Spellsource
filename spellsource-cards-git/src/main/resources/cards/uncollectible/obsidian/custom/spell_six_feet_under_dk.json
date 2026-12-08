@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "OBSIDIAN",
   "rarity": "EPIC",
-  "description": "Remove the top 6 cards of your deck. Receive 6 Ghouls and Skeletons.",
+  "description": "Remove the top 6 cards of your deck. Receive 6 random units (2/2/2 Ghouls or 1/1/1 Skeletons).",
   "targetSelection": "NONE",
   "spell": {
     "class": "MetaSpell",

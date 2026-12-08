@@ -7,7 +7,7 @@
   "baseHp": 4,
   "rarity": "COMMON",
   "race": "MECH",
-  "description": "Guard. Aftermath: Receive three 2/2 Knights.",
+  "description": "Guard. Aftermath: Receive three 1/2/2 Knights.",
   "deathrattle": {
     "class": "ReceiveCardSpell",
     "cards": [

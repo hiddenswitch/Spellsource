@@ -5,7 +5,7 @@
   "type": "HERO",
   "heroClass": "ROSE",
   "rarity": "LEGENDARY",
-  "description": "Opener: Receive a 1-Cost 1/1 copy of each unit.",
+  "description": "Opener: Receive a 1/1/1 copy of each unit.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

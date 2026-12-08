@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "NAVY",
   "rarity": "RARE",
-  "description": "Both players receive two 2/2 Knights.",
+  "description": "Both players receive two 1/2/2 Knights.",
   "targetSelection": "NONE",
   "spell": {
     "class": "BothPlayersSpell",

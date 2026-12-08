@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "TEAL",
   "rarity": "RARE",
-  "description": "Summon two 3/2 Sea Elementals. Reservoir (25+): Shuffle a third into your deck.",
+  "description": "Summon two 3/2 Sea Elementals. Reservoir (25+): Shuffle a 2/3/2 Sea Elemental into your deck.",
   "targetSelection": "NONE",
   "spell": {
     "class": "ReservoirSpell",

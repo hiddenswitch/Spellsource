@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "AMBER",
   "rarity": "FREE",
-  "description": "Skill: Receive two 1/1 Larva. They cost (0).",
+  "description": "Skill: Receive two 0/1/1 Larva.",
   "targetSelection": "NONE",
   "spell": {
     "class": "ReceiveCardSpell",

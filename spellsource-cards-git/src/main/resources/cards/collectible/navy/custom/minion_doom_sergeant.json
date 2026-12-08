@@ -6,7 +6,7 @@
   "baseAttack": 1,
   "baseHp": 1,
   "rarity": "FREE",
-  "description": "Opener: Receive a 2/2 Knight.",
+  "description": "Opener: Receive a 1/2/2 Knight.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

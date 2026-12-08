@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 1,
   "rarity": "COMMON",
-  "description": "Opener: Receive three 0/3 Toads with Guard.",
+  "description": "Opener: Receive three 1/0/3 Toads with Guard.",
   "battlecry": {
     "spell": {
       "class": "ReceiveCardSpell",
