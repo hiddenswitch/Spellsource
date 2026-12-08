@@ -228,6 +228,14 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 
 	@Override
 	public void stopVirtual() {
+		try {
+			stopHostedGames();
+		} finally {
+			hosts.remove(this);
+		}
+	}
+
+	private void stopHostedGames() {
 		var keys = Sets.newCopyOnWriteArraySet(contexts.keySet());
 		LOGGER.trace("stop: Stopping the ClusteredGames, hosting contexts: {}", keys.stream().map(String::toString).reduce((s1, s2) -> s1 + ", " + s2).orElseGet(() -> "none"));
 
@@ -247,7 +255,6 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 			context.stopVirtual();
 			context.close();
 		}
-		hosts.remove(this);
 		LOGGER.trace("stop: Unregistered");
 	}
 }
