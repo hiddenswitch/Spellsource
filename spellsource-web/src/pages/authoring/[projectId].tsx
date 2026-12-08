@@ -5,6 +5,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import ChatPane from "../../components/authoring/ChatPane";
+import { Buffer } from "buffer";
+import { readAsepriteDocument } from "../../lib/aseprite-codec";
 import PixelCanvasEditor from "../../components/authoring/PixelCanvasEditor";
 import SpreadsheetBulkEditor from "../../components/authoring/SpreadsheetBulkEditor";
 import UnityAuthoringEmbed from "../../components/authoring/UnityAuthoringEmbed";
@@ -18,7 +20,6 @@ import type {
   CardsMap,
   InlineSpriteSheetSpec,
   LiveSessionMode,
-  ParticleHierarchySpec,
   RevisionConflictPayload,
   SandboxValidationReport,
   SnapshotCompatibilityMode,
@@ -32,28 +33,6 @@ type RightWorkspaceTab =
   | "pixel_vfx"
   | "play_webgl"
   | "tests_revisions";
-
-const DEFAULT_PARTICLE_SPEC: ParticleHierarchySpec = {
-  schemaVersion: "1.0",
-  effectCategory: "PROJECTILE",
-  durationSeconds: 0.8,
-  pixelsPerUnit: 50,
-  inlineTextures: [],
-  nodes: [
-    {
-      id: "ember_missile_core",
-      phase: "missile",
-      maxParticles: 24,
-      emissionRate: 30,
-      lifetimeSeconds: 0.4,
-      speed: 7,
-      sizePixels: 8,
-      gradientMode: "Fixed",
-      colorStopsHex: ["#fff3b0", "#e09f3e", "#9e2a2b"],
-      fpsLatch: 10,
-    },
-  ],
-};
 
 const AuthoringWorkspacePage: React.FC = () => {
   const router = useRouter();
@@ -78,9 +57,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [lockedStyleSheetHash, setLockedStyleSheetHash] = useState<string>("");
   const [dimetric2to1View, setDimetric2to1View] = useState<boolean>(false);
   const [exportedSheets, setExportedSheets] = useState<InlineSpriteSheetSpec[]>([]);
-  const [particleJsonText, setParticleJsonText] = useState<string>(() =>
-    JSON.stringify(DEFAULT_PARTICLE_SPEC, null, 2)
-  );
+  const [particleJsonText, setParticleJsonText] = useState("");
 
   // Tests & Revisions State
   const [testLanguage, setTestLanguage] = useState<"GROOVY" | "JAVA">("GROOVY");
@@ -155,13 +132,28 @@ const AuthoringWorkspacePage: React.FC = () => {
     ? cardsMap[selectedCardKey]
     : undefined;
 
+  const savedSource = activeEntry?.asepriteBase64;
+  const restoredArt = useMemo(() => {
+    if (!savedSource) return {};
+    try {
+      return { document: readAsepriteDocument(Buffer.from(savedSource, "base64")) };
+    } catch {
+      return { error: "This card’s saved Aseprite document could not be opened." };
+    }
+  }, [savedSource]);
+
+  useEffect(() => {
+    setParticleJsonText(activeEntry?.cardDesc.art?.particleHierarchyJson ?? "");
+  }, [projectId, selectedCardKey, activeEntry?.cardDesc.art?.particleHierarchyJson]);
+
+  useEffect(() => {
+    setExportedSheets([]);
+  }, [projectId, selectedCardKey]);
+
   useEffect(() => {
     if (activeEntry) {
       setJsonDraft(JSON.stringify(activeEntry.cardDesc, null, 2));
       setJsonError(null);
-      if (activeEntry.cardDesc.art?.particleHierarchyJson) {
-        setParticleJsonText(activeEntry.cardDesc.art.particleHierarchyJson);
-      }
     }
   }, [selectedCardKey, project?.headRevisionId]);
 
@@ -1177,7 +1169,9 @@ const AuthoringWorkspacePage: React.FC = () => {
                       )}
 
                       {/* Embedded .ase / .aseprite Pixel & Animation Editor */}
-                      <PixelCanvasEditor
+                      {restoredArt.error ? <p role="alert">{restoredArt.error}</p> : <PixelCanvasEditor
+                        key={JSON.stringify([projectId, selectedCardKey, savedSource])}
+                        initialDocument={restoredArt.document}
                         cardName={selectedCardKey || "sprite"}
                         onSendSelectionToChat={(sel) => {
                           setChatPrefill(
@@ -1186,7 +1180,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                             } layer "${sel.layerName}" of ${selectedCardKey} via edit_aseprite_asset: `
                           );
                         }}
-                        onAssignCardArtPng={async (pngDataUrl) => {
+                        onAssignCardArtPng={async (pngDataUrl, asepriteBytes) => {
                           if (!activeEntry || !project) return;
                           let assignedSpritePath = pngDataUrl;
                           let assignedSha256: string | null = null;
@@ -1226,14 +1220,11 @@ const AuthoringWorkspacePage: React.FC = () => {
                             },
                           };
                           const check = validateAndNormalizeCardDesc(selectedCardKey, nextDesc);
-                          const nextMap: CardsMap = {
-                            ...cardsMap,
-                            [selectedCardKey]: {
-                              ...(cardsMap[selectedCardKey] ?? { cardKey: selectedCardKey }),
-                              cardKey: selectedCardKey,
-                              cardDesc: check.normalizedCardDesc,
-                              ...(assignedSha256 ? { artHash: assignedSha256 } : {}),
-                            },
+                          const updatedCard: AuthoringCardEntry = {
+                            ...activeEntry,
+                            cardDesc: check.normalizedCardDesc,
+                            asepriteBase64: Buffer.from(asepriteBytes).toString("base64"),
+                            ...(assignedSha256 ? { artHash: assignedSha256 } : {}),
                           };
                           const commitRes = await fetch("/api/authoring/projects", {
                             method: "POST",
@@ -1242,12 +1233,17 @@ const AuthoringWorkspacePage: React.FC = () => {
                               operation: "commit_patch",
                               projectId: project.id,
                               expectedBaseRevisionId: project.headRevisionId,
-                              proposedCardsMap: nextMap,
+                              proposedCardsMap: { [selectedCardKey]: updatedCard },
                               summary: `Assigned content-addressed art ${assignedSpritePath} to ${selectedCardKey}`,
                             }),
                           });
                           const commitJson = await commitRes.json();
-                          if (commitRes.ok && commitJson.revision) {
+                          if (commitRes.status === 409 && commitJson.conflict) {
+                            setActiveConflict(commitJson.conflict);
+                            setActiveTab("tests_revisions");
+                          } else if (!commitRes.ok) {
+                            setStatusBanner(commitJson.error || "Could not save this card’s artwork.");
+                          } else if (commitJson.revision) {
                             applyNewRevision(commitJson.revision);
                             setStatusBanner(
                               `Assigned ${assignedSpritePath} (Rev #${commitJson.revision.revisionNumber})`
@@ -1260,7 +1256,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                             `Exported 50 PPU InlineSpriteSheetSpec (${spec.frameCount} frame(s))`
                           );
                         }}
-                      />
+                      />}
 
                       {/* ParticleHierarchySpec v1.0 Spell VFX Previewer (#1963) */}
                       <div
@@ -1276,11 +1272,12 @@ const AuthoringWorkspacePage: React.FC = () => {
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                           <strong style={{ fontSize: 12 }}>
-                            Animated Spell VFX (`ParticleHierarchySpec` v1.0, 50 PPU, 10 FPS Stepped — #1963)
+                            Animated spell effect
                           </strong>
                           <div style={{ display: "flex", gap: 6 }}>
                             <button
                               type="button"
+                              disabled={!activeEntry || !particleJsonText.trim()}
                               onClick={async () => {
                                 if (!activeEntry) return;
                                 await commitActiveCardUpdate(
