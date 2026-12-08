@@ -692,7 +692,16 @@ def art_ase_export_unity_sheet(
 ) -> dict[str, Any]:
     """Packs an .aseprite sprite's frames into a 1x RGBA PNG atlas and Unity InlineSpriteSheetSpec (50 PPU)."""
     resolved = resolve_confined_path(path, workspace_root)
-    doc = read_aseprite(resolved)
+    result = pack_unity_sheet(read_aseprite(resolved), resolved.stem, grid_cols, pixels_per_unit)
+    if output_png_path is not None:
+        out_p = resolve_confined_path(output_png_path, workspace_root)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_bytes(base64.b64decode(result["inlineSpriteSheetSpec"]["base64Png"]))
+        result["outputPngPath"] = str(out_p)
+    return result
+
+
+def pack_unity_sheet(doc: AsepriteDocument, stem: str, grid_cols: int | None, pixels_per_unit: float) -> dict[str, Any]:
     n_frames = max(1, len(doc.frames))
     cols = grid_cols if (grid_cols is not None and grid_cols > 0) else min(8, max(1, math.ceil(math.sqrt(n_frames))))
     rows = max(1, math.ceil(n_frames / cols))
@@ -708,14 +717,6 @@ def art_ase_export_unity_sheet(
     sheet.save(buf, format="PNG")
     png_bytes = buf.getvalue()
 
-    saved_png: str | None = None
-    if output_png_path is not None:
-        out_p = resolve_confined_path(output_png_path, workspace_root)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        out_p.write_bytes(png_bytes)
-        saved_png = str(out_p)
-
-    stem = resolved.stem
     inline_spec = {
         "name": stem,
         "base64Png": base64.b64encode(png_bytes).decode("ascii"),
@@ -731,7 +732,7 @@ def art_ase_export_unity_sheet(
         "frameHeight": doc.height,
         "sheetWidth": sheet.width,
         "sheetHeight": sheet.height,
-        "outputPngPath": saved_png,
+        "outputPngPath": None,
         "inlineSpriteSheetSpec": inline_spec,
         "tags": [
             {

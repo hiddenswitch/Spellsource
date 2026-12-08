@@ -361,25 +361,9 @@ export interface InlineSpriteSheetSpec {
   pivotY: number;
 }
 
-export interface ParticleHierarchyNodeSpec {
-  id: string;
-  phase: "onCast" | "missile" | "onHit" | "ambient";
-  textureName?: string;
-  maxParticles: number;
-  emissionRate: number;
-  lifetimeSeconds: number;
-  speed: number;
-  sizePixels: number;
-  gradientMode: "Fixed";
-  colorStopsHex: string[];
-  fpsLatch: 10;
-}
-
 export interface ParticleHierarchySpec {
   schemaVersion: "1.0";
-  effectCategory: "PROJECTILE" | "AOE_NOVA" | "BUFF_AURA" | "BEAM" | "IMPACT";
-  durationSeconds: number;
-  pixelsPerUnit: 50;
-  inlineTextures: InlineSpriteSheetSpec[];
-  nodes: ParticleHierarchyNodeSpec[];
+  effectCategory: "SpellVfx" | "OngoingStatus";
+  inlineTextures: Pick<InlineSpriteSheetSpec, "name" | "base64Png" | "gridCols" | "gridRows" | "pixelsPerUnit">[];
+  root: { name: string; children?: unknown[] };
 }

@@ -1,4 +1,6 @@
 import fs from "fs";
+import { execFile } from "node:child_process";
+import path from "node:path";
 import https from "https";
 import net from "net";
 import WebSocket from "ws";
@@ -639,28 +641,34 @@ export class KubernetesAuthoringSandboxClient {
     }
 
     if (call.toolName === "art_vfx_build_spell_hierarchy") {
-      const spec = {
-        schemaVersion: "1.0",
-        effectCategory: call.arguments.effect_category ?? "PROJECTILE",
-        durationSeconds: Number(call.arguments.duration_seconds ?? 0.8),
-        pixelsPerUnit: 50,
-        inlineTextures: call.arguments.aseprite_sheets ?? [],
-        nodes: call.arguments.nodes ?? [
-          {
-            id: "core_burst",
-            phase: "missile",
-            maxParticles: 24,
-            emissionRate: 30,
-            lifetimeSeconds: 0.4,
-            speed: 6,
-            sizePixels: 8,
-            gradientMode: "Fixed",
-            colorStopsHex: ["#fff3b0", "#e09f3e", "#9e2a2b"],
-            fpsLatch: 10,
-          },
-        ],
-      };
-      return { particleHierarchySpec: spec, particleHierarchyJson: JSON.stringify(spec) } as unknown as T;
+      const relative = "spellsource-authoring-sandbox/python";
+      const pythonRoot = [path.resolve(relative), path.resolve("..", relative)]
+        .find(dir => fs.existsSync(path.join(dir, "spellsource_art_mcp", "cli.py")));
+      if (!pythonRoot) throw new Error("The local Spellsource art tools are unavailable.");
+      // Locally, accept inline project art only. Sandbox filesystem operations belong in the pod.
+      const { name, effect_category, duration_seconds, palette_hexes, sprites } = call.arguments;
+      const inputs = Array.isArray(sprites) ? sprites.map(sprite => {
+        if (typeof sprite?.aseprite_base64 !== "string") throw new Error("Expected an inline Aseprite document.");
+        return { name: sprite.name, aseprite_base64: sprite.aseprite_base64 };
+      }) : undefined;
+      const request = JSON.stringify({ tool: call.toolName, arguments: {
+        name, effect_category, duration_seconds, palette_hexes, sprites: inputs,
+      } });
+      return new Promise<T>((resolve, reject) => {
+        const child = execFile("python3", ["-m", "spellsource_art_mcp.cli"], {
+          cwd: pythonRoot, timeout: 15000, maxBuffer: 16 * 1024 * 1024,
+        }, (err, stdout) => {
+          try {
+            const result = JSON.parse(stdout);
+            if (err || result.ok === false) throw new Error(result.error || "Local effect generation failed.");
+            resolve(result as T);
+          } catch (error) {
+            reject(error);
+          }
+        });
+        child.stdin?.on("error", reject);
+        child.stdin?.end(request + "\n");
+      });
     }
 
     return {

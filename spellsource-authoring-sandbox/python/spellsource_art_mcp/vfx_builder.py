@@ -17,7 +17,8 @@ from typing import Any
 
 from PIL import Image
 
-from .ase_ops import art_ase_export_unity_sheet, parse_hex_color, resolve_confined_path
+from .aseprite_codec import read_aseprite
+from .ase_ops import art_ase_export_unity_sheet, pack_unity_sheet, parse_hex_color, resolve_confined_path
 
 
 def _unity_color(hex_or_rgba: str | list[int] | tuple[int, ...]) -> dict[str, float]:
@@ -193,6 +194,11 @@ def _pack_sprite_input(
 ) -> tuple[dict[str, Any], int]:
     """Resolves an .aseprite or PNG sprite input into an InlineSpriteSheetSpec (50 PPU) and frame count."""
     ppu = float(entry.get("pixels_per_unit", 50.0))
+    if "aseprite_base64" in entry:
+        doc = read_aseprite(base64.b64decode(entry["aseprite_base64"], validate=True))
+        sheet = pack_unity_sheet(doc, str(entry.get("name") or "spell_sheet"), entry.get("grid_cols"), ppu)
+        return sheet["inlineSpriteSheetSpec"], sheet["frameCount"]
+
     if "path" in entry and entry["path"]:
         resolved = resolve_confined_path(entry["path"], workspace_root)
         if resolved.suffix.lower() in (".ase", ".aseprite"):
@@ -672,6 +678,7 @@ def art_vfx_build_spell_hierarchy(
         "particleHierarchySpec": hierarchy_spec,
         "particleHierarchyJson": encoded,
         "inlineTextureCount": len(inline_textures),
+        "embeddedAsepriteCount": sum("aseprite_base64" in entry for entry in sprite_inputs),
         "outputJsonPath": saved_to,
         "json": encoded,
     }
