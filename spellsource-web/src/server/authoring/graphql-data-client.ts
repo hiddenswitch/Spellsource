@@ -584,6 +584,7 @@ export class AuthoringGraphQLDataClient {
         authoringProjectById?:
           | (AuthoringProject & {
               revisionsConn?: { nodes: AuthoringRevision[] };
+              threads?: { nodes: NonNullable<AuthoringProject["chatThread"]>[] };
             })
           | null;
       }>(
@@ -600,6 +601,9 @@ export class AuthoringGraphQLDataClient {
             isArchived
             createdAt
             updatedAt
+            threads: authoringChatThreadsByProjectId(condition: {isArchived: false}, orderBy: UPDATED_AT_DESC, first: 1) {
+              nodes { id generationContextJson }
+            }
             headRevision: authoringRevisionByHeadRevisionId {
               id
               projectId
@@ -639,9 +643,10 @@ export class AuthoringGraphQLDataClient {
         { id: projectId }
       );
       if (!data.authoringProjectById) return null;
-      const { revisionsConn, ...rest } = data.authoringProjectById;
+      const { revisionsConn, threads, ...rest } = data.authoringProjectById;
       return {
         ...rest,
+        chatThread: threads?.nodes[0],
         revisions:
           revisionsConn?.nodes ??
           (rest.headRevision ? [rest.headRevision] : []),
@@ -657,6 +662,7 @@ export class AuthoringGraphQLDataClient {
         .sort((a, b) => b.revisionNumber - a.revisionNumber);
       return {
         ...project,
+        chatThread: Array.from(store.threads.values()).find(t => t.projectId === projectId),
         headRevision,
         revisions,
       };
