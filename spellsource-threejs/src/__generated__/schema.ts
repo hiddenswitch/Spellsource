@@ -3117,6 +3117,8 @@ export type RogueChoice = Node & {
   index: Scalars['Int']['output'];
   /** A globally unique identifier. Can be used in various places throughout the system to identify this single value. */
   nodeId: Scalars['ID']['output'];
+  /** Number of consecutive cards awarded together. Individual rewards have a pack size of one. */
+  packSize: Scalars['Int']['output'];
   repopulate: Scalars['Boolean']['output'];
   rogueRun: Scalars['BigInt']['output'];
   /** Reads a single `RogueRun` that is related to this `RogueChoice`. */
@@ -3139,6 +3141,8 @@ export type RogueChoiceCondition = {
   id?: InputMaybe<Scalars['BigInt']['input']>;
   /** Checks for equality with the object’s `index` field. */
   index?: InputMaybe<Scalars['Int']['input']>;
+  /** Checks for equality with the object’s `packSize` field. */
+  packSize?: InputMaybe<Scalars['Int']['input']>;
   /** Checks for equality with the object’s `repopulate` field. */
   repopulate?: InputMaybe<Scalars['Boolean']['input']>;
   /** Checks for equality with the object’s `rogueRun` field. */
@@ -3165,6 +3169,8 @@ export type RogueChoiceFilter = {
   not?: InputMaybe<RogueChoiceFilter>;
   /** Checks for any expressions in this list. */
   or?: InputMaybe<Array<RogueChoiceFilter>>;
+  /** Filter by the object’s `packSize` field. */
+  packSize?: InputMaybe<IntFilter>;
   /** Filter by the object’s `repopulate` field. */
   repopulate?: InputMaybe<BooleanFilter>;
   /** Filter by the object’s `rogueRun` field. */
@@ -3240,6 +3246,8 @@ export const RogueChoicesOrderBy = {
   IndexAsc: 'INDEX_ASC',
   IndexDesc: 'INDEX_DESC',
   Natural: 'NATURAL',
+  PackSizeAsc: 'PACK_SIZE_ASC',
+  PackSizeDesc: 'PACK_SIZE_DESC',
   PrimaryKeyAsc: 'PRIMARY_KEY_ASC',
   PrimaryKeyDesc: 'PRIMARY_KEY_DESC',
   RepopulateAsc: 'REPOPULATE_ASC',
