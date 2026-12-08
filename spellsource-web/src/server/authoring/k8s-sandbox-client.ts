@@ -1,4 +1,5 @@
 import fs from "fs";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import https from "https";
@@ -13,17 +14,26 @@ import type {
 import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
 
 export function safeKubernetesSubject(subject: string): string {
-  return subject
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 42) || "guest";
+  if (!subject) throw new Error("Sandbox subject is required.");
+  // Keep established tenant names. Reserve the hash prefix so a literal
+  // subject cannot claim the encoded name of another principal.
+  if (/^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$/.test(subject) && !subject.startsWith("h-")) {
+    return subject;
+  }
+  return "h-" + createHash("sha256").update(subject).digest("hex").slice(0, 40);
 }
 
 export function userSandboxNamespace(userSub: string): string {
   const template =
     process.env.AUTHORING_SANDBOX_NAMESPACE_TEMPLATE?.trim() || "user-{sub}-sandbox";
-  return template.replace("{sub}", safeKubernetesSubject(userSub));
+  if (!template.includes("{sub}")) {
+    throw new Error("Authoring sandbox namespace template requires {sub}.");
+  }
+  const name = template.replace("{sub}", safeKubernetesSubject(userSub));
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) {
+    throw new Error("Authoring sandbox namespace must be a valid DNS label.");
+  }
+  return name;
 }
 
 export function projectSandboxName(projectId: string): string {
