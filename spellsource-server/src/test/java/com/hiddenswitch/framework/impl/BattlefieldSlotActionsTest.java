@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BattlefieldSlotActionsTest extends TestBase {
 	@Test
@@ -29,7 +30,12 @@ class BattlefieldSlotActionsTest extends TestBase {
 		logic.performGameAction(player.getId(), actions.stream().filter(action -> action.getId() == chosen.getAction()).findFirst().orElseThrow());
 		int id = player.getMinions().get(0).getId();
 		for (var viewer : context.getPlayers()) {
-			var entity = ModelConversions.getGameState(context, viewer, context.getOpponent(viewer)).getEntitiesList().stream()
+			var entities = ModelConversions.getGameState(context, viewer, context.getOpponent(viewer)).getEntitiesList();
+			for (var owner : context.getPlayers()) {
+				assertTrue(entities.stream().anyMatch(e -> e.getOwner() == owner.getId()
+					&& e.getCardId().equals("enchantment_rule_six_unit_battlefield")), "Both seat layouts need their rule marker");
+			}
+			var entity = entities.stream()
 				.filter(e -> e.getId() == id).findFirst().orElseThrow();
 			assertEquals(5, entity.getBoardPosition());
 		}
