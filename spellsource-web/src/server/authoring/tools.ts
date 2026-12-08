@@ -132,7 +132,7 @@ async function generateArtSeries(ctx: AuthoringToolExecutionContext,
     }, reusePending && cardKey ? {threadId: ctx.threadId, cardKey} : undefined);
     if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
     const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map((item, idx) => ({
-      ...(cardKey ? { cardKey } : {}),
+      ...(cardKey ? { cardKey, renderJobId: job.jobId } : {}),
       sha256: item.sha256,
       artUrl: item.url || `/art/${item.sha256}.png`,
       preview8xUrl: item.preview8xUrl,
@@ -158,6 +158,7 @@ async function generateArtSeries(ctx: AuthoringToolExecutionContext,
       kind: "ART_GEN",
       modelOrQueue: modelUri,
       gpuImages: allocated.length,
+      idempotencyKey: job.jobId,
     });
 
     return {

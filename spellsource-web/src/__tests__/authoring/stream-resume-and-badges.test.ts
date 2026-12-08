@@ -76,6 +76,16 @@ describe("Stream resume cursor recovery, A1..An badge resolution, SeaweedFS S3 &
     await expect(AuthoringStreamReplayBuffer.resumeAfterSeq(request)).rejects.toThrow("Database unavailable");
   });
 
+  test("two observers of a card render receive its original badge", () => {
+    const item = { cardKey: "sun", renderJobId: "job-one", prompt: "gold medallion",
+      sha256: "a".repeat(64), artUrl: "/art/sun.png", seed: 17, modelUri: "flux", createdAt: "2026-12-08" };
+    const first = allocateArtVariationBadges(undefined, [item]);
+    const replay = allocateArtVariationBadges(first.nextContext, [item]);
+    expect(replay).toEqual(first);
+    const fresh = allocateArtVariationBadges(replay.nextContext, [{...item, renderJobId: "job-two"}]);
+    expect(fresh.allocated[0].badge).toBe("B1");
+  });
+
   test("allocates progressive A1..A4 and B1..B2 badges and resolves 'assign A2' references", () => {
     const turn1 = allocateArtVariationBadges(
       undefined,
