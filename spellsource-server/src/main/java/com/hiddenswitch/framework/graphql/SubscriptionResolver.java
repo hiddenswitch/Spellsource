@@ -37,4 +37,13 @@ mulligan, event, and game over.
 
     org.reactivestreams.Publisher<EditableCard> editableCardUpdated() throws Exception;
 
+    /**
+     * Authoring workspace real-time subscriptions.
+     */
+    org.reactivestreams.Publisher<AuthoringArtJobPayload> artJobUpdated(String projectId) throws Exception;
+
+    org.reactivestreams.Publisher<AuthoringProjectRevisionEvent> projectRevisionUpdated(String projectId) throws Exception;
+
+    org.reactivestreams.Publisher<AuthoringThreadStreamEvent> authoringThreadEvents(String threadId, Integer afterSeq) throws Exception;
+
 }

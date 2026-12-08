@@ -1,0 +1,73 @@
+plugins {
+  id 'application'
+  id 'com.gradleup.shadow' version "$shadowPluginVersion"
+}
+
+apply from: '../gradle/instrument.gradle'
+
+group = 'com.hiddenswitch'
+
+def mainClassConst = 'com.hiddenswitch.spellsource.sandbox.SandboxRunnerDaemon'
+
+dependencies {
+  implementation project(':spellsource-common')
+  implementation project(':spellsource-protos')
+  implementation project(':spellsource-game')
+  implementation project(':spellsource-testutils')
+  implementation project(':spellsource-cards-git')
+
+  implementation 'org.apache.groovy:groovy:4.0.33'
+  implementation 'org.apache.groovy:groovy-json:4.0.33'
+
+  implementation "org.junit.jupiter:junit-jupiter-api:$junitVersion"
+  implementation "org.junit.jupiter:junit-jupiter-engine:$junitVersion"
+  implementation "org.junit.platform:junit-platform-launcher:$junitVersion"
+  implementation "org.junit.platform:junit-platform-engine:$junitVersion"
+
+  implementation "ch.qos.logback:logback-classic:$logbackVersion"
+  implementation "com.google.guava:guava:$guavaVersion"
+
+  testImplementation "org.junit.jupiter:junit-jupiter-api:$junitVersion"
+  testImplementation "org.junit.jupiter:junit-jupiter-params:$junitVersion"
+  testRuntimeOnly "org.junit.platform:junit-platform-launcher:$junitVersion"
+}
+
+application {
+  mainClass.set(mainClassConst)
+  applicationDefaultJvmArgs = [
+      '--enable-preview',
+      '--add-opens=java.base/java.lang=ALL-UNNAMED',
+      '-Xms256m',
+      '-Xmx1536m',
+      '-XX:+UseZGC'
+  ]
+}
+
+jar {
+  manifest {
+    attributes 'Main-Class': mainClassConst
+  }
+}
+
+shadowJar {
+  filesMatching(['META-INF/services/**', 'META-INF/*.kotlin_module']) {
+    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+  }
+  mergeServiceFiles()
+  zip64 true
+  manifest {
+    attributes 'Main-Class': mainClassConst
+  }
+}
+
+test {
+  group('spellsource')
+  useJUnitPlatform()
+  maxHeapSize = '4g'
+  testLogging {
+    showExceptions true
+    exceptionFormat "full"
+    showCauses true
+    showStackTraces true
+  }
+}

@@ -544,6 +544,11 @@ public final class DescBytecodeCompiler {
 	}
 
 	public static CompiledSpell getCompiledSpell(SpellDesc desc) {
+		Class<? extends Spell> rawSpellClass = desc.getDescClass();
+		if (rawSpellClass != null && rawSpellClass.getClassLoader() != DescBytecodeCompiler.class.getClassLoader()) {
+			Spell sandboxInstance = desc.create();
+			return sandboxInstance::cast;
+		}
 		CompiledSpell cs = (CompiledSpell) CompilerBridge.getCompiled(desc);
 		if (cs != null) {
 			return cs;
@@ -2064,7 +2069,7 @@ public final class DescBytecodeCompiler {
 				return instance::cast;
 			}
 			Class<? extends Spell> spellClass = desc.getDescClass();
-			if (spellClass == null) {
+			if (spellClass == null || spellClass.getClassLoader() != DescBytecodeCompiler.class.getClassLoader()) {
 				Spell instance = desc.create();
 				return instance::cast;
 			}

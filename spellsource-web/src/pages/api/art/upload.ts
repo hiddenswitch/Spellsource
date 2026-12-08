@@ -1,27 +1,17 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { awsAccessKeyId, awsBucketName, awsSecretAccessKey } from "../../../lib/config";
 import { randomUUID } from "crypto";
 import getRawBody from "raw-body";
-
-const s3 = new S3Client({
-  region: "us-west-2",
-  credentials: {
-    accessKeyId: awsAccessKeyId,
-    secretAccessKey: awsSecretAccessKey,
-  },
-});
+import { putS3Object } from "../../../lib/s3-storage";
 
 export const config = {
   api: {
-    bodyParser: false, // so we can pass the raw buffer to s3
+    bodyParser: false, // pass raw buffer to S3 / SeaweedFS
   },
 };
 
-export default async (req: NextApiRequest, res: NextApiResponse) => {
+export default async function uploadArtHandler(req: NextApiRequest, res: NextApiResponse) {
   const session = await getSessionDirect(req);
-
   const userId = session?.token?.sub;
 
   if (!userId) {
@@ -32,17 +22,16 @@ export default async (req: NextApiRequest, res: NextApiResponse) => {
   const uuid = randomUUID();
 
   try {
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: awsBucketName,
-        Key: `images/uploaded/${userId}/${uuid}`,
-        ContentType: req.headers["content-type"],
-        Body: await getRawBody(req),
-      })
-    );
+    const rawBuffer = await getRawBody(req);
+    await putS3Object({
+      key: `images/uploaded/${userId}/${uuid}`,
+      body: rawBuffer,
+      contentType: req.headers["content-type"] || "application/octet-stream",
+    });
 
     res.status(200).json(uuid);
-  } catch (e: any) {
-    res.status(e?.["$metadata"]?.["httpStatusCode"] || 500).json(e);
+  } catch (e: unknown) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode || 500;
+    res.status(status).json({ error: e instanceof Error ? e.message : String(e) });
   }
-};
+}

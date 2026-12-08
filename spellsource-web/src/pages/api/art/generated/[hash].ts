@@ -1,26 +1,30 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { awsAccessKeyId, awsBucketName, awsSecretAccessKey } from "../../../../lib/config";
 import { NextApiRequest, NextApiResponse } from "next";
+import { getS3Object } from "../../../../lib/s3-storage";
 
-const s3 = new S3Client({
-  region: "us-west-2",
-  credentials: {
-    accessKeyId: awsAccessKeyId,
-    secretAccessKey: awsSecretAccessKey,
-  },
-});
+export default async function generatedArtByHashHandler(req: NextApiRequest, res: NextApiResponse) {
+  const hash = Array.isArray(req.query["hash"]) ? req.query["hash"][0] : req.query["hash"];
+  if (!hash) {
+    res.status(400).json({ error: "Missing art hash" });
+    return;
+  }
 
-export default async (req: NextApiRequest, res: NextApiResponse) => {
-  const hash = req.query["hash"];
+  const normalizedHash = hash.replace(/\.png$/i, "");
 
   try {
-    const data = await s3.send(new GetObjectCommand({ Bucket: awsBucketName, Key: `images/generated/${hash}` }));
+    let data: { body: Buffer; contentType: string };
+    try {
+      data = await getS3Object({ key: `sha256/${normalizedHash}.png` });
+    } catch {
+      data = await getS3Object({ key: `images/generated/${normalizedHash}` });
+    }
 
     res
       .status(200)
-      .setHeader("Content-Type", data.ContentType ?? "")
-      .send(data.Body);
-  } catch (e: any) {
-    res.status(e?.["$metadata"]?.["httpStatusCode"] || 500).json(e);
+      .setHeader("Content-Type", data.contentType || "image/png")
+      .setHeader("Cache-Control", "public, max-age=31536000, immutable")
+      .send(data.body);
+  } catch (e: unknown) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode || 500;
+    res.status(status).json({ error: e instanceof Error ? e.message : String(e) });
   }
-};
+}

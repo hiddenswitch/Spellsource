@@ -487,6 +487,10 @@ graphqlCodegen {
   }
 }
 
+tasks.named("graphqlCodegen").configure {
+  notCompatibleWithConfigurationCache("GraphQLCodegenGradleTask invokes Task.project at execution time")
+}
+
 tasks.register("generateSchema", JavaExec) {
   group('spellsource')
   description("Starts the full server stack, waits for the stitched GraphQL schema to be generated, then exits.")

@@ -147,6 +147,15 @@ public abstract class DescDeserializer<T extends Desc<K, V>, K extends Enum<K>, 
 			} catch (ClassNotFoundException ignored) {
 			}
 		}
+		ClassLoader ctxLoader = Thread.currentThread().getContextClassLoader();
+		if (ctxLoader != null && ctxLoader != DescDeserializer.class.getClassLoader()) {
+			for (String candidate : candidates) {
+				try {
+					return (Class<? extends V>) Class.forName(candidate, true, ctxLoader);
+				} catch (ClassNotFoundException ignored) {
+				}
+			}
+		}
 		return null;
 	}
 

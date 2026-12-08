@@ -251,16 +251,62 @@ const CardEditorWorkspace = forwardRef<SimpleReactBlocklyRef, CardEditorWorkspac
     }
   };
 
+  const loadCardIntoBlocklyWorkspace = (
+    workspace: Blockly.WorkspaceSvg,
+    card: { blocklyWorkspace?: unknown; cardScript?: unknown }
+  ) => {
+    const rawWorkspace = card.blocklyWorkspace;
+    if (rawWorkspace !== null && rawWorkspace !== undefined && rawWorkspace !== "") {
+      try {
+        if (typeof rawWorkspace === "object") {
+          const obj = rawWorkspace as Record<string, unknown>;
+          if ("blocks" in obj) {
+            Blockly.serialization.workspaces.load(obj, workspace);
+            return workspace.getTopBlocks(true)[0] ?? null;
+          }
+          return Blockly.serialization.blocks.append(
+            obj as unknown as Blockly.serialization.blocks.State,
+            workspace
+          );
+        }
+        if (typeof rawWorkspace === "string") {
+          const trimmed = rawWorkspace.trim();
+          if (trimmed.startsWith("{")) {
+            const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+            if ("blocks" in parsed) {
+              Blockly.serialization.workspaces.load(parsed, workspace);
+              return workspace.getTopBlocks(true)[0] ?? null;
+            }
+            return Blockly.serialization.blocks.append(
+              parsed as unknown as Blockly.serialization.blocks.State,
+              workspace
+            );
+          }
+          if (trimmed.length > 0) {
+            const dom = Blockly.utils.xml.textToDom(trimmed);
+            return Blockly.Xml.domToBlock(dom, workspace);
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to deserialize blocklyWorkspace; reconstructing from cardScript:", err);
+      }
+    }
+    if (card.cardScript) {
+      const parsedScript =
+        typeof card.cardScript === "string" ? JSON.parse(card.cardScript) : card.cardScript;
+      return JsonConversionUtils.generateCard(workspace, parsedScript);
+    }
+    return null;
+  };
+
   const generateCardAsync = (cardId: string) =>
     getCard({ variables: { id: cardId } }).retain().then((value) => {
       const card = value.data?.getLatestCard;
       const workspace = mainWorkspace();
       if (!!card && !!workspace) {
-        if (card.blocklyWorkspace) {
-          const dom = Blockly.utils.xml.textToDom(card.blocklyWorkspace);
-          return Blockly.Xml.domToBlock(dom, workspace);
-        } else if (card.cardScript) {
-          return JsonConversionUtils.generateCard(workspace, card.cardScript);
+        const loaded = loadCardIntoBlocklyWorkspace(workspace, card);
+        if (loaded) {
+          return loaded;
         }
       }
 

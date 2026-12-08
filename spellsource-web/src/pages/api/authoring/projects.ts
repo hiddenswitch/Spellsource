@@ -1,0 +1,160 @@
+import type { NextApiRequest, NextApiResponse } from "next";
+import { getSessionDirect } from "../auth/[...nextauth]";
+import type {
+  CardsMap,
+  LiveSessionMode,
+  ProjectScope,
+  Rfc6902PatchOp,
+  RogueEncounterSpec,
+  SnapshotCompatibilityMode,
+  TestsMap,
+} from "../../../lib/authoring-types";
+import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
+
+export default async function authoringProjectsHandler(
+  req: NextApiRequest,
+  res: NextApiResponse
+) {
+  const session = await getSessionDirect(req);
+  const allowDevAnon =
+    process.env.NODE_ENV !== "production" &&
+    !process.env.KUBERNETES_SERVICE_HOST &&
+    process.env.AUTHORING_REQUIRE_GRAPHQL !== "true";
+  const userSub = session?.token?.sub || (allowDevAnon ? "dev-local-user" : "");
+  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
+
+  if (!userSub) {
+    res.status(401).json({ error: "Authentication required" });
+    return;
+  }
+
+  const gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken });
+
+  try {
+    if (req.method === "GET") {
+      const projectId = Array.isArray(req.query.projectId)
+        ? req.query.projectId[0]
+        : req.query.projectId;
+      if (projectId) {
+        const project = await gqlClient.getProject(projectId);
+        if (!project) {
+          res.status(404).json({ error: "Project not found" });
+          return;
+        }
+        const snapshots = await gqlClient.listSnapshots(projectId);
+        res.status(200).json({ project, snapshots });
+        return;
+      }
+      const projects = await gqlClient.listProjects();
+      res.status(200).json({ projects });
+      return;
+    }
+
+    if (req.method === "POST") {
+      const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
+        operation?:
+          | "create_project"
+          | "commit_patch"
+          | "start_match"
+          | "steer_match"
+          | "save_snapshot";
+        title?: string;
+        scope?: ProjectScope;
+        initialCardsMap?: CardsMap;
+        projectId?: string;
+        expectedBaseRevisionId?: string;
+        patches?: Rfc6902PatchOp[];
+        proposedCardsMap?: CardsMap;
+        encounterSpec?: RogueEncounterSpec | null;
+        testsMap?: TestsMap;
+        summary?: string;
+        mode?: LiveSessionMode;
+        scenario?: Record<string, unknown>;
+        fromSnapshotId?: string;
+        compatibilityMode?: SnapshotCompatibilityMode;
+        sessionId?: string;
+        steerAction?:
+          | "DRAW_OR_INJECT_CARD"
+          | "SET_PLAYER_RESOURCES"
+          | "SET_OPPONENT_MODE"
+          | "ADVANCE_BOT_STEP";
+        steerPayload?: Record<string, unknown>;
+        snapshotLabel?: string;
+        cardsManifestJson?: CardsMap;
+      };
+
+      const op = body.operation ?? "create_project";
+
+      if (op === "create_project") {
+        const project = await gqlClient.createProject({
+          title: body.title?.trim() || "Untitled Card Project",
+          scope: body.scope ?? "SINGLE_CARD",
+          initialCardsMap: body.initialCardsMap,
+        });
+        res.status(201).json({ project });
+        return;
+      }
+
+      if (op === "commit_patch") {
+        if (!body.projectId || !body.expectedBaseRevisionId) {
+          res.status(400).json({ error: "projectId and expectedBaseRevisionId are required" });
+          return;
+        }
+        const result = await gqlClient.commitProjectPatch({
+          projectId: body.projectId,
+          expectedBaseRevisionId: body.expectedBaseRevisionId,
+          patches: body.patches ?? [],
+          proposedCardsMap: body.proposedCardsMap,
+          encounterSpec: body.encounterSpec,
+          testsMap: body.testsMap,
+          summary: body.summary ?? "Updated project cards",
+        });
+        if (!result.ok) {
+          res.status(409).json({ conflict: result.conflict });
+          return;
+        }
+        res.status(200).json({ revision: result.revision });
+        return;
+      }
+
+      if (op === "start_match") {
+        const matchSession = await gqlClient.startAuthoringMatch({
+          projectId: body.projectId!,
+          revisionId: body.expectedBaseRevisionId!,
+          mode: body.mode ?? "BOT",
+          scenario: body.scenario,
+          fromSnapshotId: body.fromSnapshotId,
+          compatibilityMode: body.compatibilityMode,
+        });
+        res.status(200).json({ session: matchSession });
+        return;
+      }
+
+      if (op === "steer_match") {
+        const outcome = await gqlClient.steerAuthoringMatch({
+          sessionId: body.sessionId ?? "active",
+          action: body.steerAction ?? "DRAW_OR_INJECT_CARD",
+          payload: body.steerPayload ?? {},
+        });
+        res.status(200).json(outcome);
+        return;
+      }
+
+      if (op === "save_snapshot") {
+        const snapshot = await gqlClient.saveAuthoringSnapshot({
+          projectId: body.projectId!,
+          pinnedRevisionId: body.expectedBaseRevisionId!,
+          sessionId: body.sessionId,
+          label: body.snapshotLabel ?? "Saved Board Snapshot",
+          cardsManifestJson: body.cardsManifestJson ?? {},
+        });
+        res.status(201).json({ snapshot });
+        return;
+      }
+    }
+
+    res.status(405).json({ error: "Method not allowed" });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+}

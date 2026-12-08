@@ -270,6 +270,12 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 		if (proto.hasLoop() && !proto.getLoop().getNamed().isEmpty()) {
 			builder.setLoop(new ArtPrefab.Builder().setNamed(proto.getLoop().getNamed()).build());
 		}
+		if (!proto.getStatusIcon().isEmpty()) {
+			builder.setStatusIcon(proto.getStatusIcon());
+		}
+		if (!proto.getParticleHierarchyJson().isEmpty()) {
+			builder.setParticleHierarchyJson(proto.getParticleHierarchyJson());
+		}
 		return builder.build();
 	}
 
@@ -516,5 +522,25 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	@Override
 	public Future<Integer> upgradeCardCost(Long rogueId, String cardId) throws Exception {
 		return RogueManager.upgradeCardCost(rogueId, cardId);
+	}
+
+	// ── authoring workspace ──────────────────────────────────
+
+	@Override
+	public Future<AuthoringMatchSteerResult> authoringMatchState(String sessionId, String gameId) throws Exception {
+		var userId = Accounts.userId();
+		if (userId == null) {
+			return Future.failedFuture("must be authenticated");
+		}
+		return AuthoringMatchManager.getAuthoringMatchState(userId, sessionId, gameId);
+	}
+
+	@Override
+	public Future<AuthoringArtJobPayload> authoringArtJob(String jobId) throws Exception {
+		var userId = Accounts.userId();
+		if (userId == null) {
+			return Future.failedFuture("must be authenticated");
+		}
+		return Future.succeededFuture(ArtBrokerService.getJob(jobId));
 	}
 }

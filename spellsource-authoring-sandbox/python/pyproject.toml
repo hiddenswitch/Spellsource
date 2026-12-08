@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spellsource-art-mcp"
+version = "0.1.0"
+description = "100% binary-free permissive MCP server for Spellsource .aseprite 1.3 sprites, pixel-art lint/snap, -cv3 LoRA prompt enhancement, and Unity ParticleHierarchySpec / EmitterSpec VFX authoring."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "Pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.0.0"]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+spellsource-art-mcp = "spellsource_art_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["spellsource_art_mcp*"]

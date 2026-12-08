@@ -84,6 +84,21 @@ public class GraphQLSubscriptionResolverImpl implements SubscriptionResolver, Gr
 		return SocialInvites.updates("card.edit." + SocialInvites.me(), EditableCard.class);
 	}
 
+	@Override
+	public Publisher<AuthoringArtJobPayload> artJobUpdated(String projectId) throws Exception {
+		return ArtBrokerService.artJobUpdatedPublisher(SocialInvites.me(), projectId);
+	}
+
+	@Override
+	public Publisher<AuthoringProjectRevisionEvent> projectRevisionUpdated(String projectId) throws Exception {
+		return ArtBrokerService.projectRevisionUpdatedPublisher(SocialInvites.me(), projectId);
+	}
+
+	@Override
+	public Publisher<AuthoringThreadStreamEvent> authoringThreadEvents(String threadId, Integer afterSeq) throws Exception {
+		return ArtBrokerService.authoringThreadEventsPublisher(SocialInvites.me(), threadId, afterSeq);
+	}
+
 	private static final java.util.Map<String, MatchFoundSubscription> ACTIVE_SUBSCRIPTIONS = new java.util.concurrent.ConcurrentHashMap<>();
 
 	/**

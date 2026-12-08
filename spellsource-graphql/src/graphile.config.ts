@@ -5,7 +5,7 @@ import { PostGraphileAmberPreset } from "postgraphile/presets/amber";
 import { makePgService } from "postgraphile/adaptors/pg";
 import { Pool } from "pg";
 import { pgDatabase, pgHost, pgPassword, pgPort, pgUser } from "./config";
-import { AuthRequest, databaseSettings } from "./auth";
+import { AuthRequest, databaseSettings, resolveAuthoringRole } from "./auth";
 
 export const pgPool = new Pool({
   user: pgUser,
@@ -42,7 +42,7 @@ const preset: GraphileConfig.Preset = {
       pubsub: true,
       pool: pgPool,
       pgSettingsForIntrospection: {
-        role: "website",
+        role: resolveAuthoringRole(),
       },
       pgSettings: (ctx) => {
         const req = ctx as unknown as AuthRequest;
