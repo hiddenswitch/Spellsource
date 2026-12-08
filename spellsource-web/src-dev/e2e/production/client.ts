@@ -180,7 +180,7 @@ export async function driveGuestIntoMatch(page: Page, graphql: Awaited<ReturnTyp
     }));
     const uiScale = Math.min(1, geometry.width / 800, geometry.height / 800);
     await click(geometry.portrait ? 0.5 : 0.787,
-      geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.189); // Single Player
+      geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.126); // Single Player
     await page.waitForTimeout(1_000);
     await click(205 * uiScale / geometry.width, geometry.portrait ? 0.25 : 0.37); // first starter deck
     await page.waitForTimeout(1_000);

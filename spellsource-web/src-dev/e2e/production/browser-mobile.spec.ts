@@ -70,7 +70,7 @@ test("desktop hand expands when it fits and tucks away after resizing", async ({
 
   const layout = () => page.evaluate(() => (window as unknown as {
     __spellsourceHandLayout?: { count: number; expanded: boolean; bottom: number; top: number;
-      left: number; right: number; width: number; height: number; hovered: number; descriptions: number };
+      left: number; right: number; width: number; height: number; hovered: number; descriptions: number; largeFaces: number };
   }).__spellsourceHandLayout);
   await expect.poll(async () => {
     const count = (await layout())?.count ?? 0;
@@ -98,7 +98,7 @@ test("desktop hand expands when it fits and tucks away after resizing", async ({
     await expect.poll(async () => {
       const value = await layout();
       return !!value && value.width === viewport.width && value.height === viewport.height &&
-        value.expanded === expanded && (expanded
+        value.largeFaces === (expanded ? value.count : 0) && value.expanded === expanded && (expanded
           ? value.descriptions === value.count && value.bottom >= 0 && value.top <= value.height && value.left >= 0 && value.right <= value.width
           : value.bottom < 0);
     }, { timeout: 20_000 }).toBe(true);
