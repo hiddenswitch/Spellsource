@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { currentGameId, driveGuestIntoMatch, waitForClient, watchGraphQL } from "./client";
+import { expect } from "@playwright/test";
+import { currentGameId, test, waitForClient, watchGraphQL } from "./client";
 
 // Telemetry availability is independent of player startup and can emit WebKit
 // page errors when the external analytics endpoint rejects cross-origin requests.
@@ -24,7 +24,7 @@ test("the exact candidate starts at the device viewport", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("a touch session recovers offline and after closing the tab", async ({ page, context, request, isMobile }) => {
+test("a touch session recovers offline and after closing the tab", async ({ page, context, request, isMobile, driveGuestIntoMatch }) => {
   test.skip(!isMobile, "Desktop recovery is covered separately");
   test.setTimeout(300_000);
   const graphql = await watchGraphQL(page);
@@ -55,7 +55,7 @@ test("a touch session recovers offline and after closing the tab", async ({ page
   expect(restored.seen.some(event => event.key === "createAccount")).toBe(false);
 });
 
-test("desktop hand expands when it fits and tucks away after resizing", async ({ page, isMobile }, testInfo) => {
+test("desktop hand expands when it fits and tucks away after resizing", async ({ page, isMobile, driveGuestIntoMatch }, testInfo) => {
   test.skip(isMobile, "Mouse hand layout; touch keeps its existing tray");
   test.setTimeout(300_000);
   const graphql = await watchGraphQL(page);
