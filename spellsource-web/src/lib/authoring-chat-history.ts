@@ -4,7 +4,7 @@ import type { AuthoringChatMessageRecord } from "../server/authoring/graphql-dat
 
 type SavedMessage = Pick<AuthoringChatMessageRecord, "id" | "role" | "partsJson" | "status">;
 
-export function restoreAuthoringMessages(rows: SavedMessage[], events: AuthoringStreamEventRecord[]): UIMessage[] {
+export function restoreAuthoringMessages(rows: SavedMessage[], events: Pick<AuthoringStreamEventRecord, "messageId" | "chunkJson">[]): UIMessage[] {
   const deltas = new Map<string, string[]>();
   for (const {messageId, chunkJson} of events) {
     const text = chunkJson.text ?? chunkJson.textDelta;

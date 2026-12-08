@@ -1,10 +1,9 @@
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
-import type { AuthoringStreamEventRecord } from "../../lib/authoring-types";
 
 test("reopening a transcript preserves saved turns, completed tool output and partial assistant text", () => {
   const delta = (messageId: string, text: string) => ({
     messageId, chunkJson: { type: "text-delta", text },
-  } as AuthoringStreamEventRecord);
+  });
   const messages = restoreAuthoringMessages([
     {id: "user", role: "user", status: "COMPLETE", partsJson: [{type: "text", text: "Paint the set"}]},
     {id: "assistant", role: "assistant", status: "COMPLETE", partsJson: [
