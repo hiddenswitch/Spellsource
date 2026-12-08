@@ -26,7 +26,11 @@ const Download = () => {
         <p>
           Already have Spellsource in your library? <a href="steam://install/987160">Install Spellsource in Steam</a>,
           or open the Steam desktop app, select Spellsource in your Library, and choose Install.
-          Launch the game and sign in with your Spellsource account.
+        </p>
+        <p>
+          To play the preview build, select Spellsource in your Steam Library, open the gear menu,
+          choose Properties, then Betas, and select <strong>preview</strong>. Once Steam finishes updating,
+          launch Spellsource and sign in.
         </p>
         <h2>Mobile beta</h2>
         <section className={`${styles.platforms} text-center`}>
