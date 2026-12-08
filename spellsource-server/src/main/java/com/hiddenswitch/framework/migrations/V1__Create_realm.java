@@ -6,6 +6,8 @@ import org.flywaydb.core.api.migration.Context;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 
+import static io.vertx.await.Async.await;
+
 public class V1__Create_realm extends BaseJavaMigration {
 	@Override
 	public Integer getChecksum() {
@@ -18,6 +20,6 @@ public class V1__Create_realm extends BaseJavaMigration {
 		var dsl = DSL.using(context.getConnection(), SQLDialect.POSTGRES);
 		dsl.createSchemaIfNotExists("hiddenswitch").execute();
 
-		var realm = Accounts.createRealmIfAbsent().toCompletionStage().toCompletableFuture().join();
+		await(Accounts.createRealmIfAbsent());
 	}
 }
