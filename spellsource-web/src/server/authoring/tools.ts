@@ -33,6 +33,7 @@ CRITICAL SPELLSOURCE CARDDESC RULES:
    - Guard -> TAUNT: true; Dash -> RUSH: true; Charge -> CHARGE: true; Dodge -> DIVINE_SHIELD: true; Hidden -> STEALTH: true; Drain -> LIFESTEAL: true; Toxic -> POISONOUS: true; Double Attack -> WINDFURY: true; Elusive -> UNTARGETABLE_BY_SPELLS: true.
 3. Pixel Art & Variations:
    - Use generate_card_art_variations to produce batched flux3-pixel (FLUX.3 Klein Distilled @ 16 steps, CFG 1.0) variations badged A1..An, B1..Bn.
+   - Use generate_card_set_art for whole sets, with a distinct visual brief per saved card and a consistent style. Its results carry cardKey and badge. To assign the set, send those mappings to upsert_cards in one call. Report unfinished cards if the worker stops.
    - When the user says "assign A2 to <card>" or "use B3", resolve the badge via upsert_cards (assignBadgeOrArtHash).
    - Use edit_aseprite_asset for localized pixel, palette, 50 PPU slice pivot, or frame-tag edits (leaving untouched pixels bit-identical).
    - Use build_spell_vfx to author 50 PPU 10 FPS stepped ParticleHierarchySpec v1.0 JSON on CardDesc.art.particleHierarchyJson.
@@ -61,6 +62,116 @@ export interface AuthoringToolExecutionContext {
 
 function escapePointer(key: string): string {
   return key.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+const artVariationsInput = z.object({
+  brief: z
+    .string()
+    .describe(
+      "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
+    ),
+  batchSize: z.number().int().min(1).max(8).default(4),
+  view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
+  backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
+  referenceBadge: z
+    .string()
+    .optional()
+    .describe("Optional prior badge like 'A2' to derive variations from"),
+});
+
+async function generateArtSeries(ctx: AuthoringToolExecutionContext,
+  { brief, batchSize, view: requestedView, backgroundSource, referenceBadge }: z.infer<typeof artVariationsInput>,
+  generationContext: GenerationContextJson, cardKey?: string) {
+  const view = ctx.dimetricView ? "2:1 dimetric" : requestedView;
+  const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize, true);
+  try {
+    const referenceHash = (reference?: string) => {
+      if (!reference?.trim()) return undefined;
+      const value = reference.trim();
+      if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
+      const entry = generationContext.badges?.[value.toUpperCase()];
+      if (!entry) throw new Error(`Unknown art reference: ${value}`);
+      return entry.sha256;
+    };
+    const referenceArtHash = referenceHash(referenceBadge);
+    const styleSheetArtHash = referenceHash(ctx.styleSheetReference);
+    if (referenceArtHash) backgroundSource = "none";
+    if (!resolveArtRedisUrl()) throw new Error("Art generation worker is unavailable");
+
+    const enhanced = await ctx.sandboxClient.callInPodArtMcpTool<{
+      enhancedPrompt: string;
+      verbatim: boolean;
+    }>({
+      toolName: "art_lora_enhance_prompt",
+      arguments: {
+        brief,
+        model: referenceArtHash ? "qwen2_1_edit_rgba" : "flux3-pixel",
+        art_width: 64,
+        art_height: 64,
+        view,
+        background_mode: backgroundSource,
+      },
+    });
+
+    const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
+    const modelUri = referenceArtHash ? referenceEditModelUri : "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
+    const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
+    const job = await enqueueFlux3RedisArtJob({
+      positiveText: enhanced.enhancedPrompt,
+      negativeText: "",
+      seed: String(baseSeed),
+      batchSize,
+      backgroundSource,
+      projection,
+      referenceArtHash,
+      styleSheetArtHash,
+      modelUri,
+      projectId: ctx.projectId,
+      userSub: ctx.userSub,
+      timeoutMs: 30 * 60_000,
+    });
+    if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
+    const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map((item, idx) => ({
+      ...(cardKey ? { cardKey } : {}),
+      sha256: item.sha256,
+      artUrl: item.url || `/art/${item.sha256}.png`,
+      preview8xUrl: item.preview8xUrl,
+      prompt: enhanced.enhancedPrompt,
+      seed: item.seed ?? baseSeed + idx,
+      modelUri,
+      projection,
+      backgroundSource,
+      rankScore: item.rankScore,
+      width: item.width,
+      height: item.height,
+      scale: item.scale,
+      createdAt: new Date().toISOString(),
+    }));
+    if (!rawItems.length) throw new Error("Art worker returned no image assets");
+
+    const { nextContext, allocated, seriesPrefix } = await ctx.gqlClient.appendArtSeries(ctx.threadId, rawItems);
+    await ctx.onGenerationContextUpdated(nextContext);
+
+    await ctx.quotaManager.recordUsage(ctx.gqlClient, {
+      userSub: ctx.userSub,
+      projectId: ctx.projectId,
+      kind: "ART_GEN",
+      modelOrQueue: modelUri,
+      gpuImages: allocated.length,
+    });
+
+    return {
+      kind: "data-artGrid" as const,
+      seriesPrefix,
+      prompt: enhanced.enhancedPrompt,
+      modelUri,
+      view,
+      backgroundSource,
+      items: allocated,
+    };
+  } finally {
+    await lease.release();
+  }
 }
 
 export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
@@ -208,110 +319,50 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     generate_card_art_variations: tool({
       description:
         "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn). Backticked briefs bypass -cv3 rewriting verbatim.",
+      inputSchema: artVariationsInput,
+      execute: async (input) => generateArtSeries(ctx, input, (await ctx.getHeadState()).generationContext),
+    }),
+
+    generate_card_set_art: tool({
+      description: "Create one gallery sprite per saved card using a separate visual brief for each. Reuse existing set proposals on retries. Pass regenerate to request fresh art.",
       inputSchema: z.object({
-        brief: z
-          .string()
-          .describe(
-            "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
-          ),
-        batchSize: z.number().int().min(1).max(8).default(4),
+        cards: z.array(z.object({ cardKey: z.string().min(1), brief: z.string().trim().min(1).optional() })).min(1),
         view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
-        backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
-        referenceBadge: z
-          .string()
-          .optional()
-          .describe("Optional prior badge like 'A2' to derive variations from"),
+        regenerate: z.boolean().default(false),
       }),
-      execute: async ({ brief, batchSize, view: requestedView, backgroundSource, referenceBadge }) => {
-        const view = ctx.dimetricView ? "2:1 dimetric" : requestedView;
-        const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize, true);
-        try {
-          const state = await ctx.getHeadState();
-          const referenceHash = (reference?: string) => {
-            if (!reference?.trim()) return undefined;
-            const value = reference.trim();
-            if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
-            const entry = state.generationContext.badges?.[value.toUpperCase()];
-            if (!entry) throw new Error(`Unknown art reference: ${value}`);
-            return entry.sha256;
-          };
-          const referenceArtHash = referenceHash(referenceBadge);
-          const styleSheetArtHash = referenceHash(ctx.styleSheetReference);
-          if (referenceArtHash) backgroundSource = "none";
-          if (!resolveArtRedisUrl()) throw new Error("Art generation worker is unavailable");
-
-          const enhanced = await ctx.sandboxClient.callInPodArtMcpTool<{
-            enhancedPrompt: string;
-            verbatim: boolean;
-          }>({
-            toolName: "art_lora_enhance_prompt",
-            arguments: {
-              brief,
-              model: referenceArtHash ? "qwen2_1_edit_rgba" : "flux3-pixel",
-              art_width: 64,
-              art_height: 64,
-              view,
-              background_mode: backgroundSource,
-            },
-          });
-
-          const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
-          const modelUri = referenceArtHash ? referenceEditModelUri : "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
-          const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
-          const job = await enqueueFlux3RedisArtJob({
-            positiveText: enhanced.enhancedPrompt,
-            negativeText: "",
-            seed: String(baseSeed),
-            batchSize,
-            backgroundSource,
-            projection,
-            referenceArtHash,
-            styleSheetArtHash,
-            modelUri,
-            projectId: ctx.projectId,
-            userSub: ctx.userSub,
-            timeoutMs: 30 * 60_000,
-          });
-          const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map((item, idx) => ({
-            sha256: item.sha256,
-            artUrl: item.url || `/art/${item.sha256}.png`,
-            preview8xUrl: item.preview8xUrl,
-            prompt: enhanced.enhancedPrompt,
-            seed: item.seed ?? baseSeed + idx,
-            modelUri,
-            projection,
-            backgroundSource,
-            rankScore: item.rankScore,
-            width: item.width,
-            height: item.height,
-            scale: item.scale,
-            createdAt: new Date().toISOString(),
-          }));
-          if (!rawItems.length) throw new Error("Art worker returned no image assets");
-
-          const { nextContext, allocated, seriesPrefix } = await ctx.gqlClient.appendArtSeries(ctx.threadId, rawItems);
-          await ctx.onGenerationContextUpdated(nextContext);
-
-          await ctx.quotaManager.recordUsage(ctx.gqlClient, {
-            userSub: ctx.userSub,
-            projectId: ctx.projectId,
-            kind: "ART_GEN",
-            modelOrQueue: modelUri,
-            gpuImages: allocated.length,
-          });
-
-          return {
-            kind: "data-artGrid" as const,
-            seriesPrefix,
-            prompt: enhanced.enhancedPrompt,
-            modelUri,
-            view,
-            backgroundSource,
-            items: allocated,
-          };
-        } finally {
-          await lease.release();
+      execute: async ({ cards, view, regenerate }, { abortSignal }) => {
+        const { cardsMap, generationContext } = await ctx.getHeadState();
+        const keys = new Set<string>();
+        for (const { cardKey } of cards) {
+          if (!Object.prototype.hasOwnProperty.call(cardsMap, cardKey)) throw new Error(`Unknown project card: ${cardKey}`);
+          if (keys.has(cardKey)) throw new Error(`Duplicate card: ${cardKey}`);
+          keys.add(cardKey);
         }
+        const existing = new Map<string, ArtVariationBadgeEntry>();
+        for (const badge of Object.values(generationContext.badges ?? {})) {
+          if (badge.cardKey && (!existing.has(badge.cardKey) || existing.get(badge.cardKey)!.createdAt < badge.createdAt))
+            existing.set(badge.cardKey, badge);
+        }
+        const items: ArtVariationBadgeEntry[] = [];
+        for (const [index, { cardKey, brief }] of cards.entries()) {
+          const prior = existing.get(cardKey);
+          if (!regenerate && prior) {
+            items.push(prior);
+            continue;
+          }
+          try {
+            abortSignal?.throwIfAborted();
+            const result = await generateArtSeries(ctx, {
+              brief: brief ?? (cardsMap[cardKey].cardDesc.name || cardKey),
+              batchSize: 1, view, backgroundSource: "border",
+            }, generationContext, cardKey);
+            items.push(...result.items);
+          } catch (error) {
+            return { items, remainingCardKeys: cards.slice(index).map(card => card.cardKey),
+              error: error instanceof Error ? error.message : String(error) };
+          }
+        }
+        return { items, remainingCardKeys: [] };
       },
     }),
 

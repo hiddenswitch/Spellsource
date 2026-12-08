@@ -184,20 +184,21 @@ const AuthoringWorkspacePage: React.FC = () => {
   const commitActiveCardUpdate = async (
     nextDesc: AuthoringCardEntry["cardDesc"],
     summary: string,
-    assignedArt?: string
+    assignedArt?: string,
+    targetKey = selectedCardKey
   ) => {
-    if (!project || !selectedCardKey) return;
-    const check = validateAndNormalizeCardDesc(selectedCardKey, nextDesc);
+    if (!project || !targetKey) return;
+    const check = validateAndNormalizeCardDesc(targetKey, nextDesc);
     const nextMap: CardsMap = {
       ...cardsMap,
-      [selectedCardKey]: {
-        ...(cardsMap[selectedCardKey] ?? { cardKey: selectedCardKey }),
-        cardKey: selectedCardKey,
+      [targetKey]: {
+        ...(cardsMap[targetKey] ?? { cardKey: targetKey }),
+        cardKey: targetKey,
         cardDesc: check.normalizedCardDesc,
       },
     };
 
-    if (assignedArt) nextMap[selectedCardKey] = assignCardArt(nextMap[selectedCardKey], assignedArt);
+    if (assignedArt) nextMap[targetKey] = assignCardArt(nextMap[targetKey], assignedArt);
 
     const res = await fetch("/api/authoring/projects", {
       method: "POST",
@@ -226,8 +227,10 @@ const AuthoringWorkspacePage: React.FC = () => {
   };
 
   const handleAssignArtBadge = async (badgeEntry: ArtVariationBadgeEntry) => {
-    if (!activeEntry) return;
-    await commitActiveCardUpdate(activeEntry.cardDesc, `Assigned art badge ${badgeEntry.badge} to ${selectedCardKey}`, badgeEntry.sha256);
+    const key = badgeEntry.cardKey ?? selectedCardKey;
+    const entry = cardsMap[key];
+    if (!entry) return;
+    await commitActiveCardUpdate(entry.cardDesc, `Assigned art badge ${badgeEntry.badge} to ${key}`, badgeEntry.sha256, key);
   };
 
   const handleRunSandboxTests = async () => {
@@ -1078,6 +1081,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                       baseRevisionId={project.headRevisionId}
                       cardsMap={cardsMap}
                       gallery={artGallery}
+                      onGenerateSetArt={() => setChatPrefill("Generate one sprite for each saved card that needs artwork. Use the cards’ names and descriptions for distinct subjects and keep the set visually consistent. Show the results for review.")}
                       onRevisionCommitted={applyNewRevision}
                       onPreviewCardInWebGL={(cardKey) => {
                         setSelectedCardKey(cardKey);
@@ -1193,10 +1197,11 @@ const AuthoringWorkspacePage: React.FC = () => {
                                 <span>{item.sha256.slice(0, 8)}</span>
                                 <button
                                   type="button"
+                                  disabled={!cardsMap[item.cardKey ?? selectedCardKey]}
                                   onClick={() => void handleAssignArtBadge(item)}
                                   style={{ fontSize: 11 }}
                                 >
-                                  Assign to {selectedCardKey}
+                                  Assign to {item.cardKey ?? selectedCardKey}
                                 </button>
                                 <button
                                   type="button"
