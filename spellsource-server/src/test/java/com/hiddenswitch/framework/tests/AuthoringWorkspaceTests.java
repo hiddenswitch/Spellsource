@@ -411,7 +411,7 @@ public class AuthoringWorkspaceTests {
 	// ─── 3. ArtBrokerService Redis Stream XADD, Badges & Guard Tests ──────────
 
 	@Test
-	void testArtBrokerRedisStreamXaddVariationBadgesAndModelGuard() throws Exception {
+	void testArtPromptSubmissionVariationBadgesAndModelGuard() throws Exception {
 		ArtBrokerService.clearStateForTesting();
 		AuthoringMatchManager.clearInMemoryStateForTesting();
 
