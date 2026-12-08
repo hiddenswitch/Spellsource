@@ -12,8 +12,8 @@ import io.github.jklingsporn.vertx.jooq.shared.internal.VertxPojo;
 
 import org.jooq.Field;
 import org.jooq.Record1;
-import org.jooq.Record8;
-import org.jooq.Row8;
+import org.jooq.Record9;
+import org.jooq.Row9;
 import org.jooq.impl.UpdatableRecordImpl;
 
 
@@ -22,7 +22,7 @@ import static io.github.jklingsporn.vertx.jooq.shared.internal.VertxPojo.*;
  * @omit create,update,delete
  */
 @SuppressWarnings({ "all", "unchecked", "rawtypes" })
-public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> implements VertxPojo, Record8<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType>, IRogueChoice {
+public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> implements VertxPojo, Record9<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType, Integer>, IRogueChoice {
 
     private static final long serialVersionUID = 1L;
 
@@ -162,6 +162,27 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
         return (RogueChoiceType) get(7);
     }
 
+    /**
+     * Setter for <code>spellsource.rogue_choice.pack_size</code>. Number of
+     * consecutive cards awarded together. Individual rewards have a pack size
+     * of one.
+     */
+    @Override
+    public RogueChoiceRecord setPackSize(Integer value) {
+        set(8, value);
+        return this;
+    }
+
+    /**
+     * Getter for <code>spellsource.rogue_choice.pack_size</code>. Number of
+     * consecutive cards awarded together. Individual rewards have a pack size
+     * of one.
+     */
+    @Override
+    public Integer getPackSize() {
+        return (Integer) get(8);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -172,17 +193,17 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
     }
 
     // -------------------------------------------------------------------------
-    // Record8 type implementation
+    // Record9 type implementation
     // -------------------------------------------------------------------------
 
     @Override
-    public Row8<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType> fieldsRow() {
-        return (Row8) super.fieldsRow();
+    public Row9<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType, Integer> fieldsRow() {
+        return (Row9) super.fieldsRow();
     }
 
     @Override
-    public Row8<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType> valuesRow() {
-        return (Row8) super.valuesRow();
+    public Row9<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType, Integer> valuesRow() {
+        return (Row9) super.valuesRow();
     }
 
     @Override
@@ -226,6 +247,11 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
     }
 
     @Override
+    public Field<Integer> field9() {
+        return RogueChoice.ROGUE_CHOICE.PACK_SIZE;
+    }
+
+    @Override
     public Long component1() {
         return getId();
     }
@@ -266,6 +292,11 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
     }
 
     @Override
+    public Integer component9() {
+        return getPackSize();
+    }
+
+    @Override
     public Long value1() {
         return getId();
     }
@@ -303,6 +334,11 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
     @Override
     public RogueChoiceType value8() {
         return getType();
+    }
+
+    @Override
+    public Integer value9() {
+        return getPackSize();
     }
 
     @Override
@@ -354,7 +390,13 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
     }
 
     @Override
-    public RogueChoiceRecord values(Long value1, Long value2, String[] value3, Integer value4, Integer value5, Boolean value6, Boolean value7, RogueChoiceType value8) {
+    public RogueChoiceRecord value9(Integer value) {
+        setPackSize(value);
+        return this;
+    }
+
+    @Override
+    public RogueChoiceRecord values(Long value1, Long value2, String[] value3, Integer value4, Integer value5, Boolean value6, Boolean value7, RogueChoiceType value8, Integer value9) {
         value1(value1);
         value2(value2);
         value3(value3);
@@ -363,6 +405,7 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
         value6(value6);
         value7(value7);
         value8(value8);
+        value9(value9);
         return this;
     }
 
@@ -380,6 +423,7 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
         setCanReroll(from.getCanReroll());
         setRepopulate(from.getRepopulate());
         setType(from.getType());
+        setPackSize(from.getPackSize());
     }
 
     @Override
@@ -402,7 +446,7 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
     /**
      * Create a detached, initialised RogueChoiceRecord
      */
-    public RogueChoiceRecord(Long id, Long rogueRun, String[] cards, Integer canPick, Integer index, Boolean canReroll, Boolean repopulate, RogueChoiceType type) {
+    public RogueChoiceRecord(Long id, Long rogueRun, String[] cards, Integer canPick, Integer index, Boolean canReroll, Boolean repopulate, RogueChoiceType type, Integer packSize) {
         super(RogueChoice.ROGUE_CHOICE);
 
         setId(id);
@@ -413,6 +457,7 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
         setCanReroll(canReroll);
         setRepopulate(repopulate);
         setType(type);
+        setPackSize(packSize);
     }
 
     /**
@@ -430,6 +475,7 @@ public class RogueChoiceRecord extends UpdatableRecordImpl<RogueChoiceRecord> im
             setCanReroll(value.getCanReroll());
             setRepopulate(value.getRepopulate());
             setType(value.getType());
+            setPackSize(value.getPackSize());
         }
     }
 

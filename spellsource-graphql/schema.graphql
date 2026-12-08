@@ -1842,6 +1842,9 @@ input RogueChoiceFilter {
   """Filter by the object’s `type` field."""
   type: RogueChoiceTypeFilter
 
+  """Filter by the object’s `packSize` field."""
+  packSize: IntFilter
+
   """Filter by the object’s `rogueRunByRogueRun` relation."""
   rogueRunByRogueRun: RogueRunFilter
 
@@ -2131,6 +2134,11 @@ type RogueChoice implements Node {
   repopulate: Boolean!
   type: RogueChoiceType!
 
+  """
+  Number of consecutive cards awarded together. Individual rewards have a pack size of one.
+  """
+  packSize: Int!
+
   """Reads a single `RogueRun` that is related to this `RogueChoice`."""
   rogueRunByRogueRun: RogueRun
 }
@@ -2189,6 +2197,9 @@ input RogueChoiceCondition {
 
   """Checks for equality with the object’s `type` field."""
   type: RogueChoiceType
+
+  """Checks for equality with the object’s `packSize` field."""
+  packSize: Int
 }
 
 """Methods to use when ordering `RogueChoice`."""
@@ -2210,6 +2221,8 @@ enum RogueChoicesOrderBy {
   REPOPULATE_DESC
   TYPE_ASC
   TYPE_DESC
+  PACK_SIZE_ASC
+  PACK_SIZE_DESC
 }
 
 """A connection to a list of `RogueRun` values."""

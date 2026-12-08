@@ -191,6 +191,7 @@ public class RowMappers {
                         pojo.setCanReroll(row.getBoolean("can_reroll"));
                         pojo.setRepopulate(row.getBoolean("repopulate"));
                         pojo.setType(java.util.Arrays.stream(com.hiddenswitch.framework.schema.spellsource.enums.RogueChoiceType.values()).filter(td -> td.getLiteral().equals(row.getString("type"))).findFirst().orElse(null));
+                        pojo.setPackSize(row.getInteger("pack_size"));
                         return pojo;
                 };
         }

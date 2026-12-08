@@ -13,14 +13,15 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 
+import org.jooq.Check;
 import org.jooq.Field;
 import org.jooq.ForeignKey;
-import org.jooq.Function8;
+import org.jooq.Function9;
 import org.jooq.Identity;
 import org.jooq.Name;
 import org.jooq.Record;
 import org.jooq.Records;
-import org.jooq.Row8;
+import org.jooq.Row9;
 import org.jooq.Schema;
 import org.jooq.SelectField;
 import org.jooq.Table;
@@ -28,6 +29,7 @@ import org.jooq.TableField;
 import org.jooq.TableOptions;
 import org.jooq.UniqueKey;
 import org.jooq.impl.DSL;
+import org.jooq.impl.Internal;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
 
@@ -92,6 +94,13 @@ public class RogueChoice extends TableImpl<RogueChoiceRecord> {
      * The column <code>spellsource.rogue_choice.type</code>.
      */
     public final TableField<RogueChoiceRecord, RogueChoiceType> TYPE = createField(DSL.name("type"), SQLDataType.VARCHAR.nullable(false).defaultValue(DSL.field("'STANDARD'::spellsource.rogue_choice_type", SQLDataType.VARCHAR)).asEnumDataType(com.hiddenswitch.framework.schema.spellsource.enums.RogueChoiceType.class), this, "");
+
+    /**
+     * The column <code>spellsource.rogue_choice.pack_size</code>. Number of
+     * consecutive cards awarded together. Individual rewards have a pack size
+     * of one.
+     */
+    public final TableField<RogueChoiceRecord, Integer> PACK_SIZE = createField(DSL.name("pack_size"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field("1", SQLDataType.INTEGER)), this, "Number of consecutive cards awarded together. Individual rewards have a pack size of one.");
 
     private RogueChoice(Name alias, Table<RogueChoiceRecord> aliased) {
         this(alias, aliased, null);
@@ -160,6 +169,13 @@ public class RogueChoice extends TableImpl<RogueChoiceRecord> {
     }
 
     @Override
+    public List<Check<RogueChoiceRecord>> getChecks() {
+        return Arrays.asList(
+            Internal.createCheck(this, DSL.name("rogue_choice_pack_size"), "(((pack_size = 1) OR (((pack_size >= 3) AND (pack_size <= 5)) AND (type = 'STANDARD'::spellsource.rogue_choice_type) AND (can_pick = 1) AND (NOT repopulate) AND (cardinality(cards) = (3 * pack_size)))))", true)
+        );
+    }
+
+    @Override
     public RogueChoice as(String alias) {
         return new RogueChoice(DSL.name(alias), this);
     }
@@ -199,18 +215,18 @@ public class RogueChoice extends TableImpl<RogueChoiceRecord> {
     }
 
     // -------------------------------------------------------------------------
-    // Row8 type methods
+    // Row9 type methods
     // -------------------------------------------------------------------------
 
     @Override
-    public Row8<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType> fieldsRow() {
-        return (Row8) super.fieldsRow();
+    public Row9<Long, Long, String[], Integer, Integer, Boolean, Boolean, RogueChoiceType, Integer> fieldsRow() {
+        return (Row9) super.fieldsRow();
     }
 
     /**
      * Convenience mapping calling {@link SelectField#convertFrom(Function)}.
      */
-    public <U> SelectField<U> mapping(Function8<? super Long, ? super Long, ? super String[], ? super Integer, ? super Integer, ? super Boolean, ? super Boolean, ? super RogueChoiceType, ? extends U> from) {
+    public <U> SelectField<U> mapping(Function9<? super Long, ? super Long, ? super String[], ? super Integer, ? super Integer, ? super Boolean, ? super Boolean, ? super RogueChoiceType, ? super Integer, ? extends U> from) {
         return convertFrom(Records.mapping(from));
     }
 
@@ -218,7 +234,7 @@ public class RogueChoice extends TableImpl<RogueChoiceRecord> {
      * Convenience mapping calling {@link SelectField#convertFrom(Class,
      * Function)}.
      */
-    public <U> SelectField<U> mapping(Class<U> toType, Function8<? super Long, ? super Long, ? super String[], ? super Integer, ? super Integer, ? super Boolean, ? super Boolean, ? super RogueChoiceType, ? extends U> from) {
+    public <U> SelectField<U> mapping(Class<U> toType, Function9<? super Long, ? super Long, ? super String[], ? super Integer, ? super Integer, ? super Boolean, ? super Boolean, ? super RogueChoiceType, ? super Integer, ? extends U> from) {
         return convertFrom(toType, Records.mapping(from));
     }
 }

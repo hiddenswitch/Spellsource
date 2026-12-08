@@ -18,6 +18,8 @@ import io.vertx.junit5.VertxTestContext;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -194,6 +196,11 @@ public class RogueRunTests extends FrameworkTestBase {
 
 			var rogueRun = await(startRogueRun(userId));
 
+			// Finish the starting equipment choice before entering the boss match.
+			var startingEquipment = await(RogueManager.currentRogueChoice(rogueRun.getId()));
+			await(RogueManager.makeRogueChoice(startingEquipment.getId(), List.of()));
+			assertEquals(RogueRunState.PRE_MATCH, await(RogueManager.getRogueRun(rogueRun.getId())).getState());
+
 			// No cards to ensure opponent will lose
 			await(Environment.callRoutine(Routines.setCardsInDeck(rogueRun.getOpponentDeck(), new String[0])).execute(RowMappers.getCardsInDeckMapper()));
 
@@ -207,22 +214,25 @@ public class RogueRunTests extends FrameworkTestBase {
 			await(client.playUntilGameOver());
 			await(Environment.sleep(200));
 
-			var deckBefore =
-				await(Environment.callRoutine(Routines.getCardsInDeck(rogueRun.getDeck())).execute(row -> row.getString(0)));
+			var treasure = await(RogueManager.currentRogueChoice(rogueRun.getId()));
+			assertEquals(1, treasure.getPackSize());
+			await(RogueManager.makeRogueChoice(treasure.getId(), List.of(0)));
 
-			for (int i = 0; i < 4; i++) {
-				var choice =
-					await(Environment.callRoutine(Routines.currentRogueChoice(rogueRun.getId())).execute(RogueManager.rogueChoiceMapper()));
+			var reward = await(RogueManager.currentRogueChoice(rogueRun.getId()));
+			int packSize = reward.getPackSize();
+			assertTrue(packSize >= 3 && packSize <= 5);
+			assertEquals(3 * packSize, reward.getCards().length);
+			assertEquals(1, reward.getCanPick());
+			var expectedCards = new ArrayList<>(await(Environment.callRoutine(Routines.getCardsInDeck(rogueRun.getDeck()))
+				.execute(row -> row.getString(0))));
+			expectedCards.addAll(Arrays.asList(reward.getCards()).subList(packSize, 2 * packSize));
 
-				assertNotNull(choice, "Choice " + (i + 1) + " should not be null");
-
-				await(RogueManager.makeRogueChoice(choice.getId(), List.of(0)));
-			}
-
-			var deckAfter =
-				await(Environment.callRoutine(Routines.getCardsInDeck(rogueRun.getDeck())).execute(row -> row.getString(0)));
-
-			assertEquals(deckBefore.size() + 4, deckAfter.size(), "1 equipment choice, then 3 of card choices");
+			// Selecting any card in the middle pack awards exactly that pack.
+			await(RogueManager.makeRogueChoice(reward.getId(), List.of(packSize + 1)));
+			var actualCards = await(Environment.callRoutine(Routines.getCardsInDeck(rogueRun.getDeck()))
+				.execute(row -> row.getString(0)));
+			assertEquals(expectedCards.stream().sorted().toList(), actualCards.stream().sorted().toList());
+			assertEquals(RogueRunState.PRE_MATCH, await(RogueManager.getRogueRun(rogueRun.getId())).getState());
 		});
 	}
 

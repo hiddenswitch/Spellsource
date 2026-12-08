@@ -29,6 +29,7 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
     private Boolean canReroll;
     private Boolean repopulate;
     private RogueChoiceType type;
+    private Integer packSize;
 
     public RogueChoice() {}
 
@@ -41,6 +42,7 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         this.canReroll = value.getCanReroll();
         this.repopulate = value.getRepopulate();
         this.type = value.getType();
+        this.packSize = value.getPackSize();
     }
 
     public RogueChoice(
@@ -51,7 +53,8 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         Integer index,
         Boolean canReroll,
         Boolean repopulate,
-        RogueChoiceType type
+        RogueChoiceType type,
+        Integer packSize
     ) {
         this.id = id;
         this.rogueRun = rogueRun;
@@ -61,6 +64,7 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         this.canReroll = canReroll;
         this.repopulate = repopulate;
         this.type = type;
+        this.packSize = packSize;
     }
 
         public RogueChoice(io.vertx.core.json.JsonObject json) {
@@ -204,6 +208,27 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         return this;
     }
 
+    /**
+     * Getter for <code>spellsource.rogue_choice.pack_size</code>. Number of
+     * consecutive cards awarded together. Individual rewards have a pack size
+     * of one.
+     */
+    @Override
+    public Integer getPackSize() {
+        return this.packSize;
+    }
+
+    /**
+     * Setter for <code>spellsource.rogue_choice.pack_size</code>. Number of
+     * consecutive cards awarded together. Individual rewards have a pack size
+     * of one.
+     */
+    @Override
+    public RogueChoice setPackSize(Integer packSize) {
+        this.packSize = packSize;
+        return this;
+    }
+
     @Override
     public boolean equals(Object obj) {
         if (this == obj)
@@ -261,6 +286,12 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         }
         else if (!this.type.equals(other.type))
             return false;
+        if (this.packSize == null) {
+            if (other.packSize != null)
+                return false;
+        }
+        else if (!this.packSize.equals(other.packSize))
+            return false;
         return true;
     }
 
@@ -276,6 +307,7 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         result = prime * result + ((this.canReroll == null) ? 0 : this.canReroll.hashCode());
         result = prime * result + ((this.repopulate == null) ? 0 : this.repopulate.hashCode());
         result = prime * result + ((this.type == null) ? 0 : this.type.hashCode());
+        result = prime * result + ((this.packSize == null) ? 0 : this.packSize.hashCode());
         return result;
     }
 
@@ -291,6 +323,7 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         sb.append(", ").append(canReroll);
         sb.append(", ").append(repopulate);
         sb.append(", ").append(type);
+        sb.append(", ").append(packSize);
 
         sb.append(")");
         return sb.toString();
@@ -310,6 +343,7 @@ public class RogueChoice implements VertxPojo, IRogueChoice {
         setCanReroll(from.getCanReroll());
         setRepopulate(from.getRepopulate());
         setType(from.getType());
+        setPackSize(from.getPackSize());
     }
 
     @Override

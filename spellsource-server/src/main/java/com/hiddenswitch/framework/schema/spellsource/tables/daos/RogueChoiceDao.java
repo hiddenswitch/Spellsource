@@ -144,6 +144,21 @@ public class RogueChoiceDao extends AbstractReactiveVertxDAO<RogueChoiceRecord, 
                 return findManyByCondition(RogueChoice.ROGUE_CHOICE.TYPE.in(values),limit);
         }
 
+        /**
+     * Find records that have <code>pack_size IN (values)</code> asynchronously
+     */
+        public Future<List<com.hiddenswitch.framework.schema.spellsource.tables.pojos.RogueChoice>> findManyByPackSize(Collection<Integer> values) {
+                return findManyByCondition(RogueChoice.ROGUE_CHOICE.PACK_SIZE.in(values));
+        }
+
+        /**
+     * Find records that have <code>pack_size IN (values)</code> asynchronously
+     * limited by the given limit
+     */
+        public Future<List<com.hiddenswitch.framework.schema.spellsource.tables.pojos.RogueChoice>> findManyByPackSize(Collection<Integer> values, int limit) {
+                return findManyByCondition(RogueChoice.ROGUE_CHOICE.PACK_SIZE.in(values),limit);
+        }
+
         @Override
         public ReactiveClassicQueryExecutor<RogueChoiceRecord,com.hiddenswitch.framework.schema.spellsource.tables.pojos.RogueChoice,Long> queryExecutor(){
                 return (ReactiveClassicQueryExecutor<RogueChoiceRecord,com.hiddenswitch.framework.schema.spellsource.tables.pojos.RogueChoice,Long>) super.queryExecutor();

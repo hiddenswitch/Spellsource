@@ -1,6 +1,7 @@
 fragment rogueChoice on RogueChoice {
     id
     cards
+    packSize
     canPick
     canReroll
 }
