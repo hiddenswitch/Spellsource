@@ -2,6 +2,8 @@ package com.hiddenswitch.framework.tests;
 
 import com.hiddenswitch.framework.Application;
 import com.hiddenswitch.framework.Environment;
+import com.hiddenswitch.framework.Diagnostics;
+import com.hiddenswitch.framework.GraphQL;
 import com.hiddenswitch.framework.schema.spellsource.tables.daos.GamesDao;
 import com.hiddenswitch.framework.schema.spellsource.tables.pojos.Games;
 import com.hiddenswitch.framework.tests.impl.FrameworkTestBase;
@@ -15,6 +17,7 @@ import io.vertx.junit5.VertxTestContext;
 import org.junit.jupiter.api.Test;
 
 import static com.hiddenswitch.framework.schema.spellsource.Tables.GAMES;
+import static io.vertx.await.Async.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -102,6 +105,33 @@ public class EnvironmentTests extends FrameworkTestBase {
 	}
 
 	@Test
+	public void readinessTracksGraphqlWhileLivenessRemainsAvailable(Vertx vertx, VertxTestContext ctx) {
+		testVirtual(vertx, ctx, () -> {
+			await(startGateway(vertx));
+			await(Diagnostics.routes(vertx));
+			var client = WebClient.create(vertx);
+			var ready = client.get(8080, "127.0.0.1", "/readiness");
+			assertEquals(503, await(ready.send()).statusCode(), "GraphQL has no listener");
+			var response = new java.util.concurrent.atomic.AtomicReference<>("{\"errors\":[{\"message\":\"resolver failed\"}]}");
+			var server = await(vertx.createHttpServer().requestHandler(req -> {
+				var body = response.get();
+				if (body != null) req.response().putHeader("Content-Type", "application/json").end(body);
+			}).listen(GraphQL.defaultPort()));
+			try {
+				assertEquals(503, await(ready.send()).statusCode(), "GraphQL errors can arrive with HTTP 200");
+				assertEquals(200, await(client.get(8080, "127.0.0.1", "/liveness").send()).statusCode());
+				response.set(null);
+				assertEquals(503, await(ready.timeout(4500).send()).statusCode(), "A stalled resolver must fail within the kubelet deadline");
+				response.set("{\"data\":{\"configuration\":{\"__typename\":\"ClientConfiguration\"}}}");
+				assertEquals(200, await(ready.send()).statusCode());
+			} finally {
+				client.close();
+				await(server.close());
+			}
+		});
+	}
+
+	@Test
 	public void testReadinessProbes(Vertx vertx, VertxTestContext vertxTestContext) {
 		var application = new Application() {
 			@Override
@@ -122,6 +152,10 @@ public class EnvironmentTests extends FrameworkTestBase {
 									.timeout(900)
 									.send())
 						.map(responses -> {
+							HttpResponse<Buffer> live = responses.resultAt(0);
+							HttpResponse<Buffer> ready = responses.resultAt(1);
+							assertEquals(200, live.statusCode());
+							assertEquals(200, ready.statusCode(), ready.bodyAsString());
 							HttpResponse<Buffer> metrics = responses.resultAt(2);
 							assertEquals(200, metrics.statusCode());
 							assertTrue(metrics.bodyAsString().contains("# HELP"));
