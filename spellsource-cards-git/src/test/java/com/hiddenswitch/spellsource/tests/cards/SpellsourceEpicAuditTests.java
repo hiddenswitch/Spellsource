@@ -3,6 +3,7 @@ package com.hiddenswitch.spellsource.tests.cards;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones;
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
+import net.demilich.metastone.game.decks.FixedCardsDeckFormat;
 import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.entities.Actor;
@@ -289,6 +290,11 @@ public class SpellsourceEpicAuditTests extends TestBase {
 	@Test
 	public void testSpellDreamOfAFeast() {
 		runGym((context, player, opponent) -> {
+			// Keep the real random selection and attack filter, with no secondary summon triggers.
+			context.setDeckFormat(new FixedCardsDeckFormat(
+					"minion_beauregard_bouncer", "minion_dustbowl_anarchist", "minion_anxious_shopkeep",
+					"minion_alien_ravager", "minion_pixie_knight", "minion_mountain_whelp",
+					"minion_giant", "spell_dream_of_a_feast"));
 			playCard(context, player, "spell_dream_of_a_feast");
 			assertEquals(6, player.getMinions().size());
 			for (Minion m : player.getMinions()) {
