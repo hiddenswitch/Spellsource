@@ -161,8 +161,7 @@ export default async function authoringChatHandler(
         };
       },
       onGenerationContextUpdated: async (nextCtx) => {
-        generationContext = nextCtx;
-        await gqlClient.updateThreadGenerationContext(thread.id, nextCtx);
+        if (nextCtx.nextSeriesIndex >= (generationContext.nextSeriesIndex ?? 0)) generationContext = nextCtx;
       },
       onRevisionProduced: (revId) => {
         producedRevisionId = revId;

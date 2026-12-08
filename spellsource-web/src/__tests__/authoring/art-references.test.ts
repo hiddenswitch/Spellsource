@@ -17,18 +17,18 @@ const output = "c".repeat(64);
 function fixture(dimetricView = false) {
   const enhance = jest.fn().mockResolvedValue({enhancedPrompt: "a green sprite"});
   const release = jest.fn();
-  const registerArtAsset = jest.fn();
+  const appendArtSeries = jest.fn((_thread, items) => ({nextContext: {}, allocated: items, seriesPrefix: "B"}));
   const execute = createAuthoringAgentTools({
     projectId: "project", userSub: "artist", dimetricView, threadId: "thread", styleSheetReference: sheet,
     quotaManager: {acquireLease: async () => ({release}), recordUsage: jest.fn()},
-    gqlClient: {registerArtAsset},
+    gqlClient: {appendArtSeries},
     sandboxClient: {callInPodArtMcpTool: enhance},
     getHeadState: async () => ({generationContext: {badges: {A1: {sha256: reference}}, nextSeriesIndex: 1}}),
     onGenerationContextUpdated: jest.fn(),
   } as any).generate_card_art_variations.execute!;
   return {run: (referenceBadge = "A1", view: "2:1 dimetric" | "front-facing" = "2:1 dimetric") => execute({
     brief: "a green sprite", referenceBadge, batchSize: 1, view, backgroundSource: "border"
-  }, {} as any), release, registerArtAsset, enhance};
+  }, {} as any), release, appendArtSeries, enhance};
 }
 
 beforeEach(() => {
@@ -40,14 +40,14 @@ test("a variation submits the source image and the locked sheet and registers th
   enqueue.mockResolvedValue({
     jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17, width: 48, height: 32, scale: 8}]
   });
-  const {run, registerArtAsset, enhance} = fixture();
+  const {run, appendArtSeries, enhance} = fixture();
   await run("a1");
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "qwen2_1_edit_rgba", art_width: 64, art_height: 64})}));
   expect(enqueueFlux3RedisArtJob).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
     backgroundSource: "none", modelUri: "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118"
   }));
-  expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({entry: expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})}));
+  expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
 
 test("a locked style sheet alone keeps text generation on Flux", async () => {
@@ -63,9 +63,9 @@ test("a locked style sheet alone keeps text generation on Flux", async () => {
 test.each(["unknown reference", "missing worker", "empty result"])("%s cannot create a gallery asset", async failure => {
   if (failure === "missing worker") redisUrl.mockReturnValue(undefined);
   enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: []});
-  const {run, registerArtAsset, release} = fixture();
+  const {run, appendArtSeries, release} = fixture();
   await expect(run(failure === "unknown reference" ? "Z9" : "A1")).rejects.toThrow();
-  expect(registerArtAsset).not.toHaveBeenCalled();
+  expect(appendArtSeries).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledTimes(1);
 });
 
@@ -75,11 +75,11 @@ test.each([
   [false, "2:1 dimetric", "2:1 dimetric", "iso_2to1"],
 ] as const)("studio setting %s and tool view %s reach the prompt, worker and gallery", async (enabled, view, promptView, projection) => {
   enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
-  const {run, enhance, registerArtAsset} = fixture(enabled);
+  const {run, enhance, appendArtSeries} = fixture(enabled);
   await run("A1", view);
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({view: promptView})}));
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}));
-  expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({entry: expect.objectContaining({projection})}));
+  expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({projection})]);
 });
 
 test("an unknown assignment badge does not write a broken sprite URL into a revision", async () => {

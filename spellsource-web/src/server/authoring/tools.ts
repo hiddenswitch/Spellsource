@@ -16,7 +16,7 @@ import { enqueueFlux3RedisArtJob, resolveArtRedisUrl } from "../../pages/api/art
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import type { KubernetesAuthoringSandboxClient } from "./k8s-sandbox-client";
 import type { AuthoringQuotaManager } from "./quotas";
-import { allocateArtVariationBadges, resolveSingleBadge } from "./stream-buffer";
+import { resolveSingleBadge } from "./stream-buffer";
 
 /**
  * Byte-stable system prompt for vLLM / OpenAI prefix-cache hits (zero per-request
@@ -289,18 +289,8 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           }));
           if (!rawItems.length) throw new Error("Art worker returned no image assets");
 
-          const { nextContext, allocated, seriesPrefix } = allocateArtVariationBadges(
-            state.generationContext,
-            rawItems
-          );
+          const { nextContext, allocated, seriesPrefix } = await ctx.gqlClient.appendArtSeries(ctx.threadId, rawItems);
           await ctx.onGenerationContextUpdated(nextContext);
-
-          for (const entry of allocated) {
-            await ctx.gqlClient.registerArtAsset({
-              projectId: ctx.projectId,
-              entry,
-            });
-          }
 
           await ctx.quotaManager.recordUsage(ctx.gqlClient, {
             userSub: ctx.userSub,
