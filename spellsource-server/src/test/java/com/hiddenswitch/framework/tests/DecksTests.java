@@ -11,6 +11,7 @@ import io.vertx.core.Vertx;
 import io.vertx.junit5.VertxTestContext;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue;
+import net.demilich.metastone.game.cards.catalogues.ListCardCatalogue;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.tests.util.TestBase;
 import org.jetbrains.annotations.NotNull;
@@ -48,6 +49,28 @@ public class DecksTests extends FrameworkTestBase {
 				})
 				.onComplete(client::close)
 				.onComplete(testContext.succeedingThenComplete());
+	}
+
+	@Test
+	public void removedCatalogueCardIsReportedOnDeckRead(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			await(startGateway(vertx));
+			var client = new Client(vertx);
+			try {
+				await(client.createAndLogin());
+				var deck = await(createRandomDeck(client)).getCollection();
+				var removedId = deck.getInventory(0).getEntity().getCardId();
+				var catalogue = new ListCardCatalogue(ClasspathCardCatalogue.INSTANCE);
+				catalogue.removeCard(removedId);
+				await(Legacy.invalidateDeck(deck.getId()));
+				var result = await(Legacy.getDeck(catalogue, deck.getId(), deck.getUserId())).getCollection();
+				assertFalse(result.getValidationReport().getValid());
+				assertTrue(result.getValidationReport().getErrorsList().contains("Unavailable card: " + removedId));
+				assertTrue(result.getInventoryList().stream().noneMatch(c -> c.getEntity().getCardId().equals(removedId)));
+			} finally {
+				client.close();
+			}
+		});
 	}
 
 	@Test

@@ -581,6 +581,7 @@ public class Legacy {
 					var inventoryCollection = InventoryCollection.newBuilder();
 
 					var validCardIds = new ArrayList<String>(cards.size());
+					var unavailableCardIds = new LinkedHashSet<String>();
 					var i = 0;
 					for (var cardRecordRow : cards) {
 						var cardId = cardRecordRow.getString(CARDS_IN_DECK.CARD_ID.getName());
@@ -588,9 +589,10 @@ public class Legacy {
 						try {
 							card = cardCatalogue.getCardById(cardId);
 						} catch (RuntimeException ignored) {
-							continue;
+							card = null;
 						}
 						if (card == null) {
+							unavailableCardIds.add(cardId);
 							continue;
 						}
 						validCardIds.add(cardId);
@@ -607,6 +609,11 @@ public class Legacy {
 						i++;
 					}
 
+					var validation = validateDeck(cardCatalogue, validCardIds, deck.getHeroClass(), deck.getFormat());
+					for (var cardId : unavailableCardIds) {
+						validation.setValid(false).addErrors("Unavailable card: " + cardId);
+					}
+
 					inventoryCollection.setId(deck.getId())
 							.setDeckType(InventoryCollection.InventoryCollectionDeckType.forNumber(deck.getDeckType()))
 							.setFormat(deck.getFormat())
@@ -615,7 +622,7 @@ public class Legacy {
 							.setType(InventoryCollection.InventoryCollectionType.DECK)
 							.setIsStandardDeck(deck.getIsPremade())
 							.setUserId(deck.getCreatedBy())
-							.setValidationReport((ValidationReport.Builder) validateDeck(cardCatalogue, validCardIds, deck.getHeroClass(), deck.getFormat()));
+							.setValidationReport(validation);
 
 					for (var playerEntityAttribute : playerEntityAttributes) {
 						inventoryCollection.addPlayerEntityAttributes(AttributeValueTuple.newBuilder()
@@ -630,7 +637,7 @@ public class Legacy {
 				});
 	}
 
-	private static ValidationReportOrBuilder validateDeck(CardCatalogue cardCatalogue, List<String> cardIds, String heroClass, String deckFormat) {
+	private static ValidationReport.Builder validateDeck(CardCatalogue cardCatalogue, List<String> cardIds, String heroClass, String deckFormat) {
 		var deck = new GameDeck(cardCatalogue, heroClass, cardIds);
 		var validationReport = ValidationReport.newBuilder();
 		validationReport.setValid(true);
