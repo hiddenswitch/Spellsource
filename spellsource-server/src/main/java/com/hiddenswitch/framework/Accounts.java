@@ -19,7 +19,6 @@ import com.hiddenswitch.framework.schema.keycloak.tables.pojos.UserEntity;
 import com.hiddenswitch.framework.schema.spellsource.tables.mappers.RowMappers;
 import com.hiddenswitch.framework.virtual.VirtualThreadRoutingContextHandler;
 import io.grpc.Status;
-import io.vertx.await.Async;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
@@ -51,6 +50,7 @@ import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 import static com.hiddenswitch.framework.Environment.query;
@@ -80,19 +80,23 @@ public class Accounts {
 	private static final java.util.concurrent.ConcurrentHashMap<String, JWTAuthOptions> JWT_AUTH_OPTIONS_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final Set<String> VERIFIED_REALMS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-	private static <T> Future<T> executeKeycloak(java.util.concurrent.Callable<T> callable) {
+	static <T> Future<T> executeKeycloak(java.util.concurrent.Callable<T> callable) {
 		var ctx = Vertx.currentContext();
-		if (ctx != null && Thread.currentThread().isVirtual()) {
+		if (ctx == null) {
+			return Environment.executeBlocking(callable);
+		}
+		// Keycloak holds its token-manager monitor across a refresh HTTP call. A
+		// second caller waiting on that monitor must not occupy the Vert.x context
+		// that will deliver the refresh response or serve unrelated game requests.
+		var completed = new CompletableFuture<T>();
+		Thread.startVirtualThread(() -> {
 			try {
-				return Future.succeededFuture(callable.call());
-			} catch (Throwable t) {
-				return Future.failedFuture(t);
+				completed.complete(callable.call());
+			} catch (Throwable e) {
+				completed.completeExceptionally(e);
 			}
-		}
-		if (ctx != null) {
-			return Async.vt(ctx.owner(), callable);
-		}
-		return Environment.executeBlocking(callable);
+		});
+		return Future.fromCompletionStage(completed, ctx);
 	}
 
 	/**
@@ -486,11 +490,11 @@ public class Accounts {
 		var configuration = Environment.getConfiguration();
 		var realmId = configuration.getKeycloak().getRealmId();
 		var cacheKey = configuration.getKeycloak().getAuthUrl() + "/" + realmId;
+		var keycloak = keycloakReference.get();
 		if (VERIFIED_REALMS.contains(cacheKey)) {
-			return Future.succeededFuture(keycloakReference.get().realm(realmId));
+			return Future.succeededFuture(keycloak.realm(realmId));
 		}
 		return executeKeycloak(() -> {
-					var keycloak = keycloakReference.get();
 					if (VERIFIED_REALMS.contains(cacheKey)) {
 						return keycloak.realm(realmId);
 					}
