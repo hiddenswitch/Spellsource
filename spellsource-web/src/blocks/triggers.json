@@ -33,7 +33,7 @@
       }
     ],
     "data": "BLOCKLY_ARRAY_ELEMENT",
-    "tooltip": "Used to make lists of Triggers.\n(Remember you can always\nDuplicate with right-click)"
+    "tooltip": "Used to make lists of Triggers.\n(To duplicate, choose Actions, then the block.)"
   },
   {
     "type": "Trigger_QueueCondition",
