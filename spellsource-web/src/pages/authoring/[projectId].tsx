@@ -596,6 +596,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                 projectId={project.id}
                 threadId={`thread-${project.id}`}
                 selectedModelId={selectedModelId}
+                dimetricView={dimetric2to1View}
                 styleSheetReference={lockedStyleSheetHash.trim()}
                 prefillPrompt={chatPrefill}
                 onPrefillConsumed={() => setChatPrefill(null)}
@@ -1076,7 +1077,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                             checked={dimetric2to1View}
                             onChange={(e) => setDimetric2to1View(e.target.checked)}
                           />
-                          2:1 Dimetric Battlefield POV (`iso_2to1`, #1962)
+                          Use 2:1 dimetric battlefield view
                         </label>
 
                         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>

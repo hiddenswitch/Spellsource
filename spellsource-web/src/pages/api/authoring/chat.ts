@@ -51,6 +51,7 @@ export default async function authoringChatHandler(
     projectId?: string;
     threadId?: string;
     modelId?: string;
+    dimetricView?: boolean;
     styleSheetReference?: string;
     messages?: UIMessage[];
   };
@@ -142,6 +143,7 @@ export default async function authoringChatHandler(
     let producedRevisionId: string | null = null;
 
     const tools = createAuthoringAgentTools({
+      dimetricView: body.dimetricView === true,
       styleSheetReference: body.styleSheetReference,
       userSub,
       projectId,

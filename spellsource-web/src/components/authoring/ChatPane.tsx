@@ -359,6 +359,7 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   projectId: string;
   threadId: string;
   selectedModelId?: string;
+  dimetricView?: boolean;
   styleSheetReference?: string;
   prefillPrompt?: string | null;
   onPrefillConsumed?: () => void;
@@ -368,6 +369,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   projectId,
   threadId,
   selectedModelId,
+  dimetricView,
   styleSheetReference,
   prefillPrompt,
   onPrefillConsumed,
@@ -375,8 +377,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 }) => {
   const [resumeNote, setResumeNote] = useState<string | null>(null);
 
-  const requestOptions = useRef({ selectedModelId, styleSheetReference });
-  requestOptions.current = { selectedModelId, styleSheetReference };
+  const requestOptions = useRef({ selectedModelId, dimetricView, styleSheetReference });
+  requestOptions.current = { selectedModelId, dimetricView, styleSheetReference };
   const transport = useMemo(
     () =>
       new AssistantChatTransport({
@@ -385,6 +387,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           projectId,
           threadId,
           modelId: requestOptions.current.selectedModelId,
+          dimetricView: requestOptions.current.dimetricView,
           styleSheetReference: requestOptions.current.styleSheetReference,
         }),
       }),

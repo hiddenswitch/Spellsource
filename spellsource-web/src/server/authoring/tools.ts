@@ -39,6 +39,7 @@ CRITICAL SPELLSOURCE CARDDESC RULES:
    - Use manage_game_session to launch scenarios, steer live matches, or save/fork durable snapshots.`;
 
 export interface AuthoringToolExecutionContext {
+  dimetricView?: boolean;
   styleSheetReference?: string;
   userSub: string;
   projectId: string;
@@ -234,7 +235,8 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           .optional()
           .describe("Optional prior badge like 'A2' to derive variations from"),
       }),
-      execute: async ({ brief, batchSize, view, backgroundSource, referenceBadge }) => {
+      execute: async ({ brief, batchSize, view: requestedView, backgroundSource, referenceBadge }) => {
+        const view = ctx.dimetricView ? "2:1 dimetric" : requestedView;
         const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize);
         try {
           const state = await ctx.getHeadState();
