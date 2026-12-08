@@ -2199,10 +2199,16 @@ public class SpellsourceRareAuditTests extends TestBase {
 	@Test
 	public void testSpellDeepseaDuel() {
 		runGym((context, player, opponent) -> {
+			context.getLogic().getRandom().setState(9);
 			shuffleToDeck(context, player, "minion_neutral_test_6_7");
 			shuffleToDeck(context, opponent, "minion_neutral_test_1");
 			playCard(context, player, "spell_deepsea_duel");
-			assertEquals(2, player.getMinions().size());
+			// Summoned units can destroy one another before the spell finishes.
+			var summoned = player.getStatistics().getMinionsSummoned();
+			assertEquals(2, summoned.values().stream().mapToInt(Integer::intValue).sum());
+			for (String id : summoned.keySet()) {
+				assertEquals(2, context.getCardById(id).getBaseManaCost());
+			}
 		});
 	}
 
