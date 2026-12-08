@@ -360,7 +360,8 @@ public class RogueRunTests extends FrameworkTestBase {
 			assertEquals(RogueRunState.FINISHED, endedRun1.getState());
 			assertNotNull(endedRun1.getEndedAt(), "Ended run must have endedAt set");
 
-			var run2 = await(startRogueRun(userId1));
+			var run2Id = await(RogueManager.startRogueRun(HeroClass.TEST, 77L, userId1));
+			var run2 = await(RogueManager.getRogueRun(run2Id));
 			var currentRun = await(Environment.callRoutine(Routines.currentRogueRun())
 					.withUserId(userId1)
 					.execute(RowMappers.getRogueRunMapper()));
@@ -383,6 +384,8 @@ public class RogueRunTests extends FrameworkTestBase {
 			assertEquals(RogueRunState.IN_MATCH, run2InMatch.getState());
 			var livesBefore = run2InMatch.getLives();
 			var bossesBefore = run2InMatch.getBossesDefeated();
+			var opponentCards = Routines.getCardsInDeck(run2InMatch.getOpponentDeck());
+			var cardsBefore = await(Environment.callRoutine(opponentCards).execute(row -> row.getString(0)));
 
 			await(RogueManager.handleGameEnd(gameId, null));
 			var run2AfterDraw = await(RogueManager.getRogueRun(run2.getId()));
@@ -390,6 +393,11 @@ public class RogueRunTests extends FrameworkTestBase {
 					"A draw/aborted game (winningUser == null) must NOT increment bossesDefeated");
 			assertEquals(livesBefore - 1, run2AfterDraw.getLives(),
 					"A non-win (winningUser == null) must decrement lives");
+
+			assertEquals(RogueRunState.PRE_MATCH, run2AfterDraw.getState());
+			assertEquals(run2InMatch.getSeedState(), run2AfterDraw.getSeedState(), "Retrying a boss must preserve the encounter seed");
+			var cardsAfter = await(Environment.callRoutine(Routines.getCardsInDeck(run2AfterDraw.getOpponentDeck())).execute(row -> row.getString(0)));
+			assertEquals(cardsBefore.stream().sorted().toList(), cardsAfter.stream().sorted().toList());
 
 			// Finish the last boss through the game-end handler, then repeat its delivery.
 			await(RogueManager.updateRogueRun(run2.getId(), r -> r.set(ROGUE_RUN.BOSSES_DEFEATED, RogueManager.WIN_COUNT - 1)));
