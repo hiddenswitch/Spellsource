@@ -461,7 +461,7 @@ public class RogueManager {
 			Legacy.invalidateDeck(rogueRun.getDeck());
 		}
 
-		await(updateOpponentDeck(rogueRun, random));
+		await(updateOpponentDeck(rogueRun.getOpponentDeck(), newBossesDefeated + 1, random));
 
 		var result = await(updateRogueRun(rogueRun.getId(), r -> r.set(ROGUE_RUN.GOLD, newGold).set(ROGUE_RUN.SEED_STATE,
 			random.getState()).set(ROGUE_RUN.STATE, newState).set(ROGUE_RUN.BOSSES_DEFEATED, newBossesDefeated)));
@@ -477,17 +477,18 @@ public class RogueManager {
 
 	public static Future<Void> updateOpponentDeck(RogueRun rogueRun, XORShiftRandom random) {
 
+		return updateOpponentDeck(rogueRun.getOpponentDeck(), rogueRun.getBossesDefeated() + 1, random);
+	}
+
+	private static Future<Void> updateOpponentDeck(String opponentDeckId, int level, XORShiftRandom random) {
 		var premadeDecks = Legacy.getPremadeDecks();
 		var deck = premadeDecks.get(random.nextInt(premadeDecks.size()));
+		var cards = new ArrayList<>(deck.getCardIds());
+		cards.add("level_" + level);
 
-		await(Environment.withDslContext(dsl -> dsl.update(DECKS).set(DECKS.HERO_CLASS, deck.getHeroClass()).where(DECKS.ID.eq(rogueRun.getOpponentDeck()))));
-		await(Environment.callRoutine(Routines.setCardsInDeck(rogueRun.getOpponentDeck(),
-			deck.getCardIds().toArray(String[]::new))).execute(RowMappers.getCardsInDeckMapper()));
-
-		Legacy.invalidateDeck(rogueRun.getOpponentDeck());
-
-		await(Environment.withDslContext(dsl -> dsl.insertInto(CARDS_IN_DECK, CARDS_IN_DECK.DECK_ID,
-			CARDS_IN_DECK.CARD_ID).values(rogueRun.getOpponentDeck(), "level_" + (rogueRun.getBossesDefeated() + 1))));
+		await(Environment.withDslContext(dsl -> dsl.update(DECKS).set(DECKS.HERO_CLASS, deck.getHeroClass()).where(DECKS.ID.eq(opponentDeckId))));
+		await(Environment.callRoutine(Routines.setCardsInDeck(opponentDeckId, cards.toArray(String[]::new))).execute(RowMappers.getCardsInDeckMapper()));
+		Legacy.invalidateDeck(opponentDeckId);
 
 		return Future.succeededFuture();
 	}
