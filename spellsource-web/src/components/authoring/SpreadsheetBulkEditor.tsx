@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { assignCardArt, contentAddressedArtHash } from "../../lib/assigned-card-art";
+import { assignCardArt, contentAddressedArtHash, latestCardArtProposals } from "../../lib/assigned-card-art";
 import CardDisplay from "../collection/card-display";
 import type {
   ArtVariationBadgeEntry,
@@ -21,6 +21,7 @@ export interface SpreadsheetBulkEditorProps {
   baseRevisionId: string;
   cardsMap: CardsMap;
   gallery?: ArtVariationBadgeEntry[];
+  onGenerateSetArt?: () => void;
   onRevisionCommitted: (revision: AuthoringRevision) => void;
   onPreviewCardInWebGL?: (cardKey: string, cardDesc: AuthoringCardEntry["cardDesc"]) => void;
 }
@@ -33,6 +34,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   baseRevisionId,
   cardsMap,
   gallery = [],
+  onGenerateSetArt,
   onRevisionCommitted,
   onPreviewCardInWebGL,
 }) => {
@@ -54,6 +56,15 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   const artChanges = Object.entries(artSelections).filter(([key, hash]) =>
     cardsMap[key] && hash !== contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named)
   );
+
+  const suggestedArt = useMemo(() => {
+    const suggestions: Record<string, string> = {};
+    for (const [key, entry] of latestCardArtProposals(gallery)) {
+      if (cardsMap[key] && entry.sha256 !== (contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named) ?? cardsMap[key].artHash))
+        suggestions[key] = entry.sha256;
+    }
+    return suggestions;
+  }, [gallery, cardsMap]);
 
   const saveArt = async () => {
     if (!artChanges.length || savingArt) return;
@@ -285,6 +296,14 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
           + Add Card Row
         </button>
 
+        {onGenerateSetArt && Object.keys(cardsMap).length > 0 && (
+          <button type="button" onClick={onGenerateSetArt}>Generate set art in chat</button>
+        )}
+        {Object.keys(suggestedArt).length > 0 && (
+          <button type="button" disabled={savingArt} onClick={() => setArtSelections(prev => ({ ...suggestedArt, ...prev }))}>
+            Stage suggested artwork
+          </button>
+        )}
         {artChanges.length > 0 && (
           <button type="button" disabled={savingArt} onClick={saveArt}>
             Save artwork ({artChanges.length})
@@ -434,7 +453,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                           });
                         }}>
                         <option value="">Keep current art</option>
-                        {gallery.map(item => <option key={item.badge} value={item.sha256}>{item.badge}</option>)}
+                        {gallery.map(item => <option key={item.badge} value={item.sha256}>{item.badge} {item.cardKey}</option>)}
                       </select>
                     </td>
                   )}

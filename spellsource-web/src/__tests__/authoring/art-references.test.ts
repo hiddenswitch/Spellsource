@@ -108,3 +108,38 @@ test("assigning a different gallery sprite retires the previous editable source 
   expect(assigned.asepriteUri).toBeNull();
   expect(previous.asepriteBase64).toBe("previous-layers");
 });
+
+test("set generation keeps completed cards and resumes with the next unsaved card", async () => {
+  const badges: Record<string, any> = {};
+  const release = jest.fn();
+  const acquireLease = jest.fn(async () => ({release}));
+  const generate = createAuthoringAgentTools({
+    projectId: "project", userSub: "artist", threadId: "thread", styleSheetReference: sheet,
+    quotaManager: {acquireLease, recordUsage: jest.fn()},
+    sandboxClient: {callInPodArtMcpTool: async ({arguments: args}: any) => ({enhancedPrompt: args.brief})},
+    getHeadState: async () => ({cardsMap: {sun: {cardDesc: {name: "Sun"}}, moon: {cardDesc: {name: "Moon"}}},
+      generationContext: {badges}}),
+    gqlClient: {appendArtSeries: async (_thread: string, [item]: any[]) => {
+      const badge = Object.keys(badges).length ? "B1" : "A1";
+      badges[badge] = {...item, badge};
+      return {allocated: [badges[badge]], nextContext: {badges}};
+    }},
+    onGenerationContextUpdated: jest.fn(),
+  } as any).generate_card_set_art.execute!;
+  const input = {cards: [{cardKey: "sun", brief: "Sun medallion"}, {cardKey: "moon", brief: "Moon pendant"}],
+    view: "2:1 dimetric" as const, regenerate: false};
+  const run = (cards = input.cards) => generate({...input, cards}, {} as any);
+
+  await expect(run([input.cards[0], {cardKey: "missing", brief: "Missing"}])).rejects.toThrow("Unknown project card");
+  await expect(run([input.cards[0], input.cards[0]])).rejects.toThrow("Duplicate card");
+  expect(acquireLease).not.toHaveBeenCalled();
+
+  const complete = (hash: string) => ({jobId: "job", status: "COMPLETED" as const, items: [{sha256: hash, url: `/art/${hash}.png`, seed: 17}], urls: []});
+  enqueue.mockResolvedValueOnce(complete(reference)).mockRejectedValueOnce(new Error("worker stopped"))
+    .mockResolvedValueOnce(complete(output));
+  await expect(run()).resolves.toMatchObject({items: [{cardKey: "sun", badge: "A1"}], remainingCardKeys: ["moon"], error: "worker stopped"});
+  await expect(run()).resolves.toMatchObject({items: [{cardKey: "sun", badge: "A1"}, {cardKey: "moon", badge: "B1"}], remainingCardKeys: []});
+  expect(enqueue.mock.calls.map(([args]) => args.positiveText)).toEqual(["Sun medallion", "Moon pendant", "Moon pendant"]);
+  for (const [args] of enqueue.mock.calls) expect(args).toMatchObject({batchSize: 1, styleSheetArtHash: sheet, projection: "iso_2to1"});
+  expect(release).toHaveBeenCalledTimes(3);
+});

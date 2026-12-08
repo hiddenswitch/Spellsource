@@ -175,8 +175,11 @@ export default async function authoringChatHandler(
       title: project.title,
       scope: project.scope,
       headRevisionId: project.headRevisionId,
-      cardKeys: Object.keys(project.headRevision?.cardsMap ?? {}),
-      availableArtBadges: Object.keys(generationContext.badges ?? {}),
+      cards: Object.entries(project.headRevision?.cardsMap ?? {}).map(([cardKey, entry]) => ({
+        cardKey, name: entry.cardDesc.name, description: entry.cardDesc.description,
+        hasArt: Boolean(entry.artHash || entry.cardDesc.art?.sprite?.named),
+      })),
+      availableArtBadges: Object.values(generationContext.badges ?? {}).map(({ badge, cardKey }) => ({ badge, cardKey })),
     });
 
     const modelMessages = await convertToModelMessages(uiMessages);

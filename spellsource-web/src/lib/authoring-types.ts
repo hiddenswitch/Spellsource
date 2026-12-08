@@ -322,6 +322,7 @@ export interface AuthoringLiveSession {
 }
 
 export interface ArtVariationBadgeEntry {
+  cardKey?: string;
   badge: string;
   sha256: string;
   artUrl: string;

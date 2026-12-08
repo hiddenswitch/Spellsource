@@ -157,9 +157,11 @@ const SandboxTestToolCard = makeAssistantToolUI<
   },
 });
 
-const ArtVariationGridCard = makeAssistantToolUI<
+const artGridCard = (toolName: string) => makeAssistantToolUI<
   { brief?: string; batchSize?: number; view?: string },
   {
+    error?: string;
+    remainingCardKeys?: string[];
     seriesPrefix?: string;
     prompt?: string;
     modelUri?: string;
@@ -167,7 +169,7 @@ const ArtVariationGridCard = makeAssistantToolUI<
     items?: ArtVariationBadgeEntry[];
   }
 >({
-  toolName: "generate_card_art_variations",
+  toolName,
   render: ({ args, result, status }) => {
     const callbacks = useContext(ChatToolCallbacksContext);
     const items = result?.items ?? [];
@@ -191,7 +193,7 @@ const ArtVariationGridCard = makeAssistantToolUI<
       >
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
           <strong>
-            flux3-pixel Klein-Distilled Variations ({args?.view ?? "front-facing"})
+            {toolName === "generate_card_set_art" ? "Card set artwork" : "Sprite variations"}
           </strong>
           <span style={{ fontSize: 11, color: "#fab982" }}>
             {status.type === "running"
@@ -199,6 +201,7 @@ const ArtVariationGridCard = makeAssistantToolUI<
               : `${items.length} Sprites Ready`}
           </span>
         </div>
+        {result?.error && <p role="alert">{result.error} · {result.remainingCardKeys?.length} cards remaining</p>}
         {items.length > 0 && (
           <div
             style={{
@@ -232,7 +235,7 @@ const ArtVariationGridCard = makeAssistantToolUI<
                       fontSize: 11,
                     }}
                   >
-                    {item.badge}
+                    {item.badge} {item.cardKey}
                   </span>
                   <span style={{ fontSize: 10, opacity: 0.7 }}>seed {item.seed}</span>
                 </div>
@@ -282,6 +285,9 @@ const ArtVariationGridCard = makeAssistantToolUI<
     );
   },
 });
+
+const ArtVariationGridCard = artGridCard("generate_card_art_variations");
+const CardSetArtGrid = artGridCard("generate_card_set_art");
 
 const SnapshotToolCard = makeAssistantToolUI<
   { operation?: string; snapshotLabel?: string },
@@ -436,6 +442,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         <CardPatchToolCard />
         <SandboxTestToolCard />
         <ArtVariationGridCard />
+        <CardSetArtGrid />
         <SnapshotToolCard />
 
         <ThreadPrimitive.Root
