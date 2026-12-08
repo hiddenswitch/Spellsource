@@ -2775,6 +2775,7 @@ export type Query = Node & {
   rogueRunByGame?: Maybe<RogueRun>;
   /** Get a single `RogueRun`. */
   rogueRunById?: Maybe<RogueRun>;
+  rogueStarterDeck: Array<Scalars['String']['output']>;
   steamFriends: Array<Friend>;
   trashCardCost: Scalars['Int']['output'];
   upgradeCardCost: Scalars['Int']['output'];
@@ -3082,6 +3083,12 @@ export type QueryRogueRunByGameArgs = {
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryRogueRunByIdArgs = {
   id: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryRogueStarterDeckArgs = {
+  heroClass: Scalars['String']['input'];
 };
 
 
