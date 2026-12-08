@@ -52,9 +52,30 @@ interface PromptState {
 }
 
 export async function readOwnedArtResult(id: string, owner: string): Promise<ArtJobResult | null> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const legacy = /^\d+-\d+$/.test(id);
+  if (!legacy && !/^[0-9a-f-]{36}$/i.test(id)) return null;
   const redis = stateClient();
   try {
+    // During a rolling release, an editor tab can still hold a stream receipt.
+    // Only read these receipts; every new submission goes to ComfyUI.
+    if (legacy) {
+      const stream = "spellsource:art:jobs";
+      const [row] = await redis.xrange(stream, id, id);
+      if (!row) return null;
+      const fields = row[1];
+      const index = fields.findIndex((field, n) => n % 2 === 0 && field === "payload");
+      if (index < 0) return null;
+      const job = JSON.parse(fields[index + 1]);
+      if (job.userSub !== owner) return null;
+      const raw = await redis.get(`${stream}:result:${id}`);
+      const event = raw ? JSON.parse(raw) : {};
+      const status = event.event ?? event.status;
+      if (status === "COMPLETED") return {jobId: job.jobId, status, urls: event.urls ??
+        (event.items ?? event.variations ?? []).map((item: {url?: string; art_url?: string; sha256: string}) => item.url ?? item.art_url ?? `/art/${item.sha256}.png`)};
+      if (status === "FAILED" || Date.now() - Number(id.split("-")[0]) > ttlSeconds * 1000)
+        return {jobId: job.jobId, status: "FAILED", urls: [], error: event.error ?? "Art request expired"};
+      return {jobId: job.jobId, status: "QUEUED", urls: []};
+    }
     const key = stateKey(id, owner);
     const raw = await redis.get(key);
     if (!raw) return null;
