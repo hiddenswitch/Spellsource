@@ -233,6 +233,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 
 	static {
 		IMMUNE_TO_SILENCE.addAll(Attribute.getAuraAttributes());
+		IMMUNE_TO_SILENCE.add(Attribute.BATTLEFIELD_SLOT);
 		IMMUNE_TO_SILENCE.add(Attribute.HP);
 		IMMUNE_TO_SILENCE.add(Attribute.MAX_HP);
 		IMMUNE_TO_SILENCE.add(Attribute.BASE_HP);
@@ -897,6 +898,39 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 	public boolean canPlayPact(Player player, @NotNull Card card) {
 		return player.getSecrets().size() < MAX_SECRETS
 			&& player.getQuests().stream().map(Quest::getSourceCard).map(Card::getCardId).noneMatch(cid -> cid.equals(card.getCardId()));
+	}
+
+	public List<Integer> getVacantBattlefieldSlots(Player player) {
+		var occupied = new java.util.BitSet();
+		for (var unit : player.getMinions()) {
+			occupied.set(unit.getBattlefieldSlot());
+		}
+		var slots = new ArrayList<Integer>();
+		int capacity = getMaxBoardSize(player);
+		for (int slot = occupied.nextClearBit(0); slot < capacity; slot = occupied.nextClearBit(slot + 1)) {
+			slots.add(slot);
+		}
+		return slots;
+	}
+
+	private int assignBattlefieldSlot(Player player, Minion unit, int index, Integer requested) {
+		if (!player.hasAttribute(Attribute.FIXED_BOARD_SLOTS)) {
+			unit.getAttributes().remove(Attribute.BATTLEFIELD_SLOT);
+			return index;
+		}
+		var board = player.getMinions();
+		var vacancies = getVacantBattlefieldSlots(player);
+		int preferred = index >= 0 && index < board.size() ? board.get(index).getBattlefieldSlot() - 1
+			: board.isEmpty() ? 0 : board.get(board.size() - 1).getBattlefieldSlot() + 1;
+		int slot = requested == null ? vacancies.stream().min(java.util.Comparator.comparingInt(s -> Math.abs(s - preferred))).orElseThrow() : requested;
+		int insertion = 0;
+		for (var existing : board) {
+			int occupied = existing.getBattlefieldSlot();
+			existing.setAttribute(Attribute.BATTLEFIELD_SLOT, occupied + 1);
+			if (occupied < slot) insertion++;
+		}
+		unit.setAttribute(Attribute.BATTLEFIELD_SLOT, slot + 1);
+		return insertion;
 	}
 
 	/** Returns the battlefield capacity configured by the player's format rules. */
@@ -1967,7 +2001,12 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 				var rebornMinion = target.getSourceCard().minion();
 				rebornMinion.setHp(1);
 				rebornMinion.getAttributes().remove(Attribute.REBORN);
-				summon(owner.getId(), rebornMinion, target, rebornLocation.getIndex(), false);
+				Integer slot = null;
+				if (target.hasAttribute(Attribute.BATTLEFIELD_SLOT) && owner.hasAttribute(Attribute.FIXED_BOARD_SLOTS)) {
+					int oldSlot = target.getAttributeValue(Attribute.BATTLEFIELD_SLOT) - 1;
+					if (getVacantBattlefieldSlots(owner).contains(oldSlot)) slot = oldSlot;
+				}
+				summon(owner.getId(), rebornMinion, target, rebornLocation.getIndex(), false, slot);
 			}
 
 			for (var plugin : GameLogicPlugin.PLUGINS) {
@@ -3329,7 +3368,8 @@ EntityReference potentialTargets) {
 		}
 		if (canSummonMoreMinions(player)) {
 			context.getOpponent(player).getMinions().remove(minion);
-			player.getMinions().add(minion);
+			int index = assignBattlefieldSlot(player, minion, player.getMinions().size(), null);
+			player.getMinions().add(index, minion);
 			applyAttribute(minion, Attribute.SUMMONING_SICKNESS);
 			minion.refreshAttacksPerRound();
 			changeOwner(minion, player.getId());
@@ -4978,9 +5018,15 @@ card.getZone());
 	 */
 	public boolean summon(int playerId, @NotNull Minion minion, @NotNull Entity source, int index,
 	 boolean resolveOpener) {
+		return summon(playerId, minion, source, index, resolveOpener, null);
+	}
+
+	public boolean summon(int playerId, @NotNull Minion minion, @NotNull Entity source, int index,
+	 boolean resolveOpener, Integer slot) {
 		var player = context.getPlayer(playerId);
 
-		if (!canSummonMoreMinions(player)) {
+		if (!canSummonMoreMinions(player) || (slot != null && (!player.hasAttribute(Attribute.FIXED_BOARD_SLOTS)
+			|| !getVacantBattlefieldSlots(player).contains(slot)))) {
 			return false;
 		}
 
@@ -4990,6 +5036,7 @@ card.getZone());
 		minion.setAttribute(Attribute.SUMMONED_BY_PLAYER, source.getOwner());
 
 		try {
+			index = assignBattlefieldSlot(player, minion, index, slot);
 			if (index < 0 || index >= player.getMinions().size()) {
 				minion.moveOrAddTo(context, Zones.BATTLEFIELD);
 			} else {
@@ -5272,6 +5319,11 @@ card.getZone());
 	public void transformMinion(SpellDesc spellDesc, Entity source, @NotNull Minion minion, @NotNull Minion newMinion,
 	 boolean enchant) {
 		Objects.requireNonNull(newMinion);
+		var fixed = context.getPlayer(minion.getOwner()).hasAttribute(Attribute.FIXED_BOARD_SLOTS);
+		if (fixed && minion.getZone() != Zones.BATTLEFIELD && !canSummonMoreMinions(context.getPlayer(minion.getOwner()))) {
+			return;
+		}
+		Integer slot = fixed && minion.getZone() == Zones.BATTLEFIELD ? minion.getBattlefieldSlot() : null;
 		// Remove any spell triggers associated with the old minion.
 		removeEnchantments(minion);
 
@@ -5307,6 +5359,7 @@ card.getZone());
 		// Give the new minion an ID.
 		newMinion.setId(generateId());
 		newMinion.setOwner(owner.getId());
+		index = assignBattlefieldSlot(owner, newMinion, index, slot);
 
 		minion.getAttributes().put(Attribute.TRANSFORM_REFERENCE, newMinion.getReference());
 		// If minion is currently being summoned, newMinion gets summoned instead. The fact that newMinion is summoned

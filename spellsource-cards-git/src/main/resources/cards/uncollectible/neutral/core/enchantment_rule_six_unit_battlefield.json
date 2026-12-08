@@ -4,12 +4,23 @@
   "type": "ENCHANTMENT",
   "heroClass": "ANY",
   "rarity": "FREE",
-  "description": "Each player can have up to six units on the battlefield.",
+  "description": "Each player can summon units into any of six battlefield slots.",
   "onInitialized": {
-    "class": "SetAttributeSpell",
-    "target": "FRIENDLY_PLAYER",
-    "attribute": "MAX_BOARD_SIZE",
-    "value": 6
+    "class": "MetaSpell",
+    "spells": [
+      {
+        "class": "SetAttributeSpell",
+        "target": "FRIENDLY_PLAYER",
+        "attribute": "MAX_BOARD_SIZE",
+        "value": 6
+      },
+      {
+        "class": "SetAttributeSpell",
+        "target": "FRIENDLY_PLAYER",
+        "attribute": "FIXED_BOARD_SLOTS",
+        "value": 1
+      }
+    ]
   },
   "attributes": {
     "HIDDEN": true

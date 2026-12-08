@@ -54,6 +54,37 @@ import static org.junit.jupiter.api.Assertions.*;
 public class CustomCardsTests extends TestBase {
 
 	@Test
+	public void chooseVacantBattlefieldSlotsAndKeepPositionsAfterDeath() {
+		var format = getDefaultFormat().clone();
+		var rules = new ArrayList<>(format.getRuleCardsList());
+		rules.add("enchantment_rule_six_unit_battlefield");
+		format.setRuleCards(rules.toArray(String[]::new));
+		var context = createContext(HeroClass.TEST, HeroClass.TEST, true, format);
+		var player = context.getActivePlayer();
+		var logic = context.getLogic();
+
+		for (int desired : List.of(4, 1)) {
+			var card = receiveCard(context, player, "minion_neutral_test");
+			player.setMana(10);
+			var choices = logic.getValidActions(player.getId()).stream()
+				.filter(action -> card.getReference().equals(action.getSourceReference()))
+				.toList();
+			var expected = desired == 4 ? List.of(0, 1, 2, 3, 4, 5) : List.of(0, 1, 2, 3, 5);
+			assertEquals(expected, choices.stream().map(GameAction::getBattlefieldSlot).sorted().toList());
+			assertEquals(expected.size(), choices.stream().distinct().count());
+			logic.performGameAction(player.getId(), choices.stream().filter(a -> a.getBattlefieldSlot() == desired).findFirst().orElseThrow());
+		}
+		assertEquals(List.of(1, 4), player.getMinions().stream().map(Minion::getBattlefieldSlot).toList());
+		assertTrue(context.getAdjacentMinions(player.getMinions().get(1).getReference()).isEmpty());
+		assertTrue(context.getAdjacentMinion(player.getMinions().get(0), false).isEmpty());
+		assertTrue(context.getAdjacentMinion(player.getMinions().get(1), true).isEmpty());
+		assertEquals(List.of(1, 4), context.clone().getActivePlayer().getMinions().stream().map(Minion::getBattlefieldSlot).toList());
+		destroy(context, player.getMinions().get(0));
+		assertEquals(4, player.getMinions().get(0).getBattlefieldSlot());
+		assertEquals(List.of(0, 1, 2, 3, 5), logic.getVacantBattlefieldSlots(player));
+	}
+
+	@Test
 	public void formatRuleSetsBoardCapacityForBothPlayers() {
 		var standard = getDefaultFormat();
 		var rules = new ArrayList<>(standard.getRuleCardsList());

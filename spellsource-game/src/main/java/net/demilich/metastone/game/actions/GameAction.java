@@ -96,12 +96,17 @@ public abstract class GameAction implements Cloneable, Serializable, Notificatio
 		this.targetRequirement = targetRequirement;
 	}
 
+	public Integer getBattlefieldSlot() {
+		return null;
+	}
+
 	@Override
 	public boolean equals(Object other) {
 		if (!(other instanceof GameAction rhs)) {
 			return false;
 		}
-		return chooseOneOptionIndex == rhs.chooseOneOptionIndex
+		return java.util.Objects.equals(getBattlefieldSlot(), rhs.getBattlefieldSlot())
+				&& java.util.Objects.equals(chooseOneOptionIndex, rhs.chooseOneOptionIndex)
 				&& getTargetRequirement() == rhs.getTargetRequirement()
 				&& getActionType() == rhs.getActionType()
 				&& java.util.Objects.equals(getSourceReference(), rhs.getSourceReference())
@@ -111,12 +116,12 @@ public abstract class GameAction implements Cloneable, Serializable, Notificatio
 	@Override
 	public int hashCode() {
 		int result = 17;
-		result = 37 * result + chooseOneOptionIndex;
+		result = 37 * result + java.util.Objects.hashCode(chooseOneOptionIndex);
 		result = 37 * result + java.util.Objects.hashCode(getTargetRequirement());
 		result = 37 * result + java.util.Objects.hashCode(getActionType());
 		result = 37 * result + java.util.Objects.hashCode(getSourceReference());
 		result = 37 * result + java.util.Objects.hashCode(getTargetReference());
-		return result;
+		return getBattlefieldSlot() == null ? result : 37 * result + getBattlefieldSlot();
 	}
 
 	public int getId() {

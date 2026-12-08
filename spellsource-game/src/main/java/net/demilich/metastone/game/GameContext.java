@@ -528,6 +528,12 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 		if (entity.getZone() != Zones.BATTLEFIELD) {
 			return new ArrayList<>();
 		}
+		if (entity instanceof Minion unit && getPlayer(unit.getOwner()).hasAttribute(Attribute.FIXED_BOARD_SLOTS)) {
+			for (var other : getPlayer(unit.getOwner()).getMinions()) {
+				if (Math.abs(other.getBattlefieldSlot() - unit.getBattlefieldSlot()) == 1) adjacentMinions.add(other);
+			}
+			return TargetLogic.withoutPermanents(adjacentMinions);
+		}
 		Actor minion = (Actor) entity;
 		List<Minion> minions = getPlayer(minion.getOwner()).getMinions();
 		int index = minion.getEntityLocation().getIndex();
@@ -543,6 +549,23 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 			adjacentMinions.add(minions.get(right));
 		}
 		return TargetLogic.withoutPermanents(adjacentMinions);
+	}
+
+	/** Resolves the immediate neighbor on one side using the current battlefield layout. */
+	public List<Entity> getAdjacentMinion(Entity source, boolean left) {
+		if (source instanceof Minion unit && getPlayer(unit.getOwner()).hasAttribute(Attribute.FIXED_BOARD_SLOTS)) {
+			int slot = unit.getBattlefieldSlot() + (left ? -1 : 1);
+			if (unit.getZone() == Zones.BATTLEFIELD) {
+				for (var candidate : getPlayer(unit.getOwner()).getMinions()) {
+					if (candidate.getBattlefieldSlot() == slot && !candidate.hasAttribute(Attribute.PERMANENT)) {
+						return new ArrayList<>(List.of(candidate));
+					}
+				}
+			}
+			return new ArrayList<>();
+		}
+		var candidates = left ? getLeftMinions(source.getReference()) : getRightMinions(source.getReference());
+		return candidates.isEmpty() ? new ArrayList<>() : new ArrayList<>(List.of(candidates.get(left ? candidates.size() - 1 : 0)));
 	}
 
 	/**
@@ -691,6 +714,12 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 		Actor minion = (Actor) entity;
 		Player owner = getPlayer(minion.getOwner());
 		Player opposingPlayer = getOpponent(owner);
+		if (entity instanceof Minion unit && owner.hasAttribute(Attribute.FIXED_BOARD_SLOTS) && opposingPlayer.hasAttribute(Attribute.FIXED_BOARD_SLOTS)) {
+			for (Minion candidate : opposingPlayer.getMinions()) {
+				if (candidate.getBattlefieldSlot() == unit.getBattlefieldSlot()) oppositeMinions.add(candidate);
+			}
+			return TargetLogic.withoutPermanents(oppositeMinions);
+		}
 		int index = minion.getEntityLocation().getIndex();
 		if (opposingPlayer.getMinions().size() == 0 || owner.getMinions().size() == 0 || index == -1) {
 			return TargetLogic.withoutPermanents(oppositeMinions);

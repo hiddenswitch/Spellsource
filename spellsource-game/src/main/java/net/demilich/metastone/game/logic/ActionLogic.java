@@ -255,7 +255,23 @@ public class ActionLogic implements Serializable {
 			return;
 		}
 		context.getLogic().processTargetModifiers(action);
-		if (action.getTargetRequirement() == TargetSelection.NONE) {
+		if (action instanceof PlayMinionCardAction placement && player.hasAttribute(Attribute.FIXED_BOARD_SLOTS)) {
+			for (int slot : context.getLogic().getVacantBattlefieldSlots(player)) {
+				var choice = placement.clone();
+				choice.setBattlefieldSlot(slot);
+				actions.add(choice);
+			}
+			if (!context.resolveSingleTarget(action.getSourceReference()).hasAttribute(Attribute.MAGNETIC)) {
+				return;
+			}
+			for (Entity target : targetLogic.getValidTargets(context, player, action)) {
+				if (target instanceof Minion unit && net.demilich.metastone.game.entities.minions.Race.hasRace(context, unit, "MECHANICAL")) {
+					var choice = placement.clone();
+					choice.setTarget(unit);
+					actions.add(choice);
+				}
+			}
+		} else if (action.getTargetRequirement() == TargetSelection.NONE) {
 			actions.add(action);
 		} else {
 			for (Entity validTarget : targetLogic.getValidTargets(context, player, action)) {

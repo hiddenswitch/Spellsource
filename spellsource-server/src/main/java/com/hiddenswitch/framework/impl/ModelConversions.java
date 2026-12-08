@@ -203,8 +203,8 @@ public class ModelConversions {
 								.setActionType(kv.getKey().actionType)
 								.addAllTargetKeyToActions(kv.getValue().stream().map(ga -> TargetActionPair.newBuilder()
 									.setAction(ga.getId())
-									.setFriendlyBattlefieldIndex(friendlyMinions.stream().filter(m -> Objects.equals(m.getReference(),
-										ga.getTargetReference())).map(Minion::getIndex).findFirst().orElse(friendlyMinions.size()))
+									.setFriendlyBattlefieldIndex(ga.getBattlefieldSlot() != null ? ga.getBattlefieldSlot() : friendlyMinions.stream().filter(m -> Objects.equals(m.getReference(),
+										ga.getTargetReference())).map(Minion::getBattlefieldSlot).findFirst().orElse(friendlyMinions.size()))
 									.setTarget((ga.getTargetReference() == null || Objects.equals(ga.getTargetReference(),
 										EntityReference.NONE)) ? -1 :
 										ga.getTargetReference().getId())
@@ -654,7 +654,7 @@ public class ModelConversions {
 		// TODO: Why are we computing extra attack?
 		var extraAttack = 0;
 		if (actor instanceof Minion) {
-			entity.setBoardPosition(actor.getEntityLocation().getIndex());
+			entity.setBoardPosition(actor.getZone() == Zones.BATTLEFIELD ? ((Minion) actor).getBattlefieldSlot() : actor.getIndex());
 		} else if (actor instanceof Hero) {
 			entity.setArmor(actor.getArmor());
 			if (!owner.getWeaponZone().isEmpty() && owner.getWeaponZone().get(0).isActive()) {

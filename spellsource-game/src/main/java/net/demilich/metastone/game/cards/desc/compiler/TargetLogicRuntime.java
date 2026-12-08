@@ -375,20 +375,8 @@ public final class TargetLogicRuntime {
 				singleTargetAsList(context.resolveSingleTarget(context.getTriggerHostStack().peek())));
 		register(EntityReference.PHYSICAL_ATTACK_TARGETS, (logic, context, player, source) ->
 				logic.getValidTargets(context, player, new PhysicalAttackAction(source.getReference())));
-		register(EntityReference.LEFT_ADJACENT_MINION, (logic, context, player, source) -> {
-			List<Actor> leftMinions = context.getLeftMinions(source.getReference());
-			if (leftMinions.isEmpty()) {
-				return new ArrayList<>();
-			}
-			return singleTargetAsList(leftMinions.get(leftMinions.size() - 1));
-		});
-		register(EntityReference.RIGHT_ADJACENT_MINION, (logic, context, player, source) -> {
-			List<Actor> rightMinions = context.getRightMinions(source.getReference());
-			if (rightMinions.isEmpty()) {
-				return new ArrayList<>();
-			}
-			return singleTargetAsList(rightMinions.get(0));
-		});
+		register(EntityReference.LEFT_ADJACENT_MINION, (logic, context, player, source) -> context.getAdjacentMinion(source, true));
+		register(EntityReference.RIGHT_ADJACENT_MINION, (logic, context, player, source) -> context.getAdjacentMinion(source, false));
 		register(EntityReference.FRIENDLY_LAST_DIED_MINION, (logic, context, player, source) -> {
 			for (int i = player.getGraveyard().size() - 1; i >= 0; i--) {
 				if (player.getGraveyard().get(i).getEntityType() == EntityType.MINION) {

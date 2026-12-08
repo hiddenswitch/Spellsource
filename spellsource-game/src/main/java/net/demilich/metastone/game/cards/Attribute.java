@@ -1578,6 +1578,8 @@ public enum Attribute {
 	HIDDEN_DURATION,
 	/** Maximum number of units this player may have on the battlefield. */
 	MAX_BOARD_SIZE,
+	FIXED_BOARD_SLOTS,
+	BATTLEFIELD_SLOT,
 	/**
 	 * The last attribute specially marked as unused, for enumeration purposes.
 	 */

@@ -241,6 +241,7 @@ public abstract class Actor extends Entity {
 		clone.setOwner(IdFactory.UNASSIGNED);
 		clone.getAttributes().put(Attribute.COPIED_FROM, this.getReference());
 		clone.getAttributes().remove(Attribute.TRANSFORM_REFERENCE);
+		clone.getAttributes().remove(Attribute.BATTLEFIELD_SLOT);
 		// Clear aura attributes when copying an actor
 		for (var auraAttribute : Attribute.getAuraAttributes()) {
 			clone.getAttributes().remove(auraAttribute);
