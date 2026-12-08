@@ -227,7 +227,7 @@ Use these as string values for `"target"` in spell JSON.
   "baseHp": 3,
   "rarity": "RARE",
   "race": "DRAGON",
-  "description": "Opener: Receive a 1/1 Lil Bro.",
+  "description": "Opener: Receive a 1/1/1 Lil Bro.",
   "battlecry": {
     "spell": {
       "class": "ReceiveCardSpell",

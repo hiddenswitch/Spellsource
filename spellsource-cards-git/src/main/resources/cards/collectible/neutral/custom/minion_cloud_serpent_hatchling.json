@@ -7,7 +7,7 @@
   "baseHp": 2,
   "rarity": "EPIC",
   "race": "DRAGON",
-  "description": "Opener: If you're holding a Dragon, receive a random Cloud Serpent.",
+  "description": "Opener: If you're holding a Dragon, receive a random 5/5/2 Cloud Serpent.",
   "battlecry": {
     "condition": {
       "class": "HoldsCardCondition",

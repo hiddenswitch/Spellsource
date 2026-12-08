@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "COMMON",
   "race": "SPIRIT",
-  "description": "Opener: Receive a 1/1 copy of an allied unit. It costs (1).",
+  "description": "Opener: Receive a 1/1/1 copy of an allied unit.",
   "battlecry": {
     "targetSelection": "FRIENDLY_MINIONS",
     "spell": {

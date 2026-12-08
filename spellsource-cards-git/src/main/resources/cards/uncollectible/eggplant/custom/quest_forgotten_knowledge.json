@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "EGGPLANT",
   "rarity": "LEGENDARY",
-  "description": "Quest: Play 5 Secrets. Reward: Ozumat of the Depths.",
+  "description": "Quest: Play 5 Secrets. Reward: 5/8/8 Ozumat of the Depths.",
   "quest": {
     "class": "SecretPlayedTrigger",
     "targetPlayer": "SELF"
