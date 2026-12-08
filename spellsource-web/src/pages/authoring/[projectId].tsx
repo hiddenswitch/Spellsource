@@ -9,7 +9,7 @@ import { Buffer } from "buffer";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
 import PixelCanvasEditor from "../../components/authoring/PixelCanvasEditor";
 import SpreadsheetBulkEditor from "../../components/authoring/SpreadsheetBulkEditor";
-import UnityAuthoringEmbed from "../../components/authoring/UnityAuthoringEmbed";
+import UnityAuthoringEmbed, { type UnityAuthoringMode } from "../../components/authoring/UnityAuthoringEmbed";
 import CardDisplay from "../../components/collection/card-display";
 import type {
   ArtVariationBadgeEntry,
@@ -42,6 +42,7 @@ const AuthoringWorkspacePage: React.FC = () => {
 
   const [project, setProject] = useState<AuthoringProject | null>(null);
   const [snapshots, setSnapshots] = useState<AuthoringGameSnapshot[]>([]);
+  const [previewMode, setPreviewMode] = useState<UnityAuthoringMode>("card_preview");
   const [activeTab, setActiveTab] = useState<RightWorkspaceTab>("inspector");
   const [selectedCardKey, setSelectedCardKey] = useState<string>("");
   const [jsonDraft, setJsonDraft] = useState<string>("");
@@ -629,9 +630,11 @@ const AuthoringWorkspacePage: React.FC = () => {
                   if (res.ok && json.revision) applyNewRevision(json.revision);
                 }}
                 onOpenSnapshot={() => {
+                  setPreviewMode("live_match");
                   setActiveTab("play_webgl");
                 }}
                 onLiveSessionStarted={() => {
+                  setPreviewMode("live_match");
                   setActiveTab("play_webgl");
                 }}
               />
@@ -1041,6 +1044,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                       onRevisionCommitted={applyNewRevision}
                       onPreviewCardInWebGL={(cardKey) => {
                         setSelectedCardKey(cardKey);
+                        setPreviewMode("card_preview");
                         setActiveTab("play_webgl");
                       }}
                     />
@@ -1297,7 +1301,10 @@ const AuthoringWorkspacePage: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setActiveTab("play_webgl")}
+                              onClick={() => {
+                                setPreviewMode("vfx_preview");
+                                setActiveTab("play_webgl");
+                              }}
                               style={{ fontSize: 12 }}
                             >
                               Scrub in Unity WebGL →
@@ -1325,6 +1332,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                   {/* TAB 4: PLAY & PREVIEW (UNITY WEBGL) */}
                   {activeTab === "play_webgl" && (
                     <UnityAuthoringEmbed
+                      initialMode={previewMode}
                       projectId={project.id}
                       revisionId={project.headRevisionId}
                       cardsMap={cardsMap}

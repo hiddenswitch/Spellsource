@@ -103,7 +103,7 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
   selectedCardKey,
   accessToken,
   snapshots = [],
-  spriteSheets = [],
+  spriteSheets,
   particleHierarchyJson,
   initialMode = "card_preview",
   onStartMatch,
@@ -120,7 +120,7 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
   const [injectZone, setInjectZone] = useState<"HAND" | "BATTLEFIELD" | "TOP_OF_DECK">("HAND");
   const [injectPlayer, setInjectPlayer] = useState<0 | 1>(0);
   const [snapshotLabel, setSnapshotLabel] = useState("Mid-Turn Checkpoint");
-  const [vfxTimeScrub, setVfxTimeScrub] = useState(0.25);
+  const [vfxTimeScrub, setVfxTimeScrub] = useState(0.6);
   const [bridgeLog, setBridgeLog] = useState<string[]>([]);
 
   const pushLog = useCallback((line: string) => {
@@ -130,7 +130,7 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
   const sendCommand = useCallback(
     (payload: Record<string, unknown>) => {
       const sent = dispatchUnityBridgeCommand(payload);
-      pushLog(`${sent ? "Sent" : "Queued"} ${String(payload.command)}: ${String(payload.mode ?? "")}`);
+      pushLog(`${sent ? "Sent" : "Queued"} ${String(payload.action)}: ${String(payload.mode ?? "")}`);
       return sent;
     },
     [pushLog]
@@ -198,7 +198,7 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
     const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
     const wsUrl = gqlUrl.replace(/^http/, "ws");
     sendCommand({
-      command: "configure_session",
+      action: "configure_session",
       graphqlUrl: gqlUrl,
       wsUrl,
       accessToken: accessToken ?? "",
@@ -212,10 +212,10 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
     const cards = Object.entries(cardsMap).map(([cardKey, entry]) => ({
       cardId: entry.cardDesc.id || cardKey,
       cardDescJson: JSON.stringify(entry.cardDesc),
-      spriteSheetSpec: spriteSheets[0],
+      spriteSheetSpec: cardKey === selectedCardKey ? spriteSheets?.[0] : undefined,
     }));
     sendCommand({
-      command: "upsert_draft_cards",
+      action: "upsert_draft_cards",
       revisionId,
       selectedCardId: selectedCardKey,
       cards,
@@ -226,10 +226,10 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
   useEffect(() => {
     if (!ready) return;
     sendCommand({
-      command: "set_authoring_mode",
+      action: "set_authoring_mode",
       mode: authoringMode,
       selectedCardId: selectedCardKey,
-      ...(particleHierarchyJson ? { particleHierarchyJson } : {}),
+      ...(particleHierarchyJson ? { hierarchyJson: particleHierarchyJson } : {}),
     });
   }, [ready, authoringMode, selectedCardKey, particleHierarchyJson, sendCommand]);
 
@@ -247,7 +247,7 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
       setActiveSession(session);
       setAuthoringMode("live_match");
       sendCommand({
-        command: "connect_authoring_match",
+        action: "connect_authoring_match",
         playerKey: session.playerKey,
         playerSecret: session.playerSecret,
       });
@@ -305,16 +305,16 @@ export const UnityAuthoringEmbed: React.FC<UnityAuthoringEmbedProps> = ({
         {authoringMode === "vfx_preview" && (
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: 8, fontSize: 12 }}>
             <span>Scrub 10 FPS:</span>
-            {[0.0, 0.25, 0.5, 0.8].map((t) => (
+            {[0, 0.2, 0.5, 0.8].map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => {
                   setVfxTimeScrub(t);
                   sendCommand({
-                    command: "control_particles",
-                    timestampSeconds: t,
-                    fpsLatch: 10,
+                    action: "control_particles",
+                    playbackAction: "simulate",
+                    simulationTime: t,
                   });
                 }}
                 style={{
