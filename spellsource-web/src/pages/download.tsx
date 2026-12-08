@@ -12,11 +12,22 @@ const Download = () => {
   return (
     <PublicSiteLayout title="Play Spellsource">
       <PublicHero eyebrow="Play Spellsource" title="Choose your next adventure." image="/static/assets/gradient-section-2.png">
-        <p>Play in your browser, or join the Spellsource beta on mobile.</p>
+        <p>Play in your browser, install the Steam beta on Windows or macOS, or join the mobile beta.</p>
       </PublicHero>
       <ContentPanel variant="document">
         <h2>Play Now</h2>
         <p><Link href="/game">Play Spellsource in your browser</Link> — no download required. The client takes a moment to load the first time.</p>
+        <h2 id="steam">Steam beta for Windows and macOS</h2>
+        <p>
+          If you need a beta key, <a href="https://discord.gg/HmbESh2">request one on the Spellsource Discord</a>.
+          Then <a href="https://store.steampowered.com/account/registerkey">redeem your key on Steam</a> using the account
+          you play with.
+        </p>
+        <p>
+          Already have Spellsource in your library? <a href="steam://install/987160">Install Spellsource in Steam</a>,
+          or open the Steam desktop app, select Spellsource in your Library, and choose Install.
+          Launch the game and sign in with your Spellsource account.
+        </p>
         <h2>Mobile beta</h2>
         <section className={`${styles.platforms} text-center`}>
           <figure>
@@ -43,9 +54,6 @@ const Download = () => {
           {/*  <figcaption>Chrome</figcaption>*/}
           {/*</figure>*/}
         </section>
-        <p>
-          For players on other devices, go to our <a href="https://discord.gg/HmbESh2">Discord</a> and ask for the Steam key.
-        </p>
         <section className="mt-4">
           <h4 id="ios-users">iOS Users</h4>
           <p>
