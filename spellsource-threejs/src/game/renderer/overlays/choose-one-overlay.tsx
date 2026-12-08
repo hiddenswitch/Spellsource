@@ -1,17 +1,15 @@
-import React, { useCallback } from 'react'
+import React from 'react'
 import type { SpellAction } from '../../../__generated__/client'
 import styles from './overlay.module.css'
 
 interface ChooseOneOverlayProps {
   choices: SpellAction[]
   onPick: (choice: SpellAction) => void
-  onCancel: () => void
 }
 
 export const ChooseOneOverlay: React.FC<ChooseOneOverlayProps> = ({
   choices,
   onPick,
-  onCancel,
 }) => {
   if (choices.length === 0) return null
 
