@@ -28,7 +28,7 @@ export function cardMessage(card: CardDef) {
     ret += (card.baseAttack ?? 0) + "/" + (card.baseHp ?? 0);
   } else if (card.type === "WEAPON") {
     ret += "Item " + (cardStats(card)?.join("/") ?? "0/0");
-  } else if (card.type === "CLASS") {
+  } else if (card?.type === "CLASS") {
     return card.name;
   } else {
     ret += toTitleCaseCorrected(card.type);

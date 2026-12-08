@@ -40,7 +40,7 @@ import { uniq, uniqBy } from "lodash";
 import { openFromFile } from "../lib/blockly-context-menu";
 import cx from "classnames";
 import * as BlocklyRegister from "../lib/blockly-setup";
-import { initWorkspace, plugins } from "../lib/blockly-setup";
+import { initWorkspace, plugins, WorkspaceSvgWithData } from "../lib/blockly-setup";
 import * as BlocklyModification from "../lib/blockly-patches";
 import SpellsourceRenderer from "../lib/spellsource-renderer";
 import { CardDesc } from "../__generated__/spellsource-game";
@@ -310,7 +310,7 @@ const CardEditorWorkspace = forwardRef<SimpleReactBlocklyRef, CardEditorWorkspac
         }
       }
 
-      const definition = data.catalogueCards.find(card => card.id === cardId)?.cardScript;
+      const definition = (workspace as WorkspaceSvgWithData | undefined)?._data.catalogueCards.find(card => card.id === cardId)?.cardScript;
       return definition && workspace ? JsonConversionUtils.generateCard(workspace, definition) : null;
     });
 
@@ -324,10 +324,11 @@ const CardEditorWorkspace = forwardRef<SimpleReactBlocklyRef, CardEditorWorkspac
   };
 
   useEffect(() => {
+    BlocklyMiscUtils.initHeroClassColors(data);
     getToolbox()?.render(toolbox);
     mainWorkspace()?.refreshToolboxSelection();
     onWorkspaceChanged();
-  }, [data.myCards]);
+  }, [data.myCards, data.classes]);
 
   useEffect(() => {
     const category = getToolbox()
@@ -345,6 +346,11 @@ const CardEditorWorkspace = forwardRef<SimpleReactBlocklyRef, CardEditorWorkspac
     onWorkspaceChanged();
   }, [data.generatedArt]);
 
+  useEffect(() => {
+    const workspace = mainWorkspace() as WorkspaceSvgWithData | undefined;
+    if (workspace) workspace._data = data;
+  }, [data]);
+
   // Run once before the workspace has been created
   useComponentDidMount(() => {
     const blocklyInited: {
@@ -354,7 +360,6 @@ const CardEditorWorkspace = forwardRef<SimpleReactBlocklyRef, CardEditorWorkspac
       BlocklyRegister.registerAll({ onSave, onDelete, onPublish, generateCardAsync, deleteArtAsync });
       BlocklyModification.modifyAll();
       BlocklyMiscUtils.initBlocks(data);
-      BlocklyMiscUtils.initHeroClassColors(data);
       BlocklyMiscUtils.initArtBlcks(data);
       SpellsourceGenerator.generateJavaScript();
       blocklyInited["spellsourceInit"] = true;
