@@ -546,6 +546,6 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 		if (userId == null) {
 			return Future.failedFuture("must be authenticated");
 		}
-		return Future.succeededFuture(ArtBrokerService.getJob(jobId));
+		return ArtBrokerService.readJob(userId, jobId);
 	}
 }

@@ -65,6 +65,12 @@ public final class ArtBrokerService {
 		return JOBS_BY_ID.get(jobId);
 	}
 
+	public static Future<AuthoringArtJobPayload> readJob(@NotNull String userId, @NotNull String jobId) {
+		var job = getJob(jobId);
+		if (job == null) return Future.succeededFuture();
+		return verifyProjectReadAccess(userId, job.getProjectId()).map(job);
+	}
+
 	public static Future<AuthoringArtJobPayload> requestArtGeneration(
 			@NotNull String userId,
 			@NotNull RequestAuthoringArtInput input
