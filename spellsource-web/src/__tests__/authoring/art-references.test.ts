@@ -40,12 +40,24 @@ test("a variation submits the source image and the locked sheet and registers th
   enqueue.mockResolvedValue({
     jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]
   });
-  const {run, registerArtAsset} = fixture();
+  const {run, registerArtAsset, enhance} = fixture();
   await run("a1");
+  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "qwen2_1_edit_rgba", art_width: 64, art_height: 64})}));
   expect(enqueueFlux3RedisArtJob).toHaveBeenCalledWith(expect.objectContaining({
-    referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1"
+    referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
+    backgroundSource: "none", modelUri: "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118"
   }));
   expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({entry: expect.objectContaining({sha256: output})}));
+});
+
+test("a locked style sheet alone keeps text generation on Flux", async () => {
+  enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
+  const {run, enhance} = fixture();
+  await run("");
+  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel"})}));
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+    referenceArtHash: undefined, styleSheetArtHash: sheet, backgroundSource: "border"
+  }));
 });
 
 test.each(["unknown reference", "missing worker", "empty result"])("%s cannot create a gallery asset", async failure => {

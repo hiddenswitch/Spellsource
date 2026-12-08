@@ -81,13 +81,15 @@ public final class ArtBrokerService {
 			return Future.failedFuture("Art generation prompt must not be empty");
 		}
 
-		var modelUri = (input.getModelUri() != null && !input.getModelUri().isBlank())
+		var requestedModel = (input.getModelUri() != null && !input.getModelUri().isBlank())
 				? input.getModelUri().trim()
 				: DEFAULT_MODEL_URI;
-		var lowerModel = modelUri.toLowerCase(Locale.ROOT);
+		var hasReference = input.getReferenceArtHash() != null && !input.getReferenceArtHash().isBlank();
+		var modelUri = hasReference ? "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118" : requestedModel;
+		var lowerModel = requestedModel.toLowerCase(Locale.ROOT);
 		if (lowerModel.contains("minimax_h3") || lowerModel.contains("hunyuan_image3")) {
 			return Future.failedFuture(
-					"Model " + modelUri + " is not production-ready; use models:/flux3-pixel/56, qwen_image21-pixel, or krea2-pixel");
+					"Model " + requestedModel + " is not production-ready; use models:/flux3-pixel/56, qwen_image21-pixel, or krea2-pixel");
 		}
 
 		int batchSize = input.getBatchSize() != null ? input.getBatchSize() : 4;
@@ -95,7 +97,7 @@ public final class ArtBrokerService {
 			return Future.failedFuture("batchSize must be between 1 and 8");
 		}
 
-		int scale = input.getScale() != null ? input.getScale() : (lowerModel.contains("qwen_image21-pixel") ? 16 : 8);
+		int scale = input.getScale() != null ? input.getScale() : (!hasReference && lowerModel.contains("qwen_image21-pixel") ? 16 : 8);
 		int artW = input.getArtWidth() != null ? input.getArtWidth() : 64;
 		int artH = input.getArtHeight() != null ? input.getArtHeight() : 64;
 		if ((artW * scale) % 16 != 0 || (artH * scale) % 16 != 0) {

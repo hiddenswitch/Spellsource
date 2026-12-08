@@ -1,4 +1,5 @@
 import { tool } from "ai";
+import { referenceEditModelUri } from "../../lib/art-prompt";
 import { z } from "zod";
 import type {
   ArtVariationBadgeEntry,
@@ -220,7 +221,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
 
     generate_card_art_variations: tool({
       description:
-        "Enqueue a batched flux3-pixel (FLUX.3 Klein Distilled @ 16 steps, CFG 1.0) pixel-art variation job on Redis Stream spellsource:art:jobs, returning progressive badged cells (A1..An, B1..Bn). Backticked briefs bypass -cv3 rewriting verbatim.",
+        "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn). Backticked briefs bypass -cv3 rewriting verbatim.",
       inputSchema: z.object({
         brief: z
           .string()
@@ -250,6 +251,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           };
           const referenceArtHash = referenceHash(referenceBadge);
           const styleSheetArtHash = referenceHash(ctx.styleSheetReference);
+          if (referenceArtHash) backgroundSource = "none";
           if (!resolveArtRedisUrl()) throw new Error("Art generation worker is unavailable");
 
           const enhanced = await ctx.sandboxClient.callInPodArtMcpTool<{
@@ -259,14 +261,16 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
             toolName: "art_lora_enhance_prompt",
             arguments: {
               brief,
-              model: "flux3-pixel",
+              model: referenceArtHash ? "qwen2_1_edit_rgba" : "flux3-pixel",
+              art_width: 64,
+              art_height: 64,
               view,
               background_mode: backgroundSource,
             },
           });
 
           const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
-          const modelUri = "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
+          const modelUri = referenceArtHash ? referenceEditModelUri : "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
           const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
           const job = await enqueueFlux3RedisArtJob({
             positiveText: enhanced.enhancedPrompt,
