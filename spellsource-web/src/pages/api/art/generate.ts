@@ -1,8 +1,8 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { comfyUrl } from "../../../lib/config";
-import { GraphQLError } from "graphql";
-import { artBatchSize, getPrompt, referenceEditModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
+import { prepareReference } from "../../../lib/art-reference";
+import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
 import { createHash, randomUUID } from "crypto";
 import Redis from "ioredis";
@@ -18,7 +18,7 @@ export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
   async?: boolean;
 }
 
-export interface RedisArtJobResult {
+export interface ArtJobResult {
   jobId: string;
   status: "QUEUED" | "COMPLETED" | "FAILED";
   urls: string[];
@@ -36,253 +36,112 @@ export interface RedisArtJobResult {
   statusUrl?: string;
 }
 
-interface WorkerEvent {
-  job_id?: string;
-  event?: string;
-  status?: string;
-  variations?: { sha256: string; art_url: string; seed: number; rank_score?: number; art_w?: number; art_h?: number; scale?: number }[];
-  urls?: string[];
-  items?: RedisArtJobResult["items"];
-  error?: string;
+type Request = ExtendedGenerateArtArgs & { userSub: string; timeoutMs?: number };
+const ttlSeconds = 86400;
+function stateClient() {
+  return new Redis(process.env.SPELLSOURCE_ART_REDIS_URL || process.env.REDIS_URL || process.env.REDIS_URI || "redis://localhost:6379", {maxRetriesPerRequest: 2});
+}
+function stateKey(id: string, owner: string) {
+  return "art:prompt:" + createHash("sha256").update(JSON.stringify([owner, id])).digest("hex");
 }
 
-function terminalArtResult(jobId: string, event: WorkerEvent): RedisArtJobResult | undefined {
-  const status = event.event ?? event.status;
-  if (status === "FAILED") return { jobId, status, urls: [], error: event.error || "Art generation failed" };
-  if (status !== "COMPLETED") return undefined;
-  const items = event.items ?? event.variations?.map(v => ({
-    sha256: v.sha256, url: v.art_url, seed: v.seed, rankScore: v.rank_score,
-    width: v.art_w, height: v.art_h, scale: v.scale,
-  }));
-  return { jobId, status, items, urls: event.urls ?? (items ?? []).map(item => item.url || `/art/${item.sha256}.png`) };
+interface PromptState {
+  seed: number;
+  count: number;
+  result?: ArtJobResult;
 }
 
-export const ART_JOBS_STREAM_KEY = "spellsource:art:jobs";
-export const ART_EVENTS_CHANNEL_PREFIX = "spellsource:art:events";
-
-export function resolveArtRedisUrl(): string | undefined {
-  const url = (process.env.SPELLSOURCE_ART_REDIS_URL ?? process.env.REDIS_URL ?? "").trim();
-  return url.length > 0 ? url : undefined;
-}
-
-export async function enqueueFlux3RedisArtJob(
-  args: ExtendedGenerateArtArgs & { userSub?: string; timeoutMs?: number },
-  setCard?: { threadId: string; cardKey: string }
-): Promise<RedisArtJobResult> {
-  const redisUrl = resolveArtRedisUrl();
-  if (!redisUrl) {
-    throw new Error("Redis art broker URL is not configured");
-  }
-
-  const jobId = randomUUID();
-  const batchSize = artBatchSize(args.batchSize);
-  const numericSeed = resolveArtSeed(args.seed);
-  const modelUri =
-    args.referenceArtHash ? referenceEditModelUri : args.modelUri || "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
-
-  const pubClient = new Redis(redisUrl, { maxRetriesPerRequest: 2, lazyConnect: true });
-  await pubClient.connect();
-
+export async function readOwnedArtResult(id: string, owner: string): Promise<ArtJobResult | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const redis = stateClient();
   try {
-    const references = new Set([args.referenceArtHash, args.styleSheetArtHash].filter(Boolean));
-    const styleSheetS3Keys = Array.from(references, hash => {
-      if (typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash)) throw new Error("Invalid art reference hash");
-      return `sha256/${hash.toLowerCase()}.png`;
-    });
-    const payload = {
-      jobId,
-      userSub: args.userSub ?? "anonymous",
-      projectId: args.projectId ?? "",
-      modelUri,
-      checkpoint: args.referenceArtHash ? "qwen_image_2.1_int8_convrot" : "flux3_image_klein_bf16",
-      steps: args.referenceArtHash ? 40 : 16,
-      cfg: 1.0,
-      batchSize,
-      seed: numericSeed,
-      styleSheetS3Keys,
-      prompt: (args.positiveText ?? "").trim(),
-      negative_prompt: (args.negativeText ?? "").trim(),
-      positivePrompt: (args.positiveText ?? "").trim(),
-      negativePrompt: (args.negativeText ?? "").trim(),
-      backgroundSource: args.backgroundSource ?? "border",
-      projection: args.projection ?? "orthogonal",
-      styleSheetArtHash: args.styleSheetArtHash ?? "",
-      referenceArtHash: args.referenceArtHash ?? "",
-      paletteHexes: args.paletteHexes ?? [],
-      createdAt: new Date().toISOString(),
-    };
-
-    if (args.async) {
-      const entryId = await pubClient.xadd(
-        ART_JOBS_STREAM_KEY,
-        "*",
-        "job_id",
-        jobId,
-        "payload",
-        JSON.stringify(payload)
-      );
-      return {
-        jobId,
-        status: "QUEUED",
-        statusUrl: `/api/art/generate?entry=${entryId}`,
-        urls: [],
-      };
+    const key = stateKey(id, owner);
+    const raw = await redis.get(key);
+    if (!raw) return null;
+    const state: PromptState = JSON.parse(raw);
+    if (state.result) return state.result;
+    const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, {signal: AbortSignal.timeout(30000)});
+    const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: []};
+    if (response.status === 204) return result;
+    if (response.status === 500 || response.status === 404) {
+      result.status = "FAILED";
+      result.error = response.status === 404 ? "Art request expired" : "ComfyUI could not render this request";
+    } else {
+      if (!response.ok) throw new Error(`Art status service returned ${response.status}`);
+      const outputs = await response.json();
+      const files = outputs?.save?.images;
+      if (!Array.isArray(files) || files.length !== state.count) throw new Error("Incomplete native art batch");
+      result.items = await Promise.all(files.map(async file => {
+        const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder ?? "", type: "output" });
+        const image = await fetch(`${comfyUrl}/view?${query}`, {signal: AbortSignal.timeout(30000)});
+        if (!image.ok) throw new Error("Failed to retrieve generated sprite");
+        const png = Buffer.from(await image.arrayBuffer());
+        const {sha256,artUrl} = await storeContentAddressedArt(png);
+        return {sha256, url: artUrl, seed: state.seed, width: png.readUInt32BE(16), height: png.readUInt32BE(20), scale: 8};
+      }));
+      result.urls = result.items.map(item => item.url);
+      result.status = "COMPLETED";
     }
-
-    const subClient = new Redis(redisUrl, { maxRetriesPerRequest: 2, lazyConnect: true });
-    await subClient.connect();
-    let observedJobId: string = jobId;
-    const channel = `${ART_EVENTS_CHANNEL_PREFIX}:${jobId}`;
-    const timeoutMs = args.timeoutMs ?? 90_000;
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let poll: ReturnType<typeof setInterval> | undefined;
-    let entryId: string | null = null;
-    try {
-      await subClient.subscribe(channel, ART_EVENTS_CHANNEL_PREFIX);
-      const completionPromise = new Promise<RedisArtJobResult>((resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(new GraphQLError(`Timed out waiting for flux3-pixel job ${observedJobId}`));
-        }, timeoutMs);
-
-        function accept(event: WorkerEvent) {
-          const result = terminalArtResult(observedJobId, event);
-          if (result?.status === "FAILED") reject(new GraphQLError(result.error!));
-          else if (result) resolve(result);
-        }
-
-        // A worker may finish during a Pub/Sub reconnect. Its terminal status is
-        // retained with the same entry ID as the original submission.
-        let checking = false;
-        poll = setInterval(async () => {
-          if (!entryId || checking) return;
-          checking = true;
-          try {
-            const raw = await pubClient.get(`${ART_JOBS_STREAM_KEY}:result:${entryId}`);
-            if (raw) accept(JSON.parse(raw));
-          } catch {
-            // Redis may also be reconnecting. The next poll retries the read.
-          } finally {
-            checking = false;
-          }
-        }, 5000);
-        subClient.on("message", (ch, rawMessage) => {
-          try {
-            const event = JSON.parse(rawMessage) as WorkerEvent;
-            if (ch === ART_EVENTS_CHANNEL_PREFIX && event.job_id !== observedJobId) return;
-            accept(event);
-          } catch {
-            // ignore non-terminal status frames
-          }
-        });
-      });
-
-      const submit = async () => {
-        if (!setCard) {
-          entryId = await pubClient.xadd(ART_JOBS_STREAM_KEY, "*", "job_id", jobId, "payload", JSON.stringify(payload));
-          return;
-        }
-        // A chat request may end before the worker finishes. Concurrent submissions
-        // and retries for the same card should observe the original stream entry.
-        const fingerprint = createHash("sha256").update(JSON.stringify([
-          payload.userSub, payload.projectId, setCard.threadId, setCard.cardKey, payload.prompt,
-          payload.modelUri, payload.projection, payload.backgroundSource, payload.styleSheetS3Keys,
-        ])).digest("hex");
-        const [id, job] = await pubClient.eval(`
-          local prior = redis.call('GET', KEYS[2])
-          if prior then
-            local pair = cjson.decode(prior)
-            local raw = redis.call('GET', KEYS[1] .. ':result:' .. pair[1])
-            local result = raw and cjson.decode(raw)
-            if not result or (result.event or result.status) ~= 'FAILED' then return pair end
-          end
-          local id = redis.call('XADD', KEYS[1], '*', 'job_id', ARGV[1], 'payload', ARGV[2])
-          local pair = {id, ARGV[1]}
-          redis.call('SET', KEYS[2], cjson.encode(pair), 'EX', 86400)
-          return pair
-        `, 2, ART_JOBS_STREAM_KEY, `${ART_JOBS_STREAM_KEY}:set-card:${fingerprint}`, jobId, JSON.stringify(payload)) as [string, string];
-        entryId = id;
-        observedJobId = job;
-        if (job !== jobId) await subClient.subscribe(`${ART_EVENTS_CHANNEL_PREFIX}:${job}`);
-      };
-      const submission = submit();
-      const [, result] = await Promise.all([submission, completionPromise]);
-      return result;
-    } finally {
-      clearInterval(poll);
-      clearTimeout(timer);
-      await subClient.quit().catch(() => undefined);
-    }
-  } finally {
-    await pubClient.quit().catch(() => undefined);
-  }
+    await redis.set(key, JSON.stringify({...state, result}), "EX", ttlSeconds);
+    return result;
+  } finally { redis.disconnect(); }
 }
 
-export async function readOwnedArtResult(entry: string, userSub: string): Promise<RedisArtJobResult | null> {
-  const redisUrl = resolveArtRedisUrl();
-  if (!redisUrl || !/^\d+-\d+$/.test(entry)) return null;
-  const redis = new Redis(redisUrl, { maxRetriesPerRequest: 2 });
+export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}): Promise<ArtJobResult> {
+  if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
+  const seed = resolveArtSeed(args.seed);
+  const references = await Promise.all([
+    ...(args.referenceArtHash ? [prepareReference(args.referenceArtHash, "prop")] : []),
+    ...(args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
+  ]);
+  const prompt = getPrompt({...args, seed}, references);
+  const redis = stateClient();
+  const deadline = Date.now() + (args.timeoutMs ?? 90000);
+  const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
+    args.positiveText, args.projection, args.backgroundSource, args.referenceArtHash, args.styleSheetArtHash, args.batchSize])).digest("hex");
+  const reuseKey = `art:card-prompt:${fingerprint}`;
+  const reservation = "submitting-" + randomUUID();
   try {
-    const [row] = await redis.xrange(ART_JOBS_STREAM_KEY, entry, entry);
-    if (!row) return null;
-    const fields = row[1];
-    const payloadIndex = fields.findIndex((field, index) => index % 2 === 0 && field === "payload");
-    if (payloadIndex < 0) return null;
-    const payload = JSON.parse(fields[payloadIndex + 1]);
-    if (payload.userSub !== userSub) return null;
-    const raw = await redis.get(`${ART_JOBS_STREAM_KEY}:result:${entry}`);
-    if (!raw) {
-      if (Date.now() - Number(entry.split("-")[0]) >= 86_400_000) {
-        return { jobId: payload.jobId, status: "FAILED", error: "This art request has expired", urls: [] };
+    let id = "";
+    if (setCard) {
+      while (!(await redis.set(reuseKey, reservation, "EX", 60, "NX"))) {
+        const prior = await redis.get(reuseKey);
+        if (prior && !prior.startsWith("submitting-")) {
+          const result = await readOwnedArtResult(prior, args.userSub);
+          if (result && result.status !== "FAILED") { id = prior; break; }
+          await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end",1,reuseKey,prior);
+        }
+        if (Date.now() >= deadline) throw new Error("Timed out waiting for card art submission");
+        await new Promise(resolve => setTimeout(resolve, 500));
       }
-      return { jobId: payload.jobId, status: "QUEUED", urls: [] };
     }
-    return terminalArtResult(payload.jobId, JSON.parse(raw)) ?? null;
-  } finally {
-    await redis.quit().catch(() => undefined);
-  }
+    if (!id) {
+      const response = await fetch(comfyUrl + "/api/v1/prompts", {method: "POST",
+        headers: {"Content-Type":"application/json", Accept:"application/json", Prefer:"respond-async"},
+        body: JSON.stringify(prompt), signal: AbortSignal.timeout(30000)});
+      if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
+      id = (await response.json()).prompt_id;
+      if (!id || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid ComfyUI prompt ID");
+      await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1}), "EX", ttlSeconds);
+      if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
+    }
+    if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
+    while (Date.now() < deadline) {
+      const result = await readOwnedArtResult(id, args.userSub);
+      if (!result) throw new Error("Art request expired");
+      if (result.status !== "QUEUED") return result;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    throw new Error("Timed out waiting for generated art");
+  } finally { redis.disconnect(); }
 }
 
-export const generateArtDirectComfy = async (args: MutationGenerateArtArgs): Promise<string[]> => {
-  const prompt = getPrompt(args);
-
-  const comfyResponse = await fetch(comfyUrl + "/api/v1/prompts", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(prompt),
-  });
-
-  const comfyResult = (await comfyResponse.json()) as { urls?: string[] } | null;
-
-  if (!comfyResponse.ok || !comfyResult || !Array.isArray(comfyResult.urls)) {
-    throw new GraphQLError("Failed to generate image");
-  }
-
-  if (!comfyResult.urls.length) throw new GraphQLError("Image generator returned no images");
-  return Promise.all(comfyResult.urls.map(async source => {
-    const url = new URL(source, comfyUrl);
-    const image = await fetch(comfyUrl + url.pathname + url.search);
-    if (!image.ok) throw new GraphQLError("Failed to retrieve generated image");
-    const { artUrl } = await storeContentAddressedArt(Buffer.from(await image.arrayBuffer()), image.headers.get("content-type") || "image/png");
-    return artUrl;
-  }));
-};
-
-export const generateArt = async (
-  args: ExtendedGenerateArtArgs & { userSub?: string }
-): Promise<string[] | RedisArtJobResult> => {
-  if (resolveArtRedisUrl()) {
-    const brokerResult = await enqueueFlux3RedisArtJob(args);
-    if (args.async) {
-      return brokerResult;
-    }
-    return brokerResult.urls;
-  }
-  if (args.referenceArtHash || args.styleSheetArtHash) throw new GraphQLError("Reference-image generation requires the art worker");
-  return generateArtDirectComfy(args);
-};
+export async function generateArt(args: Request) {
+  const result = await submitArtPrompt(args);
+  if (args.async) return result;
+  if (result.status === "FAILED") throw new Error(result.error);
+  return result.urls;
+}
 
 export default async function generateArtHandler(req: NextApiRequest, res: NextApiResponse) {
   const session = await getSessionDirect(req);

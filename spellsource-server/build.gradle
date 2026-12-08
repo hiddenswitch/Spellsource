@@ -527,3 +527,7 @@ tasks.named("compileJava", JavaCompile).configure {
     }
   }
 }
+
+processResources {
+  from(rootProject.file('spellsource-web/src/lib/flux3-workflow.json'))
+}
