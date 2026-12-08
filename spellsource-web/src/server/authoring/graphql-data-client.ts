@@ -461,11 +461,6 @@ export class AuthoringGraphQLDataClient {
     scope: ProjectScope;
     initialCardsMap?: CardsMap;
   }): Promise<AuthoringProject> {
-    const slug =
-      input.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "project";
     const starter = createStarterCardsForScope(input.scope, input.title);
     const cardsMap = input.initialCardsMap ?? starter.cardsMap;
 
@@ -516,7 +511,6 @@ export class AuthoringGraphQLDataClient {
         {
           input: {
             title: input.title,
-            slug,
             scope: input.scope,
             initialCardsMap: cardsMap,
             encounterSpec: starter.encounterSpec ?? null,
@@ -533,6 +527,11 @@ export class AuthoringGraphQLDataClient {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
       const now = new Date().toISOString();
+      const slugPrefix =
+        input.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "project";
       const projectId = randomUUID();
       const revisionId = randomUUID();
       const headRevision: AuthoringRevision = {
@@ -552,7 +551,7 @@ export class AuthoringGraphQLDataClient {
       const project: AuthoringProject = {
         id: projectId,
         ownerSub: this.auth.userSub,
-        slug,
+        slug: `${slugPrefix}-${projectId}`,
         title: input.title,
         scope: input.scope,
         headRevisionId: revisionId,
