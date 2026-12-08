@@ -2,6 +2,7 @@ import Head from "next/head";
 import { useEffect, useRef, useState, type FunctionComponent } from "react";
 
 import { resolveLegacyBuild, type UnityBuild } from "../lib/webgl-build";
+import { trackSpellsourceEvent } from "../components/GoogleAnalytics";
 
 declare global {
   interface Window {
@@ -60,6 +61,9 @@ const GamePage: FunctionComponent = () => {
       setSessionStatus(["live", "idle", "ended", "authenticationRequired"].includes(state.phase)
         ? undefined : state.message ?? "Reconnecting…");
       document.documentElement.dataset.gameSession = state.phase;
+      if (state.phase === "live" || state.phase === "ended") {
+        trackSpellsourceEvent("game_session_phase", { phase: state.phase });
+      }
     };
     const onContextLost = (event: Event) => {
       event.preventDefault();
@@ -132,7 +136,7 @@ const GamePage: FunctionComponent = () => {
     <>
       <Head>
         <title>Spellsource — Play</title>
-        <link rel="canonical" href="https://playspellsource.com/game" />
+        <link rel="canonical" href="https://spellsource.com/game" />
         <meta name="description" content="Play Spellsource in your browser." />
         <meta
           name="viewport"

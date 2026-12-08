@@ -7,7 +7,7 @@ header: true
 
 ## New and Now
 
-Thanks for playing this beta of Spellsource! Read more at [our website](https://www.playspellsource.com) and join our
+Thanks for playing this beta of Spellsource! Read more at [our website](https://spellsource.com) and join our
 [Discord](https://discord.gg/HmbESh2)!
 
 ### 0.10.0 (January 4, 2023)
@@ -348,7 +348,7 @@ Known issue: The hitbox on the card tray on portrait for mobile devices does not
 <summary>Say hello to the Dreamer class! And other bug fixes...</summary>
 
 - The Spellsource server is now more reliable than ever.
-- The [website](https://www.playspellsource.com) has gotten a brand-new appearance.
+- The [website](https://spellsource.com) has gotten a brand-new appearance.
 - Mulligans behave better when playing against human opponents.
 - The board is updated faster when playing against a human opponent.
 - A few cards had their descriptions tweaked.

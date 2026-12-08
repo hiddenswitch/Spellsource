@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 // Only the website session is supplied by the test. Matchmaking, subscriptions,
 // mulligan and concession use a real guest account against the deployed gateway.
 test('Three.js plays a bot match and returns to the deck picker', async ({ page, request }) => {
-  const response = await request.post('https://graphql.playspellsource.com/graphql', {
+  const response = await request.post('https://graphql.spellsource.com/graphql', {
     data: { query: `mutation { createAccount(input: {guest: true, decks: true, email: "smoke@spellsource.com", username: "smoke", password: "smoke"}) { accessToken { token } } }` },
   });
   expect(response.ok()).toBeTruthy();

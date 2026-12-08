@@ -13,4 +13,27 @@ test('JWT verification accepts valid signatures and rejects tampering on the sup
   const hmac = jwt.sign({ sub: 'runtime-test' }, 'test-only-signing-key', { algorithm: 'HS256' });
   assert.equal(jwt.verify(hmac, 'test-only-signing-key', { algorithms: ['HS256'] }).sub, 'runtime-test');
   assert.throws(() => jwt.verify(hmac, 'different-signing-key', { algorithms: ['HS256'] }), /invalid signature/);
+
+  const multiIssuers = [
+    'https://login.spellsource.com/realms/hiddenswitch',
+    'https://login.playspellsource.com/realms/hiddenswitch',
+  ];
+  const canonicalToken = jwt.sign(
+    { sub: 'canonical-user', iss: 'https://login.spellsource.com/realms/hiddenswitch' },
+    privateKey,
+    { algorithm: 'RS256', expiresIn: '1m' }
+  );
+  const legacyToken = jwt.sign(
+    { sub: 'legacy-user', iss: 'https://login.playspellsource.com/realms/hiddenswitch' },
+    privateKey,
+    { algorithm: 'RS256', expiresIn: '1m' }
+  );
+  const untrustedToken = jwt.sign(
+    { sub: 'evil-user', iss: 'https://evil.example/realms/hiddenswitch' },
+    privateKey,
+    { algorithm: 'RS256', expiresIn: '1m' }
+  );
+  assert.equal(jwt.verify(canonicalToken, publicKey, { algorithms: ['RS256'], issuer: multiIssuers }).sub, 'canonical-user');
+  assert.equal(jwt.verify(legacyToken, publicKey, { algorithms: ['RS256'], issuer: multiIssuers }).sub, 'legacy-user');
+  assert.throws(() => jwt.verify(untrustedToken, publicKey, { algorithms: ['RS256'], issuer: multiIssuers }), /jwt issuer invalid/);
 });

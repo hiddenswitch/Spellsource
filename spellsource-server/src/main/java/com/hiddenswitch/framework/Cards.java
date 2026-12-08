@@ -14,7 +14,7 @@ import org.jetbrains.annotations.NotNull;
 
 public class Cards {
 	private static final String GIT_CARD_URI = "git@github.com:hiddenswitch/Spellsource.git";
-	private static final String WEBSITE_CARD_URI = "https://playspellsource.com/card-editor";
+	private static final String WEBSITE_CARD_URI = "https://spellsource.com/card-editor";
 
 	public static BindAll<VertxAuthenticatedCardsGrpcServer.AuthenticatedCardsApi> authenticatedCards(SqlCachedCardCatalogue cardCatalogue) {
 		return new VertxAuthenticatedCardsGrpcServer.AuthenticatedCardsApi() {

@@ -42,7 +42,7 @@ The 0.8 series will be the last to contain content external from Spellsource.
 Bug fixes.
 
 Visit the new Windows development guide
-at [http://playspellsource.com/windows-development/](http://playspellsource.com/windows-development/) for more about
+at [https://spellsource.com/windows-development/](https://spellsource.com/windows-development/) for more about
 editing and authoring your own cards using the tools the developers use.
 
 ##### Usability Fixes:
@@ -191,7 +191,7 @@ fantastic contribution.
 
 Bug fixes. Additionally, new Witch Doctor decks are in the bot rotation.
 
-Make sure to visit playspellsource.com for a full history of changes if you'd like to know more since you've last joined
+Make sure to visit spellsource.com for a full history of changes if you'd like to know more since you've last joined
 us!
 
 ##### Content Fixes:

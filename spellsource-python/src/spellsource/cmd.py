@@ -137,7 +137,7 @@ def image_stubs(files_or_urls: typing.Iterable[str], directory, hero_class):
 
     Make sure you have saved your AWS credentials to use this service. If you have not, or do not have credentials,
     this service will fail to convert cards. Contact the administrators on the Discord for a contributor's user
-    account by visiting playspellsource.com.
+    account by visiting spellsource.com.
     """
     from .ext import image2card
     from .ext.cards import name_to_id, write_card

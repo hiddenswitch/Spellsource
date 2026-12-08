@@ -1,6 +1,6 @@
 import jwt, { JwtPayload } from "jsonwebtoken";
 import jwksRsa from "jwks-rsa";
-import { issuer, keycloakUrl, pgAuthoringRole, pgJwtSecret, realm } from "./config";
+import { allowedIssuers, keycloakUrl, pgAuthoringRole, pgJwtSecret, realm } from "./config";
 import { Request, RequestHandler } from "express-serve-static-core";
 
 export type AuthRequest = Request & {
@@ -33,7 +33,7 @@ export const verifyBearerToken = (token: string): Promise<JwtPayload> =>
       token,
       getKey,
       {
-        issuer: issuer,
+        issuer: allowedIssuers,
         algorithms: ["RS256"]
       },
       (err, decoded) => {

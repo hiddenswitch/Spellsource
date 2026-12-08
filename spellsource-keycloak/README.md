@@ -4,7 +4,7 @@ Spellsource uses the `hiddenswitch` realm for browser sign-in and for linking an
 
 Register these exact callbacks with the platform app owners. The issuer stays on the login hostname when the website moves.
 
-| Provider | Callback on login.playspellsource.com | Inputs to configure-brokers.py |
+| Provider | Callback on login.spellsource.com | Inputs to configure-brokers.py |
 | --- | --- | --- |
 | Steam | `/realms/hiddenswitch/broker/steam/endpoint` | Steam OpenID requires no app credential. |
 | Google | `/realms/hiddenswitch/broker/google/endpoint` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` for a Web application |
@@ -23,7 +23,7 @@ The Unity client uses the public `spellsource-device` client and the OAuth devic
 
 ```sh
 ./spellsource-keycloak/configure-brokers.py --native-client \
-  --web-origin https://playspellsource.com --web-origin https://spellsource.com steam
+  --web-origin https://spellsource.com --web-origin https://www.spellsource.com --web-origin https://playspellsource.com steam
 ```
 
 The website uses a separate confidential client, `spellsource-web`, with PKCE S256, exact `/api/auth/callback/keycloak` redirect URIs, and a Kubernetes Secret named `spellsource-web-oidc` with key `client-secret`. The built-in `account-console` is a public PKCE client with a redirect restricted to its own console.

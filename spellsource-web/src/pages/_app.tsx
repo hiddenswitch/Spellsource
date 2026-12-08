@@ -5,6 +5,7 @@ import { ApolloClientProvider } from "../lib/apollo";
 import { SessionProvider } from "next-auth/react";
 import "bootstrap/dist/css/bootstrap.min.css";
 import Head from "next/head";
+import { GoogleAnalytics } from "../components/GoogleAnalytics";
 
 export default ({ Component, pageProps }: AppProps) => {
   return (
@@ -13,6 +14,7 @@ export default ({ Component, pageProps }: AppProps) => {
         <Head>
           <link rel="shortcut icon" href="/static/assets/icon.png" />
         </Head>
+        <GoogleAnalytics />
         <Component {...pageProps} />
       </ApolloClientProvider>
     </SessionProvider>

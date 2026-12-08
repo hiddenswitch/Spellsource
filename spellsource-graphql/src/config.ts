@@ -19,7 +19,28 @@ export const keycloakUrl = process.env.KEYCLOAK_URL || `http://localhost:${parse
 export const clientId = process.env.KEYCLOAK_CLIENT_ID || "spellsource";
 export const clientSecret = process.env.KEYCLOAK_CLIENT_SECRET || "clientsecret";
 export const realm = process.env.KEYCLOAK_REALM || "hiddenswitch";
-export const issuer = process.env.KEYCLOAK_ISSUER || `${keycloakUrl}/realms/${realm}`;
+
+export const parseAllowedIssuers = (
+  rawIssuers: string | undefined,
+  fallbackIssuer: string
+): [string, ...string[]] => {
+  const parsed = (rawIssuers || "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (parsed.length === 0) {
+    return [fallbackIssuer];
+  }
+  return [parsed[0], ...parsed.slice(1)];
+};
+
+const rawIssuerList =
+  process.env.KEYCLOAK_ALLOWED_ISSUERS || process.env.KEYCLOAK_ISSUER;
+export const allowedIssuers = parseAllowedIssuers(
+  rawIssuerList,
+  `${keycloakUrl}/realms/${realm}`
+);
+export const issuer = allowedIssuers[0];
 
 export const pgJwtSecret = process.env.PG_JWT_SECRET;
 export const pgAuthoringRole =

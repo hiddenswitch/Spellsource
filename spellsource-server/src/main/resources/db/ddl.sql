@@ -1374,7 +1374,7 @@ CREATE FUNCTION spellsource.save_card(card_id text, workspace jsonb, json jsonb)
 declare
     card              spellsource.cards;
     -- todo: we probably want the website itself to set this value
-    const_website_uri text := 'https://playspellsource.com/card-editor';
+    const_website_uri text := 'https://spellsource.com/card-editor';
 begin
     card := spellsource.get_latest_card(card_id, false);
 

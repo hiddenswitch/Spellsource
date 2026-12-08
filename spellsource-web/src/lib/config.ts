@@ -12,5 +12,12 @@ export const awsAccessKeyId = process.env.AWS_ACCESS_KEY_ID ?? "";
 export const awsSecretAccessKey = process.env.AWS_SECRET_ACCESS_KEY ?? "";
 export const awsBucketName = process.env.AWS_BUCKET_NAME || "spellsource-test";
 export const comfyUrl = process.env.COMFY_URL || "http://127.0.0.1:8188";
+export const gaMeasurementId =
+  process.env.GA_MEASUREMENT_ID || process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || "";
 
-export const graphqlHost = process.env.GRAPHQL_HOST || (process.env.NODE_ENV === "production" ? "https://spellsource-graphql.appmana.com" : `http://localhost:${process.env.NEXT_PUBLIC_GRAPHQL_PORT || "5678"}`);
+export const graphqlHost =
+  process.env.GRAPHQL_HOST ||
+  process.env.NEXT_PUBLIC_GRAPHQL_HOST ||
+  (process.env.NODE_ENV === "production"
+    ? "https://graphql.spellsource.com"
+    : `http://localhost:${process.env.NEXT_PUBLIC_GRAPHQL_PORT || "5678"}`);

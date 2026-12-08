@@ -6,7 +6,7 @@ import { currentGameId, test, waitForClient, watchGraphQL } from "../production/
 
 const serial = process.env.ANDROID_SERIAL ?? "emulator-5580";
 const avd = process.env.ANDROID_AVD ?? "spellsource_api35";
-const baseURL = process.env.SPELLSOURCE_BASE_URL ?? "https://playspellsource.com";
+const baseURL = process.env.SPELLSOURCE_BASE_URL ?? "https://spellsource.com";
 const sdk = process.env.ANDROID_SDK_ROOT || process.env.ANDROID_HOME || join(homedir(), "Android/Sdk");
 const adb = (...args: string[]) => execFileSync(process.env.ADB ?? join(sdk, "platform-tools/adb"), ["-s", serial, ...args], { encoding: "utf8" }).trim();
 

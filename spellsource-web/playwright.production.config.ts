@@ -2,13 +2,13 @@ import { defineConfig } from "@playwright/test";
 
 /**
  * Smoke tests against the deployed site. No servers are started: everything
- * runs against SPELLSOURCE_SITE_URL (default https://playspellsource.com) and
+ * runs against SPELLSOURCE_SITE_URL (default https://spellsource.com) and
  * the public GraphQL hosts, exercising DNS, TLS, the in-page WebGL client and
  * matchmaking through the gateway the way the shipped client does.
  *
  *   yarn test-production
  */
-export const siteURL = process.env.SPELLSOURCE_SITE_URL ?? "https://playspellsource.com";
+export const siteURL = process.env.SPELLSOURCE_SITE_URL ?? "https://spellsource.com";
 
 export default defineConfig({
   testDir: "./src-dev/e2e/production",

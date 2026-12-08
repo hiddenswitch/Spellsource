@@ -59,7 +59,7 @@ import java.util.stream.Collectors;
  * Spellsource. Only code and files specified on the classpath is visible to Spellsource.
  * <h2>What is the relationship between this card loading process and the game?</h2>
  * You probably mean the client, what you downloaded through the launcher or accessed via <a
- * href="https://playspellsource.com">playspellsource.com</a>. There is no relationship between the client and the
+ * href="https://spellsource.com">spellsource.com</a>. There is no relationship between the client and the
  * process described above. The client cannot and does not load cards.
  *
  * @param <T> The implementing class.

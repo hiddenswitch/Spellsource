@@ -23,6 +23,18 @@ const nextConfig = {
   },
   redirects: () => [
     {
+      source: "/:path*",
+      has: [{ type: "host", value: "playspellsource.com" }],
+      destination: "https://spellsource.com/:path*",
+      permanent: true,
+    },
+    {
+      source: "/:path*",
+      has: [{ type: "host", value: "www.playspellsource.com" }],
+      destination: "https://spellsource.com/:path*",
+      permanent: true,
+    },
+    {
       source: "/javadoc",
       destination: "/javadoc/index.html",
       permanent: true,

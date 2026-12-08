@@ -5,7 +5,7 @@ on:
     inputs:
       site_url:
         description: WebGL site to test
-        default: https://playspellsource.com
+        default: https://spellsource.com
         type: string
       apk_url:
         description: Optional APK or AAB download URL for native startup testing
