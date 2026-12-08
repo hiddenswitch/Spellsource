@@ -9,7 +9,7 @@ test.each([
   ["style", [137, 133, 137]],
 ] as const)("the %s reference preserves 1x sprite texels and mattes transparent pixels", async (role, matte) => {
   const body = await sharp(Buffer.from([10, 20, 30, 255, 2, 4, 6, 0]), {raw:{width:2,height:1,channels:4}}).png().toBuffer();
-  jest.mocked(getS3Object).mockResolvedValue({body, contentType:"image/png"});
+  (getS3Object as jest.MockedFunction<typeof getS3Object>).mockResolvedValue({body, contentType:"image/png"});
   const ref = await prepareReference("a".repeat(64), role);
   const {data, info} = await sharp(Buffer.from(ref.url.split(",")[1], "base64")).raw().toBuffer({resolveWithObject:true});
   expect(info).toMatchObject({width:16,height:8,channels:3});
