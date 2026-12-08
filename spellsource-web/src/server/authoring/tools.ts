@@ -369,14 +369,21 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         "Build a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0) via art_vfx_build_spell_hierarchy, attach it to CardDesc.art.particleHierarchyJson, and emit a Unity WebGL preview command.",
       inputSchema: z.object({
         cardKey: z.string(),
+        animationCardKey: z.string().optional().describe("Use the editable animation saved on this project card as the effect sprite sheet."),
         effectCategory: z
           .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
           .default("PROJECTILE"),
         durationSeconds: z.number().min(0.2).max(5.0).default(0.8),
         colorStopsHex: z.array(z.string()).min(1).max(6).default(["#fff3b0", "#e09f3e", "#9e2a2b"]),
       }),
-      execute: async ({ cardKey, effectCategory, durationSeconds, colorStopsHex }) => {
+      execute: async ({ cardKey, animationCardKey, effectCategory, durationSeconds, colorStopsHex }) => {
+        const state = await ctx.getHeadState();
+        const entry = state.cardsMap[cardKey];
+        if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
+        const source = animationCardKey ? state.cardsMap[animationCardKey]?.asepriteBase64 : undefined;
+        if (animationCardKey && !source) throw new Error(`No saved Aseprite animation on ${animationCardKey}`);
         const vfxOut = await ctx.sandboxClient.callInPodArtMcpTool<{
+          embeddedAsepriteCount?: number;
           particleHierarchySpec: ParticleHierarchySpec;
           particleHierarchyJson: string;
         }>({
@@ -384,49 +391,39 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           arguments: {
             effect_category: effectCategory,
             duration_seconds: durationSeconds,
-            nodes: [
-              {
-                id: `${cardKey}_core`,
-                phase: effectCategory === "PROJECTILE" ? "missile" : "onHit",
-                maxParticles: 28,
-                emissionRate: 35,
-                lifetimeSeconds: Math.min(0.6, durationSeconds),
-                speed: effectCategory === "PROJECTILE" ? 8 : 3,
-                sizePixels: 8,
-                gradientMode: "Fixed",
-                colorStopsHex,
-                fpsLatch: 10,
-              },
-            ],
+            name: cardKey,
+            palette_hexes: colorStopsHex,
+            ...(source ? { sprites: [{ name: animationCardKey, aseprite_base64: source }] } : {}),
           },
         });
 
-        const state = await ctx.getHeadState();
-        const entry = state.cardsMap[cardKey];
-        if (entry) {
-          const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
-          nextMap[cardKey].cardDesc.art = {
-            ...(nextMap[cardKey].cardDesc.art ?? {}),
-            particleHierarchyJson: vfxOut.particleHierarchyJson,
-          };
-          const commitRes = await ctx.gqlClient.commitProjectPatch({
-            projectId: ctx.projectId,
-            expectedBaseRevisionId: state.headRevisionId,
-            patches: [
-              {
-                op: "replace",
-                path: `/cards_map/${escapePointer(cardKey)}`,
-                value: nextMap[cardKey],
-              },
-            ],
-            proposedCardsMap: nextMap,
-            source: "CHAT_TOOL",
-            summary: `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
-          });
-          if (commitRes.ok) {
-            ctx.onRevisionProduced?.(commitRes.revision.id);
-          }
+        if (!vfxOut.particleHierarchySpec?.root || !vfxOut.particleHierarchyJson) {
+          throw new Error("The art sandbox did not return a playable particle hierarchy.");
         }
+        if (source && vfxOut.embeddedAsepriteCount !== 1) {
+          throw new Error("The art sandbox did not compile the selected animation.");
+        }
+        const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
+        nextMap[cardKey].cardDesc.art = {
+          ...(nextMap[cardKey].cardDesc.art ?? {}),
+          particleHierarchyJson: vfxOut.particleHierarchyJson,
+        };
+        const commitRes = await ctx.gqlClient.commitProjectPatch({
+          projectId: ctx.projectId,
+          expectedBaseRevisionId: state.headRevisionId,
+          patches: [
+            {
+              op: "replace",
+              path: `/cards_map/${escapePointer(cardKey)}`,
+              value: nextMap[cardKey],
+            },
+          ],
+          proposedCardsMap: nextMap,
+          source: "CHAT_TOOL",
+          summary: `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
+        });
+        if (!commitRes.ok) return { kind: "data-cardPatch" as const, status: "CONFLICT" as const, conflict: commitRes.conflict };
+        ctx.onRevisionProduced?.(commitRes.revision.id);
 
         return {
           kind: "data-webglCommand" as const,

@@ -351,6 +351,13 @@ def test_vfx_emitter_spec_and_particle_hierarchy_spec_packing(tmp_path: Path) ->
         output_json_path="pyroblast_vfx.json",
         workspace_root=tmp_path,
     )
+    embedded = art_vfx_build_spell_hierarchy(
+        name="PyroblastVfx",
+        effect_category="SpellVfx",
+        palette_hexes=["#fff3b0", "#ff9e2c", "#d64527"],
+        sprites=[{"name": spark_ase.stem, "aseprite_base64": base64.b64encode(spark_ase.read_bytes()).decode("ascii")}],
+    )
+    assert embedded["particleHierarchyJson"] == hierarchy_res["particleHierarchyJson"]
     h_spec = hierarchy_res["particleHierarchySpec"]
     assert h_spec["schemaVersion"] == "1.0"
     assert h_spec["effectCategory"] == "SpellVfx"
