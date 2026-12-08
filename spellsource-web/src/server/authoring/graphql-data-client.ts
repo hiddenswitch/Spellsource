@@ -1574,6 +1574,18 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async submitRogueTreasure(revisionId: string, cardKey: string) {
+    const data = await this.executeGraphQL<{
+      submitRogueTreasure: { rogueTreasureSubmission: { id: string; reviewStatus: string } };
+    }>(
+      `mutation SubmitRogueTreasure($input: SubmitRogueTreasureInput!) {
+        submitRogueTreasure(input: $input) { rogueTreasureSubmission { id reviewStatus } }
+      }`,
+      { input: { pRevisionId: revisionId, pCardKey: cardKey } }
+    );
+    return data.submitRogueTreasure.rogueTreasureSubmission;
+  }
+
   async setProjectSharing(params: {
     projectId: string;
     isShared: boolean;
