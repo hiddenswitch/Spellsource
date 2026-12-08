@@ -12,6 +12,28 @@ import { CardDesc } from "../../__generated__/spellsource-game";
 import { DeepPartial } from "../../lib/deep-partial";
 import Image from "next/image";
 
+function resolveSpriteImgSrc(val: unknown): string {
+  if (
+    val &&
+    typeof val === "object" &&
+    "src" in val &&
+    typeof (val as { src?: unknown }).src === "string"
+  ) {
+    return (val as { src: string }).src;
+  }
+  const str = typeof val === "string" ? val : String(val ?? "");
+  if (
+    str.startsWith("/art/") ||
+    str.startsWith("/api/art/") ||
+    str.startsWith("http://") ||
+    str.startsWith("https://") ||
+    str.startsWith("data:")
+  ) {
+    return str;
+  }
+  return "/api/art/" + str;
+}
+
 const defaultArt = {
   primary: {
     r: 0.443,
@@ -173,8 +195,8 @@ function CardDisplay(props: DeepPartial<CardDef>) {
         </div>
       )}
       <div className={styles.heroAndShadow}>
-        <img src={art.sprite.named["src"] || "/api/art/" + art.sprite.named} className={styles.hero} alt=" " />
-        <img src={art.sprite.shadow["src"] || "/api/art/" + art.sprite.shadow} className={styles.heroShadow} alt="" />
+        <img src={resolveSpriteImgSrc(art.sprite.named)} className={styles.hero} alt=" " />
+        <img src={resolveSpriteImgSrc(art.sprite.shadow)} className={styles.heroShadow} alt="" />
       </div>
     </div>
   );

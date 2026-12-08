@@ -1124,17 +1124,72 @@ const AuthoringWorkspacePage: React.FC = () => {
                           );
                         }}
                         onAssignCardArtPng={async (pngDataUrl) => {
-                          if (!activeEntry) return;
-                          await commitActiveCardUpdate(
-                            {
-                              ...activeEntry.cardDesc,
-                              art: {
-                                ...(activeEntry.cardDesc.art ?? {}),
-                                sprite: { named: pngDataUrl },
+                          if (!activeEntry || !project) return;
+                          let assignedSpritePath = pngDataUrl;
+                          let assignedSha256: string | null = null;
+                          const uploadRes = await fetch("/api/authoring/art", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              projectId: project.id,
+                              cardKey: selectedCardKey,
+                              pngBase64: pngDataUrl,
+                              prompt: `Edited .aseprite 1x PNG for ${selectedCardKey}`,
+                            }),
+                          });
+                          if (uploadRes.ok) {
+                            const uploadJson = (await uploadRes.json()) as {
+                              sha256: string;
+                              artUrl: string;
+                            };
+                            assignedSpritePath = uploadJson.artUrl;
+                            assignedSha256 = uploadJson.sha256;
+                          } else {
+                            const errJson = (await uploadRes.json().catch(() => ({}))) as {
+                              error?: string;
+                            };
+                            setStatusBanner(errJson.error || "Failed to upload assigned card art");
+                            return;
+                          }
+
+                          const nextDesc: AuthoringCardEntry["cardDesc"] = {
+                            ...activeEntry.cardDesc,
+                            art: {
+                              ...(activeEntry.cardDesc.art ?? {}),
+                              sprite: {
+                                ...(activeEntry.cardDesc.art?.sprite ?? {}),
+                                named: assignedSpritePath,
                               },
                             },
-                            `Assigned edited .aseprite 1x PNG to ${selectedCardKey}`
-                          );
+                          };
+                          const check = validateAndNormalizeCardDesc(selectedCardKey, nextDesc);
+                          const nextMap: CardsMap = {
+                            ...cardsMap,
+                            [selectedCardKey]: {
+                              ...(cardsMap[selectedCardKey] ?? { cardKey: selectedCardKey }),
+                              cardKey: selectedCardKey,
+                              cardDesc: check.normalizedCardDesc,
+                              ...(assignedSha256 ? { artHash: assignedSha256 } : {}),
+                            },
+                          };
+                          const commitRes = await fetch("/api/authoring/projects", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              operation: "commit_patch",
+                              projectId: project.id,
+                              expectedBaseRevisionId: project.headRevisionId,
+                              proposedCardsMap: nextMap,
+                              summary: `Assigned content-addressed art ${assignedSpritePath} to ${selectedCardKey}`,
+                            }),
+                          });
+                          const commitJson = await commitRes.json();
+                          if (commitRes.ok && commitJson.revision) {
+                            applyNewRevision(commitJson.revision);
+                            setStatusBanner(
+                              `Assigned ${assignedSpritePath} (Rev #${commitJson.revision.revisionNumber})`
+                            );
+                          }
                         }}
                         onExportUnitySpriteSheet={(spec) => {
                           setExportedSheets([spec]);

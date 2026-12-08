@@ -27,8 +27,12 @@ export function resolveS3Config(overrides?: S3StorageEnv): {
   const secretAccessKey =
     overrides?.secretAccessKey ?? process.env.AWS_SECRET_ACCESS_KEY ?? awsSecretAccessKey;
   const bucketName =
-    (overrides?.bucketName ?? process.env.AWS_BUCKET_NAME ?? awsBucketName).trim() ||
-    "spellsource-art";
+    (
+      overrides?.bucketName ??
+      process.env.S3_ART_BUCKET ??
+      process.env.AWS_BUCKET_NAME ??
+      awsBucketName
+    ).trim() || "spellsource-art";
 
   const clientConfig: S3ClientConfig = {
     region,

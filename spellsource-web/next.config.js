@@ -28,6 +28,12 @@ const nextConfig = {
       permanent: true,
     },
   ],
+  rewrites: async () => [
+    {
+      source: "/art/:file",
+      destination: "/api/art/:file",
+    },
+  ],
 }
 
 module.exports = nextConfig

@@ -750,6 +750,40 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		return ArtBrokerService.requestArtGeneration(userId, input);
 	}
 
+	@Override
+	public Future<AuthoringArtUploadPayload> registerAuthoringArt(String projectId, String cardKey, String pngBase64) throws Exception {
+		var userId = Accounts.userId();
+		if (userId == null) {
+			return Future.failedFuture("must be authenticated");
+		}
+		if (pngBase64 == null || pngBase64.isBlank()) {
+			return Future.failedFuture("pngBase64 is required");
+		}
+		var clean = pngBase64.trim();
+		int commaIdx = clean.indexOf(',');
+		if (commaIdx >= 0 && clean.regionMatches(true, 0, "data:", 0, 5)) {
+			clean = clean.substring(commaIdx + 1);
+		}
+		byte[] pngBytes;
+		try {
+			pngBytes = java.util.Base64.getDecoder().decode(clean);
+		} catch (IllegalArgumentException e) {
+			return Future.failedFuture("Invalid base64 PNG payload");
+		}
+		if (pngBytes.length < 24
+				|| (pngBytes[0] & 0xFF) != 0x89
+				|| pngBytes[1] != 0x50
+				|| pngBytes[2] != 0x4E
+				|| pngBytes[3] != 0x47) {
+			return Future.failedFuture("Uploaded art must be a valid PNG image");
+		}
+		if (pngBytes.length > 4 * 1024 * 1024) {
+			return Future.failedFuture("Uploaded PNG exceeds 4 MiB limit");
+		}
+		return Environment.registerArtDurable(cardKey, pngBytes)
+				.map(hash -> new AuthoringArtUploadPayload(hash, "/art/" + hash + ".png"));
+	}
+
 	// ── helpers ──────────────────────────────────────────────
 
 	private DecksGetResponse protoToGraphqlDeck(com.hiddenswitch.spellsource.rpc.Spellsource.DecksGetResponse proto) {

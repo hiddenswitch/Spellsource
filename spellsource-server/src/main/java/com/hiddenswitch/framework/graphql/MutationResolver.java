@@ -139,4 +139,6 @@ public interface MutationResolver {
 
     io.vertx.core.Future<AuthoringArtJobPayload> requestAuthoringArtGeneration(RequestAuthoringArtInput input) throws Exception;
 
+    io.vertx.core.Future<AuthoringArtUploadPayload> registerAuthoringArt(String projectId, String cardKey, String pngBase64) throws Exception;
+
 }
