@@ -28,6 +28,9 @@ export interface RedisArtJobResult {
     preview8xUrl?: string;
     seed: number;
     rankScore?: number;
+    width?: number;
+    height?: number;
+    scale?: number;
   }[];
   error?: string;
   statusUrl?: string;
@@ -37,7 +40,7 @@ interface WorkerEvent {
   job_id?: string;
   event?: string;
   status?: string;
-  variations?: { sha256: string; art_url: string; seed: number; rank_score?: number }[];
+  variations?: { sha256: string; art_url: string; seed: number; rank_score?: number; art_w?: number; art_h?: number; scale?: number }[];
   urls?: string[];
   items?: RedisArtJobResult["items"];
   error?: string;
@@ -49,6 +52,7 @@ function terminalArtResult(jobId: string, event: WorkerEvent): RedisArtJobResult
   if (status !== "COMPLETED") return undefined;
   const items = event.items ?? event.variations?.map(v => ({
     sha256: v.sha256, url: v.art_url, seed: v.seed, rankScore: v.rank_score,
+    width: v.art_w, height: v.art_h, scale: v.scale,
   }));
   return { jobId, status, items, urls: event.urls ?? (items ?? []).map(item => item.url || `/art/${item.sha256}.png`) };
 }

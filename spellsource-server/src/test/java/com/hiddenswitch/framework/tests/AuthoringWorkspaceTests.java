@@ -672,6 +672,31 @@ public class AuthoringWorkspaceTests {
 				assertNotNull(projectAId);
 				assertNotNull(rev1Id);
 
+				// A PNG can appear in multiple project galleries. Repeated assignments preserve its first metadata.
+				var artHash = "a".repeat(64);
+				var art = new JsonObject().put("sha256", artHash).put("width", 48).put("height", 32)
+						.put("scale", 8).put("modelUri", "test-model");
+				var isolatedGallery = conn.setSavepoint();
+				try (var second = conn.createStatement();
+				     var secondProject = second.executeQuery("SELECT id FROM spellsource.create_authoring_project('Gallery', 'HERO_CLASS_OR_SET', 'gallery')");
+				     var register = conn.prepareStatement("SELECT art_w, art_h, scale, project_id FROM spellsource.register_project_art_asset(?, ?::jsonb)")) {
+					assertTrue(secondProject.next());
+					var firstRegistration = true;
+					for (var id : List.of(projectAId, projectAId, secondProject.getObject(1, UUID.class))) {
+						register.setObject(1, id);
+						register.setString(2, art.copy().put("width", id.equals(projectAId) && !firstRegistration ? 24 : 48).encode());
+						firstRegistration = false;
+						try (var asset = register.executeQuery()) {
+							assertTrue(asset.next());
+							assertEquals(48, asset.getInt(1));
+							assertEquals(32, asset.getInt(2));
+							assertEquals(8, asset.getInt(3));
+							assertEquals(id, asset.getObject(4, UUID.class));
+						}
+					}
+				}
+				conn.rollback(isolatedGallery);
+
 				// Commit base card on rev1 -> rev2
 				JsonObject commit2 = callCommitPatch(conn, projectAId, rev1Id, new JsonObject()
 						.put("minion_pyro_adept", new JsonObject()
@@ -854,6 +879,15 @@ public class AuthoringWorkspaceTests {
 						assertEquals(0, rs.getInt(1), "Cross-tenant leak: User B saw rows in spellsource." + tbl);
 					}
 				}
+
+				var beforeArtRegistration = conn.setSavepoint();
+				try (var register = conn.prepareStatement("SELECT * FROM spellsource.register_project_art_asset(?, ?::jsonb)")) {
+					register.setObject(1, projectAId);
+					register.setString(2, new JsonObject().put("sha256", "b".repeat(64)).put("width", 32)
+							.put("height", 32).put("scale", 1).put("modelUri", "pixel-canvas-editor").encode());
+					assertEquals("42501", assertThrows(SQLException.class, register::executeQuery).getSQLState());
+				}
+				conn.rollback(beforeArtRegistration);
 
 				// User B attempting UPDATE / DELETE on User A's project affects 0 rows
 				try (PreparedStatement ps = conn.prepareStatement(

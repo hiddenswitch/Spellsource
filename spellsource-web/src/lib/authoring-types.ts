@@ -326,6 +326,9 @@ export interface ArtVariationBadgeEntry {
   artUrl: string;
   preview8xUrl?: string;
   prompt: string;
+  width?: number;
+  height?: number;
+  scale?: number;
   seed: number;
   modelUri: string;
   projection?: "orthogonal" | "iso_2to1";

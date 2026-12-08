@@ -282,6 +282,9 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
             projection,
             backgroundSource,
             rankScore: item.rankScore,
+            width: item.width,
+            height: item.height,
+            scale: item.scale,
             createdAt: new Date().toISOString(),
           }));
           if (!rawItems.length) throw new Error("Art worker returned no image assets");

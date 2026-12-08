@@ -38,7 +38,7 @@ beforeEach(() => {
 
 test("a variation submits the source image and the locked sheet and registers the worker result", async () => {
   enqueue.mockResolvedValue({
-    jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]
+    jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17, width: 48, height: 32, scale: 8}]
   });
   const {run, registerArtAsset, enhance} = fixture();
   await run("a1");
@@ -47,7 +47,7 @@ test("a variation submits the source image and the locked sheet and registers th
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
     backgroundSource: "none", modelUri: "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118"
   }));
-  expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({entry: expect.objectContaining({sha256: output})}));
+  expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({entry: expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})}));
 });
 
 test("a locked style sheet alone keeps text generation on Flux", async () => {
