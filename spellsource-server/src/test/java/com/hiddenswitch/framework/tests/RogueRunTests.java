@@ -30,6 +30,73 @@ import static org.junit.jupiter.api.Assertions.*;
 public class RogueRunTests extends FrameworkTestBase {
 
 
+	@Test
+	public void reviewedCommunityTreasuresCountOffersAndPicks(Vertx vertx, VertxTestContext ctx) {
+		testVirtual(vertx, ctx, () -> {
+			RogueManager.initCardCatalogue();
+			await(startGateway(vertx));
+			var author = new Client(vertx);
+			var player = new Client(vertx);
+			await(author.createAndLogin());
+			await(player.createAndLogin());
+			var authorId = author.getUserEntity().getId();
+			var db = Environment.sqlClient();
+			var ids = await(db.preparedQuery("""
+				with project as (
+				  insert into spellsource.authoring_projects(owner_sub,slug,title) values ($1,'treasures','Treasures') returning id
+				), revision as (
+				  insert into spellsource.authoring_revisions(project_id,author_sub,revision_number)
+				  select id,$1,1 from project returning id
+				)
+				insert into spellsource.rogue_treasure_submissions(revision_id,submitted_by,card_key,card_desc)
+				select revision.id,$1,'card' || n,jsonb_build_object('name','Treasure ' || n,'type','MINION',
+				  'baseAttack',2,'baseHp',3,'baseManaCost',1,'rarity','COMMON')
+				from revision, generate_series(1,4) n returning reward_card_id
+				""").execute(io.vertx.sqlclient.Tuple.of(authorId)));
+			var approved = new ArrayList<String>();
+			for (var row : ids) approved.add(row.getString(0));
+			var pending = approved.remove(3);
+			await(db.preparedQuery("update spellsource.rogue_treasure_submissions set review_status='APPROVED' where reward_card_id=any($1)")
+				.execute(io.vertx.sqlclient.Tuple.of((Object)approved.toArray(String[]::new))));
+			try {
+				var own = await(startRogueRun(authorId));
+				assertTrue(Arrays.stream(await(RogueManager.currentRogueChoice(own.getId())).getCards()).noneMatch(approved::contains));
+				var run = await(startRogueRun(player.getUserEntity().getId()));
+				var choice = await(RogueManager.currentRogueChoice(run.getId()));
+				assertEquals(approved.stream().sorted().toList(), Arrays.stream(choice.getCards()).sorted().toList());
+				assertArrayEquals(choice.getCards(), await(RogueManager.currentRogueChoice(run.getId())).getCards());
+				String picked = choice.getCards()[1];
+				await(RogueManager.makeRogueChoice(choice.getId(), List.of(1)));
+				assertTrue(await(Environment.callRoutine(Routines.getCardsInDeck(run.getDeck())).execute(row -> row.getString(0))).contains(picked));
+				var stats = await(db.preparedQuery("select reward_card_id, offers, picks from spellsource.rogue_treasure_submissions where submitted_by=$1")
+					.execute(io.vertx.sqlclient.Tuple.of(authorId)));
+				for (var row : stats) {
+					assertEquals(pending.equals(row.getString(0)) ? 0L : 1L, row.getLong("offers"));
+					assertEquals(picked.equals(row.getString(0)) ? 1L : 0L, row.getLong("picks"));
+				}
+
+				// Replay a small rerollable offer against a fixed history and seed.
+				var nextRun = await(startRogueRun(player.getUserEntity().getId()));
+				var nextChoice = await(RogueManager.currentRogueChoice(nextRun.getId()));
+				await(db.preparedQuery("update spellsource.rogue_treasure_submissions set offers=1000, picks=case when reward_card_id=$1 then 1000 else 0 end where submitted_by=$2")
+					.execute(io.vertx.sqlclient.Tuple.of(picked, authorId)));
+				await(db.preparedQuery("update spellsource.rogue_choice set cards=cards[1:1], can_reroll=true where id=$1")
+					.execute(io.vertx.sqlclient.Tuple.of(nextChoice.getId())));
+				await(RogueManager.updateRogueRun(nextRun.getId(), r -> r.set(ROGUE_RUN.GOLD, 32)));
+				int popularOffers = 0;
+				for (int draw = 0; draw < 32; draw++) {
+					await(RogueManager.reroll(nextChoice.getId()));
+					if (picked.equals(await(RogueManager.currentRogueChoice(nextRun.getId())).getCards()[0])) popularOffers++;
+				}
+				assertTrue(popularOffers > 16, "The frequently picked treasure should win most of the seeded draws: " + popularOffers);
+
+			} finally {
+				await(db.preparedQuery("update spellsource.rogue_treasure_submissions set review_status='REJECTED' where submitted_by=$1")
+					.execute(io.vertx.sqlclient.Tuple.of(authorId)));
+			}
+		});
+	}
+
 	private static List<String> bossNames(long runId, String viewer) {
 		var names = org.jooq.impl.DSL.field("(select spellsource.rogue_run_boss_names(r) from spellsource.rogue_run r where id = {0})",
 			String[].class, org.jooq.impl.DSL.val(runId));
