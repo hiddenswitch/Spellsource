@@ -81,7 +81,7 @@ const artVariationsInput = z.object({
 
 async function generateArtSeries(ctx: AuthoringToolExecutionContext,
   { brief, batchSize, view: requestedView, backgroundSource, referenceBadge }: z.infer<typeof artVariationsInput>,
-  generationContext: GenerationContextJson, cardKey?: string) {
+  generationContext: GenerationContextJson, cardKey?: string, reusePending = false) {
   const view = ctx.dimetricView ? "2:1 dimetric" : requestedView;
   const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize, true);
   try {
@@ -129,7 +129,7 @@ async function generateArtSeries(ctx: AuthoringToolExecutionContext,
       projectId: ctx.projectId,
       userSub: ctx.userSub,
       timeoutMs: 30 * 60_000,
-    });
+    }, reusePending && cardKey ? {threadId: ctx.threadId, cardKey} : undefined);
     if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
     const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map((item, idx) => ({
       ...(cardKey ? { cardKey } : {}),
@@ -351,7 +351,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
             const result = await generateArtSeries(ctx, {
               brief: brief ?? (cardsMap[cardKey].cardDesc.name || cardKey),
               batchSize: 1, view, backgroundSource: "border",
-            }, generationContext, cardKey);
+            }, generationContext, cardKey, !regenerate);
             items.push(...result.items);
           } catch (error) {
             return { items, remainingCardKeys: cards.slice(index).map(card => card.cardKey),

@@ -4,7 +4,7 @@ import { comfyUrl } from "../../../lib/config";
 import { GraphQLError } from "graphql";
 import { artBatchSize, getPrompt, referenceEditModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import Redis from "ioredis";
 
 export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
@@ -66,7 +66,8 @@ export function resolveArtRedisUrl(): string | undefined {
 }
 
 export async function enqueueFlux3RedisArtJob(
-  args: ExtendedGenerateArtArgs & { userSub?: string; timeoutMs?: number }
+  args: ExtendedGenerateArtArgs & { userSub?: string; timeoutMs?: number },
+  setCard?: { threadId: string; cardKey: string }
 ): Promise<RedisArtJobResult> {
   const redisUrl = resolveArtRedisUrl();
   if (!redisUrl) {
@@ -130,6 +131,7 @@ export async function enqueueFlux3RedisArtJob(
 
     const subClient = new Redis(redisUrl, { maxRetriesPerRequest: 2, lazyConnect: true });
     await subClient.connect();
+    let observedJobId: string = jobId;
     const channel = `${ART_EVENTS_CHANNEL_PREFIX}:${jobId}`;
     const timeoutMs = args.timeoutMs ?? 90_000;
 
@@ -140,11 +142,11 @@ export async function enqueueFlux3RedisArtJob(
       await subClient.subscribe(channel, ART_EVENTS_CHANNEL_PREFIX);
       const completionPromise = new Promise<RedisArtJobResult>((resolve, reject) => {
         timer = setTimeout(() => {
-          reject(new GraphQLError(`Timed out waiting for flux3-pixel job ${jobId}`));
+          reject(new GraphQLError(`Timed out waiting for flux3-pixel job ${observedJobId}`));
         }, timeoutMs);
 
         function accept(event: WorkerEvent) {
-          const result = terminalArtResult(jobId, event);
+          const result = terminalArtResult(observedJobId, event);
           if (result?.status === "FAILED") reject(new GraphQLError(result.error!));
           else if (result) resolve(result);
         }
@@ -167,7 +169,7 @@ export async function enqueueFlux3RedisArtJob(
         subClient.on("message", (ch, rawMessage) => {
           try {
             const event = JSON.parse(rawMessage) as WorkerEvent;
-            if (ch === ART_EVENTS_CHANNEL_PREFIX && event.job_id !== jobId) return;
+            if (ch === ART_EVENTS_CHANNEL_PREFIX && event.job_id !== observedJobId) return;
             accept(event);
           } catch {
             // ignore non-terminal status frames
@@ -175,8 +177,35 @@ export async function enqueueFlux3RedisArtJob(
         });
       });
 
-      const submission = pubClient.xadd(ART_JOBS_STREAM_KEY, "*", "job_id", jobId, "payload", JSON.stringify(payload))
-        .then(id => { entryId = id; });
+      const submit = async () => {
+        if (!setCard) {
+          entryId = await pubClient.xadd(ART_JOBS_STREAM_KEY, "*", "job_id", jobId, "payload", JSON.stringify(payload));
+          return;
+        }
+        // A chat request may end before the worker finishes. Concurrent submissions
+        // and retries for the same card should observe the original stream entry.
+        const fingerprint = createHash("sha256").update(JSON.stringify([
+          payload.userSub, payload.projectId, setCard.threadId, setCard.cardKey, payload.prompt,
+          payload.modelUri, payload.projection, payload.backgroundSource, payload.styleSheetS3Keys,
+        ])).digest("hex");
+        const [id, job] = await pubClient.eval(`
+          local prior = redis.call('GET', KEYS[2])
+          if prior then
+            local pair = cjson.decode(prior)
+            local raw = redis.call('GET', KEYS[1] .. ':result:' .. pair[1])
+            local result = raw and cjson.decode(raw)
+            if not result or (result.event or result.status) ~= 'FAILED' then return pair end
+          end
+          local id = redis.call('XADD', KEYS[1], '*', 'job_id', ARGV[1], 'payload', ARGV[2])
+          local pair = {id, ARGV[1]}
+          redis.call('SET', KEYS[2], cjson.encode(pair), 'EX', 86400)
+          return pair
+        `, 2, ART_JOBS_STREAM_KEY, `${ART_JOBS_STREAM_KEY}:set-card:${fingerprint}`, jobId, JSON.stringify(payload)) as [string, string];
+        entryId = id;
+        observedJobId = job;
+        if (job !== jobId) await subClient.subscribe(`${ART_EVENTS_CHANNEL_PREFIX}:${job}`);
+      };
+      const submission = submit();
       const [, result] = await Promise.all([submission, completionPromise]);
       return result;
     } finally {

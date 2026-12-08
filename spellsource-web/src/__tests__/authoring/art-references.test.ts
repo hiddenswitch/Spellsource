@@ -46,7 +46,7 @@ test("a variation submits the source image and the locked sheet and registers th
   expect(enqueueFlux3RedisArtJob).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
     backgroundSource: "none", modelUri: "models:/qwen_image21-edit-photoreal-rgba-s8-c512-cv3-r128/118"
-  }));
+  }), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
 
@@ -57,7 +57,7 @@ test("a locked style sheet alone keeps text generation on Flux", async () => {
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel"})}));
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: undefined, styleSheetArtHash: sheet, backgroundSource: "border"
-  }));
+  }), undefined);
 });
 
 test.each(["unknown reference", "missing worker", "empty result"])("%s cannot create a gallery asset", async failure => {
@@ -78,7 +78,7 @@ test.each([
   const {run, enhance, appendArtSeries} = fixture(enabled);
   await run("A1", view);
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({view: promptView})}));
-  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}));
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({projection})]);
 });
 
@@ -140,6 +140,7 @@ test("set generation keeps completed cards and resumes with the next unsaved car
   await expect(run()).resolves.toMatchObject({items: [{cardKey: "sun", badge: "A1"}], remainingCardKeys: ["moon"], error: "worker stopped"});
   await expect(run()).resolves.toMatchObject({items: [{cardKey: "sun", badge: "A1"}, {cardKey: "moon", badge: "B1"}], remainingCardKeys: []});
   expect(enqueue.mock.calls.map(([args]) => args.positiveText)).toEqual(["Sun medallion", "Moon pendant", "Moon pendant"]);
+  expect(enqueue.mock.calls.map(([, card]) => card)).toEqual(["sun", "moon", "moon"].map(cardKey => ({threadId: "thread", cardKey})));
   for (const [args] of enqueue.mock.calls) expect(args).toMatchObject({batchSize: 1, styleSheetArtHash: sheet, projection: "iso_2to1"});
   expect(release).toHaveBeenCalledTimes(3);
 });
