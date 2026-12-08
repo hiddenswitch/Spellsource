@@ -4238,29 +4238,17 @@ public class SpellsourceCommonAuditTests extends TestBase {
 	@Test
 	public void testSpellLowSweep() {
 		runGym((context, player, opponent) -> {
-			player.setMaxMana(10);
-			player.setMana(10);
-			player.getHero().setHp(15);
-			opponent.getHero().setHp(25);
-			Minion ally1 = playMinionCard(context, player, "minion_test_4_5");
-			Minion ally2 = playMinionCard(context, player, "minion_neutral_test_1");
-			Minion enemy1 = playMinionCard(context, opponent, "minion_test_4_5");
-			Minion enemy2 = playMinionCard(context, opponent, "minion_neutral_test_1");
-			int heroHpBefore = player.getHero().getHp();
-			int oppHpBefore = opponent.getHero().getHp();
-			int armorBefore = player.getHero().getArmor();
-			int heroAtkBefore = player.getHero().getAttack();
-			int handBefore = player.getHand().size();
-			int deckBefore = player.getDeck().size();
-			int allyCountBefore = player.getMinions().size();
-			int enemyCountBefore = opponent.getMinions().size();
-			int ally1AtkBefore = ally1.getAttack();
-			int ally1HpBefore = ally1.getHp();
-			int enemy1AtkBefore = enemy1.getAttack();
-			int enemy1HpBefore = enemy1.getHp();
-			int enemy2HpBefore = enemy2.getHp();
-			playCard(context, player, "spell_low_sweep", enemy1);
-			assertTrue(opponent.getHero().getHp() < oppHpBefore || player.getHero().getHp() < heroHpBefore || enemy1.getHp() < enemy1HpBefore || enemy1.isDestroyed() || enemy2.getHp() < enemy2HpBefore || enemy2.isDestroyed() || ally1.getHp() < ally1HpBefore || ally1.isDestroyed());
+			Minion left = playMinionCard(context, opponent, 1, 5);
+			Minion center = playMinionCard(context, opponent, 1, 5);
+			Minion right = playMinionCard(context, opponent, 1, 5);
+			Minion farRight = playMinionCard(context, opponent, 1, 5);
+
+			playCard(context, player, "spell_low_sweep", center);
+
+			assertEquals(3, left.getHp());
+			assertEquals(3, center.getHp());
+			assertEquals(3, right.getHp());
+			assertEquals(5, farRight.getHp());
 		});
 	}
 
@@ -20441,11 +20429,25 @@ public class SpellsourceCommonAuditTests extends TestBase {
 	@Test
 	public void testSpellInsomnia() {
 		runGym((context, player, opponent) -> {
-			Minion e1 = playMinionCard(context, opponent, "minion_test_4_5");
-			Minion e2 = playMinionCard(context, opponent, "minion_test_4_5");
+			Minion ally = playMinionCard(context, player, "minion_test_4_5");
+			Minion[] enemies = {
+					playMinionCard(context, opponent, "minion_test_4_5"),
+					playMinionCard(context, opponent, "minion_test_4_5"),
+					playMinionCard(context, opponent, "minion_test_4_5")
+			};
+
 			playCard(context, player, "spell_insomnia");
-			assertTrue(e1.hasAttribute(Attribute.FROZEN));
-			assertTrue(e1.hasAttribute(Attribute.DECAY));
+
+			int affected = 0;
+			for (Minion enemy : enemies) {
+				boolean stunned = enemy.hasAttribute(Attribute.FROZEN);
+				assertEquals(stunned, enemy.hasAttribute(Attribute.DECAY),
+						"Both effects must land on the same units");
+				if (stunned) affected++;
+			}
+			assertEquals(2, affected, "One cast affects two distinct enemies");
+			assertFalse(ally.hasAttribute(Attribute.FROZEN));
+			assertFalse(ally.hasAttribute(Attribute.DECAY));
 		});
 	}
 
