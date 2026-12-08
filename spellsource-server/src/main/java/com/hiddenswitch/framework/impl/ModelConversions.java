@@ -548,6 +548,21 @@ public class ModelConversions {
 			.map(t -> getEntity(workingContext, (Enchantment) t, localPlayerId).build())
 			.collect(toList()));
 
+		// A played Secret leaves its source card in the graveyard while the trigger is on the board.
+		var concealedSources = opponent.getSecrets().stream()
+			.map(Secret::getSourceCard)
+			.filter(Objects::nonNull)
+			.map(Card::getId)
+			.collect(Collectors.toSet());
+		for (var player : List.of(local, opponent)) {
+			for (var entry : player.getGraveyard()) {
+				if (entry instanceof Card card && !concealedSources.contains(card.getId())
+					&& (player == local || wasPublicGraveyardCard(card)) && visibleEntityIds.add(card.getId())) {
+					entities.add(getEntity(workingContext, card, localPlayerId).build());
+				}
+			}
+		}
+
 		// Any missing entities will get a stand-in entry
 		entities.addAll(workingContext.getEntities().filter(e -> !visibleEntityIds.contains(e.getId()))
 			.map(e -> Entity.newBuilder()
@@ -567,6 +582,12 @@ public class ModelConversions {
 			// Always use millis consistently everywhere
 			.setTimestamp(System.currentTimeMillis())
 			.setTurnState(workingContext.getTurnState().toString());
+	}
+
+	// Deck replacement and hand transformations can remove a card silently.
+	private static boolean wasPublicGraveyardCard(Card card) {
+		return card.hasAttribute(Attribute.PLAYED_FROM_HAND_OR_DECK) || card.hasAttribute(Attribute.DISCARDED)
+			|| card.hasAttribute(Attribute.ROASTED) || card.hasAttribute(Attribute.UNCENSORED);
 	}
 
 	/**
