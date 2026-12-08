@@ -45,6 +45,7 @@ public class GraphQL extends AbstractVirtualThreadVerticle {
 	@Override
 	public void startVirtual() throws Exception {
 		RogueManager.initCardCatalogue();
+		RogueManager.fillMissingBossPreviews();
 		var cardCatalogue = new SqlCachedCardCatalogue();
 		cardCatalogue.subscribe();
 		cardCatalogue.invalidateAllAndRefresh();

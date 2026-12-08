@@ -12,5 +12,6 @@ fragment rogueRun on RogueRun {
         ...rogueChoice
     }
     opponentDeck
+    bossNames
     opponentInfo
 }

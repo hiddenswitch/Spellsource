@@ -11,14 +11,18 @@ import com.hiddenswitch.framework.schema.spellsource.tables.pojos.RogueChoice;
 import com.hiddenswitch.framework.schema.spellsource.tables.pojos.RogueRun;
 import com.hiddenswitch.framework.schema.spellsource.tables.records.RogueChoiceRecord;
 import com.hiddenswitch.framework.schema.spellsource.tables.records.RogueRunRecord;
-import com.hiddenswitch.spellsource.rpc.Spellsource;
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
+import com.hiddenswitch.spellsource.rpc.Spellsource;
 import io.vertx.core.Future;
+import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Row;
+import io.vertx.sqlclient.Tuple;
 import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.cards.CardArrayList;
 import net.demilich.metastone.game.cards.CardList;
+import net.demilich.metastone.game.decks.DeckCreateRequest;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.events.RogueChoiceEvent;
 import net.demilich.metastone.game.logic.XORShiftRandom;
@@ -49,6 +53,30 @@ public class RogueManager {
 	public static void initCardCatalogue() {
 		cardCatalogue.subscribe();
 		cardCatalogue.invalidateAllAndRefresh();
+	}
+
+	/** Populate previews for active runs created before encounters were retained. */
+	public static void fillMissingBossPreviews() {
+		var db = Environment.sqlClient();
+		var missing = await(db.query("""
+			select r.id, r.bosses_defeated + 2 as level, r.seed_state
+			from spellsource.rogue_run r
+			where r.ended_at is null and r.bosses_defeated < 7
+			  and exists (select 1 from spellsource.rogue_boss_encounter e where e.run_id = r.id and e.level = r.bosses_defeated + 1)
+			  and not exists (select 1 from spellsource.rogue_boss_encounter e where e.run_id = r.id and e.level = r.bosses_defeated + 2)
+			""").execute());
+		if (missing.size() == 0) return;
+		var decks = Legacy.getPremadeDecks();
+		for (var row : missing) {
+			var random = new XORShiftRandom(row.getLong("seed_state"));
+			var deck = decks.get(random.nextInt(decks.size()));
+			await(db.preparedQuery("""
+				insert into spellsource.rogue_boss_encounter(run_id, level, name, hero_class, cards)
+				values ($1, $2, $3, $4, $5)
+				on conflict (run_id, level) do nothing
+				""").execute(Tuple.of(row.getLong("id"), row.getInteger("level"), deck.getName(),
+				deck.getHeroClass(), deck.getCardIds().toArray(String[]::new))));
+		}
 	}
 
 	public static Future<Long> startRogueRun(String heroClass, Long seed, String userId) {
@@ -463,7 +491,7 @@ public class RogueManager {
 			"level_" + (newBossesDefeated + 1)).where(CARDS_IN_DECK.DECK_ID.eq(rogueRun.getDeck()).and(CARDS_IN_DECK.CARD_ID.startsWith("level_")))));
 		Legacy.invalidateDeck(rogueRun.getDeck());
 
-		await(updateOpponentDeck(rogueRun.getOpponentDeck(), newBossesDefeated + 1, random));
+		await(updateOpponentDeck(rogueRun, newBossesDefeated + 1, random));
 
 		var result = await(updateRogueRun(rogueRun.getId(), r -> r.set(ROGUE_RUN.GOLD, newGold).set(ROGUE_RUN.SEED_STATE,
 			random.getState()).set(ROGUE_RUN.STATE, RogueRunState.CHOICE).set(ROGUE_RUN.BOSSES_DEFEATED, newBossesDefeated)));
@@ -479,20 +507,24 @@ public class RogueManager {
 
 	public static Future<Void> updateOpponentDeck(RogueRun rogueRun, XORShiftRandom random) {
 
-		return updateOpponentDeck(rogueRun.getOpponentDeck(), rogueRun.getBossesDefeated() + 1, random);
+		return updateOpponentDeck(rogueRun, rogueRun.getBossesDefeated() + 1, random);
 	}
 
-	private static Future<Void> updateOpponentDeck(String opponentDeckId, int level, XORShiftRandom random) {
+	private static Future<Void> updateOpponentDeck(RogueRun run, int level, XORShiftRandom random) {
 		var premadeDecks = Legacy.getPremadeDecks();
-		var deck = premadeDecks.get(random.nextInt(premadeDecks.size()));
-		var cards = new ArrayList<>(deck.getCardIds());
-		cards.add("level_" + level);
-
-		await(Environment.withDslContext(dsl -> dsl.update(DECKS).set(DECKS.HERO_CLASS, deck.getHeroClass()).where(DECKS.ID.eq(opponentDeckId))));
-		await(Environment.callRoutine(Routines.setCardsInDeck(opponentDeckId, cards.toArray(String[]::new))).execute(RowMappers.getCardsInDeckMapper()));
-		Legacy.invalidateDeck(opponentDeckId);
-
+		var candidate = premadeDecks.get(random.nextInt(premadeDecks.size()));
+		// Drawing the preview must not advance reward generation or reroll an existing preview.
+		var previewRandom = new XORShiftRandom(random.getState());
+		var preview = premadeDecks.get(previewRandom.nextInt(premadeDecks.size()));
+		await(Environment.sqlClient().preparedQuery("select spellsource.prepare_rogue_boss($1, $2, $3::jsonb, $4::jsonb)")
+			.execute(Tuple.of(run.getId(), level, encounter(candidate), encounter(preview))));
+		Legacy.invalidateDeck(run.getOpponentDeck());
 		return Future.succeededFuture();
+	}
+
+	private static JsonObject encounter(DeckCreateRequest deck) {
+		return new JsonObject().put("name", deck.getName()).put("heroClass", deck.getHeroClass())
+			.put("cards", new JsonArray(deck.getCardIds()));
 	}
 
 	public static Future<Integer> upgradeCardCost(RogueRun rogueRun, String cardId) {
