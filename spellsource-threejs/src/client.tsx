@@ -67,7 +67,11 @@ const ConnectedGameView: FunctionComponent<{ onExit: () => void }> = ({ onExit }
 
       {discoverCards.length > 0 && <DiscoverOverlay cards={discoverCards} actions={state.actions} onAction={sendAction} onHoverStart={setHoveredEntity} onHoverEnd={() => setHoveredEntity(null)} />}
 
-      {interaction.phase === "awaiting_choice" && interaction.pendingChoices.length > 0 && <ChooseOneOverlay choices={interaction.pendingChoices} onPick={onChoicePicked} onCancel={onCancel} />}
+      {interaction.phase === "awaiting_choice" && interaction.pendingChoices.length > 0 && <ChooseOneOverlay choices={interaction.pendingChoices} onPick={onChoicePicked} />}
+
+      {state.phase === "playing" && interaction.phase !== "idle" && (
+        <button type="button" className={styles.cancelAction} onClick={onCancel}>Cancel</button>
+      )}
 
       <CardTooltip entity={hoveredEntity} mouseX={mousePos.x} mouseY={mousePos.y} />
       <PowerHistory lastEvent={state.lastEvent} />

@@ -316,6 +316,20 @@
   text-align: center;
 }
 
+.cancelAction {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  z-index: 41;
+  min-height: 44px;
+  padding: 0 16px;
+  color: white;
+  background: #292535;
+  border: 1px solid #81798c;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
 /* Concede button */
 .concedeButton {
   position: absolute;
