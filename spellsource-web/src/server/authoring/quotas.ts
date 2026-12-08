@@ -72,7 +72,7 @@ export interface UsageLedgerEvent {
  */
 export class AuthoringQuotaManager {
   private readonly limits: QuotaLimitsConfig;
-  private redis: Redis | null = null;
+  private redis: Promise<Redis | null> | null = null;
   private redisDisabled = false;
   private readonly memoryLeases = new Map<string, Map<string, number>>();
   private readonly memoryRolling = new Map<string, number[]>();
@@ -85,7 +85,7 @@ export class AuthoringQuotaManager {
     if (options?.forceInMemory) {
       this.redisDisabled = true;
     } else if (options?.redisClient) {
-      this.redis = options.redisClient;
+      this.redis = Promise.resolve(options.redisClient);
     }
   }
 
@@ -97,19 +97,17 @@ export class AuthoringQuotaManager {
       this.redisDisabled = true;
       return null;
     }
-    try {
-      const client = new Redis(url, {
-        maxRetriesPerRequest: 1,
-        connectTimeout: 1500,
-        lazyConnect: true,
-      });
-      await client.connect();
-      this.redis = client;
-      return client;
-    } catch {
+    const client = new Redis(url, {
+      maxRetriesPerRequest: 1,
+      connectTimeout: 1500,
+      lazyConnect: true,
+    });
+    this.redis = client.connect().then(() => client, () => {
+      client.disconnect();
       this.redisDisabled = true;
       return null;
-    }
+    });
+    return this.redis;
   }
 
   private maxConcurrencyFor(kind: QuotaResourceKind): number {
@@ -176,30 +174,30 @@ export class AuthoringQuotaManager {
 
     const redis = await this.getRedis();
     if (redis) {
-      await redis.zremrangebyscore(activeSetKey, "-inf", nowMs);
-      const activeCount = await redis.zcard(activeSetKey);
+      // Check both limits and reserve capacity before the next caller can observe it.
+      const [activeCount, dailyUsed] = await redis.eval(`
+        local now, ttl, window = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+        local maxActive, dailyCap, units = tonumber(ARGV[4]), tonumber(ARGV[5]), tonumber(ARGV[6])
+        local lease = ARGV[7]
+        redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+        redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now - window)
+        local active, used = redis.call('ZCARD', KEYS[1]), redis.call('ZCARD', KEYS[2])
+        if active < maxActive and used + units <= dailyCap then
+          redis.call('ZADD', KEYS[1], now + ttl, lease)
+          redis.call('PEXPIRE', KEYS[1], ttl * 2)
+          for i = 1, units do
+            redis.call('ZADD', KEYS[2], now, lease .. ':' .. i)
+          end
+          redis.call('PEXPIRE', KEYS[2], window)
+        end
+        return {active, used}
+      `, 2, activeSetKey, rollingKey, nowMs, ttlMs, dayWindowMs, maxConcurrent, dailyCap, units, leaseId) as [number, number];
       if (activeCount >= maxConcurrent) {
-        throw new AuthoringQuotaExceededError(
-          kind,
-          `Too many concurrent ${kind} operations (${activeCount}/${maxConcurrent} active).`
-        );
+        throw new AuthoringQuotaExceededError(kind, `Too many concurrent ${kind} operations (${activeCount}/${maxConcurrent} active).`);
       }
-
-      await redis.zremrangebyscore(rollingKey, "-inf", nowMs - dayWindowMs);
-      const dailyUsed = await redis.zcard(rollingKey);
       if (dailyUsed + units > dailyCap) {
-        throw new AuthoringQuotaExceededError(
-          kind,
-          `24h rolling quota exceeded for ${kind} (${dailyUsed}/${dailyCap}).`
-        );
+        throw new AuthoringQuotaExceededError(kind, `24h rolling quota exceeded for ${kind} (${dailyUsed}/${dailyCap}).`);
       }
-
-      await redis.zadd(activeSetKey, nowMs + ttlMs, leaseId);
-      await redis.pexpire(activeSetKey, ttlMs * 2);
-      for (let i = 0; i < units; i++) {
-        await redis.zadd(rollingKey, nowMs, `${leaseId}:${i}`);
-      }
-      await redis.pexpire(rollingKey, dayWindowMs);
 
       return createLease(
         () => redis.multi().zadd(activeSetKey, "XX", Date.now() + ttlMs, leaseId).pexpire(activeSetKey, ttlMs * 2).exec(),
