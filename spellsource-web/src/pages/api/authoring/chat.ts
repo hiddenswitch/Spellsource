@@ -71,7 +71,7 @@ export default async function authoringChatHandler(
   const quotaManager = getAuthoringQuotaManager();
   let lease;
   try {
-    lease = await quotaManager.acquireLease(userSub, "LLM_STREAM", 1);
+    lease = await quotaManager.acquireLease(userSub, "LLM_STREAM", 1, true);
   } catch (err) {
     if (err instanceof AuthoringQuotaExceededError) {
       res.status(err.statusCode).json({ error: err.message, resourceKind: err.resourceKind });
@@ -228,6 +228,10 @@ export default async function authoringChatHandler(
           await lease.release();
         }
       },
+      onAbort: async () => {
+        await replayBuffer.finalize("ERROR").catch(() => undefined);
+        await lease.release();
+      },
       onError: async () => {
         await replayBuffer.finalize("ERROR").catch(() => undefined);
         await lease.release();
@@ -239,6 +243,7 @@ export default async function authoringChatHandler(
     pipeUIMessageStreamToResponse({
       response: res,
       stream: result.toUIMessageStream(),
+      keepAliveMs: 15_000,
     });
   } catch (error) {
     await lease.release();

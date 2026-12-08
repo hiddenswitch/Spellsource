@@ -237,7 +237,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       }),
       execute: async ({ brief, batchSize, view: requestedView, backgroundSource, referenceBadge }) => {
         const view = ctx.dimetricView ? "2:1 dimetric" : requestedView;
-        const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize);
+        const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize, true);
         try {
           const state = await ctx.getHeadState();
           const referenceHash = (reference?: string) => {
@@ -280,7 +280,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
             modelUri,
             projectId: ctx.projectId,
             userSub: ctx.userSub,
-            timeoutMs: 45_000,
+            timeoutMs: 30 * 60_000,
           });
           const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map((item, idx) => ({
             sha256: item.sha256,
