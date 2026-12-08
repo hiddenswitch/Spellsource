@@ -618,6 +618,35 @@ public class GameStateValueBehaviourTest extends TestBase implements Serializabl
 	}
 
 	@Test
+	public void testRemovalKeepsItsFriendlyUnitAlive() {
+		for (boolean enemyOnBoard : new boolean[] {false, true}) {
+			runGym((context, player, opponent) -> {
+				Minion enemy = enemyOnBoard ? playMinionCard(context, opponent, 8, 3) : null;
+				Minion friendly = playMinionCard(context, player, 3, 3);
+				Card removal = receiveCard(context, player, "spell_power_chord");
+				player.setMana(removal.getBaseManaCost());
+				var actions = context.getValidActions();
+				assertTrue(actions.stream().anyMatch(action ->
+						removal.getReference().equals(action.getSourceReference())
+								&& friendly.getReference().equals(action.getTargetReference())));
+				var behaviour = new GameStateValueBehaviour().setParallel(false).setMaxDepth(2)
+						.setLethalTimeout(15000L).setTimeout(320L);
+				context.setBehaviour(player.getId(), behaviour);
+				while (context.takeActionInTurn()) {
+				}
+				assertEquals(3, friendly.getHp());
+				assertTrue(player.getMinions().contains(friendly));
+				if (enemyOnBoard) {
+					assertTrue(enemy.isDestroyed());
+					assertFalse(player.getHand().contains(removal));
+				} else {
+					assertTrue(player.getHand().contains(removal));
+				}
+			});
+		}
+	}
+
+	@Test
 	public void testValueTradePrefers4_4Over1_1TokenAndFace() {
 		runGym((context, player, opponent) -> {
 			context.endTurn();
