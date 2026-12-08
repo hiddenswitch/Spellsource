@@ -110,7 +110,7 @@ public class GameTests extends FrameworkTestBase {
 		}
 	}
 	@Test
-	public void testConcededPersistedBotMatchCannotResume(Vertx vertx, VertxTestContext testContext) {
+	public void testBotMatchRestoresDuringMulliganAndCannotResumeAfterConcession(Vertx vertx, VertxTestContext testContext) {
 		var client = new Client(vertx);
 		var gameId = new AtomicReference<Long>();
 		var clusteredGamesDeployment = new AtomicReference<String>();
@@ -139,6 +139,22 @@ public class GameTests extends FrameworkTestBase {
 						client.getUserEntity().getId(),
 						deckId,
 						deckId)))
+				.compose(ignored -> readOpeningHand(client))
+				.compose(openingHand -> vertx.undeploy(clusteredGamesDeployment.get())
+						.compose(ignored -> vertx.deployVerticle(new ClusteredGames(),
+								new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
+						.onSuccess(clusteredGamesDeployment::set)
+						.compose(ignored -> Games.getGameId(client.getUserEntity().getId()))
+						.compose(restored -> {
+							assertEquals(gameId.get().toString(), restored, "host restart during mulligan must preserve the match");
+							return readOpeningHand(client);
+						})
+						.map(reopened -> {
+							assertFalse(openingHand.isEmpty());
+							assertTrue(openingHand.stream().noneMatch(String::isBlank));
+							assertEquals(openingHand, reopened, "mulligan must offer the same cards in the same order");
+							return reopened;
+						}))
 				.compose(ignored -> playThroughOneAction(client))
 				.compose(ignored -> Environment.sleep(vertx, 250L))
 				.compose(ignored -> Games.concedeGame(client.getUserEntity().getId()))
@@ -209,6 +225,22 @@ public class GameTests extends FrameworkTestBase {
 							|| System.nanoTime() >= deadline) return Future.succeededFuture(trace);
 					return Environment.sleep(vertx, 100).compose(ignored -> awaitActionCheckpoint(vertx, gameId, deadline));
 				});
+	}
+
+	private Future<List<String>> readOpeningHand(Client client) {
+		var writer = Promise.<WriteStream<ClientToServerMessage>>promise();
+		var hand = Promise.<List<String>>promise();
+		client.legacy().subscribeGame(writer::tryComplete).onSuccess(reader -> {
+			reader.exceptionHandler(hand::tryFail);
+			reader.handler(message -> {
+				if (message.getMessageType() == MessageType.ON_MULLIGAN) {
+					hand.tryComplete(message.getStartingCardsList().stream().map(card -> card.getCardId()).toList());
+				}
+			});
+		}).onFailure(hand::tryFail);
+		return writer.future().compose(stream -> stream.write(ClientToServerMessage.newBuilder()
+				.setMessageType(MessageType.FIRST_MESSAGE).build())
+				.compose(ignored -> hand.future()).eventually(stream::end));
 	}
 
 	private Future<Void> playThroughOneAction(Client client) {
