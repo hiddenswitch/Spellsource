@@ -1199,40 +1199,26 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
-  async getStreamEvents(
-    threadId: string,
-    afterSeq = 0
-  ): Promise<AuthoringStreamEventRecord[]> {
+  async getStreamEvents(threadId: string, afterSeq = 0): Promise<AuthoringStreamEventRecord[] | null> {
     try {
       const data = await this.executeGraphQL<{
-        allAuthoringStreamEvents?: { nodes: AuthoringStreamEventRecord[] };
+        authoringChatThreadById: { events: { nodes: AuthoringStreamEventRecord[] } } | null;
       }>(
-        `query GetAuthoringStreamEvents($threadId: UUID!) {
-          allAuthoringStreamEvents(
-            condition: { threadId: $threadId }
-            orderBy: ID_ASC
-          ) {
-            nodes {
-              threadId
-              projectId
-              messageId
-              seq
-              chunkJson
-              createdAt
+        `query GetAuthoringStreamEvents($threadId: UUID!, $afterSeq: Int!) {
+          authoringChatThreadById(id: $threadId) {
+            events: authoringStreamEventsByThreadId(filter: { seq: { greaterThan: $afterSeq } }, orderBy: ID_ASC) {
+              nodes { threadId projectId messageId seq chunkJson createdAt }
             }
           }
         }`,
-        { threadId }
+        { threadId, afterSeq }
       );
-      return (data.allAuthoringStreamEvents?.nodes ?? []).filter(
-        (ev) => ev.seq > afterSeq
-      );
+      return data.authoringChatThreadById?.events.nodes ?? null;
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
-      return (store.streamEventsByThread.get(threadId) ?? []).filter(
-        (ev) => ev.seq > afterSeq
-      );
+      if (!store.threads.has(threadId)) return null;
+      return (store.streamEventsByThread.get(threadId) ?? []).filter(ev => ev.seq > afterSeq);
     }
   }
 

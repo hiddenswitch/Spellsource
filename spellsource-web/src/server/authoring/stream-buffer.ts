@@ -213,15 +213,13 @@ export class AuthoringStreamReplayBuffer {
     status: "STREAMING" | "COMPLETE" | "ERROR" | "IDLE";
     lastSeq: number;
     events: AuthoringStreamEventRecord[];
-  }> {
+  } | null> {
+    const persisted = params.gqlClient
+      ? await params.gqlClient.getStreamEvents(params.threadId, params.afterSeq)
+      : [];
+    // RLS checks the parent even when all of this turn's chunks are still in memory.
+    if (persisted === null) return null;
     const mem = activeThreadBuffers.get(params.threadId);
-    let persisted: AuthoringStreamEventRecord[] = [];
-    if (params.gqlClient) {
-      persisted = await params.gqlClient
-        .getStreamEvents(params.threadId, params.afterSeq)
-        .catch(() => []);
-    }
-
     const bySeq = new Map<number, AuthoringStreamEventRecord>();
     for (const ev of persisted) {
       if (ev.seq > params.afterSeq) {

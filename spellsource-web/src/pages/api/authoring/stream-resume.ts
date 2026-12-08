@@ -7,6 +7,7 @@ export default async function streamResumeHandler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
+  res.setHeader("Cache-Control", "private, no-store");
   if (req.method !== "GET") {
     res.status(405).json({ error: "Method not allowed" });
     return;
@@ -42,7 +43,11 @@ export default async function streamResumeHandler(
     gqlClient,
   });
 
-  const messages = await gqlClient.getThreadMessages(threadId).catch(() => []);
+  if (!resumed) {
+    res.status(404).json({ error: "Thread not found" });
+    return;
+  }
+  const messages = await gqlClient.getThreadMessages(threadId);
 
   res.status(200).json({
     ...resumed,
