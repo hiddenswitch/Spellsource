@@ -165,6 +165,34 @@ public class MatchmakingTests extends FrameworkTestBase {
 	}
 
 	@Test
+	public void testGameAssignmentAcknowledgedWhileTicketCleanupIsBlocked(Vertx vertx, VertxTestContext testContext) {
+		var client = new Client(vertx);
+		var queueId = UUID.randomUUID().toString();
+		var tickets = new MatchmakingTicketsDao(Environment.jooqAkaDaoConfiguration(), Environment.sqlClient());
+		startGateway(vertx)
+				.compose(v -> Matchmaking.createQueue(createMultiplayerQueue(queueId)))
+				.compose(v -> client.createAndLogin())
+				.compose(v -> {
+					var userId = client.getUserEntity().getId();
+					var assignment = client.matchmake(queueId);
+					return waitForTicket(vertx, tickets, userId, true, System.nanoTime() + TimeUnit.SECONDS.toNanos(10))
+							.compose(ticket -> Environment.transactionPool().withTransaction(connection ->
+									connection.preparedQuery("select user_id from spellsource.matchmaking_tickets where user_id=$1 for update")
+											.execute(io.vertx.sqlclient.Tuple.of(userId))
+											.compose(locked -> {
+												assertEquals(1, locked.size());
+												return Future.<Void>future(ack -> vertx.runOnContext(ignored ->
+														Matchmaking.notifyGameReady(userId, "123", false).onComplete(ack)));
+											})))
+							.compose(ignored -> assignment)
+							.onSuccess(message -> testContext.verify(() -> assertEquals("123", message.getUnityConnection().getGameId())));
+				})
+				.eventually(client::closeFut)
+				.eventually(() -> Matchmaking.deleteQueue(queueId))
+				.onComplete(testContext.succeedingThenComplete());
+	}
+
+	@Test
 	public void testCreateQueueNoExceptions(Vertx vertx, VertxTestContext testContext) {
 		var queueId = UUID.randomUUID().toString();
 		startServices(vertx)

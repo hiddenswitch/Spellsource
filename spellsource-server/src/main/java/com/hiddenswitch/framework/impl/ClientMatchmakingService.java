@@ -91,9 +91,16 @@ public class ClientMatchmakingService implements Closeable, VertxMatchmakingGrpc
 		var enqueueConsumer = eventBus.<String>consumer(MATCHMAKING_ENQUEUE + userId);
 		enqueueConsumer.handler(message -> {
 			session.matched.set(true);
-			writeGameId(response, message.body())
-					.compose(v -> session.close())
-					.onSuccess(v -> message.reply("ok"));
+			writeGameId(response, message.body()).onComplete(written -> {
+				// The matchmaker needs the delivery result before ticket cleanup,
+				// which may still be waiting for the database or the cluster.
+				if (written.succeeded()) {
+					message.reply("ok");
+				} else {
+					message.fail(1, "Could not deliver the game assignment");
+				}
+				session.close().onFailure(Environment.onFailure("closing matchmaking session"));
+			});
 		});
 		channels.add(enqueueConsumer);
 
