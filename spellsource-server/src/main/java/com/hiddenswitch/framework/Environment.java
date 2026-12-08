@@ -566,6 +566,9 @@ public class Environment {
 			var isTailscale = false;
 			var isDocker = false;
 			try {
+				if (!ni.isUp()) {
+					return false;
+				}
 				isSelfAssigned = ni.inetAddresses().anyMatch(i -> i.getHostAddress().startsWith("169"));
 				isLoopback = ni.isLoopback();
 				supportsMulticast = ni.supportsMulticast();
@@ -575,6 +578,7 @@ public class Environment {
 				isTailscale = ni.getDisplayName().toLowerCase().contains("tailscale");
 				isDocker = ni.getName().equals("docker0") || ni.getName().startsWith("br-") || ni.getName().startsWith("veth");
 			} catch (IOException failure) {
+				return false;
 			}
 			var hasIPv4 = ni.getInterfaceAddresses().stream().anyMatch(ia -> ia.getAddress() instanceof Inet4Address);
 			return supportsMulticast && !isSelfAssigned && !isLoopback && !ni.isVirtual() && hasIPv4 && !isVirtualbox && !isHyperV && !isMacOSBridgeNet && !isTailscale && !isDocker;
