@@ -654,6 +654,7 @@ public class AuthoringWorkspaceTests {
 			// 2. As User A (under SET LOCAL ROLE spellsource_authoring_app + verified tokenA):
 			//    Create project, verify non-recursive OWNER membership trigger, commit 3-way auto-merged & conflicting patches,
 			//    run bulk recode apply + bit-exact revert, and stream chat chunks.
+			UUID threadId = UUID.randomUUID();
 			UUID projectAId;
 			UUID rev1Id;
 			UUID rev2Id;
@@ -817,7 +818,6 @@ public class AuthoringWorkspaceTests {
 				}
 
 				// Chat thread + streaming message append + NUL strip finalize
-				UUID threadId = UUID.randomUUID();
 				try (PreparedStatement ps = conn.prepareStatement(
 						"INSERT INTO spellsource.authoring_chat_threads (id, project_id, created_by_sub, title) VALUES (?, ?, 'user-a-uuid-0001', 'Design Chat')")) {
 					ps.setObject(1, threadId);
@@ -851,6 +851,26 @@ public class AuthoringWorkspaceTests {
 				}
 
 				conn.commit();
+			}
+
+			// Both connections append to the same thread while the first holds its row lock.
+			try (var first = DriverManager.getConnection(jdbcUrl, "admin", "password");
+			     var second = DriverManager.getConnection(jdbcUrl, "admin", "password")) {
+				first.setAutoCommit(false);
+				second.setAutoCommit(false);
+				enterAuthoringAppTx(first, tokenA);
+				enterAuthoringAppTx(second, tokenA);
+				var firstSeries = appendArtSeries(first, threadId, "a".repeat(64));
+				assertEquals("A", firstSeries.getString("seriesPrefix"));
+				var next = new java.util.concurrent.FutureTask<>(() -> appendArtSeries(second, threadId, "b".repeat(64)));
+				new Thread(next).start();
+				first.commit();
+				var secondSeries = next.get(10, TimeUnit.SECONDS);
+				assertEquals("B", secondSeries.getString("seriesPrefix"));
+				var badges = secondSeries.getJsonObject("nextContext").getJsonObject("badges");
+				assertEquals("a".repeat(64), badges.getJsonObject("A1").getString("sha256"));
+				assertEquals("b".repeat(64), badges.getJsonObject("B1").getString("sha256"));
+				second.commit();
 			}
 
 			// 3. Cross-Tenant Isolation Gate: Connect as User B (tokenB) under spellsource_authoring_app (FORCE RLS)!
@@ -1184,6 +1204,18 @@ public class AuthoringWorkspaceTests {
 			}
 		} finally {
 			conn.rollback();
+		}
+	}
+
+	private static JsonObject appendArtSeries(Connection conn, UUID threadId, String hash) throws SQLException {
+		try (var ps = conn.prepareStatement("SELECT spellsource.append_art_series(?, ?::jsonb)")) {
+			ps.setObject(1, threadId);
+			var item = new JsonObject().put("sha256", hash).put("width", 32).put("height", 48).put("scale", 8);
+			ps.setString(2, new JsonArray().add(item).encode());
+			try (var result = ps.executeQuery()) {
+				assertTrue(result.next());
+				return new JsonObject(result.getString(1));
+			}
 		}
 	}
 

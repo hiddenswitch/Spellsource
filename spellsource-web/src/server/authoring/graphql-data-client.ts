@@ -1,3 +1,4 @@
+import { allocateArtVariationBadges } from "./stream-buffer";
 import {pngDimensions} from "../../lib/png-dimensions";
 import { randomUUID } from "crypto";
 import { graphqlHost } from "../../lib/config";
@@ -950,6 +951,7 @@ export class AuthoringGraphQLDataClient {
           { id: threadId }
         );
         if (byId.authoringChatThreadById) {
+          if (byId.authoringChatThreadById.projectId !== projectId) throw new Error("Thread belongs to a different project");
           return byId.authoringChatThreadById;
         }
       } else {
@@ -1017,7 +1019,9 @@ export class AuthoringGraphQLDataClient {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
       if (threadId && store.threads.has(threadId)) {
-        return store.threads.get(threadId)!;
+        const thread = store.threads.get(threadId)!;
+        if (thread.projectId !== projectId) throw new Error("Thread belongs to a different project");
+        return thread;
       }
       const now = new Date().toISOString();
       const record: AuthoringChatThreadRecord = {
@@ -1034,29 +1038,25 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
-  async updateThreadGenerationContext(
-    threadId: string,
-    generationContextJson: GenerationContextJson
-  ): Promise<void> {
+  async appendArtSeries(threadId: string, entries: Omit<ArtVariationBadgeEntry, "badge">[]) {
+    const items = await Promise.all(entries.map(entry => this.measureArtAsset(entry)));
+    type Allocation = ReturnType<typeof allocateArtVariationBadges>;
     try {
-      await this.executeGraphQL(
-        `mutation UpdateAuthoringThreadContext($threadId: UUID!, $generationContextJson: JSON!) {
-          updateAuthoringChatThreadById(
-            input: { id: $threadId, authoringChatThreadPatch: { generationContextJson: $generationContextJson } }
-          ) {
-            authoringChatThread { id }
-          }
+      const data = await this.executeGraphQL<{appendArtSeries: {json: Allocation}}>(
+        `mutation AppendArtSeries($thread: UUID!, $items: JSON!) {
+          appendArtSeries(input: {targetThread: $thread, items: $items}) { json }
         }`,
-        { threadId, generationContextJson: sanitizePgJson(generationContextJson) }
+        {thread: threadId, items}
       );
+      return data.appendArtSeries.json;
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
-      const store = getLocalTenantStore(this.auth.userSub);
-      const thread = store.threads.get(threadId);
-      if (thread) {
-        thread.generationContextJson = sanitizePgJson(generationContextJson);
-        thread.updatedAt = new Date().toISOString();
-      }
+      const thread = getLocalTenantStore(this.auth.userSub).threads.get(threadId);
+      if (!thread) throw new Error("Gallery thread not found");
+      const allocation = allocateArtVariationBadges(thread.generationContextJson, items);
+      thread.generationContextJson = allocation.nextContext;
+      thread.updatedAt = new Date().toISOString();
+      return allocation;
     }
   }
 
@@ -1230,18 +1230,22 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  private async measureArtAsset(entry: Omit<ArtVariationBadgeEntry, "badge">) {
+    let {width, height} = entry;
+    if (!width || !height) {
+      const {getS3Object} = await import("../../lib/s3-storage");
+      const {body} = await getS3Object({key: `sha256/${entry.sha256}.png`});
+      ({width, height} = pngDimensions(body));
+    }
+    return {...entry, width, height, scale: entry.scale ?? (entry.modelUri === "pixel-canvas-editor" ? 1 : 8)};
+  }
+
   async registerArtAsset(params: {
     projectId: string;
     entry: ArtVariationBadgeEntry;
   }): Promise<void> {
     try {
-      const entry = params.entry;
-      let width = entry.width, height = entry.height;
-      if (!width || !height) {
-        const {getS3Object} = await import("../../lib/s3-storage");
-        const {body} = await getS3Object({key: `sha256/${entry.sha256}.png`});
-        ({width, height} = pngDimensions(body));
-      }
+      const entry = await this.measureArtAsset(params.entry);
       await this.executeGraphQL(
         `mutation RegisterProjectArtAsset($project: UUID!, $entry: JSON!) {
           registerProjectArtAsset(input: {targetProject: $project, entry: $entry}) {
@@ -1250,7 +1254,7 @@ export class AuthoringGraphQLDataClient {
         }`,
         {
           project: params.projectId,
-          entry: {...entry, width, height, scale: entry.scale ?? (entry.modelUri === "pixel-canvas-editor" ? 1 : 8)},
+          entry,
         }
       );
     } catch (error) {
