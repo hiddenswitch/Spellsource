@@ -507,6 +507,9 @@ public class RogueRunTests extends FrameworkTestBase {
 					"A non-win (winningUser == null) must decrement lives");
 
 			assertEquals(RogueRunState.PRE_MATCH, run2AfterDraw.getState());
+			await(RogueManager.handleGameEnd(gameId, null));
+			assertEquals(run2AfterDraw.getLives(), await(RogueManager.getRogueRun(run2.getId())).getLives(),
+					"A duplicate draw must not consume another life");
 			assertEquals(run2InMatch.getSeedState(), run2AfterDraw.getSeedState(), "Retrying a boss must preserve the encounter seed");
 			var cardsAfter = await(Environment.callRoutine(Routines.getCardsInDeck(run2AfterDraw.getOpponentDeck())).execute(row -> row.getString(0)));
 			assertEquals(cardsBefore.stream().sorted().toList(), cardsAfter.stream().sorted().toList());
@@ -519,6 +522,12 @@ public class RogueRunTests extends FrameworkTestBase {
 			assertEquals(RogueRunState.FINISHED, victory.getState());
 			assertEquals(RogueManager.WIN_COUNT, victory.getBossesDefeated());
 			assertNotNull(victory.getEndedAt());
+			// Delayed start and loss callbacks must not reopen or damage a completed run.
+			await(RogueManager.handleGameStart(run2.getDeck(), gameId));
+			await(RogueManager.handleGameEnd(gameId, null));
+			var stillFinished = await(RogueManager.getRogueRun(run2.getId()));
+			assertEquals(RogueRunState.FINISHED, stillFinished.getState());
+			assertEquals(victory.getLives(), stillFinished.getLives());
 			var repeated = await(RogueManager.handleGameEnd(gameId, run2.getPlayer()));
 			assertEquals(victory.getBossesDefeated(), repeated.getBossesDefeated());
 			assertEquals(victory.getEndedAt(), repeated.getEndedAt());
