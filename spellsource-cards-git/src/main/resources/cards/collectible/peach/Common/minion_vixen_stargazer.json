@@ -7,7 +7,7 @@
   "baseHp": 1,
   "rarity": "COMMON",
   "race": "BEAST",
-  "description": "Aftermath: Receive a random Fox Spell.",
+  "description": "Aftermath: Receive a random 1-Cost Fox Spell.",
   "deathrattle": {
     "class": "ReceiveCardSpell",
     "cards": [

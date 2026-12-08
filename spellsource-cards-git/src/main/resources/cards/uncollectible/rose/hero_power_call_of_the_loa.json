@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "ROSE",
   "rarity": "FREE",
-  "description": "Receive two random Voodoo spells.",
+  "description": "Receive two random 1-Cost Voodoo spells.",
   "targetSelection": "NONE",
   "spell": {
     "class": "MetaSpell",

@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 5,
   "rarity": "LEGENDARY",
-  "description": "After you restore Health, receive a random Fox Spell.",
+  "description": "After you restore Health, receive a random 1-Cost Fox Spell.",
   "trigger": {
     "eventTrigger": {
       "class": "HealingTrigger",

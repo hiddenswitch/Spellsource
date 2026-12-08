@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 4,
   "rarity": "RARE",
-  "description": "Whenever this takes damage, receive a random Artifact.",
+  "description": "Whenever this takes damage, receive a random Artifact costing (1) to (10).",
   "trigger": {
     "eventTrigger": {
       "class": "DamageReceivedTrigger",

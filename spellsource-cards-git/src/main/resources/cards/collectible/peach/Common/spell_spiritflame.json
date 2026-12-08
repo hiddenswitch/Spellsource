@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "PEACH",
   "rarity": "COMMON",
-  "description": "Deal $3 damage. Receive a random Fox Spell.",
+  "description": "Deal $3 damage. Receive a random 1-Cost Fox Spell.",
   "targetSelection": "ANY",
   "spell": {
     "class": "MetaSpell",

@@ -6,7 +6,7 @@
   "baseAttack": 4,
   "baseHp": 5,
   "rarity": "LEGENDARY",
-  "description": "Opener: Receive five Soulstones. Play them all to summon Magoria.",
+  "description": "Opener: Receive five 2-Cost Soulstones. Play them all to summon Magoria.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

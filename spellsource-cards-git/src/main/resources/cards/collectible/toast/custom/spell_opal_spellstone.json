@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "TOAST",
   "rarity": "RARE",
-  "description": "Deal $2 damage. Receive a Lesser Opal Spellstone. (Roast 2 cards to upgrade)",
+  "description": "Deal $2 damage. Receive a 2-Cost Lesser Opal Spellstone. (Roast 2 cards to upgrade)",
   "passiveTrigger": {
     "countUntilCast": 2,
     "eventTrigger": {

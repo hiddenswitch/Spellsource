@@ -7,7 +7,7 @@
   "baseHp": 7,
   "rarity": "COMMON",
   "race": "BEAST",
-  "description": "Opener: Put 2 Apples on top of your deck.",
+  "description": "Opener: Put 2 1-Cost Apples on top of your deck.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

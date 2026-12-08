@@ -5,7 +5,7 @@
   "type": "HERO",
   "heroClass": "PEACH",
   "rarity": "FREE",
-  "description": "Skill: Receive a random Fox spell.",
+  "description": "Skill: Receive a random 1-Cost Fox spell.",
   "attributes": {
     "HP": 30,
     "MAX_HP": 30

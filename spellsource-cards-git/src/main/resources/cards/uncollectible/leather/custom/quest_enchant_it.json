@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "LEATHER",
   "rarity": "LEGENDARY",
-  "description": "Quest: Cast a spell that didn't start in your deck. Reward: Curse it!",
+  "description": "Quest: Cast a spell that didn't start in your deck. Reward: 1-Cost Curse it!",
   "quest": {
     "class": "SpellCastedTrigger",
     "queueCondition": {

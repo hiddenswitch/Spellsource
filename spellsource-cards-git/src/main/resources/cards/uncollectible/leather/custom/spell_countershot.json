@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "LEATHER",
   "rarity": "FREE",
-  "description": "Secret: When your opponent plays a unit, deal 3 damage to it. Receive a Lunstone.",
+  "description": "Secret: When your opponent plays a unit, deal 3 damage to it. Receive a 0-Cost Lunstone.",
   "secret": {
     "class": "MinionPlayedTrigger",
     "targetPlayer": "OPPONENT"

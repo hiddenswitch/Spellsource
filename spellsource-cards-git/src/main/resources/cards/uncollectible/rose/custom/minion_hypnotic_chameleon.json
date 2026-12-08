@@ -7,7 +7,7 @@
   "baseHp": 1,
   "rarity": "COMMON",
   "race": "BEAST",
-  "description": "Aftermath: Receive a random Voodoo spell.",
+  "description": "Aftermath: Receive a random 1-Cost Voodoo spell.",
   "deathrattle": {
     "class": "ReceiveCardSpell",
     "cards": [

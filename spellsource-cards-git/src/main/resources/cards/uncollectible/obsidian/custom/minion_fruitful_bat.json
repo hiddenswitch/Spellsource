@@ -7,7 +7,7 @@
   "baseHp": 1,
   "rarity": "COMMON",
   "race": "BEAST",
-  "description": "Opener: Receive a 'Blood Melon'  that restores 8 Health.",
+  "description": "Opener: Receive a 2-Cost 'Blood Melon'  that restores 8 Health.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

@@ -7,7 +7,7 @@
   "baseHp": 2,
   "rarity": "RARE",
   "race": "BEAST",
-  "description": "Spellpower +1. Whenever this attacks, receive a random Fox Spell.",
+  "description": "Spellpower +1. Whenever this attacks, receive a random 1-Cost Fox Spell.",
   "trigger": {
     "eventTrigger": {
       "class": "AfterPhysicalAttackTrigger",

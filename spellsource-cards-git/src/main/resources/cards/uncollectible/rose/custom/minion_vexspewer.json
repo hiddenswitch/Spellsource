@@ -6,7 +6,7 @@
   "baseAttack": 3,
   "baseHp": 4,
   "rarity": "RARE",
-  "description": "Opener and Aftermath: Receive a random Voodoo spell.",
+  "description": "Opener and Aftermath: Receive a random 1-Cost Voodoo spell.",
   "battlecry": {
     "spell": {
       "class": "ReceiveCardSpell",

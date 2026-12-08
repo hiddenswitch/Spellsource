@@ -5,7 +5,7 @@
   "type": "HERO_POWER",
   "heroClass": "ROSE",
   "rarity": "FREE",
-  "description": "Receive a random Voodoo spell.",
+  "description": "Receive a random 1-Cost Voodoo spell.",
   "targetSelection": "NONE",
   "spell": {
     "class": "ReceiveCardSpell",

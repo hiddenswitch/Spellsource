@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "LEATHER",
   "rarity": "LEGENDARY",
-  "description": "Quest: Summon two Aftermath units. Reward: It.",
+  "description": "Quest: Summon two Aftermath units. Reward: 1-Cost Reinforce It!",
   "quest": {
     "class": "MinionSummonedTrigger",
     "requiredAttribute": "DEATHRATTLES",

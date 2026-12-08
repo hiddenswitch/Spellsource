@@ -7,7 +7,7 @@
   "baseHp": 2,
   "rarity": "RARE",
   "race": "DRAGON",
-  "description": "Deflect. Extra Strike. Whenever this unit attacks, receive an Emerald Secret.",
+  "description": "Deflect. Extra Strike. Whenever this unit attacks, receive a 1-Cost Emerald Secret.",
   "trigger": {
     "eventTrigger": {
       "class": "PhysicalAttackTrigger",

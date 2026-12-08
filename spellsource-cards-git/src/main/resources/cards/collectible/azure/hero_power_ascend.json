@@ -5,7 +5,7 @@
   "type": "HERO_POWER",
   "heroClass": "AZURE",
   "rarity": "FREE",
-  "description": "Skill: Recieve two Soar spells.",
+  "description": "Skill: Receive two 1-Cost Soar spells.",
   "targetSelection": "NONE",
   "spell": {
     "class": "HeroPowerSpell",

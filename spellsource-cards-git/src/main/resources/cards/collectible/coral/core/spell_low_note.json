@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "CORAL",
   "rarity": "COMMON",
-  "description": "Deal $1 damage. Receive a spell  that deal 2 damage.",
+  "description": "Deal $1 damage. Receive a 1-Cost High Note that deals 2 damage.",
   "targetSelection": "ANY",
   "spell": {
     "class": "MetaSpell",
