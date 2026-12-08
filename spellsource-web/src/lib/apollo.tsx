@@ -1,21 +1,20 @@
 import { ApolloProvider } from "@apollo/client/react";
 import { ApolloClient, createHttpLink, InMemoryCache } from "@apollo/client";
 import { setContext } from "@apollo/client/link/context";
-import { FunctionComponent, PropsWithChildren, RefObject, useEffect, useRef, useState } from "react";
+import { FunctionComponent, PropsWithChildren, RefObject, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { graphqlHost } from "./config";
-import { useUpdateEffect } from "react-use";
 
 export const ApolloClientProvider: FunctionComponent<PropsWithChildren> = ({ children }) => {
-  const { data: session, status } = useSession();
-  const tokenRef = useRef<string | null>(session?.token?.accessToken ?? null);
-  const [apolloClient] = useState(() => createApolloClient(tokenRef));
-
-  useEffect(() => {
-    tokenRef.current = session?.token?.accessToken ?? null;
-  }, [session]);
-
-  return <ApolloProvider client={apolloClient}>{children}</ApolloProvider>;
+  const { data: session } = useSession();
+  const owner = session?.token?.sub;
+  // Each identity gets its own cache. Token refreshes for the same user keep that cache.
+  const connection = useMemo(() => {
+    const tokenRef = { current: null as string | null };
+    return { tokenRef, client: createApolloClient(tokenRef) };
+  }, [owner]);
+  connection.tokenRef.current = session?.token?.accessToken ?? null;
+  return <ApolloProvider client={connection.client}>{children}</ApolloProvider>;
 };
 
 export const createApolloClient = (tokenRef: RefObject<string | null>) => {
