@@ -17,6 +17,15 @@ public final class TriggerFired implements Notification {
 	private final EntityReference eventTarget;
 	private final EntityReference hostReference;
 	private final Entity source;
+	private boolean hostRevealed;
+
+	public boolean isHostRevealed() {
+		return hostRevealed;
+	}
+
+	public void markHostRevealed() {
+		hostRevealed = true;
+	}
 
 	public TriggerFired(GameContext context, Enchantment enchantment) {
 		this.enchantment = new WeakReference<>(enchantment);
