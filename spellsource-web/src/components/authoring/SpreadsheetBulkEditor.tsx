@@ -1,5 +1,20 @@
-import React, { useMemo, useState } from "react";
-import { assignCardArt, contentAddressedArtHash, latestCardArtProposals } from "../../lib/assigned-card-art";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import {
+  flexRender,
+  getCoreRowModel,
+  getFilteredRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type FilterFn,
+  type SortingState,
+} from "@tanstack/react-table";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  assignCardArt,
+  contentAddressedArtHash,
+  latestCardArtProposals,
+} from "../../lib/assigned-card-art";
 import CardDisplay from "../collection/card-display";
 import type {
   ArtVariationBadgeEntry,
@@ -15,6 +30,8 @@ import {
   stageSpreadsheetRowEdit,
   type StagedSpreadsheetEditMap,
 } from "../../lib/card-consistency";
+import { SideBySideCardDiff } from "./CodeMirrorEditor";
+import { broadcastAuthoringProjectUpdate } from "./useAuthoringProjectSync";
 
 export interface SpreadsheetBulkEditorProps {
   projectId: string;
@@ -29,6 +46,224 @@ export interface SpreadsheetBulkEditorProps {
 const CARD_TYPES = ["MINION", "SPELL", "WEAPON", "HERO", "HERO_POWER", "ENCHANTMENT", "CLASS"];
 const RARITIES = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
 
+export interface ParsedBulkPasteRow {
+  cardKey: string;
+  patch: Partial<AuthoringCardEntry["cardDesc"]>;
+}
+
+function splitCsvLine(line: string): string[] {
+  const fields: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      fields.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
+}
+
+function slugifyCardKey(cardType: string, rawName: string, fallbackIndex: number): string {
+  const prefix = (cardType || "MINION").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const slug = rawName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!slug) {
+    return `${prefix}_pasted_${fallbackIndex}`;
+  }
+  return slug.startsWith(`${prefix}_`) ? slug : `${prefix}_${slug}`;
+}
+
+/**
+ * Parses bulk TSV or CSV lines (`name\ttype\tmana\tattack\thp\tdescription`, or with leading
+ * `cardKey`, or 2-column `name\tdescription`) into local staged spreadsheet edits with zero LLM calls.
+ */
+export function parseBulkPasteRows(
+  rawText: string,
+  existingCardsMap: CardsMap = {}
+): ParsedBulkPasteRow[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length === 0) {
+    return [];
+  }
+
+  const existingByNormalizedName = new Map<string, string>();
+  for (const [key, entry] of Object.entries(existingCardsMap)) {
+    const nm = entry.cardDesc.name?.trim().toLowerCase();
+    if (nm) {
+      existingByNormalizedName.set(nm, key);
+    }
+  }
+
+  const usedKeys = new Set<string>();
+  const results: ParsedBulkPasteRow[] = [];
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    const cols = line.includes("\t")
+      ? line.split("\t").map((c) => c.trim())
+      : splitCsvLine(line);
+
+    if (cols.length === 0 || cols.every((c) => !c)) {
+      continue;
+    }
+
+    // Skip optional header row
+    const firstLower = cols[0].toLowerCase();
+    const secondLower = (cols[1] ?? "").toLowerCase();
+    if (
+      idx === 0 &&
+      ((firstLower === "name" && (secondLower === "type" || secondLower === "description")) ||
+        ((firstLower === "cardkey" || firstLower === "card_key" || firstLower === "id") &&
+          secondLower === "name"))
+    ) {
+      continue;
+    }
+
+    let explicitKey = "";
+    let name = "";
+    let rawType = "MINION";
+    let rawMana = "2";
+    let rawAtk = "2";
+    let rawHp = "2";
+    let description = "";
+
+    const looksLikeExplicitKey =
+      cols.length >= 7 &&
+      /^[a-z0-9_]+$/.test(cols[0]) &&
+      /^(minion|spell|weapon|hero|token|enchantment|equipment|class|quest|secret)_/.test(cols[0]);
+
+    if (looksLikeExplicitKey) {
+      [explicitKey, name, rawType, rawMana, rawAtk, rawHp] = cols;
+      description = cols.slice(6).join(" ").trim();
+    } else if (cols.length >= 6) {
+      [name, rawType, rawMana, rawAtk, rawHp] = cols;
+      description = cols.slice(5).join(" ").trim();
+    } else if (cols.length === 2) {
+      [name, description] = cols;
+    } else {
+      name = cols[0] ?? `Pasted Card ${idx + 1}`;
+      rawType = cols[1] || "MINION";
+      rawMana = cols[2] ?? "2";
+      rawAtk = cols[3] ?? "2";
+      rawHp = cols[4] ?? "2";
+      description = cols.slice(5).join(" ").trim();
+    }
+
+    const normalizedTypeCandidate = (rawType || "MINION").trim().toUpperCase();
+    const cardType = CARD_TYPES.includes(normalizedTypeCandidate)
+      ? normalizedTypeCandidate
+      : "MINION";
+
+    const parsedMana = Number.isFinite(Number(rawMana)) && rawMana !== "" ? Number(rawMana) : 0;
+    const parsedAtk = Number.isFinite(Number(rawAtk)) && rawAtk !== "" ? Number(rawAtk) : 0;
+    const parsedHp = Number.isFinite(Number(rawHp)) && rawHp !== "" ? Number(rawHp) : 1;
+
+    let cardKey =
+      explicitKey ||
+      (existingCardsMap[name] ? name : "") ||
+      existingByNormalizedName.get(name.toLowerCase()) ||
+      slugifyCardKey(cardType, name, results.length + 1);
+
+    if (usedKeys.has(cardKey) && !existingCardsMap[cardKey]) {
+      let suffix = 2;
+      while (usedKeys.has(`${cardKey}_${suffix}`)) {
+        suffix++;
+      }
+      cardKey = `${cardKey}_${suffix}`;
+    }
+    usedKeys.add(cardKey);
+
+    const isExisting = Boolean(existingCardsMap[cardKey]);
+    const patch: Partial<AuthoringCardEntry["cardDesc"]> = {
+      name: name || cardKey.replace(/_/g, " "),
+      type: cardType,
+      baseManaCost: parsedMana,
+      description,
+    };
+
+    if (!isExisting) {
+      patch.heroClass = "ANY";
+      patch.rarity = "COMMON";
+    }
+
+    if (cardType === "WEAPON") {
+      patch.damage = parsedAtk;
+      patch.durability = Math.max(1, parsedHp);
+    } else if (cardType === "MINION") {
+      patch.baseAttack = parsedAtk;
+      patch.baseHp = Math.max(1, parsedHp);
+    }
+
+    results.push({ cardKey, patch });
+  }
+
+  return results;
+}
+
+interface SpreadsheetTableRow {
+  cardKey: string;
+  base?: AuthoringCardEntry["cardDesc"];
+  staged?: BulkRecodeRow;
+  merged: AuthoringCardEntry["cardDesc"];
+  name: string;
+  type: string;
+  heroClass: string;
+  rarity: string;
+  manaCost: number;
+  attackOrDamage: number;
+  hpOrDurability: number;
+  description: string;
+  isWeapon: boolean;
+  previewHash?: string | null;
+}
+
+interface SpreadsheetTableMeta {
+  artSelections: Record<string, string>;
+  savingArt: boolean;
+  gallery: ArtVariationBadgeEntry[];
+  onSelectArt: (cardKey: string, sha256: string) => void;
+  onCellEdit: (cardKey: string, patch: Partial<AuthoringCardEntry["cardDesc"]>) => void;
+}
+
+const spreadsheetGlobalFilterFn: FilterFn<SpreadsheetTableRow> = (
+  row,
+  _columnId,
+  filterValue: { query: string; typeFilter: string }
+) => {
+  const { query, typeFilter } = filterValue ?? { query: "", typeFilter: "ALL" };
+  if (typeFilter && typeFilter !== "ALL" && row.original.type !== typeFilter) {
+    return false;
+  }
+  const q = (query || "").trim().toLowerCase();
+  if (!q) {
+    return true;
+  }
+  return (
+    row.original.cardKey.toLowerCase().includes(q) ||
+    row.original.name.toLowerCase().includes(q) ||
+    row.original.description.toLowerCase().includes(q) ||
+    row.original.heroClass.toLowerCase().includes(q)
+  );
+};
+
 export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   projectId,
   baseRevisionId,
@@ -38,7 +273,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   onRevisionCommitted,
   onPreviewCardInWebGL,
 }) => {
-  // Local staged edits: zero LLM calls occur while editing cells!
+  // Local staged edits: zero LLM calls occur while editing cells or pasting TSV/CSV!
   const [stagedEdits, setStagedEdits] = useState<StagedSpreadsheetEditMap>({});
   const [newCardKeyInput, setNewCardKeyInput] = useState("");
   const [isRecoding, setIsRecoding] = useState(false);
@@ -51,21 +286,48 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     batchCardKeys: string[];
   } | null>(null);
 
+  // Search, type filter, sorting, and bulk TSV/CSV paste drawer state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("ALL");
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [pasteDrawerOpen, setPasteDrawerOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+
   const [artSelections, setArtSelections] = useState<Record<string, string>>({});
   const [savingArt, setSavingArt] = useState(false);
-  const artChanges = Object.entries(artSelections).filter(([key, hash]) =>
-    cardsMap[key] && hash !== contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named)
+
+  const commitAndBroadcastRevision = useCallback(
+    (revision: AuthoringRevision) => {
+      if (revision?.id) {
+        broadcastAuthoringProjectUpdate(projectId, revision.id);
+      }
+      onRevisionCommitted(revision);
+    },
+    [projectId, onRevisionCommitted]
   );
 
-  const showArtwork = gallery.length > 0 || Object.values(cardsMap).some(entry =>
-    entry.artHash || contentAddressedArtHash(entry.cardDesc.art?.sprite?.named)
+  const artChanges = Object.entries(artSelections).filter(
+    ([key, hash]) =>
+      cardsMap[key] && hash !== contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named)
   );
+
+  const showArtwork =
+    gallery.length > 0 ||
+    Object.values(cardsMap).some(
+      (entry) => entry.artHash || contentAddressedArtHash(entry.cardDesc.art?.sprite?.named)
+    );
 
   const suggestedArt = useMemo(() => {
     const suggestions: Record<string, string> = {};
     for (const [key, entry] of latestCardArtProposals(gallery)) {
-      if (cardsMap[key] && entry.sha256 !== (contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named) ?? cardsMap[key].artHash))
+      if (
+        cardsMap[key] &&
+        entry.sha256 !==
+          (contentAddressedArtHash(cardsMap[key].cardDesc.art?.sprite?.named) ??
+            cardsMap[key].artHash)
+      ) {
         suggestions[key] = entry.sha256;
+      }
     }
     return suggestions;
   }, [gallery, cardsMap]);
@@ -81,15 +343,24 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          operation: "commit_patch", projectId, expectedBaseRevisionId: baseRevisionId,
-          proposedCardsMap: next, summary: `Assigned artwork to ${artChanges.length} cards`,
+          operation: "commit_patch",
+          projectId,
+          expectedBaseRevisionId: baseRevisionId,
+          proposedCardsMap: next,
+          summary: `Assigned artwork to ${artChanges.length} cards`,
         }),
       });
       const data = await res.json();
-      if (res.status === 409) throw new Error("These cards changed in another revision. Reload the project to review the latest art.");
-      if (!res.ok || !data.revision) throw new Error(data.error || "Could not save the artwork.");
+      if (res.status === 409) {
+        throw new Error(
+          "These cards changed in another revision. Reload the project to review the latest art."
+        );
+      }
+      if (!res.ok || !data.revision) {
+        throw new Error(data.error || "Could not save the artwork.");
+      }
       setArtSelections({});
-      onRevisionCommitted(data.revision);
+      commitAndBroadcastRevision(data.revision);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
     } finally {
@@ -103,22 +374,31 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   }, [cardsMap, stagedEdits]);
 
   const dirtyRowsList = useMemo(() => Object.values(stagedEdits), [stagedEdits]);
-  const llmRecodeCount = useMemo(
-    () => countRowsNeedingLlmRecode(stagedEdits),
-    [stagedEdits]
-  );
+  const llmRecodeCount = useMemo(() => countRowsNeedingLlmRecode(stagedEdits), [stagedEdits]);
   const pureStatRows = useMemo(
     () => dirtyRowsList.filter((r) => !r.needsLlmRecode),
     [dirtyRowsList]
   );
 
-  const handleCellEdit = (
-    cardKey: string,
-    patch: Partial<AuthoringCardEntry["cardDesc"]>
-  ) => {
-    const baseDesc = cardsMap[cardKey]?.cardDesc;
-    setStagedEdits((prev) => stageSpreadsheetRowEdit(prev, cardKey, baseDesc, patch));
-  };
+  const cardsMapRef = useRef(cardsMap);
+  cardsMapRef.current = cardsMap;
+
+  const handleCellEdit = useCallback(
+    (cardKey: string, patch: Partial<AuthoringCardEntry["cardDesc"]>) => {
+      const baseDesc = cardsMapRef.current[cardKey]?.cardDesc;
+      setStagedEdits((prev) => stageSpreadsheetRowEdit(prev, cardKey, baseDesc, patch));
+    },
+    []
+  );
+
+  const handleSelectArt = useCallback((cardKey: string, hash: string) => {
+    setArtSelections((prev) => {
+      const next = { ...prev };
+      if (hash) next[cardKey] = hash;
+      else delete next[cardKey];
+      return next;
+    });
+  }, []);
 
   const handleAddRow = () => {
     const key =
@@ -139,6 +419,25 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       })
     );
     setNewCardKeyInput("");
+  };
+
+  const handleStageBulkPaste = () => {
+    const parsedRows = parseBulkPasteRows(pasteText, cardsMap);
+    if (parsedRows.length === 0) {
+      setErrorMsg("No valid TSV/CSV card rows found to stage.");
+      return;
+    }
+    setErrorMsg(null);
+    setStagedEdits((prev) => {
+      let next = prev;
+      for (const item of parsedRows) {
+        const baseDesc = cardsMap[item.cardKey]?.cardDesc;
+        next = stageSpreadsheetRowEdit(next, item.cardKey, baseDesc, item.patch);
+      }
+      return next;
+    });
+    setPasteText("");
+    setPasteDrawerOpen(false);
   };
 
   // Pure stat/name/cost edits apply directly over GraphQL CAS patch with zero LLM calls!
@@ -170,7 +469,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       for (const r of pureStatRows) delete next[r.cardKey];
       return next;
     });
-    onRevisionCommitted(json.revision);
+    commitAndBroadcastRevision(json.revision);
   };
 
   // Explicit user button click triggers LLM recoding + isolated sandbox tests!
@@ -240,7 +539,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       for (const k of appliedList) delete next[k];
       return next;
     });
-    onRevisionCommitted(json.revision);
+    commitAndBroadcastRevision(json.revision);
   };
 
   const handleRevertAppliedBatch = async () => {
@@ -263,8 +562,388 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       return;
     }
     setLastAppliedSnapshot(null);
-    onRevisionCommitted(json.revision);
+    commitAndBroadcastRevision(json.revision);
   };
+
+  const tableData = useMemo<SpreadsheetTableRow[]>(() => {
+    return allCardKeys.map((cardKey) => {
+      const base = cardsMap[cardKey]?.cardDesc;
+      const staged = stagedEdits[cardKey];
+      const merged: AuthoringCardEntry["cardDesc"] = {
+        ...(base ?? {}),
+        ...(staged?.editedFields ?? {}),
+      };
+      const type = (merged.type ?? "MINION").toUpperCase();
+      const isWeapon = type === "WEAPON";
+      const assignedHash =
+        contentAddressedArtHash(base?.art?.sprite?.named) ?? cardsMap[cardKey]?.artHash ?? null;
+      const previewHash = artSelections[cardKey] ?? assignedHash;
+
+      return {
+        cardKey,
+        base,
+        staged,
+        merged,
+        name: merged.name ?? "",
+        type,
+        heroClass: (merged.heroClass ?? "ANY").toUpperCase(),
+        rarity: (merged.rarity ?? "COMMON").toUpperCase(),
+        manaCost: merged.baseManaCost ?? 0,
+        attackOrDamage: isWeapon ? merged.damage ?? 0 : merged.baseAttack ?? 0,
+        hpOrDurability: isWeapon ? merged.durability ?? 1 : merged.baseHp ?? 1,
+        description: merged.description ?? "",
+        isWeapon,
+        previewHash,
+      };
+    });
+  }, [allCardKeys, cardsMap, stagedEdits, artSelections]);
+
+  const columns = useMemo<ColumnDef<SpreadsheetTableRow>[]>(() => {
+    const cols: ColumnDef<SpreadsheetTableRow>[] = [];
+
+    if (showArtwork) {
+      cols.push({
+        id: "artwork",
+        header: "Artwork",
+        enableSorting: false,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, base, previewHash } = row.original;
+          return (
+            <>
+              {previewHash && (
+                <img
+                  src={`/art/${previewHash}.png`}
+                  alt=""
+                  width={48}
+                  height={48}
+                  style={{ imageRendering: "pixelated", objectFit: "contain" }}
+                />
+              )}
+              {meta.gallery.length > 0 && (
+                <select
+                  aria-label={`Artwork for ${cardKey}`}
+                  disabled={!base || meta.savingArt}
+                  value={meta.artSelections[cardKey] ?? ""}
+                  onChange={(e) => meta.onSelectArt(cardKey, e.target.value)}
+                >
+                  <option value="">Keep current art</option>
+                  {meta.gallery.map((item) => (
+                    <option key={item.badge} value={item.sha256}>
+                      {item.badge} {item.cardKey}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          );
+        },
+      });
+    }
+
+    cols.push(
+      {
+        id: "status",
+        header: "Status",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const { staged } = row.original;
+          if (!staged) {
+            return <span style={{ opacity: 0.55 }}>Clean</span>;
+          }
+          if (staged.needsLlmRecode) {
+            return <span style={{ color: "#fab982", fontWeight: 600 }}>Dirty Text (Staged)</span>;
+          }
+          return <span style={{ color: "#9ec4f0" }}>Dirty Stats</span>;
+        },
+      },
+      {
+        id: "cardKey",
+        accessorKey: "cardKey",
+        header: "Card Key",
+        enableSorting: true,
+        cell: ({ row }) => (
+          <span style={{ fontFamily: "monospace" }}>{row.original.cardKey}</span>
+        ),
+      },
+      {
+        id: "name",
+        accessorKey: "name",
+        header: "Name",
+        enableSorting: true,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, name } = row.original;
+          return (
+            <input
+              type="text"
+              aria-label={`Name for ${cardKey}`}
+              value={name}
+              onChange={(e) => meta.onCellEdit(cardKey, { name: e.target.value })}
+              style={{
+                width: 130,
+                background: "#171a2d",
+                color: "#fff",
+                border: "1px solid #2e3459",
+                padding: "2px 5px",
+              }}
+            />
+          );
+        },
+      },
+      {
+        id: "type",
+        accessorKey: "type",
+        header: "Type",
+        enableSorting: true,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, type } = row.original;
+          return (
+            <select
+              aria-label={`Type for ${cardKey}`}
+              value={type}
+              onChange={(e) => meta.onCellEdit(cardKey, { type: e.target.value })}
+              style={{ background: "#171a2d", color: "#fff", border: "1px solid #2e3459" }}
+            >
+              {CARD_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          );
+        },
+      },
+      {
+        id: "heroClass",
+        accessorKey: "heroClass",
+        header: "Class",
+        enableSorting: true,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, heroClass } = row.original;
+          return (
+            <input
+              type="text"
+              aria-label={`Class for ${cardKey}`}
+              value={heroClass}
+              onChange={(e) =>
+                meta.onCellEdit(cardKey, { heroClass: e.target.value.toUpperCase() })
+              }
+              style={{
+                width: 72,
+                background: "#171a2d",
+                color: "#fff",
+                border: "1px solid #2e3459",
+                padding: "2px 5px",
+              }}
+            />
+          );
+        },
+      },
+      {
+        id: "rarity",
+        accessorKey: "rarity",
+        header: "Rarity",
+        enableSorting: false,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, rarity } = row.original;
+          return (
+            <select
+              aria-label={`Rarity for ${cardKey}`}
+              value={rarity}
+              onChange={(e) => meta.onCellEdit(cardKey, { rarity: e.target.value })}
+              style={{ background: "#171a2d", color: "#fff", border: "1px solid #2e3459" }}
+            >
+              {RARITIES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          );
+        },
+      },
+      {
+        id: "manaCost",
+        accessorKey: "manaCost",
+        header: "Mana",
+        enableSorting: true,
+        sortDescFirst: false,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, manaCost } = row.original;
+          return (
+            <input
+              type="number"
+              aria-label={`Mana for ${cardKey}`}
+              value={manaCost}
+              onChange={(e) =>
+                meta.onCellEdit(cardKey, { baseManaCost: Number(e.target.value) })
+              }
+              style={{
+                width: 52,
+                background: "#171a2d",
+                color: "#fff",
+                border: "1px solid #2e3459",
+                padding: "2px 5px",
+              }}
+            />
+          );
+        },
+      },
+      {
+        id: "attackOrDamage",
+        accessorKey: "attackOrDamage",
+        header: "Atk/Dmg",
+        enableSorting: true,
+        sortDescFirst: false,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, attackOrDamage, isWeapon } = row.original;
+          return (
+            <input
+              type="number"
+              aria-label={`Attack for ${cardKey}`}
+              value={attackOrDamage}
+              onChange={(e) =>
+                meta.onCellEdit(
+                  cardKey,
+                  isWeapon
+                    ? { damage: Number(e.target.value) }
+                    : { baseAttack: Number(e.target.value) }
+                )
+              }
+              style={{
+                width: 52,
+                background: "#171a2d",
+                color: "#fff",
+                border: "1px solid #2e3459",
+                padding: "2px 5px",
+              }}
+            />
+          );
+        },
+      },
+      {
+        id: "hpOrDurability",
+        accessorKey: "hpOrDurability",
+        header: "HP/Dur",
+        enableSorting: true,
+        sortDescFirst: false,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, hpOrDurability, isWeapon } = row.original;
+          return (
+            <input
+              type="number"
+              aria-label={`HP for ${cardKey}`}
+              value={hpOrDurability}
+              onChange={(e) =>
+                meta.onCellEdit(
+                  cardKey,
+                  isWeapon
+                    ? { durability: Number(e.target.value) }
+                    : { baseHp: Number(e.target.value) }
+                )
+              }
+              style={{
+                width: 52,
+                background: "#171a2d",
+                color: "#fff",
+                border: "1px solid #2e3459",
+                padding: "2px 5px",
+              }}
+            />
+          );
+        },
+      },
+      {
+        id: "description",
+        accessorKey: "description",
+        header: "Description (Staged Locally Until Commit)",
+        enableSorting: false,
+        cell: ({ row, table: tbl }) => {
+          const meta = tbl.options.meta as SpreadsheetTableMeta;
+          const { cardKey, description } = row.original;
+          return (
+            <input
+              type="text"
+              aria-label={`Description for ${cardKey}`}
+              value={description}
+              onChange={(e) => meta.onCellEdit(cardKey, { description: e.target.value })}
+              placeholder="Card text (e.g. Opener: Deal 3 damage.)"
+              style={{
+                width: "100%",
+                minWidth: 240,
+                background: "#171a2d",
+                color: "#fff",
+                border: "1px solid #2e3459",
+                padding: "2px 6px",
+              }}
+            />
+          );
+        },
+      }
+    );
+
+    return cols;
+  }, [showArtwork]);
+
+  const globalFilterValue = useMemo(
+    () => ({ query: searchQuery, typeFilter }),
+    [searchQuery, typeFilter]
+  );
+
+  const table = useReactTable({
+    data: tableData,
+    columns,
+    state: {
+      sorting,
+      globalFilter: globalFilterValue,
+    },
+    onSortingChange: setSorting,
+    globalFilterFn: spreadsheetGlobalFilterFn,
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getRowId: (row) => row.cardKey,
+    meta: {
+      artSelections,
+      savingArt,
+      gallery,
+      onSelectArt: handleSelectArt,
+      onCellEdit: handleCellEdit,
+    } satisfies SpreadsheetTableMeta,
+  });
+
+  const tableRows = table.getRowModel().rows;
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const rowVirtualizer = useVirtualizer({
+    count: tableRows.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => 40,
+    overscan: 8,
+  });
+
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  const scrollClientHeight = scrollContainerRef.current?.clientHeight ?? 0;
+  // Overscan fallback when scroll container height is 0 in headless/JSDOM tests so all rows render
+  const useHeadlessFullRender = scrollClientHeight === 0 || virtualItems.length === 0;
+
+  const visibleRowEntries = useHeadlessFullRender
+    ? tableRows.map((row, index) => ({ row, index }))
+    : virtualItems.map((vItem) => ({ row: tableRows[vItem.index], index: vItem.index }));
+
+  const paddingTop =
+    !useHeadlessFullRender && virtualItems.length > 0 ? virtualItems[0]?.start ?? 0 : 0;
+  const paddingBottom =
+    !useHeadlessFullRender && virtualItems.length > 0
+      ? rowVirtualizer.getTotalSize() - (virtualItems[virtualItems.length - 1]?.end ?? 0)
+      : 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, color: "#e9ecf8" }}>
@@ -299,11 +978,63 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
           + Add Card Row
         </button>
 
+        <button
+          type="button"
+          onClick={() => setPasteDrawerOpen((open) => !open)}
+          style={{ fontSize: 12, padding: "4px 10px" }}
+        >
+          Paste Rows (TSV/CSV)
+        </button>
+
+        <input
+          type="search"
+          aria-label="Filter spreadsheet cards"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search key, name, or text…"
+          style={{
+            background: "#131524",
+            color: "#fff",
+            border: "1px solid #353b63",
+            borderRadius: 4,
+            padding: "4px 8px",
+            fontSize: 12,
+            width: 170,
+          }}
+        />
+
+        <select
+          aria-label="Filter by card type"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          style={{
+            background: "#131524",
+            color: "#fff",
+            border: "1px solid #353b63",
+            borderRadius: 4,
+            padding: "4px 6px",
+            fontSize: 12,
+          }}
+        >
+          <option value="ALL">All Types ({tableData.length})</option>
+          {CARD_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+
         {onGenerateSetArt && Object.keys(cardsMap).length > 0 && (
-          <button type="button" onClick={onGenerateSetArt}>Generate set art in chat</button>
+          <button type="button" onClick={onGenerateSetArt}>
+            Generate set art in chat
+          </button>
         )}
         {Object.keys(suggestedArt).length > 0 && (
-          <button type="button" disabled={savingArt} onClick={() => setArtSelections(prev => ({ ...suggestedArt, ...prev }))}>
+          <button
+            type="button"
+            disabled={savingArt}
+            onClick={() => setArtSelections((prev) => ({ ...suggestedArt, ...prev }))}
+          >
             Stage suggested artwork
           </button>
         )}
@@ -378,8 +1109,80 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         )}
       </div>
 
+      {/* Bulk TSV / CSV Paste Import Drawer */}
+      {pasteDrawerOpen && (
+        <div
+          data-testid="bulk-paste-drawer"
+          style={{
+            background: "#15192e",
+            border: "1px solid #3a4270",
+            borderRadius: 6,
+            padding: 12,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <strong style={{ fontSize: 12 }}>
+              Paste Bulk Card Rows (TSV or CSV: <code>name	type	mana	attack	hp	description</code>)
+            </strong>
+            <span style={{ fontSize: 11, color: "#9ec4f0" }}>
+              Stages locally with 0 LLM calls until Commit
+            </span>
+          </div>
+          <textarea
+            aria-label="Bulk TSV or CSV rows"
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            rows={5}
+            placeholder={
+              "Frost Lance\tSPELL\t2\t0\t0\tDeal 3 damage and Freeze.\n" +
+              "Beetle Guard\tMINION\t3\t2\t5\tGuard. Opener: Gain 2 Armor."
+            }
+            style={{
+              width: "100%",
+              background: "#0f1120",
+              color: "#e9ecf8",
+              border: "1px solid #2e3459",
+              borderRadius: 4,
+              padding: 8,
+              fontFamily: "monospace",
+              fontSize: 12,
+              boxSizing: "border-box",
+            }}
+          />
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button
+              type="button"
+              onClick={() => setPasteDrawerOpen(false)}
+              style={{ fontSize: 12, padding: "4px 10px" }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleStageBulkPaste}
+              disabled={!pasteText.trim()}
+              style={{
+                fontSize: 12,
+                padding: "4px 12px",
+                background: "#2a527a",
+                color: "#fff",
+                border: "1px solid #63a4e8",
+                borderRadius: 4,
+                fontWeight: 600,
+              }}
+            >
+              Stage Pasted Rows (0 LLM Calls)
+            </button>
+          </div>
+        </div>
+      )}
+
       {errorMsg && (
         <div
+          role="alert"
           style={{
             padding: "6px 10px",
             background: "#441c24",
@@ -392,46 +1195,82 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         </div>
       )}
 
-      {/* Editable Spreadsheet Table */}
+      {/* Virtualized @tanstack/react-table + @tanstack/react-virtual Spreadsheet */}
       <div
+        ref={scrollContainerRef}
+        data-testid="spreadsheet-virtual-scroll"
         style={{
-          overflowX: "auto",
+          maxHeight: 540,
+          overflow: "auto",
           border: "1px solid #2b3052",
           borderRadius: 6,
           background: "#111320",
         }}
       >
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-          <thead>
-            <tr style={{ background: "#191d33", textAlign: "left" }}>
-              {showArtwork && <th style={{ padding: 8 }}>Artwork</th>}
-              <th style={{ padding: 8 }}>Status</th>
-              <th style={{ padding: 8 }}>Card Key</th>
-              <th style={{ padding: 8 }}>Name</th>
-              <th style={{ padding: 8 }}>Type</th>
-              <th style={{ padding: 8 }}>Class</th>
-              <th style={{ padding: 8 }}>Rarity</th>
-              <th style={{ padding: 8 }}>Mana</th>
-              <th style={{ padding: 8 }}>Atk/Dmg</th>
-              <th style={{ padding: 8 }}>HP/Dur</th>
-              <th style={{ padding: 8, minWidth: 260 }}>Description (Staged Locally Until Commit)</th>
-            </tr>
+          <thead style={{ position: "sticky", top: 0, zIndex: 2 }}>
+            {table.getHeaderGroups().map((headerGroup) => (
+              <tr key={headerGroup.id} style={{ background: "#191d33", textAlign: "left" }}>
+                {headerGroup.headers.map((header) => {
+                  const canSort = header.column.getCanSort();
+                  const sortedDir = header.column.getIsSorted();
+                  return (
+                    <th
+                      key={header.id}
+                      style={{
+                        padding: 8,
+                        minWidth: header.column.id === "description" ? 260 : undefined,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {canSort ? (
+                        <button
+                          type="button"
+                          onClick={header.column.getToggleSortingHandler()}
+                          aria-label={`Sort by ${String(header.column.columnDef.header)}`}
+                          style={{
+                            background: "transparent",
+                            border: "none",
+                            color: sortedDir ? "#fab982" : "#e9ecf8",
+                            fontWeight: 700,
+                            fontSize: 12,
+                            padding: 0,
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                        >
+                          {flexRender(header.column.columnDef.header, header.getContext())}
+                          <span style={{ fontSize: 10, opacity: sortedDir ? 1 : 0.4 }}>
+                            {sortedDir === "asc" ? "▲" : sortedDir === "desc" ? "▼" : "⇅"}
+                          </span>
+                        </button>
+                      ) : (
+                        flexRender(header.column.columnDef.header, header.getContext())
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            ))}
           </thead>
           <tbody>
-            {allCardKeys.map((cardKey) => {
-              const base = cardsMap[cardKey]?.cardDesc;
-              const staged = stagedEdits[cardKey];
-              const merged: AuthoringCardEntry["cardDesc"] = {
-                ...(base ?? {}),
-                ...(staged?.editedFields ?? {}),
-              };
-              const assignedHash = contentAddressedArtHash(base?.art?.sprite?.named) ?? cardsMap[cardKey]?.artHash;
-              const previewHash = artSelections[cardKey] ?? assignedHash;
-              const isWeapon = (merged.type || "MINION").toUpperCase() === "WEAPON";
-
+            {paddingTop > 0 && (
+              <tr aria-hidden="true">
+                <td
+                  colSpan={columns.length}
+                  style={{ height: paddingTop, padding: 0, border: "none" }}
+                />
+              </tr>
+            )}
+            {visibleRowEntries.map(({ row }) => {
+              const staged = row.original.staged;
               return (
                 <tr
-                  key={cardKey}
+                  key={row.id}
+                  data-card-key={row.original.cardKey}
+                  data-testid={`spreadsheet-row-${row.original.cardKey}`}
                   style={{
                     borderTop: "1px solid #222640",
                     background: staged
@@ -441,172 +1280,36 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                       : "transparent",
                   }}
                 >
-                  {showArtwork && (
-                    <td style={{ padding: "4px 8px" }}>
-                      {previewHash && <img src={`/art/${previewHash}.png`} alt="" width={48} height={48}
-                        style={{ imageRendering: "pixelated", objectFit: "contain" }} />}
-                      {gallery.length > 0 && <select aria-label={`Artwork for ${cardKey}`} disabled={!base || savingArt}
-                        value={artSelections[cardKey] ?? ""} onChange={e => {
-                          const hash = e.target.value;
-                          setArtSelections(prev => {
-                            const next = { ...prev };
-                            if (hash) next[cardKey] = hash;
-                            else delete next[cardKey];
-                            return next;
-                          });
-                        }}>
-                        <option value="">Keep current art</option>
-                        {gallery.map(item => <option key={item.badge} value={item.sha256}>{item.badge} {item.cardKey}</option>)}
-                      </select>}
+                  {row.getVisibleCells().map((cell) => (
+                    <td
+                      key={cell.id}
+                      style={{
+                        padding:
+                          cell.column.id === "status" || cell.column.id === "cardKey"
+                            ? "6px 8px"
+                            : "4px 6px",
+                        whiteSpace: cell.column.id === "status" ? "nowrap" : undefined,
+                      }}
+                    >
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
-                  )}
-                  <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>
-                    {!staged ? (
-                      <span style={{ opacity: 0.55 }}>Clean</span>
-                    ) : staged.needsLlmRecode ? (
-                      <span style={{ color: "#fab982", fontWeight: 600 }}>Dirty Text (Staged)</span>
-                    ) : (
-                      <span style={{ color: "#9ec4f0" }}>Dirty Stats</span>
-                    )}
-                  </td>
-                  <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>{cardKey}</td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <input
-                      type="text"
-                      value={merged.name ?? ""}
-                      onChange={(e) => handleCellEdit(cardKey, { name: e.target.value })}
-                      style={{
-                        width: 130,
-                        background: "#171a2d",
-                        color: "#fff",
-                        border: "1px solid #2e3459",
-                        padding: "2px 5px",
-                      }}
-                    />
-                  </td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <select
-                      value={(merged.type ?? "MINION").toUpperCase()}
-                      onChange={(e) => handleCellEdit(cardKey, { type: e.target.value })}
-                      style={{ background: "#171a2d", color: "#fff", border: "1px solid #2e3459" }}
-                    >
-                      {CARD_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <input
-                      type="text"
-                      value={merged.heroClass ?? "ANY"}
-                      onChange={(e) =>
-                        handleCellEdit(cardKey, { heroClass: e.target.value.toUpperCase() })
-                      }
-                      style={{
-                        width: 72,
-                        background: "#171a2d",
-                        color: "#fff",
-                        border: "1px solid #2e3459",
-                        padding: "2px 5px",
-                      }}
-                    />
-                  </td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <select
-                      value={(merged.rarity ?? "COMMON").toUpperCase()}
-                      onChange={(e) => handleCellEdit(cardKey, { rarity: e.target.value })}
-                      style={{ background: "#171a2d", color: "#fff", border: "1px solid #2e3459" }}
-                    >
-                      {RARITIES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <input
-                      type="number"
-                      value={merged.baseManaCost ?? 0}
-                      onChange={(e) =>
-                        handleCellEdit(cardKey, { baseManaCost: Number(e.target.value) })
-                      }
-                      style={{
-                        width: 52,
-                        background: "#171a2d",
-                        color: "#fff",
-                        border: "1px solid #2e3459",
-                        padding: "2px 5px",
-                      }}
-                    />
-                  </td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <input
-                      type="number"
-                      value={isWeapon ? merged.damage ?? 0 : merged.baseAttack ?? 0}
-                      onChange={(e) =>
-                        handleCellEdit(
-                          cardKey,
-                          isWeapon
-                            ? { damage: Number(e.target.value) }
-                            : { baseAttack: Number(e.target.value) }
-                        )
-                      }
-                      style={{
-                        width: 52,
-                        background: "#171a2d",
-                        color: "#fff",
-                        border: "1px solid #2e3459",
-                        padding: "2px 5px",
-                      }}
-                    />
-                  </td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <input
-                      type="number"
-                      value={isWeapon ? merged.durability ?? 1 : merged.baseHp ?? 1}
-                      onChange={(e) =>
-                        handleCellEdit(
-                          cardKey,
-                          isWeapon
-                            ? { durability: Number(e.target.value) }
-                            : { baseHp: Number(e.target.value) }
-                        )
-                      }
-                      style={{
-                        width: 52,
-                        background: "#171a2d",
-                        color: "#fff",
-                        border: "1px solid #2e3459",
-                        padding: "2px 5px",
-                      }}
-                    />
-                  </td>
-                  <td style={{ padding: "4px 6px" }}>
-                    <input
-                      type="text"
-                      value={merged.description ?? ""}
-                      onChange={(e) => handleCellEdit(cardKey, { description: e.target.value })}
-                      placeholder="Card text (e.g. Opener: Deal 3 damage.)"
-                      style={{
-                        width: "100%",
-                        background: "#171a2d",
-                        color: "#fff",
-                        border: "1px solid #2e3459",
-                        padding: "2px 6px",
-                      }}
-                    />
-                  </td>
+                  ))}
                 </tr>
               );
             })}
+            {paddingBottom > 0 && (
+              <tr aria-hidden="true">
+                <td
+                  colSpan={columns.length}
+                  style={{ height: paddingBottom, padding: 0, border: "none" }}
+                />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
 
-      {/* Side-by-Side CardDesc Diff + Sandbox Test Review Modal */}
+      {/* Side-by-Side CardDesc AST Diff + Sandbox Test Review Modal */}
       {reviewBatch && (
         <div
           role="dialog"
@@ -659,7 +1362,15 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
             </div>
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: 480, overflowY: "auto" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              maxHeight: 480,
+              overflowY: "auto",
+            }}
+          >
             {reviewBatch.rows.map((row: BulkRecodeRow) => {
               const checked = approvedKeys.has(row.cardKey);
               const proposed = row.proposedCardDesc ?? {
@@ -680,7 +1391,9 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
+                    <label
+                      style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}
+                    >
                       <input
                         type="checkbox"
                         checked={checked}
@@ -717,45 +1430,30 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                     )}
                   </div>
 
-                  {/* Side-by-Side Diff + Visual Preview */}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 10 }}>
-                    <div>
-                      <div style={{ fontSize: 11, opacity: 0.7, marginBottom: 3 }}>
-                        Before (`CardDesc`)
-                      </div>
-                      <pre
-                        style={{
-                          background: "#101220",
-                          padding: 8,
-                          borderRadius: 4,
-                          fontSize: 11,
-                          maxHeight: 180,
-                          overflow: "auto",
-                          margin: 0,
-                        }}
-                      >
-                        {JSON.stringify(row.originalCardDesc, null, 2)}
-                      </pre>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 11, color: "#fab982", marginBottom: 3 }}>
-                        Proposed Recoded (`CardDesc`)
-                      </div>
-                      <pre
-                        style={{
-                          background: "#101220",
-                          padding: 8,
-                          borderRadius: 4,
-                          fontSize: 11,
-                          maxHeight: 180,
-                          overflow: "auto",
-                          margin: 0,
-                        }}
-                      >
-                        {JSON.stringify(proposed, null, 2)}
-                      </pre>
-                    </div>
-                    <div style={{ transform: "scale(0.68)", transformOrigin: "top left", width: 170, height: 220 }}>
+                  {/* Side-by-Side AST JSON Diff + Visual Card Preview */}
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr auto",
+                      gap: 10,
+                      alignItems: "start",
+                    }}
+                  >
+                    <SideBySideCardDiff
+                      beforeJson={row.originalCardDesc}
+                      afterJson={proposed}
+                      beforeLabel="Before (`CardDesc`)"
+                      afterLabel="Proposed Recoded (`CardDesc`)"
+                      maxHeight={200}
+                    />
+                    <div
+                      style={{
+                        transform: "scale(0.68)",
+                        transformOrigin: "top left",
+                        width: 170,
+                        height: 220,
+                      }}
+                    >
                       <CardDisplay
                         {...(proposed as Record<string, unknown>)}
                         baseAttack={proposed.baseAttack ?? proposed.damage}
@@ -764,7 +1462,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                     </div>
                   </div>
 
-                  {(row.consistencyWarnings?.length || row.sandboxAssertions?.length) ? (
+                  {row.consistencyWarnings?.length || row.sandboxAssertions?.length ? (
                     <div style={{ fontSize: 11, opacity: 0.85 }}>
                       {row.consistencyWarnings?.map((w, i) => (
                         <div key={i} style={{ color: "#fab982" }}>

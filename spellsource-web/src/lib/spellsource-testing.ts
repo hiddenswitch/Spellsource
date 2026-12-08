@@ -1,92 +1,145 @@
-// @ts-nocheck
 import { java } from "./java";
 
+/**
+ * @deprecated Legacy in-process JVM gameplay test bridge has been retired for multi-tenant safety.
+ * Authoring validation and JUnit/Groovy `TestBase.runGym` execution now run inside isolated
+ * per-project Kubernetes sandboxes via `KubernetesAuthoringSandboxClient`
+ * (`src/server/authoring/k8s-sandbox-client.ts`).
+ */
 export default class SpellsourceTesting {
-  // todo: this will have to migrate to some kind of session or context, because it should retrieve the card text from sql
-  static runGym(heroclass1 = null, heroclass2 = null) {
+  static runGym(heroclass1: string | null = null, heroclass2: string | null = null) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
     return TestMain.runGym(heroclass1, heroclass2);
   }
 
-  static addCard(json) {
+  static addCard(json: string) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
     return TestMain.addCard(json);
   }
 
-  static spell(json, context, source = null, target = null) {
+  static spell(json: string, context: unknown, source: unknown = null, target: unknown = null) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
     TestMain.spellEffect(json, context, source, target);
   }
 
-  static condition(json, context, source = null, target = null) {
+  static condition(json: string, context: unknown, source: unknown = null, target: unknown = null) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
     return TestMain.evalCondition(json, context, source, target);
   }
 
-  static value(json, context, source = null, target = null) {
+  static value(json: string, context: unknown, source: unknown = null, target: unknown = null) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
     return TestMain.evalValue(json, context, source, target);
   }
 
-  static target(entityReference, context, player = null, source = null) {
+  static target(
+    entityReference: string | number,
+    context: unknown,
+    player: unknown = null,
+    source: unknown = null
+  ) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
-    if (player) {
-      player = TestMain.player(player, context);
+    let resolvedPlayer = player;
+    if (resolvedPlayer) {
+      resolvedPlayer = TestMain.player(resolvedPlayer, context);
     }
-    return TestMain.singleEntity(entityReference.toString(), context, player, source);
+    return TestMain.singleEntity(entityReference.toString(), context, resolvedPlayer, source);
   }
 
-  static playCard(context, player, card, target = null) {
+  static playCard(
+    context: unknown,
+    player: unknown,
+    card: string | number,
+    target: string | number | null = null
+  ) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
-    if (player) {
-      player = TestMain.player(player, context);
+    let resolvedPlayer = player;
+    if (resolvedPlayer) {
+      resolvedPlayer = TestMain.player(resolvedPlayer, context);
     }
     if (typeof card === "number") {
-      card = TestMain.singleEntity(card.toString(), context, player, player);
+      const resolvedCard = TestMain.singleEntity(
+        card.toString(),
+        context,
+        resolvedPlayer,
+        resolvedPlayer
+      );
       if (!target) {
-        TestMain.cardRef(context, player, card);
+        TestMain.cardRef(context, resolvedPlayer, resolvedCard);
       } else {
-        target = TestMain.singleEntity(target.toString(), context, player, player);
-        TestMain.cardRefTarget(context, player, card, target);
+        const resolvedTarget = TestMain.singleEntity(
+          target.toString(),
+          context,
+          resolvedPlayer,
+          resolvedPlayer
+        );
+        TestMain.cardRefTarget(context, resolvedPlayer, resolvedCard, resolvedTarget);
       }
     } else {
       if (!target) {
-        TestMain.card(context, player, card);
+        TestMain.card(context, resolvedPlayer, card);
       } else {
-        target = TestMain.singleEntity(target.toString(), context, player, player);
-        TestMain.cardTarget(context, player, card, target);
+        const resolvedTarget = TestMain.singleEntity(
+          target.toString(),
+          context,
+          resolvedPlayer,
+          resolvedPlayer
+        );
+        TestMain.cardTarget(context, resolvedPlayer, card, resolvedTarget);
       }
     }
   }
 
-  static playMinion(context, player, card, target = null) {
+  static playMinion(
+    context: unknown,
+    player: unknown,
+    card: string | number,
+    target: string | number | null = null
+  ) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
-    if (player) {
-      player = TestMain.player(player, context);
+    let resolvedPlayer = player;
+    if (resolvedPlayer) {
+      resolvedPlayer = TestMain.player(resolvedPlayer, context);
     }
     if (typeof card === "number") {
-      card = TestMain.singleEntity(card.toString(), context, player, player);
+      const resolvedCard = TestMain.singleEntity(
+        card.toString(),
+        context,
+        resolvedPlayer,
+        resolvedPlayer
+      );
       if (!target) {
-        return TestMain.minionCardRef(context, player, card);
+        return TestMain.minionCardRef(context, resolvedPlayer, resolvedCard);
       } else {
-        target = TestMain.singleEntity(target.toString(), context, player, player);
-        return TestMain.minionCardRefTarget(context, player, card, target);
+        const resolvedTarget = TestMain.singleEntity(
+          target.toString(),
+          context,
+          resolvedPlayer,
+          resolvedPlayer
+        );
+        return TestMain.minionCardRefTarget(context, resolvedPlayer, resolvedCard, resolvedTarget);
       }
     } else {
       if (!target) {
-        return TestMain.minionCard(context, player, card);
+        return TestMain.minionCard(context, resolvedPlayer, card);
       } else {
-        target = TestMain.singleEntity(target.toString(), context, player, player);
-        return TestMain.minionCardTarget(context, player, card, target);
+        const resolvedTarget = TestMain.singleEntity(
+          target.toString(),
+          context,
+          resolvedPlayer,
+          resolvedPlayer
+        );
+        return TestMain.minionCardTarget(context, resolvedPlayer, card, resolvedTarget);
       }
     }
   }
 
-  static receiveCard(context, player, cardid) {
+  static receiveCard(context: unknown, player: unknown, cardid: string) {
     const TestMain = java.import("com.hiddenswitch.spellsource.gameplaytest.TestMain");
-    if (player) {
-      player = TestMain.player(player, context);
+    let resolvedPlayer = player;
+    if (resolvedPlayer) {
+      resolvedPlayer = TestMain.player(resolvedPlayer, context);
     }
-    return TestMain.receive(context, player, cardid);
+    return TestMain.receive(context, resolvedPlayer, cardid);
   }
 }
