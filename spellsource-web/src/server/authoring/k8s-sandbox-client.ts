@@ -55,6 +55,12 @@ export interface McpArtToolCallParams {
   arguments: Record<string, unknown>;
 }
 
+class KubernetesApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(`K8s API ${status}: ${message}`);
+  }
+}
+
 const CONTROLLER_SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 const CONTROLLER_CA_CERT_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
 
@@ -161,82 +167,54 @@ export class KubernetesAuthoringSandboxClient {
     sandboxName: string,
     tenantToken: string
   ): Promise<string> {
-    const baseUrl = `${this.getApiServerOrigin()}/apis/agents.x-k8s.io/v1alpha1/namespaces/${encodeURIComponent(
-      namespace
-    )}/sandboxes`;
-    const shutdownTime = new Date(Date.now() + this.idleShutdownSeconds * 1000).toISOString();
-
-    let existing: { status?: { podName?: string; ready?: boolean } } | null = null;
+    const origin = this.getApiServerOrigin();
+    const ns = encodeURIComponent(namespace);
+    const claims = `${origin}/apis/extensions.agents.x-k8s.io/v1alpha1/namespaces/${ns}/sandboxclaims`;
+    const url = `${claims}/${encodeURIComponent(sandboxName)}`;
+    const lifecycle = {
+      shutdownTime: new Date(Date.now() + this.idleShutdownSeconds * 1000).toISOString(),
+      shutdownPolicy: "Delete",
+    };
+    const renew = () => this.k8sHttpsJson({
+      url, method: "PATCH", bearerToken: tenantToken, contentType: "application/merge-patch+json",
+      body: { spec: { lifecycle } },
+    });
     try {
-      existing = await this.k8sHttpsJson({
-        url: `${baseUrl}/${encodeURIComponent(sandboxName)}`,
-        method: "GET",
-        bearerToken: tenantToken,
-      });
-    } catch {
-      existing = null;
-    }
-
-    if (!existing) {
-      await this.k8sHttpsJson({
-        url: baseUrl,
-        method: "POST",
-        bearerToken: tenantToken,
-        body: {
-          apiVersion: "agents.x-k8s.io/v1alpha1",
-          kind: "Sandbox",
-          metadata: {
-            name: sandboxName,
-            namespace,
-            annotations: {
-              "spellsource.appmana.com/project-id": this.projectId,
-            },
+      await renew();
+    } catch (error) {
+      if (!(error instanceof KubernetesApiError) || error.status !== 404) throw error;
+      try {
+        await this.k8sHttpsJson({
+          url: claims, method: "POST", bearerToken: tenantToken,
+          body: {
+            apiVersion: "extensions.agents.x-k8s.io/v1alpha1", kind: "SandboxClaim",
+            metadata: { name: sandboxName, namespace, annotations: { "spellsource.appmana.com/project-id": this.projectId } },
+            spec: { sandboxTemplateRef: { name: this.templateName }, lifecycle },
           },
-          spec: {
-            replicas: 1,
-            sandboxTemplateRef: {
-              name: this.templateName,
-            },
-            shutdownTime,
-            shutdownPolicy: "Delete",
-          },
-        },
-      });
-    } else {
-      // Slide idle shutdownTime window forward
-      await this.k8sHttpsJson({
-        url: `${baseUrl}/${encodeURIComponent(sandboxName)}`,
-        method: "PATCH",
-        bearerToken: tenantToken,
-        contentType: "application/merge-patch+json",
-        body: {
-          spec: {
-            replicas: 1,
-            shutdownTime,
-          },
-        },
-      }).catch(() => undefined);
-    }
-
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      const current = await this.k8sHttpsJson<{
-        status?: { podName?: string; conditions?: { type: string; status: string }[] };
-      }>({
-        url: `${baseUrl}/${encodeURIComponent(sandboxName)}`,
-        method: "GET",
-        bearerToken: tenantToken,
-      });
-      const podName = current.status?.podName || sandboxName;
-      const isReady = current.status?.conditions?.some(
-        (c) => c.type === "Ready" && c.status === "True"
-      );
-      if (isReady) {
-        return podName;
+        });
+      } catch (createError) {
+        if (!(createError instanceof KubernetesApiError) || createError.status !== 409) throw createError;
+        await renew();
       }
-      await new Promise((r) => setTimeout(r, 250));
     }
-    return sandboxName;
+
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      const claim = await this.k8sHttpsJson<{
+        status?: { sandbox?: { name?: string }; conditions?: { type: string; status: string }[] };
+      }>({ url, method: "GET", bearerToken: tenantToken });
+      const assignedName = claim.status?.sandbox?.name;
+      if (assignedName && claim.status?.conditions?.some(c => c.type === "Ready" && c.status === "True")) {
+        const sandbox = await this.k8sHttpsJson<{ metadata: { annotations?: Record<string, string> } }>({
+          url: `${origin}/apis/agents.x-k8s.io/v1alpha1/namespaces/${ns}/sandboxes/${encodeURIComponent(assignedName)}`,
+          method: "GET", bearerToken: tenantToken,
+        });
+        const pod = sandbox.metadata.annotations?.["agents.x-k8s.io/pod-name"];
+        if (pod) return pod;
+      }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    throw new Error(`Project sandbox ${namespace}/${sandboxName} did not become ready within two minutes.`);
   }
 
   private async execInSandboxPod(
@@ -360,7 +338,7 @@ export class KubernetesAuthoringSandboxClient {
           res.on("end", () => {
             const raw = Buffer.concat(chunks).toString("utf8");
             if ((res.statusCode ?? 500) >= 400) {
-              reject(new Error(`K8s API ${res.statusCode}: ${raw}`));
+              reject(new KubernetesApiError(res.statusCode ?? 500, raw));
               return;
             }
             try {
