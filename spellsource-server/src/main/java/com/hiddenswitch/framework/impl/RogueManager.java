@@ -31,6 +31,7 @@ import org.jooq.UpdateSetMoreStep;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
 
@@ -58,9 +59,7 @@ public class RogueManager {
 
 		var random = new XORShiftRandom(seed);
 
-		var deckCards = new ArrayList<>(getCardChoices(random, rogueRun.getHeroClass(), RogueChoiceType.STANDARD, 15,
-			null));
-		deckCards.add("level_1");
+		var deckCards = starterDeck(rogueRun.getHeroClass());
 		var deck = new CardArrayList(deckCards.stream().map(cardCatalogue::getCardById).toList());
 
 		await(Environment.callRoutine(Routines.setCardsInDeck(rogueRun.getDeck(), deckCards.toArray(String[]::new))).execute(RowMappers.getCardsInDeckMapper()));
@@ -616,13 +615,25 @@ public class RogueManager {
 		};
 	}
 
+	public static List<String> starterDeck(String heroClass) {
+		var pool = rogueCardPool(heroClass, RogueChoiceType.STANDARD, null);
+		var ordered = pool.stream().sorted(Comparator.comparing(Card::getCardId)).toList();
+		var cards = drawChoices(new XORShiftRandom(heroClass.hashCode()), heroClass, RogueChoiceType.STANDARD, 15, ordered);
+		cards.add("level_1");
+		return cards;
+	}
+
 	public static List<String> getCardChoices(XORShiftRandom random, String heroClass, RogueChoiceType choiceType,
 																						int howMany, @Nullable CardList deck) {
-		var format = cardCatalogue.getFormat("Rogue");
-		var cards = cardCatalogue.query(format,
-			card -> (card.hasHeroClass(heroClass) || card.hasHeroClass(HeroClass.ANY)) && filterCard(choiceType, card,
-				deck));
+		return drawChoices(random, heroClass, choiceType, howMany, rogueCardPool(heroClass, choiceType, deck));
+	}
 
+	private static CardList rogueCardPool(String heroClass, RogueChoiceType choiceType, @Nullable CardList deck) {
+		return cardCatalogue.query(cardCatalogue.getFormat("Rogue"),
+			card -> (card.hasHeroClass(heroClass) || card.hasHeroClass(HeroClass.ANY)) && filterCard(choiceType, card, deck));
+	}
+
+	private static List<String> drawChoices(XORShiftRandom random, String heroClass, RogueChoiceType choiceType, int howMany, Iterable<Card> cards) {
 		var weightedOptions = LinkedHashMultiset.<Card>create();
 		cards.forEach(card -> {
 			var weight = 1;

@@ -510,6 +510,11 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	}
 
 	@Override
+	public Future<List<String>> rogueStarterDeck(String heroClass) {
+		return Future.succeededFuture(RogueManager.starterDeck(heroClass));
+	}
+
+	@Override
 	public Future<Integer> rerollCost(Long rogueId) throws Exception {
 		return RogueManager.rerollCost(rogueId);
 	}

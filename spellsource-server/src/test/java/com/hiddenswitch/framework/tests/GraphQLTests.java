@@ -758,6 +758,32 @@ public class GraphQLTests extends FrameworkTestBase {
 	}
 
 	@Test
+	public void testRogueStarterDeckIndependentOfRunSeed(Vertx vertx, VertxTestContext ctx) {
+		testVirtual(vertx, ctx, () -> {
+			RogueManager.initCardCatalogue();
+			await(startAll(vertx));
+			var client = graphqlClient(vertx);
+			var token = extractToken(await(createAccountViaGraphQL(client, UUID.randomUUID() + "@test.com", UUID.randomUUID().toString(), "password")));
+			var previewResult = await(graphql(client, "{rogueStarterDeck(heroClass: \"COPPER\")}", null, token));
+			assertNull(previewResult.getJsonArray("errors"), previewResult.toString());
+			var preview = previewResult.getJsonObject("data").getJsonArray("rogueStarterDeck").stream().map(String::valueOf).sorted().toList();
+			var decks = new java.util.ArrayList<java.util.List<String>>();
+			for (int seed : java.util.List.of(42, 43)) {
+				var result = await(graphql(client, "mutation($seed: BigInt!){startRogueRun(heroClass: \"COPPER\",seed:$seed){id}}",
+						new JsonObject().put("seed", seed), token));
+				assertNull(result.getJsonArray("errors"), result.toString());
+				var id = result.getJsonObject("data").getJsonObject("startRogueRun").getValue("id");
+				var run = await(RogueManager.getRogueRun(Long.parseLong(id.toString())));
+				var cards = await(Environment.callRoutine(com.hiddenswitch.framework.schema.spellsource.Routines.getCardsInDeck(run.getDeck())).execute(row -> row.getString(0)));
+				decks.add(cards.stream().sorted().toList());
+			}
+			assertEquals(16, decks.get(0).size());
+			assertEquals(preview, decks.get(0));
+			assertEquals(decks.get(0), decks.get(1), "The same class must start with the deck shown by the picker");
+		});
+	}
+
+	@Test
 	public void testCurrentRogueClassesQuery(Vertx vertx, VertxTestContext testContext) {
 		testVirtual(vertx, testContext, () -> {
 			await(startAll(vertx));
