@@ -75,7 +75,9 @@ public class RuleCardsAndModelConversionsTest extends TestBase {
 		// Verify ServerGameContext's smallest-superset format resolution preserves ruleCards
 		var resolvedFormat = ClasspathCardCatalogue.INSTANCE.getSmallestSupersetFormat(deck1, deck2);
 		assertNotNull(resolvedFormat.getRuleCards());
-		assertEquals(Set.copyOf(EXPECTED_RULE_CARDS), Set.of(resolvedFormat.getRuleCards()));
+		var constructedRules = new HashSet<>(EXPECTED_RULE_CARDS);
+		constructedRules.add("enchantment_rule_hidden");
+		assertEquals(constructedRules, Set.of(resolvedFormat.getRuleCards()));
 
 		var context = createContext(HeroClass.BROWN, HeroClass.NAVY, true, resolvedFormat);
 		var activePlayer = context.getActivePlayer();
@@ -102,7 +104,7 @@ public class RuleCardsAndModelConversionsTest extends TestBase {
 							+ ", name=" + entity.getName());
 		}
 
-		// 2. Verify all 5 rule card enchantments for both players are present in gRPC GameState
+		// 2. Verify all constructed rule card enchantments for both players are present in gRPC GameState
 		for (int playerId : List.of(0, 1)) {
 			var playerRuleEntities = entities.stream()
 					.filter(e -> e.getEntityType() == EntityType.ENCHANTMENT
@@ -110,12 +112,12 @@ public class RuleCardsAndModelConversionsTest extends TestBase {
 							&& e.getHost() == playerId)
 					.toList();
 			var cardIds = playerRuleEntities.stream().map(Entity::getCardId).collect(Collectors.toSet());
-			for (String expected : EXPECTED_RULE_CARDS) {
+			for (String expected : constructedRules) {
 				assertTrue(cardIds.contains(expected),
 						"gRPC GameState missing rule card " + expected + " for player " + playerId);
 			}
 			for (Entity ruleEntity : playerRuleEntities) {
-				if (EXPECTED_RULE_CARDS.contains(ruleEntity.getCardId())) {
+				if (constructedRules.contains(ruleEntity.getCardId())) {
 					assertFalse(ruleEntity.getUncensored(),
 							"Hidden rule card " + ruleEntity.getCardId() + " should have uncensored=false");
 					assertFalse(ruleEntity.getName().isEmpty(), "Rule card name must be populated");
