@@ -452,7 +452,8 @@ public class RogueManager {
 			return Future.succeededFuture(null);
 		}
 
-		return progressRun(result, result.getPlayer().equals(winnerUserId));
+		// The database commits a loss and its state transition under the same row lock.
+		return result.getPlayer().equals(winnerUserId) ? progressRun(result, true) : Future.succeededFuture(result);
 	}
 
 	public static Future<RogueRun> progressRun(RogueRun rogueRun, boolean bossDefeated) {
