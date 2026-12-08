@@ -203,52 +203,55 @@
 }
 
 .mulliganCards {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 24px;
+  border: 0;
+  padding: 0;
+  margin: 0 0 16px;
+  width: min(25rem, 90%);
+  min-inline-size: 0;
 }
 
 .mulliganCard {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto 2ch minmax(0, 1fr) auto;
   align-items: center;
-  padding: 12px;
-  border: 2px solid #555;
-  border-radius: 8px;
-  background: rgba(40, 30, 20, 0.9);
-  cursor: pointer;
-  transition: border-color 0.15s, opacity 0.15s, transform 0.15s;
-  width: 120px;
-}
-
-.mulliganCard:hover {
-  border-color: #888;
-}
-
-.mulliganCard.discarding {
-  border-color: #cc4444;
-  opacity: 0.5;
-  transform: translateY(-8px);
-}
-
-.mulliganCardName {
-  font-size: 13px;
-  font-weight: 600;
-  color: #fff;
-  text-align: center;
+  gap: 12px;
+  padding: 10px 12px;
+  min-height: 24px;
   margin-bottom: 4px;
+  border: 1px solid #716353;
+  border-radius: 4px;
+  background: #28221e;
+  color: #fff;
+  cursor: pointer;
+}
+
+.mulliganCard:hover, .mulliganCard:focus-within {
+  outline: 2px solid #eed195;
+}
+
+.mulliganCard:has(input:checked) {
+  background: #44372a;
+  border-color: #eed195;
+}
+
+.mulliganCard input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #eed195;
 }
 
 .mulliganCardCost {
-  font-size: 20px;
+  color: #a1d4ff;
   font-weight: 700;
-  color: #2266dd;
-  margin-bottom: 4px;
+}
+
+.mulliganCardName {
+  overflow-wrap: anywhere;
 }
 
 .mulliganCardStats {
-  font-size: 11px;
-  color: #aaa;
+  color: #e3d2bf;
 }
 
 .mulliganConfirm {
