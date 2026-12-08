@@ -24,6 +24,7 @@ export interface PixelSelectionPayload {
 
 export interface PixelCanvasEditorProps {
   initialDocument?: AsepriteDocument;
+  assignedArtHash?: string;
   cardName?: string;
   onSendSelectionToChat?: (selection: PixelSelectionPayload) => void;
   onAssignCardArtPng?: (pngDataUrl: string, asepriteBytes: Uint8Array) => void;
@@ -60,7 +61,7 @@ function rgbaBufferToPngDataUrl(rgba: Uint8Array, width: number, height: number)
   return offscreen.toDataURL("image/png");
 }
 
-export const PixelCanvasEditor: React.FC<PixelCanvasEditorProps> = ({
+const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
   initialDocument,
   cardName = "card_sprite",
   onSendSelectionToChat,
@@ -1000,6 +1001,35 @@ export const PixelCanvasEditor: React.FC<PixelCanvasEditorProps> = ({
       </div>
     </div>
   );
+};
+
+export const PixelCanvasEditor: React.FC<PixelCanvasEditorProps> = (props) => {
+  const hash = props.initialDocument ? undefined : props.assignedArtHash;
+  const [loaded, setLoaded] = useState<{hash: string; document?: AsepriteDocument; error?: string}>();
+  useEffect(() => {
+    if (!hash) return;
+    const image = new Image();
+    const fail = () => setLoaded({hash, error: "Could not open the assigned sprite."});
+    image.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return fail();
+        ctx.drawImage(image, 0, 0);
+        const doc = createBlankAsepriteDocument({width: canvas.width, height: canvas.height});
+        doc.frames[0].cels[0].rgba.set(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+        setLoaded({hash, document: doc});
+      } catch { fail(); }
+    };
+    image.onerror = fail;
+    image.src = `/art/${hash}.png`;
+    return () => { image.onload = null; image.onerror = null; };
+  }, [hash]);
+  if (hash && loaded?.hash !== hash) return <p role="status">Loading assigned sprite…</p>;
+  if (hash && loaded?.error) return <p role="alert">{loaded.error}</p>;
+  return <EditorCanvas key={hash} {...props} initialDocument={props.initialDocument ?? (hash ? loaded?.document : undefined)} />;
 };
 
 export default PixelCanvasEditor;

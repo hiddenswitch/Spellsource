@@ -1,4 +1,5 @@
 import { tool } from "ai";
+import { assignCardArt } from "../../lib/assigned-card-art";
 import { referenceEditModelUri } from "../../lib/art-prompt";
 import { z } from "zod";
 import type {
@@ -104,38 +105,23 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
               baseHp: 1,
             }) as AuthoringCardEntry["cardDesc"];
 
-          let artHash = existing?.artHash ?? null;
-          if (item.assignBadgeOrArtHash) {
-            const resolvedBadge = resolveSingleBadge(
-              item.assignBadgeOrArtHash,
-              state.generationContext
-            );
-            artHash = resolvedBadge
-              ? resolvedBadge.sha256
-              : item.assignBadgeOrArtHash.replace(/^\/art\/|\.png$/g, "");
-            mergedRawDesc.art = {
-              ...(mergedRawDesc.art ?? {}),
-              sprite: {
-                ...(mergedRawDesc.art?.sprite ?? {}),
-                named: `/art/${artHash}.png`,
-              },
-            };
-          }
-
           const check = validateAndNormalizeCardDesc(item.cardKey, mergedRawDesc);
           consistencyNotes[item.cardKey] = {
             warnings: check.warnings,
             errors: check.errors,
           };
 
-          const updatedEntry: AuthoringCardEntry = {
+          let updatedEntry: AuthoringCardEntry = {
             ...(existing ?? {}),
             cardKey: item.cardKey,
             cardDesc: check.normalizedCardDesc,
-            artHash,
             dirtyDescriptionOnly: false,
           };
 
+          if (item.assignBadgeOrArtHash) {
+            const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
+            updatedEntry = assignCardArt(updatedEntry, badge?.sha256 ?? item.assignBadgeOrArtHash);
+          }
           nextCardsMap[item.cardKey] = updatedEntry;
           patches.push({
             op: existing ? "replace" : "add",

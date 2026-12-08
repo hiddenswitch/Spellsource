@@ -1,4 +1,5 @@
 import Head from "next/head";
+import { assignCardArt, contentAddressedArtHash } from "../../lib/assigned-card-art";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -134,6 +135,8 @@ const AuthoringWorkspacePage: React.FC = () => {
     : undefined;
 
   const savedSource = activeEntry?.asepriteBase64;
+  const assignedArt = contentAddressedArtHash(activeEntry?.cardDesc.art?.sprite?.named)
+    ?? contentAddressedArtHash(activeEntry?.artHash);
   const restoredArt = useMemo(() => {
     if (!savedSource) return {};
     try {
@@ -174,7 +177,8 @@ const AuthoringWorkspacePage: React.FC = () => {
 
   const commitActiveCardUpdate = async (
     nextDesc: AuthoringCardEntry["cardDesc"],
-    summary: string
+    summary: string,
+    assignedArt?: string
   ) => {
     if (!project || !selectedCardKey) return;
     const check = validateAndNormalizeCardDesc(selectedCardKey, nextDesc);
@@ -186,6 +190,8 @@ const AuthoringWorkspacePage: React.FC = () => {
         cardDesc: check.normalizedCardDesc,
       },
     };
+
+    if (assignedArt) nextMap[selectedCardKey] = assignCardArt(nextMap[selectedCardKey], assignedArt);
 
     const res = await fetch("/api/authoring/projects", {
       method: "POST",
@@ -215,17 +221,7 @@ const AuthoringWorkspacePage: React.FC = () => {
 
   const handleAssignArtBadge = async (badgeEntry: ArtVariationBadgeEntry) => {
     if (!activeEntry) return;
-    const nextDesc: AuthoringCardEntry["cardDesc"] = {
-      ...activeEntry.cardDesc,
-      art: {
-        ...(activeEntry.cardDesc.art ?? {}),
-        sprite: {
-          ...(activeEntry.cardDesc.art?.sprite ?? {}),
-          named: badgeEntry.artUrl,
-        },
-      },
-    };
-    await commitActiveCardUpdate(nextDesc, `Assigned art badge ${badgeEntry.badge} to ${selectedCardKey}`);
+    await commitActiveCardUpdate(activeEntry.cardDesc, `Assigned art badge ${badgeEntry.badge} to ${selectedCardKey}`, badgeEntry.sha256);
   };
 
   const handleRunSandboxTests = async () => {
@@ -1174,8 +1170,9 @@ const AuthoringWorkspacePage: React.FC = () => {
 
                       {/* Embedded .ase / .aseprite Pixel & Animation Editor */}
                       {restoredArt.error ? <p role="alert">{restoredArt.error}</p> : <PixelCanvasEditor
-                        key={JSON.stringify([projectId, selectedCardKey, savedSource])}
+                        key={JSON.stringify([projectId, selectedCardKey, savedSource, assignedArt])}
                         initialDocument={restoredArt.document}
+                        assignedArtHash={assignedArt}
                         cardName={selectedCardKey || "sprite"}
                         onSendSelectionToChat={(sel) => {
                           setChatPrefill(

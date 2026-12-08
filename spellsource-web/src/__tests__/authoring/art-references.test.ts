@@ -81,3 +81,30 @@ test.each([
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}));
   expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({entry: expect.objectContaining({projection})}));
 });
+
+test("an unknown assignment badge does not write a broken sprite URL into a revision", async () => {
+  const commitProjectPatch = jest.fn().mockResolvedValue({revision: {id: "bad"}});
+  const tool = createAuthoringAgentTools({
+    projectId: "project",
+    getHeadState: async () => ({cardsMap: {}, generationContext: {badges: {}}}),
+    gqlClient: {commitProjectPatch},
+  } as any).upsert_cards;
+  await expect(tool.execute!({summary: "Assign art", cards: [{cardKey: "unit", assignBadgeOrArtHash: "Z9"}]}, {} as any))
+    .rejects.toThrow("Unknown art reference");
+  expect(commitProjectPatch).not.toHaveBeenCalled();
+});
+
+test("assigning a different gallery sprite retires the previous editable source in the new revision", async () => {
+  const {assignCardArt} = await import("../../lib/assigned-card-art");
+  const previous = {
+    cardKey: "unit", cardDesc: {name: "Unit", art: {sprite: {named: `/art/${reference}.png`, shadow: "Shadow"}}},
+    artHash: reference, asepriteBase64: "previous-layers", asepriteUri: "previous.ase",
+  };
+  expect(assignCardArt(previous, reference).asepriteBase64).toBe("previous-layers");
+  const assigned = assignCardArt(previous, output.toUpperCase());
+  expect(assigned.artHash).toBe(output);
+  expect(assigned.cardDesc.art?.sprite).toEqual({named: `/art/${output}.png`, shadow: "Shadow"});
+  expect(assigned.asepriteBase64).toBeNull();
+  expect(assigned.asepriteUri).toBeNull();
+  expect(previous.asepriteBase64).toBe("previous-layers");
+});
