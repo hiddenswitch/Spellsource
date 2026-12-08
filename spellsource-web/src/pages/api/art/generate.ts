@@ -2,13 +2,12 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { comfyUrl } from "../../../lib/config";
 import { GraphQLError } from "graphql";
-import { getPrompt, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
-import { putS3Object, storeContentAddressedArt } from "../../../lib/s3-storage";
+import { artBatchSize, getPrompt, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
+import { storeContentAddressedArt } from "../../../lib/s3-storage";
 import { randomUUID } from "crypto";
 import Redis from "ioredis";
 
 export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
-  batchSize?: number;
   backgroundSource?: "border" | "rect" | "none";
   projection?: "orthogonal" | "iso_2to1";
   modelUri?: string;
@@ -50,7 +49,7 @@ export async function enqueueFlux3RedisArtJob(
   }
 
   const jobId = randomUUID();
-  const batchSize = Math.min(8, Math.max(1, Number(args.batchSize ?? 1)));
+  const batchSize = artBatchSize(args.batchSize);
   const numericSeed = resolveArtSeed(args.seed);
   const modelUri =
     args.modelUri || "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
@@ -180,37 +179,14 @@ export const generateArtDirectComfy = async (args: MutationGenerateArtArgs): Pro
     throw new GraphQLError("Failed to generate image");
   }
 
-  const urls = comfyResult.urls;
-
-  let relativePath = "/";
-  try {
-    const parsedUrl = new URL(urls[0]);
-    relativePath = parsedUrl.pathname + parsedUrl.search;
-  } catch {
-    relativePath = urls[0];
-  }
-
-  if (!relativePath) {
-    throw new GraphQLError("Failed to retrieve generated image");
-  }
-
-  const image = await fetch(comfyUrl + relativePath);
-  const body = Buffer.from(await image.arrayBuffer());
-  const contentType = image.headers.get("content-type") || "image/png";
-  const s3Key = relativePath.replace("/api/v1/", "");
-
-  try {
-    await putS3Object({
-      key: s3Key,
-      body,
-      contentType,
-    });
-    await storeContentAddressedArt(body, contentType);
-  } catch (e: unknown) {
-    console.error("Failed to persist generated art to S3/SeaweedFS:", e);
-  }
-
-  return urls;
+  if (!comfyResult.urls.length) throw new GraphQLError("Image generator returned no images");
+  return Promise.all(comfyResult.urls.map(async source => {
+    const url = new URL(source, comfyUrl);
+    const image = await fetch(comfyUrl + url.pathname + url.search);
+    if (!image.ok) throw new GraphQLError("Failed to retrieve generated image");
+    const { artUrl } = await storeContentAddressedArt(Buffer.from(await image.arrayBuffer()), image.headers.get("content-type") || "image/png");
+    return artUrl;
+  }));
 };
 
 export const generateArt = async (
@@ -223,6 +199,7 @@ export const generateArt = async (
     }
     return brokerResult.urls;
   }
+  if (args.referenceArtHash || args.styleSheetArtHash) throw new GraphQLError("Reference-image generation requires the art worker");
   return generateArtDirectComfy(args);
 };
 

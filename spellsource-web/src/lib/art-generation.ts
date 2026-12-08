@@ -1,4 +1,4 @@
-import { getPrompt, resolveArtSeed } from "./art-prompt";
+import { resolveArtSeed } from "./art-prompt";
 import { FieldButton } from "../components/blockly/field-button";
 import { argsList, newBlock } from "./blockly-utils";
 import Blockly, { BlockSvg, WorkspaceSvg } from "blockly";
@@ -8,7 +8,7 @@ import { isArray } from "lodash";
 
 type BlockWithPrivate = Blockly.Block & {
   _interval?: number | ReturnType<typeof setInterval>;
-  _hash?: string;
+  _request?: AbortController;
 };
 
 export type ImageDef = {
@@ -33,49 +33,79 @@ export const generateArt = async (p1: any) => {
   const block = field.getSourceBlock()! as BlockWithPrivate;
   if (block.isInFlyout) return;
 
-  if (block.getFieldValue("button") === "Stop" || block["_interval"] || block["_hash"]) {
+  if (block._request) {
+    block._request.abort();
     onRequestStop(block);
     return;
   }
 
-  const args = {
-    positiveText: block.getFieldValue("positive_text"),
-    negativeText: block.getFieldValue("negative_text"),
-    seed: resolveArtSeed(block.getFieldValue("seed")),
-  };
-  const prompt = getPrompt(args);
-
+  const request = new AbortController();
+  block._request = request;
   block.setFieldValue("Stop", "button");
   block.setFieldValue(`Processing...`, "counter");
 
   let elapsed = 0;
 
-  block["_interval"] = setInterval(() => {
+  block._interval = setInterval(() => {
     elapsed++;
     block.setFieldValue(`Processing... ${elapsed}s`, "counter");
   }, 1000);
-  block["_hash"] = await generateHash(prompt);
-
-  fetch("/api/art/generate", {
-    method: "POST",
-    body: JSON.stringify(args),
-  })
-    .then(async (res) => {
-      const body = await res.json();
-      if (isArray(body)) {
-        await onGenerateArt(block, body);
-      } else {
-        console.error(body);
-      }
-    })
-    .finally(() => onRequestStop(block));
+  let errorMessage = "";
+  try {
+    const reference = block.getInputTargetBlock("reference");
+    const referenceArtHash = reference ? await resolveReferenceArt(reference, request.signal) : undefined;
+    const promptText = (name: string) => block.getFieldValue(name) ?? block.getInputTargetBlock(name)?.toString() ?? "";
+    const response = await fetch("/api/art/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        positiveText: promptText("positive_text"),
+        negativeText: promptText("negative_text"),
+        seed: resolveArtSeed(block.getFieldValue("seed")),
+        batchSize: block.getFieldValue("batch_size"),
+        referenceArtHash,
+      }),
+      signal: request.signal,
+    });
+    const result = await response.json();
+    if (!response.ok || !isArray(result) || !result.length) {
+      throw new Error(result?.error || "Could not generate card art");
+    }
+    if (block._request === request) await onGenerateArt(block, result, request);
+  } catch (error) {
+    if (!request.signal.aborted) errorMessage = error instanceof Error ? error.message : "Could not generate card art";
+  } finally {
+    if (block._request === request) {
+      onRequestStop(block);
+      if (errorMessage && !block.isDisposed()) block.setFieldValue(errorMessage, "counter");
+    }
+  }
 };
 
+async function resolveReferenceArt(reference: Blockly.Block, signal: AbortSignal) {
+  const source = reference.getFieldValue("src") || Blockly.Blocks[reference.type].art?.src;
+  if (!source) throw new Error("Choose an image from the art toolbox");
+  const url = new URL(source, window.location.origin);
+  if (url.origin !== window.location.origin) throw new Error("Choose an uploaded or catalogue image");
+  const canonicalHash = url.pathname.match(/^\/(?:api\/)?art\/([a-f0-9]{64})\.png$/i)?.[1];
+  if (canonicalHash) return canonicalHash.toLowerCase();
+  if (!/^\/(?:static\/|api\/art\/)/.test(url.pathname)) throw new Error("Choose an uploaded or catalogue image");
+
+  const image = await fetch(url, { signal });
+  if (!image.ok) throw new Error("Could not open the reference image");
+  const upload = await fetch("/api/art/upload?reference=1", {
+    method: "POST", body: await image.blob(), signal,
+  });
+  const result = await upload.json();
+  if (!upload.ok || !result.sha256) throw new Error(result?.error || "Could not store the reference image");
+  return result.sha256 as string;
+}
+
 const onRequestStop = (block: BlockWithPrivate) => {
-  delete block["_hash"];
-  if (block["_interval"]) {
-    clearInterval(block["_interval"]);
-    delete block["_interval"];
+  delete block._request;
+  if (block._interval) {
+    clearInterval(block._interval);
+    delete block._interval;
   }
 
   if (!block.isDisposed()) {
@@ -85,56 +115,33 @@ const onRequestStop = (block: BlockWithPrivate) => {
   }
 };
 
-const onGenerateArt = async (block: BlockWithPrivate, response: string[] | undefined | null) => {
-  const hash = block["_hash"];
-  if (!response || !hash) {
-    console.log("canceled request");
-    return;
-  }
-  const url = response.at(-1);
-
-  if (!url || block.isInFlyout || block.isDisposed()) return;
-
+const onGenerateArt = async (block: BlockWithPrivate, urls: string[], request: AbortController) => {
   const workspace = block.workspace as WorkspaceSvg & {
     _data: ContextType<typeof BlocklyDataContext>;
   };
-  const artGenerated = newBlock(workspace, "Art_Generated");
-  (artGenerated as BlockSvg).initSvg();
-  artGenerated.setFieldValue(url, "src");
-  artGenerated.setFieldValue(hash, "hash");
-  const artOutput = newBlock(workspace, "Art_Output");
-  (artOutput as BlockSvg).initSvg();
-  artOutput.getInput("art")!.connection!.connect(artGenerated.outputConnection!);
-  const targetBlock = block.nextConnection!.targetBlock();
-  if (targetBlock) {
-    targetBlock.previousConnection!.connect(artOutput.nextConnection!);
+  const { saveGeneratedArt, refreshGeneratedArt } = workspace._data;
+  const images = urls.map(url => {
+    const hash = url.match(/^\/art\/([a-f0-9]{64})\.png$/i)?.[1];
+    if (!hash) throw new Error("The art service returned an image without a content hash");
+    return { url, hash };
+  });
+  await Promise.all(images.map(({ url, hash }) => saveGeneratedArt!({ variables: { hash, urls: [url] } })));
+  if (block._request === request && !block.isDisposed()) {
+    for (const { url, hash } of images.reverse()) {
+      const artGenerated = newBlock(workspace, "Art_Generated");
+      (artGenerated as BlockSvg).initSvg();
+      artGenerated.setFieldValue(url, "src");
+      artGenerated.setFieldValue(hash, "hash");
+      const artOutput = newBlock(workspace, "Art_Output");
+      (artOutput as BlockSvg).initSvg();
+      artOutput.getInput("art")!.connection!.connect(artGenerated.outputConnection!);
+      const targetBlock = block.nextConnection!.targetBlock();
+      if (targetBlock) {
+        targetBlock.previousConnection!.connect(artOutput.nextConnection!);
+      }
+      block.nextConnection!.connect(artOutput.previousConnection!);
+    }
+    workspace.render();
   }
-  block.nextConnection!.connect(artOutput.previousConnection!);
-
-  workspace.render();
-
-  const { saveGeneratedArt, refreshGeneratedArt } = workspace["_data"];
-
-  // TODO make this happen serverside
-  await saveGeneratedArt!({ variables: { hash, urls: ["/api/art/generated/" + hash, url] } });
-
   await refreshGeneratedArt!();
 };
-
-async function generateHash(body: object) {
-  // Stringify and sort keys in the JSON object
-  let str = JSON.stringify(body);
-
-  // Encode the string as a Uint8Array
-  let encoder = new TextEncoder();
-  let data = encoder.encode(str);
-
-  // Create a SHA-256 hash of the data
-  let hash = await window.crypto.subtle.digest("SHA-256", data);
-
-  // Convert the hash (which is an ArrayBuffer) to a hex string
-  let hashArray = Array.from(new Uint8Array(hash));
-  let hashHex = hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-
-  return hashHex;
-}
