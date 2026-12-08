@@ -1,0 +1,111 @@
+# Apply in a dedicated user-{sub}-sandbox namespace. The web workload uses
+# the dedicated spellsource-authoring-web service account in spellsource.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sandbox-runner
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-runner
+rules:
+  - apiGroups: [extensions.agents.x-k8s.io]
+    resources: [sandboxclaims]
+    verbs: [create, get, patch]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-runner
+subjects:
+  - kind: ServiceAccount
+    name: sandbox-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mint-sandbox-runner
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [sandbox-runner]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mint-sandbox-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mint-sandbox-runner
+subjects:
+  - kind: ServiceAccount
+    name: spellsource-authoring-web
+    namespace: spellsource
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate-authoring-sandboxes
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: extensions.agents.x-k8s.io/v1alpha1
+kind: SandboxTemplate
+metadata:
+  name: spellsource-authoring-sandbox
+spec:
+  envVarsInjectionPolicy: Disallowed
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    spec:
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: harbor.appmana.com/appmana-shared/spellsource-authoring-sandbox@sha256:7198da9593f8ead89781ba0f8a10f5dadd169344377ce25bdfd1f27cbbc4024e
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: art, mountPath: /workspace/art}
+          readinessProbe:
+            exec:
+              command: [test, -S, /tmp/spellsource-sandbox.sock]
+            periodSeconds: 2
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+        - name: art
+          emptyDir: {sizeLimit: 128Mi}
