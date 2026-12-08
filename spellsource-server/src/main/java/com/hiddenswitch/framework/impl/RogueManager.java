@@ -94,7 +94,7 @@ public class RogueManager {
 
 		await(updateOpponentDeck(rogueRun, random));
 
-		var equipment = getCardChoices(random, rogueRun.getHeroClass(), RogueChoiceType.EQUIPMENT, 3, deck);
+		var equipment = getCardChoices(random, rogueRun, RogueChoiceType.EQUIPMENT, 3, deck);
 		if (!equipment.isEmpty()) {
 			await(addNewRogueChoice(r -> r.setType(RogueChoiceType.EQUIPMENT).setRogueRun(rogueRun.getId()).setIndex(0).setCards(equipment.toArray(String[]::new)).setCanPick(1)));
 		}
@@ -297,10 +297,21 @@ public class RogueManager {
 		Legacy.invalidateDeck(rogueRun.getDeck());
 
 		if (!choice.getRepopulate() || choices.size() >= choice.getCanPick() || choices.isEmpty()) {
-			await(Environment.withDslContext(dsl -> dsl.deleteFrom(ROGUE_CHOICE).where(ROGUE_CHOICE.ID.eq(choiceId))));
+			if (choice.getType() == RogueChoiceType.EQUIPMENT && !choices.isEmpty()) {
+				// Consume the offer and count its actual selection in the same statement.
+				await(Environment.sqlClient().preparedQuery("""
+					with consumed as (
+					  delete from spellsource.rogue_choice where id = $1 and cards = $2 returning cards
+					)
+					update spellsource.rogue_treasure_submissions s set picks = picks + 1
+					from consumed where s.reward_card_id = any($3::text[]) and s.reward_card_id = any(consumed.cards)
+					""").execute(Tuple.of(choiceId, choice.getCards(), selectedRewardCards(choice, choices).toArray(String[]::new))));
+			} else {
+				await(Environment.withDslContext(dsl -> dsl.deleteFrom(ROGUE_CHOICE).where(ROGUE_CHOICE.ID.eq(choiceId))));
+			}
 		} else {
 			var random = new XORShiftRandom(seedState);
-			var newCards = getCardChoices(random, rogueRun.getHeroClass(), choice.getType(),
+			var newCards = getCardChoices(random, rogueRun, choice.getType(),
 				choices.size(), deck);
 			seedState = random.getState();
 
@@ -386,7 +397,7 @@ public class RogueManager {
 		var deck = await(getDeck(rogueRun.getDeck()));
 
 		var newChoices =
-			getCardChoices(random, rogueRun.getHeroClass(), choice.getType(), choice.getCards().length, deck).toArray(String[]::new);
+			getCardChoices(random, rogueRun, choice.getType(), choice.getCards().length, deck).toArray(String[]::new);
 
 		if (choice.getPackSize() > 1 && newChoices.length != choice.getCards().length) {
 			return Future.failedFuture("The available cards cannot fill these reward packs");
@@ -466,14 +477,14 @@ public class RogueManager {
 
 		var newGold = rogueRun.getGold() + newBossesDefeated;
 
-		var equipment = getCardChoices(random, rogueRun.getHeroClass(), RogueChoiceType.EQUIPMENT, 3, deck);
+		var equipment = getCardChoices(random, rogueRun, RogueChoiceType.EQUIPMENT, 3, deck);
 
 		if (!equipment.isEmpty()) {
 			await(addNewRogueChoice(r -> r.setType(RogueChoiceType.EQUIPMENT).setRogueRun(rogueRun.getId()).setIndex(0).setCards(equipment.toArray(String[]::new)).setCanPick(1)));
 		}
 
 		int desiredPackSize = 3 + random.nextInt(3);
-		var cards = getCardChoices(random, rogueRun.getHeroClass(), RogueChoiceType.STANDARD,
+		var cards = getCardChoices(random, rogueRun, RogueChoiceType.STANDARD,
 			REWARD_PACK_COUNT * desiredPackSize, deck);
 		int packSize = cards.size() / REWARD_PACK_COUNT;
 		if (packSize >= 3) {
@@ -644,7 +655,7 @@ public class RogueManager {
 
 		return switch (choiceType) {
 			case STANDARD -> card.isCollectible();
-			case EQUIPMENT -> card.hasAttribute(Attribute.EQUIPMENT);
+			case EQUIPMENT -> card.hasAttribute(Attribute.EQUIPMENT) && !card.getCardId().startsWith("community_treasure_");
 		};
 	}
 
@@ -654,6 +665,45 @@ public class RogueManager {
 		var cards = drawChoices(new XORShiftRandom(heroClass.hashCode()), heroClass, RogueChoiceType.STANDARD, 15, ordered);
 		cards.add("level_1");
 		return cards;
+	}
+
+	private static List<String> getCardChoices(XORShiftRandom random, RogueRun run, RogueChoiceType type,
+			int count, CardList deck) {
+		if (type != RogueChoiceType.EQUIPMENT) {
+			return getCardChoices(random, run.getHeroClass(), type, count, deck);
+		}
+		var candidates = await(Environment.sqlClient().preparedQuery("""
+			select s.reward_card_id, s.submitted_by, c.card_script,
+			       (1 + floor(8 * (s.picks + 1.0) / (s.offers + 2.0)))::integer as weight
+			from spellsource.rogue_treasure_submissions s
+			join spellsource.published_cards p on p.id = s.reward_card_id
+			join spellsource.cards c on c.succession = p.succession
+			where s.review_status = 'APPROVED' and s.submitted_by <> $1
+			order by s.reward_card_id
+			""").execute(Tuple.of(run.getPlayer())));
+		var weighted = new ArrayList<String>();
+		for (var row : candidates) {
+			var id = row.getString("reward_card_id");
+			if (!cardCatalogue.getCards().containsKey(id)) {
+				cardCatalogue.registerPublishedCard(id, row.getString("submitted_by"), row.getJsonObject("card_script"));
+			}
+			var card = cardCatalogue.getCardById(id);
+			if ((!card.hasHeroClass(run.getHeroClass()) && !card.hasHeroClass(HeroClass.ANY))
+					|| deck.stream().anyMatch(existing -> existing.getCardId().equals(id))) continue;
+			weighted.addAll(java.util.Collections.nCopies(row.getInteger("weight"), id));
+		}
+		// Zero is an absorbing state for xorshift. Preserve deterministic draws for seed-zero runs.
+		if (!weighted.isEmpty() && random.getState() == 0L) random.setState(0x9e3779b97f4a7c15L);
+		var result = new ArrayList<String>();
+		while (result.size() < count && !weighted.isEmpty()) {
+			var chosen = weighted.get(random.nextInt(weighted.size()));
+			result.add(chosen);
+			weighted.removeIf(chosen::equals);
+		}
+		if (result.size() < count) {
+			result.addAll(getCardChoices(random, run.getHeroClass(), type, count - result.size(), deck));
+		}
+		return result;
 	}
 
 	public static List<String> getCardChoices(XORShiftRandom random, String heroClass, RogueChoiceType choiceType,
