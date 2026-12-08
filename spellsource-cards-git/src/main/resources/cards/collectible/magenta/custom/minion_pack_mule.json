@@ -7,7 +7,7 @@
   "baseHp": 2,
   "rarity": "RARE",
   "race": "BEAST",
-  "description": "Whenever this attacks, receive a Gold Coin.",
+  "description": "Whenever this attacks, receive a 0-Cost Gold Coin.",
   "trigger": {
     "eventTrigger": {
       "class": "TargetAcquisitionTrigger",

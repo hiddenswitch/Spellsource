@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "TOAST",
   "rarity": "LEGENDARY",
-  "description": "Quest: Shuffle 7 cards into your deck. Reward: Titan Feast.",
+  "description": "Quest: Shuffle 7 cards into your deck. Reward: 5-Cost Titan Feast.",
   "quest": {
     "class": "ShuffledTrigger",
     "targetPlayer": "SELF"

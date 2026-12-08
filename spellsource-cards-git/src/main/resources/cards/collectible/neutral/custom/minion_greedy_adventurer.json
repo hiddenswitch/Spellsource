@@ -6,7 +6,7 @@
   "baseAttack": 4,
   "baseHp": 1,
   "rarity": "COMMON",
-  "description": "Aftermath: Shuffle two random Artifacts into your deck.",
+  "description": "Aftermath: Shuffle two random Artifacts costing (1) to (10) into your deck.",
   "deathrattle": {
     "class": "ShuffleToDeckSpell",
     "cardFilter": {

@@ -5,7 +5,7 @@
   "type": "HERO_POWER",
   "heroClass": "ICE",
   "rarity": "FREE",
-  "description": "Receive a Rune.",
+  "description": "Receive a 1-Cost Rune.",
   "targetSelection": "NONE",
   "spell": {
     "class": "HeroPowerSpell",

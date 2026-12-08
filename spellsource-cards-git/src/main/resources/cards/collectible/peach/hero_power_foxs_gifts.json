@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "PEACH",
   "rarity": "FREE",
-  "description": "Receive a random Fox spell.[]",
+  "description": "Receive a random 1-Cost Fox spell.[]",
   "targetSelection": "NONE",
   "spell": {
     "class": "ReceiveCardSpell",

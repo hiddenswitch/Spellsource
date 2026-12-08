@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "RARE",
   "race": "SPIRIT",
-  "description": "After this attacks, receive a Lunstone.",
+  "description": "After this attacks, receive a 0-Cost Lunstone.",
   "trigger": {
     "eventTrigger": {
       "class": "AfterPhysicalAttackTrigger",

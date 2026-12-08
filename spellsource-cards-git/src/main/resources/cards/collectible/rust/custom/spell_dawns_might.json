@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "RUST",
   "rarity": "COMMON",
-  "description": "Give a unit +3/+2. Receive one more copy of this.",
+  "description": "Give a unit +3/+2. Receive another 3-Cost copy of this.",
   "targetSelection": "MINIONS",
   "spell": {
     "class": "MetaSpell",

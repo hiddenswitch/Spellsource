@@ -6,7 +6,7 @@
   "baseAttack": 2,
   "baseHp": 1,
   "rarity": "LEGENDARY",
-  "description": "Opener: Receive a Magic Candle.",
+  "description": "Opener: Receive a 4-Cost Magic Candle.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

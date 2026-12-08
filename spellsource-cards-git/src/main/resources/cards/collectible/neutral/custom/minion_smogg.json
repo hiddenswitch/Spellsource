@@ -7,7 +7,7 @@
   "baseHp": 9,
   "rarity": "LEGENDARY",
   "race": "DRAGON",
-  "description": "Opener: Fill your hand with Lunstones.",
+  "description": "Opener: Fill your hand with 0-Cost Lunstones.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

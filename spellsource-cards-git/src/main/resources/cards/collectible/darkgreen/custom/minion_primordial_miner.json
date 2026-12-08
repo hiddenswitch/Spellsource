@@ -6,7 +6,7 @@
   "baseAttack": 8,
   "baseHp": 4,
   "rarity": "RARE",
-  "description": "Aftermath: Receive [1 random Artifact]. (Increases for each copy of this in your Graveyard)",
+  "description": "Aftermath: Receive [1 random Artifact] costing (1) to (10). (Increases for each copy of this in your Graveyard)",
   "deathrattle": {
     "class": "ReceiveCardSpell",
     "value": {

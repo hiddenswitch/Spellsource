@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "LEATHER",
   "rarity": "LEGENDARY",
-  "description": "Quest: Summon a Fae. Reward: Duplicate It!",
+  "description": "Quest: Summon a Fae. Reward: 1-Cost Duplicate It!",
   "quest": {
     "class": "MinionSummonedTrigger",
     "race": "FAE",

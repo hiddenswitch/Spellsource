@@ -6,7 +6,7 @@
   "baseAttack": 3,
   "baseHp": 3,
   "rarity": "FREE",
-  "description": "Whenever this unit attacks a unit, receive a Lunstone.",
+  "description": "Whenever this unit attacks a unit, receive a 0-Cost Lunstone.",
   "trigger": {
     "eventTrigger": {
       "class": "PhysicalAttackTrigger",

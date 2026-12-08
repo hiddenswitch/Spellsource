@@ -7,7 +7,7 @@
   "baseHp": 2,
   "rarity": "RARE",
   "race": "FAE",
-  "description": "When you Roast this, receive a Meal that restores 7 Health.",
+  "description": "When you Roast this, receive a 2-Cost Meal that restores 7 Health.",
   "deckTrigger": {
     "eventTrigger": {
       "class": "RoastTrigger",

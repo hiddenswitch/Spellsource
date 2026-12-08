@@ -214,6 +214,10 @@ Use these as string values for `"target"` in spell JSON.
 | `HP_BONUS` | int | Extra HP from buffs |
 | `ATTACK_BONUS` | int | Extra attack from buffs |
 
+## Describing generated cards
+
+For a unit added to a hand or deck, write **cost/attack/health**, using the cost the effect gives that unit. Enlist reads “Receive a 1/2/2 Knight.” Conscript creates the same Knight for free and reads “Receive a 0/2/2 Knight.” For a unit summoned directly to the battlefield, write **attack/health**. For a generated spell, give its cost before its name. When a token pool has several possible costs, describe the range or the condition that determines the cost.
+
 ## Complete Card Examples
 
 **Minion with battlecry:**

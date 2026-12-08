@@ -7,7 +7,7 @@
   "baseHp": 8,
   "rarity": "LEGENDARY",
   "race": "ELEMENTAL",
-  "description": "Opener: If you played 10 Elementals this game, fill your hand with Artifacts. []",
+  "description": "Opener: If you played 10 Elementals this game, fill your hand with Artifacts costing (1) to (10). []",
   "battlecry": {
     "condition": {
       "class": "ComparisonCondition",

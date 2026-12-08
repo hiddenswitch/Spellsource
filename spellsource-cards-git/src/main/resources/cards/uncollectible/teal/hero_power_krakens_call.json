@@ -4,7 +4,7 @@
   "type": "HERO_POWER",
   "heroClass": "TEAL",
   "rarity": "FREE",
-  "description": "Restore #2 Health. Shuffle two copies of 'Ocean Depths' into your deck.",
+  "description": "Restore #2 Health. Shuffle two copies of 0-Cost 'Ocean Depths' into your deck.",
   "targetSelection": "ANY",
   "spell": {
     "class": "MetaSpell",

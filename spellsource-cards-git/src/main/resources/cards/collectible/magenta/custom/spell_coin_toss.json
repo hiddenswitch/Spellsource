@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "MAGENTA",
   "rarity": "COMMON",
-  "description": "Deal 2 damage. Both players receive a Gold Coin.",
+  "description": "Deal 2 damage. Both players receive a 0-Cost Gold Coin.",
   "targetSelection": "ANY",
   "spell": {
     "class": "MetaSpell",

@@ -6,7 +6,7 @@
   "baseAttack": 3,
   "baseHp": 3,
   "rarity": "RARE",
-  "description": "Opener: Shuffle a Trick and a Treat into your deck.",
+  "description": "Opener: Shuffle a 0-Cost Trick and a 0-Cost Treat into your deck.",
   "battlecry": {
     "targetSelection": "NONE",
     "spell": {

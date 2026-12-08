@@ -6,7 +6,7 @@
   "baseAttack": 3,
   "baseHp": 3,
   "rarity": "RARE",
-  "description": "Hidden. Toxic. Aftermath: Receive a random Emerald Secret.",
+  "description": "Hidden. Toxic. Aftermath: Receive a random 1-Cost Emerald Secret.",
   "deathrattle": {
     "class": "ReceiveCardSpell",
     "cards": [

@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "LEATHER",
   "rarity": "LEGENDARY",
-  "description": "Quest: Discard a card. Reward: Immortalize It!",
+  "description": "Quest: Discard a card. Reward: 1-Cost Immortalize It!",
   "quest": {
     "class": "DiscardTrigger",
     "targetPlayer": "SELF"

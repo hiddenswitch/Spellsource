@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "ICE",
   "rarity": "COMMON",
-  "description": "Receive a Rune  for each Frozen character.",
+  "description": "Receive a 1-Cost Rune  for each Frozen character.",
   "targetSelection": "NONE",
   "spell": {
     "class": "ReceiveCardSpell",
