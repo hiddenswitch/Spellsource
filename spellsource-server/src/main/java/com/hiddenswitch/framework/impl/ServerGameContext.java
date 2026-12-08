@@ -28,6 +28,7 @@ import net.demilich.metastone.game.cards.CardCatalogue;
 import net.demilich.metastone.game.decks.GameDeck;
 import net.demilich.metastone.game.entities.Entity;
 import net.demilich.metastone.game.environment.Environment;
+import net.demilich.metastone.game.events.CardRevealedEvent;
 import net.demilich.metastone.game.events.Notification;
 import net.demilich.metastone.game.events.TouchingNotification;
 import net.demilich.metastone.game.events.TriggerFired;
@@ -79,6 +80,7 @@ public class ServerGameContext extends GameContext implements Deployable {
 	private final ClusteredGames cluster;
 	private final List<Configuration> playerConfigurations = new ArrayList<>();
 	private final String gameId;
+	private transient TriggerFired pendingStartOfGameReveal;
 	private final AtomicInteger notificationCounter = new AtomicInteger(0);
 	private final AtomicBoolean closed = new AtomicBoolean();
 	private final AtomicInteger pendingConcedePlayerId = new AtomicInteger(-1);
@@ -479,6 +481,17 @@ public class ServerGameContext extends GameContext implements Deployable {
 		notificationCounter.incrementAndGet();
 		if (event.isClientInterested()) {
 			var gameStateCopy = getGameStateCopy();
+			if (event instanceof CardRevealedEvent reveal && pendingStartOfGameReveal != null
+					&& pendingStartOfGameReveal.getHostReference().equals(reveal.getSourceCard().getReference())) {
+				var trigger = pendingStartOfGameReveal;
+				pendingStartOfGameReveal = null;
+				trigger.markHostRevealed();
+				for (var client : getClients()) {
+					if (client.getPlayerId() != trigger.getSource().getOwner()) {
+						client.sendNotification(trigger, gameStateCopy);
+					}
+				}
+			}
 			for (var client : getClients()) {
 				client.sendNotification(event, gameStateCopy);
 			}
@@ -492,6 +505,28 @@ public class ServerGameContext extends GameContext implements Deployable {
 			for (var client : getClients()) {
 				client.lastEvent();
 			}
+		}
+	}
+
+	@Override
+	public void resolveStartOfGameEnchantment(Enchantment enchantment, Runnable resolve) {
+		var trigger = new TriggerFired(this, enchantment);
+		var host = trigger.getSource();
+		if (!(host instanceof Card) || !GameLogic.PRIVATE.contains(host.getZone())) {
+			super.resolveStartOfGameEnchantment(enchantment, resolve);
+			return;
+		}
+
+		var owner = getClient(host.getOwner());
+		if (owner != null) {
+			owner.sendNotification(trigger, getGameStateCopy());
+		}
+		var previous = pendingStartOfGameReveal;
+		pendingStartOfGameReveal = trigger;
+		try {
+			resolve.run();
+		} finally {
+			pendingStartOfGameReveal = previous;
 		}
 	}
 

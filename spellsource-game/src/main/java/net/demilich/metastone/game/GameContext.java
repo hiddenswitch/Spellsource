@@ -1377,6 +1377,12 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 	public void onEnchantmentFired(Enchantment enchantment) {
 	}
 
+	/** Resolve a start-of-game trigger within the lifetime of its possible card reveal. */
+	public void resolveStartOfGameEnchantment(Enchantment enchantment, Runnable resolve) {
+		onEnchantmentFired(enchantment);
+		resolve.run();
+	}
+
 	/**
 	 * Returns the spell values calculated so far by {@link MetaSpell} spells.
 	 * <p>

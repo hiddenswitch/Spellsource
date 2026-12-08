@@ -705,6 +705,10 @@ public class Enchantment extends Entity implements Trigger {
 		// Notify the game context that a spell trigger was successfully fired, as long as it wasn't due to a
 		// board changed event.
 		if (shouldNotifyEnchantmentFired(event)) {
+			if (event.getEventType() == GameEventType.GAME_START) {
+				event.getGameContext().resolveStartOfGameEnchantment(this, () -> process(ownerId, getSpell(), event));
+				return;
+			}
 			event.getGameContext().onEnchantmentFired(this);
 		}
 		process(ownerId, getSpell(), event);

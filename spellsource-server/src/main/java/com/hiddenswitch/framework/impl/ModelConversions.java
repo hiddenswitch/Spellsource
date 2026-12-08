@@ -32,6 +32,8 @@ import net.demilich.metastone.game.entities.heroes.Hero;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.entities.minions.Minion;
 import net.demilich.metastone.game.events.DamageEvent;
+import com.hiddenswitch.spellsource.rpc.Spellsource.GameEventTypeMessage.GameEventType;
+import net.demilich.metastone.game.events.TriggerFired;
 import net.demilich.metastone.game.events.HasValue;
 import net.demilich.metastone.game.events.JoustEvent;
 import net.demilich.metastone.game.events.SecretRevealedEvent;
@@ -260,6 +262,30 @@ public class ModelConversions {
 	 * @param playerId The player requesting the view.
 	 * @return A client-specific view of the event.
 	 */
+	static GameEvent.Builder getClientEvent(GameContext workingContext, TriggerFired triggerEvent, int playerId) {
+		var messageEvent = GameEvent.newBuilder();
+		var triggerFired = GameEvent.TriggerFiredMessage.newBuilder();
+		if (triggerEvent.getHostReference() != null) {
+			triggerFired.setTriggerSourceId(triggerEvent.getHostReference().getId());
+		}
+		messageEvent
+				.setEventType(GameEventType.TRIGGER_FIRED)
+				.setTriggerFired(triggerFired);
+		var source = triggerEvent.getSource();
+		messageEvent.setIsSourcePlayerLocal(source != null && source.getOwner() == playerId);
+		if (source != null && (source.isInPlay() || source.getOwner() == playerId)) {
+			messageEvent.setSource(ModelConversions.getEntity(workingContext, source, playerId));
+		} else if (source instanceof Card card && !card.isSecret()
+				&& triggerEvent.isHostRevealed()) {
+			// The public reveal identifies the printed card. Keep its deck position and instance state private.
+			messageEvent.getTriggerFiredBuilder().clearTriggerSourceId();
+			var printedCard = card.getDesc().create();
+			messageEvent.setSource(getEntity(workingContext, printedCard, playerId)
+					.setOwner(card.getOwner()).clearLocation());
+		}
+		return messageEvent;
+	}
+
 	static GameEvent.Builder getClientEvent(net.demilich.metastone.game.events.GameEvent event, int playerId) {
 		return getClientEvent(event.getGameContext().clone(), event, playerId);
 	}
