@@ -669,6 +669,16 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 	}
 
 	@Override
+	public Future<AuthorRogueChoiceCardPayload> authorRogueChoiceCard(AuthorRogueChoiceCardInput input) throws Exception {
+		var userId = Accounts.userId();
+		if (input == null || input.getChoiceId() == null) {
+			return Future.failedFuture("Choice not found");
+		}
+		return RogueManager.verifyRogueChoiceOwner(input.getChoiceId(), userId)
+				.compose(v -> RogueManager.authorRogueChoiceCard(userId, input, cardCatalogue));
+	}
+
+	@Override
 	public Future<RogueRun> reroll(Long choiceId) throws Exception {
 		var userId = Accounts.userId();
 		return RogueManager.verifyRogueChoiceOwner(choiceId, userId)

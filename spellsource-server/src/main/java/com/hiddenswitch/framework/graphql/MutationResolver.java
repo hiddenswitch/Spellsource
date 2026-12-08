@@ -116,6 +116,8 @@ public interface MutationResolver {
 
     io.vertx.core.Future<RogueRun> makeRogueChoice(java.lang.Long choiceId, java.util.List<Integer> choices) throws Exception;
 
+    io.vertx.core.Future<AuthorRogueChoiceCardPayload> authorRogueChoiceCard(AuthorRogueChoiceCardInput input) throws Exception;
+
     io.vertx.core.Future<RogueRun> reroll(java.lang.Long choiceId) throws Exception;
 
     io.vertx.core.Future<RogueRun> trashCard(java.lang.Long rogueId, String cardId) throws Exception;

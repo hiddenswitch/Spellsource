@@ -93,6 +93,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [togglingShare, setTogglingShare] = useState(false);
+  const [addingToRogueRun, setAddingToRogueRun] = useState(false);
 
   const requestedCardQuery =
     typeof router.query.card === "string" ? router.query.card : "";
@@ -314,6 +315,47 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
+  const handleAddCardToRogueRun = async () => {
+    if (!activeEntry || addingToRogueRun) return;
+    setAddingToRogueRun(true);
+    try {
+      const desc = activeEntry.cardDesc;
+      const cardType = (desc.type || "MINION").toUpperCase();
+      const attack = cardType === "WEAPON" ? (desc.damage ?? 2) : (desc.baseAttack ?? 3);
+      const hp = cardType === "WEAPON" ? (desc.durability ?? 2) : (desc.baseHp ?? 4);
+      const res = await fetch("/api/authoring/rogue-run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "author_card",
+          name: desc.name || selectedCardKey,
+          cardType,
+          manaCost: desc.baseManaCost ?? 3,
+          attack,
+          hp,
+          description: desc.description ?? "",
+          artSpriteNamed: desc.art?.sprite?.named ?? null,
+        }),
+      });
+      const json = (await res.json()) as {
+        cardId?: string;
+        rogueRun?: { id?: string; state?: string };
+        error?: string;
+      };
+      if (res.ok && json.cardId) {
+        setStatusBanner(
+          `Added "${desc.name || selectedCardKey}" to Rogue Run #${json.rogueRun?.id ?? ""} (${
+            json.rogueRun?.state ?? "PRE_MATCH"
+          })`
+        );
+      } else {
+        setStatusBanner(json.error || "Could not add card to Rogue Run");
+      }
+    } finally {
+      setAddingToRogueRun(false);
+    }
+  };
+
   if (loadError) {
     return (
       <div
@@ -506,6 +548,25 @@ const AuthoringWorkspacePage: React.FC = () => {
                 >
                   Open Shared Preview
                 </Link>
+
+                <button
+                  type="button"
+                  data-testid="add-to-rogue-run-btn"
+                  disabled={addingToRogueRun}
+                  onClick={() => void handleAddCardToRogueRun()}
+                  style={{
+                    fontSize: 12,
+                    padding: "4px 10px",
+                    borderRadius: 5,
+                    background: "#3d2b56",
+                    border: "1px solid #7c5cd6",
+                    color: "#fff",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                  }}
+                >
+                  {addingToRogueRun ? "Adding to Run…" : "Add to Rogue Run"}
+                </button>
               </>
             )}
 

@@ -390,4 +390,99 @@ public class RogueRunTests extends FrameworkTestBase {
 		});
 	}
 
+	@Test
+	@Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
+	public void testAuthorRogueChoiceCardPersistenceIsolationAndMatch(Vertx vertx, VertxTestContext vertxTestContext) {
+		testVirtual(vertx, vertxTestContext, () -> {
+			RogueManager.initCardCatalogue();
+
+			var client1 = new Client(vertx);
+			var client2 = new Client(vertx);
+			await(startGateway(vertx));
+			await(startMatchmakingServices(vertx));
+			await(client1.createAndLogin());
+			await(client2.createAndLogin());
+			var userId1 = client1.getUserEntity().getId();
+			var userId2 = client2.getUserEntity().getId();
+
+			var rogueRun = await(startRogueRun(userId1));
+			var currentChoice = await(RogueManager.currentRogueChoice(rogueRun.getId()));
+			assertNotNull(currentChoice, "New run should start with an active choice");
+
+			// Cross-user isolation: userId2 must be rejected when attempting to author onto userId1's choice
+			var unauthorizedInput = new com.hiddenswitch.framework.graphql.AuthorRogueChoiceCardInput(
+					currentChoice.getId(),
+					"Hijacked Treasure",
+					"MINION",
+					2,
+					2,
+					2,
+					"Guard.",
+					null);
+			assertThrows(Exception.class,
+					() -> await(RogueManager.authorRogueChoiceCard(userId2, unauthorizedInput, null)),
+					"Another user must not be able to author a card into userId1's Rogue Run");
+
+			var deckBefore = await(Environment.callRoutine(Routines.getCardsInDeck(rogueRun.getDeck()))
+					.execute(row -> row.getString(0)));
+
+			var validInput = new com.hiddenswitch.framework.graphql.AuthorRogueChoiceCardInput(
+					currentChoice.getId(),
+					"Runeforged Guardian",
+					"MINION",
+					3,
+					4,
+					5,
+					"Guard. Opener: Gain 5 Armor.",
+					null);
+			var payload = await(RogueManager.authorRogueChoiceCard(userId1, validInput, null));
+			assertNotNull(payload);
+			assertTrue(payload.getCardId().startsWith(userId1 + "_rogue_"));
+
+			var deckAfter = await(Environment.callRoutine(Routines.getCardsInDeck(rogueRun.getDeck()))
+					.execute(row -> row.getString(0)));
+			assertEquals(deckBefore.size() + 1, deckAfter.size(), "Authored card should be added to run deck");
+			assertTrue(deckAfter.contains(payload.getCardId()), "Run deck should contain the authored card ID");
+
+			var runAfterChoice = await(RogueManager.getRogueRun(rogueRun.getId()));
+			assertEquals(RogueRunState.PRE_MATCH, runAfterChoice.getState(),
+					"Authoring the treasure card should advance run state to PRE_MATCH");
+
+			// Queue into and play a real Rogue Run boss match with the authored card in the deck
+			await(Environment.callRoutine(Routines.setCardsInDeck(runAfterChoice.getOpponentDeck(), new String[0]))
+					.execute(RowMappers.getCardsInDeckMapper()));
+			var stream = await(client1.matchmaking().enqueue(matchmaking ->
+					matchmaking.write(Spellsource.MatchmakingQueuePutRequest.newBuilder()
+							.setQueueId("rogueRun")
+							.setDeckId(runAfterChoice.getDeck())
+							.setBotDeckId(runAfterChoice.getOpponentDeck())
+							.build())));
+			var responded = Promise.<Spellsource.MatchmakingQueuePutResponse>promise();
+			stream.handler(responded::complete);
+			await(responded.future());
+			await(client1.playUntilGameOver());
+			await(Environment.sleep(200));
+
+			assertEquals(RogueRunState.CHOICE, await(RogueManager.getRogueRun(rogueRun.getId())).getState(),
+					"Winning the match with the authored card in deck should advance to post-boss reward CHOICE");
+
+			// Post-boss index 0 is EQUIPMENT treasure (allows authoring); index 1 is STANDARD pack (must reject authoring)
+			var postBossTreasure = await(RogueManager.currentRogueChoice(rogueRun.getId()));
+			await(RogueManager.makeRogueChoice(postBossTreasure.getId(), List.of(0)));
+			var postBossPacks = await(RogueManager.currentRogueChoice(rogueRun.getId()));
+			var disallowedPackAuthorInput = new com.hiddenswitch.framework.graphql.AuthorRogueChoiceCardInput(
+					postBossPacks.getId(),
+					"Disallowed Pack Card",
+					"MINION",
+					2,
+					2,
+					2,
+					"Guard.",
+					null);
+			assertThrows(Exception.class,
+					() -> await(RogueManager.authorRogueChoiceCard(userId1, disallowedPackAuthorInput, null)),
+					"authorRogueChoiceCard must reject STANDARD card-pack choices");
+		});
+	}
+
 }

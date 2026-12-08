@@ -78,6 +78,129 @@ public class RogueManager {
 		return Future.succeededFuture(rogueRun.getId());
 	}
 
+	public static Future<com.hiddenswitch.framework.graphql.AuthorRogueChoiceCardPayload> authorRogueChoiceCard(
+			String userId,
+			com.hiddenswitch.framework.graphql.AuthorRogueChoiceCardInput input,
+			@Nullable SqlCachedCardCatalogue resolverCatalogue) {
+		if (userId == null || userId.isBlank()) {
+			return Future.failedFuture("must be authenticated");
+		}
+		if (input == null || input.getChoiceId() == null) {
+			return Future.failedFuture("Choice not found");
+		}
+
+		var choiceId = input.getChoiceId();
+		var choice = await(getRogueChoice(choiceId));
+		if (choice == null) {
+			return Future.failedFuture("Choice not found");
+		}
+		if (choice.getType() != RogueChoiceType.EQUIPMENT) {
+			return Future.failedFuture("Card authoring is only available on equipment or treasure rewards");
+		}
+		if (choice.getCanPick() == null || choice.getCanPick() < 1) {
+			return Future.failedFuture("Invalid number of choices");
+		}
+
+		var rogueRun = await(getRogueRun(choice.getRogueRun()));
+		if (rogueRun == null || !userId.equals(rogueRun.getPlayer())) {
+			return Future.failedFuture("not authorized to modify this rogue run");
+		}
+		if (rogueRun.getState() != RogueRunState.CHOICE) {
+			return Future.failedFuture("Cannot make choice in current state");
+		}
+
+		var cardId = userId + "_rogue_" + java.util.UUID.randomUUID();
+		RogueCardAuthoringCompiler.CompiledRogueCard compiled;
+		try {
+			compiled = RogueCardAuthoringCompiler.compile(cardId, rogueRun.getHeroClass(), input);
+		} catch (Exception e) {
+			return Future.failedFuture("Failed to compile authored card: " + e.getMessage());
+		}
+
+		var cardScript = compiled.cardScript();
+		var inserted = await(Environment.withDslContext(dsl -> dsl
+				.insertInto(CARDS,
+						CARDS.ID,
+						CARDS.CREATED_BY,
+						CARDS.URI,
+						CARDS.CARD_SCRIPT,
+						CARDS.IS_PUBLISHED,
+						CARDS.IS_ARCHIVED)
+				.values(
+						cardId,
+						userId,
+						"https://www.getspellsource.com/rogue/author",
+						cardScript,
+						true,
+						false)));
+		if (inserted < 1) {
+			return Future.failedFuture("Failed to persist authored card");
+		}
+
+		cardCatalogue.registerPublishedCard(cardId, userId, cardScript);
+		if (resolverCatalogue != null && resolverCatalogue != cardCatalogue) {
+			resolverCatalogue.registerPublishedCard(cardId, userId, cardScript);
+		}
+		if (io.vertx.core.Vertx.currentContext() != null) {
+			var vertxCatalogue = SqlCachedCardCatalogue.forVertx();
+			if (vertxCatalogue != cardCatalogue && vertxCatalogue != resolverCatalogue) {
+				vertxCatalogue.registerPublishedCard(cardId, userId, cardScript);
+			}
+			var serializedForClient = cardScript.copy().put("id", cardId).encode();
+			io.vertx.core.Vertx.currentContext().owner().eventBus().publish(
+					"card.edit." + userId,
+					io.vertx.core.json.JsonObject.mapFrom(
+							new com.hiddenswitch.framework.graphql.EditableCard(cardId, userId, serializedForClient)));
+		}
+
+		var seedState = rogueRun.getSeedState();
+		var deckId = rogueRun.getDeck();
+		var deck = await(getDeck(deckId));
+
+		var context = new RogueChoiceGameContext(cardCatalogue, rogueRun.getHeroClass(), deck, userId, deckId,
+				rogueRun.getSeed());
+		context.init();
+		var player = context.getPlayer1();
+		context.setActivePlayerId(player.getId());
+		context.getLogic().getRandom().setState(seedState);
+
+		var card = cardCatalogue.getCardById(cardId);
+		card.setId(context.getLogic().generateId());
+		card.setOwner(PLAYER_1);
+		card.moveOrAddTo(context, player.getDiscoverZone().getZone());
+
+		if (card.getCardType() != CardType.ROGUE_CHOICE) {
+			context.getLogic().shuffleToDeck(player, card);
+		}
+		context.getLogic().fireGameEvent(new RogueChoiceEvent(context, player, card));
+		seedState = context.getLogic().getRandom().getState();
+
+		var newDeck = context.getPlayer1().getDeck().stream().map(Card::getCardId).toArray(String[]::new);
+		deck = new CardArrayList(Arrays.stream(newDeck).map(cardCatalogue::getCardById).toList());
+		await(Environment.callRoutine(Routines.setCardsInDeck(deckId, newDeck)).execute(RowMappers.getCardsInDeckMapper()));
+		Legacy.invalidateDeck(deckId);
+
+		if (!Boolean.TRUE.equals(choice.getRepopulate()) || choice.getCanPick() <= 1) {
+			await(Environment.withDslContext(dsl -> dsl.deleteFrom(ROGUE_CHOICE).where(ROGUE_CHOICE.ID.eq(choiceId))));
+		} else {
+			await(updateRogueChoice(choiceId, c -> c.set(ROGUE_CHOICE.CAN_PICK, choice.getCanPick() - 1)));
+		}
+
+		var nextChoice = await(Environment.callRoutine(Routines.currentRogueChoice(rogueRun.getId()))
+				.execute(RowMappers.getRogueChoiceMapper()));
+		var finalSeedState = seedState;
+		await(updateRogueRun(rogueRun.getId(), r -> r.set(
+				ROGUE_RUN.STATE,
+				(nextChoice == null || nextChoice.getId() == null) ? RogueRunState.PRE_MATCH : RogueRunState.CHOICE)
+				.set(ROGUE_RUN.SEED_STATE, finalSeedState)));
+
+		var clientCardJson = cardScript.copy().put("id", cardId).encode();
+		return Future.succeededFuture(new com.hiddenswitch.framework.graphql.AuthorRogueChoiceCardPayload(
+				new com.hiddenswitch.framework.graphql.RogueRun(rogueRun.getId()),
+				cardId,
+				clientCardJson));
+	}
+
 	public static Future<Long> makeRogueChoice(long choiceId, List<Integer> choices) {
 		if (choices.stream().anyMatch(i -> i < 0)) {
 			return Future.failedFuture("Choice index invalid");

@@ -269,6 +269,45 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 		refreshInvalidCardsFromSql();
 	}
 
+	/**
+	 * Synchronously registers a newly authored published custom card in this in-memory catalogue
+	 * and invalidates the owner's cached {@code cardsByUser} bucket so subsequent deck/match/catalogue
+	 * reads in the same process resolve immediately without waiting for async PG NOTIFY.
+	 */
+	public void registerPublishedCard(String cardId, String createdBy, io.vertx.core.json.JsonObject cardScript) {
+		if (cardId == null || cardId.isBlank() || cardScript == null) {
+			return;
+		}
+		var cardJson = cardScript.copy().put("id", cardId);
+		var cardDesc = cardJson.mapTo(CardDesc.class);
+		var attributes = cardDesc.getAttributes();
+		if (attributes == null) {
+			attributes = new AttributeMap();
+			cardDesc.setAttributes(attributes);
+		}
+		if (createdBy != null && !createdBy.isBlank()) {
+			attributes.put(Attribute.CREATED_BY_USER_ID, createdBy);
+		}
+		attributes.put(Attribute.PUBLISHED, true);
+		attributes.remove(Attribute.ARCHIVED);
+
+		lock.writeLock().lock();
+		try {
+			lastModifiedByCard.put(cardId, java.time.OffsetDateTime.now().toString());
+			loadCards(List.of(cardDesc));
+			workingContext = null;
+		} finally {
+			lock.writeLock().unlock();
+		}
+		if (createdBy != null && !createdBy.isBlank()) {
+			try {
+				invalidateUserGetCardsResponseForUnityCollection(createdBy);
+			} catch (Exception e) {
+				LOGGER.debug("Skipping Redis user card bucket invalidation for {}: {}", createdBy, e.getMessage());
+			}
+		}
+	}
+
 	private synchronized void refreshInvalidCardsFromSql() {
 		String invalid;
 		Set<String> toFetch = null;

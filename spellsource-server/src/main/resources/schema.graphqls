@@ -649,6 +649,23 @@ type RogueChoice {
     id: BigInt!
 }
 
+input AuthorRogueChoiceCardInput {
+    choiceId: BigInt!
+    name: String!
+    cardType: String
+    manaCost: Int
+    attack: Int
+    hp: Int
+    description: String!
+    artSpriteNamed: String
+}
+
+type AuthorRogueChoiceCardPayload {
+    rogueRun: RogueRun!
+    cardId: String!
+    cardJson: String!
+}
+
 # ─── Authoring Workspace Gameplay, Snapshots & Art Broker ─────
 
 enum AuthoringMatchMode {
@@ -1042,6 +1059,7 @@ type Mutation {
     # rogue (existing)
     startRogueRun(heroClass: String!, seed: BigInt): RogueRun!
     makeRogueChoice(choiceId: BigInt!, choices: [Int!]!): RogueRun!
+    authorRogueChoiceCard(input: AuthorRogueChoiceCardInput!): AuthorRogueChoiceCardPayload!
     reroll(choiceId: BigInt!): RogueRun!
     trashCard(rogueId: BigInt!, cardId: String!): RogueRun!
     skipBoss(rogueId: BigInt!): RogueRun!
