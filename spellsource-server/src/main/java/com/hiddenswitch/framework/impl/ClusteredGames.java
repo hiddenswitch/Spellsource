@@ -20,6 +20,7 @@ import net.demilich.metastone.game.cards.AttributeMap;
 import net.demilich.metastone.game.decks.CollectionDeck;
 import net.demilich.metastone.game.decks.GameDeck;
 import net.demilich.metastone.game.logic.GameStatus;
+import net.demilich.metastone.game.logic.GameLogic;
 import net.demilich.metastone.game.logic.Trace;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
@@ -182,7 +183,16 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 					.setDeck(deck));
 		}
 		var serverGameContext = new ServerGameContext(gameId, configurations, cardCatalogue, this);
-		serverGameContext.restoreFromTrace(trace);
+		if (trace.getMulligans() == null) {
+			if (!trace.getActions().isEmpty()) {
+				throw new IllegalStateException("trace has actions before its mulligan");
+			}
+			// A newly constructed session still has its ordered decks and original
+			// entity counter. Replay the deal during init when the client connects.
+			serverGameContext.setLogic(new GameLogic(trace.getSeed()));
+		} else {
+			serverGameContext.restoreFromTrace(trace);
+		}
 		await(vertx.deployVerticle(serverGameContext, new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)));
 		return CreateGameSessionResponse.session(deploymentID(), serverGameContext);
 	}
