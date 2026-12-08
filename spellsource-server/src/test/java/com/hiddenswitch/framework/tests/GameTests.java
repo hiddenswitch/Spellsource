@@ -655,9 +655,11 @@ public class GameTests extends FrameworkTestBase {
 						return Future.failedFuture(e);
 					}
 					// Both active and non-active players reconnect mid-turn and verify powerHistory + action retry
+					var player1IsActive = activeIsPlayer1.get();
 					var reconnectedUpdate1 = Promise.<ServerToClientMessage>promise();
 					var reconnectedUpdate2 = Promise.<ServerToClientMessage>promise();
 					var reconnectedActionReq = Promise.<ServerToClientMessage>promise();
+					var nextTurn = Promise.<ServerToClientMessage>promise();
 					var nonActiveReceivedActionReq = new AtomicBoolean(false);
 					var newWriter1 = Promise.<WriteStream<ClientToServerMessage>>promise();
 					var newWriter2 = Promise.<WriteStream<ClientToServerMessage>>promise();
@@ -667,8 +669,10 @@ public class GameTests extends FrameworkTestBase {
 							if (msg.getMessageType() == MessageType.ON_UPDATE && msg.getGameState().getHasPowerHistory()) {
 								reconnectedUpdate1.tryComplete(msg);
 							} else if (msg.getMessageType() == MessageType.ON_REQUEST_ACTION) {
-								if (activeIsPlayer1.get()) {
+								if (player1IsActive) {
 									reconnectedActionReq.tryComplete(msg);
+								} else if (msg.getGameState().getTurnNumber() == 3) {
+									nextTurn.tryComplete(msg);
 								} else {
 									nonActiveReceivedActionReq.set(true);
 								}
@@ -681,8 +685,10 @@ public class GameTests extends FrameworkTestBase {
 							if (msg.getMessageType() == MessageType.ON_UPDATE && msg.getGameState().getHasPowerHistory()) {
 								reconnectedUpdate2.tryComplete(msg);
 							} else if (msg.getMessageType() == MessageType.ON_REQUEST_ACTION) {
-								if (!activeIsPlayer1.get()) {
+								if (!player1IsActive) {
 									reconnectedActionReq.tryComplete(msg);
+								} else if (msg.getGameState().getTurnNumber() == 3) {
+									nextTurn.tryComplete(msg);
 								} else {
 									nonActiveReceivedActionReq.set(true);
 								}
@@ -705,8 +711,19 @@ public class GameTests extends FrameworkTestBase {
 									assertEquals(pendingTurn2Req.getId(), req.getId(), "active player must receive re-sent ON_REQUEST_ACTION with identical ID");
 									assertFalse(nonActiveReceivedActionReq.get(), "non-active player must not receive ON_REQUEST_ACTION on reconnect");
 								});
-								// Now complete the game
-								return all(toxiClient1.playUntilGameOver(), client2.playUntilGameOver());
+								var restored = cf.<ServerToClientMessage>resultAt(2);
+								var writer = (player1IsActive ? newWriter1 : newWriter2).future().result();
+								var endTurn = restored.getActions().getAllList().stream()
+										.filter(action -> action.getActionType() == ActionTypeMessage.ActionType.END_TURN)
+										.findFirst().orElseThrow();
+								var reply = ClientToServerMessage.newBuilder().setMessageType(MessageType.UPDATE_ACTION)
+										.setRepliesTo(restored.getId()).setActionIndex(endTurn.getAction()).build();
+								return writer.write(reply).compose(v -> writer.write(reply))
+										.compose(v -> nextTurn.future())
+										.compose(next -> {
+											assertNotEquals(restored.getId(), next.getId());
+											return all(toxiClient1.playUntilGameOver(), client2.playUntilGameOver());
+										});
 							});
 				})
 				.onSuccess(cf -> testContext.verify(() -> {
