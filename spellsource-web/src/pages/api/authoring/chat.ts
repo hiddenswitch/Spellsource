@@ -51,6 +51,7 @@ export default async function authoringChatHandler(
     projectId?: string;
     threadId?: string;
     modelId?: string;
+    styleSheetReference?: string;
     messages?: UIMessage[];
   };
 
@@ -141,6 +142,7 @@ export default async function authoringChatHandler(
     let producedRevisionId: string | null = null;
 
     const tools = createAuthoringAgentTools({
+      styleSheetReference: body.styleSheetReference,
       userSub,
       projectId,
       threadId: thread.id,

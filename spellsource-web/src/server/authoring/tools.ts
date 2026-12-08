@@ -1,4 +1,3 @@
-import { createHash } from "crypto";
 import { tool } from "ai";
 import { z } from "zod";
 import type {
@@ -40,6 +39,7 @@ CRITICAL SPELLSOURCE CARDDESC RULES:
    - Use manage_game_session to launch scenarios, steer live matches, or save/fork durable snapshots.`;
 
 export interface AuthoringToolExecutionContext {
+  styleSheetReference?: string;
   userSub: string;
   projectId: string;
   threadId: string;
@@ -238,9 +238,17 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize);
         try {
           const state = await ctx.getHeadState();
-          const refEntry = referenceBadge
-            ? resolveSingleBadge(referenceBadge, state.generationContext)
-            : undefined;
+          const referenceHash = (reference?: string) => {
+            if (!reference?.trim()) return undefined;
+            const value = reference.trim();
+            if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
+            const entry = state.generationContext.badges?.[value.toUpperCase()];
+            if (!entry) throw new Error(`Unknown art reference: ${value}`);
+            return entry.sha256;
+          };
+          const referenceArtHash = referenceHash(referenceBadge);
+          const styleSheetArtHash = referenceHash(ctx.styleSheetReference);
+          if (!resolveArtRedisUrl()) throw new Error("Art generation worker is unavailable");
 
           const enhanced = await ctx.sandboxClient.callInPodArtMcpTool<{
             enhancedPrompt: string;
@@ -248,7 +256,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           }>({
             toolName: "art_lora_enhance_prompt",
             arguments: {
-              brief: refEntry ? `${brief} (variation of ${refEntry.prompt})` : brief,
+              brief,
               model: "flux3-pixel",
               view,
               background_mode: backgroundSource,
@@ -258,55 +266,33 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
           const modelUri = "flux3-pixel-ep24-klein-distilled-qkv-int8-convrot.safetensors";
           const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
-          let rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = [];
-
-          if (resolveArtRedisUrl()) {
-            const job = await enqueueFlux3RedisArtJob({
-              positiveText: enhanced.enhancedPrompt,
-              negativeText: "",
-              seed: String(baseSeed),
-              batchSize,
-              backgroundSource,
-              projection,
-              modelUri,
-              projectId: ctx.projectId,
-              userSub: ctx.userSub,
-              timeoutMs: 45_000,
-            });
-            rawItems = (job.items ?? []).map((item, idx) => ({
-              sha256: item.sha256,
-              artUrl: item.url || `/art/${item.sha256}.png`,
-              preview8xUrl: item.preview8xUrl,
-              prompt: enhanced.enhancedPrompt,
-              seed: item.seed ?? baseSeed + idx,
-              modelUri,
-              projection,
-              backgroundSource,
-              rankScore: item.rankScore ?? 0.99,
-              createdAt: new Date().toISOString(),
-            }));
-          }
-
-          // Offline / local dev deterministic content-addressed placeholder metadata when Redis worker is scaled to 0 locally
-          if (rawItems.length === 0) {
-            for (let i = 0; i < batchSize; i++) {
-              const seed = baseSeed + i;
-              const sha256 = createHash("sha256")
-                .update(`${modelUri}:${enhanced.enhancedPrompt}:${seed}`)
-                .digest("hex");
-              rawItems.push({
-                sha256,
-                artUrl: `/art/${sha256}.png`,
-                prompt: enhanced.enhancedPrompt,
-                seed,
-                modelUri,
-                projection,
-                backgroundSource,
-                rankScore: 0.989,
-                createdAt: new Date().toISOString(),
-              });
-            }
-          }
+          const job = await enqueueFlux3RedisArtJob({
+            positiveText: enhanced.enhancedPrompt,
+            negativeText: "",
+            seed: String(baseSeed),
+            batchSize,
+            backgroundSource,
+            projection,
+            referenceArtHash,
+            styleSheetArtHash,
+            modelUri,
+            projectId: ctx.projectId,
+            userSub: ctx.userSub,
+            timeoutMs: 45_000,
+          });
+          const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map((item, idx) => ({
+            sha256: item.sha256,
+            artUrl: item.url || `/art/${item.sha256}.png`,
+            preview8xUrl: item.preview8xUrl,
+            prompt: enhanced.enhancedPrompt,
+            seed: item.seed ?? baseSeed + idx,
+            modelUri,
+            projection,
+            backgroundSource,
+            rankScore: item.rankScore ?? 0.99,
+            createdAt: new Date().toISOString(),
+          }));
+          if (!rawItems.length) throw new Error("Art worker returned no image assets");
 
           const { nextContext, allocated, seriesPrefix } = allocateArtVariationBadges(
             state.generationContext,

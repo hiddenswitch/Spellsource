@@ -535,6 +535,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                 projectId={project.id}
                 threadId={`thread-${project.id}`}
                 selectedModelId={selectedModelId}
+                styleSheetReference={lockedStyleSheetHash.trim()}
                 prefillPrompt={chatPrefill}
                 onPrefillConsumed={() => setChatPrefill(null)}
                 onCardsPatched={() => {

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -359,6 +359,7 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   projectId: string;
   threadId: string;
   selectedModelId?: string;
+  styleSheetReference?: string;
   prefillPrompt?: string | null;
   onPrefillConsumed?: () => void;
 }
@@ -367,23 +368,27 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   projectId,
   threadId,
   selectedModelId,
+  styleSheetReference,
   prefillPrompt,
   onPrefillConsumed,
   ...callbacks
 }) => {
   const [resumeNote, setResumeNote] = useState<string | null>(null);
 
+  const requestOptions = useRef({ selectedModelId, styleSheetReference });
+  requestOptions.current = { selectedModelId, styleSheetReference };
   const transport = useMemo(
     () =>
       new AssistantChatTransport({
         api: "/api/authoring/chat",
-        body: {
+        body: () => ({
           projectId,
           threadId,
-          modelId: selectedModelId,
-        },
+          modelId: requestOptions.current.selectedModelId,
+          styleSheetReference: requestOptions.current.styleSheetReference,
+        }),
       }),
-    [projectId, threadId, selectedModelId]
+    [projectId, threadId]
   );
 
   const runtime = useChatRuntime({
