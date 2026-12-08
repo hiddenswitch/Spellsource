@@ -34,6 +34,40 @@ public class RuleCardsAndModelConversionsTest extends TestBase {
 	);
 
 	@Test
+	public void graveyardCardsAreVisibleFromEitherSeatExceptForUnrevealedSecrets() {
+		runGym((context, player, opponent) -> {
+			var unitCard = context.getCardCatalogue().getCardById("minion_neutral_test");
+			var unit = playMinionCard(context, player, unitCard);
+			destroy(context, unit);
+			var secretCard = context.getCardCatalogue().getCardById("secret_desperation");
+			playCard(context, opponent, secretCard);
+			var activeSecret = opponent.getSecrets().get(0);
+			var discarded = receiveCard(context, opponent, "minion_neutral_test");
+			context.getLogic().discardCard(opponent, discarded);
+			var privateCard = shuffleToDeck(context, opponent, "minion_neutral_test");
+			context.getLogic().removeCard(privateCard);
+			assertEquals(Zones.GRAVEYARD, secretCard.getZone());
+			for (var viewer : List.of(player, opponent)) {
+				var snapshot = ModelConversions.getGameState(context, viewer, context.getOpponent(viewer));
+				var cards = snapshot.getEntitiesList().stream()
+						.filter(e -> e.getLocation().getZone() == Zones.GRAVEYARD && e.getEntityType() == EntityType.CARD)
+						.collect(Collectors.toMap(Entity::getId, e -> e));
+				assertEquals(unitCard.getCardId(), cards.get(unitCard.getId()).getCardId());
+				assertEquals(unitCard.getName(), cards.get(unitCard.getId()).getName());
+				assertEquals(discarded.getCardId(), cards.get(discarded.getId()).getCardId());
+				assertEquals(viewer == opponent ? privateCard.getCardId() : "", cards.get(privateCard.getId()).getCardId());
+				assertEquals(player.getId(), cards.get(unitCard.getId()).getOwner());
+				assertEquals(viewer == opponent ? secretCard.getCardId() : "", cards.get(secretCard.getId()).getCardId());
+				assertEquals(viewer == opponent ? secretCard.getName() : "", cards.get(secretCard.getId()).getName());
+			}
+			context.getLogic().secretTriggered(opponent, activeSecret);
+			var afterReveal = ModelConversions.getGameState(context, player, opponent).getEntitiesList();
+			assertTrue(afterReveal.stream().anyMatch(e -> e.getId() == secretCard.getId()
+					&& secretCard.getCardId().equals(e.getCardId())));
+		});
+	}
+
+	@Test
 	public void testSpellsourceFormatsAndRunGymUseRuleCards() {
 		ClasspathCardCatalogue.INSTANCE.loadCardsFromPackage();
 		for (String formatName : List.of("Spellsource", "Pauper", "Rogue", "All")) {
