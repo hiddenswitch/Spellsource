@@ -70,6 +70,7 @@ export interface RogueEncounterSpec {
   scalingEnchantmentCardKey?: string;
   encounterLevel?: number;
   bossDeckCardIds?: string[];
+  deckCardIds?: string[];
   rewardTreasureCardKeys?: string[];
   rogueChoiceCardKeys?: string[];
   seed?: number;
@@ -367,9 +368,21 @@ export interface InlineSpriteSheetSpec {
   pivotY: number;
 }
 
+export interface ParticleHierarchyInlineTextureSpec {
+  name: string;
+  textureId?: string;
+  base64Png: string;
+  gridCols: number;
+  gridRows: number;
+  pixelsPerUnit: 50;
+  framesPerSecond?: number;
+}
+
 export interface ParticleHierarchySpec {
   schemaVersion: "1.0";
   effectCategory: "SpellVfx" | "OngoingStatus";
-  inlineTextures: Pick<InlineSpriteSheetSpec, "name" | "base64Png" | "gridCols" | "gridRows" | "pixelsPerUnit">[];
-  root: { name: string; children?: unknown[] };
+  author?: string;
+  description?: string;
+  inlineTextures: ParticleHierarchyInlineTextureSpec[];
+  root: { name: string; children?: unknown[]; [key: string]: unknown };
 }

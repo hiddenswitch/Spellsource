@@ -4,16 +4,19 @@ import {
   apply1pxOutlineToRgba,
   buildUnityInlineSpriteSheetMetadata,
   compositeFrameToRgba,
+  computeAutoDimetricFootPivot,
+  computeDimetric2to1Diamond,
   createBlankAsepriteDocument,
   packFramesToSpriteSheetRgba,
   readAsepriteDocument,
+  setDocumentFootPivot,
   slicePivotToUnity50Ppu,
   writeAsepriteDocument,
   type AsePaletteColor,
   type AsepriteDocument,
 } from "../../lib/aseprite-codec";
 
-export type PixelTool = "pencil" | "eraser" | "fill" | "eyedropper" | "lasso";
+export type PixelTool = "pencil" | "eraser" | "fill" | "eyedropper" | "lasso" | "pivot";
 
 export interface PixelSelectionPayload {
   rect: { x: number; y: number; width: number; height: number };
@@ -26,6 +29,8 @@ export interface PixelCanvasEditorProps {
   initialDocument?: AsepriteDocument;
   assignedArtHash?: string;
   cardName?: string;
+  initialShowDimetricGuide?: boolean;
+  onDocumentChange?: (doc: AsepriteDocument) => void;
   onSendSelectionToChat?: (selection: PixelSelectionPayload) => void;
   onAssignCardArtPng?: (pngDataUrl: string, asepriteBytes: Uint8Array) => void;
   onExportUnitySpriteSheet?: (spec: InlineSpriteSheetSpec) => void;
@@ -64,6 +69,8 @@ function rgbaBufferToPngDataUrl(rgba: Uint8Array, width: number, height: number)
 const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
   initialDocument,
   cardName = "card_sprite",
+  initialShowDimetricGuide = false,
+  onDocumentChange,
   onSendSelectionToChat,
   onAssignCardArtPng,
   onExportUnitySpriteSheet,
@@ -84,6 +91,7 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
   const [onionSkin, setOnionSkin] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [showPivotCrosshair, setShowPivotCrosshair] = useState(true);
+  const [showDimetricGuide, setShowDimetricGuide] = useState(initialShowDimetricGuide);
   const [isPlaying, setIsPlaying] = useState(false);
   const [selectionRect, setSelectionRect] = useState<{
     x: number;
@@ -124,11 +132,20 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
     [activePivotKey]
   );
 
+  useEffect(() => {
+    onDocumentChange?.(doc);
+  }, [doc, onDocumentChange]);
+
   // Render magnified pixel canvas + checkerboard + onion skin + grid + 50 PPU pivot + lasso
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
     if (!ctx) return;
 
     const dispW = doc.width * zoom;
@@ -191,10 +208,52 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
       ctx.stroke();
     }
 
-    // 5. 50 PPU Slice Foot-Pivot Crosshair
-    if (showPivotCrosshair && activePivotKey?.pivot) {
-      const px = (activePivotKey.x + activePivotKey.pivot.x) * zoom + zoom / 2;
-      const py = (activePivotKey.y + activePivotKey.pivot.y) * zoom + zoom / 2;
+    // 5. Non-destructive 2:1 Dimetric Tile Guide (`width x width/2` diamond centered on foot pivot)
+    const resolvedPivotPx =
+      activePivotKey?.pivot !== undefined
+        ? (activePivotKey.x + activePivotKey.pivot.x) * zoom + zoom / 2
+        : Math.floor(doc.width / 2) * zoom + zoom / 2;
+    const resolvedPivotPy =
+      activePivotKey?.pivot !== undefined
+        ? (activePivotKey.y + activePivotKey.pivot.y) * zoom + zoom / 2
+        : (doc.height - 1) * zoom + zoom / 2;
+
+    if (showDimetricGuide) {
+      const diamond = computeDimetric2to1Diamond(
+        resolvedPivotPx,
+        resolvedPivotPy,
+        doc.width * zoom
+      );
+      ctx.save();
+      ctx.fillStyle = "rgba(0, 245, 212, 0.09)";
+      ctx.strokeStyle = "rgba(0, 245, 212, 0.72)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(diamond.top.x, diamond.top.y);
+      ctx.lineTo(diamond.right.x, diamond.right.y);
+      ctx.lineTo(diamond.bottom.x, diamond.bottom.y);
+      ctx.lineTo(diamond.left.x, diamond.left.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle 2:1 ground center cross-axes through foot pivot
+      ctx.strokeStyle = "rgba(0, 245, 212, 0.35)";
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(diamond.left.x, diamond.left.y);
+      ctx.lineTo(diamond.right.x, diamond.right.y);
+      ctx.moveTo(diamond.top.x, diamond.top.y);
+      ctx.lineTo(diamond.bottom.x, diamond.bottom.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 6. 50 PPU Slice Foot-Pivot Crosshair
+    if ((showPivotCrosshair || tool === "pivot") && activePivotKey?.pivot) {
+      const px = resolvedPivotPx;
+      const py = resolvedPivotPy;
       ctx.strokeStyle = "#00f5d4";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -206,7 +265,7 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
       ctx.strokeRect(px - 3, py - 3, 6, 6);
     }
 
-    // 6. Lasso / Rectangular Region Selection
+    // 7. Lasso / Rectangular Region Selection
     if (selectionRect) {
       ctx.strokeStyle = "#fab982";
       ctx.lineWidth = 2;
@@ -227,6 +286,8 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
     prevComposite,
     showGrid,
     showPivotCrosshair,
+    showDimetricGuide,
+    tool,
     activePivotKey,
     selectionRect,
   ]);
@@ -303,6 +364,12 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
   );
 
   const applyDrawAt = (px: number, py: number, currentTool: PixelTool) => {
+    if (currentTool === "pivot") {
+      setShowPivotCrosshair(true);
+      setDoc((prev) => setDocumentFootPivot(prev, px, py));
+      return;
+    }
+
     if (currentTool === "eyedropper") {
       const off = (py * doc.width + px) * 4;
       if (currentComposite[off + 3] > 0) {
@@ -420,7 +487,7 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
         width: maxX - minX + 1,
         height: maxY - minY + 1,
       });
-    } else if (tool === "pencil" || tool === "eraser") {
+    } else if (tool === "pencil" || tool === "eraser" || tool === "pivot") {
       applyDrawAt(coords.x, coords.y, tool);
     }
   };
@@ -432,6 +499,12 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
 
   const handleOutlineHelper = () => {
     mutateActiveCel((rgba, w, h) => apply1pxOutlineToRgba(rgba, w, h));
+  };
+
+  const handleAutoDimetricFootPivot = () => {
+    const autoPivot = computeAutoDimetricFootPivot(currentComposite, doc.width, doc.height);
+    setShowPivotCrosshair(true);
+    setDoc((prev) => setDocumentFootPivot(prev, autoPivot.pivotX, autoPivot.pivotY));
   };
 
   const handleSendSelectionToChat = () => {
@@ -501,44 +574,16 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
 
   const updatePivot = (axis: "x" | "y", val: number) => {
     setDoc((prev) => {
-      const slices = prev.slices.length
-        ? prev.slices.map((s, idx) =>
-            idx === 0
-              ? {
-                  ...s,
-                  keys: s.keys.map((k, kIdx) =>
-                    kIdx === 0
-                      ? {
-                          ...k,
-                          pivot: {
-                            x: axis === "x" ? val : k.pivot?.x ?? Math.floor(prev.width / 2),
-                            y: axis === "y" ? val : k.pivot?.y ?? prev.height - 1,
-                          },
-                        }
-                      : k
-                  ),
-                }
-              : s
-          )
-        : [
-            {
-              name: "origin_50ppu",
-              keys: [
-                {
-                  frameNumber: 0,
-                  x: 0,
-                  y: 0,
-                  width: prev.width,
-                  height: prev.height,
-                  pivot: {
-                    x: axis === "x" ? val : Math.floor(prev.width / 2),
-                    y: axis === "y" ? val : prev.height - 1,
-                  },
-                },
-              ],
-            },
-          ];
-      return { ...prev, slices };
+      const currentKey = prev.slices[0]?.keys[0];
+      const nextX =
+        axis === "x"
+          ? val
+          : (currentKey ? currentKey.x + (currentKey.pivot?.x ?? Math.floor(prev.width / 2)) : Math.floor(prev.width / 2));
+      const nextY =
+        axis === "y"
+          ? val
+          : (currentKey ? currentKey.y + (currentKey.pivot?.y ?? prev.height - 1) : prev.height - 1);
+      return setDocumentFootPivot(prev, nextX, nextY);
     });
   };
 
@@ -564,12 +609,17 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
             ["fill", "Flood Fill"],
             ["eyedropper", "Eyedropper"],
             ["lasso", "Region Lasso"],
+            ["pivot", "Pivot"],
           ] as const
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
-            onClick={() => setTool(id)}
+            data-testid={`pixel-tool-${id}`}
+            onClick={() => {
+              setTool(id);
+              if (id === "pivot") setShowPivotCrosshair(true);
+            }}
             style={{
               padding: "4px 10px",
               borderRadius: 5,
@@ -583,6 +633,24 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
             {label}
           </button>
         ))}
+
+        <button
+          type="button"
+          data-testid="auto-dimetric-foot-pivot-btn"
+          onClick={handleAutoDimetricFootPivot}
+          title="Snap 0x2022 50 PPU slice pivot to bottom-center opaque foot silhouette"
+          style={{
+            padding: "4px 10px",
+            borderRadius: 5,
+            border: "1px solid #00f5d4",
+            background: "#133a3a",
+            color: "#b7fff3",
+            fontSize: 12,
+            cursor: "pointer",
+          }}
+        >
+          Auto 2:1 Foot Pivot
+        </button>
 
         <button
           type="button"
@@ -626,6 +694,16 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
             onChange={(e) => setShowPivotCrosshair(e.target.checked)}
           />
           50 PPU Pivot
+        </label>
+
+        <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+          <input
+            type="checkbox"
+            data-testid="dimetric-tile-guide-checkbox"
+            checked={showDimetricGuide}
+            onChange={(e) => setShowDimetricGuide(e.target.checked)}
+          />
+          2:1 Dimetric Tile Guide
         </label>
 
         <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}>
@@ -741,7 +819,9 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
               <div style={{ display: "flex", gap: 4 }}>
                 <button
                   type="button"
-                  onClick={() =>
+                  data-testid="add-layer-btn"
+                  onClick={() => {
+                    const nextIdx = doc.layers.length;
                     setDoc((prev) => ({
                       ...prev,
                       layers: [
@@ -751,6 +831,8 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
                           visible: true,
                           editable: true,
                           isGroup: false,
+                          layerType: 0,
+                          flags: 3,
                           childLevel: prev.layers[activeLayerIdx]?.isGroup
                             ? (prev.layers[activeLayerIdx].childLevel ?? 0) + 1
                             : prev.layers[activeLayerIdx]?.childLevel ?? 0,
@@ -758,15 +840,18 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
                           opacity: 255,
                         },
                       ],
-                    }))
-                  }
+                    }));
+                    setActiveLayerIdx(nextIdx);
+                  }}
                   style={{ fontSize: 11, padding: "2px 6px" }}
                 >
                   + Layer
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  data-testid="add-group-btn"
+                  onClick={() => {
+                    const nextIdx = doc.layers.length;
                     setDoc((prev) => ({
                       ...prev,
                       layers: [
@@ -776,13 +861,18 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
                           visible: true,
                           editable: true,
                           isGroup: true,
-                          childLevel: 0,
+                          layerType: 1,
+                          flags: 3,
+                          childLevel: prev.layers[activeLayerIdx]?.isGroup
+                            ? (prev.layers[activeLayerIdx].childLevel ?? 0) + 1
+                            : 0,
                           blendMode: 0,
                           opacity: 255,
                         },
                       ],
-                    }))
-                  }
+                    }));
+                    setActiveLayerIdx(nextIdx);
+                  }}
                   style={{ fontSize: 11, padding: "2px 6px" }}
                 >
                   + Group
@@ -819,25 +909,66 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
                       });
                     }}
                   />
-                  <span>{layer.isGroup ? `📁 ${layer.name}` : layer.name}</span>
-                  {!layer.isGroup && (
-                    <input
-                      type="range"
-                      min={0}
-                      max={255}
-                      value={layer.opacity}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => {
-                        const opacity = Number(e.target.value);
+                  <span>
+                    {layer.isGroup ? `📁 ${layer.name}` : layer.name}
+                    {layer.childLevel > 0 ? ` (L${layer.childLevel})` : ""}
+                  </span>
+                  <div style={{ display: "flex", gap: 2, marginLeft: "auto", alignItems: "center" }}>
+                    <button
+                      type="button"
+                      title="Outdent childLevel"
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setDoc((prev) => {
                           const layers = [...prev.layers];
-                          layers[idx] = { ...layers[idx], opacity };
+                          layers[idx] = {
+                            ...layers[idx],
+                            childLevel: Math.max(0, (layers[idx].childLevel ?? 0) - 1),
+                          };
                           return { ...prev, layers };
                         });
                       }}
-                      style={{ width: 60, marginLeft: "auto" }}
-                    />
-                  )}
+                      style={{ fontSize: 10, padding: "0 4px" }}
+                    >
+                      &lt;
+                    </button>
+                    <button
+                      type="button"
+                      title="Indent childLevel"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDoc((prev) => {
+                          const layers = [...prev.layers];
+                          layers[idx] = {
+                            ...layers[idx],
+                            childLevel: Math.min(8, (layers[idx].childLevel ?? 0) + 1),
+                          };
+                          return { ...prev, layers };
+                        });
+                      }}
+                      style={{ fontSize: 10, padding: "0 4px" }}
+                    >
+                      &gt;
+                    </button>
+                    {!layer.isGroup && (
+                      <input
+                        type="range"
+                        min={0}
+                        max={255}
+                        value={layer.opacity}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const opacity = Number(e.target.value);
+                          setDoc((prev) => {
+                            const layers = [...prev.layers];
+                            layers[idx] = { ...layers[idx], opacity };
+                            return { ...prev, layers };
+                          });
+                        }}
+                        style={{ width: 52 }}
+                      />
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -853,12 +984,22 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
               fontSize: 12,
             }}
           >
-            <strong>0x2022 Slice Pivot (50 PPU)</strong>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong>0x2022 Slice Pivot (50 PPU)</strong>
+              <button
+                type="button"
+                onClick={handleAutoDimetricFootPivot}
+                style={{ fontSize: 11, padding: "2px 6px" }}
+              >
+                Snap Foot Pivot
+              </button>
+            </div>
             <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
               <label>
                 Pivot X:
                 <input
                   type="number"
+                  data-testid="pivot-x-input"
                   value={activePivotKey?.pivot?.x ?? Math.floor(doc.width / 2)}
                   onChange={(e) => updatePivot("x", Number(e.target.value))}
                   style={{ width: 54, marginLeft: 4 }}
@@ -868,6 +1009,7 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
                 Pivot Y:
                 <input
                   type="number"
+                  data-testid="pivot-y-input"
                   value={activePivotKey?.pivot?.y ?? doc.height - 1}
                   onChange={(e) => updatePivot("y", Number(e.target.value))}
                   style={{ width: 54, marginLeft: 4 }}
@@ -875,9 +1017,18 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
               </label>
             </div>
             {unityPivotInfo && (
-              <div style={{ marginTop: 4, opacity: 0.8, fontSize: 11 }}>
-                Unity Normalized Pivot: ({unityPivotInfo.normalizedPivot.x.toFixed(2)},{" "}
-                {unityPivotInfo.normalizedPivot.y.toFixed(2)}) @ 50 PPU
+              <div
+                data-testid="unity-50ppu-readout"
+                style={{ marginTop: 4, opacity: 0.88, fontSize: 11, lineHeight: 1.4 }}
+              >
+                <div>
+                  Unity Normalized Pivot: ({unityPivotInfo.normalizedPivot.x.toFixed(2)},{" "}
+                  {unityPivotInfo.normalizedPivot.y.toFixed(2)}) @ 50 PPU
+                </div>
+                <div style={{ color: "#00f5d4" }}>
+                  World Offset (50 PPU): ({unityPivotInfo.worldOffsetUnits.x.toFixed(2)}u,{" "}
+                  {unityPivotInfo.worldOffsetUnits.y.toFixed(2)}u)
+                </div>
               </div>
             )}
           </div>

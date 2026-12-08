@@ -1,6 +1,27 @@
 import { unzlibSync, zlibSync } from "fflate";
 import type { InlineSpriteSheetSpec } from "./authoring-types";
 
+function getUtf8Decoder(): { decode(bytes: Uint8Array): string } {
+  if (typeof TextDecoder !== "undefined") {
+    const dec = new TextDecoder("utf-8");
+    return { decode: (bytes: Uint8Array) => dec.decode(bytes) };
+  }
+  return {
+    decode: (bytes: Uint8Array) =>
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"),
+  };
+}
+
+function getUtf8Encoder(): { encode(str: string): Uint8Array } {
+  if (typeof TextEncoder !== "undefined") {
+    const enc = new TextEncoder();
+    return { encode: (str: string) => enc.encode(str) };
+  }
+  return {
+    encode: (str: string) => new Uint8Array(Buffer.from(str, "utf8")),
+  };
+}
+
 export type AseColorDepth = 32 | 16 | 8;
 
 export type AseLoopDirection = "Forward" | "Reverse" | "PingPong" | "PingPongReverse";
@@ -18,6 +39,10 @@ export interface AseLayerSpec {
   visible: boolean;
   editable?: boolean;
   isGroup: boolean;
+  /** Raw Aseprite 0x2004 layerType (`0` = normal image layer, `1` = group layer). */
+  layerType?: 0 | 1;
+  /** Raw Aseprite 0x2004 16-bit flags bitmask (preserving collapsed/reference/lock flags losslessly). */
+  flags?: number;
   childLevel: number;
   blendMode: number;
   opacity: number;
@@ -123,6 +148,148 @@ export function slicePivotToUnity50Ppu(
   };
 }
 
+/**
+ * Scans an RGBA frame buffer (`width * height * 4`) for the opaque (`alpha > 0`) bounding silhouette
+ * and computes the bottom-center 2:1 dimetric foot-grounding pivot `(Math.round((minX + maxX) / 2), maxY)`.
+ * Falls back to `(Math.floor(width / 2), Math.floor(height * 0.85))` with `bounds: null` when blank.
+ */
+export function computeAutoDimetricFootPivot(
+  rgba: Uint8Array,
+  width: number,
+  height: number
+): {
+  pivotX: number;
+  pivotY: number;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+} {
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  if (width > 0 && height > 0 && rgba.length >= width * height * 4) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const alpha = rgba[(y * width + x) * 4 + 3];
+        if (alpha > 0) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+  }
+
+  if (maxX < 0 || maxY < 0) {
+    return {
+      pivotX: Math.floor(width / 2),
+      pivotY: Math.floor(height * 0.85),
+      bounds: null,
+    };
+  }
+
+  return {
+    pivotX: Math.round((minX + maxX) / 2),
+    pivotY: maxY,
+    bounds: { minX, minY, maxX, maxY },
+  };
+}
+
+/**
+ * Immutably updates (or creates) the primary `0x2022` `50 PPU` foot-pivot slice chunk on an `AsepriteDocument`.
+ */
+export function setDocumentFootPivot(
+  doc: AsepriteDocument,
+  pivotX: number,
+  pivotY: number
+): AsepriteDocument {
+  const maxX = Math.max(0, doc.width - 1);
+  const maxY = Math.max(0, doc.height - 1);
+  const clampedX = doc.width > 0 ? Math.max(0, Math.min(maxX, Math.round(pivotX))) : 0;
+  const clampedY = doc.height > 0 ? Math.max(0, Math.min(maxY, Math.round(pivotY))) : 0;
+
+  if (doc.slices.length > 0 && doc.slices[0].keys.length > 0) {
+    const nextSlices = doc.slices.map((slice, sIdx) =>
+      sIdx === 0
+        ? {
+            ...slice,
+            keys: slice.keys.map((key, kIdx) =>
+              kIdx === 0
+                ? {
+                    ...key,
+                    pivot: {
+                      x: clampedX - key.x,
+                      y: clampedY - key.y,
+                    },
+                  }
+                : key
+            ),
+          }
+        : slice
+    );
+    return {
+      ...doc,
+      pixelsPerUnit: 50,
+      slices: nextSlices,
+    };
+  }
+
+  const defaultSliceName = doc.tags?.[0]?.name?.trim() || "origin_50ppu";
+  return {
+    ...doc,
+    pixelsPerUnit: 50,
+    slices: [
+      {
+        name: defaultSliceName,
+        keys: [
+          {
+            frameNumber: 0,
+            x: 0,
+            y: 0,
+            width: doc.width,
+            height: doc.height,
+            pivot: {
+              x: clampedX,
+              y: clampedY,
+            },
+          },
+        ],
+      },
+      ...doc.slices.slice(1),
+    ],
+  };
+}
+
+/**
+ * Computes the 4 diamond vertices (`top`, `right`, `bottom`, `left`) of a 2:1 dimetric ground tile
+ * (`tileWidth x tileWidth/2`) centered on `(centerX, centerY)`.
+ */
+export function computeDimetric2to1Diamond(
+  centerX: number,
+  centerY: number,
+  tileWidth: number
+): {
+  top: { x: number; y: number };
+  right: { x: number; y: number };
+  bottom: { x: number; y: number };
+  left: { x: number; y: number };
+  tileWidth: number;
+  tileHeight: number;
+} {
+  const halfW = tileWidth / 2;
+  const tileHeight = tileWidth / 2;
+  const halfH = tileHeight / 2;
+  return {
+    top: { x: centerX, y: centerY - halfH },
+    right: { x: centerX + halfW, y: centerY },
+    bottom: { x: centerX, y: centerY + halfH },
+    left: { x: centerX - halfW, y: centerY },
+    tileWidth,
+    tileHeight,
+  };
+}
+
 export function createBlankAsepriteDocument(params?: {
   width?: number;
   height?: number;
@@ -147,6 +314,8 @@ export function createBlankAsepriteDocument(params?: {
         visible: true,
         editable: true,
         isGroup: false,
+        layerType: 0,
+        flags: 3,
         childLevel: 0,
         blendMode: 0,
         opacity: 255,
@@ -221,7 +390,7 @@ export function readAsepriteDocument(input: Uint8Array | ArrayBuffer): AsepriteD
   const transparentPaletteIndex = view.getUint8(28);
   const headerNumColors = view.getUint16(32, true) || 256;
 
-  const decoder = new TextDecoder("utf-8");
+  const decoder = getUtf8Decoder();
   const palette: AsePaletteColor[] = Array.from({ length: Math.max(headerNumColors, 256) }, (_, i) => ({
     r: 0,
     g: 0,
@@ -271,17 +440,20 @@ export function readAsepriteDocument(input: Uint8Array | ArrayBuffer): AsepriteD
 
       if (chunkType === CHUNK_LAYER) {
         const flags = view.getUint16(dStart, true);
-        const layerType = view.getUint16(dStart + 2, true);
+        const layerTypeRaw = view.getUint16(dStart + 2, true);
         const childLevel = view.getUint16(dStart + 4, true);
         const blendMode = view.getUint16(dStart + 10, true);
         const opacity = view.getUint8(dStart + 12);
         const nameLen = view.getUint16(dStart + 16, true);
         const name = decoder.decode(bytes.subarray(dStart + 18, dStart + 18 + nameLen));
+        const normalizedLayerType: 0 | 1 = layerTypeRaw === 1 ? 1 : 0;
         layers.push({
           name,
           visible: (flags & 1) !== 0,
           editable: (flags & 2) !== 0,
-          isGroup: layerType === 1,
+          isGroup: normalizedLayerType === 1,
+          layerType: normalizedLayerType,
+          flags,
           childLevel,
           blendMode,
           opacity,
@@ -582,7 +754,7 @@ function findNearestPaletteIndex(
  * Round-trips losslessly with both `readAsepriteDocument` AND `parseAsepriteBuffer` (`aseprite-importer.ts`).
  */
 export function writeAsepriteDocument(doc: AsepriteDocument): Uint8Array {
-  const encoder = new TextEncoder();
+  const encoder = getUtf8Encoder();
   const colorDepth: AseColorDepth = doc.colorDepth ?? 32;
   const palette =
     doc.palette && doc.palette.length > 0 ? doc.palette.slice(0, 256) : DEFAULT_SPELLSOURCE_PALETTE;
@@ -627,14 +799,18 @@ export function writeAsepriteDocument(doc: AsepriteDocument): Uint8Array {
       chunkBuilder.pushChunk(CHUNK_PALETTE, palPayload);
       numChunks++;
 
-      // 2. 0x2004 Layer Chunks (preserving nested groups via layerType=1 & childLevel)
+      // 2. 0x2004 Layer Chunks (preserving nested groups via layerType=0|1, childLevel & flags)
       for (const layer of doc.layers) {
         const nameBytes = encoder.encode(layer.name);
         const lPayload = new Uint8Array(18 + nameBytes.byteLength);
         const lDv = new DataView(lPayload.buffer);
-        const flags = (layer.visible ? 1 : 0) | (layer.editable !== false ? 2 : 0);
-        lDv.setUint16(0, flags, true);
-        lDv.setUint16(2, layer.isGroup ? 1 : 0, true);
+        const preservedUpperFlags = (layer.flags ?? 0) & ~0x3;
+        const flags =
+          preservedUpperFlags | (layer.visible ? 1 : 0) | (layer.editable !== false ? 2 : 0);
+        const resolvedIsGroup =
+          layer.layerType !== undefined ? layer.layerType === 1 : Boolean(layer.isGroup);
+        lDv.setUint16(0, flags & 0xffff, true);
+        lDv.setUint16(2, resolvedIsGroup ? 1 : 0, true);
         lDv.setUint16(4, layer.childLevel ?? 0, true);
         lDv.setUint16(6, 0, true);
         lDv.setUint16(8, 0, true);
@@ -736,7 +912,9 @@ export function writeAsepriteDocument(doc: AsepriteDocument): Uint8Array {
     // 5. 0x2005 Cel Chunks
     for (const cel of frame.cels) {
       const layer = doc.layers[cel.layerIndex];
-      if (layer?.isGroup) continue;
+      const layerIsGroup =
+        layer !== undefined && (layer.layerType !== undefined ? layer.layerType === 1 : layer.isGroup);
+      if (layerIsGroup) continue;
 
       if (cel.linkedFrame !== undefined && cel.linkedFrame !== f) {
         const cPayload = new Uint8Array(18);
@@ -836,10 +1014,12 @@ export function writeAsepriteDocument(doc: AsepriteDocument): Uint8Array {
 
 export function isLayerHierarchyVisible(layers: AseLayerSpec[], layerIdx: number): boolean {
   const layer = layers[layerIdx];
-  if (!layer || !layer.visible || layer.isGroup) return false;
+  if (!layer || !layer.visible) return false;
+  const layerIsGroup = layer.layerType !== undefined ? layer.layerType === 1 : layer.isGroup;
+  if (layerIsGroup) return false;
   let currentLevel = layer.childLevel;
   for (let i = layerIdx - 1; i >= 0 && currentLevel > 0; i--) {
-    if (layers[i].childLevel === currentLevel - 1) {
+    if (layers[i].childLevel < currentLevel) {
       if (!layers[i].visible) return false;
       currentLevel = layers[i].childLevel;
     }
