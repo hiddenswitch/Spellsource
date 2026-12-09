@@ -1,0 +1,26 @@
+# Spellsource (`https://spellsource.com`)
+
+> Spellsource is an open-source multiplayer tactical card battle game and AI-assisted card, pixel-art, and Rogue Run authoring studio operated by Hidden Switch, Inc. (`https://hiddenswitch.com`). Play immediately in the browser via Unity WebGL, on Steam (Windows & macOS), or on iOS and Android.
+
+## Play, Create & Explore
+
+- [Spellsource Home](https://spellsource.com/): Overview, live browser launch, custom card authoring highlights, and open-source engine links.
+- [Play in Browser](https://spellsource.com/game): Full-screen Unity WebGL client with instant guest sessions and cross-platform OIDC sign-in (`login.spellsource.com`).
+- [Authoring Studio](https://spellsource.com/authoring): Conversational CardDesc architect, pixel-art sprite studio, `.aseprite` editor, spreadsheet bulk set editor, isolated JDK sandbox JUnit tests, and instant Unity WebGL playtesting.
+- [Visual Card Editor](https://spellsource.com/card-editor): Blockly visual card script editor for creating custom minions, spells, weapons, and triggers.
+- [Card Collection & Deck Builder](https://spellsource.com/collection): Browse collectible cards across all Spellsource hero classes and build decks.
+- [Download & Platforms](https://spellsource.com/download): Browser WebGL, Steam beta for Windows and macOS, Apple TestFlight for iOS, and Android testing instructions.
+- [Explore Hub](https://spellsource.com/home): Quick navigation to Download, Card Editor, Collection, and Wiki.
+
+## Lore, Documentation & Open Source
+
+- [Spellsource World Wiki](https://spellsource.com/wiki): Gameplay guides (`How_to_Play`, `Building_a_Deck`, `Keywords`) and world lore.
+- [What's New](https://spellsource.com/whats-new): Release notes and balance/engine changelog.
+- [Contribute](https://spellsource.com/contribute): Guide for contributing code, cards, lore, and art on [GitHub (`hiddenswitch/Spellsource`)](https://github.com/hiddenswitch/Spellsource).
+- [Credits](https://spellsource.com/credits): Acknowledgements and contributors.
+
+## Legal & Privacy
+
+- [Privacy Policy](https://spellsource.com/privacy): How Hidden Switch, Inc. processes account, gameplay, social, authoring studio, and analytics data, and how to exercise GDPR, UK GDPR, and CCPA/CPRA rights.
+- [Data Protection Agreement (DPA)](https://spellsource.com/dpa): GDPR Article 28 and CCPA/CPRA Service Provider terms, security measures, authorized subprocessors, and Standard Contractual Clauses (SCCs).
+- [Delete Your Spellsource Account](https://spellsource.com/delete-account): Step-by-step instructions to permanently delete a Spellsource account and associated player data.

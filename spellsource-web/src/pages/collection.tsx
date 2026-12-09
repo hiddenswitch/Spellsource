@@ -7,7 +7,6 @@ import { DeckFragment, CreateDeckDocument, GetCatalogueCardsDocument, GetDeckDoc
 import React, { createContext, FunctionComponent, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import Collection, { textDecorationStyle } from "../components/collection/collection";
-import Head from "next/head";
 import { Col, Container, Dropdown, Offcanvas, OffcanvasBody, Row } from "react-bootstrap";
 import { Button } from "../components/typed-bootstrap";
 import _ from "lodash";
@@ -112,10 +111,7 @@ export default () => {
   const [show, setShow] = useState(false);
 
   return (
-    <PublicSiteLayout title="Spellsource Collection">
-      <Head>
-        <title>Spellsource Cards</title>
-      </Head>
+    <PublicSiteLayout>
       <PublicPageHeader eyebrow="Card library" title="Collection" />
       <DndProvider backend={HTML5Backend}>
         <CardCache.Provider value={cache}>

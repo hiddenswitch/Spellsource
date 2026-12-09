@@ -9,7 +9,6 @@ import { fixArt } from "../lib/json-transforms";
 import { keyBy } from "lodash";
 import { Card, GeneratedArtFragment, GetCardsQuery, GetGeneratedArtQuery, GetCardsDocument, GetCatalogueCardsDocument, GetGeneratedArtDocument, SaveGeneratedArtDocument , SaveGeneratedArtMutation, SaveGeneratedArtMutationVariables} from "../__generated__/client";
 import { useSession } from "next-auth/react";
-import Head from "next/head";
 import { Spinner } from "react-bootstrap";
 import CardEditorWorkspace from "../components/card-editor-workspace";
 import SpellsourceRenderer from "../lib/spellsource-renderer";
@@ -93,9 +92,6 @@ const CardEditor = (props: InferGetStaticPropsType<typeof getStaticProps>) => {
 
   return (
     <Layout>
-      <Head>
-        <title>Spellsource Card Editor</title>
-      </Head>
       <BlocklyDataContext.Provider
         value={{
           ...props,

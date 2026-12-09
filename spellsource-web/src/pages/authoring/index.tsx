@@ -1,10 +1,10 @@
-import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
 import { gql } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
 import { signIn, useSession } from "next-auth/react";
+import Seo from "../../components/seo";
 import type { AuthoringProject, ProjectScope } from "../../lib/authoring-types";
 
 const LIST_AUTHORING_PROJECTS_GQL = gql`
@@ -133,13 +133,7 @@ const AuthoringHubPage: React.FC = () => {
 
   return (
     <>
-      <Head>
-        <title>Spellsource Authoring Studio</title>
-        <meta
-          name="description"
-          content="Conversational card, pixel-art, hero set, and Rogue Run encounter authoring workspace for Spellsource."
-        />
-      </Head>
+      <Seo />
 
       <div
         style={{
@@ -397,6 +391,38 @@ const AuthoringHubPage: React.FC = () => {
               </div>
             )}
           </section>
+
+          <footer
+            style={{
+              marginTop: 40,
+              paddingTop: 18,
+              borderTop: "1px solid #262b47",
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              gap: "8px 18px",
+              fontSize: 12,
+              opacity: 0.78,
+            }}
+          >
+            <a href="https://hiddenswitch.com/" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+              © {new Date().getFullYear()} Hidden Switch, Inc.
+            </a>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 16px" }}>
+              <Link href="/privacy" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+                Privacy Policy
+              </Link>
+              <Link href="/dpa" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+                Data Protection Agreement
+              </Link>
+              <Link href="/contribute" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+                Contribute
+              </Link>
+              <a href="https://discord.gg/HmbESh2" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+                Discord
+              </a>
+            </div>
+          </footer>
         </div>
       </div>
     </>

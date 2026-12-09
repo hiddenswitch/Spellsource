@@ -4,7 +4,7 @@ import Footer from "./footer";
 import * as styles from "./creative-layout.module.scss";
 import Link from "next/link";
 import { AuthButton } from "./auth-button";
-import Head from "next/head";
+import Seo, { SeoProps } from "./seo";
 import { use100vh } from "react-div-100vh";
 import cx from "classnames";
 
@@ -38,14 +38,25 @@ export const pages = [
   </li>,
 ];
 
-export default ({ children, className, style }: PropsWithChildren<{ className?: string; style?: CSSProperties }>) => {
+export default ({
+  children,
+  className,
+  style,
+  title,
+  description,
+  seo,
+}: PropsWithChildren<{
+  className?: string;
+  style?: CSSProperties;
+  title?: string;
+  description?: string;
+  seo?: SeoProps;
+}>) => {
   const height = use100vh() ?? 1000;
 
   return (
     <div className={styles.container} style={{ minHeight: height }}>
-      <Head>
-        <title>Spellsource</title>
-      </Head>
+      <Seo title={title} description={description} {...seo} />
       <Header pages={pages} />
       <div className={cx("flex-grow-1", "d-flex", "flex-column", "position-relative", className)} style={style}>
         {children}

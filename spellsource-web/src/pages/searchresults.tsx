@@ -30,7 +30,7 @@ const SearchResults = () => {
 
   if (results.length === 0) {
     return (
-      <PublicSiteLayout title="Search Spellsource">
+      <PublicSiteLayout title="Search Spellsource" noindex>
         <PublicPageHeader eyebrow="Card library" title="Search results" />
         <ContentPanel variant="document">
           <EmptyState title="Nothing found">No cards match “{query}”. Try a different name or keyword.</EmptyState>
@@ -39,7 +39,7 @@ const SearchResults = () => {
     );
   } else {
     return (
-      <PublicSiteLayout title="Search Spellsource">
+      <PublicSiteLayout title="Search Spellsource" noindex>
         <PublicPageHeader eyebrow="Card library" title="Search results" />
         <ContentPanel variant="document">
           <p>Showing search results for "{query}":</p>

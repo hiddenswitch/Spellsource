@@ -14,7 +14,7 @@ export default ({ data }: InferGetStaticPropsType<typeof getStaticProps>) => {
   const content = useReactForHtml(data?.contentHtml);
 
   return (
-    <PublicSiteLayout title="Contribute to Spellsource">
+    <PublicSiteLayout>
       <PublicPageHeader eyebrow="Open source" title="Contribute" />
       <ContentPanel variant="document" className="markdown">
         {content}

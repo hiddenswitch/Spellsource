@@ -5,6 +5,8 @@ import { useRouter } from "next/router";
 import React, { useMemo, useState } from "react";
 import UnityAuthoringEmbed from "../../components/authoring/UnityAuthoringEmbed";
 import CardDisplay from "../../components/collection/card-display";
+import Seo from "../../components/seo";
+import { SPELLSOURCE_ORIGIN } from "../../lib/seo";
 import type {
   AuthoringCardEntry,
   AuthoringLiveSession,
@@ -156,7 +158,11 @@ export const getServerSideProps: GetServerSideProps<TryCardPageProps> = async (c
   const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
   const viewerAuthenticated = Boolean(userSub);
 
-  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const rawBase = baseUrl.replace(/\/+$/, "");
+  const cleanBase =
+    rawBase === "http://localhost:3000" && process.env.NODE_ENV === "production"
+      ? SPELLSOURCE_ORIGIN
+      : rawBase;
 
   if (projectId) {
     const gqlClient = new AuthoringGraphQLDataClient(
@@ -333,9 +339,7 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
   if (accessDenied || !cardDesc) {
     return (
       <>
-        <Head>
-          <title>Private or Unavailable Card — Spellsource</title>
-        </Head>
+        <Seo title="Private or Unavailable Card | Spellsource" noindex />
         <div
           data-testid="shared-card-access-denied"
           style={{
@@ -560,23 +564,16 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
 
   return (
     <>
+      <Seo
+        title={titleText}
+        description={summaryText}
+        canonicalUrl={canonicalUrl}
+        image={ogImageUrl}
+        imageWidth={600}
+        imageHeight={840}
+      />
       <Head>
-        <title>{titleText}</title>
-        <link rel="canonical" href={canonicalUrl} />
-        <meta name="description" content={summaryText} />
-        <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="Spellsource" />
-        <meta property="og:title" content={titleText} />
-        <meta property="og:description" content={summaryText} />
-        <meta property="og:image" content={ogImageUrl} />
-        <meta property="og:image:type" content="image/png" />
-        <meta property="og:image:width" content="600" />
-        <meta property="og:image:height" content="840" />
-        <meta property="og:url" content={canonicalUrl} />
-        <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content={titleText} />
-        <meta name="twitter:description" content={summaryText} />
-        <meta name="twitter:image" content={ogImageUrl} />
+        <meta key="og:image:type" property="og:image:type" content="image/png" />
       </Head>
 
       <div
@@ -1030,6 +1027,32 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
               )}
             </div>
           )}
+
+          <footer
+            style={{
+              marginTop: 32,
+              paddingTop: 16,
+              borderTop: "1px solid #262b47",
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              gap: "8px 18px",
+              fontSize: 12,
+              opacity: 0.78,
+            }}
+          >
+            <a href="https://hiddenswitch.com/" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+              © {new Date().getFullYear()} Hidden Switch, Inc.
+            </a>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 16px" }}>
+              <Link href="/privacy" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+                Privacy Policy
+              </Link>
+              <Link href="/dpa" style={{ color: "#cfd5f0", textDecoration: "none" }}>
+                Data Protection Agreement
+              </Link>
+            </div>
+          </footer>
         </div>
       </div>
     </>

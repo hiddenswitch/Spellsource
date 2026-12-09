@@ -8,11 +8,11 @@ function Footer({ pages }: { pages?: any }) {
   const year = new Date().getFullYear();
 
   return (
-    <div className={styles.navbarFooter}>
+    <footer className={styles.navbarFooter}>
       <Container className={styles.footer}>
         <Row className={cx("justify-content-around", "w-100")}>
           <Col xs={"auto"}>
-            <a href="https://hiddenswitch.com/">{year} HiddenSwitch, Inc</a>
+            <a href="https://hiddenswitch.com/">© {year} Hidden Switch, Inc.</a>
           </Col>
           <Col xs={"auto"}>
             <a href="/javadoc">Developer API</a>
@@ -21,14 +21,17 @@ function Footer({ pages }: { pages?: any }) {
             <Link href="https://discord.gg/HmbESh2">Discord</Link>
           </Col>
           <Col xs={"auto"}>
-            <Link href="/privacy">Privacy</Link>
+            <Link href="/privacy">Privacy Policy</Link>
+          </Col>
+          <Col xs={"auto"}>
+            <Link href="/dpa">Data Protection Agreement</Link>
           </Col>
           <Col xs={"auto"}>
             <Link href="/contribute">Contribute</Link>
           </Col>
         </Row>
       </Container>
-    </div>
+    </footer>
   );
 }
 

@@ -3,7 +3,7 @@ import React from "react";
 import PublicSiteLayout, { ContentPanel, PublicPageHeader } from "../components/public-site-layout";
 
 export default () => (
-  <PublicSiteLayout title="Page not found">
+  <PublicSiteLayout title="Page not found" noindex>
     <PublicPageHeader eyebrow="Lost in the islands" title="Page not found" />
     <ContentPanel variant="document">
       <p>The requested page could not be found.</p>

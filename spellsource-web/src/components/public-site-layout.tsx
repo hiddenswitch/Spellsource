@@ -1,7 +1,7 @@
-import Head from "next/head";
 import React, { PropsWithChildren, ReactNode } from "react";
 import Header from "./header";
 import Footer from "./footer";
+import Seo, { SeoProps } from "./seo";
 import { pages } from "./creative-layout";
 import * as styles from "./public-site-layout.module.scss";
 
@@ -36,12 +36,35 @@ export const EmptyState = ({ title, children }: PropsWithChildren<{ title: strin
   </div>
 );
 
-export default function PublicSiteLayout({ children, title = "Spellsource" }: PropsWithChildren<{ title?: string }>) {
+export default function PublicSiteLayout({
+  children,
+  title,
+  description,
+  noindex,
+  type,
+  image,
+  imageAlt,
+  schema,
+}: PropsWithChildren<{
+  title?: string;
+  description?: string;
+  noindex?: boolean;
+  type?: SeoProps["type"];
+  image?: string;
+  imageAlt?: string;
+  schema?: SeoProps["schema"];
+}>) {
   return (
     <div className={`${styles.site} public-site`}>
-      <Head>
-        <title>{title}</title>
-      </Head>
+      <Seo
+        title={title}
+        description={description}
+        noindex={noindex}
+        type={type}
+        image={image}
+        imageAlt={imageAlt}
+        schema={schema}
+      />
       <Header pages={pages} />
       <main className="flex-grow-1">{children}</main>
       <Footer pages={pages} />

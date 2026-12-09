@@ -26,10 +26,23 @@ const CardProperties = (props: { card: CardDef }) => {
   );
 };
 
-export default function CardTemplate({ data }: { data: { card: CardDef } }) {
-  const { card } = data; // data.card holds your post data
+export default function CardTemplate({ data }: { data: { card?: CardDef } }) {
+  const { card } = data;
+  const stats = card ? cardStats(card) : undefined;
+  const cardTitle = card?.name ? `${card.name} | Spellsource Card` : "Card Library | Spellsource";
+  const cardDescription = card
+    ? [
+        `${card.name} (${card.baseManaCost ?? 0} Mana${card.rarity ? ` ${card.rarity}` : ""}${
+          card.type ? ` ${card.type}` : ""
+        }${stats?.length ? `, ${stats.join(", ")}` : ""}).`,
+        card.description,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "Inspect Spellsource card stats, mana cost, rarity, artwork, and rules text.";
+
   return (
-    <PublicSiteLayout title={card?.name ?? "Card"}>
+    <PublicSiteLayout title={cardTitle} description={cardDescription}>
       <PublicPageHeader eyebrow="Card library" title={card?.name ?? "Card"} />
       <ContentPanel variant="document">{card && <CardProperties card={card} />}</ContentPanel>
     </PublicSiteLayout>

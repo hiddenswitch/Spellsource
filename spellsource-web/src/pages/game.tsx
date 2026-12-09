@@ -1,6 +1,6 @@
-import Head from "next/head";
 import { useEffect, useRef, useState, type FunctionComponent } from "react";
 
+import Seo from "../components/seo";
 import { resolveLegacyBuild, type UnityBuild } from "../lib/webgl-build";
 import { trackSpellsourceEvent } from "../components/GoogleAnalytics";
 
@@ -134,15 +134,7 @@ const GamePage: FunctionComponent = () => {
 
   return (
     <>
-      <Head>
-        <title>Spellsource — Play</title>
-        <link rel="canonical" href="https://spellsource.com/game" />
-        <meta name="description" content="Play Spellsource in your browser." />
-        <meta
-          name="viewport"
-          content="width=device-width, height=device-height, initial-scale=1, user-scalable=no, viewport-fit=cover"
-        />
-      </Head>
+      <Seo viewport="width=device-width, height=device-height, initial-scale=1, user-scalable=no, viewport-fit=cover" />
       <style jsx global>{`
         html,
         body,

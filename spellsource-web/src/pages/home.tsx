@@ -39,7 +39,7 @@ const Rectangle: FunctionComponent<{
 
 export default () => {
   return (
-    <PublicSiteLayout title="Explore Spellsource">
+    <PublicSiteLayout>
       <PublicPageHeader eyebrow="Spellsource" title="Find your next route.">
         <p>Play, create, collect, and explore a community-built card game world.</p>
       </PublicPageHeader>

@@ -10,7 +10,7 @@ import * as styles from "../components/public-site-layout.module.scss";
 
 const Download = () => {
   return (
-    <PublicSiteLayout title="Play Spellsource">
+    <PublicSiteLayout>
       <PublicHero eyebrow="Play Spellsource" title="Choose your next adventure." image="/static/assets/gradient-section-2.png">
         <p>Play in your browser, install the Steam beta on Windows or macOS, or join the mobile beta.</p>
       </PublicHero>

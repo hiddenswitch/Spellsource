@@ -1,4 +1,4 @@
-import Head from "next/head";
+import Seo from "../../components/seo";
 import { assignCardArt, contentAddressedArtHash } from "../../lib/assigned-card-art";
 import Link from "next/link";
 import { useRouter } from "next/router";
@@ -472,9 +472,7 @@ const AuthoringWorkspacePage: React.FC = () => {
 
   return (
     <>
-      <Head>
-        <title>{project.title} — Spellsource Authoring</title>
-      </Head>
+      <Seo title={`${project.title} | Spellsource Authoring`} noindex />
 
       <div
         style={{
