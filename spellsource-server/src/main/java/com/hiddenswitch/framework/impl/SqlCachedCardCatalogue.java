@@ -157,6 +157,32 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 		});
 	}
 
+	public static String currentContentVersion() {
+		return await(Environment.sqlClient().query(
+				"select version::text from spellsource.content_clock where singleton").execute())
+				.iterator().next().getString(0);
+	}
+
+	public static ListCardCatalogue atContentVersion(String version) {
+		var base = getBaseGitCatalogue(Environment.getSpellsourceUserId());
+		var catalogue = new ListCardCatalogue();
+		catalogue.copyFrom(base);
+		var rows = await(Environment.sqlClient().preparedQuery(
+				"select card_id, card_script, created_by from spellsource.published_cards_at($1::text::numeric) order by card_id collate \"C\"")
+				.execute(io.vertx.sqlclient.Tuple.of(version)));
+		var descriptions = new ArrayList<CardDesc>();
+		for (var row : rows) {
+			var desc = row.getJsonObject("card_script").put("id", row.getString("card_id")).mapTo(CardDesc.class);
+			if (desc.getAttributes() == null) desc.setAttributes(new AttributeMap());
+			desc.getAttributes().put(Attribute.CREATED_BY_USER_ID, row.getString("created_by"));
+			desc.getAttributes().put(Attribute.PUBLISHED, true);
+			desc.getAttributes().put(Attribute.ARCHIVED, false);
+			descriptions.add(desc);
+		}
+		catalogue.loadCards(descriptions);
+		return catalogue;
+	}
+
 	public void invalidateAllAndRefresh() {
 		if (!Thread.currentThread().isVirtual()) {
 			throw new IllegalStateException("must run in virtual");

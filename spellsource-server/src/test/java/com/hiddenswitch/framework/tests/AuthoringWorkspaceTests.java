@@ -641,6 +641,35 @@ public class AuthoringWorkspaceTests {
 			var migrateRes = flyway.migrate();
 			assertTrue(migrateRes.migrationsExecuted > 0, "Expected Flyway SQL migrations including V19 to execute");
 
+			try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password"); var st = conn.createStatement()) {
+				conn.setAutoCommit(false);
+				st.execute("""
+						insert into spellsource.cards(id, created_by, card_script, is_published)
+						values ('history_a','user-a-uuid-0001','{"baseManaCost":2}',true),
+						       ('history_b','user-a-uuid-0001','{"baseManaCost":3}',true)
+						""");
+				conn.commit();
+				try (var rs = st.executeQuery("select version from spellsource.content_clock")) {
+					assertTrue(rs.next());
+					assertEquals(2, rs.getInt(1));
+				}
+				st.execute("delete from spellsource.published_cards where id='history_a'");
+				st.execute("set constraints all immediate");
+				conn.rollback();
+				st.execute("delete from spellsource.published_cards where id='history_b'");
+				conn.commit();
+				try (var rs = st.executeQuery("""
+						select (select count(*) from spellsource.published_cards_at(2) where card_id like 'history_%'),
+						       (select count(*) from spellsource.published_cards_at(3) where card_id like 'history_%'),
+						       version from spellsource.content_clock
+						""")) {
+					assertTrue(rs.next());
+					assertEquals(2, rs.getInt(1));
+					assertEquals(1, rs.getInt(2));
+					assertEquals(3, rs.getInt(3));
+				}
+			}
+
 			// Verify all 11 authoring_* tables have BOTH relrowsecurity AND relforcerowsecurity enabled!
 			try (Connection conn = DriverManager.getConnection(jdbcUrl, "admin", "password");
 			     PreparedStatement ps = conn.prepareStatement("""
@@ -814,8 +843,8 @@ public class AuthoringWorkspaceTests {
 					}
 				}
 
-				// Third edit referencing stale base rev2 and colliding on `baseAttack` -> MUST return structured CONFLICT!
-				JsonObject conflictRes = callCommitPatch(conn, projectAId, rev2Id, new JsonObject()
+				// A later write to baseAttack wins, preserving the independently edited description.
+				JsonObject lastWrite = callCommitPatch(conn, projectAId, rev2Id, new JsonObject()
 						.put("minion_pyro_adept", new JsonObject()
 								.put("cardDesc", new JsonObject()
 										.put("name", "Pyro Adept")
@@ -824,9 +853,17 @@ public class AuthoringWorkspaceTests {
 										.put("baseAttack", 9)
 										.put("baseHp", 4)
 										.put("description", "Vanilla."))));
-				assertFalse(conflictRes.getBoolean("applied"));
-				assertTrue(conflictRes.getJsonArray("conflicts_json").encode().contains("baseAttack"),
-						"Expected structured conflict on baseAttack: " + conflictRes.encode());
+				assertTrue(lastWrite.getBoolean("applied"));
+				rev4Id = UUID.fromString(lastWrite.getString("new_revision_id"));
+				try (var ps = conn.prepareStatement("select cards_map->'minion_pyro_adept'->'cardDesc' from spellsource.authoring_revisions where id=?")) {
+					ps.setObject(1, rev4Id);
+					try (var rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						var card = new JsonObject(rs.getString(1));
+						assertEquals(9, card.getInteger("baseAttack"));
+						assertEquals("Opener: Deal 2 damage.", card.getString("description"));
+					}
+				}
 
 				// Bulk Recode Batch: create -> apply -> revert (bit-exact restoration!)
 				UUID batchId;
