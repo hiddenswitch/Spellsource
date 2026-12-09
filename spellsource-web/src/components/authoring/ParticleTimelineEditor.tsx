@@ -908,8 +908,8 @@ export function simulateParticlePreviewAtTime(
       if (steppedT <= flightDuration + 0.1) {
         const u = Math.min(1, Math.max(0, steppedT / flightDuration));
         const arcHeight = (node.missileView?.m_Height ?? 0.9) * 38;
-        const headX = casterX + (targetX - casterX) * u;
-        const headY = casterY + (targetY - casterY) * u - Math.sin(u * Math.PI) * arcHeight;
+        const _headX = casterX + (targetX - casterX) * u;
+        const _headY = casterY + (targetY - casterY) * u - Math.sin(u * Math.PI) * arcHeight;
         const trailSteps = Math.max(3, Math.min(10, Math.round((rate || 12) * 0.35)));
         for (let s = 0; s < trailSteps; s++) {
           const lagU = Math.max(0, u - s * 0.06);

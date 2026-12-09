@@ -2,10 +2,14 @@ import Seo from "../../components/seo";
 import { assignCardArt, contentAddressedArtHash } from "../../lib/assigned-card-art";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import ChatPane from "../../components/authoring/ChatPane";
+import type {
+  AuthoringChatThreadSummary,
+  AuthoringSavedProjectOption,
+} from "../../components/authoring/ConversationSwitcherBar";
 import CodeMirrorEditor, { SideBySideCardDiff } from "../../components/authoring/CodeMirrorEditor";
 import { Buffer } from "buffer";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
@@ -16,6 +20,8 @@ import SpreadsheetBulkEditor from "../../components/authoring/SpreadsheetBulkEdi
 import StyleSheetBatchPanel from "../../components/authoring/StyleSheetBatchPanel";
 import UnityAuthoringEmbed, {
   dispatchUnityBridgeCommand,
+  type SideCanvasDockMode,
+  type UnityAuthoringCanvasHandle,
   type UnityAuthoringMode,
 } from "../../components/authoring/UnityAuthoringEmbed";
 import {
@@ -56,6 +62,13 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [snapshots, setSnapshots] = useState<AuthoringGameSnapshot[]>([]);
   const [previewMode, setPreviewMode] = useState<UnityAuthoringMode>("card_preview");
   const [activeTab, setActiveTab] = useState<RightWorkspaceTab>("inspector");
+  const [sideCanvasPreference, setSideCanvasPreference] = useState<"docked" | "collapsed">(
+    "docked"
+  );
+  const webglCanvasRef = useRef<UnityAuthoringCanvasHandle>(null);
+  const [threads, setThreads] = useState<AuthoringChatThreadSummary[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>("");
+  const [savedProjects, setSavedProjects] = useState<AuthoringSavedProjectOption[]>([]);
   const [selectedCardKey, setSelectedCardKey] = useState<string>("");
   const [jsonDraft, setJsonDraft] = useState<string>("");
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -102,10 +115,24 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
     setLoadError(null);
     const json = (await res.json()) as {
-      project: AuthoringProject;
+      project: AuthoringProject & { threads?: AuthoringChatThreadSummary[] };
       snapshots: AuthoringGameSnapshot[];
+      threads?: AuthoringChatThreadSummary[];
     };
     setProject(json.project);
+    const defaultThreadId = json.project.chatThread?.id ?? json.project.id;
+    const initialThreads =
+      json.threads ??
+      json.project.threads ?? [
+        {
+          id: defaultThreadId,
+          projectId: json.project.id,
+          title: "Main Conversation",
+          isArchived: false,
+        },
+      ];
+    setThreads((prev) => (prev.length > 0 && prev[0]?.projectId === json.project.id ? prev : initialThreads));
+    setActiveThreadId((prev) => prev || defaultThreadId);
     const savedBadges = json.project.chatThread?.generationContextJson?.badges ?? {};
     setArtGallery(live => [
       ...live.filter(item => !savedBadges[item.badge]),
@@ -129,6 +156,55 @@ const AuthoringWorkspacePage: React.FC = () => {
   useEffect(() => {
     void loadProject();
   }, [loadProject]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+
+    // Fetch saved projects for project switcher
+    fetch("/api/authoring/projects")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { projects?: AuthoringProject[] } | null) => {
+        if (!cancelled && Array.isArray(d?.projects)) {
+          setSavedProjects(
+            d!.projects.map((p) => ({ id: p.id, title: p.title, scope: p.scope }))
+          );
+        }
+      })
+      .catch(() => undefined);
+
+    // Fetch multi-conversation threads via list_threads action (gracefully falls back to client state)
+    fetch("/api/authoring/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        operation: "list_threads",
+        action: "list_threads",
+        projectId,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            threads?: AuthoringChatThreadSummary[];
+            activeThreadId?: string;
+          } | null
+        ) => {
+          if (!cancelled && Array.isArray(d?.threads) && d!.threads.length > 0) {
+            setThreads(d!.threads);
+            if (d!.activeThreadId) {
+              setActiveThreadId(d!.activeThreadId);
+            }
+          }
+        }
+      )
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   useEffect(() => {
     fetch("/api/authoring/chat")
@@ -198,9 +274,165 @@ const AuthoringWorkspacePage: React.FC = () => {
     [projectId]
   );
 
+  const resolvedThreadId = activeThreadId || project?.chatThread?.id || project?.id || "";
+
+  const handleSelectThread = useCallback(
+    async (nextThreadId: string) => {
+      setActiveThreadId(nextThreadId);
+      if (!project) return;
+      try {
+        const res = await fetch("/api/authoring/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            operation: "switch_thread",
+            action: "switch_thread",
+            projectId: project.id,
+            threadId: nextThreadId,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            threads?: AuthoringChatThreadSummary[];
+            activeThreadId?: string;
+          };
+          if (Array.isArray(data.threads) && data.threads.length > 0) {
+            setThreads(data.threads);
+          }
+        }
+      } catch {
+        // Client-state fallback already updated activeThreadId
+      }
+    },
+    [project]
+  );
+
+  const handleCreateThread = useCallback(
+    async (requestedTitle?: string) => {
+      if (!project) return;
+      const fallbackTitle =
+        requestedTitle?.trim() || `Conversation ${threads.length + 1}`;
+      try {
+        const res = await fetch("/api/authoring/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            operation: "create_thread",
+            action: "create_thread",
+            projectId: project.id,
+            title: fallbackTitle,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            thread?: AuthoringChatThreadSummary;
+            threads?: AuthoringChatThreadSummary[];
+          };
+          if (Array.isArray(data.threads) && data.threads.length > 0) {
+            setThreads(data.threads);
+            if (data.thread?.id) {
+              setActiveThreadId(data.thread.id);
+              return;
+            }
+          } else if (data.thread?.id) {
+            setThreads((prev) => [...prev, data.thread!]);
+            setActiveThreadId(data.thread.id);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to client-state creation
+      }
+
+      const clientThread: AuthoringChatThreadSummary = {
+        id: `thread-${project.id}-${Date.now()}`,
+        projectId: project.id,
+        title: fallbackTitle,
+        isArchived: false,
+        createdAt: new Date().toISOString(),
+      };
+      setThreads((prev) => [...prev, clientThread]);
+      setActiveThreadId(clientThread.id);
+    },
+    [project, threads.length]
+  );
+
+  const handleRenameThread = useCallback(
+    async (targetThreadId: string, nextTitle: string) => {
+      setThreads((prev) =>
+        prev.map((t) => (t.id === targetThreadId ? { ...t, title: nextTitle } : t))
+      );
+      if (!project) return;
+      try {
+        const res = await fetch("/api/authoring/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            operation: "rename_thread",
+            action: "rename_thread",
+            projectId: project.id,
+            threadId: targetThreadId,
+            title: nextTitle,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { threads?: AuthoringChatThreadSummary[] };
+          if (Array.isArray(data.threads) && data.threads.length > 0) {
+            setThreads(data.threads);
+          }
+        }
+      } catch {
+        // Optimistic client rename retained
+      }
+    },
+    [project]
+  );
+
+  const handleArchiveThread = useCallback(
+    async (targetThreadId: string) => {
+      setThreads((prev) => {
+        const updated = prev.map((t) =>
+          t.id === targetThreadId ? { ...t, isArchived: true } : t
+        );
+        const remaining = updated.filter((t) => !t.isArchived);
+        if (remaining.length === 0) {
+          const fresh: AuthoringChatThreadSummary = {
+            id: `thread-${project?.id ?? "proj"}-${Date.now()}`,
+            projectId: project?.id,
+            title: "New Conversation",
+            isArchived: false,
+          };
+          setActiveThreadId(fresh.id);
+          return [...updated, fresh];
+        }
+        if (targetThreadId === resolvedThreadId) {
+          setActiveThreadId(remaining[0].id);
+        }
+        return updated;
+      });
+
+      if (!project) return;
+      try {
+        await fetch("/api/authoring/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            operation: "archive_thread",
+            action: "archive_thread",
+            projectId: project.id,
+            threadId: targetThreadId,
+          }),
+        });
+      } catch {
+        // Optimistic client archive retained
+      }
+    },
+    [project, resolvedThreadId]
+  );
+
   const syncState = useAuthoringProjectSync({
     projectId,
-    threadId: project?.chatThread?.id ?? null,
+    threadId: resolvedThreadId || null,
     headRevisionId: project?.headRevisionId ?? null,
     accessToken,
     enabled: Boolean(projectId && project),
@@ -469,6 +701,25 @@ const AuthoringWorkspacePage: React.FC = () => {
   }
 
   const isWeapon = (activeEntry?.cardDesc.type ?? "MINION").toUpperCase() === "WEAPON";
+  const effectiveDockMode: SideCanvasDockMode =
+    activeTab === "play_webgl" ? "maximized" : sideCanvasPreference;
+
+  const handleDockModeChange = (nextMode: SideCanvasDockMode) => {
+    if (nextMode === "maximized") {
+      setSideCanvasPreference("docked");
+      setActiveTab("play_webgl");
+    } else if (nextMode === "docked") {
+      setSideCanvasPreference("docked");
+      if (activeTab === "play_webgl") {
+        setActiveTab("inspector");
+      }
+    } else {
+      setSideCanvasPreference("collapsed");
+      if (activeTab === "play_webgl") {
+        setActiveTab("inspector");
+      }
+    }
+  };
 
   return (
     <>
@@ -667,12 +918,49 @@ const AuthoringWorkspacePage: React.FC = () => {
             <Panel defaultSize="38%" minSize="22%">
               <ChatPane
                 projectId={project.id}
-                threadId={project.chatThread?.id ?? project.id}
+                threadId={resolvedThreadId || project.id}
+                threads={threads}
+                activeThreadId={resolvedThreadId || project.id}
+                onSelectThread={handleSelectThread}
+                onCreateThread={handleCreateThread}
+                onRenameThread={handleRenameThread}
+                onArchiveThread={handleArchiveThread}
+                savedProjects={savedProjects}
+                activeProjectId={project.id}
+                onSelectProject={(nextProjId) => {
+                  if (nextProjId && nextProjId !== project.id) {
+                    void router.push(`/authoring/${encodeURIComponent(nextProjId)}`);
+                  }
+                }}
                 selectedModelId={selectedModelId}
                 dimetricView={dimetric2to1View}
                 styleSheetReference={lockedStyleSheetHash.trim()}
                 prefillPrompt={chatPrefill}
                 onPrefillConsumed={() => setChatPrefill(null)}
+                onWebglCommands={(cmds) => {
+                  setSideCanvasPreference("docked");
+                  for (const cmd of cmds) {
+                    if (
+                      typeof cmd.mode === "string" &&
+                      (cmd.mode === "card_preview" ||
+                        cmd.mode === "board_preview" ||
+                        cmd.mode === "vfx_preview" ||
+                        cmd.mode === "live_match")
+                    ) {
+                      setPreviewMode(cmd.mode);
+                    }
+                    if (cmd.action === "connect_authoring_match") {
+                      setPreviewMode("live_match");
+                    }
+                  }
+                  if (webglCanvasRef.current) {
+                    webglCanvasRef.current.dispatchBatch(cmds);
+                  } else {
+                    for (const cmd of cmds) {
+                      dispatchUnityBridgeCommand(cmd);
+                    }
+                  }
+                }}
                 onCardsPatched={() => {
                   void loadProject();
                 }}
@@ -710,12 +998,12 @@ const AuthoringWorkspacePage: React.FC = () => {
                   if (res.ok && json.revision) applyNewRevision(json.revision);
                 }}
                 onOpenSnapshot={() => {
+                  setSideCanvasPreference("docked");
                   setPreviewMode("live_match");
-                  setActiveTab("play_webgl");
                 }}
                 onLiveSessionStarted={() => {
+                  setSideCanvasPreference("docked");
                   setPreviewMode("live_match");
-                  setActiveTab("play_webgl");
                 }}
               />
             </Panel>
@@ -782,6 +1070,39 @@ const AuthoringWorkspacePage: React.FC = () => {
                   ))}
 
                   <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      data-testid="workspace-toggle-side-canvas-btn"
+                      onClick={() => {
+                        if (activeTab === "play_webgl") {
+                          setActiveTab("inspector");
+                          setSideCanvasPreference("docked");
+                        } else {
+                          setSideCanvasPreference((prev) =>
+                            prev === "docked" ? "collapsed" : "docked"
+                          );
+                        }
+                      }}
+                      style={{
+                        fontSize: 11,
+                        padding: "4px 8px",
+                        borderRadius: 4,
+                        background:
+                          effectiveDockMode === "collapsed" ? "#1c2038" : "#27213d",
+                        border:
+                          effectiveDockMode === "collapsed"
+                            ? "1px solid #3c4473"
+                            : "1px solid #fab982",
+                        color: effectiveDockMode === "collapsed" ? "#cfd5f0" : "#fab982",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {effectiveDockMode === "maximized"
+                        ? "Dock Side-Canvas"
+                        : effectiveDockMode === "docked"
+                        ? "Hide Side-Canvas"
+                        : "Show Side-Canvas"}
+                    </button>
                     <span style={{ fontSize: 11, opacity: 0.75 }}>Card:</span>
                     <select
                       value={selectedCardKey}
@@ -804,8 +1125,27 @@ const AuthoringWorkspacePage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Tab Body */}
-                <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+                {/* Workspace Split Body: Editor Tabs + Persistent Dockable Battlefield Side-Canvas */}
+                <div
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    display: "flex",
+                    flexDirection: effectiveDockMode === "collapsed" ? "column" : "row",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    data-testid="workspace-editor-pane"
+                    style={{
+                      display: activeTab === "play_webgl" ? "none" : "block",
+                      flex: "1 1 58%",
+                      minWidth: 0,
+                      minHeight: 0,
+                      overflowY: "auto",
+                      padding: 14,
+                    }}
+                  >
                   {/* TAB 1: INSPECTOR */}
                   {activeTab === "inspector" && activeEntry && (
                     <div
@@ -1436,84 +1776,26 @@ const AuthoringWorkspacePage: React.FC = () => {
                         onScrubInWebGL={(nextJson, timestampSec) => {
                           setParticleJsonText(nextJson);
                           setPreviewMode("vfx_preview");
-                          setActiveTab("play_webgl");
-                          dispatchUnityBridgeCommand({
+                          setSideCanvasPreference("docked");
+                          const loadCmd = {
                             action: "load_hierarchy_json",
-                            particleHierarchyJson: nextJson,
-                          });
-                          dispatchUnityBridgeCommand({
+                            hierarchyJson: nextJson,
+                          };
+                          const scrubCmd = {
                             action: "control_particles",
                             playbackAction: "simulate",
                             simulationTime: timestampSec,
                             time: timestampSec,
-                          });
+                          };
+                          if (webglCanvasRef.current) {
+                            webglCanvasRef.current.dispatchBatch([loadCmd, scrubCmd]);
+                          } else {
+                            dispatchUnityBridgeCommand(loadCmd);
+                            dispatchUnityBridgeCommand(scrubCmd);
+                          }
                         }}
                       />
                     </div>
-                  )}
-
-                  {/* TAB 4: PLAY & PREVIEW (UNITY WEBGL) */}
-                  {activeTab === "play_webgl" && (
-                    <UnityAuthoringEmbed
-                      initialMode={previewMode}
-                      projectId={project.id}
-                      revisionId={project.headRevisionId}
-                      cardsMap={cardsMap}
-                      selectedCardKey={selectedCardKey}
-                      accessToken={accessToken}
-                      snapshots={snapshots}
-                      spriteSheets={exportedSheets}
-                      particleHierarchyJson={particleJsonText}
-                      onStartMatch={async (opts: {
-                        mode: LiveSessionMode;
-                        fromSnapshotId?: string;
-                        compatibilityMode?: SnapshotCompatibilityMode;
-                      }) => {
-                        const res = await fetch("/api/authoring/projects", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            operation: "start_match",
-                            projectId: project.id,
-                            expectedBaseRevisionId: project.headRevisionId,
-                            mode: opts.mode,
-                            fromSnapshotId: opts.fromSnapshotId,
-                            compatibilityMode: opts.compatibilityMode,
-                          }),
-                        });
-                        const json = await res.json();
-                        return res.ok ? json.session : null;
-                      }}
-                      onSteerMatch={async (opts) => {
-                        await fetch("/api/authoring/projects", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            operation: "steer_match",
-                            sessionId: opts.sessionId,
-                            steerAction: opts.action,
-                            steerPayload: opts.payload,
-                          }),
-                        });
-                      }}
-                      onSaveSnapshot={async (label) => {
-                        const res = await fetch("/api/authoring/projects", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            operation: "save_snapshot",
-                            projectId: project.id,
-                            expectedBaseRevisionId: project.headRevisionId,
-                            snapshotLabel: label,
-                            cardsManifestJson: cardsMap,
-                          }),
-                        });
-                        const json = await res.json();
-                        if (res.ok && json.snapshot) {
-                          setSnapshots((prev) => [json.snapshot, ...prev]);
-                        }
-                      }}
-                    />
                   )}
 
                   {/* TAB 5: TESTS & REVISIONS */}
@@ -1739,6 +2021,103 @@ const AuthoringWorkspacePage: React.FC = () => {
                       </div>
                     </div>
                   )}
+                  </div>
+
+                  {/* PERSISTENT BATTLEFIELD SIDE-CANVAS (Never unmounts on tab switches!) */}
+                  <aside
+                    data-testid="persistent-battlefield-side-canvas"
+                    style={
+                      effectiveDockMode === "maximized"
+                        ? {
+                            flex: "1 1 100%",
+                            width: "100%",
+                            minHeight: 0,
+                            overflowY: "auto",
+                            padding: 14,
+                          }
+                        : effectiveDockMode === "docked"
+                        ? {
+                            flex: "0 0 42%",
+                            minWidth: 320,
+                            maxWidth: 540,
+                            minHeight: 0,
+                            borderLeft: "1px solid #262b47",
+                            background: "#0c0e19",
+                            overflowY: "auto",
+                            padding: 10,
+                          }
+                        : {
+                            order: -1,
+                            flexShrink: 0,
+                            padding: "8px 14px 0",
+                            background: "#0c0e19",
+                          }
+                    }
+                  >
+                    <UnityAuthoringEmbed
+                      ref={webglCanvasRef}
+                      dockMode={effectiveDockMode}
+                      onDockModeChange={handleDockModeChange}
+                      initialMode={previewMode}
+                      projectId={project.id}
+                      revisionId={project.headRevisionId}
+                      cardsMap={cardsMap}
+                      selectedCardKey={selectedCardKey}
+                      accessToken={accessToken}
+                      snapshots={snapshots}
+                      spriteSheets={exportedSheets}
+                      particleHierarchyJson={particleJsonText}
+                      onStartMatch={async (opts: {
+                        mode: LiveSessionMode;
+                        fromSnapshotId?: string;
+                        compatibilityMode?: SnapshotCompatibilityMode;
+                      }) => {
+                        const res = await fetch("/api/authoring/projects", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            operation: "start_match",
+                            projectId: project.id,
+                            expectedBaseRevisionId: project.headRevisionId,
+                            mode: opts.mode,
+                            fromSnapshotId: opts.fromSnapshotId,
+                            compatibilityMode: opts.compatibilityMode,
+                          }),
+                        });
+                        const json = await res.json();
+                        return res.ok ? json.session : null;
+                      }}
+                      onSteerMatch={async (opts) => {
+                        await fetch("/api/authoring/projects", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            operation: "steer_match",
+                            sessionId: opts.sessionId,
+                            steerAction: opts.action,
+                            steerPayload: opts.payload,
+                          }),
+                        });
+                      }}
+                      onSaveSnapshot={async (label) => {
+                        const res = await fetch("/api/authoring/projects", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            operation: "save_snapshot",
+                            projectId: project.id,
+                            expectedBaseRevisionId: project.headRevisionId,
+                            snapshotLabel: label,
+                            cardsManifestJson: cardsMap,
+                          }),
+                        });
+                        const json = await res.json();
+                        if (res.ok && json.snapshot) {
+                          setSnapshots((prev) => [json.snapshot, ...prev]);
+                        }
+                      }}
+                    />
+                  </aside>
                 </div>
               </div>
             </Panel>

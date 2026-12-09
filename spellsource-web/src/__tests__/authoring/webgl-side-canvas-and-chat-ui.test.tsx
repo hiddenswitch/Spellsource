@@ -1,0 +1,2256 @@
+import React, { act, createRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import AuthoringMultimediaCard, {
+  AUTHORING_MULTIMEDIA_TOOL_NAMES,
+  computeManaCurveBuckets,
+  extractWebglCommandsFromToolResult,
+  resetDispatchedMultimediaToolCalls,
+  resolveMultimediaImageSrc,
+} from "../../components/authoring/AuthoringMultimediaCard";
+import ChatPane from "../../components/authoring/ChatPane";
+import ConversationSwitcherBar, {
+  type AuthoringChatThreadSummary,
+} from "../../components/authoring/ConversationSwitcherBar";
+import UnityAuthoringEmbed, {
+  dispatchUnityBridgeCommand,
+  type SideCanvasDockMode,
+  type UnityAuthoringCanvasHandle,
+} from "../../components/authoring/UnityAuthoringEmbed";
+import {
+  UnityBridgeController,
+  WEBGL_COMMAND_CUSTOM_EVENT,
+  emitWebglCommandEvent,
+  getSharedUnityBridgeController,
+  normalizeUnityBridgeCommand,
+  parseUnityInboundBridgeEvent,
+  resetSharedUnityBridgeController,
+  type NormalizedUnityBridgeCommand,
+  type UnityBridgeTelemetry,
+} from "../../components/authoring/UnityBridgeController";
+import type {
+  AuthoringGameSnapshot,
+  AuthoringLiveSession,
+  AuthoringProject,
+  CardsMap,
+} from "../../lib/authoring-types";
+
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+jest.mock("../../components/collection/card-display", () => ({
+  __esModule: true,
+  default: (props: Record<string, unknown>) =>
+    React.createElement(
+      "div",
+      { "data-testid": "mock-card-display" },
+      String(props.name ?? "")
+    ),
+}));
+
+jest.mock("react-resizable-panels", () => ({
+  Group: ({ children, id }: { children?: React.ReactNode; id?: string }) =>
+    React.createElement("div", { "data-testid": id ?? "resizable-group" }, children),
+  Panel: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", { "data-testid": "resizable-panel" }, children),
+  Separator: (props: Record<string, unknown>) =>
+    React.createElement("div", { "data-testid": "resizable-separator", ...props }),
+}));
+
+jest.mock("@assistant-ui/react-ai-sdk", () => ({
+  AssistantChatTransport: class MockAssistantChatTransport {
+    public options: Record<string, unknown>;
+    constructor(options: Record<string, unknown>) {
+      this.options = options;
+    }
+  },
+  useChatRuntime: ({
+    messages,
+    transport,
+  }: {
+    messages: Array<{ id: string; role: string; parts: Array<Record<string, unknown>> }>;
+    transport: unknown;
+  }) => ({ messages: messages ?? [], transport }),
+}));
+
+jest.mock("@assistant-ui/react", () => {
+  type ToolRenderer = React.FC<{
+    toolName: string;
+    toolCallId: string;
+    args: Record<string, unknown>;
+    result: Record<string, unknown> | undefined;
+    status: { type: string };
+  }>;
+
+  const RuntimeCtx = React.createContext<{
+    messages: Array<{
+      id: string;
+      role: string;
+      parts: Array<Record<string, unknown>>;
+    }>;
+    toolRenderers: Map<string, ToolRenderer>;
+  }>({
+    messages: [],
+    toolRenderers: new Map(),
+  });
+
+  const MessageCtx = React.createContext<{
+    id: string;
+    role: string;
+    parts: Array<Record<string, unknown>>;
+  } | null>(null);
+
+  return {
+    AssistantRuntimeProvider: ({
+      runtime,
+      children,
+    }: {
+      runtime: {
+        messages: Array<{
+          id: string;
+          role: string;
+          parts: Array<Record<string, unknown>>;
+        }>;
+      };
+      children?: React.ReactNode;
+    }) => {
+      const toolRenderers = React.useMemo(() => new Map<string, ToolRenderer>(), []);
+      return React.createElement(
+        RuntimeCtx.Provider,
+        { value: { messages: runtime.messages ?? [], toolRenderers } },
+        children
+      );
+    },
+    makeAssistantToolUI: ({
+      toolName,
+      render,
+    }: {
+      toolName: string;
+      render: ToolRenderer;
+    }) => {
+      const Registrar: React.FC = () => {
+        const ctx = React.useContext(RuntimeCtx);
+        ctx.toolRenderers.set(toolName, render);
+        return null;
+      };
+      return Registrar;
+    },
+    useAui: () => ({
+      composer: () => ({
+        setText: jest.fn(),
+      }),
+    }),
+    ThreadPrimitive: {
+      Root: ({
+        children,
+        style,
+      }: {
+        children?: React.ReactNode;
+        style?: React.CSSProperties;
+      }) => React.createElement("div", { style }, children),
+      Viewport: ({
+        children,
+        style,
+      }: {
+        children?: React.ReactNode;
+        style?: React.CSSProperties;
+      }) => React.createElement("div", { style }, children),
+      Empty: ({ children }: { children?: React.ReactNode }) => {
+        const { messages } = React.useContext(RuntimeCtx);
+        return messages.length === 0 ? React.createElement(React.Fragment, null, children) : null;
+      },
+      Messages: ({
+        components,
+      }: {
+        components: {
+          UserMessage: React.FC;
+          AssistantMessage: React.FC;
+        };
+      }) => {
+        const { messages } = React.useContext(RuntimeCtx);
+        return React.createElement(
+          React.Fragment,
+          null,
+          messages.map((msg) => {
+            const Comp =
+              msg.role === "user" ? components.UserMessage : components.AssistantMessage;
+            return React.createElement(
+              MessageCtx.Provider,
+              { key: msg.id, value: msg },
+              React.createElement(Comp)
+            );
+          })
+        );
+      },
+    },
+    MessagePrimitive: {
+      Root: ({
+        children,
+        style,
+      }: {
+        children?: React.ReactNode;
+        style?: React.CSSProperties;
+      }) => React.createElement("div", { style }, children),
+      Parts: ({
+        components,
+      }: {
+        components?: { tools?: { Fallback?: ToolRenderer } };
+      }) => {
+        const msg = React.useContext(MessageCtx);
+        const { toolRenderers } = React.useContext(RuntimeCtx);
+        if (!msg) return null;
+        return React.createElement(
+          React.Fragment,
+          null,
+          msg.parts.map((part, idx) => {
+            if (part.type === "text") {
+              return React.createElement("p", { key: idx }, String(part.text ?? ""));
+            }
+            if (part.type === "dynamic-tool" && typeof part.toolName === "string") {
+              const Registered =
+                toolRenderers.get(part.toolName) ?? components?.tools?.Fallback;
+              if (Registered) {
+                return React.createElement(Registered, {
+                  key: String(part.toolCallId ?? idx),
+                  toolName: part.toolName,
+                  toolCallId: String(part.toolCallId ?? `tc-${idx}`),
+                  args: (part.input as Record<string, unknown>) ?? {},
+                  result: part.output as Record<string, unknown> | undefined,
+                  status: { type: "complete" },
+                });
+              }
+            }
+            return null;
+          })
+        );
+      },
+    },
+    ComposerPrimitive: {
+      Root: ({
+        children,
+        style,
+      }: {
+        children?: React.ReactNode;
+        style?: React.CSSProperties;
+      }) => React.createElement("form", { style }, children),
+      Input: (props: Record<string, unknown>) =>
+        React.createElement("textarea", props),
+      Send: ({
+        children,
+        style,
+      }: {
+        children?: React.ReactNode;
+        style?: React.CSSProperties;
+      }) => React.createElement("button", { type: "submit", style }, children),
+    },
+  };
+});
+
+const mockRouterPush = jest.fn(async () => true);
+let mockRouterQuery: Record<string, string> = { projectId: "proj-beetle-1" };
+
+jest.mock("next/router", () => ({
+  useRouter: () => ({
+    query: mockRouterQuery,
+    push: mockRouterPush,
+    replace: jest.fn(async () => true),
+    pathname: "/authoring/[projectId]",
+    asPath: `/authoring/${mockRouterQuery.projectId ?? "proj-beetle-1"}`,
+  }),
+}));
+
+jest.mock("next-auth/react", () => ({
+  useSession: () => ({
+    status: "authenticated",
+    data: {
+      user: { email: "architect@spellsource.com" },
+      token: { sub: "user-architect-1", accessToken: "jwt-test-token" },
+    },
+  }),
+  signIn: jest.fn(),
+}));
+
+import ProjectPage from "../../pages/authoring/[projectId]";
+
+const SAMPLE_CARDS_MAP: CardsMap = {
+  minion_beetle_knight: {
+    cardKey: "minion_beetle_knight",
+    cardDesc: {
+      id: "minion_beetle_knight",
+      name: "Beetle Knight",
+      type: "MINION",
+      heroClass: "ANY",
+      rarity: "RARE",
+      baseManaCost: 3,
+      baseAttack: 3,
+      baseHp: 4,
+      description: "Guard. Opener: Gain 3 Armor.",
+      attributes: { TAUNT: true, BATTLECRY: true },
+      art: {
+        sprite: { named: "/art/beetle_sha256.png" },
+      },
+    },
+  },
+  weapon_ember_blade: {
+    cardKey: "weapon_ember_blade",
+    cardDesc: {
+      id: "weapon_ember_blade",
+      name: "Ember Blade",
+      type: "WEAPON",
+      heroClass: "RED",
+      rarity: "EPIC",
+      baseManaCost: 2,
+      damage: 3,
+      durability: 2,
+      description: "Opener: Deal 1 damage.",
+    },
+  },
+};
+
+const SAMPLE_VFX_HIERARCHY_JSON = JSON.stringify({
+  schemaVersion: "1.0",
+  effectCategory: "SpellVfx",
+  inlineTextures: [
+    {
+      name: "ember_spark",
+      base64Png:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
+      gridCols: 1,
+      gridRows: 1,
+      pixelsPerUnit: 50,
+      framesPerSecond: 10,
+    },
+  ],
+  root: {
+    name: "ember_bolt_root",
+    children: [{ name: "MissileCore" }, { name: "ImpactBurst" }],
+  },
+});
+
+const SAMPLE_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+interface MountedHarness {
+  container: HTMLDivElement;
+  root: Root;
+  unmount: () => void;
+}
+
+function mountElement(element: React.ReactElement): MountedHarness {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(element);
+  });
+  return {
+    container,
+    root,
+    unmount: () => {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    },
+  };
+}
+
+async function flushMicrotasks(cycles = 4): Promise<void> {
+  for (let i = 0; i < cycles; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedia Tool UI", () => {
+  const originalFetch = global.fetch;
+  let canvasContextSpy: jest.SpyInstance | null = null;
+  let canvasToDataUrlSpy: jest.SpyInstance | null = null;
+
+  beforeEach(() => {
+    resetSharedUnityBridgeController();
+    resetDispatchedMultimediaToolCalls();
+    window.__spellsourceUnityInstance = undefined;
+    window.createUnityInstance = undefined;
+    window.onUnityWebComponentBridgeEvent = undefined;
+    window.__spellsourceUnityBridgeMux = undefined;
+    mockRouterQuery = { projectId: "proj-beetle-1" };
+    mockRouterPush.mockClear();
+
+    if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = jest.fn();
+    }
+    if (typeof globalThis.ResizeObserver === "undefined") {
+      (globalThis as Record<string, unknown>).ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      };
+    }
+
+    canvasContextSpy = jest
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation(
+        (() => ({
+          imageSmoothingEnabled: false,
+          fillStyle: "#000",
+          strokeStyle: "#000",
+          lineWidth: 1,
+          globalAlpha: 1,
+          font: "12px monospace",
+          fillRect: jest.fn(),
+          strokeRect: jest.fn(),
+          clearRect: jest.fn(),
+          fillText: jest.fn(),
+          beginPath: jest.fn(),
+          closePath: jest.fn(),
+          moveTo: jest.fn(),
+          lineTo: jest.fn(),
+          arc: jest.fn(),
+          stroke: jest.fn(),
+          fill: jest.fn(),
+          save: jest.fn(),
+          restore: jest.fn(),
+          scale: jest.fn(),
+          translate: jest.fn(),
+          setLineDash: jest.fn(),
+          drawImage: jest.fn(),
+          putImageData: jest.fn(),
+          createImageData: jest.fn((w: number, h: number) => ({
+            width: w,
+            height: h,
+            data: new Uint8ClampedArray(Math.max(4, w * h * 4)),
+          })),
+          getImageData: jest.fn((_x: number, _y: number, w: number, h: number) => ({
+            width: w,
+            height: h,
+            data: new Uint8ClampedArray(Math.max(4, w * h * 4)),
+          })),
+        })) as unknown as typeof HTMLCanvasElement.prototype.getContext
+      );
+
+    canvasToDataUrlSpy = jest
+      .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+      .mockImplementation(() => `data:image/png;base64,${SAMPLE_PNG_BASE64}`);
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/webgl/build")) {
+        return {
+          ok: false,
+          status: 503,
+          json: async () => ({ error: "offline in unit test" }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+      } as Response;
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    canvasContextSpy?.mockRestore();
+    canvasToDataUrlSpy?.mockRestore();
+    global.fetch = originalFetch;
+    resetSharedUnityBridgeController();
+    window.__spellsourceUnityInstance = undefined;
+    window.createUnityInstance = undefined;
+    window.onUnityWebComponentBridgeEvent = undefined;
+    window.__spellsourceUnityBridgeMux = undefined;
+  });
+
+  describe("1. UnityBridgeController — FIFO Boot Queue, Normalization & Multiplexed Telemetry", () => {
+    test("normalizes legacy command -> action and particleHierarchyJson -> hierarchyJson aliases", () => {
+      const normalized = normalizeUnityBridgeCommand({
+        command: "set_authoring_mode",
+        mode: "vfx_preview",
+        particleHierarchyJson: SAMPLE_VFX_HIERARCHY_JSON,
+      });
+
+      expect(normalized.action).toBe("set_authoring_mode");
+      expect("command" in normalized).toBe(false);
+      expect(normalized.hierarchyJson).toBe(SAMPLE_VFX_HIERARCHY_JSON);
+      expect("particleHierarchyJson" in normalized).toBe(false);
+
+      const fallbackPing = normalizeUnityBridgeCommand({});
+      expect(fallbackPing.action).toBe("ping");
+
+      const explicitKept = normalizeUnityBridgeCommand({
+        action: "load_hierarchy_json",
+        command: "ignored_legacy",
+        hierarchyJson: '{"schemaVersion":"1.0"}',
+        particleHierarchyJson: '{"ignored":true}',
+      });
+      expect(explicitKept.action).toBe("load_hierarchy_json");
+      expect(explicitKept.hierarchyJson).toBe('{"schemaVersion":"1.0"}');
+    });
+
+    test("queues outbound commands in FIFO order during boot and flushes after configure_session on Unity ready", () => {
+      const controller = new UnityBridgeController("card_preview");
+      const detach = controller.attachToWindow();
+      const telemetrySnapshots: UnityBridgeTelemetry[] = [];
+      const unsub = controller.subscribe((t) => telemetrySnapshots.push(t));
+
+      controller.setSessionConfig({
+        graphqlUrl: "https://spellsource.com/graphql",
+        wsUrl: "wss://spellsource.com/graphql",
+        accessToken: "jwt-123",
+        hideMenuNavigation: true,
+      });
+
+      // Dispatch multiple commands while WASM is still booting (ready === false)
+      expect(
+        controller.dispatchCommand({
+          command: "upsert_draft_cards",
+          selectedCardId: "minion_beetle_knight",
+          cards: [
+            {
+              cardId: "minion_beetle_knight",
+              cardDescJson: JSON.stringify(SAMPLE_CARDS_MAP.minion_beetle_knight.cardDesc),
+            },
+          ],
+        })
+      ).toBe(false);
+
+      expect(
+        controller.dispatchCommand({
+          command: "set_authoring_mode",
+          mode: "vfx_preview",
+          particleHierarchyJson: SAMPLE_VFX_HIERARCHY_JSON,
+        })
+      ).toBe(false);
+
+      expect(
+        controller.dispatchCommand({
+          action: "control_particles",
+          playbackAction: "simulate",
+          simulationTime: 0.4,
+        })
+      ).toBe(false);
+
+      expect(controller.getQueuedCommands().map((c) => c.action)).toEqual([
+        "upsert_draft_cards",
+        "set_authoring_mode",
+        "control_particles",
+      ]);
+      expect(controller.getTelemetry().ready).toBe(false);
+      expect(controller.getTelemetry().queuedCommandCount).toBe(3);
+
+      // Attach Unity WASM instance (still waiting for Unity C# "ready" event)
+      const sendPayloads: NormalizedUnityBridgeCommand[] = [];
+      const mockUnityInstance = {
+        Quit: jest.fn(async () => undefined),
+        SendMessage: jest.fn((_go: string, _method: string, json?: string) => {
+          if (json) sendPayloads.push(JSON.parse(json));
+        }),
+      };
+      controller.attachUnityInstance(mockUnityInstance);
+      expect(sendPayloads).toHaveLength(0);
+
+      // Unity C# emits "ready" over window.onUnityWebComponentBridgeEvent
+      window.onUnityWebComponentBridgeEvent?.(
+        JSON.stringify({ event: "ready", fps: 59.8 })
+      );
+
+      expect(controller.getTelemetry().ready).toBe(true);
+      expect(controller.getTelemetry().fps).toBe(59.8);
+      expect(controller.getQueuedCommands()).toHaveLength(0);
+
+      // Exact FIFO order: configure_session FIRST, followed by all 3 queued commands
+      expect(sendPayloads.map((p) => p.action)).toEqual([
+        "configure_session",
+        "upsert_draft_cards",
+        "set_authoring_mode",
+        "control_particles",
+      ]);
+      expect(sendPayloads[2].hierarchyJson).toBe(SAMPLE_VFX_HIERARCHY_JSON);
+
+      // Post-ready commands send synchronously without queueing
+      expect(controller.dispatchCommand({ action: "ping" })).toBe(true);
+      expect(sendPayloads[4].action).toBe("ping");
+      expect(telemetrySnapshots.length).toBeGreaterThan(3);
+
+      unsub();
+      detach();
+    });
+
+    test("handles frame-0 ready signal arriving before createUnityInstance resolves and deduplicates queued configure_session", () => {
+      const controller = new UnityBridgeController();
+      controller.attachToWindow();
+
+      // Queue explicit configure_session twice; second replaces first at head of queue
+      controller.dispatchCommand({
+        action: "configure_session",
+        accessToken: "old-token",
+      });
+      controller.dispatchCommand({
+        action: "ping",
+        seq: 1,
+      });
+      controller.dispatchCommand({
+        action: "configure_session",
+        accessToken: "fresh-token",
+      });
+      expect(controller.getQueuedCommands().map((c) => c.action)).toEqual([
+        "configure_session",
+        "ping",
+      ]);
+      expect(controller.getQueuedCommands()[0].accessToken).toBe("fresh-token");
+
+      // Unity frame-0 emits ready before JS Promise attaches instance
+      window.onUnityWebComponentBridgeEvent?.({ type: "ready" });
+      expect(controller.getTelemetry().ready).toBe(false);
+
+      const sent: NormalizedUnityBridgeCommand[] = [];
+      controller.attachUnityInstance({
+        Quit: async () => undefined,
+        SendMessage: (_g, _m, json) => {
+          if (json) sent.push(JSON.parse(json));
+        },
+      });
+
+      expect(controller.getTelemetry().ready).toBe(true);
+      expect(sent.map((s) => s.action)).toEqual(["configure_session", "ping"]);
+      expect(sent[0].accessToken).toBe("fresh-token");
+      controller.detachFromWindow();
+    });
+
+    test("multiplexes window.onUnityWebComponentBridgeEvent without clobbering existing listeners and processes CustomEvent commands", () => {
+      const preExistingEvents: unknown[] = [];
+      window.onUnityWebComponentBridgeEvent = (ev: unknown) => {
+        preExistingEvents.push(ev);
+      };
+
+      const controller = new UnityBridgeController();
+      const detach = controller.attachToWindow();
+
+      // Inbound sprite measurements, match connection, error, and plain string events
+      window.onUnityWebComponentBridgeEvent?.({
+        event: "sprite_measurements",
+        cardId: "minion_beetle_knight",
+        widthPx: 64,
+        heightPx: 64,
+        pixelsPerUnit: 50,
+      });
+      expect(controller.getTelemetry().spriteMeasurements?.widthPx).toBe(64);
+      expect(preExistingEvents).toHaveLength(1);
+
+      window.onUnityWebComponentBridgeEvent?.({
+        event: "match_connected",
+        playerKey: "pk-live-1",
+      });
+      expect(controller.getTelemetry().matchConnected).toBe(true);
+      expect(controller.getStageState().match.playerKey).toBe("pk-live-1");
+
+      window.onUnityWebComponentBridgeEvent?.({
+        event: "match_disconnected",
+      });
+      expect(controller.getTelemetry().matchConnected).toBe(false);
+
+      window.onUnityWebComponentBridgeEvent?.({
+        event: "bridge_error",
+        error: "Shader warmup warning",
+      });
+      expect(controller.getTelemetry().lastError).toBe("Shader warmup warning");
+
+      expect(parseUnityInboundBridgeEvent("{malformed-json").type).toBe(
+        "{malformed-json"
+      );
+      expect(parseUnityInboundBridgeEvent("plain_heartbeat").type).toBe(
+        "plain_heartbeat"
+      );
+      expect(parseUnityInboundBridgeEvent(42).type).toBe("unknown");
+
+      // CustomEvent("spellsource:webgl-command") supports single command, envelope, commands[], and array
+      emitWebglCommandEvent({
+        action: "render_scene_dom",
+        scene: {
+          title: "Turn 4 Lethal Puzzle",
+          friendlyHero: { name: "flamewright", hp: 18, armor: 5, mana: 7, maxMana: 7 },
+          opponentHero: { name: "Boss King", hp: 12, armor: 2, mana: 6, maxMana: 6 },
+          entities: [
+            { id: "m1", name: "Beetle Knight", owner: 0, attack: 3, hp: 4, taunt: true },
+            { id: "m2", name: "Molten Imp", owner: 1, attack: 2, hp: 1 },
+          ],
+        },
+      });
+      expect(controller.getStageState().sceneDomTitle).toBe("Turn 4 Lethal Puzzle");
+      expect(controller.getStageState().boardEntities).toHaveLength(2);
+
+      window.dispatchEvent(
+        new CustomEvent(WEBGL_COMMAND_CUSTOM_EVENT, {
+          detail: { command: { action: "step_scene_dom", steps: 2 } },
+        })
+      );
+      expect(controller.getStageState().sceneDomStep).toBe(2);
+
+      window.dispatchEvent(
+        new CustomEvent(WEBGL_COMMAND_CUSTOM_EVENT, {
+          detail: { commands: [{ action: "clear_scene_dom" }] },
+        })
+      );
+      expect(controller.getStageState().boardEntities).toHaveLength(0);
+      expect(controller.getStageState().sceneDomStep).toBe(0);
+
+      emitWebglCommandEvent([
+        {
+          action: "connect_authoring_match",
+          playerKey: "pvp-key",
+          playerSecret: "pvp-secret",
+          roomCode: "ROOM42",
+          joinUrl: "https://spellsource.com/game?room=ROOM42",
+        },
+      ]);
+      expect(controller.getStageState().match.matchKind).toBe("CONSTRUCTED_PVP");
+      expect(controller.getStageState().match.hasPlayerSecret).toBe(true);
+
+      // Tool-call dedupe helper
+      expect(
+        controller.dispatchToolCallCommandsOnce("tc-1", [{ action: "ping" }])
+      ).toHaveLength(1);
+      expect(controller.hasDispatchedToolCall("tc-1")).toBe(true);
+      expect(
+        controller.dispatchToolCallCommandsOnce("tc-1", [{ action: "ping" }])
+      ).toHaveLength(0);
+      expect(controller.dispatchToolCallCommandsOnce("", [{ action: "ping" }])).toEqual(
+        []
+      );
+
+      // Additional inbound & outbound edge branches (activeMode, nested spriteMeasurements, error message fallback, dom/board keys, invalid hierarchy JSON, time alias, immediate ready attach)
+      window.onUnityWebComponentBridgeEvent?.({
+        activeMode: "board_preview",
+        spriteMeasurements: { widthPx: 48, heightPx: 48, pixelsPerUnit: 50 },
+        matchConnected: true,
+      });
+      expect(controller.getTelemetry().activeMode).toBe("board_preview");
+      expect(controller.getTelemetry().spriteMeasurements?.widthPx).toBe(48);
+      expect(controller.getTelemetry().matchConnected).toBe(true);
+
+      window.onUnityWebComponentBridgeEvent?.({ matchConnected: false });
+      expect(controller.getTelemetry().matchConnected).toBe(false);
+
+      window.onUnityWebComponentBridgeEvent?.({
+        event: "error",
+        message: "Fallback message field",
+      });
+      expect(controller.getTelemetry().lastError).toBe("Fallback message field");
+
+      window.onUnityWebComponentBridgeEvent?.({ event: "bridge_error" });
+      expect(controller.getTelemetry().lastError).toBe(
+        "Unity bridge reported an error"
+      );
+
+      controller.dispatchCommand({
+        action: "upsert_draft_cards",
+        cards: [
+          {
+            cardId: "bad_json_card",
+            cardDescJson: "{not-valid-json",
+          },
+          {
+            cardId: "obj_card",
+            cardDesc: {
+              name: "Obj Card",
+              manaCost: 4,
+              attack: 5,
+              hp: 6,
+              art: { sprite: { named: "/art/obj.png" } },
+            },
+          },
+        ],
+      });
+      expect(controller.getStageState().stagedCards).toHaveLength(2);
+
+      controller.dispatchCommand({
+        action: "render_scene_dom",
+        mode: "vfx_preview",
+        dom: {
+          board: [{ id: "b1", name: "Board Unit", player: 1, zone: "HAND" }],
+        },
+      });
+      expect(controller.getStageState().activeMode).toBe("vfx_preview");
+      expect(controller.getStageState().boardEntities[0].zone).toBe("HAND");
+
+      controller.dispatchCommand({
+        action: "load_hierarchy_json",
+        hierarchyJson: "{broken-vfx-json",
+      });
+      expect(controller.getStageState().vfx.emitterNames).toEqual([
+        "InvalidJsonHierarchy",
+      ]);
+
+      controller.dispatchCommand({
+        action: "load_hierarchy_json",
+        hierarchyJson: JSON.stringify({ root: { name: "SingleRootNode", children: [] } }),
+      });
+      expect(controller.getStageState().vfx.emitterNames).toEqual(["SingleRootNode"]);
+
+      controller.dispatchCommand({
+        action: "control_particles",
+        playbackAction: "play",
+        time: 1.2,
+      });
+      expect(controller.getStageState().vfx.playbackAction).toBe("play");
+      expect(controller.getStageState().vfx.simulationTime).toBe(1.2);
+
+      controller.dispatchCommand({
+        action: "control_particles",
+        playbackAction: "custom_unknown",
+      });
+      expect(controller.getStageState().vfx.playbackAction).toBe("simulate");
+
+      const sentImmediate: string[] = [];
+      controller.attachUnityInstance(
+        {
+          Quit: async () => undefined,
+          SendMessage: (_g, _m, json) => {
+            if (json) sentImmediate.push(json);
+          },
+        },
+        { markReadyImmediately: true }
+      );
+      expect(controller.getTelemetry().ready).toBe(true);
+      controller.setSessionConfig({
+        graphqlUrl: "https://spellsource.com/graphql",
+        wsUrl: "wss://spellsource.com/graphql",
+        accessToken: "post-ready-jwt",
+        hideMenuNavigation: false,
+      });
+      expect(
+        sentImmediate.some((s) => s.includes('"accessToken":"post-ready-jwt"'))
+      ).toBe(true);
+      controller.attachUnityInstance(null);
+      expect(controller.getTelemetry().ready).toBe(false);
+
+      detach();
+      // Restores original window listener cleanly
+      window.onUnityWebComponentBridgeEvent?.("after_detach");
+      expect(preExistingEvents).toContain("after_detach");
+    });
+  });
+
+  describe("2. UnityAuthoringEmbed — Imperative Handle, All Bridge Modes, 2D Stage Mirror & WASM Lifecycle", () => {
+    test("supports all bridge modes, 2D Live Stage Mirror interactions, declarative pendingWebglCommands, steering, snapshots, and PNG screenshot capture", async () => {
+      const controller = new UnityBridgeController("card_preview");
+      const canvasHandleRef = createRef<UnityAuthoringCanvasHandle>();
+      const consumedCounts: number[] = [];
+      const steerCalls: Array<{ sessionId: string; action: string }> = [];
+      const savedLabels: string[] = [];
+
+      const sampleSnapshot: AuthoringGameSnapshot = {
+        id: "snap-turn-5",
+        projectId: "proj-beetle-1",
+        pinnedRevisionId: "rev-head-123456",
+        label: "Turn 5 Guard Wall",
+        cardsManifestJson: SAMPLE_CARDS_MAP,
+        traceJson: {},
+        gameStateJson: {},
+        turnNumber: 5,
+        activePlayerId: 0,
+        createdBySub: "user-architect-1",
+        createdAt: "2026-12-08T12:00:00Z",
+      };
+
+      const onStartMatch = jest.fn(
+        async (opts: {
+          mode: string;
+          fromSnapshotId?: string;
+          compatibilityMode?: string;
+        }): Promise<AuthoringLiveSession> => ({
+          id: "sess-live-99",
+          projectId: "proj-beetle-1",
+          activeRevisionId: "rev-head-123456",
+          playerKey: "ai-player-key",
+          playerSecret: "ai-player-secret",
+          mode: opts.mode as AuthoringLiveSession["mode"],
+          controlledPlayerMask: 1,
+          status: "ACTIVE",
+          compatibilityMode:
+            opts.compatibilityMode as AuthoringLiveSession["compatibilityMode"],
+          behavioralDiffSummary: opts.fromSnapshotId
+            ? "Beetle Knight gained +1 Armor vs Pinned baseline"
+            : undefined,
+          updatedAt: "2026-12-08T12:01:00Z",
+        })
+      );
+
+      let currentDock: SideCanvasDockMode = "docked";
+
+      const harness = mountElement(
+        <UnityAuthoringEmbed
+          ref={canvasHandleRef}
+          controller={controller}
+          projectId="proj-beetle-1"
+          revisionId="rev-head-123456"
+          cardsMap={SAMPLE_CARDS_MAP}
+          selectedCardKey="minion_beetle_knight"
+          accessToken="jwt-embed-test"
+          snapshots={[sampleSnapshot]}
+          dockMode={currentDock}
+          onDockModeChange={(next) => {
+            currentDock = next;
+          }}
+          pendingWebglCommands={[
+            {
+              id: "decl-1",
+              command: {
+                action: "load_visual_snapshot",
+                snapshot: {
+                  friendlyHero: { name: "Test Mage", hp: 25, armor: 3, mana: 8, maxMana: 8 },
+                  opponentHero: { name: "AI Bot", hp: 19, armor: 0, mana: 8, maxMana: 8 },
+                  minions: [
+                    {
+                      id: "board_beetle",
+                      name: "Beetle Knight",
+                      owner: 0,
+                      attack: 3,
+                      hp: 4,
+                      taunt: true,
+                    },
+                    {
+                      id: "board_enemy",
+                      name: " Raider",
+                      owner: 1,
+                      attack: 4,
+                      hp: 2,
+                    },
+                  ],
+                },
+              },
+            },
+          ]}
+          onWebglCommandsConsumed={(count) => consumedCounts.push(count)}
+          onStartMatch={onStartMatch}
+          onSteerMatch={async (opts) => {
+            steerCalls.push({ sessionId: opts.sessionId, action: opts.action });
+          }}
+          onSaveSnapshot={async (label) => {
+            savedLabels.push(label);
+          }}
+        />
+      );
+
+      try {
+        await flushMicrotasks();
+
+        expect(consumedCounts).toEqual([1]);
+        expect(canvasHandleRef.current).not.toBeNull();
+
+        // Spotlight card + board snapshot rendered in 2D Live Stage Mirror
+        const mirror = harness.container.querySelector(
+          '[data-testid="webgl-live-stage-mirror"]'
+        );
+        expect(mirror).not.toBeNull();
+        expect(mirror?.textContent).toContain("Beetle Knight");
+        expect(mirror?.textContent).toContain("Test Mage");
+        expect(mirror?.textContent).toContain("[Guard]");
+
+        // Switch to Spell VFX Stage & scrub 10-FPS timeline
+        act(() => {
+          canvasHandleRef.current!.dispatchCommand({
+            action: "load_hierarchy_json",
+            particleHierarchyJson: SAMPLE_VFX_HIERARCHY_JSON,
+          });
+        });
+        const vfxModeBtn = harness.container.querySelector(
+          '[data-testid="webgl-mode-btn-vfx_preview"]'
+        ) as HTMLButtonElement;
+        act(() => {
+          vfxModeBtn.click();
+        });
+        const scrub05Btn = harness.container.querySelector(
+          '[data-testid="webgl-vfx-scrub-0.5"]'
+        ) as HTMLButtonElement;
+        act(() => {
+          scrub05Btn.click();
+        });
+        expect(
+          harness.container.querySelector('[data-testid="stage-vfx-timeline-card"]')
+            ?.textContent
+        ).toContain("0.50s");
+
+        // Step scene, Clear scene, Ping controls
+        act(() => {
+          (
+            harness.container.querySelector(
+              '[data-testid="stage-step-scene-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+          (
+            harness.container.querySelector(
+              '[data-testid="stage-clear-scene-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+          (
+            harness.container.querySelector(
+              '[data-testid="stage-ping-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+
+        // Capture screenshot PNG via imperative handle AND fallback path
+        const pngUrl = canvasHandleRef.current!.captureScreenshotDataUrl();
+        expect(pngUrl).toContain("data:image/png;base64,");
+        expect(canvasToDataUrlSpy).toHaveBeenCalledWith("image/png");
+
+        canvasToDataUrlSpy!.mockImplementationOnce(() => "");
+        const fallbackPng = canvasHandleRef.current!.captureScreenshotDataUrl();
+        expect(fallbackPng).toContain("data:image/png;base64,");
+
+        // Launch AI live match + Snapshot Tier 3 Transplant fork
+        const playDraftBtn = harness.container.querySelector(
+          '[data-testid="webgl-play-draft-now-btn"]'
+        ) as HTMLButtonElement;
+        await act(async () => {
+          playDraftBtn.click();
+        });
+        expect(onStartMatch).toHaveBeenCalledWith({
+          mode: "BOT",
+          fromSnapshotId: undefined,
+          compatibilityMode: undefined,
+        });
+        expect(canvasHandleRef.current!.getStageState().match.matchKind).toBe("AI_MATCH");
+
+        const transplantBtn = Array.from(
+          harness.container.querySelectorAll("button")
+        ).find((b) => b.textContent?.includes("Tier 3: Transplant Fork")) as HTMLButtonElement;
+        await act(async () => {
+          transplantBtn.click();
+        });
+        expect(harness.container.textContent).toContain(
+          "[TRANSPLANT] Beetle Knight gained +1 Armor"
+        );
+
+        // Exercise selects, snapshot input, 2D mirror toggle, Capture PNG button, and Tier 1/Tier 2 snapshot buttons
+        const matchModeSelect = harness.container.querySelector(
+          'select[aria-label="Live match mode"]'
+        ) as HTMLSelectElement;
+        const playerSelect = harness.container.querySelector(
+          'select[aria-label="Steering target player"]'
+        ) as HTMLSelectElement;
+        const zoneSelect = harness.container.querySelector(
+          'select[aria-label="Steering target zone"]'
+        ) as HTMLSelectElement;
+        const snapInput = harness.container.querySelector(
+          'input[placeholder="Snapshot label"]'
+        ) as HTMLInputElement;
+
+        act(() => {
+          matchModeSelect.value = "HOTSEAT_STEERED";
+          matchModeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+          playerSelect.value = "1";
+          playerSelect.dispatchEvent(new Event("change", { bubbles: true }));
+          zoneSelect.value = "BATTLEFIELD";
+          zoneSelect.dispatchEvent(new Event("change", { bubbles: true }));
+          const setter = Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value"
+          )?.set;
+          setter?.call(snapInput, "Custom Turn 6 Snapshot");
+          snapInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+          (
+            harness.container.querySelector(
+              '[data-testid="webgl-toggle-2d-mirror-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+          (
+            harness.container.querySelector(
+              '[data-testid="webgl-capture-screenshot-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        expect(
+          harness.container.querySelector(
+            '[data-testid="webgl-screenshot-captured-indicator"]'
+          )
+        ).not.toBeNull();
+
+        // Exercise Live Steering, Tier 1 & Tier 2 snapshots & Save Snapshot buttons
+        const buttons = Array.from(harness.container.querySelectorAll("button"));
+        for (const label of [
+          "Tier 1: Pinned",
+          "Tier 2: Fast-Forward HEAD",
+          "Inject Active Card",
+          "Fill 10 Mana / 30 HP",
+          "Pause Opponent",
+          "Step Bot 1 Action",
+          "Save Snapshot",
+        ]) {
+          const btn = buttons.find((b) => b.textContent === label);
+          await act(async () => {
+            btn?.click();
+          });
+        }
+        expect(steerCalls.map((c) => c.action)).toEqual([
+          "DRAW_OR_INJECT_CARD",
+          "SET_PLAYER_RESOURCES",
+          "SET_OPPONENT_MODE",
+          "ADVANCE_BOT_STEP",
+        ]);
+        expect(savedLabels).toEqual(["Custom Turn 6 Snapshot"]);
+
+        // Dock header buttons (Maximize, Collapse, Dock) invoke onDockModeChange
+        act(() => {
+          (
+            harness.container.querySelector(
+              '[data-testid="side-canvas-maximize-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+          (
+            harness.container.querySelector(
+              '[data-testid="side-canvas-collapse-toggle-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        expect(currentDock).toBe("collapsed");
+
+        // Re-render in collapsed mode with spriteMeasurements + autoSyncPropsToBridge=false + no selectedCardKey
+        act(() => {
+          controller.handleInboundBridgeEvent({
+            event: "sprite_measurements",
+            widthPx: 64,
+            heightPx: 64,
+            pixelsPerUnit: 50,
+          });
+          harness.root.render(
+            <UnityAuthoringEmbed
+              ref={canvasHandleRef}
+              controller={controller}
+              projectId="proj-beetle-1"
+              revisionId="rev-head-123456"
+              cardsMap={{}}
+              autoSyncPropsToBridge={false}
+              dockMode="collapsed"
+              onDockModeChange={(next) => {
+                currentDock = next;
+              }}
+            />
+          );
+        });
+        act(() => {
+          (
+            harness.container.querySelector(
+              '[data-testid="side-canvas-dock-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+          (
+            harness.container.querySelector(
+              '[data-testid="webgl-mode-btn-board_preview"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        expect(currentDock).toBe("docked");
+      } finally {
+        harness.unmount();
+      }
+    });
+
+    test("boots WASM via /api/webgl/build + dynamic loader script tag + createUnityInstance, flushes queued batch on ready, and calls Quit only on unmount", async () => {
+      const sentJson: NormalizedUnityBridgeCommand[] = [];
+      const quitSpy = jest.fn(async () => undefined);
+
+      // Leave window.createUnityInstance initially undefined so loadLoaderScriptOnce injects <script> and triggers onload!
+      window.createUnityInstance = undefined;
+      const appendChildOrig = document.body.appendChild.bind(document.body);
+      const appendSpy = jest
+        .spyOn(document.body, "appendChild")
+        .mockImplementation(<T extends Node>(node: T): T => {
+          const res = appendChildOrig(node);
+          if (
+            node instanceof HTMLScriptElement &&
+            node.src.includes("webgl.loader.js")
+          ) {
+            window.createUnityInstance = jest.fn(
+              async (_canvas, _cfg, onProgress?: (p: number) => void) => {
+                onProgress?.(0.5);
+                onProgress?.(1.0);
+                return {
+                  Quit: quitSpy,
+                  SendMessage: (_go: string, _method: string, payload?: string) => {
+                    if (payload) sentJson.push(JSON.parse(payload));
+                  },
+                };
+              }
+            );
+            node.onload?.(new Event("load"));
+          }
+          return res;
+        });
+
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          baseUrl: "https://s3-builds.appmana.com/webgl/b1/",
+          loaderUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.loader.js",
+          dataUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.data",
+          frameworkUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.framework.js",
+          codeUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.wasm",
+          productVersion: "1.0.0",
+        }),
+      })) as unknown as typeof fetch;
+
+      const ref = createRef<UnityAuthoringCanvasHandle>();
+      const harness = mountElement(
+        <UnityAuthoringEmbed
+          ref={ref}
+          projectId="proj-wasm"
+          revisionId="rev-1"
+          cardsMap={SAMPLE_CARDS_MAP}
+          selectedCardKey="weapon_ember_blade"
+        />
+      );
+
+      try {
+        await flushMicrotasks(6);
+        expect(window.createUnityInstance).toHaveBeenCalledTimes(1);
+
+        // Queue batch before ready signal
+        act(() => {
+          ref.current!.dispatchBatch([
+            {
+              action: "connect_authoring_match",
+              playerKey: "pvp-live",
+              playerSecret: "secret-xyz",
+              roomCode: "INVITE99",
+            },
+          ]);
+        });
+        expect(ref.current!.getQueuedCommands().length).toBeGreaterThanOrEqual(1);
+
+        // Emit Unity "ready" -> flushes configure_session + queued commands
+        act(() => {
+          window.onUnityWebComponentBridgeEvent?.({ event: "ready", fps: 60 });
+        });
+
+        expect(ref.current!.getTelemetry().ready).toBe(true);
+        expect(sentJson[0].action).toBe("configure_session");
+        expect(sentJson.some((c) => c.action === "connect_authoring_match")).toBe(true);
+        expect(quitSpy).not.toHaveBeenCalled();
+      } finally {
+        appendSpy.mockRestore();
+        document
+          .querySelectorAll('script[src*="webgl.loader.js"]')
+          .forEach((el) => el.remove());
+        harness.unmount();
+      }
+
+      expect(quitSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test("renders dock header telemetry when WASM ready with FPS & matchConnected, spotlights stagedCards fallback, and handles loader script error", async () => {
+      window.createUnityInstance = undefined;
+      const appendOrig = document.body.appendChild.bind(document.body);
+      const appendErrSpy = jest
+        .spyOn(document.body, "appendChild")
+        .mockImplementation(<T extends Node>(node: T): T => {
+          const res = appendOrig(node);
+          if (
+            node instanceof HTMLScriptElement &&
+            node.src.includes("broken.loader.js")
+          ) {
+            node.onerror?.(new Event("error"));
+          }
+          return res;
+        });
+
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          baseUrl: "https://s3-builds.appmana.com/webgl/err/",
+          loaderUrl: "https://s3-builds.appmana.com/webgl/err/broken.loader.js",
+          dataUrl: "https://s3-builds.appmana.com/webgl/err/webgl.data",
+          frameworkUrl: "https://s3-builds.appmana.com/webgl/err/webgl.framework.js",
+          codeUrl: "https://s3-builds.appmana.com/webgl/err/webgl.wasm",
+        }),
+      })) as unknown as typeof fetch;
+
+      const controller = new UnityBridgeController("board_preview");
+      controller.dispatchCommand({
+        action: "upsert_draft_cards",
+        cards: [
+          {
+            cardId: "staged_fallback_1",
+            cardDesc: {
+              name: "Staged Spotlight Minion",
+              type: "MINION",
+              manaCost: 5,
+              attack: 6,
+              hp: 7,
+              description: "Fallback spotlight from stagedCards",
+            },
+          },
+        ],
+      });
+
+      const rawPending = [{ action: "ping", tag: "raw-item" }];
+      const harness = mountElement(
+        <UnityAuthoringEmbed
+          controller={controller}
+          projectId="proj-err"
+          revisionId="rev-err"
+          cardsMap={{}}
+          dockMode="docked"
+          onDockModeChange={() => undefined}
+          forceStageMirror={true}
+          pendingWebglCommands={rawPending}
+        />
+      );
+
+      try {
+        await flushMicrotasks(6);
+        expect(
+          harness.container.querySelector('[data-testid="webgl-telemetry-last-error"]')
+            ?.textContent
+        ).toContain("Failed to load Unity loader");
+        expect(
+          harness.container.querySelector('[data-testid="stage-spotlight-card"]')
+            ?.textContent
+        ).toContain("Staged Spotlight Minion");
+
+        // Re-render with identical rawPending to hit dedupe skip + mark WASM ready with FPS & matchConnected
+        act(() => {
+          controller.attachUnityInstance(
+            {
+              Quit: async () => undefined,
+              SendMessage: () => undefined,
+            },
+            { markReadyImmediately: true }
+          );
+          controller.handleInboundBridgeEvent({
+            event: "match_connected",
+            fps: 60,
+            playerKey: "pk-ready",
+          });
+          harness.root.render(
+            <UnityAuthoringEmbed
+              controller={controller}
+              projectId="proj-err"
+              revisionId="rev-err"
+              cardsMap={{}}
+              dockMode="docked"
+              onDockModeChange={() => undefined}
+              forceStageMirror={true}
+              pendingWebglCommands={rawPending}
+            />
+          );
+        });
+
+        expect(
+          harness.container.querySelector('[data-testid="webgl-telemetry-ready-badge"]')
+            ?.textContent
+        ).toContain("60 FPS");
+        expect(
+          harness.container.querySelector(
+            '[data-testid="webgl-match-connection-badge"]'
+          )?.textContent
+        ).toContain("Match Connected");
+      } finally {
+        appendErrSpy.mockRestore();
+        document
+          .querySelectorAll('script[src*="broken.loader.js"]')
+          .forEach((el) => el.remove());
+        harness.unmount();
+      }
+    });
+  });
+
+  describe("3. Persistent Side-Canvas Across Workspace Tab Switches ([projectId].tsx)", () => {
+    test("switching between Inspector, Play WebGL, Pixel Art & VFX, Spreadsheet, and Collapsed/Docked modes causes ZERO WASM Quit() calls", async () => {
+      const quitSpy = jest.fn(async () => undefined);
+      const sendMessageSpy = jest.fn();
+
+      window.createUnityInstance = jest.fn(async () => ({
+        Quit: quitSpy,
+        SendMessage: sendMessageSpy,
+      }));
+
+      const mockProject: AuthoringProject = {
+        id: "proj-beetle-1",
+        ownerSub: "user-architect-1",
+        slug: "beetle-knight",
+        title: "Beetle Knight Project",
+        scope: "SINGLE_CARD",
+        headRevisionId: "rev-beetle-1",
+        headRevision: {
+          id: "rev-beetle-1",
+          projectId: "proj-beetle-1",
+          revisionNumber: 1,
+          authorSub: "user-architect-1",
+          source: "USER_EDIT",
+          summary: "Initial Beetle Knight",
+          cardsMap: SAMPLE_CARDS_MAP,
+          testsMap: {},
+          validationStatus: "PASSED",
+          createdAt: "2026-12-08T10:00:00Z",
+        },
+        chatThread: {
+          id: "thread-main-1",
+          generationContextJson: { nextSeriesIndex: 0, badges: {} },
+        },
+        isArchived: false,
+        createdAt: "2026-12-08T10:00:00Z",
+        updatedAt: "2026-12-08T10:00:00Z",
+      };
+
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/webgl/build")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              baseUrl: "https://s3-builds.appmana.com/webgl/b1/",
+              loaderUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.loader.js",
+              dataUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.data",
+              frameworkUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.framework.js",
+              codeUrl: "https://s3-builds.appmana.com/webgl/b1/webgl.wasm",
+            }),
+          } as Response;
+        }
+        if (url.includes("/api/authoring/projects?projectId=")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ project: mockProject, snapshots: [] }),
+          } as Response;
+        }
+        if (url.includes("/api/authoring/projects")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ projects: [mockProject] }),
+          } as Response;
+        }
+        if (url.includes("/api/authoring/stream-resume")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ messages: [], events: [] }),
+          } as Response;
+        }
+        if (url.includes("/api/authoring/chat")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              models: [{ id: "qwen3-coder", label: "Qwen3 Coder", selfHosted: true }],
+            }),
+          } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+        } as Response;
+      }) as unknown as typeof fetch;
+
+      const harness = mountElement(<ProjectPage />);
+
+      try {
+        await flushMicrotasks(8);
+
+        const initialCanvas = harness.container.querySelector(
+          "#spellsource-authoring-unity-canvas"
+        ) as HTMLCanvasElement;
+        expect(initialCanvas).not.toBeNull();
+        expect(window.createUnityInstance).toHaveBeenCalledTimes(1);
+
+        // Emit Unity ready so bridge commands flow directly to SendMessage
+        act(() => {
+          window.onUnityWebComponentBridgeEvent?.({ event: "ready" });
+        });
+
+        const clickTab = (labelPrefix: string) => {
+          const btn = Array.from(harness.container.querySelectorAll("button")).find((b) =>
+            b.textContent?.startsWith(labelPrefix)
+          );
+          expect(btn).toBeDefined();
+          act(() => {
+            btn!.click();
+          });
+        };
+
+        // Switch across ALL workspace tabs!
+        clickTab("4. Play & Preview");
+        expect(
+          harness.container
+            .querySelector('[data-testid="unity-authoring-embed-root"]')
+            ?.getAttribute("data-dock-mode")
+        ).toBe("maximized");
+
+        clickTab("3. Pixel Art & VFX Studio");
+        // Scrub VFX timeline in Tab 3 -> dispatches normalized hierarchyJson to persistent canvas!
+        const quickScrubBtn = harness.container.querySelector(
+          '[data-testid="vfx-quick-scrub-0.5"]'
+        ) as HTMLButtonElement | null;
+        if (quickScrubBtn) {
+          act(() => {
+            quickScrubBtn.click();
+          });
+          const hierarchyCalls = sendMessageSpy.mock.calls.filter(
+            (call: unknown[]) =>
+              typeof call[2] === "string" &&
+              call[2].includes('"action":"load_hierarchy_json"')
+          );
+          expect(hierarchyCalls.length).toBeGreaterThanOrEqual(1);
+          expect(String(hierarchyCalls[0][2])).toContain('"hierarchyJson":');
+          expect(String(hierarchyCalls[0][2])).not.toContain('"particleHierarchyJson":');
+        }
+
+        clickTab("5. Tests & Revisions");
+        clickTab("1. Inspector");
+
+        // Collapse and re-expand the side-canvas
+        const toggleCanvasBtn = harness.container.querySelector(
+          '[data-testid="workspace-toggle-side-canvas-btn"]'
+        ) as HTMLButtonElement;
+        act(() => {
+          toggleCanvasBtn.click();
+        });
+        expect(
+          harness.container
+            .querySelector('[data-testid="unity-authoring-embed-root"]')
+            ?.getAttribute("data-dock-mode")
+        ).toBe("collapsed");
+
+        act(() => {
+          toggleCanvasBtn.click();
+        });
+        expect(
+          harness.container
+            .querySelector('[data-testid="unity-authoring-embed-root"]')
+            ?.getAttribute("data-dock-mode")
+        ).toBe("docked");
+
+        // Canvas DOM element is the EXACT same node and inst.Quit() was called ZERO times!
+        const afterCanvas = harness.container.querySelector(
+          "#spellsource-authoring-unity-canvas"
+        );
+        expect(afterCanvas).toBe(initialCanvas);
+        expect(quitSpy).toHaveBeenCalledTimes(0);
+        expect(window.createUnityInstance).toHaveBeenCalledTimes(1);
+      } finally {
+        harness.unmount();
+      }
+    });
+  });
+
+  describe("4. Multi-Conversation Switcher & ChatPane Thread Isolation", () => {
+    test("ConversationSwitcherBar supports creating, switching, inline renaming (Enter/Save/Escape), archiving, and project switching", async () => {
+      let threads: AuthoringChatThreadSummary[] = [
+        { id: "t-1", title: "Beetle Mechanics", isArchived: false },
+        { id: "t-2", title: "Ember VFX Polish", isArchived: false },
+      ];
+      let activeId = "t-1";
+      const selectedProjects: string[] = [];
+
+      const harness = mountElement(
+        <ConversationSwitcherBar
+          threads={threads}
+          activeThreadId={activeId}
+          savedProjects={[
+            { id: "proj-1", title: "Beetle Knight", scope: "SINGLE_CARD" },
+            { id: "proj-2", title: "Frostweaver Set", scope: "HERO_CLASS_OR_SET" },
+          ]}
+          activeProjectId="proj-1"
+          onSelectProject={(pid) => {
+            selectedProjects.push(pid);
+          }}
+          onSelectThread={(id) => {
+            activeId = id;
+          }}
+          onCreateThread={(title) => {
+            const next = { id: "t-3", title: title || "Chat 3", isArchived: false };
+            threads = [...threads, next];
+            activeId = next.id;
+          }}
+          onRenameThread={(id, nextTitle) => {
+            threads = threads.map((t) => (t.id === id ? { ...t, title: nextTitle } : t));
+          }}
+          onArchiveThread={(id) => {
+            threads = threads.map((t) =>
+              t.id === id ? { ...t, isArchived: true } : t
+            );
+            activeId = threads.find((t) => !t.isArchived)?.id ?? "t-2";
+          }}
+        />
+      );
+
+      try {
+        // Switch project via project switcher dropdown
+        const projSelect = harness.container.querySelector(
+          '[data-testid="conversation-project-switcher"]'
+        ) as HTMLSelectElement;
+        act(() => {
+          projSelect.value = "proj-2";
+          projSelect.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(selectedProjects).toEqual(["proj-2"]);
+
+        // Start inline rename and cancel via Escape
+        act(() => {
+          (
+            harness.container.querySelector(
+              '[data-testid="conversation-rename-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        const renameInput = harness.container.querySelector(
+          '[data-testid="conversation-rename-input"]'
+        ) as HTMLInputElement;
+        act(() => {
+          renameInput.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+          );
+        });
+        expect(
+          harness.container.querySelector('[data-testid="conversation-rename-input"]')
+        ).toBeNull();
+
+        // Rename active thread and commit via Save button
+        act(() => {
+          (
+            harness.container.querySelector(
+              '[data-testid="conversation-rename-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        const input2 = harness.container.querySelector(
+          '[data-testid="conversation-rename-input"]'
+        ) as HTMLInputElement;
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value"
+          )?.set;
+          setter?.call(input2, "Beetle Guard Balance");
+          input2.dispatchEvent(new Event("input", { bubbles: true }));
+          input2.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        await act(async () => {
+          (
+            harness.container.querySelector(
+              '[data-testid="conversation-rename-save-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        expect(threads[0].title).toBe("Beetle Guard Balance");
+
+        // Create thread, switch thread, archive thread
+        await act(async () => {
+          (
+            harness.container.querySelector(
+              '[data-testid="conversation-new-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        expect(threads).toHaveLength(3);
+        expect(activeId).toBe("t-3");
+
+        act(() => {
+          (
+            harness.container.querySelector(
+              '[data-testid="conversation-tab-t-2"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        expect(activeId).toBe("t-2");
+
+        await act(async () => {
+          (
+            harness.container.querySelector(
+              '[data-testid="conversation-archive-btn"]'
+            ) as HTMLButtonElement
+          ).click();
+        });
+        expect(threads[0].isArchived).toBe(true);
+
+        // Rerender with updated threads to test Archived (1) toggle
+        act(() => {
+          harness.root.render(
+            <ConversationSwitcherBar
+              threads={threads}
+              activeThreadId={activeId}
+            />
+          );
+        });
+        const toggleArchivedBtn = harness.container.querySelector(
+          '[data-testid="conversation-toggle-archived-btn"]'
+        ) as HTMLButtonElement;
+        expect(toggleArchivedBtn.textContent).toContain("Archived (1)");
+        act(() => {
+          toggleArchivedBtn.click();
+        });
+        expect(harness.container.textContent).toContain("(Archived)");
+      } finally {
+        harness.unmount();
+      }
+    });
+
+    test("ChatPane switches threads cleanly and rehydrates per-thread history without message bleed", async () => {
+      const threadPayloads: Record<
+        string,
+        {
+          messages: Array<{
+            id: string;
+            role: "user" | "assistant";
+            partsJson: unknown[];
+            status: "COMPLETE";
+          }>;
+          events: never[];
+        }
+      > = {
+        "thread-alpha": {
+          messages: [
+            {
+              id: "msg-a1",
+              role: "assistant",
+              partsJson: [
+                {
+                  type: "text",
+                  text: "ALPHA_THREAD_EXCLUSIVE_HISTORY: Beetle Knight 3/4",
+                },
+              ],
+              status: "COMPLETE",
+            },
+          ],
+          events: [],
+        },
+        "thread-beta": {
+          messages: [
+            {
+              id: "msg-b1",
+              role: "assistant",
+              partsJson: [
+                {
+                  type: "text",
+                  text: "BETA_THREAD_EXCLUSIVE_HISTORY: Frost Lance VFX",
+                },
+              ],
+              status: "COMPLETE",
+            },
+          ],
+          events: [],
+        },
+      };
+
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const parsed = new URL(url, "http://localhost");
+        const tid = parsed.searchParams.get("threadId") ?? "";
+        const found = threadPayloads[tid];
+        if (!found) {
+          return { ok: false, status: 404, json: async () => ({}) } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => found,
+        } as Response;
+      }) as unknown as typeof fetch;
+
+      // Test uncontrolled ChatPane thread switching, creation, renaming, and archiving
+      const harness = mountElement(
+        <ChatPane
+          projectId="proj-beetle-1"
+          threadId="thread-alpha"
+          threads={[
+            { id: "thread-alpha", title: "Alpha Mechanics" },
+            { id: "thread-beta", title: "Beta VFX" },
+          ]}
+        />
+      );
+
+      try {
+        await flushMicrotasks(6);
+        expect(harness.container.textContent).toContain(
+          "ALPHA_THREAD_EXCLUSIVE_HISTORY"
+        );
+        expect(harness.container.textContent).not.toContain(
+          "BETA_THREAD_EXCLUSIVE_HISTORY"
+        );
+
+        // Switch to Beta VFX conversation
+        const betaTab = harness.container.querySelector(
+          '[data-testid="conversation-tab-thread-beta"]'
+        ) as HTMLButtonElement;
+        await act(async () => {
+          betaTab.click();
+        });
+        await flushMicrotasks(6);
+
+        expect(harness.container.textContent).toContain(
+          "BETA_THREAD_EXCLUSIVE_HISTORY"
+        );
+        expect(harness.container.textContent).not.toContain(
+          "ALPHA_THREAD_EXCLUSIVE_HISTORY"
+        );
+
+        // Create a brand-new conversation (404 stream-resume -> clean empty state, zero bleed!)
+        const newBtn = harness.container.querySelector(
+          '[data-testid="conversation-new-btn"]'
+        ) as HTMLButtonElement;
+        await act(async () => {
+          newBtn.click();
+        });
+        await flushMicrotasks(6);
+
+        expect(harness.container.textContent).not.toContain(
+          "ALPHA_THREAD_EXCLUSIVE_HISTORY"
+        );
+        expect(harness.container.textContent).not.toContain(
+          "BETA_THREAD_EXCLUSIVE_HISTORY"
+        );
+        expect(harness.container.textContent).toContain(
+          "Design Cards, Pixel Art, Sets & Rogue Encounters"
+        );
+      } finally {
+        harness.unmount();
+      }
+    });
+  });
+
+  describe("5. AuthoringMultimediaCard — Inline Images, CardDesc JSON, JUnit, Mana Curves, Design Audits & PvP QR Invites", () => {
+    test("renders all 12 MCP-parity tool card categories, dispatches webglCommands once per toolCallId, and handles interactive multimedia actions", async () => {
+      expect(AUTHORING_MULTIMEDIA_TOOL_NAMES).toHaveLength(12);
+      expect(
+        resolveMultimediaImageSrc({ base64: SAMPLE_PNG_BASE64, mimeType: "image/png" })
+      ).toBe(`data:image/png;base64,${SAMPLE_PNG_BASE64}`);
+      expect(resolveMultimediaImageSrc({})).toBeNull();
+
+      const extracted = extractWebglCommandsFromToolResult({
+        webglCommand: { command: "ping" },
+        webglCommands: [
+          {
+            command: "set_authoring_mode",
+            mode: "vfx_preview",
+            particleHierarchyJson: SAMPLE_VFX_HIERARCHY_JSON,
+          },
+        ],
+      });
+      expect(extracted.map((c) => c.action)).toEqual(["set_authoring_mode", "ping"]);
+      expect(extracted[0].hierarchyJson).toBe(SAMPLE_VFX_HIERARCHY_JSON);
+
+      const bridge = getSharedUnityBridgeController();
+      const restoredRevs: string[] = [];
+      const patchedRevs: string[] = [];
+      const assignedBadges: string[] = [];
+      const variedBadges: string[] = [];
+      const openedSnapshots: Array<{ id: string; mode: string }> = [];
+
+      // 5a. Card Patch + Inline Card Preview PNG + Collapsible/Copyable CardDesc JSON
+      const cardPatchHarness = mountElement(
+        <AuthoringMultimediaCard
+          toolName="upsert_cards"
+          toolCallId="tc-upsert-1"
+          bridgeController={bridge}
+          onCardsPatched={(revId) => patchedRevs.push(revId)}
+          onRestoreRevision={(revId) => restoredRevs.push(revId)}
+          result={{
+            status: "COMMITTED",
+            revisionId: "rev-2",
+            revisionNumber: 2,
+            summary: "Added Beetle Knight 3/4 Guard",
+            updatedCardKeys: ["minion_beetle_knight"],
+            cardsMap: SAMPLE_CARDS_MAP,
+            cardPreviews: [
+              {
+                cardKey: "minion_beetle_knight",
+                title: "Beetle Knight Render",
+                pngBase64: SAMPLE_PNG_BASE64,
+              },
+            ],
+            webglCommands: [
+              {
+                action: "set_authoring_mode",
+                mode: "card_preview",
+                selectedCardId: "minion_beetle_knight",
+              },
+            ],
+          }}
+        />
+      );
+
+      // Rerender with same toolCallId -> webglCommands must NOT dispatch a second time!
+      act(() => {
+        cardPatchHarness.root.render(
+          <AuthoringMultimediaCard
+            toolName="upsert_cards"
+            toolCallId="tc-upsert-1"
+            bridgeController={bridge}
+            onCardsPatched={(revId) => patchedRevs.push(revId)}
+            onRestoreRevision={(revId) => restoredRevs.push(revId)}
+            result={{
+              status: "COMMITTED",
+              revisionId: "rev-2",
+              revisionNumber: 2,
+              summary: "Added Beetle Knight 3/4 Guard",
+              updatedCardKeys: ["minion_beetle_knight"],
+              cardsMap: SAMPLE_CARDS_MAP,
+              cardPreviews: [
+                {
+                  cardKey: "minion_beetle_knight",
+                  title: "Beetle Knight Render",
+                  pngBase64: SAMPLE_PNG_BASE64,
+                },
+              ],
+              webglCommands: [
+                {
+                  action: "set_authoring_mode",
+                  mode: "card_preview",
+                  selectedCardId: "minion_beetle_knight",
+                },
+              ],
+            }}
+          />
+        );
+      });
+
+      expect(bridge.getQueuedCommands()).toHaveLength(1);
+      expect(patchedRevs).toEqual(["rev-2"]);
+      expect(
+        cardPatchHarness.container.querySelector(
+          '[data-testid="multimedia-image-card_preview"]'
+        )
+      ).not.toBeNull();
+
+      // Expand & Copy CardDesc JSON, Stage Card in Canvas, Restore Revision
+      act(() => {
+        (
+          cardPatchHarness.container.querySelector(
+            '[data-testid="multimedia-toggle-json-btn"]'
+          ) as HTMLButtonElement
+        ).click();
+      });
+      expect(
+        cardPatchHarness.container.querySelector(
+          '[data-testid="multimedia-card-json-code"]'
+        )?.textContent
+      ).toContain('"Beetle Knight"');
+
+      await act(async () => {
+        (
+          cardPatchHarness.container.querySelector(
+            '[data-testid="multimedia-copy-json-btn"]'
+          ) as HTMLButtonElement
+        ).click();
+        (
+          cardPatchHarness.container.querySelector(
+            '[data-testid="multimedia-stage-card-minion_beetle_knight"]'
+          ) as HTMLButtonElement
+        ).click();
+        (
+          cardPatchHarness.container.querySelector(
+            '[data-testid="multimedia-restore-revision-btn"]'
+          ) as HTMLButtonElement
+        ).click();
+      });
+      expect(restoredRevs).toEqual(["rev-2"]);
+      expect(bridge.getQueuedCommands()).toHaveLength(2);
+      cardPatchHarness.unmount();
+
+      // 5b. Pixel Art Variations Grid + Aseprite Sheet + VFX Hierarchy + JUnit + ASFAN/NWO Audit
+      const artAndAuditHarness = mountElement(
+        <AuthoringMultimediaCard
+          toolName="author_art_and_vfx"
+          toolCallId="tc-art-vfx-1"
+          bridgeController={bridge}
+          onAssignArtBadge={(b) => assignedBadges.push(b.badge)}
+          onDeriveArtBadge={(b) => variedBadges.push(b.badge)}
+          onOpenSnapshot={(id, mode) => openedSnapshots.push({ id, mode })}
+          result={{
+            error: "Partial batch notice",
+            remainingCardKeys: ["weapon_ember_blade"],
+            items: [
+              {
+                badge: "A1",
+                cardKey: "minion_beetle_knight",
+                sha256: "a".repeat(64),
+                artUrl: `data:image/png;base64,${SAMPLE_PNG_BASE64}`,
+                prompt: "beetle knight sprite",
+                seed: 101,
+                modelUri: "flux3-pixel",
+                createdAt: "2026-12-08T10:00:00Z",
+              },
+            ],
+            result: {
+              previewPngBase64: SAMPLE_PNG_BASE64,
+            },
+            particleHierarchySpec: JSON.parse(SAMPLE_VFX_HIERARCHY_JSON),
+            report: {
+              status: "PASSED",
+              sandboxBackend: "kubernetes-agent-sandbox",
+              durationMs: 142,
+              cardResults: {},
+              testAssertions: [
+                {
+                  name: "testBeetleKnightGains3Armor",
+                  passed: true,
+                  durationMs: 42,
+                  message: "Hero armor == 3",
+                },
+              ],
+            },
+            designAudit: {
+              summary: "Common complexity within NWO target.",
+              nwoCommonComplexityScore: 2.4,
+              nwoStatus: "PASS",
+              asfan: { Guard: 1.35, Removal: 0.9 },
+              recommendations: ["Add a 2-mana spell slot to smooth early curve"],
+            },
+            snapshot: {
+              id: "snap-1",
+              projectId: "proj-1",
+              pinnedRevisionId: "rev-1",
+              label: "Turn 3 Board",
+              cardsManifestJson: {},
+              traceJson: {},
+              gameStateJson: {},
+              turnNumber: 3,
+              activePlayerId: 0,
+              createdBySub: "u1",
+              createdAt: "2026-12-08T10:00:00Z",
+            },
+          }}
+        />
+      );
+
+      expect(
+        artAndAuditHarness.container.querySelector(
+          '[data-testid="multimedia-art-variations-grid"]'
+        )
+      ).not.toBeNull();
+      expect(
+        artAndAuditHarness.container.querySelector(
+          '[data-testid="multimedia-vfx-summary"]'
+        )?.textContent
+      ).toContain("ParticleHierarchySpec v1.0");
+      expect(
+        artAndAuditHarness.container.querySelector(
+          '[data-testid="multimedia-junit-assertions"]'
+        )?.textContent
+      ).toContain("✓ testBeetleKnightGains3Armor");
+      expect(
+        artAndAuditHarness.container.querySelector(
+          '[data-testid="multimedia-design-audit"]'
+        )?.textContent
+      ).toContain("ASFAN Guard:");
+
+      act(() => {
+        const assignBtn = Array.from(
+          artAndAuditHarness.container.querySelectorAll("button")
+        ).find((b) => b.textContent?.includes("Assign A1"));
+        const varyBtn = Array.from(
+          artAndAuditHarness.container.querySelectorAll("button")
+        ).find((b) => b.textContent === "Vary");
+        const vfxPreviewBtn = artAndAuditHarness.container.querySelector(
+          '[data-testid="multimedia-preview-vfx-btn"]'
+        ) as HTMLButtonElement;
+        const openPinnedBtn = Array.from(
+          artAndAuditHarness.container.querySelectorAll("button")
+        ).find((b) => b.textContent === "Open (PINNED)");
+        assignBtn?.click();
+        varyBtn?.click();
+        vfxPreviewBtn.click();
+        openPinnedBtn?.click();
+      });
+      expect(assignedBadges).toEqual(["A1"]);
+      expect(variedBadges).toEqual(["A1"]);
+      expect(openedSnapshots).toEqual([{ id: "snap-1", mode: "PINNED" }]);
+      artAndAuditHarness.unmount();
+
+      // 5c. Decklist Mana-Curve Mini-Bars + Scannable PvP Match Invite QR Code Card
+      expect(
+        computeManaCurveBuckets({
+          name: "Array Curve",
+          manaCurve: [0, 2, 6, 8, 6, 4, 2, 2],
+        })[3].count
+      ).toBe(8);
+      expect(
+        computeManaCurveBuckets({
+          name: "Record Curve",
+          manaCurve: { "1": 4, "3": 7, "7+": 3 },
+        })[7].count
+      ).toBe(3);
+
+      const inviteAndDeckHarness = mountElement(
+        <AuthoringMultimediaCard
+          toolName="manage_collection_decks_and_invites"
+          toolCallId="tc-pvp-invite-1"
+          bridgeController={bridge}
+          result={{
+            deck: {
+              id: "deck-beetle-control",
+              name: "Beetle Control",
+              heroClass: "GOLD",
+              format: "Custom",
+              cards: [
+                { cardId: "weapon_ember_blade", name: "Ember Blade", manaCost: 2, count: 2 },
+                { cardId: "minion_beetle_knight", name: "Beetle Knight", manaCost: 3, count: 2 },
+                { cardId: "minion_ancient_colossus", name: "Colossus", manaCost: 9, count: 1 },
+              ],
+            },
+            invite: {
+              roomCode: "BEETLE77",
+              joinUrl: "https://spellsource.com/game?room=BEETLE77",
+              qrPngBase64: SAMPLE_PNG_BASE64,
+              expiresInSeconds: 900,
+              playerKey: "pvp-host-key",
+              playerSecret: "pvp-host-secret",
+            },
+          }}
+        />
+      );
+
+      expect(
+        inviteAndDeckHarness.container.querySelector(
+          '[data-testid="multimedia-deck-mana-curve"]'
+        )
+      ).not.toBeNull();
+      expect(
+        inviteAndDeckHarness.container.querySelector(
+          '[data-testid="mana-curve-bar-3"]'
+        )?.textContent
+      ).toContain("2");
+      expect(
+        inviteAndDeckHarness.container.querySelector(
+          '[data-testid="mana-curve-bar-7+"]'
+        )?.textContent
+      ).toContain("1");
+
+      const qrCard = inviteAndDeckHarness.container.querySelector(
+        '[data-testid="pvp-invite-qr-card"]'
+      );
+      expect(qrCard).not.toBeNull();
+      expect(
+        inviteAndDeckHarness.container
+          .querySelector('[data-testid="pvp-invite-qr-img"]')
+          ?.getAttribute("src")
+      ).toBe(`data:image/png;base64,${SAMPLE_PNG_BASE64}`);
+      expect(
+        inviteAndDeckHarness.container.querySelector(
+          '[data-testid="pvp-invite-join-link"]'
+        )?.textContent
+      ).toBe("https://spellsource.com/game?room=BEETLE77");
+      expect(
+        inviteAndDeckHarness.container.querySelector(
+          '[data-testid="pvp-invite-expiry-badge"]'
+        )?.textContent
+      ).toBe("Expires in 15m");
+
+      await act(async () => {
+        (
+          inviteAndDeckHarness.container.querySelector(
+            '[data-testid="pvp-invite-copy-btn"]'
+          ) as HTMLButtonElement
+        ).click();
+        (
+          inviteAndDeckHarness.container.querySelector(
+            '[data-testid="pvp-invite-launch-canvas-btn"]'
+          ) as HTMLButtonElement
+        ).click();
+      });
+
+      const lastQueued = bridge.getQueuedCommands().slice(-1)[0];
+      expect(lastQueued.action).toBe("connect_authoring_match");
+      expect(lastQueued.playerKey).toBe("pvp-host-key");
+      expect(lastQueued.roomCode).toBe("BEETLE77");
+
+      inviteAndDeckHarness.unmount();
+
+      // 5d. Structured MCP payload branches (status running, CONFLICT, FAILED JUnit, resources[], media[], qr_invite media, expiresAt, restoredToolIds skip, top-level asfan)
+      const onWebglSpy = jest.fn();
+      const structuredHarness = mountElement(
+        <AuthoringMultimediaCard
+          toolName="execute_sandbox_check"
+          toolCallId="tc-restored-skip"
+          restoredToolIds={new Set(["tc-restored-skip"])}
+          onWebglCommands={onWebglSpy}
+          status={{ type: "running" }}
+          args={{ summary: "Running structured audit" }}
+          result={{
+            asfan: { Draw: 1.1 },
+            nwoCommonComplexityScore: 1.8,
+            structured: {
+              status: "CONFLICT",
+              updatedCardKeys: ["card_conflict_1"],
+              webglCommand: { action: "ping" },
+              webglCommands: [{ action: "clear_scene_dom" }],
+              media: [
+                {
+                  id: "m-pixel",
+                  kind: "pixel_art",
+                  title: "Pixel Zoom",
+                  dataUrl: `data:image/png;base64,${SAMPLE_PNG_BASE64}`,
+                },
+                {
+                  id: "m-qr",
+                  kind: "qr_invite",
+                  url: "https://spellsource.com/qr/room99.png",
+                },
+              ],
+              resources: [
+                {
+                  kind: "card_desc",
+                  data: { id: "card_from_resource", name: "Resource Card" },
+                },
+              ],
+              invite: {
+                inviteUrl: "https://spellsource.com/game?room=ROOM99",
+                expiresAt: "23:59 UTC",
+              },
+              report: {
+                status: "FAILED",
+                sandboxBackend: "local-fallback",
+                durationMs: 55,
+                cardResults: {},
+                testAssertions: [
+                  { name: "failingCheck", passed: false, durationMs: 12 },
+                ],
+              },
+            },
+          }}
+        />
+      );
+      // Because tc-restored-skip is in restoredToolIds, automatic webgl dispatch is skipped
+      expect(onWebglSpy).not.toHaveBeenCalled();
+      expect(structuredHarness.container.textContent).toContain("Running…");
+      expect(structuredHarness.container.textContent).toContain("✗ failingCheck");
+      expect(structuredHarness.container.textContent).toContain("Expires 23:59 UTC");
+      expect(structuredHarness.container.textContent).toContain("ASFAN Draw:");
+      act(() => {
+        (
+          structuredHarness.container.querySelector(
+            '[data-testid="pvp-invite-launch-canvas-btn"]'
+          ) as HTMLButtonElement
+        ).click();
+      });
+      expect(onWebglSpy).toHaveBeenCalledTimes(1);
+      structuredHarness.unmount();
+
+      // Verify standalone dispatchUnityBridgeCommand backwards compatibility when external instance is set
+      resetSharedUnityBridgeController();
+      const directPayloads: string[] = [];
+      window.__spellsourceUnityInstance = {
+        Quit: async () => undefined,
+        SendMessage: (_g, _m, json) => {
+          if (json) directPayloads.push(json);
+        },
+      };
+      expect(
+        dispatchUnityBridgeCommand({
+          command: "load_hierarchy_json",
+          particleHierarchyJson: SAMPLE_VFX_HIERARCHY_JSON,
+        })
+      ).toBe(true);
+      expect(JSON.parse(directPayloads[0]).action).toBe("load_hierarchy_json");
+      expect(JSON.parse(directPayloads[0]).hierarchyJson).toBe(
+        SAMPLE_VFX_HIERARCHY_JSON
+      );
+    });
+  });
+});

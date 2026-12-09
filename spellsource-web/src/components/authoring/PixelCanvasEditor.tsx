@@ -89,7 +89,7 @@ const EditorCanvas: React.FC<PixelCanvasEditorProps> = ({
   });
   const [zoom, setZoom] = useState(6);
   const [onionSkin, setOnionSkin] = useState(true);
-  const [showGrid, setShowGrid] = useState(true);
+  const [showGrid, _setShowGrid] = useState(true);
   const [showPivotCrosshair, setShowPivotCrosshair] = useState(true);
   const [showDimetricGuide, setShowDimetricGuide] = useState(initialShowDimetricGuide);
   const [isPlaying, setIsPlaying] = useState(false);

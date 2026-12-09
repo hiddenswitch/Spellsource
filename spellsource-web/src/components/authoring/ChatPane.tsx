@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -10,341 +18,59 @@ import {
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
-import type {
-  ArtVariationBadgeEntry,
-  AuthoringGameSnapshot,
-  AuthoringLiveSession,
-  CardsMap,
-  SandboxValidationReport,
-  SnapshotCompatibilityMode,
-} from "../../lib/authoring-types";
+import AuthoringMultimediaCard, {
+  AUTHORING_MULTIMEDIA_TOOL_NAMES,
+  type AuthoringMultimediaCallbacks,
+} from "./AuthoringMultimediaCard";
+import ConversationSwitcherBar, {
+  type AuthoringChatThreadSummary,
+  type AuthoringSavedProjectOption,
+} from "./ConversationSwitcherBar";
 
-interface ChatToolCallbacks {
-  restoredToolIds?: ReadonlySet<string>;
-  onCardsPatched?: (revisionId: string, cardsMap: CardsMap) => void;
-  onAssignArtBadge?: (badge: ArtVariationBadgeEntry) => void;
-  onDeriveArtBadge?: (badge: ArtVariationBadgeEntry) => void;
-  onRestoreRevision?: (revisionId: string) => void;
-  onOpenSnapshot?: (snapshotId: string, mode: SnapshotCompatibilityMode) => void;
-  onLiveSessionStarted?: (session: AuthoringLiveSession) => void;
-  onArtGridReceived?: (items: ArtVariationBadgeEntry[]) => void;
-}
+export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 
 const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
 
-const CardPatchToolCard = makeAssistantToolUI<
-  { summary?: string; cards?: { cardKey: string }[] },
-  {
-    status?: "COMMITTED" | "CONFLICT";
-    revisionId?: string;
-    revisionNumber?: number;
-    summary?: string;
-    updatedCardKeys?: string[];
-    cardsMap?: CardsMap;
-    consistencyNotes?: Record<string, { warnings: string[]; errors: string[] }>;
-  }
->({
-  toolName: "upsert_cards",
-  render: ({ args, result, status, toolCallId }) => {
-    const callbacks = useContext(ChatToolCallbacksContext);
+const REGISTERED_MULTIMEDIA_TOOL_UIS = AUTHORING_MULTIMEDIA_TOOL_NAMES.map((name) =>
+  makeAssistantToolUI<Record<string, unknown>, Record<string, unknown>>({
+    toolName: name,
+    render: ({ args, result, status, toolCallId }) => {
+      const callbacks = useContext(ChatToolCallbacksContext);
+      return (
+        <AuthoringMultimediaCard
+          toolName={name}
+          toolCallId={toolCallId}
+          args={args}
+          result={result ?? null}
+          status={status}
+          {...callbacks}
+        />
+      );
+    },
+  })
+);
 
-    useEffect(() => {
-      if (!callbacks.restoredToolIds?.has(toolCallId) && result?.status === "COMMITTED" && result.revisionId && result.cardsMap) {
-        callbacks.onCardsPatched?.(result.revisionId, result.cardsMap);
-      }
-    }, [result?.status, result?.revisionId]);
-
-    return (
-      <div
-        style={{
-          margin: "8px 0",
-          padding: 10,
-          borderRadius: 6,
-          background: "#191e34",
-          border: "1px solid #353d6b",
-          fontSize: 12,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <strong>
-            Card Patch:{" "}
-            {result?.summary ?? args?.summary ?? "Updating CardDesc…"}
-          </strong>
-          <span style={{ fontSize: 11, color: "#fab982" }}>
-            {status.type === "running"
-              ? "Streaming…"
-              : result?.status === "CONFLICT"
-              ? "3-Way Conflict"
-              : `Rev #${result?.revisionNumber ?? "HEAD"}`}
-          </span>
-        </div>
-        {result?.updatedCardKeys && (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-            {result.updatedCardKeys.map((k) => (
-              <span
-                key={k}
-                style={{
-                  padding: "2px 7px",
-                  borderRadius: 4,
-                  background: "#262d4f",
-                  fontFamily: "monospace",
-                  fontSize: 11,
-                }}
-              >
-                {k}
-              </span>
-            ))}
-          </div>
-        )}
-        {result?.revisionId && callbacks.onRestoreRevision && (
-          <div style={{ marginTop: 6 }}>
-            <button
-              type="button"
-              onClick={() => callbacks.onRestoreRevision?.(result.revisionId!)}
-              style={{ fontSize: 11, padding: "2px 8px" }}
-            >
-              Restore Point (Rev #{result.revisionNumber})
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  },
-});
-
-const SandboxTestToolCard = makeAssistantToolUI<
-  { fuzzGames?: number },
-  { revisionId?: string; report?: SandboxValidationReport }
->({
-  toolName: "validate_and_test_cards",
-  render: ({ result, status }) => {
-    const report = result?.report;
-    return (
-      <div
-        style={{
-          margin: "8px 0",
-          padding: 10,
-          borderRadius: 6,
-          background: "#16202e",
-          border:
-            report?.status === "PASSED"
-              ? "1px solid #48a97b"
-              : report?.status === "FAILED"
-              ? "1px solid #c95b6b"
-              : "1px solid #353d6b",
-          fontSize: 12,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between" }}>
-          <strong>Isolated Sandbox JUnit 6 & JIT Verification</strong>
-          <span>
-            {status.type === "running"
-              ? "Running in Sandbox…"
-              : `${report?.status ?? "DONE"} (${report?.durationMs ?? 0}ms)`}
-          </span>
-        </div>
-        {report?.testAssertions?.map((a, idx) => (
-          <div
-            key={idx}
-            style={{
-              marginTop: 4,
-              fontSize: 11,
-              color: a.passed ? "#81b29a" : "#e07a5f",
-            }}
-          >
-            {a.passed ? "✓" : "✗"} {a.name}: {a.message}
-          </div>
-        ))}
-      </div>
-    );
-  },
-});
-
-const artGridCard = (toolName: string) => makeAssistantToolUI<
-  { brief?: string; batchSize?: number; view?: string },
-  {
-    error?: string;
-    remainingCardKeys?: string[];
-    seriesPrefix?: string;
-    prompt?: string;
-    modelUri?: string;
-    view?: string;
-    items?: ArtVariationBadgeEntry[];
-  }
->({
-  toolName,
-  render: ({ args, result, status }) => {
-    const callbacks = useContext(ChatToolCallbacksContext);
-    const items = result?.items ?? [];
-
-    useEffect(() => {
-      if (items.length > 0) {
-        callbacks.onArtGridReceived?.(items);
-      }
-    }, [items.length]);
-
-    return (
-      <div
-        style={{
-          margin: "8px 0",
-          padding: 10,
-          borderRadius: 6,
-          background: "#1b1830",
-          border: "1px solid #4c3d75",
-          fontSize: 12,
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-          <strong>
-            {toolName === "generate_card_set_art" ? "Card set artwork" : "Sprite variations"}
-          </strong>
-          <span style={{ fontSize: 11, color: "#fab982" }}>
-            {status.type === "running"
-              ? "Scaling KEDA / Sampling 16 steps…"
-              : `${items.length} Sprites Ready`}
-          </span>
-        </div>
-        {result?.error && <p role="alert">{result.error} · {result.remainingCardKeys?.length} cards remaining</p>}
-        {items.length > 0 && (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-              gap: 8,
-            }}
-          >
-            {items.map((item) => (
-              <div
-                key={item.badge}
-                style={{
-                  position: "relative",
-                  background: "#111320",
-                  borderRadius: 6,
-                  padding: 8,
-                  border: "1px solid #353b63",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span
-                    style={{
-                      background: "#fab982",
-                      color: "#131524",
-                      fontWeight: 700,
-                      padding: "1px 7px",
-                      borderRadius: 4,
-                      fontSize: 11,
-                    }}
-                  >
-                    {item.badge} {item.cardKey}
-                  </span>
-                  <span style={{ fontSize: 10, opacity: 0.7 }}>seed {item.seed}</span>
-                </div>
-                <div
-                  style={{
-                    height: 84,
-                    background:
-                      "repeating-conic-gradient(#1a1d2e 0% 25%, #23273d 0% 50%) 50% / 12px 12px",
-                    borderRadius: 4,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    overflow: "hidden",
-                  }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={item.artUrl}
-                    alt={item.badge}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display = "none";
-                    }}
-                    style={{ maxHeight: "100%", imageRendering: "pixelated" }}
-                  />
-                </div>
-                <div style={{ display: "flex", gap: 4 }}>
-                  <button
-                    type="button"
-                    onClick={() => callbacks.onAssignArtBadge?.(item)}
-                    style={{ fontSize: 11, flex: 1, padding: "2px 6px" }}
-                  >
-                    Assign {item.badge}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => callbacks.onDeriveArtBadge?.(item)}
-                    style={{ fontSize: 11, padding: "2px 6px" }}
-                  >
-                    Vary
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  },
-});
-
-const ArtVariationGridCard = artGridCard("generate_card_art_variations");
-const CardSetArtGrid = artGridCard("generate_card_set_art");
-
-const SnapshotToolCard = makeAssistantToolUI<
-  { operation?: string; snapshotLabel?: string },
-  {
-    operation?: string;
-    session?: AuthoringLiveSession;
-    snapshot?: AuthoringGameSnapshot;
-    outcome?: { summary: string };
-  }
->({
-  toolName: "manage_game_session",
-  render: ({ args, result, toolCallId }) => {
-    const callbacks = useContext(ChatToolCallbacksContext);
-
-    useEffect(() => {
-      if (result?.session && !callbacks.restoredToolIds?.has(toolCallId)) {
-        callbacks.onLiveSessionStarted?.(result.session);
-      }
-    }, [result?.session?.id]);
-
-    return (
-      <div
-        style={{
-          margin: "8px 0",
-          padding: 10,
-          borderRadius: 6,
-          background: "#172627",
-          border: "1px solid #3c6e71",
-          fontSize: 12,
-        }}
-      >
-        <strong>Game Session ({result?.operation ?? args?.operation})</strong>
-        {result?.snapshot && (
-          <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-            <span>Saved: {result.snapshot.label}</span>
-            {(["PINNED", "FAST_FORWARD", "TRANSPLANT"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => callbacks.onOpenSnapshot?.(result.snapshot!.id, m)}
-                style={{ fontSize: 10, padding: "2px 6px" }}
-              >
-                Open ({m})
-              </button>
-            ))}
-          </div>
-        )}
-        {result?.outcome && (
-          <div style={{ marginTop: 4, fontSize: 11 }}>{result.outcome.summary}</div>
-        )}
-      </div>
-    );
-  },
-});
+const UniversalMultimediaFallback: React.FC<{
+  toolName: string;
+  toolCallId: string;
+  args?: Record<string, unknown>;
+  result?: unknown;
+  status?: { type: string };
+}> = ({ toolName, toolCallId, args, result, status }) => {
+  const callbacks = useContext(ChatToolCallbacksContext);
+  const typedResult =
+    result && typeof result === "object" ? (result as Record<string, unknown>) : null;
+  return (
+    <AuthoringMultimediaCard
+      toolName={toolName}
+      toolCallId={toolCallId}
+      args={args}
+      result={typedResult}
+      status={status}
+      {...callbacks}
+    />
+  );
+};
 
 const ExternalPrefillInjector: React.FC<{
   prefillPrompt?: string | null;
@@ -367,6 +93,15 @@ const ExternalPrefillInjector: React.FC<{
 export interface ChatPaneProps extends ChatToolCallbacks {
   projectId: string;
   threadId: string;
+  threads?: AuthoringChatThreadSummary[];
+  activeThreadId?: string;
+  onSelectThread?: (threadId: string) => void | Promise<void>;
+  onCreateThread?: (title?: string) => void | Promise<void>;
+  onRenameThread?: (threadId: string, nextTitle: string) => void | Promise<void>;
+  onArchiveThread?: (threadId: string) => void | Promise<void>;
+  savedProjects?: AuthoringSavedProjectOption[];
+  activeProjectId?: string;
+  onSelectProject?: (projectId: string) => void | Promise<void>;
   selectedModelId?: string;
   dimetricView?: boolean;
   styleSheetReference?: string;
@@ -374,28 +109,214 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   onPrefillConsumed?: () => void;
 }
 
-export const ChatPane: React.FC<ChatPaneProps> = props => <SavedConversation key={props.threadId} {...props} />;
+export const ChatPane: React.FC<ChatPaneProps> = (props) => {
+  const {
+    threadId,
+    threads: controlledThreads,
+    activeThreadId: controlledActiveThreadId,
+    onSelectThread,
+    onCreateThread,
+    onRenameThread,
+    onArchiveThread,
+    savedProjects,
+    activeProjectId,
+    onSelectProject,
+  } = props;
 
-const SavedConversation: React.FC<ChatPaneProps> = props => {
+  // Fallback client-side multi-thread state when parent doesn't supply controlled handlers
+  const [fallbackThreads, setFallbackThreads] = useState<AuthoringChatThreadSummary[]>(() =>
+    controlledThreads && controlledThreads.length > 0
+      ? controlledThreads
+      : [{ id: controlledActiveThreadId || threadId, title: "Main Conversation" }]
+  );
+  const [fallbackActiveId, setFallbackActiveId] = useState<string>(
+    controlledActiveThreadId || threadId
+  );
+
+  useEffect(() => {
+    if (controlledThreads && controlledThreads.length > 0) {
+      setFallbackThreads(controlledThreads);
+    }
+  }, [controlledThreads]);
+
+  useEffect(() => {
+    const nextActive = controlledActiveThreadId || threadId;
+    setFallbackActiveId(nextActive);
+    setFallbackThreads((prev) =>
+      prev.some((t) => t.id === nextActive)
+        ? prev
+        : [...prev, { id: nextActive, title: `Conversation ${prev.length + 1}` }]
+    );
+  }, [controlledActiveThreadId, threadId]);
+
+  const effectiveThreads =
+    controlledThreads && controlledThreads.length > 0 ? controlledThreads : fallbackThreads;
+  const effectiveThreadId = controlledActiveThreadId || fallbackActiveId || threadId;
+
+  const handleSelectThread = useCallback(
+    async (nextId: string) => {
+      if (onSelectThread) {
+        await onSelectThread(nextId);
+      } else {
+        setFallbackActiveId(nextId);
+      }
+    },
+    [onSelectThread]
+  );
+
+  const handleCreateThread = useCallback(
+    async (title?: string) => {
+      if (onCreateThread) {
+        await onCreateThread(title);
+        return;
+      }
+      const createdId = `thread-${props.projectId}-${Date.now()}`;
+      const nextThread: AuthoringChatThreadSummary = {
+        id: createdId,
+        projectId: props.projectId,
+        title: title?.trim() || `Conversation ${fallbackThreads.length + 1}`,
+        isArchived: false,
+        createdAt: new Date().toISOString(),
+      };
+      setFallbackThreads((prev) => [...prev, nextThread]);
+      setFallbackActiveId(createdId);
+    },
+    [fallbackThreads.length, onCreateThread, props.projectId]
+  );
+
+  const handleRenameThread = useCallback(
+    async (targetId: string, nextTitle: string) => {
+      if (onRenameThread) {
+        await onRenameThread(targetId, nextTitle);
+        return;
+      }
+      setFallbackThreads((prev) =>
+        prev.map((t) => (t.id === targetId ? { ...t, title: nextTitle } : t))
+      );
+    },
+    [onRenameThread]
+  );
+
+  const handleArchiveThread = useCallback(
+    async (targetId: string) => {
+      if (onArchiveThread) {
+        await onArchiveThread(targetId);
+        return;
+      }
+      setFallbackThreads((prev) => {
+        const updated = prev.map((t) =>
+          t.id === targetId ? { ...t, isArchived: true } : t
+        );
+        const remaining = updated.filter((t) => !t.isArchived);
+        if (remaining.length === 0) {
+          const freshId = `thread-${props.projectId}-${Date.now()}`;
+          const fresh: AuthoringChatThreadSummary = {
+            id: freshId,
+            projectId: props.projectId,
+            title: "New Conversation",
+            isArchived: false,
+          };
+          setFallbackActiveId(freshId);
+          return [...updated, fresh];
+        }
+        if (targetId === effectiveThreadId) {
+          setFallbackActiveId(remaining[0].id);
+        }
+        return updated;
+      });
+    },
+    [effectiveThreadId, onArchiveThread, props.projectId]
+  );
+
+  return (
+    <div
+      data-testid="authoring-chat-pane"
+      data-active-thread-id={effectiveThreadId}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        background: "#111320",
+        color: "#e9ecf8",
+      }}
+    >
+      <ConversationSwitcherBar
+        threads={effectiveThreads}
+        activeThreadId={effectiveThreadId}
+        onSelectThread={handleSelectThread}
+        onCreateThread={handleCreateThread}
+        onRenameThread={handleRenameThread}
+        onArchiveThread={handleArchiveThread}
+        savedProjects={savedProjects}
+        activeProjectId={activeProjectId ?? props.projectId}
+        onSelectProject={onSelectProject}
+      />
+
+      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        <SavedConversation
+          key={effectiveThreadId}
+          {...props}
+          threadId={effectiveThreadId}
+        />
+      </div>
+    </div>
+  );
+};
+
+const SavedConversation: React.FC<ChatPaneProps> = (props) => {
   const [history, setHistory] = useState<UIMessage[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     const controller = new AbortController();
     setHistory(null);
     setFailed(false);
     (async () => {
-      const res = await fetch(`/api/authoring/stream-resume?threadId=${encodeURIComponent(props.threadId)}&afterSeq=0`, {signal: controller.signal});
+      const res = await fetch(
+        `/api/authoring/stream-resume?threadId=${encodeURIComponent(
+          props.threadId
+        )}&afterSeq=0`,
+        { signal: controller.signal }
+      );
       if (controller.signal.aborted) return;
-      if (res.status === 404) { setHistory([]); return; }
+      if (res.status === 404) {
+        setHistory([]);
+        return;
+      }
       if (!res.ok) throw new Error("Could not load chat");
-      const data = await res.json();
-      if (!controller.signal.aborted) setHistory(restoreAuthoringMessages(data.messages, data.events));
-    })().catch(() => { if (!controller.signal.aborted) setFailed(true); });
+      const data = (await res.json()) as {
+        messages?: Parameters<typeof restoreAuthoringMessages>[0];
+        events?: Parameters<typeof restoreAuthoringMessages>[1];
+      };
+      if (!controller.signal.aborted) {
+        setHistory(
+          restoreAuthoringMessages(data.messages ?? [], data.events ?? [])
+        );
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
     return () => controller.abort();
   }, [props.threadId, attempt]);
-  if (failed) return <div role="alert">Could not load this conversation. <button onClick={() => setAttempt(n => n + 1)}>Retry</button></div>;
-  if (!history) return <div role="status">Loading conversation…</div>;
+
+  if (failed) {
+    return (
+      <div role="alert" style={{ padding: 14, fontSize: 13 }}>
+        Could not load this conversation.{" "}
+        <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (!history) {
+    return (
+      <div role="status" style={{ padding: 14, fontSize: 13 }}>
+        Loading conversation…
+      </div>
+    );
+  }
   return <AuthoringConversation {...props} key={props.threadId} history={history} />;
 };
 
@@ -408,14 +329,41 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   styleSheetReference,
   prefillPrompt,
   onPrefillConsumed,
-  ...callbacks
+  onCardsPatched,
+  onAssignArtBadge,
+  onDeriveArtBadge,
+  onRestoreRevision,
+  onOpenSnapshot,
+  onLiveSessionStarted,
+  onArtGridReceived,
+  onWebglCommands,
+  bridgeController,
 }) => {
-  const restoredToolIds = useMemo(() => new Set(history.flatMap(message =>
-    message.parts.flatMap(part => "toolCallId" in part ? [part.toolCallId] : [])
-  )), [history]);
+  const restoredToolIds = useMemo(
+    () =>
+      new Set(
+        history.flatMap((message) =>
+          message.parts.flatMap((part) =>
+            "toolCallId" in part && typeof part.toolCallId === "string"
+              ? [part.toolCallId]
+              : []
+          )
+        )
+      ),
+    [history]
+  );
 
-  const requestOptions = useRef({ selectedModelId, dimetricView, styleSheetReference });
-  requestOptions.current = { selectedModelId, dimetricView, styleSheetReference };
+  const requestOptions = useRef({
+    selectedModelId,
+    dimetricView,
+    styleSheetReference,
+  });
+  requestOptions.current = {
+    selectedModelId,
+    dimetricView,
+    styleSheetReference,
+  };
+
   const transport = useMemo(
     () =>
       new AssistantChatTransport({
@@ -433,18 +381,43 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
 
   const runtime = useChatRuntime({ transport, messages: history });
 
+  const callbacksValue = useMemo<ChatToolCallbacks>(
+    () => ({
+      restoredToolIds,
+      bridgeController,
+      onWebglCommands,
+      onCardsPatched,
+      onAssignArtBadge,
+      onDeriveArtBadge,
+      onRestoreRevision,
+      onOpenSnapshot,
+      onLiveSessionStarted,
+      onArtGridReceived,
+    }),
+    [
+      bridgeController,
+      onArtGridReceived,
+      onAssignArtBadge,
+      onCardsPatched,
+      onDeriveArtBadge,
+      onLiveSessionStarted,
+      onOpenSnapshot,
+      onRestoreRevision,
+      onWebglCommands,
+      restoredToolIds,
+    ]
+  );
+
   return (
-    <ChatToolCallbacksContext.Provider value={{...callbacks, restoredToolIds}}>
+    <ChatToolCallbacksContext.Provider value={callbacksValue}>
       <AssistantRuntimeProvider runtime={runtime}>
         <ExternalPrefillInjector
           prefillPrompt={prefillPrompt}
           onConsumed={onPrefillConsumed}
         />
-        <CardPatchToolCard />
-        <SandboxTestToolCard />
-        <ArtVariationGridCard />
-        <CardSetArtGrid />
-        <SnapshotToolCard />
+        {REGISTERED_MULTIMEDIA_TOOL_UIS.map((ToolUIComponent, idx) => (
+          <ToolUIComponent key={AUTHORING_MULTIMEDIA_TOOL_NAMES[idx]} />
+        ))}
 
         <ThreadPrimitive.Root
           style={{
@@ -455,20 +428,6 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
             color: "#e9ecf8",
           }}
         >
-          <div
-            style={{
-              padding: "10px 14px",
-              borderBottom: "1px solid #262b47",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              fontSize: 13,
-            }}
-          >
-            <strong>Conversational Card & Art Architect</strong>
-
-          </div>
-
           <ThreadPrimitive.Viewport
             style={{
               flex: 1,
@@ -491,7 +450,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
                 }}
               >
                 <div style={{ fontWeight: 600, marginBottom: 6, color: "#fab982" }}>
-                  Design Cards, Pixel Art, Sets & Rogue Encounters
+                  Design Cards, Pixel Art, Sets &amp; Rogue Encounters
                 </div>
                 <div style={{ opacity: 0.85, fontSize: 12 }}>
                   Try prompts like:
@@ -539,7 +498,13 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
                       fontSize: 13,
                     }}
                   >
-                    <MessagePrimitive.Parts />
+                    <MessagePrimitive.Parts
+                      components={{
+                        tools: {
+                          Fallback: UniversalMultimediaFallback as never,
+                        },
+                      }}
+                    />
                   </MessagePrimitive.Root>
                 ),
               }}
