@@ -73,7 +73,7 @@ export interface SpellsourceToolCoreContext {
   onRevisionProduced?: (revisionId: string) => void;
 }
 
-export interface SpellsourceToolDescriptor<TInput = Record<string, unknown>, TStructured = Record<string, unknown>> {
+export interface SpellsourceToolDescriptor<TInput = unknown, TStructured = Record<string, unknown>> {
   name: string;
   description: string;
   zodSchema: z.ZodType<TInput>;
@@ -82,6 +82,21 @@ export interface SpellsourceToolDescriptor<TInput = Record<string, unknown>, TSt
     input: TInput,
     options?: { abortSignal?: AbortSignal }
   ) => Promise<SpellsourceToolOutput<TStructured>>;
+}
+
+function defineToolDescriptor<TInput, TStructured extends Record<string, unknown>>(
+  descriptor: SpellsourceToolDescriptor<TInput, TStructured>
+): SpellsourceToolDescriptor<unknown, Record<string, unknown>> {
+  return {
+    name: descriptor.name,
+    description: descriptor.description,
+    zodSchema: descriptor.zodSchema as z.ZodType<unknown>,
+    jsonSchema: descriptor.jsonSchema,
+    execute: (input: unknown, options?: { abortSignal?: AbortSignal }) =>
+      descriptor.execute(descriptor.zodSchema.parse(input), options) as Promise<
+        SpellsourceToolOutput<Record<string, unknown>>
+      >,
+  };
 }
 
 function buildJsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -383,7 +398,7 @@ export const manageCollectionDecksInvitesInputSchema = z.object({
 export interface StaticToolSchemaEntry {
   name: string;
   description: string;
-  zodSchema: z.ZodType<any>;
+  zodSchema: z.ZodType;
   jsonSchema: Record<string, unknown>;
 }
 
@@ -2168,104 +2183,104 @@ export class SpellsourceToolCore {
    * Returns all tools in canonical alphabetical key order with deterministic JSON Schemas
    * so OpenAI / vLLM prefix caches achieve 100% byte-identical tool prefixes across turns.
    */
-  getCanonicalToolDescriptors(): SpellsourceToolDescriptor<any, any>[] {
-    const list: SpellsourceToolDescriptor<any, any>[] = [
-      {
+  getCanonicalToolDescriptors(): SpellsourceToolDescriptor<unknown, Record<string, unknown>>[] {
+    const list: SpellsourceToolDescriptor<unknown, Record<string, unknown>>[] = [
+      defineToolDescriptor({
         name: "author_art_and_vfx",
         description:
           "Composable pixel-art sprite preview, binary-free .aseprite layer/pivot editor, and 50 PPU 10 FPS stepped ParticleHierarchySpec VFX builder returning real PNG media and Unity WebGL preview commands.",
         zodSchema: authorArtAndVfxInputSchema,
         jsonSchema: buildJsonSchema(authorArtAndVfxInputSchema),
         execute: (input) => this.authorArtAndVfx(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "build_spell_vfx",
         description:
           "Build or patch a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0), attach it to CardDesc.art.particleHierarchyJson, render a VFX preview PNG, and emit Unity WebGL preview commands.",
         zodSchema: buildSpellVfxInputSchema,
         jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
         execute: (input) => this.buildSpellVfx(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "edit_aseprite_asset",
         description:
           "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview.",
         zodSchema: editAsepriteInputSchema,
         jsonSchema: buildJsonSchema(editAsepriteInputSchema),
         execute: (input) => this.editAsepriteAsset(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "execute_sandbox_check",
         description:
           "Execute isolated sandbox verification: CardValidation + DescBytecodeCompiler JIT, custom Groovy/Java TestBase.runGym test scripts (with optional commitToProject), and custom Spell class compilation experiments.",
         zodSchema: validateAndTestCardsInputSchema,
         jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
         execute: (input) => this.validateAndTestCards(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "generate_card_art_variations",
         description:
           "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
         zodSchema: artVariationsInputSchema,
         jsonSchema: buildJsonSchema(artVariationsInputSchema),
         execute: (input) => this.generateCardArtVariations(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "generate_card_set_art",
         description:
           "Create one gallery sprite per saved card using a separate visual brief for each. Reuses existing set proposals on retries unless regenerate is true.",
         zodSchema: cardSetArtInputSchema,
         jsonSchema: buildJsonSchema(cardSetArtInputSchema),
         execute: (input, opts) => this.generateCardSetArt(input, opts),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "inspect_project_and_catalogue",
         description:
           "Search and filter project cards, encounter specs, tests, history, and Spellsource catalogue cards, and compute MTG Nuts & Bolts Design Skeleton, ASFAN density, NWO Common complexity lint, and Team 5 balance/Discover audits.",
         zodSchema: inspectProjectInputSchema,
         jsonSchema: buildJsonSchema(inspectProjectInputSchema),
         execute: (input) => this.inspectProjectAndCatalogue(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "manage_collection_decks_and_invites",
         description:
           "List saved projects/cards/decks, publish custom cards to collection, create/import/edit 30-card constructed decks, generate scannable PvP match invite QR code PNGs, inspect/accept invites, share/fork projects, or run authenticated GraphQL queries.",
         zodSchema: manageCollectionDecksInvitesInputSchema,
         jsonSchema: buildJsonSchema(manageCollectionDecksInvitesInputSchema),
         execute: (input) => this.manageCollectionDecksAndInvites(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "manage_game_session",
         description:
           "Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
         zodSchema: manageGameSessionInputSchema,
         jsonSchema: buildJsonSchema(manageGameSessionInputSchema),
         execute: (input) => this.manageGameSession(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "patch_project_state",
         description:
           "Apply full RFC 6902 JSON Patches (add, replace, remove, copy, move), batch predicate transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap, rendering updated card frame PNGs.",
         zodSchema: patchProjectStateInputSchema,
         jsonSchema: buildJsonSchema(patchProjectStateInputSchema),
         execute: (input) => this.patchProjectState(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "upsert_cards",
         description:
           "Create or update one or more Spellsource cards (or assign an A1..An art badge / SHA256 hash) with automatic keyword-attribute consistency validation and rendered card frame PNG previews.",
         zodSchema: upsertCardsInputSchema,
         jsonSchema: buildJsonSchema(upsertCardsInputSchema),
         execute: (input) => this.upsertCards(input),
-      },
-      {
+      }),
+      defineToolDescriptor({
         name: "validate_and_test_cards",
         description:
           "Run CardValidation, DescBytecodeCompiler JIT, GameStateValueBehaviour fuzz smoke games, Java/Groovy JUnit 6 TestBase.runGym scripts, and optional custom Spell class compilation experiments in the isolated project sandbox.",
         zodSchema: validateAndTestCardsInputSchema,
         jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
         execute: (input) => this.validateAndTestCards(input),
-      },
+      }),
     ];
 
     return list.sort((a, b) => a.name.localeCompare(b.name));

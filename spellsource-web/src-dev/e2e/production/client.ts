@@ -139,6 +139,41 @@ export async function currentGameId(request: APIRequestContext, origin: string, 
   return (await response.json()).data.isInMatch ?? null;
 }
 
+export interface UnityUiTargetSpec {
+  name: string;
+  parentName: string;
+  label: string;
+  fx: number;
+  fy: number;
+  xMin: number;
+  yMin: number;
+  xMax: number;
+  yMax: number;
+  interactable: boolean;
+}
+
+export async function queryUnityUiTargets(page: Page): Promise<UnityUiTargetSpec[]> {
+  return page.evaluate(() => {
+    const win = window as unknown as {
+      __spellsourceUnityInstance?: { SendMessage?: (obj: string, method: string, arg: string) => void };
+      __lastUnityWebComponentBridgeEvent?: { ok?: boolean; action?: string; uiTargets?: UnityUiTargetSpec[] } | string;
+    };
+    const inst = win.__spellsourceUnityInstance;
+    if (!inst || typeof inst.SendMessage !== "function") return [];
+    try {
+      inst.SendMessage("UnityWebComponentBridge", "ExecuteBridgeCommandJson", JSON.stringify({ action: "get_ui_targets" }));
+      const raw = win.__lastUnityWebComponentBridgeEvent;
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (parsed && parsed.ok && Array.isArray(parsed.uiTargets)) {
+        return parsed.uiTargets.filter((t: UnityUiTargetSpec) => t.interactable && t.fx > 0.01 && t.fx < 0.99 && t.fy > 0.01 && t.fy < 0.99);
+      }
+    } catch {
+      // Fall back to canvas coordinate heuristics if bridge is not ready yet
+    }
+    return [];
+  });
+}
+
 /**
  * Play as Guest, then Single Player with the first starter deck, and return
  * once the client has connected to the created game.
@@ -159,6 +194,12 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
       // A slow Android emulator may deliver the account response after the menu renders.
       // Do not repeat the guest tap on that menu (where it can hit Matchmaking).
       if (graphql.seen.some(event => event.key === "createAccount")) return;
+      const targets = await queryUnityUiTargets(page);
+      const guestTarget = targets.find(t => /guest/i.test(t.label) || /guest/i.test(t.name));
+      if (guestTarget) {
+        await click(guestTarget.fx, guestTarget.fy);
+        return;
+      }
       // The form is centered with a fixed pixel-art layout in Unity render pixels.
       // Account for the browser DPR cap instead of assuming a desktop viewport.
       const geometry = await page.locator("canvas").evaluate(canvas => ({
@@ -181,12 +222,35 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
       portrait: canvas.clientHeight > canvas.clientWidth,
     }));
     const uiScale = Math.min(1, geometry.width / 800, geometry.height / 800);
-    await click(geometry.portrait ? 0.5 : 0.787,
-      geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.126); // Single Player
+
+    const menuTargets = await queryUnityUiTargets(page);
+    const singlePlayer = menuTargets.find(t => /single\s*player|quick\s*play/i.test(t.label) || /quick\s*play/i.test(t.name));
+    if (singlePlayer) {
+      await click(singlePlayer.fx, singlePlayer.fy);
+    } else {
+      await click(geometry.portrait ? 0.5 : 0.55,
+        geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.25); // Single Player (2-col landscape / 1-col portrait)
+    }
     await page.waitForTimeout(1_000);
-    await click(205 * uiScale / geometry.width, geometry.portrait ? 0.25 : 0.37); // first starter deck
+
+    const deckTargets = await queryUnityUiTargets(page);
+    const deckButtons = deckTargets
+      .filter(t => (/deck/i.test(t.parentName) || /deck/i.test(t.name)) && !/back|menu|hamburger|edit|configure|play|choose|new|create|import|delete/i.test(`${t.name} ${t.label}`))
+      .sort((a, b) => (Math.abs(a.fy - b.fy) > 0.04 ? a.fy - b.fy : a.fx - b.fx));
+    if (deckButtons.length > 0) {
+      await click(deckButtons[0].fx, deckButtons[0].fy);
+    } else {
+      await click(205 * uiScale / geometry.width, geometry.portrait ? 0.25 : 0.37); // first starter deck
+    }
     await page.waitForTimeout(1_000);
-    await click(1 - 90 * uiScale / geometry.width, 1 - 82 * uiScale / geometry.height); // PLAY
+
+    const footerTargets = await queryUnityUiTargets(page);
+    const playTarget = footerTargets.find(t => /^play$/i.test(t.label.trim()) || /^choose$/i.test(t.name));
+    if (playTarget) {
+      await click(playTarget.fx, playTarget.fy);
+    } else {
+      await click(1 - 90 * uiScale / geometry.width, 1 - 82 * uiScale / geometry.height); // PLAY
+    }
   }, () => graphql.waitFor("connectToGame", 5_000, connected => connected === true), 18);
   await page.waitForTimeout(5_000); // let the mulligan render so the match is genuinely under way
   return { userId, token };

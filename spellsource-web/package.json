@@ -11,6 +11,8 @@
   "scripts": {
     "test": "yarn playwright test",
     "test-unit": "jest",
+    "test-coverage": "jest --coverage --coverageProvider=v8 --collectCoverageFrom='src/server/authoring/core/**/*.ts' --collectCoverageFrom='src/server/mcp/**/*.ts' --collectCoverageFrom='src/pages/api/mcp.ts' --collectCoverageFrom='src/components/authoring/{UnityBridgeController,UnityAuthoringEmbed,AuthoringMultimediaCard,ConversationSwitcherBar}.{ts,tsx}'",
+    "lint": "eslint --max-warnings=0 \"src/server/authoring/core/**/*.ts\" \"src/server/mcp/**/*.ts\" \"src/pages/api/mcp.ts\" \"src/components/authoring/**/*.{ts,tsx}\" \"src/pages/authoring/**/*.{ts,tsx}\" \"src/pages/privacy.tsx\" \"src/pages/dpa.tsx\" \"src/lib/seo.ts\" \"src/components/seo.tsx\"",
     "test-production": "yarn playwright test -c playwright.production.config.ts",
     "test-android": "yarn playwright test -c playwright.android.config.ts",
     "playwrightInstall": "yarn playwright install",

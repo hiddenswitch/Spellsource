@@ -115,6 +115,7 @@ const GamePage: FunctionComponent = () => {
         await instance.Quit();
         return;
       }
+      (window as unknown as { __spellsourceUnityInstance?: unknown }).__spellsourceUnityInstance = instance;
       setReady(true);
     })().catch((e: unknown) => {
       if (!cancelled) {
@@ -124,6 +125,10 @@ const GamePage: FunctionComponent = () => {
 
     return () => {
       cancelled = true;
+      const win = window as unknown as { __spellsourceUnityInstance?: unknown };
+      if (win.__spellsourceUnityInstance === instance) {
+        delete win.__spellsourceUnityInstance;
+      }
       window.removeEventListener("resize", fit);
       window.visualViewport?.removeEventListener("resize", fit);
       window.removeEventListener("spellsource-session", onSession);

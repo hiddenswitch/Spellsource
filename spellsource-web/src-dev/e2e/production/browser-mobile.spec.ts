@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { currentGameId, test, waitForClient, watchGraphQL } from "./client";
+import { currentGameId, queryUnityUiTargets, test, waitForClient, watchGraphQL } from "./client";
 
 // Telemetry availability is independent of player startup and can emit WebKit
 // page errors when the external analytics endpoint rejects cross-origin requests.
@@ -77,8 +77,11 @@ test("desktop hand expands when it fits and tucks away after resizing", async ({
     if (count === 0) {
       // Unity processes input on rendered frames. Keep the pointer over the button
       // until the hand appears; moving it away immediately can lose the click.
-      await page.mouse.click(bounds.x + bounds.width / 2,
-        bounds.y + bounds.height * (1 - 64 * scale / size.height), { delay: 100 });
+      const targets = await queryUnityUiTargets(page);
+      const confirmBtn = targets.find(t => /confirm|done|keep/i.test(t.label) || /confirm/i.test(t.name));
+      const clickX = bounds.x + bounds.width * (confirmBtn ? confirmBtn.fx : 0.5);
+      const clickY = bounds.y + bounds.height * (confirmBtn ? confirmBtn.fy : (1 - 64 * scale / size.height));
+      await page.mouse.click(clickX, clickY, { delay: 100 });
     }
     return count;
   }, { timeout: 30_000, intervals: [1_000] }).toBeGreaterThan(0);
