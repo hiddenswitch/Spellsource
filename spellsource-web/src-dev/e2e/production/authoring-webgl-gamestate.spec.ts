@@ -24,6 +24,9 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
       const graphql = await watchGraphQL(page);
       await page.goto("/game");
       await waitForClient(page);
+      // Wait for Unity's initial configuration + card catalogue sync so we do not tear down an in-flight GetCards request
+      await graphql.waitFor("configuration", 45_000);
+      await graphql.waitFor("cards", 90_000);
       if (graphql.origin) {
         graphqlOrigin = graphql.origin;
       }
@@ -89,45 +92,54 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
         fileFormatVersion: 1,
       };
 
-      await page.evaluate(
-        ({ token, gqlUrl, wsUrl }) => {
-          const inst = (
-            window as unknown as {
-              __spellsourceUnityInstance?: {
-                SendMessage: (go: string, method: string, json: string) => void;
-              };
+      // Authenticate Unity's GraphQL/WebSocket client with the Bearer token, only overriding endpoint URLs if needed
+      // so we never rebuild IGraphQL unnecessarily when Unity is already pointed at graphqlHttpUrl
+      await until(
+        async () => {
+          const pre = await queryUnityGameState(page);
+          if (pre?.authenticated === true && pre?.userId === userId) return;
+          const needsEndpointOverride = !pre?.graphqlUrl || pre.graphqlUrl !== graphqlHttpUrl;
+          await page.evaluate(
+            ({ token, gqlUrl, wsUrl, overrideEndpoint }) => {
+              const inst = (
+                window as unknown as {
+                  __spellsourceUnityInstance?: {
+                    SendMessage: (go: string, method: string, json: string) => void;
+                  };
+                }
+              ).__spellsourceUnityInstance;
+              if (!inst) return;
+              inst.SendMessage(
+                "UnityWebComponentBridge",
+                "ExecuteBridgeCommandJson",
+                JSON.stringify({
+                  action: "configure_session",
+                  ...(overrideEndpoint ? { graphqlUrl: gqlUrl, wsUrl } : {}),
+                  accessToken: token,
+                  hideMenuNavigation: true,
+                })
+              );
+            },
+            {
+              token: bearerToken,
+              gqlUrl: graphqlHttpUrl,
+              wsUrl: graphqlWsUrl,
+              overrideEndpoint: needsEndpointOverride,
             }
-          ).__spellsourceUnityInstance;
-          if (!inst) throw new Error("Unity WebGL instance is not attached to window");
-          inst.SendMessage(
-            "UnityWebComponentBridge",
-            "ExecuteBridgeCommandJson",
-            JSON.stringify({
-              action: "configure_session",
-              graphqlUrl: gqlUrl,
-              wsUrl,
-              accessToken: token,
-              hideMenuNavigation: true,
-            })
           );
         },
-        {
-          token: bearerToken,
-          gqlUrl: graphqlHttpUrl,
-          wsUrl: graphqlWsUrl,
-        }
+        () =>
+          expect
+            .poll(
+              async () => {
+                const st = await queryUnityGameState(page);
+                return st?.authenticated === true && st?.userId === userId && st?.isClientReady === true;
+              },
+              { timeout: 10_000, intervals: [400] }
+            )
+            .toBe(true),
+        5
       );
-
-      // Wait until Unity finishes LoginWithBrokerToken (GetAccount + catalogue sync) before priming draft card art
-      await expect
-        .poll(
-          async () => {
-            const st = await queryUnityGameState(page);
-            return st?.authenticated === true && st?.userId === userId && st?.isClientReady === true;
-          },
-          { timeout: 30_000, intervals: [500] }
-        )
-        .toBe(true);
 
       await page.evaluate(
         ({ cardDesc, base64Png }) => {

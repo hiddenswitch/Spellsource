@@ -444,29 +444,8 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
 
   // Canvas screens can be visible before accepting input. Retry the menu/deck
   // selection until the real game connection confirms that setup completed.
-  await until(async () => {
-    const geometry = await page.locator("canvas").evaluate(canvas => ({
-      width: (canvas as HTMLCanvasElement).width, height: (canvas as HTMLCanvasElement).height,
-      portrait: canvas.clientHeight > canvas.clientWidth,
-    }));
-    const uiScale = Math.min(1, geometry.width / 800, geometry.height / 800);
-
-    const menuTargets = await queryUnityUiTargets(page);
-    const singlePlayer = menuTargets.find(t => /single\s*player|quick\s*play/i.test(t.label) || /quick\s*play/i.test(t.name));
-    const alreadyOnDeckSelection = menuTargets.some(
-      t => /^play$/i.test(t.label.trim()) || /^choose$/i.test(t.name) || /include\s*standard|configure\s*bot/i.test(`${t.name} ${t.label}`)
-    );
-    if (singlePlayer) {
-      await click(singlePlayer.fx, singlePlayer.fy);
-      await page.waitForTimeout(1_000);
-    } else if (!alreadyOnDeckSelection) {
-      await click(geometry.portrait ? 0.5 : 0.55,
-        geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.25); // Single Player (2-col landscape / 1-col portrait)
-      await page.waitForTimeout(1_000);
-    }
-
-    const deckTargets = await queryUnityUiTargets(page);
-    const deckButtons = deckTargets
+  const extractDeckButtons = (targets: UnityUiTargetSpec[]) =>
+    targets
       .filter(
         t =>
           (/CellGroupViewsHolder|Holder\(Clone\)/i.test(`${t.parentName}/${t.name}`) ||
@@ -476,20 +455,74 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
           )
       )
       .sort((a, b) => (Math.abs(a.fy - b.fy) > 0.04 ? a.fy - b.fy : a.fx - b.fx));
-    if (deckButtons.length > 0) {
-      await click(deckButtons[0].fx, deckButtons[0].fy);
-    } else {
-      await click(205 * uiScale / geometry.width, geometry.portrait ? 0.22 : 0.37); // first starter deck
-    }
-    await page.waitForTimeout(1_000);
 
-    const footerTargets = await queryUnityUiTargets(page);
-    const playTarget = footerTargets.find(t => /^play$/i.test(t.label.trim()) || /^choose$/i.test(t.name));
-    if (playTarget) {
-      await click(playTarget.fx, playTarget.fy);
-    } else {
-      await click(1 - 90 * uiScale / geometry.width, 1 - 82 * uiScale / geometry.height); // PLAY
+  await until(async () => {
+    const geometry = await page.locator("canvas").evaluate(canvas => ({
+      width: (canvas as HTMLCanvasElement).width, height: (canvas as HTMLCanvasElement).height,
+      portrait: canvas.clientHeight > canvas.clientWidth,
+    }));
+    const uiScale = Math.min(1, geometry.width / 800, geometry.height / 800);
+
+    const menuTargets = await queryUnityUiTargets(page);
+    if (menuTargets.length > 0) {
+      // Bridge UI targets are available: never use blind coordinates that could hit Matchmaking on portrait
+      const cancelTarget = menuTargets.find(t => /^cancel$/i.test(t.label.trim()));
+      if (cancelTarget) {
+        await click(cancelTarget.fx, cancelTarget.fy);
+        await page.waitForTimeout(600);
+        const afterCancel = await queryUnityUiTargets(page);
+        const backBtn = afterCancel.find(t => /^back$/i.test(t.name) || /^back$/i.test(t.label.trim()));
+        if (backBtn) {
+          await click(backBtn.fx, backBtn.fy);
+          await page.waitForTimeout(600);
+        }
+        return;
+      }
+
+      const stillOnAuth = menuTargets.some(t => /play\s*as\s*guest|login\s*instead/i.test(`${t.name} ${t.label}`));
+      if (stillOnAuth) {
+        await page.waitForTimeout(500);
+        return;
+      }
+
+      const singlePlayer = menuTargets.find(
+        t =>
+          (/single\s*player/i.test(t.label) || /^quick\s*play$/i.test(t.name)) &&
+          !/matchmaking/i.test(`${t.name} ${t.label}`)
+      );
+      if (singlePlayer) {
+        await click(singlePlayer.fx, singlePlayer.fy);
+        const deadline = Date.now() + 4_000;
+        while (Date.now() < deadline) {
+          await page.waitForTimeout(400);
+          if (extractDeckButtons(await queryUnityUiTargets(page)).length > 0) break;
+        }
+      }
+
+      const deckTargets = await queryUnityUiTargets(page);
+      const deckButtons = extractDeckButtons(deckTargets);
+      if (deckButtons.length === 0) {
+        await page.waitForTimeout(500);
+        return;
+      }
+      await click(deckButtons[0].fx, deckButtons[0].fy);
+      await page.waitForTimeout(800);
+
+      const footerTargets = await queryUnityUiTargets(page);
+      const playTarget = footerTargets.find(t => /^play$/i.test(t.label.trim()) || /^choose$/i.test(t.name));
+      if (playTarget) {
+        await click(playTarget.fx, playTarget.fy);
+      }
+      return;
     }
+
+    // Legacy fallback when UI target bridge is absent
+    await click(geometry.portrait ? 0.5 : 0.55,
+      geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.25);
+    await page.waitForTimeout(1_000);
+    await click(205 * uiScale / geometry.width, geometry.portrait ? 0.22 : 0.37);
+    await page.waitForTimeout(1_000);
+    await click(1 - 90 * uiScale / geometry.width, 1 - 82 * uiScale / geometry.height);
   }, () => graphql.waitFor("connectToGame", 5_000, connected => connected === true), 18);
   await page.waitForTimeout(5_000); // let the mulligan render so the match is genuinely under way
   return { userId, token };

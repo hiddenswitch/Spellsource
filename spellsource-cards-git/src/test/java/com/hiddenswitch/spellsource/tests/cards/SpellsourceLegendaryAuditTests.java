@@ -5,6 +5,7 @@ import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.decks.FixedCardsDeckFormat;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.entities.minions.Minion;
+import net.demilich.metastone.game.entities.minions.Race;
 import net.demilich.metastone.game.spells.trigger.Opener;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -338,9 +339,9 @@ public class SpellsourceLegendaryAuditTests extends TestBase {
 		runGym((context, player, opponent) -> {
 			playCard(context, player, "spell_dream_of_kinship");
 			assertEquals(3, player.getMinions().size());
-			assertTrue(player.getMinions().stream().anyMatch(m -> "BEAST".equals(m.getRace())));
-			assertTrue(player.getMinions().stream().anyMatch(m -> "DRAGON".equals(m.getRace())));
-			assertTrue(player.getMinions().stream().anyMatch(m -> "FAE".equals(m.getRace())));
+			assertTrue(player.getMinions().stream().anyMatch(m -> Race.hasRace(context, m, "BEAST")));
+			assertTrue(player.getMinions().stream().anyMatch(m -> Race.hasRace(context, m, "DRAGON")));
+			assertTrue(player.getMinions().stream().anyMatch(m -> Race.hasRace(context, m, "FAE")));
 		});
 	}
 
