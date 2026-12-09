@@ -10,11 +10,16 @@ import {
 } from "../../../lib/card-consistency";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
-import { getAuthoringModelRegistry } from "../../../server/authoring/model-registry";
+import {
+  buildPromptCacheProviderOptions,
+  extractCacheReadTokens,
+  getAuthoringModelRegistry,
+} from "../../../server/authoring/model-registry";
 import {
   AuthoringQuotaExceededError,
   getAuthoringQuotaManager,
 } from "../../../server/authoring/quotas";
+import { canonicalJsonStringify } from "../../../server/authoring/core/types";
 import { AUTHORING_SYSTEM_PROMPT } from "../../../server/authoring/tools";
 
 const RecodedBatchSchema = z.object({
@@ -277,6 +282,8 @@ export default async function bulkRecodeHandler(
 
     const rowsNeedingLlm = rows.filter((r) => r.needsLlmRecode);
     const recodedByKey = new Map<string, AuthoringCardEntry["cardDesc"]>();
+    const bulkProviderOptions = buildPromptCacheProviderOptions("spellsource-bulk-recode", project.id);
+    let totalCachedPromptTokens = 0;
 
     if (rowsNeedingLlm.length > 0) {
       const hasOpenAiKey = Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -294,12 +301,12 @@ export default async function bulkRecodeHandler(
             model,
             schema: RecodedBatchSchema,
             system: AUTHORING_SYSTEM_PROMPT,
-            prompt: `Recode the following edited Spellsource card rows into valid, complete CardDesc JSON matching their updated description and stats.\n\nROWS:\n${JSON.stringify(
+            providerOptions: bulkProviderOptions,
+            prompt: `Recode the following edited Spellsource card rows into valid, complete CardDesc JSON matching their updated description and stats.\n\nROWS:\n${canonicalJsonStringify(
               chunk.map((r) => ({
                 cardKey: r.cardKey,
                 targetCardDesc: { ...r.originalCardDesc, ...r.editedFields },
               })),
-              null,
               2
             )}`,
           });
@@ -311,6 +318,9 @@ export default async function bulkRecodeHandler(
             );
           }
 
+          const cacheReadTokens = extractCacheReadTokens(usage);
+          totalCachedPromptTokens += cacheReadTokens;
+
           await quotaManager.recordUsage(gqlClient, {
             userSub,
             projectId,
@@ -318,6 +328,7 @@ export default async function bulkRecodeHandler(
             modelOrQueue: choice.modelId,
             promptTokens: usage?.inputTokens ?? 0,
             completionTokens: usage?.outputTokens ?? 0,
+            cachedTokens: cacheReadTokens,
           });
         }
       }
@@ -383,9 +394,13 @@ export default async function bulkRecodeHandler(
       rows: reviewedRows,
     });
 
+    res.setHeader("X-Spellsource-Prompt-Cache-Key", bulkProviderOptions.openai.promptCacheKey);
+    res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(totalCachedPromptTokens));
     res.status(200).json({
       batch: readyBatch,
       sandboxReport,
+      promptCacheKey: bulkProviderOptions.openai.promptCacheKey,
+      cacheReadTokens: totalCachedPromptTokens,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

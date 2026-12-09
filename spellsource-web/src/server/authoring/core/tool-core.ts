@@ -1,0 +1,2273 @@
+import sharp from "sharp";
+import { z } from "zod";
+import {
+  buildUnityInlineSpriteSheetMetadata,
+  createBlankAsepriteDocument,
+  packFramesToSpriteSheetRgba,
+  readAsepriteDocument,
+  setDocumentFootPivot,
+  writeAsepriteDocument,
+} from "../../../lib/aseprite-codec";
+import { artModelUri } from "../../../lib/art-prompt";
+import { assignCardArt, latestCardArtProposals } from "../../../lib/assigned-card-art";
+import type {
+  ArtVariationBadgeEntry,
+  AuthoringCardDesc,
+  AuthoringCardEntry,
+  CardsMap,
+  GenerationContextJson,
+  ParticleHierarchySpec,
+  Rfc6902PatchOp,
+  RogueEncounterSpec,
+  TestsMap,
+} from "../../../lib/authoring-types";
+import { validateAndNormalizeCardDesc } from "../../../lib/card-consistency";
+import { submitArtPrompt } from "../../../pages/api/art/generate";
+import {
+  type AuthoringGraphQLDataClient,
+  getLocalPublishedCardsOverlay,
+} from "../graphql-data-client";
+import type { KubernetesAuthoringSandboxClient } from "../k8s-sandbox-client";
+import type { AuthoringQuotaManager } from "../quotas";
+import { resolveSingleBadge } from "../stream-buffer";
+import { computeCcgDesignAnalytics } from "./analytics";
+import {
+  renderBoardDiagramPng,
+  renderCardFramePng,
+  renderProceduralSpritePng,
+  renderVfxPreviewPng,
+} from "./card-png-renderer";
+import { matchesCardFilter, queryCatalogueCards } from "./catalogue-loader";
+import { renderQrCodePng } from "./qr-png-renderer";
+import {
+  applyProjectStatePatches,
+  applyRfc6902Patches,
+  escapeJsonPointerSegment,
+} from "./rfc6902-patch";
+import {
+  canonicalJsonStringify,
+  canonicalizeJsonValue,
+  type SpellsourceMediaAttachment,
+  type SpellsourceResourceAttachment,
+  type SpellsourceToolOutput,
+  type UnityBridgeCommandPayload,
+} from "./types";
+
+export interface SpellsourceToolCoreContext {
+  dimetricView?: boolean;
+  styleSheetReference?: string;
+  userSub: string;
+  projectId: string;
+  threadId: string;
+  gqlClient: AuthoringGraphQLDataClient;
+  sandboxClient: KubernetesAuthoringSandboxClient;
+  quotaManager: AuthoringQuotaManager;
+  getHeadState: () => Promise<{
+    headRevisionId: string;
+    cardsMap: CardsMap;
+    encounterSpec?: RogueEncounterSpec | null;
+    testsMap: TestsMap;
+    generationContext: GenerationContextJson;
+  }>;
+  onGenerationContextUpdated: (ctx: GenerationContextJson) => Promise<void>;
+  onRevisionProduced?: (revisionId: string) => void;
+}
+
+export interface SpellsourceToolDescriptor<TInput = Record<string, unknown>, TStructured = Record<string, unknown>> {
+  name: string;
+  description: string;
+  zodSchema: z.ZodType<TInput>;
+  jsonSchema: Record<string, unknown>;
+  execute: (
+    input: TInput,
+    options?: { abortSignal?: AbortSignal }
+  ) => Promise<SpellsourceToolOutput<TStructured>>;
+}
+
+function buildJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const raw = z.toJSONSchema(schema, { target: "draft-7" }) as Record<string, unknown>;
+  delete raw.$schema;
+  return canonicalizeJsonValue(raw);
+}
+
+function isRealPngBase64(b64?: string | null): boolean {
+  if (!b64) return false;
+  const clean = b64.startsWith("data:") ? b64.slice(b64.indexOf(",") + 1) : b64;
+  const bytes = Buffer.from(clean, "base64");
+  return bytes.length > 24 && bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+}
+
+// ─── Canonical Zod Input Schemas ─────────────────────────────────────────────
+
+export const inspectProjectInputSchema = z.object({
+  query: z.string().optional().describe("Text filter across card keys, names, descriptions, and tribes"),
+  heroClass: z.string().optional().describe("Hero class filter, e.g. BLUE, RED, GOLD, ANY"),
+  type: z.string().optional().describe("CardType filter, e.g. MINION, SPELL, WEAPON, HERO, HERO_POWER, CLASS, ENCHANTMENT"),
+  rarity: z.string().optional().describe("Rarity filter, e.g. FREE, COMMON, RARE, EPIC, LEGENDARY"),
+  minManaCost: z.number().int().optional(),
+  maxManaCost: z.number().int().optional(),
+  keywords: z.array(z.string()).optional(),
+  race: z.string().optional(),
+  spellClass: z.string().optional(),
+  includeCatalogue: z.boolean().default(false).describe("Also search Spellsource built-in + published catalogue cards"),
+  catalogueLimit: z.number().int().min(1).max(200).default(25),
+  includeAnalytics: z.boolean().default(true).describe("Compute MTG Nuts & Bolts Skeleton/ASFAN/NWO & Team 5 audit"),
+  analyticsThemes: z.array(z.string()).optional(),
+  cycleCardKeys: z.array(z.string()).optional(),
+  includeHistory: z.boolean().default(false).describe("Include revisions, snapshots, and conversation threads"),
+  renderCardKeys: z.array(z.string()).optional().describe("Optional project card keys to render as PNG frames"),
+});
+
+export const upsertCardsInputSchema = z.object({
+  summary: z.string().describe("Concise revision commit summary"),
+  cards: z
+    .array(
+      z.object({
+        cardKey: z
+          .string()
+          .describe("Logical card key, e.g. minion_beetle_knight or spell_ember_bolt"),
+        cardDesc: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Canonical Spellsource CardDesc JSON object"),
+        assignBadgeOrArtHash: z
+          .string()
+          .optional()
+          .describe("Variation badge like 'A2' or 64-char SHA256 art hash to assign"),
+      })
+    )
+    .min(1),
+  encounterSpec: z.record(z.string(), z.unknown()).nullable().optional(),
+  testsMap: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const patchProjectStateInputSchema = z.object({
+  summary: z.string().describe("Concise revision commit summary"),
+  patches: z
+    .array(
+      z.object({
+        op: z.enum(["add", "replace", "remove", "copy", "move"]),
+        path: z.string().describe("RFC 6902 JSON Pointer across /cards_map, /encounter_spec, or /tests_map"),
+        from: z.string().optional().describe("Source JSON Pointer required for copy and move operations"),
+        value: z.unknown().optional(),
+      })
+    )
+    .optional(),
+  replaceCardSlot: z
+    .object({
+      oldCardKey: z.string(),
+      newCardKey: z.string(),
+      newCardDesc: z.record(z.string(), z.unknown()),
+    })
+    .optional()
+    .describe("Atomically replace an existing design-skeleton slot card with a new playtest card"),
+  batchTransform: z
+    .object({
+      filter: z
+        .object({
+          heroClass: z.string().optional(),
+          type: z.string().optional(),
+          rarity: z.string().optional(),
+          race: z.string().optional(),
+          query: z.string().optional(),
+        })
+        .optional(),
+      setFields: z.record(z.string(), z.unknown()).optional(),
+      adjustManaCost: z.number().int().optional(),
+      adjustAttack: z.number().int().optional(),
+      adjustHp: z.number().int().optional(),
+    })
+    .optional(),
+});
+
+export const validateAndTestCardsInputSchema = z.object({
+  fuzzGames: z.number().int().min(1).max(25).optional(),
+  groovyOrJavaTest: z
+    .object({
+      testKey: z.string(),
+      language: z.enum(["GROOVY", "JAVA"]),
+      source: z.string(),
+      commitToProject: z.boolean().optional(),
+    })
+    .optional(),
+  customSpellExperiment: z
+    .object({
+      language: z.enum(["JAVA", "GROOVY"]).default("JAVA"),
+      spellClassName: z.string(),
+      spellSource: z.string(),
+      testLanguage: z.enum(["JAVA", "GROOVY"]).optional(),
+      testSource: z.string().optional(),
+      testName: z.string().optional(),
+    })
+    .optional(),
+});
+
+export const artVariationsInputSchema = z.object({
+  brief: z
+    .string()
+    .describe(
+      "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
+    ),
+  batchSize: z.number().int().min(1).max(8).default(4),
+  view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
+  backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
+  referenceBadge: z
+    .string()
+    .optional()
+    .describe("Optional prior badge like 'A2' to derive variations from"),
+});
+
+export const cardSetArtInputSchema = z.object({
+  cards: z
+    .array(
+      z.object({
+        cardKey: z.string().min(1),
+        brief: z.string().trim().min(1).optional(),
+      })
+    )
+    .min(1),
+  view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
+  regenerate: z.boolean().default(false),
+});
+
+export const editAsepriteInputSchema = z.object({
+  cardKey: z.string(),
+  operation: z.enum([
+    "art_ase_inspect",
+    "art_ase_apply_ops",
+    "art_ase_export_unity_sheet",
+    "art_pixel_snap_and_fix",
+    "art_pixel_palettize",
+    "art_pixel_lint_rules",
+  ]),
+  opArguments: z.record(z.string(), z.unknown()),
+});
+
+export const buildSpellVfxInputSchema = z.object({
+  cardKey: z.string(),
+  animationCardKey: z
+    .string()
+    .optional()
+    .describe("Use the editable animation saved on this project card as the effect sprite sheet."),
+  effectCategory: z
+    .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
+    .default("PROJECTILE"),
+  durationSeconds: z.number().min(0.2).max(5.0).default(0.8),
+  colorStopsHex: z.array(z.string()).min(1).max(6).default(["#fff3b0", "#e09f3e", "#9e2a2b"]),
+  hierarchySpecOverride: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Optional full ParticleHierarchySpec v1.0 JSON override"),
+  hierarchyPatches: z
+    .array(
+      z.object({
+        op: z.enum(["add", "replace", "remove", "copy", "move"]),
+        path: z.string(),
+        from: z.string().optional(),
+        value: z.unknown().optional(),
+      })
+    )
+    .optional()
+    .describe("Optional RFC 6902 patches applied onto the built or existing ParticleHierarchySpec"),
+});
+
+export const authorArtAndVfxInputSchema = z.object({
+  mode: z.enum(["procedural_sprite", "aseprite_edit", "vfx_hierarchy"]),
+  cardKey: z.string(),
+  seed: z.number().int().optional(),
+  paletteHexes: z.array(z.string()).optional(),
+  asepriteOperation: z
+    .enum([
+      "art_ase_inspect",
+      "art_ase_apply_ops",
+      "art_ase_export_unity_sheet",
+      "art_pixel_snap_and_fix",
+      "art_pixel_palettize",
+      "art_pixel_lint_rules",
+    ])
+    .optional(),
+  opArguments: z.record(z.string(), z.unknown()).optional(),
+  animationCardKey: z.string().optional(),
+  effectCategory: z
+    .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
+    .optional(),
+  durationSeconds: z.number().min(0.2).max(5.0).optional(),
+  hierarchySpecOverride: z.record(z.string(), z.unknown()).optional(),
+  hierarchyPatches: z
+    .array(
+      z.object({
+        op: z.enum(["add", "replace", "remove", "copy", "move"]),
+        path: z.string(),
+        from: z.string().optional(),
+        value: z.unknown().optional(),
+      })
+    )
+    .optional(),
+});
+
+export const manageGameSessionInputSchema = z.object({
+  operation: z.enum([
+    "start_match",
+    "inspect_state",
+    "play_action",
+    "steer_match",
+    "save_snapshot",
+    "list_snapshots",
+    "start_constructed_bot_match",
+    "submit_rogue_treasure",
+    "start_shared_match",
+  ]),
+  mode: z.enum(["BOT", "HOTSEAT_STEERED", "ROGUE_ENCOUNTER"]).optional(),
+  fromSnapshotId: z.string().optional(),
+  compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
+  scenario: z.record(z.string(), z.unknown()).optional(),
+  sessionId: z.string().optional(),
+  gameId: z.string().optional(),
+  playerSecret: z.string().optional(),
+  actionIndex: z.number().int().optional(),
+  steerAction: z
+    .enum([
+      "DRAW_OR_INJECT_CARD",
+      "SET_PLAYER_RESOURCES",
+      "REMOVE_OR_DAMAGE_ENTITY",
+      "SET_OPPONENT_MODE",
+      "ADVANCE_BOT_STEP",
+      "FORCE_ACTION_INDEX",
+    ])
+    .optional(),
+  steerPayload: z.record(z.string(), z.unknown()).optional(),
+  snapshotLabel: z.string().optional(),
+  deckId: z.string().optional(),
+  queueId: z.string().optional(),
+  botDeckId: z.string().optional(),
+  cardKey: z.string().optional(),
+  includeBoardDiagram: z.boolean().default(true),
+});
+
+export const manageCollectionDecksInvitesInputSchema = z.object({
+  operation: z.enum([
+    "list_saved_content",
+    "publish_project_cards",
+    "create_deck",
+    "update_deck",
+    "duplicate_deck",
+    "delete_deck",
+    "create_match_invite_qr",
+    "inspect_invite",
+    "accept_invite",
+    "set_project_sharing",
+    "fork_shared_project",
+    "query_graphql",
+  ]),
+  cardKeys: z.array(z.string()).optional(),
+  deckId: z.string().optional(),
+  deckName: z.string().optional(),
+  heroClass: z.string().optional(),
+  format: z.string().optional(),
+  cardIds: z.array(z.string()).optional(),
+  deckList: z.string().optional().describe("Community multiline decklist format (### Name, Class: ..., 2x Card Name)"),
+  pushCardIds: z.array(z.string()).optional(),
+  pullAllCardIds: z.array(z.string()).optional(),
+  inviteId: z.string().optional(),
+  inviteTarget: z.enum(["pvp_deck", "shared_card"]).default("pvp_deck"),
+  friend: z.boolean().optional(),
+  toUserId: z.string().optional(),
+  message: z.string().optional(),
+  isShared: z.boolean().optional(),
+  sharedCardKey: z.string().optional(),
+  sourceProjectId: z.string().optional(),
+  graphqlQuery: z.string().optional(),
+  graphqlVariables: z.record(z.string(), z.unknown()).optional(),
+});
+
+export interface StaticToolSchemaEntry {
+  name: string;
+  description: string;
+  zodSchema: z.ZodType<any>;
+  jsonSchema: Record<string, unknown>;
+}
+
+const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
+  {
+    name: "author_art_and_vfx",
+    description:
+      "Composable pixel-art sprite preview, binary-free .aseprite layer/pivot editor, and 50 PPU 10 FPS stepped ParticleHierarchySpec VFX builder returning real PNG media and Unity WebGL preview commands.",
+    zodSchema: authorArtAndVfxInputSchema,
+    jsonSchema: buildJsonSchema(authorArtAndVfxInputSchema),
+  },
+  {
+    name: "build_spell_vfx",
+    description:
+      "Build or patch a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0), attach it to CardDesc.art.particleHierarchyJson, render a VFX preview PNG, and emit Unity WebGL preview commands.",
+    zodSchema: buildSpellVfxInputSchema,
+    jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
+  },
+  {
+    name: "edit_aseprite_asset",
+    description:
+      "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview.",
+    zodSchema: editAsepriteInputSchema,
+    jsonSchema: buildJsonSchema(editAsepriteInputSchema),
+  },
+  {
+    name: "execute_sandbox_check",
+    description:
+      "Execute isolated sandbox verification: CardValidation + DescBytecodeCompiler JIT, custom Groovy/Java TestBase.runGym test scripts (with optional commitToProject), and custom Spell class compilation experiments.",
+    zodSchema: validateAndTestCardsInputSchema,
+    jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
+  },
+  {
+    name: "generate_card_art_variations",
+    description:
+      "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
+    zodSchema: artVariationsInputSchema,
+    jsonSchema: buildJsonSchema(artVariationsInputSchema),
+  },
+  {
+    name: "generate_card_set_art",
+    description:
+      "Create one gallery sprite per saved card using a separate visual brief for each. Reuses existing set proposals on retries unless regenerate is true.",
+    zodSchema: cardSetArtInputSchema,
+    jsonSchema: buildJsonSchema(cardSetArtInputSchema),
+  },
+  {
+    name: "inspect_project_and_catalogue",
+    description:
+      "Search and filter project cards, encounter specs, tests, history, and Spellsource catalogue cards, and compute MTG Nuts & Bolts Design Skeleton, ASFAN density, NWO Common complexity lint, and Team 5 balance/Discover audits.",
+    zodSchema: inspectProjectInputSchema,
+    jsonSchema: buildJsonSchema(inspectProjectInputSchema),
+  },
+  {
+    name: "manage_collection_decks_and_invites",
+    description:
+      "List saved projects/cards/decks, publish custom cards to collection, create/import/edit 30-card constructed decks, generate scannable PvP match invite QR code PNGs, inspect/accept invites, share/fork projects, or run authenticated GraphQL queries.",
+    zodSchema: manageCollectionDecksInvitesInputSchema,
+    jsonSchema: buildJsonSchema(manageCollectionDecksInvitesInputSchema),
+  },
+  {
+    name: "manage_game_session",
+    description:
+      "Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
+    zodSchema: manageGameSessionInputSchema,
+    jsonSchema: buildJsonSchema(manageGameSessionInputSchema),
+  },
+  {
+    name: "patch_project_state",
+    description:
+      "Apply full RFC 6902 JSON Patches (add, replace, remove, copy, move), batch predicate transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap, rendering updated card frame PNGs.",
+    zodSchema: patchProjectStateInputSchema,
+    jsonSchema: buildJsonSchema(patchProjectStateInputSchema),
+  },
+  {
+    name: "upsert_cards",
+    description:
+      "Create or update one or more Spellsource cards (or assign an A1..An art badge / SHA256 hash) with automatic keyword-attribute consistency validation and rendered card frame PNG previews.",
+    zodSchema: upsertCardsInputSchema,
+    jsonSchema: buildJsonSchema(upsertCardsInputSchema),
+  },
+  {
+    name: "validate_and_test_cards",
+    description:
+      "Run CardValidation, DescBytecodeCompiler JIT, GameStateValueBehaviour fuzz smoke games, Java/Groovy JUnit 6 TestBase.runGym scripts, and optional custom Spell class compilation experiments in the isolated project sandbox.",
+    zodSchema: validateAndTestCardsInputSchema,
+    jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
+  },
+];
+
+export function getStaticCanonicalToolDescriptors(): StaticToolSchemaEntry[] {
+  return STATIC_TOOL_SCHEMA_ENTRIES;
+}
+
+// ─── Composable SpellsourceToolCore Implementation ───────────────────────────
+
+export class SpellsourceToolCore {
+  public readonly ctx: SpellsourceToolCoreContext;
+
+  constructor(ctx: SpellsourceToolCoreContext) {
+    this.ctx = ctx;
+  }
+
+  private async buildCardArtifacts(
+    cardsMap: CardsMap,
+    updatedKeys: string[],
+    revisionId: string
+  ): Promise<{
+    media: SpellsourceMediaAttachment[];
+    resources: SpellsourceResourceAttachment[];
+    webglCommands: UnityBridgeCommandPayload[];
+  }> {
+    const media: SpellsourceMediaAttachment[] = [];
+    const resources: SpellsourceResourceAttachment[] = [];
+    const draftCardsPayload: Array<Record<string, unknown>> = [];
+
+    for (const key of updatedKeys.slice(0, 8)) {
+      const entry = cardsMap[key];
+      if (!entry) continue;
+      const png = await renderCardFramePng(key, entry, {
+        embeddedArtBase64Png: isRealPngBase64(entry.asepriteBase64) ? entry.asepriteBase64 : undefined,
+      });
+      media.push({
+        kind: "card_render",
+        label: `${entry.cardDesc.name || key} (${key})`,
+        mimeType: "image/png",
+        base64Data: png.base64Data,
+        width: png.width,
+        height: png.height,
+        metadata: { cardKey: key, revisionId },
+      });
+    }
+
+    for (const key of updatedKeys) {
+      const entry = cardsMap[key];
+      if (!entry) continue;
+      const canonicalDescJson = canonicalJsonStringify(entry.cardDesc, 2);
+      resources.push({
+        uri: `spellsource://projects/${this.ctx.projectId}/cards/${encodeURIComponent(key)}.json`,
+        mimeType: "application/json",
+        text: canonicalDescJson,
+      });
+      draftCardsPayload.push({
+        cardId: entry.cardDesc.id || key,
+        cardDescJson: canonicalJsonStringify(entry.cardDesc),
+      });
+    }
+
+    const webglCommands: UnityBridgeCommandPayload[] =
+      draftCardsPayload.length > 0
+        ? [
+            {
+              action: "upsert_draft_cards",
+              revisionId,
+              selectedCardId: updatedKeys[0],
+              cards: draftCardsPayload,
+            },
+          ]
+        : [];
+
+    return { media, resources, webglCommands };
+  }
+
+  async inspectProjectAndCatalogue(
+    rawInput: z.input<typeof inspectProjectInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const input = inspectProjectInputSchema.parse(rawInput);
+    const state = await this.ctx.getHeadState();
+    const filter = {
+      query: input.query,
+      heroClass: input.heroClass,
+      type: input.type,
+      rarity: input.rarity,
+      minManaCost: input.minManaCost,
+      maxManaCost: input.maxManaCost,
+      keywords: input.keywords,
+      race: input.race,
+      spellClass: input.spellClass,
+    };
+
+    const matchingProjectCards = Object.entries(state.cardsMap)
+      .filter(([cardKey, entry]) => matchesCardFilter(cardKey, entry.cardDesc, filter))
+      .map(([cardKey, entry]) => ({
+        cardKey,
+        cardDesc: entry.cardDesc,
+        hasArt: Boolean(entry.artHash || entry.cardDesc.art?.sprite?.named),
+        hasAseprite: Boolean(entry.asepriteBase64 || entry.asepriteUri),
+        hasVfx: Boolean(entry.cardDesc.art?.particleHierarchyJson),
+      }));
+
+    const publishedOverlay = getLocalPublishedCardsOverlay();
+    const projectDescMap: Record<string, AuthoringCardDesc> = {};
+    for (const [k, v] of Object.entries(state.cardsMap)) {
+      projectDescMap[k] = v.cardDesc;
+    }
+
+    const catalogueMatches = input.includeCatalogue
+      ? queryCatalogueCards(
+          { ...filter, limit: input.catalogueLimit },
+          [
+            { source: "project", cards: projectDescMap },
+            { source: "published", cards: publishedOverlay },
+          ]
+        )
+      : undefined;
+
+    const analytics = input.includeAnalytics
+      ? computeCcgDesignAnalytics(state.cardsMap, {
+          themes: input.analyticsThemes,
+          cycleCardKeys: input.cycleCardKeys,
+          publishedOverlay,
+        })
+      : undefined;
+
+    let history: Record<string, unknown> | undefined;
+    if (input.includeHistory && typeof this.ctx.gqlClient.getProject === "function") {
+      const proj = await this.ctx.gqlClient.getProject(this.ctx.projectId);
+      const snapshots =
+        typeof this.ctx.gqlClient.listSnapshots === "function"
+          ? await this.ctx.gqlClient.listSnapshots(this.ctx.projectId)
+          : [];
+      const threads =
+        typeof this.ctx.gqlClient.listChatThreads === "function"
+          ? await this.ctx.gqlClient.listChatThreads(this.ctx.projectId)
+          : proj?.threads ?? [];
+      history = {
+        revisions: (proj?.revisions ?? []).map((r) => ({
+          id: r.id,
+          revisionNumber: r.revisionNumber,
+          source: r.source,
+          summary: r.summary,
+          createdAt: r.createdAt,
+        })),
+        snapshots: snapshots.map((s) => ({
+          id: s.id,
+          label: s.label,
+          pinnedRevisionId: s.pinnedRevisionId,
+          turnNumber: s.turnNumber,
+        })),
+        threads: threads.map((t) => ({
+          id: t.id,
+          title: t.title,
+          activeRevisionId: t.activeRevisionId,
+          updatedAt: t.updatedAt,
+        })),
+      };
+    }
+
+    const media: SpellsourceMediaAttachment[] = [];
+    for (const key of input.renderCardKeys ?? []) {
+      const entry = state.cardsMap[key];
+      if (!entry) continue;
+      const png = await renderCardFramePng(key, entry);
+      media.push({
+        kind: "card_render",
+        label: `${entry.cardDesc.name || key} (${key})`,
+        mimeType: "image/png",
+        base64Data: png.base64Data,
+        width: png.width,
+        height: png.height,
+        metadata: { cardKey: key },
+      });
+    }
+
+    const structured = {
+      kind: "data-projectInspection" as const,
+      projectId: this.ctx.projectId,
+      headRevisionId: state.headRevisionId,
+      totalProjectCards: Object.keys(state.cardsMap).length,
+      matchingProjectCards,
+      encounterSpec: state.encounterSpec ?? null,
+      testKeys: Object.keys(state.testsMap ?? {}),
+      availableArtBadges: Object.values(state.generationContext?.badges ?? {}).map((b) => ({
+        badge: b.badge,
+        cardKey: b.cardKey,
+        sha256: b.sha256,
+      })),
+      ...(catalogueMatches ? { catalogueMatches } : {}),
+      ...(analytics ? { analytics } : {}),
+      ...(history ? { history } : {}),
+    };
+
+    return {
+      summaryText: `Inspected project ${this.ctx.projectId}: ${matchingProjectCards.length}/${Object.keys(state.cardsMap).length} project cards matched${
+        analytics
+          ? ` (collectible: ${analytics.collectibleCards}, NWO common lint: ${analytics.nwoCommonComplexity.passed ? "PASSED" : "FLAGGED"})`
+          : ""
+      }.`,
+      structured,
+      ...(media.length > 0 ? { media } : {}),
+    };
+  }
+
+  async upsertCards(
+    rawInput: z.input<typeof upsertCardsInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const { summary, cards, encounterSpec, testsMap } = upsertCardsInputSchema.parse(rawInput);
+    const state = await this.ctx.getHeadState();
+    const nextCardsMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap ?? {}));
+    const patches: Rfc6902PatchOp[] = [];
+    const consistencyNotes: Record<string, { warnings: string[]; errors: string[] }> = {};
+
+    for (const item of cards) {
+      const existing = nextCardsMap[item.cardKey];
+      const mergedRawDesc = (item.cardDesc ??
+        existing?.cardDesc ?? {
+          name: item.cardKey,
+          type: "MINION",
+          baseManaCost: 1,
+          baseAttack: 1,
+          baseHp: 1,
+        }) as AuthoringCardEntry["cardDesc"];
+
+      const check = validateAndNormalizeCardDesc(item.cardKey, mergedRawDesc);
+      consistencyNotes[item.cardKey] = {
+        warnings: check.warnings,
+        errors: check.errors,
+      };
+
+      let updatedEntry: AuthoringCardEntry = {
+        ...(existing ?? {}),
+        cardKey: item.cardKey,
+        cardDesc: check.normalizedCardDesc,
+        dirtyDescriptionOnly: false,
+      };
+
+      if (item.assignBadgeOrArtHash) {
+        const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
+        updatedEntry = assignCardArt(updatedEntry, badge?.sha256 ?? item.assignBadgeOrArtHash);
+      }
+      nextCardsMap[item.cardKey] = updatedEntry;
+      patches.push({
+        op: existing ? "replace" : "add",
+        path: `/cards_map/${escapeJsonPointerSegment(item.cardKey)}`,
+        value: updatedEntry,
+      });
+    }
+
+    const result = await this.ctx.gqlClient.commitProjectPatch({
+      projectId: this.ctx.projectId,
+      expectedBaseRevisionId: state.headRevisionId,
+      patches,
+      proposedCardsMap: nextCardsMap,
+      ...(encounterSpec !== undefined
+        ? { encounterSpec: encounterSpec as RogueEncounterSpec | null }
+        : {}),
+      ...(testsMap !== undefined ? { testsMap: testsMap as TestsMap } : {}),
+      source: "CHAT_TOOL",
+      summary,
+    });
+
+    if (!result.ok) {
+      const conflictPayload = {
+        kind: "data-cardPatch" as const,
+        status: "CONFLICT" as const,
+        conflict: result.conflict,
+        consistencyNotes,
+      };
+      return {
+        summaryText: `Revision conflict while committing ${cards.length} card(s) on project ${this.ctx.projectId}.`,
+        structured: conflictPayload,
+      };
+    }
+
+    this.ctx.onRevisionProduced?.(result.revision.id);
+    const committedMap = result.revision.cardsMap ?? nextCardsMap;
+    const updatedCardKeys = cards.map((c) => c.cardKey);
+    const { media, resources, webglCommands } = await this.buildCardArtifacts(
+      committedMap,
+      updatedCardKeys,
+      result.revision.id
+    );
+
+    const structured = {
+      kind: "data-cardPatch" as const,
+      status: "COMMITTED" as const,
+      revisionId: result.revision.id,
+      revisionNumber: result.revision.revisionNumber,
+      summary: result.revision.summary,
+      updatedCardKeys,
+      cardsMap: committedMap,
+      consistencyNotes,
+      webglCommands,
+    };
+
+    return {
+      summaryText: `Committed revision #${result.revision.revisionNumber} (${result.revision.id}): ${summary} [${updatedCardKeys.join(", ")}].`,
+      structured,
+      media,
+      resources,
+      webglCommands,
+    };
+  }
+
+  async patchProjectState(
+    rawInput: z.input<typeof patchProjectStateInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const input = patchProjectStateInputSchema.parse(rawInput);
+    const state = await this.ctx.getHeadState();
+    let workingState = {
+      cardsMap: JSON.parse(JSON.stringify(state.cardsMap ?? {})) as CardsMap,
+      encounterSpec: (state.encounterSpec
+        ? JSON.parse(JSON.stringify(state.encounterSpec))
+        : null) as RogueEncounterSpec | null,
+      testsMap: JSON.parse(JSON.stringify(state.testsMap ?? {})) as TestsMap,
+    };
+    const affectedKeys = new Set<string>();
+    const appliedPatches: Rfc6902PatchOp[] = [];
+
+    if (input.replaceCardSlot) {
+      const { oldCardKey, newCardKey, newCardDesc } = input.replaceCardSlot;
+      if (workingState.cardsMap[oldCardKey] && oldCardKey !== newCardKey) {
+        delete workingState.cardsMap[oldCardKey];
+        appliedPatches.push({
+          op: "remove",
+          path: `/cards_map/${escapeJsonPointerSegment(oldCardKey)}`,
+        });
+      }
+      const norm = validateAndNormalizeCardDesc(newCardKey, newCardDesc as AuthoringCardDesc);
+      const newEntry: AuthoringCardEntry = {
+        cardKey: newCardKey,
+        cardDesc: norm.normalizedCardDesc,
+        dirtyDescriptionOnly: false,
+      };
+      const hadNew = Boolean(workingState.cardsMap[newCardKey]);
+      workingState.cardsMap[newCardKey] = newEntry;
+      appliedPatches.push({
+        op: hadNew ? "replace" : "add",
+        path: `/cards_map/${escapeJsonPointerSegment(newCardKey)}`,
+        value: newEntry,
+      });
+      affectedKeys.add(newCardKey);
+    }
+
+    if (input.patches && input.patches.length > 0) {
+      workingState = applyProjectStatePatches(workingState, input.patches);
+      for (const p of input.patches) {
+        appliedPatches.push(p);
+        const m = p.path.match(/^\/(?:cards_map|cardsMap)\/([^/]+)/);
+        if (m) affectedKeys.add(m[1].replace(/~1/g, "/").replace(/~0/g, "~"));
+      }
+    }
+
+    if (input.batchTransform) {
+      const { filter, setFields, adjustManaCost, adjustAttack, adjustHp } = input.batchTransform;
+      for (const [cardKey, entry] of Object.entries(workingState.cardsMap)) {
+        if (filter && !matchesCardFilter(cardKey, entry.cardDesc, filter)) continue;
+        const nextDesc: AuthoringCardDesc = {
+          ...entry.cardDesc,
+          ...(setFields ?? {}),
+        };
+        if (typeof adjustManaCost === "number" && typeof nextDesc.baseManaCost === "number") {
+          nextDesc.baseManaCost = Math.max(0, nextDesc.baseManaCost + adjustManaCost);
+        }
+        if (typeof adjustAttack === "number" && typeof nextDesc.baseAttack === "number") {
+          nextDesc.baseAttack = Math.max(0, nextDesc.baseAttack + adjustAttack);
+        }
+        if (typeof adjustHp === "number" && typeof nextDesc.baseHp === "number") {
+          nextDesc.baseHp = Math.max(1, nextDesc.baseHp + adjustHp);
+        }
+        const norm = validateAndNormalizeCardDesc(cardKey, nextDesc);
+        workingState.cardsMap[cardKey] = {
+          ...entry,
+          cardDesc: norm.normalizedCardDesc,
+          dirtyDescriptionOnly: false,
+        };
+        appliedPatches.push({
+          op: "replace",
+          path: `/cards_map/${escapeJsonPointerSegment(cardKey)}`,
+          value: workingState.cardsMap[cardKey],
+        });
+        affectedKeys.add(cardKey);
+      }
+    }
+
+    // Re-normalize any cards touched via RFC 6902 patches
+    const consistencyNotes: Record<string, { warnings: string[]; errors: string[] }> = {};
+    for (const key of affectedKeys) {
+      if (!workingState.cardsMap[key]) continue;
+      const check = validateAndNormalizeCardDesc(key, workingState.cardsMap[key].cardDesc);
+      workingState.cardsMap[key] = {
+        ...workingState.cardsMap[key],
+        cardKey: key,
+        cardDesc: check.normalizedCardDesc,
+      };
+      consistencyNotes[key] = { warnings: check.warnings, errors: check.errors };
+    }
+
+    const result = await this.ctx.gqlClient.commitProjectPatch({
+      projectId: this.ctx.projectId,
+      expectedBaseRevisionId: state.headRevisionId,
+      patches: appliedPatches,
+      proposedCardsMap: workingState.cardsMap,
+      encounterSpec: workingState.encounterSpec,
+      testsMap: workingState.testsMap,
+      source: "CHAT_TOOL",
+      summary: input.summary,
+    });
+
+    if (!result.ok) {
+      return {
+        summaryText: `Revision conflict while patching project ${this.ctx.projectId}.`,
+        structured: {
+          kind: "data-cardPatch" as const,
+          status: "CONFLICT" as const,
+          conflict: result.conflict,
+          consistencyNotes,
+        },
+      };
+    }
+
+    this.ctx.onRevisionProduced?.(result.revision.id);
+    const committedMap = result.revision.cardsMap ?? workingState.cardsMap;
+    const renderKeys = Array.from(affectedKeys).filter((k) => Boolean(committedMap[k]));
+    const { media, resources, webglCommands } = await this.buildCardArtifacts(
+      committedMap,
+      renderKeys,
+      result.revision.id
+    );
+
+    const structured = {
+      kind: "data-cardPatch" as const,
+      status: "COMMITTED" as const,
+      revisionId: result.revision.id,
+      revisionNumber: result.revision.revisionNumber,
+      summary: result.revision.summary,
+      updatedCardKeys: Array.from(affectedKeys),
+      cardsMap: committedMap,
+      encounterSpec: result.revision.encounterSpec ?? workingState.encounterSpec,
+      testsMap: result.revision.testsMap ?? workingState.testsMap,
+      consistencyNotes,
+      webglCommands,
+    };
+
+    return {
+      summaryText: `Patched project state -> revision #${result.revision.revisionNumber}: ${input.summary}.`,
+      structured,
+      media,
+      resources,
+      webglCommands,
+    };
+  }
+
+  async validateAndTestCards(
+    rawInput: z.input<typeof validateAndTestCardsInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const { fuzzGames, groovyOrJavaTest, customSpellExperiment } =
+      validateAndTestCardsInputSchema.parse(rawInput);
+    const state = await this.ctx.getHeadState();
+    const testsMap: TestsMap = { ...(state.testsMap ?? {}) };
+    const resources: SpellsourceResourceAttachment[] = [];
+
+    if (groovyOrJavaTest) {
+      testsMap[groovyOrJavaTest.testKey] = {
+        testKey: groovyOrJavaTest.testKey,
+        language: groovyOrJavaTest.language,
+        source: groovyOrJavaTest.source,
+      };
+      resources.push({
+        uri: `spellsource://projects/${this.ctx.projectId}/tests/${encodeURIComponent(groovyOrJavaTest.testKey)}.${
+          groovyOrJavaTest.language === "GROOVY" ? "groovy" : "java"
+        }`,
+        mimeType: groovyOrJavaTest.language === "GROOVY" ? "text/x-groovy" : "text/x-java",
+        text: groovyOrJavaTest.source,
+      });
+
+      if (groovyOrJavaTest.commitToProject && typeof this.ctx.gqlClient.commitProjectPatch === "function") {
+        const committed = await this.ctx.gqlClient.commitProjectPatch({
+          projectId: this.ctx.projectId,
+          expectedBaseRevisionId: state.headRevisionId,
+          patches: [
+            {
+              op: "add",
+              path: `/tests_map/${escapeJsonPointerSegment(groovyOrJavaTest.testKey)}`,
+              value: testsMap[groovyOrJavaTest.testKey],
+            },
+          ],
+          proposedCardsMap: state.cardsMap,
+          testsMap,
+          source: "CHAT_TOOL",
+          summary: `Saved ${groovyOrJavaTest.language} test ${groovyOrJavaTest.testKey}`,
+        });
+        if (committed.ok) {
+          this.ctx.onRevisionProduced?.(committed.revision.id);
+        }
+      }
+    }
+
+    const report = await this.ctx.sandboxClient.validateAndTestCards({
+      cardsMap: state.cardsMap,
+      testsMap,
+      fuzzGames: fuzzGames ?? 5,
+    });
+
+    let spellExperimentReport;
+    if (customSpellExperiment) {
+      spellExperimentReport = await this.ctx.sandboxClient.compileCustomSpellExperiment({
+        cardsMap: state.cardsMap,
+        ...customSpellExperiment,
+      });
+      resources.push({
+        uri: `spellsource://projects/${this.ctx.projectId}/experiments/${encodeURIComponent(
+          customSpellExperiment.spellClassName
+        )}.${customSpellExperiment.language === "GROOVY" ? "groovy" : "java"}`,
+        mimeType: customSpellExperiment.language === "GROOVY" ? "text/x-groovy" : "text/x-java",
+        text: customSpellExperiment.spellSource,
+      });
+    }
+
+    if (typeof this.ctx.quotaManager?.recordUsage === "function") {
+      await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, {
+        userSub: this.ctx.userSub,
+        projectId: this.ctx.projectId,
+        kind: "SANDBOX_EXEC",
+        modelOrQueue: report.sandboxBackend,
+        sandboxMs: report.durationMs + (spellExperimentReport?.durationMs ?? 0),
+      });
+    }
+
+    const structured = {
+      kind: "data-testReport" as const,
+      revisionId: state.headRevisionId,
+      report,
+      ...(spellExperimentReport ? { customSpellExperiment: spellExperimentReport } : {}),
+    };
+
+    return {
+      summaryText: `Sandbox verification ${report.status} (${report.testAssertions.filter((t) => t.passed).length}/${
+        report.testAssertions.length
+      } assertions passed${
+        spellExperimentReport
+          ? `, custom Spell ${spellExperimentReport.spellClassName}: ${spellExperimentReport.status}`
+          : ""
+      }).`,
+      structured,
+      ...(resources.length > 0 ? { resources } : {}),
+    };
+  }
+
+  private async runArtSeriesInternal(
+    input: z.infer<typeof artVariationsInputSchema>,
+    generationContext: GenerationContextJson,
+    cardKey?: string,
+    reusePending = false
+  ) {
+    const view = this.ctx.dimetricView ? "2:1 dimetric" : input.view;
+    const lease = await this.ctx.quotaManager.acquireLease(
+      this.ctx.userSub,
+      "ART_JOB",
+      input.batchSize,
+      true
+    );
+    try {
+      const referenceHash = (reference?: string) => {
+        if (!reference?.trim()) return undefined;
+        const value = reference.trim();
+        if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
+        const entry = generationContext?.badges?.[value.toUpperCase()];
+        if (!entry) throw new Error(`Unknown art reference: ${value}`);
+        return entry.sha256;
+      };
+      const referenceArtHash = referenceHash(input.referenceBadge);
+      const styleSheetArtHash = referenceHash(this.ctx.styleSheetReference);
+
+      const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
+        enhancedPrompt: string;
+        verbatim: boolean;
+      }>({
+        toolName: "art_lora_enhance_prompt",
+        arguments: {
+          brief: input.brief,
+          model: "flux3-pixel",
+          art_width: 64,
+          art_height: 64,
+          view,
+          background_mode: input.backgroundSource,
+        },
+      });
+
+      const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
+      const modelUri = artModelUri;
+      const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
+      const job = await submitArtPrompt(
+        {
+          positiveText: enhanced.enhancedPrompt,
+          negativeText: "",
+          seed: String(baseSeed),
+          batchSize: input.batchSize,
+          backgroundSource: input.backgroundSource,
+          projection,
+          referenceArtHash,
+          styleSheetArtHash,
+          modelUri,
+          projectId: this.ctx.projectId,
+          userSub: this.ctx.userSub,
+          timeoutMs: 30 * 60_000,
+        },
+        reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined
+      );
+      if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
+      const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map(
+        (item, idx) => ({
+          ...(cardKey ? { cardKey, renderJobId: job.jobId } : {}),
+          sha256: item.sha256,
+          artUrl: item.url || `/art/${item.sha256}.png`,
+          preview8xUrl: item.preview8xUrl,
+          prompt: enhanced.enhancedPrompt,
+          seed: item.seed ?? baseSeed + idx,
+          modelUri,
+          projection,
+          backgroundSource: input.backgroundSource,
+          rankScore: item.rankScore,
+          width: item.width,
+          height: item.height,
+          scale: item.scale,
+          createdAt: new Date().toISOString(),
+        })
+      );
+      if (!rawItems.length) throw new Error("Art worker returned no image assets");
+
+      const { nextContext, allocated, seriesPrefix } = await this.ctx.gqlClient.appendArtSeries(
+        this.ctx.threadId,
+        rawItems
+      );
+      await this.ctx.onGenerationContextUpdated(nextContext);
+
+      await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, {
+        userSub: this.ctx.userSub,
+        projectId: this.ctx.projectId,
+        kind: "ART_GEN",
+        modelOrQueue: modelUri,
+        gpuImages: allocated.length,
+        idempotencyKey: job.jobId,
+      });
+
+      const media: SpellsourceMediaAttachment[] = [];
+      for (const item of allocated) {
+        const sprite = await renderProceduralSpritePng(item.seed || 17);
+        media.push({
+          kind: "pixel_art",
+          label: `Badge ${item.badge} (${item.sha256.slice(0, 8)})`,
+          mimeType: "image/png",
+          base64Data: sprite.base64Data,
+          url: item.artUrl,
+          width: item.width ?? sprite.width,
+          height: item.height ?? sprite.height,
+          metadata: { badge: item.badge, sha256: item.sha256, cardKey: item.cardKey },
+        });
+      }
+
+      return {
+        structured: {
+          kind: "data-artGrid" as const,
+          seriesPrefix,
+          prompt: enhanced.enhancedPrompt,
+          modelUri,
+          view,
+          backgroundSource: input.backgroundSource,
+          items: allocated,
+        },
+        media,
+      };
+    } finally {
+      await lease.release();
+    }
+  }
+
+  async generateCardArtVariations(
+    rawInput: z.input<typeof artVariationsInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const input = artVariationsInputSchema.parse(rawInput);
+    const { generationContext } = await this.ctx.getHeadState();
+    const { structured, media } = await this.runArtSeriesInternal(input, generationContext);
+    return {
+      summaryText: `Generated ${structured.items.length} pixel-art variation(s): ${structured.items
+        .map((i) => i.badge)
+        .join(", ")}.`,
+      structured,
+      media,
+    };
+  }
+
+  async generateCardSetArt(
+    rawInput: z.input<typeof cardSetArtInputSchema>,
+    options?: { abortSignal?: AbortSignal }
+  ): Promise<SpellsourceToolOutput<{ items: ArtVariationBadgeEntry[]; remainingCardKeys: string[]; error?: string }>> {
+    const { cards, view, regenerate } = cardSetArtInputSchema.parse(rawInput);
+    const { cardsMap, generationContext } = await this.ctx.getHeadState();
+    const keys = new Set<string>();
+    for (const { cardKey } of cards) {
+      if (!Object.prototype.hasOwnProperty.call(cardsMap, cardKey)) {
+        throw new Error(`Unknown project card: ${cardKey}`);
+      }
+      if (keys.has(cardKey)) {
+        throw new Error(`Duplicate card: ${cardKey}`);
+      }
+      keys.add(cardKey);
+    }
+
+    const existing = latestCardArtProposals(Object.values(generationContext?.badges ?? {}));
+    const items: ArtVariationBadgeEntry[] = [];
+    const media: SpellsourceMediaAttachment[] = [];
+
+    for (const [index, { cardKey, brief }] of cards.entries()) {
+      const prior = existing.get(cardKey);
+      if (!regenerate && prior) {
+        items.push(prior);
+        const sprite = await renderProceduralSpritePng(prior.seed || 17);
+        media.push({
+          kind: "pixel_art",
+          label: `${cardKey} (${prior.badge})`,
+          mimeType: "image/png",
+          base64Data: sprite.base64Data,
+          url: prior.artUrl,
+          width: prior.width ?? sprite.width,
+          height: prior.height ?? sprite.height,
+          metadata: { badge: prior.badge, cardKey },
+        });
+        continue;
+      }
+      try {
+        options?.abortSignal?.throwIfAborted();
+        const res = await this.runArtSeriesInternal(
+          {
+            brief: brief ?? (cardsMap[cardKey].cardDesc.name || cardKey),
+            batchSize: 1,
+            view,
+            backgroundSource: "border",
+          },
+          generationContext,
+          cardKey,
+          !regenerate
+        );
+        items.push(...res.structured.items);
+        media.push(...res.media);
+      } catch (error) {
+        const errMsg = error instanceof Error ? error.message : String(error);
+        const remainingCardKeys = cards.slice(index).map((c) => c.cardKey);
+        return {
+          summaryText: `Generated ${items.length} set sprite(s); stopped on ${cardKey}: ${errMsg}.`,
+          structured: { items, remainingCardKeys, error: errMsg },
+          media,
+        };
+      }
+    }
+
+    return {
+      summaryText: `Generated set pixel art for ${items.length} card(s).`,
+      structured: { items, remainingCardKeys: [] },
+      media,
+    };
+  }
+
+  async editAsepriteAsset(
+    rawInput: z.input<typeof editAsepriteInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const { cardKey, operation, opArguments } = editAsepriteInputSchema.parse(rawInput);
+    const state = await this.ctx.getHeadState();
+    const cardEntry = state.cardsMap?.[cardKey];
+    const inlineAseBase64 =
+      (typeof opArguments.aseprite_base64 === "string" ? opArguments.aseprite_base64 : undefined) ??
+      cardEntry?.asepriteBase64 ??
+      undefined;
+
+    const isK8s =
+      typeof this.ctx.sandboxClient.isKubernetesMode === "function" &&
+      this.ctx.sandboxClient.isKubernetesMode();
+
+    // Local binary-free TypeScript .aseprite handling when no K8s pod is present and no raw base64_png pixel op is requested
+    if (!isK8s && !opArguments.base64_png && (inlineAseBase64 || opArguments.create_if_missing !== false) && !opArguments.path) {
+      let doc = inlineAseBase64
+        ? readAsepriteDocument(Buffer.from(inlineAseBase64, "base64"))
+        : createBlankAsepriteDocument({
+            width: typeof opArguments.width === "number" ? opArguments.width : 32,
+            height: typeof opArguments.height === "number" ? opArguments.height : 32,
+          });
+
+      const targetFrames =
+        typeof opArguments.frameCount === "number" ? Math.max(1, Math.min(32, opArguments.frameCount)) : doc.frames.length;
+      while (doc.frames.length < targetFrames) {
+        doc.frames.push({
+          durationMs: 100,
+          cels: [
+            {
+              layerIndex: 0,
+              x: 0,
+              y: 0,
+              width: doc.width,
+              height: doc.height,
+              opacity: 255,
+              rgba: new Uint8Array(doc.width * doc.height * 4),
+            },
+          ],
+        });
+      }
+
+      if (operation === "art_ase_apply_ops") {
+        if (typeof opArguments.pivotX === "number" && typeof opArguments.pivotY === "number") {
+          doc = setDocumentFootPivot(doc, opArguments.pivotX, opArguments.pivotY);
+        }
+        // Paint localized pixels if provided: pixels: [{ frame?: 0, x, y, rgba: [r, g, b, a] }]
+        if (Array.isArray(opArguments.pixels)) {
+          for (const px of opArguments.pixels as Array<{
+            frame?: number;
+            x: number;
+            y: number;
+            rgba: [number, number, number, number];
+          }>) {
+            const fIdx = px.frame ?? 0;
+            const frame = doc.frames[fIdx];
+            const cel = frame?.cels[0];
+            if (cel && px.x >= 0 && px.x < cel.width && px.y >= 0 && px.y < cel.height) {
+              const off = (px.y * cel.width + px.x) * 4;
+              cel.rgba[off] = px.rgba[0];
+              cel.rgba[off + 1] = px.rgba[1];
+              cel.rgba[off + 2] = px.rgba[2];
+              cel.rgba[off + 3] = px.rgba[3];
+            }
+          }
+        }
+      }
+
+      const encodedBytes = writeAsepriteDocument(doc);
+      const updatedAseBase64 = Buffer.from(encodedBytes).toString("base64");
+      const sheet = packFramesToSpriteSheetRgba(doc);
+      const pngBuffer = await sharp(Buffer.from(sheet.rgba), {
+        raw: { width: sheet.sheetWidth, height: sheet.sheetHeight, channels: 4 },
+      })
+        .png()
+        .toBuffer();
+      const sheetPngBase64 = pngBuffer.toString("base64");
+      const unityMeta = buildUnityInlineSpriteSheetMetadata(doc, cardKey, sheetPngBase64);
+
+      if (cardEntry && typeof this.ctx.gqlClient?.commitProjectPatch === "function" && operation !== "art_ase_inspect") {
+        const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
+        nextMap[cardKey] = {
+          ...nextMap[cardKey],
+          asepriteBase64: updatedAseBase64,
+        };
+        const committed = await this.ctx.gqlClient.commitProjectPatch({
+          projectId: this.ctx.projectId,
+          expectedBaseRevisionId: state.headRevisionId,
+          patches: [
+            {
+              op: "replace",
+              path: `/cards_map/${escapeJsonPointerSegment(cardKey)}`,
+              value: nextMap[cardKey],
+            },
+          ],
+          proposedCardsMap: nextMap,
+          source: "CHAT_TOOL",
+          summary: `Edited .aseprite asset (${operation}) on ${cardKey}`,
+        });
+        if (committed.ok) {
+          this.ctx.onRevisionProduced?.(committed.revision.id);
+        }
+      }
+
+      const result = {
+        width: doc.width,
+        height: doc.height,
+        frameCount: doc.frames.length,
+        layerNames: doc.layers.map((l) => l.name),
+        slices: doc.slices.map((s) => s.name),
+        asepriteBase64: updatedAseBase64,
+        spriteSheetSpec: unityMeta,
+      };
+
+      return {
+        summaryText: `Executed ${operation} on ${cardKey} (${doc.width}x${doc.height}, ${doc.frames.length} frame(s)).`,
+        structured: {
+          kind: "data-asepriteOp" as const,
+          cardKey,
+          operation,
+          result,
+        },
+        media: [
+          {
+            kind: "aseprite_sheet",
+            label: `${cardKey} Sprite Sheet (${sheet.sheetWidth}x${sheet.sheetHeight})`,
+            mimeType: "image/png",
+            base64Data: sheetPngBase64,
+            width: sheet.sheetWidth,
+            height: sheet.sheetHeight,
+            metadata: { cardKey, operation, frameCount: doc.frames.length },
+          },
+        ],
+      };
+    }
+
+    const result = await this.ctx.sandboxClient.callInPodArtMcpTool<Record<string, unknown>>({
+      toolName: operation,
+      arguments: {
+        card_key: cardKey,
+        ...opArguments,
+      },
+    });
+
+    let sheetBase64 = typeof result.base64Png === "string" ? result.base64Png : undefined;
+    let width = 64;
+    let height = 64;
+    if (!isRealPngBase64(sheetBase64)) {
+      const fallback = await renderProceduralSpritePng(42, undefined, 64);
+      sheetBase64 = fallback.base64Data;
+      width = fallback.width;
+      height = fallback.height;
+    }
+
+    return {
+      summaryText: `Executed ${operation} on ${cardKey}.`,
+      structured: {
+        kind: "data-asepriteOp" as const,
+        cardKey,
+        operation,
+        result,
+      },
+      media: [
+        {
+          kind: "aseprite_sheet",
+          label: `${cardKey} (${operation})`,
+          mimeType: "image/png",
+          base64Data: sheetBase64!,
+          width,
+          height,
+          metadata: { cardKey, operation },
+        },
+      ],
+    };
+  }
+
+  async buildSpellVfx(
+    rawInput: z.input<typeof buildSpellVfxInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const {
+      cardKey,
+      animationCardKey,
+      effectCategory,
+      durationSeconds,
+      colorStopsHex,
+      hierarchySpecOverride,
+      hierarchyPatches,
+    } = buildSpellVfxInputSchema.parse(rawInput);
+
+    const state = await this.ctx.getHeadState();
+    const entry = state.cardsMap?.[cardKey];
+    if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
+    const source = animationCardKey ? state.cardsMap?.[animationCardKey]?.asepriteBase64 : undefined;
+    if (animationCardKey && !source) {
+      throw new Error(`No saved Aseprite animation on ${animationCardKey}`);
+    }
+
+    let particleHierarchySpec: ParticleHierarchySpec;
+    if (hierarchySpecOverride) {
+      particleHierarchySpec = JSON.parse(JSON.stringify(hierarchySpecOverride)) as unknown as ParticleHierarchySpec;
+    } else {
+      const vfxOut = await this.ctx.sandboxClient.callInPodArtMcpTool<{
+        embeddedAsepriteCount?: number;
+        particleHierarchySpec: ParticleHierarchySpec;
+        particleHierarchyJson: string;
+      }>({
+        toolName: "art_vfx_build_spell_hierarchy",
+        arguments: {
+          effect_category: effectCategory,
+          duration_seconds: durationSeconds,
+          name: cardKey,
+          palette_hexes: colorStopsHex,
+          ...(source ? { sprites: [{ name: animationCardKey, aseprite_base64: source }] } : {}),
+        },
+      });
+
+      if (!vfxOut.particleHierarchySpec?.root || !vfxOut.particleHierarchyJson) {
+        throw new Error("The art sandbox did not return a playable particle hierarchy.");
+      }
+      if (source && vfxOut.embeddedAsepriteCount !== 1) {
+        throw new Error("The art sandbox did not compile the selected animation.");
+      }
+      particleHierarchySpec = vfxOut.particleHierarchySpec;
+    }
+
+    if (hierarchyPatches && hierarchyPatches.length > 0) {
+      particleHierarchySpec = applyRfc6902Patches(particleHierarchySpec, hierarchyPatches);
+    }
+
+    const hierarchyJson = JSON.stringify(particleHierarchySpec);
+    const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
+    nextMap[cardKey].cardDesc = {
+      ...(nextMap[cardKey].cardDesc ?? {}),
+      art: {
+        ...(nextMap[cardKey].cardDesc?.art ?? {}),
+        particleHierarchyJson: hierarchyJson,
+      },
+    };
+
+    const commitRes = await this.ctx.gqlClient.commitProjectPatch({
+      projectId: this.ctx.projectId,
+      expectedBaseRevisionId: state.headRevisionId,
+      patches: [
+        {
+          op: "replace",
+          path: `/cards_map/${escapeJsonPointerSegment(cardKey)}`,
+          value: nextMap[cardKey],
+        },
+      ],
+      proposedCardsMap: nextMap,
+      source: "CHAT_TOOL",
+      summary: `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
+    });
+
+    if (!commitRes.ok) {
+      return {
+        summaryText: `Revision conflict while attaching VFX to ${cardKey}.`,
+        structured: {
+          kind: "data-cardPatch" as const,
+          status: "CONFLICT" as const,
+          conflict: commitRes.conflict,
+        },
+      };
+    }
+
+    this.ctx.onRevisionProduced?.(commitRes.revision.id);
+
+    const vfxPng = await renderVfxPreviewPng(cardKey, particleHierarchySpec, colorStopsHex);
+    const webglCommands: UnityBridgeCommandPayload[] = [
+      {
+        action: "set_authoring_mode",
+        mode: "vfx_preview",
+        selectedCardId: cardKey,
+        hierarchyJson,
+      },
+      {
+        action: "load_hierarchy_json",
+        hierarchyJson,
+      },
+    ];
+
+    const structured = {
+      kind: "data-webglCommand" as const,
+      cardKey,
+      revisionId: commitRes.revision.id,
+      webglCommand: {
+        action: "set_authoring_mode",
+        mode: "vfx_preview",
+        hierarchyJson,
+        particleHierarchyJson: hierarchyJson,
+      },
+      webglCommands,
+      particleHierarchySpec,
+    };
+
+    return {
+      summaryText: `Built 10 FPS stepped ${effectCategory} ParticleHierarchySpec VFX on ${cardKey} and emitted Unity WebGL preview commands.`,
+      structured,
+      media: [
+        {
+          kind: "vfx_preview",
+          label: `VFX Preview: ${cardKey} (${effectCategory})`,
+          mimeType: "image/png",
+          base64Data: vfxPng.base64Data,
+          width: vfxPng.width,
+          height: vfxPng.height,
+          metadata: { cardKey, effectCategory, durationSeconds },
+        },
+      ],
+      resources: [
+        {
+          uri: `spellsource://projects/${this.ctx.projectId}/vfx/${encodeURIComponent(cardKey)}.json`,
+          mimeType: "application/json",
+          text: canonicalJsonStringify(particleHierarchySpec, 2),
+        },
+      ],
+      webglCommands,
+    };
+  }
+
+  async manageGameSession(
+    rawInput: z.input<typeof manageGameSessionInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const args = manageGameSessionInputSchema.parse(rawInput);
+    const state = await this.ctx.getHeadState();
+
+    if (args.operation === "start_match") {
+      const session = await this.ctx.gqlClient.startAuthoringMatch({
+        projectId: this.ctx.projectId,
+        revisionId: state.headRevisionId,
+        mode: args.mode ?? "BOT",
+        scenario: args.scenario,
+        fromSnapshotId: args.fromSnapshotId,
+        compatibilityMode: args.compatibilityMode,
+      });
+
+      const matchState =
+        typeof this.ctx.gqlClient.getAuthoringMatchState === "function"
+          ? await this.ctx.gqlClient.getAuthoringMatchState({ sessionId: session.id })
+          : null;
+
+      const webglCommands: UnityBridgeCommandPayload[] = [
+        {
+          action: "set_authoring_mode",
+          mode: "live_match",
+        },
+        {
+          action: "connect_authoring_match",
+          playerKey: session.playerKey,
+          playerSecret: session.playerSecret,
+          mode: session.mode,
+        },
+      ];
+
+      const media: SpellsourceMediaAttachment[] = [];
+      if (args.includeBoardDiagram) {
+        const diagram = await renderBoardDiagramPng({
+          ...(matchState ?? {}),
+          label: `Live Match (${session.mode}${session.compatibilityMode ? ` / ${session.compatibilityMode}` : ""})`,
+        });
+        media.push({
+          kind: "board_diagram",
+          label: `Match ${session.id} Board`,
+          mimeType: "image/png",
+          base64Data: diagram.base64Data,
+          width: diagram.width,
+          height: diagram.height,
+          metadata: { sessionId: session.id, mode: session.mode },
+        });
+      }
+
+      return {
+        summaryText: `Started ${session.mode} authoring match session ${session.id}${
+          session.compatibilityMode ? ` (tier: ${session.compatibilityMode})` : ""
+        }.`,
+        structured: {
+          kind: "data-liveSession" as const,
+          operation: "start_match" as const,
+          session,
+          matchState,
+          webglCommand: {
+            action: "connect_authoring_match",
+            playerKey: session.playerKey,
+            playerSecret: session.playerSecret,
+            mode: session.mode,
+          },
+          webglCommands,
+        },
+        ...(media.length > 0 ? { media } : {}),
+        webglCommands,
+      };
+    }
+
+    if (args.operation === "inspect_state") {
+      const matchState = await this.ctx.gqlClient.getAuthoringMatchState({
+        sessionId: args.sessionId,
+        gameId: args.gameId,
+      });
+      const media: SpellsourceMediaAttachment[] = [];
+      if (args.includeBoardDiagram && matchState) {
+        const diagram = await renderBoardDiagramPng(matchState);
+        media.push({
+          kind: "board_diagram",
+          label: `Match State Turn ${matchState.turnNumber}`,
+          mimeType: "image/png",
+          base64Data: diagram.base64Data,
+          width: diagram.width,
+          height: diagram.height,
+        });
+      }
+      const webglCommands: UnityBridgeCommandPayload[] = matchState
+        ? [
+            {
+              action: "load_visual_snapshot",
+              gameStateJson: JSON.stringify(matchState.gameState ?? {}),
+            },
+          ]
+        : [];
+      return {
+        summaryText: matchState
+          ? `Match ${matchState.sessionId} at Turn ${matchState.turnNumber}: ${
+              matchState.actions?.all.length ?? 0
+            } legal action(s).`
+          : "No active authoring match state found.",
+        structured: {
+          kind: "data-liveSession" as const,
+          operation: "inspect_state" as const,
+          matchState,
+          webglCommands,
+        },
+        ...(media.length > 0 ? { media } : {}),
+        webglCommands,
+      };
+    }
+
+    if (args.operation === "play_action") {
+      if (!args.sessionId) throw new Error("sessionId is required for play_action");
+      const nextState = await this.ctx.gqlClient.playAuthoringMatchAction({
+        sessionId: args.sessionId,
+        playerSecret: args.playerSecret ?? "",
+        actionIndex: args.actionIndex ?? 0,
+      });
+      const media: SpellsourceMediaAttachment[] = [];
+      if (args.includeBoardDiagram) {
+        const diagram = await renderBoardDiagramPng(nextState);
+        media.push({
+          kind: "board_diagram",
+          label: `After Action #${args.actionIndex ?? 0} (Turn ${nextState.turnNumber})`,
+          mimeType: "image/png",
+          base64Data: diagram.base64Data,
+          width: diagram.width,
+          height: diagram.height,
+        });
+      }
+      return {
+        summaryText: `${nextState.summary ?? `Played action #${args.actionIndex ?? 0}`} (${
+          nextState.actions?.all.length ?? 0
+        } next legal actions).`,
+        structured: {
+          kind: "data-liveSession" as const,
+          operation: "play_action" as const,
+          matchState: nextState,
+        },
+        ...(media.length > 0 ? { media } : {}),
+      };
+    }
+
+    if (args.operation === "steer_match") {
+      const outcome = await this.ctx.gqlClient.steerAuthoringMatch({
+        sessionId: args.sessionId ?? "active",
+        action: args.steerAction ?? "DRAW_OR_INJECT_CARD",
+        payload: args.steerPayload ?? {},
+      });
+      const media: SpellsourceMediaAttachment[] = [];
+      if (args.includeBoardDiagram && outcome.state) {
+        const diagram = await renderBoardDiagramPng(outcome.state);
+        media.push({
+          kind: "board_diagram",
+          label: `Steered Board (${args.steerAction ?? "DRAW_OR_INJECT_CARD"})`,
+          mimeType: "image/png",
+          base64Data: diagram.base64Data,
+          width: diagram.width,
+          height: diagram.height,
+        });
+      }
+      return {
+        summaryText: outcome.summary,
+        structured: {
+          kind: "data-liveSession" as const,
+          operation: "steer_match" as const,
+          outcome,
+        },
+        ...(media.length > 0 ? { media } : {}),
+      };
+    }
+
+    if (args.operation === "list_snapshots") {
+      const snapshots = await this.ctx.gqlClient.listSnapshots(this.ctx.projectId);
+      return {
+        summaryText: `Found ${snapshots.length} saved game snapshot(s) for project ${this.ctx.projectId}.`,
+        structured: {
+          kind: "data-snapshotsList" as const,
+          operation: "list_snapshots" as const,
+          snapshots,
+        },
+      };
+    }
+
+    if (args.operation === "start_constructed_bot_match") {
+      if (!args.deckId) throw new Error("deckId is required for start_constructed_bot_match");
+      const launched = await this.ctx.gqlClient.startConstructedBotMatch({
+        deckId: args.deckId,
+        queueId: args.queueId,
+        botDeckId: args.botDeckId,
+      });
+      const webglCommands: UnityBridgeCommandPayload[] = launched.session
+        ? [
+            { action: "set_authoring_mode", mode: "live_match" },
+            {
+              action: "connect_authoring_match",
+              playerKey: launched.session.playerKey,
+              playerSecret: launched.session.playerSecret,
+              mode: "BOT",
+            },
+          ]
+        : [{ action: "set_authoring_mode", mode: "live_match" }];
+      return {
+        summaryText: `Enqueued constructed deck ${args.deckId} into AI bot queue ${launched.queueId}.`,
+        structured: {
+          kind: "data-liveSession" as const,
+          operation: "start_constructed_bot_match" as const,
+          ...launched,
+          webglCommands,
+        },
+        webglCommands,
+      };
+    }
+
+    if (args.operation === "submit_rogue_treasure") {
+      if (!args.cardKey) throw new Error("cardKey is required for submit_rogue_treasure");
+      const submission = await this.ctx.gqlClient.submitRogueTreasure(
+        state.headRevisionId,
+        args.cardKey
+      );
+      return {
+        summaryText: `Submitted Rogue passive treasure '${args.cardKey}' (${submission.reviewStatus}).`,
+        structured: {
+          kind: "data-rogueSubmission" as const,
+          operation: "submit_rogue_treasure" as const,
+          cardKey: args.cardKey,
+          revisionId: state.headRevisionId,
+          submission,
+        },
+      };
+    }
+
+    if (args.operation === "start_shared_match") {
+      if (!args.cardKey) throw new Error("cardKey is required for start_shared_match");
+      const match = await this.ctx.gqlClient.startSharedAuthoringMatch({
+        projectId: this.ctx.projectId,
+        cardKey: args.cardKey,
+      });
+      const webglCommands: UnityBridgeCommandPayload[] = [
+        { action: "set_authoring_mode", mode: "live_match" },
+        {
+          action: "connect_authoring_match",
+          playerKey: match.playerKey,
+          playerSecret: match.playerSecret,
+          mode: "BOT",
+        },
+      ];
+      return {
+        summaryText: `Started shared instant-play match ${match.sessionId} for ${args.cardKey}.`,
+        structured: {
+          kind: "data-liveSession" as const,
+          operation: "start_shared_match" as const,
+          matchState: match,
+          webglCommands,
+        },
+        webglCommands,
+      };
+    }
+
+    // save_snapshot
+    const snapshot = await this.ctx.gqlClient.saveAuthoringSnapshot({
+      projectId: this.ctx.projectId,
+      pinnedRevisionId: state.headRevisionId,
+      sessionId: args.sessionId,
+      label: args.snapshotLabel ?? `Snapshot @ Rev ${state.headRevisionId.slice(0, 8)}`,
+      cardsManifestJson: state.cardsMap,
+    });
+    const webglCommands: UnityBridgeCommandPayload[] = [
+      {
+        action: "load_visual_snapshot",
+        gameStateJson: JSON.stringify(snapshot.gameStateJson ?? {}),
+      },
+    ];
+    return {
+      summaryText: `Saved durable snapshot '${snapshot.label}' (${snapshot.id}).`,
+      structured: {
+        kind: "data-snapshotSaved" as const,
+        operation: "save_snapshot" as const,
+        snapshot,
+        webglCommands,
+      },
+      webglCommands,
+    };
+  }
+
+  async manageCollectionDecksAndInvites(
+    rawInput: z.input<typeof manageCollectionDecksInvitesInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const args = manageCollectionDecksInvitesInputSchema.parse(rawInput);
+
+    switch (args.operation) {
+      case "list_saved_content": {
+        const content = await this.ctx.gqlClient.listSavedContent();
+        return {
+          summaryText: `Loaded saved content: ${content.projects.length} project(s), ${content.publishedCards.length} published card(s), ${content.decks.length} deck(s).`,
+          structured: {
+            kind: "data-collectionContent" as const,
+            operation: args.operation,
+            ...content,
+          },
+        };
+      }
+
+      case "publish_project_cards": {
+        const res = await this.ctx.gqlClient.publishProjectCards({
+          projectId: this.ctx.projectId,
+          cardKeys: args.cardKeys,
+        });
+        return {
+          summaryText: `Published ${res.publishedCards.length} project card(s) to collection (${
+            Object.keys(res.errors).length
+          } error(s)).`,
+          structured: {
+            kind: "data-publishedCards" as const,
+            operation: args.operation,
+            ...res,
+          },
+        };
+      }
+
+      case "create_deck": {
+        const deck = await this.ctx.gqlClient.createConstructedDeck({
+          name: args.deckName,
+          heroClass: args.heroClass,
+          format: args.format,
+          cardIds: args.cardIds,
+          deckList: args.deckList,
+        });
+        return {
+          summaryText: `Created constructed deck '${deck.name}' (${deck.id}, ${deck.cardIds.length} cards, valid=${deck.validationReport.valid}).`,
+          structured: {
+            kind: "data-constructedDeck" as const,
+            operation: args.operation,
+            deck,
+          },
+        };
+      }
+
+      case "update_deck": {
+        if (!args.deckId) throw new Error("deckId is required for update_deck");
+        const deck = await this.ctx.gqlClient.updateConstructedDeck({
+          deckId: args.deckId,
+          pushCardIds: args.pushCardIds,
+          pullAllCardIds: args.pullAllCardIds,
+          setName: args.deckName,
+          setHeroClass: args.heroClass,
+        });
+        return {
+          summaryText: `Updated constructed deck '${deck.name}' (${deck.cardIds.length} cards, valid=${deck.validationReport.valid}).`,
+          structured: {
+            kind: "data-constructedDeck" as const,
+            operation: args.operation,
+            deck,
+          },
+        };
+      }
+
+      case "duplicate_deck": {
+        if (!args.deckId) throw new Error("deckId is required for duplicate_deck");
+        const deck = await this.ctx.gqlClient.duplicateConstructedDeck(args.deckId);
+        return {
+          summaryText: `Duplicated deck -> '${deck.name}' (${deck.id}).`,
+          structured: {
+            kind: "data-constructedDeck" as const,
+            operation: args.operation,
+            deck,
+          },
+        };
+      }
+
+      case "delete_deck": {
+        if (!args.deckId) throw new Error("deckId is required for delete_deck");
+        const deleted = await this.ctx.gqlClient.deleteConstructedDeck(args.deckId);
+        return {
+          summaryText: `Deleted deck ${args.deckId} (${deleted}).`,
+          structured: {
+            kind: "data-constructedDeckDeleted" as const,
+            operation: args.operation,
+            deckId: args.deckId,
+            deleted,
+          },
+        };
+      }
+
+      case "create_match_invite_qr": {
+        if (args.inviteTarget === "shared_card") {
+          const state = await this.ctx.getHeadState();
+          const cardKey = args.sharedCardKey ?? Object.keys(state.cardsMap)[0];
+          if (!cardKey) throw new Error("No project card available to share");
+          await this.ctx.gqlClient.setProjectSharing({
+            projectId: this.ctx.projectId,
+            isShared: true,
+            sharedCardKey: cardKey,
+          });
+          const joinUrl = `https://spellsource.com/try/${encodeURIComponent(cardKey)}?projectId=${encodeURIComponent(
+            this.ctx.projectId
+          )}`;
+          const qr = await renderQrCodePng(joinUrl, {
+            caption: `TRY CARD: ${cardKey.slice(0, 22)}`,
+          });
+          return {
+            summaryText: `Generated instant-play shared card link & QR code: ${joinUrl}`,
+            structured: {
+              kind: "data-matchInviteQr" as const,
+              operation: args.operation,
+              inviteTarget: "shared_card" as const,
+              projectId: this.ctx.projectId,
+              cardKey,
+              joinUrl,
+            },
+            media: [
+              {
+                kind: "qr_code",
+                label: `Instant Play QR (${cardKey})`,
+                mimeType: "image/png",
+                base64Data: qr.base64Data,
+                width: qr.width,
+                height: qr.height,
+                metadata: { joinUrl, cardKey, qrVersion: qr.version },
+              },
+            ],
+          };
+        }
+
+        const invite = await this.ctx.gqlClient.sendMatchInvite({
+          deckId: args.deckId,
+          friend: args.friend ?? false,
+          toUserId: args.toUserId,
+          message: args.message,
+        });
+        const qr = await renderQrCodePng(invite.joinUrl, {
+          caption: `SPELLSOURCE ROOM ${invite.id.slice(0, 8).toUpperCase()}`,
+        });
+        return {
+          summaryText: `Created PvP match invite ${invite.id} -> ${invite.joinUrl}`,
+          structured: {
+            kind: "data-matchInviteQr" as const,
+            operation: args.operation,
+            inviteTarget: "pvp_deck" as const,
+            inviteId: invite.id,
+            queueId: invite.queueId,
+            joinUrl: invite.joinUrl,
+            expiresAt: invite.expiresAt,
+            status: invite.status,
+            invite,
+          },
+          media: [
+            {
+              kind: "qr_code",
+              label: `PvP Match Invite QR (${invite.id})`,
+              mimeType: "image/png",
+              base64Data: qr.base64Data,
+              width: qr.width,
+              height: qr.height,
+              metadata: {
+                inviteId: invite.id,
+                joinUrl: invite.joinUrl,
+                matrixSize: qr.matrixSize,
+                qrVersion: qr.version,
+              },
+            },
+          ],
+        };
+      }
+
+      case "inspect_invite": {
+        if (!args.inviteId) throw new Error("inviteId is required for inspect_invite");
+        const invite = await this.ctx.gqlClient.inspectMatchInvite(args.inviteId);
+        return {
+          summaryText: invite
+            ? `Invite ${invite.id}: status=${invite.status}, queue=${invite.queueId ?? "friend"}`
+            : `Invite ${args.inviteId} not found`,
+          structured: {
+            kind: "data-matchInvite" as const,
+            operation: args.operation,
+            invite,
+          },
+        };
+      }
+
+      case "accept_invite": {
+        if (!args.inviteId) throw new Error("inviteId is required for accept_invite");
+        const invite = await this.ctx.gqlClient.acceptMatchInvite({
+          inviteId: args.inviteId,
+          deckId: args.deckId,
+        });
+        return {
+          summaryText: `Accepted invite ${invite.id} -> paired in private queue ${invite.queueId ?? "friend"}.`,
+          structured: {
+            kind: "data-matchInvite" as const,
+            operation: args.operation,
+            invite,
+          },
+        };
+      }
+
+      case "set_project_sharing": {
+        const project = await this.ctx.gqlClient.setProjectSharing({
+          projectId: this.ctx.projectId,
+          isShared: args.isShared ?? true,
+          sharedCardKey: args.sharedCardKey ?? null,
+        });
+        return {
+          summaryText: `Updated project sharing: isShared=${Boolean(project.isShared)}, sharedCardKey=${
+            project.sharedCardKey ?? "default"
+          }.`,
+          structured: {
+            kind: "data-projectSharing" as const,
+            operation: args.operation,
+            project,
+          },
+        };
+      }
+
+      case "fork_shared_project": {
+        if (!args.sourceProjectId) throw new Error("sourceProjectId is required for fork_shared_project");
+        const forked = await this.ctx.gqlClient.forkSharedProject({
+          sourceProjectId: args.sourceProjectId,
+          cardKey: args.sharedCardKey ?? null,
+          newTitle: args.deckName ?? null,
+        });
+        return {
+          summaryText: `Forked shared project ${args.sourceProjectId} -> ${forked.id} ('${forked.title}').`,
+          structured: {
+            kind: "data-projectForked" as const,
+            operation: args.operation,
+            project: forked,
+          },
+        };
+      }
+
+      case "query_graphql": {
+        const q = (args.graphqlQuery ?? "").trim();
+        if (!q) throw new Error("graphqlQuery is required for query_graphql");
+        if (/__schema|__type/i.test(q)) {
+          throw new Error("GraphQL schema introspection queries are disallowed in tool queries.");
+        }
+        const data = await this.ctx.gqlClient.executeGraphQL<Record<string, unknown>>(
+          q,
+          args.graphqlVariables ?? {}
+        );
+        return {
+          summaryText: `Executed authenticated GraphQL operation (${Object.keys(data).join(", ")}).`,
+          structured: {
+            kind: "data-graphqlResult" as const,
+            operation: args.operation,
+            data,
+          },
+        };
+      }
+    }
+  }
+
+  async authorArtAndVfx(
+    rawInput: z.input<typeof authorArtAndVfxInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const input = authorArtAndVfxInputSchema.parse(rawInput);
+    if (input.mode === "aseprite_edit") {
+      return this.editAsepriteAsset({
+        cardKey: input.cardKey,
+        operation: input.asepriteOperation ?? "art_ase_apply_ops",
+        opArguments: input.opArguments ?? {},
+      });
+    }
+    if (input.mode === "vfx_hierarchy") {
+      return this.buildSpellVfx({
+        cardKey: input.cardKey,
+        animationCardKey: input.animationCardKey,
+        effectCategory: input.effectCategory ?? "PROJECTILE",
+        durationSeconds: input.durationSeconds ?? 0.8,
+        colorStopsHex: input.paletteHexes ?? ["#fff3b0", "#e09f3e", "#9e2a2b"],
+        hierarchySpecOverride: input.hierarchySpecOverride,
+        hierarchyPatches: input.hierarchyPatches,
+      });
+    }
+    const png = await renderProceduralSpritePng(
+      input.seed ?? 1960,
+      input.paletteHexes ?? ["#1a1c2c", "#5d275d", "#b13e53", "#ef7d57", "#ffcd75", "#38b764"],
+      64
+    );
+    return {
+      summaryText: `Rendered procedural pixel sprite preview for ${input.cardKey} (64x64).`,
+      structured: {
+        kind: "data-proceduralSprite" as const,
+        cardKey: input.cardKey,
+        width: png.width,
+        height: png.height,
+      },
+      media: [
+        {
+          kind: "pixel_art",
+          label: `Procedural Sprite (${input.cardKey})`,
+          mimeType: "image/png",
+          base64Data: png.base64Data,
+          width: png.width,
+          height: png.height,
+          metadata: { cardKey: input.cardKey, seed: input.seed ?? 1960 },
+        },
+      ],
+    };
+  }
+
+  /**
+   * Returns all tools in canonical alphabetical key order with deterministic JSON Schemas
+   * so OpenAI / vLLM prefix caches achieve 100% byte-identical tool prefixes across turns.
+   */
+  getCanonicalToolDescriptors(): SpellsourceToolDescriptor<any, any>[] {
+    const list: SpellsourceToolDescriptor<any, any>[] = [
+      {
+        name: "author_art_and_vfx",
+        description:
+          "Composable pixel-art sprite preview, binary-free .aseprite layer/pivot editor, and 50 PPU 10 FPS stepped ParticleHierarchySpec VFX builder returning real PNG media and Unity WebGL preview commands.",
+        zodSchema: authorArtAndVfxInputSchema,
+        jsonSchema: buildJsonSchema(authorArtAndVfxInputSchema),
+        execute: (input) => this.authorArtAndVfx(input),
+      },
+      {
+        name: "build_spell_vfx",
+        description:
+          "Build or patch a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0), attach it to CardDesc.art.particleHierarchyJson, render a VFX preview PNG, and emit Unity WebGL preview commands.",
+        zodSchema: buildSpellVfxInputSchema,
+        jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
+        execute: (input) => this.buildSpellVfx(input),
+      },
+      {
+        name: "edit_aseprite_asset",
+        description:
+          "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview.",
+        zodSchema: editAsepriteInputSchema,
+        jsonSchema: buildJsonSchema(editAsepriteInputSchema),
+        execute: (input) => this.editAsepriteAsset(input),
+      },
+      {
+        name: "execute_sandbox_check",
+        description:
+          "Execute isolated sandbox verification: CardValidation + DescBytecodeCompiler JIT, custom Groovy/Java TestBase.runGym test scripts (with optional commitToProject), and custom Spell class compilation experiments.",
+        zodSchema: validateAndTestCardsInputSchema,
+        jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
+        execute: (input) => this.validateAndTestCards(input),
+      },
+      {
+        name: "generate_card_art_variations",
+        description:
+          "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
+        zodSchema: artVariationsInputSchema,
+        jsonSchema: buildJsonSchema(artVariationsInputSchema),
+        execute: (input) => this.generateCardArtVariations(input),
+      },
+      {
+        name: "generate_card_set_art",
+        description:
+          "Create one gallery sprite per saved card using a separate visual brief for each. Reuses existing set proposals on retries unless regenerate is true.",
+        zodSchema: cardSetArtInputSchema,
+        jsonSchema: buildJsonSchema(cardSetArtInputSchema),
+        execute: (input, opts) => this.generateCardSetArt(input, opts),
+      },
+      {
+        name: "inspect_project_and_catalogue",
+        description:
+          "Search and filter project cards, encounter specs, tests, history, and Spellsource catalogue cards, and compute MTG Nuts & Bolts Design Skeleton, ASFAN density, NWO Common complexity lint, and Team 5 balance/Discover audits.",
+        zodSchema: inspectProjectInputSchema,
+        jsonSchema: buildJsonSchema(inspectProjectInputSchema),
+        execute: (input) => this.inspectProjectAndCatalogue(input),
+      },
+      {
+        name: "manage_collection_decks_and_invites",
+        description:
+          "List saved projects/cards/decks, publish custom cards to collection, create/import/edit 30-card constructed decks, generate scannable PvP match invite QR code PNGs, inspect/accept invites, share/fork projects, or run authenticated GraphQL queries.",
+        zodSchema: manageCollectionDecksInvitesInputSchema,
+        jsonSchema: buildJsonSchema(manageCollectionDecksInvitesInputSchema),
+        execute: (input) => this.manageCollectionDecksAndInvites(input),
+      },
+      {
+        name: "manage_game_session",
+        description:
+          "Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
+        zodSchema: manageGameSessionInputSchema,
+        jsonSchema: buildJsonSchema(manageGameSessionInputSchema),
+        execute: (input) => this.manageGameSession(input),
+      },
+      {
+        name: "patch_project_state",
+        description:
+          "Apply full RFC 6902 JSON Patches (add, replace, remove, copy, move), batch predicate transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap, rendering updated card frame PNGs.",
+        zodSchema: patchProjectStateInputSchema,
+        jsonSchema: buildJsonSchema(patchProjectStateInputSchema),
+        execute: (input) => this.patchProjectState(input),
+      },
+      {
+        name: "upsert_cards",
+        description:
+          "Create or update one or more Spellsource cards (or assign an A1..An art badge / SHA256 hash) with automatic keyword-attribute consistency validation and rendered card frame PNG previews.",
+        zodSchema: upsertCardsInputSchema,
+        jsonSchema: buildJsonSchema(upsertCardsInputSchema),
+        execute: (input) => this.upsertCards(input),
+      },
+      {
+        name: "validate_and_test_cards",
+        description:
+          "Run CardValidation, DescBytecodeCompiler JIT, GameStateValueBehaviour fuzz smoke games, Java/Groovy JUnit 6 TestBase.runGym scripts, and optional custom Spell class compilation experiments in the isolated project sandbox.",
+        zodSchema: validateAndTestCardsInputSchema,
+        jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
+        execute: (input) => this.validateAndTestCards(input),
+      },
+    ];
+
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }
+}

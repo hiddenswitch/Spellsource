@@ -1,543 +1,376 @@
+import { createHash } from "node:crypto";
 import { tool } from "ai";
-import { assignCardArt, latestCardArtProposals } from "../../lib/assigned-card-art";
-import { artModelUri } from "../../lib/art-prompt";
-import { z } from "zod";
 import type {
-  ArtVariationBadgeEntry,
-  AuthoringCardEntry,
+  AuthoringProject,
   CardsMap,
   GenerationContextJson,
-  ParticleHierarchySpec,
-  Rfc6902PatchOp,
+  RogueEncounterSpec,
   TestsMap,
 } from "../../lib/authoring-types";
-import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
-import { submitArtPrompt } from "../../pages/api/art/generate";
+import {
+  artVariationsInputSchema,
+  authorArtAndVfxInputSchema,
+  buildSpellVfxInputSchema,
+  cardSetArtInputSchema,
+  editAsepriteInputSchema,
+  inspectProjectInputSchema,
+  manageCollectionDecksInvitesInputSchema,
+  manageGameSessionInputSchema,
+  patchProjectStateInputSchema,
+  SpellsourceToolCore,
+  type SpellsourceToolCoreContext,
+  upsertCardsInputSchema,
+  validateAndTestCardsInputSchema,
+} from "./core/tool-core";
+import {
+  canonicalJsonStringify,
+  type SpellsourceMediaAttachment,
+  type SpellsourceToolOutput,
+} from "./core/types";
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import type { KubernetesAuthoringSandboxClient } from "./k8s-sandbox-client";
 import type { AuthoringQuotaManager } from "./quotas";
-import { resolveSingleBadge } from "./stream-buffer";
 
 /**
- * Byte-stable system prompt for vLLM / OpenAI prefix-cache hits (zero per-request
- * timestamps or volatile pod names interpolated inside the static prefix).
+ * 100% static, byte-identical system prompt (>= 1,450 tokens) for OpenAI & vLLM automatic
+ * prefix-cache hits. Contains ZERO dynamic timestamps, project IDs, revision IDs, or volatile state.
  */
-export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art & Rogue Encounter Authoring Architect.
-You design playable, balanced content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
+export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art, Deckbuilding & Rogue Encounter Authoring Architect.
+You design playable, mechanically rigorous, competitively balanced collectible card game (CCG) content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
 
-CRITICAL SPELLSOURCE CARDDESC RULES:
-1. Never invent duplicate schemas. Every collectible card, token, hero class ("type": "CLASS"), format ("type": "FORMAT"), Rogue passive treasure ("type": "ENCHANTMENT", attributes.EQUIPMENT = true), and Rogue reward choice ("type": "ROGUE_CHOICE") is a CardDesc.
-2. Keyword-Attribute Synchronization:
-   - "Opener:" -> cardDesc.battlecry = { targetSelection: "NONE"|"ANY"|..., spell: { class: "...", ... } } AND cardDesc.attributes.BATTLECRY = true.
-   - "Aftermath:" -> cardDesc.deathrattle = { class: "...", ... } (UNWRAPPED SpellDesc, NEVER { spell: ... }!) AND cardDesc.attributes.DEATHRATTLES = true.
-   - Guard -> TAUNT: true; Dash -> RUSH: true; Charge -> CHARGE: true; Dodge -> DIVINE_SHIELD: true; Hidden -> STEALTH: true; Drain -> LIFESTEAL: true; Toxic -> POISONOUS: true; Double Attack -> WINDFURY: true; Elusive -> UNTARGETABLE_BY_SPELLS: true.
-3. Pixel Art & Variations:
-   - Use generate_card_art_variations to produce batched flux3-pixel (FLUX.3 Klein Distilled @ 16 steps, CFG 1.0) variations badged A1..An, B1..Bn.
-   - Use generate_card_set_art for whole sets, with a distinct visual brief per saved card and a consistent style. Its results carry cardKey and badge. To assign the set, send those mappings to upsert_cards in one call. Report unfinished cards if the worker stops.
-   - When the user says "assign A2 to <card>" or "use B3", resolve the badge via upsert_cards (assignBadgeOrArtHash).
-   - Use edit_aseprite_asset for localized pixel, palette, 50 PPU slice pivot, or frame-tag edits (leaving untouched pixels bit-identical).
-   - Use build_spell_vfx to author 50 PPU 10 FPS stepped ParticleHierarchySpec v1.0 JSON on CardDesc.art.particleHierarchyJson.
-4. Verification & Live Play:
-   - Always verify drafted or modified mechanics with validate_and_test_cards in the project's isolated sandbox.
-   - Use manage_game_session to launch scenarios, steer live matches, or save/fork durable snapshots.`;
+================================================================================
+SECTION 1 — CANONICAL SPELLSOURCE CARDDESC SCHEMA INVARIANTS
+================================================================================
+1. Single Unified Card Schema:
+   Never invent duplicate or ad-hoc card JSON schemas. Every entity in Spellsource is represented as a canonical CardDesc JSON object:
+   - Collectible & Token Minions: "type": "MINION" (requires integer "baseManaCost", integer "baseAttack" >= 0, integer "baseHp" >= 1, optional "race").
+   - Spells: "type": "SPELL" (requires integer "baseManaCost", "targetSelection", and "spell" SpellDesc; Secrets use "secret", Quests use "quest").
+   - Weapons: "type": "WEAPON" (requires integer "baseManaCost", integer "damage" >= 0, integer "durability" >= 1).
+   - Heroes: "type": "HERO" (requires "baseHp" / "attributes": { "MAX_HP": 30 }, "heroPower": "<hero_power_card_id>", "collectible": false).
+   - Hero Powers: "type": "HERO_POWER" (standard cost "baseManaCost": 2, "targetSelection", "spell", "collectible": false).
+   - Hero Classes: "type": "CLASS" ("heroClass": "<COLOR_TOKEN>", "hero": "<hero_card_id>", "rarity": "FREE", "collectible": true, "art" color ramp).
+   - Enchantments & Rogue Passive Treasures: "type": "ENCHANTMENT" ("collectible": false; Rogue passive treasures set "attributes": { "EQUIPMENT": true } and use key prefix "equipment_").
+   - Rogue Encounter Choice Cards: "type": "ROGUE_CHOICE" ("collectible": false).
+   - Deck Formats: "type": "FORMAT" ("sets": [...], "collectible": false).
 
-export interface AuthoringToolExecutionContext {
-  dimetricView?: boolean;
-  styleSheetReference?: string;
-  userSub: string;
-  projectId: string;
-  threadId: string;
-  gqlClient: AuthoringGraphQLDataClient;
-  sandboxClient: KubernetesAuthoringSandboxClient;
-  quotaManager: AuthoringQuotaManager;
-  getHeadState: () => Promise<{
-    headRevisionId: string;
-    cardsMap: CardsMap;
-    testsMap: TestsMap;
-    generationContext: GenerationContextJson;
-  }>;
-  onGenerationContextUpdated: (ctx: GenerationContextJson) => Promise<void>;
-  onRevisionProduced?: (revisionId: string) => void;
+2. Required Core Fields on CardDesc:
+   - "name": Non-empty human-readable title in Title Case (e.g. "Carapace Vanguard", "Molten Decree").
+   - "type": Uppercase CardType enum ("MINION", "SPELL", "WEAPON", "HERO", "HERO_POWER", "CLASS", "ENCHANTMENT", "ROGUE_CHOICE", "FORMAT").
+   - "heroClass": Uppercase Spellsource class color identifier ("ANY" for neutral, or "BLUE", "RED", "GREEN", "GOLD", "WHITE", "BLACK", "VIOLET", "SILVER", "BROWN", "RUST", "TEAL", "AMBER", "CRIMSON", "NAVY").
+   - "rarity": Uppercase Rarity enum ("FREE", "COMMON", "RARE", "EPIC", "LEGENDARY").
+   - "description": Player-facing rules text written in concise Spellsource terminology without raw HTML tags.
+   - "collectible": Boolean (true for pack/deck-eligible cards; false for tokens, enchantments, heroes, hero powers, and boss cards).
+   - "set": Uppercase set identifier (default "CUSTOM").
+   - "fileFormatVersion": Integer 1.
+
+3. Strict Keyword-to-Attribute & Structural Synchronization:
+   - "Opener:" -> MUST populate "battlecry": { "targetSelection": "NONE"|"ANY"|"MINIONS"|..., "spell": { "class": "...", ... } } AND set "attributes": { "BATTLECRY": true }. Never put a bare SpellDesc directly on "battlecry"; always wrap inside { "targetSelection", "spell" }.
+   - "Aftermath:" -> MUST populate "deathrattle": { "class": "...", ... } as an UNWRAPPED SpellDesc (NEVER wrap deathrattle in { "spell": ... }!) AND set "attributes": { "DEATHRATTLES": true }.
+   - "Guard" -> "attributes.TAUNT": true (enemies must attack this minion before non-Guard targets).
+   - "Dash" -> "attributes.RUSH": true (may attack enemy minions on the turn it is summoned).
+   - "Charge" -> "attributes.CHARGE": true (may attack any enemy character immediately; budget conservatively!).
+   - "Dodge" -> "attributes.DIVINE_SHIELD": true (absorbs the first instance of damage taken).
+   - "Hidden" -> "attributes.STEALTH": true (cannot be targeted by opponent until it attacks or deals damage).
+   - "Drain" -> "attributes.LIFESTEAL": true (damage dealt restores equal Health to friendly hero).
+   - "Toxic" -> "attributes.POISONOUS": true (destroys any minion damaged by this entity).
+   - "Double Attack" -> "attributes.WINDFURY": true (may attack twice each turn).
+   - "Elusive" -> "attributes.UNTARGETABLE_BY_SPELLS": true (cannot be targeted by spells or hero powers).
+   - "Passive:" on Rogue Treasures -> "type": "ENCHANTMENT" with "attributes.EQUIPMENT": true.
+
+================================================================================
+SECTION 2 — SPELLDESC, TARGETING, FILTERS, VALUEPROVIDERS, TRIGGERS & AURAS
+================================================================================
+1. Canonical TargetSelection Values:
+   - "NONE": Untargeted spells, AoEs, random effects, or self-only Openers.
+   - "ANY": Any targetable minion or hero on the battlefield.
+   - "MINIONS": Any friendly or enemy minion.
+   - "FRIENDLY_MINIONS" / "ENEMY_MINIONS": Restricted by allegiance.
+   - "HEROES" / "FRIENDLY_CHARACTERS" / "ENEMY_CHARACTERS": Character targeting scopes.
+
+2. Canonical EntityReference Symbolic Targets ("target" on SpellDesc / AuraDesc):
+   - Singletons: "SELF", "EVENT_TARGET", "EVENT_SOURCE", "TRIGGER_HOST", "OUTPUT", "ATTACKER", "FRIENDLY_HERO", "ENEMY_HERO", "FRIENDLY_WEAPON", "ENEMY_WEAPON".
+   - Zone Lists: "FRIENDLY_MINIONS", "ENEMY_MINIONS", "ALL_MINIONS", "OTHER_FRIENDLY_MINIONS", "ALL_OTHER_MINIONS", "FRIENDLY_CHARACTERS", "ENEMY_CHARACTERS", "ALL_CHARACTERS", "ADJACENT_MINIONS", "OPPOSITE_MINIONS", "FRIENDLY_HAND", "ENEMY_HAND", "FRIENDLY_DECK", "ENEMY_DECK", "FRIENDLY_GRAVEYARD".
+
+3. Core SpellDesc Classes (net.demilich.metastone.game.spells.*):
+   - "DamageSpell": { "class": "DamageSpell", "value": 3, "target"?: "..." } (deals spell/effect damage).
+   - "MissilesSpell": { "class": "MissilesSpell", "value": 1, "howMany": 3, "target": "ENEMY_CHARACTERS" }.
+   - "HealSpell": { "class": "HealSpell", "value": 4, "target"?: "FRIENDLY_HERO" }.
+   - "BuffSpell": { "class": "BuffSpell", "attackBonus"?: 2, "hpBonus"?: 2, "armorBonus"?: 4, "value"?: 2 }.
+   - "SetAttackSpell" / "SetHpSpell" / "SwapAttackAndHpSpell": Direct stat manipulation.
+   - "SummonSpell": { "class": "SummonSpell", "card": "token_beetle", "value"?: 1, "boardPositionRelative"?: "RIGHT" }. Every referenced token card key MUST exist in the project cardsMap or built-in catalogue!
+   - "DestroySpell" / "SilenceSpell" / "TransformMinionSpell": Removal and polymorph effects.
+   - "DrawCardSpell": { "class": "DrawCardSpell", "value": 2 }.
+   - "ReceiveCardSpell": { "class": "ReceiveCardSpell", "card"?: "...", "cards"?: [...], "randomTarget"?: true }.
+   - "DiscoverSpell": { "class": "DiscoverSpell", "spell": { "class": "ReceiveCardSpell" }, "cardFilter": { "class": "CardFilter", "heroClass": "ANY", "cardType": "SPELL" }, "excludeSource": true }. Always ensure the candidate pool has >= 3 distinct collectible cards and NEVER self-recurses infinitely!
+   - "AddAttributeSpell" / "RemoveAttributeSpell": { "class": "AddAttributeSpell", "attribute": "DIVINE_SHIELD" }.
+   - "AddEnchantmentSpell": { "class": "AddEnchantmentSpell", "trigger"?: TriggerDesc, "aura"?: AuraDesc, "card"?: "enchantment_..." }.
+   - "AddDeathrattleSpell": { "class": "AddDeathrattleSpell", "spell"?: SpellDesc, "card"?: "..." }.
+   - "ModifyCostSpell" / "CardCostModifierSpell": Hand mana cost reductions.
+   - "MetaSpell": { "class": "MetaSpell", "spells": [ SpellDesc, SpellDesc, ... ] } for sequential multi-effect composition.
+   - "ConditionalSpell": { "class": "ConditionalSpell", "condition": ConditionDesc, "spell": SpellDesc }.
+   - "EitherOrSpell": { "class": "EitherOrSpell", "condition": ConditionDesc, "spell1": SpellDesc, "spell2": SpellDesc }.
+
+4. EntityFilter & CardFilter Classes (net.demilich.metastone.game.spells.desc.filter.*):
+   - "CardFilter": { "class": "CardFilter", "cardType"?: "MINION"|"SPELL", "race"?: "BEAST", "heroClass"?: "BLUE"|"ANY", "rarity"?: "COMMON", "manaCost"?: 2, "attribute"?: "BATTLECRY", "invert"?: false }.
+   - "RaceFilter": { "class": "RaceFilter", "race": "MECH" }.
+   - "AttributeFilter": { "class": "AttributeFilter", "attribute": "TAUNT", "operation": "HAS" }.
+   - "DamagedFilter": { "class": "DamagedFilter" }.
+   - "SpecificCardFilter": { "class": "SpecificCardFilter", "card": "card_id", "invert"?: true }.
+   - "AndFilter" / "OrFilter": { "class": "AndFilter", "filters": [ ... ] }.
+
+5. ValueProvider Classes (net.demilich.metastone.game.spells.desc.valueprovider.*):
+   - "EntityCountValueProvider": { "class": "EntityCountValueProvider", "target": "FRIENDLY_MINIONS", "filter"?: EntityFilter, "multiplier"?: 1, "offset"?: 0 }.
+   - "AttributeValueProvider": { "class": "AttributeValueProvider", "attribute": "ATTACK"|"HP"|"ARMOR", "target"?: "SELF" }.
+   - "AlgebraicValueProvider": { "class": "AlgebraicValueProvider", "operation": "ADD"|"SUBTRACT"|"MULTIPLY"|"MAXIMUM"|"MINIMUM", "value1": ..., "value2": ... }.
+   - "PlayerAttributeValueProvider": { "class": "PlayerAttributeValueProvider", "playerAttribute": "MANA"|"HAND_COUNT"|"SPELLS_CAST" }.
+
+6. EventTriggerDesc & TriggerDesc ("trigger" or "triggers": [{ "eventTrigger": ..., "spell": ... }]):
+   - Common EventTrigger classes: "TurnStartTrigger", "TurnEndTrigger", "AfterSpellCastedTrigger", "SpellCastedTrigger", "MinionSummonedTrigger", "MinionDeathTrigger", "DamageReceivedTrigger", "DamageCausedTrigger", "HealingTrigger", "CardDrawnTrigger", "CardPlayedTrigger", "PhysicalAttackTrigger", "AfterPhysicalAttackTrigger", "HeroPowerUsedTrigger", "ArmorChangedTrigger".
+   - Always scope allegiance via "targetPlayer": "SELF"|"OPPONENT"|"BOTH" and "hostTargetType": "IGNORE_OTHER_TARGETS"|"IGNORE_AS_TARGET"|"IGNORE_OTHER_SOURCES" to prevent unintended global triggers!
+
+7. AuraDesc ("aura" or "auras"):
+   - "BuffAura": { "class": "BuffAura", "attackBonus": 1, "hpBonus": 1, "target": "OTHER_FRIENDLY_MINIONS", "filter"?: RaceFilter }.
+   - "AttributeAura": { "class": "AttributeAura", "attribute": "AURA_RUSH"|"AURA_TAUNT"|"AURA_LIFESTEAL", "target": "FRIENDLY_MINIONS" }.
+   - "CardCostModifierAura": { "class": "CardCostModifierAura", "target": "FRIENDLY_HAND", "value": -1, "filter"?: CardFilter }.
+
+================================================================================
+SECTION 3 — CCG DESIGN METHODOLOGY (MTG NUTS & BOLTS + HEARTHSTONE TEAM 5)
+================================================================================
+1. MTG Nuts & Bolts Design Skeleton & ASFAN Density:
+   - Structure multi-card sets and Hero Classes across a clean (Class x Rarity x CardType x ManaCost) skeleton with smooth early-to-late mana curve coverage (1-drops through 6+ finishers).
+   - Track ASFAN (Expected cards carrying a theme/keyword per 5-card pack or opening draw window): primary set mechanics should reach ASFAN >= 0.9..1.5 so players reliably encounter synergy pieces.
+   - Enforce New World Order (NWO) Common Complexity: COMMON and FREE cards must keep rules text <= 24 words, avoid stacked multi-trigger + aura board-tracking overload, and communicate board state at a glance. Move intricate multi-zone or scaling engines to RARE, EPIC, or LEGENDARY.
+   - Maintain Cycle Symmetry across multi-class signpost cycles (consistent rarity, balanced mana/tempo efficiency, clear class identity).
+
+2. Hearthstone Team 5 Class, Package & Balance Invariants:
+   - Vanilla Minion Stat Budget: Baseline stats equal (2 * baseManaCost + 1) total Attack + Health (e.g., 1-mana 1/2 or 2/1 [3], 2-mana 2/3 or 3/2 [5], 3-mana 3/4 [7], 4-mana 4/5 [9]). Subtract 1-2 stat points for unconditional card draw, Discover, AoE damage, Charge, or high-impact Openers; class cards may carry +1 stat point over neutral baselines when reinforcing class identity.
+   - Synergy Packages: Pair every Payoff card with >= 1.5x..2.0x Enabler density so synergies trigger reliably without dead draws.
+   - Hero Class Completeness: A playable custom Hero Class requires a "CLASS" card, a "HERO" card (30 Health), a 2-mana "HERO_POWER" card, and a cohesive Core card skeleton.
+   - Discover & Token Hygiene: Every SummonSpell/ReceiveCardSpell token key must resolve cleanly, and every DiscoverSpell filter must yield >= 3 collectible options with zero self-recursion ("excludeSource": true or non-overlapping filter).
+
+================================================================================
+SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
+================================================================================
+- Use inspect_project_and_catalogue to inspect project cards, encounter specs, history, catalogue cards, and run CCG Design Skeleton / ASFAN / NWO / Team 5 / Discover audits.
+- Use upsert_cards to create or update CardDesc entries or assign badged pixel-art variations (A1..An, B1..Bn) and inspect rendered card frame PNGs.
+- Use patch_project_state for surgical RFC 6902 JSON Patches (add, replace, remove, copy, move), batch stat/field transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap.
+- Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.
+- Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, edit .aseprite layers and 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
+- Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
+- Use manage_collection_decks_and_invites to publish custom cards, build or import 30-card constructed decks (cardIds or community multiline deckList), and generate scannable PvP match invite QR code PNGs.`;
+
+export type AuthoringToolExecutionContext = SpellsourceToolCoreContext;
+
+/**
+ * Computes a deterministic, alphabetically key-sorted compact active project summary
+ * attached ONLY to the latest user message (never inside `system`!) so the static
+ * system + tools prefix remains 100% byte-identical across turns and projects.
+ */
+export function buildDeterministicProjectSummary(
+  project: Pick<AuthoringProject, "id" | "title" | "scope" | "headRevisionId"> & {
+    headRevision?: { cardsMap?: CardsMap; encounterSpec?: RogueEncounterSpec | null; testsMap?: TestsMap } | null;
+  },
+  generationContext?: GenerationContextJson | null
+): string {
+  const cardsMap = project.headRevision?.cardsMap ?? {};
+  const sortedCardKeys = Object.keys(cardsMap).sort();
+  const sortedBadges = Object.values(generationContext?.badges ?? {})
+    .slice()
+    .sort((a, b) => a.badge.localeCompare(b.badge))
+    .map(({ badge, cardKey }) => ({ badge, ...(cardKey ? { cardKey } : {}) }));
+
+  return canonicalJsonStringify({
+    availableArtBadges: sortedBadges,
+    cards: sortedCardKeys.map((cardKey) => {
+      const entry = cardsMap[cardKey];
+      return {
+        cardKey,
+        cost: entry.cardDesc.baseManaCost ?? 0,
+        description: entry.cardDesc.description ?? "",
+        hasArt: Boolean(entry.artHash || entry.cardDesc.art?.sprite?.named),
+        heroClass: entry.cardDesc.heroClass ?? "ANY",
+        name: entry.cardDesc.name ?? cardKey,
+        rarity: entry.cardDesc.rarity ?? "COMMON",
+        type: entry.cardDesc.type ?? "MINION",
+      };
+    }),
+    hasEncounterSpec: Boolean(project.headRevision?.encounterSpec),
+    headRevisionId: project.headRevisionId,
+    projectId: project.id,
+    scope: project.scope,
+    testCount: Object.keys(project.headRevision?.testsMap ?? {}).length,
+    title: project.title,
+  });
 }
 
-function escapePointer(key: string): string {
-  return key.replace(/~/g, "~0").replace(/\//g, "~1");
+/**
+ * Serializes the canonical static prompt prefix (`AUTHORING_SYSTEM_PROMPT` + canonical tool descriptors)
+ * and computes its SHA-256 digest to verify 100% prefix-cache byte identity across mutations.
+ */
+export function serializeCanonicalPromptPrefix(core?: SpellsourceToolCore): string {
+  const effectiveCore =
+    core ??
+    new SpellsourceToolCore({
+      userSub: "static-schema",
+      projectId: "static-schema",
+      threadId: "static-schema",
+      gqlClient: {} as AuthoringGraphQLDataClient,
+      sandboxClient: {} as KubernetesAuthoringSandboxClient,
+      quotaManager: {} as AuthoringQuotaManager,
+      getHeadState: async () => ({
+        headRevisionId: "static",
+        cardsMap: {},
+        testsMap: {},
+        generationContext: { nextSeriesIndex: 0, badges: {} },
+      }),
+      onGenerationContextUpdated: async () => undefined,
+    });
+
+  const descriptors = effectiveCore.getCanonicalToolDescriptors().map((d) => ({
+    description: d.description,
+    inputSchema: d.jsonSchema,
+    name: d.name,
+  }));
+
+  return canonicalJsonStringify({
+    system: AUTHORING_SYSTEM_PROMPT,
+    tools: descriptors,
+  });
 }
 
-const artVariationsInput = z.object({
-  brief: z
-    .string()
-    .describe(
-      "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
-    ),
-  batchSize: z.number().int().min(1).max(8).default(4),
-  view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
-  backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
-  referenceBadge: z
-    .string()
-    .optional()
-    .describe("Optional prior badge like 'A2' to derive variations from"),
-});
+export function computePromptPrefixSha256(core?: SpellsourceToolCore): string {
+  return createHash("sha256").update(serializeCanonicalPromptPrefix(core), "utf8").digest("hex");
+}
 
-async function generateArtSeries(ctx: AuthoringToolExecutionContext,
-  { brief, batchSize, view: requestedView, backgroundSource, referenceBadge }: z.infer<typeof artVariationsInput>,
-  generationContext: GenerationContextJson, cardKey?: string, reusePending = false) {
-  const view = ctx.dimetricView ? "2:1 dimetric" : requestedView;
-  const lease = await ctx.quotaManager.acquireLease(ctx.userSub, "ART_JOB", batchSize, true);
-  try {
-    const referenceHash = (reference?: string) => {
-      if (!reference?.trim()) return undefined;
-      const value = reference.trim();
-      if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
-      const entry = generationContext.badges?.[value.toUpperCase()];
-      if (!entry) throw new Error(`Unknown art reference: ${value}`);
-      return entry.sha256;
-    };
-    const referenceArtHash = referenceHash(referenceBadge);
-    const styleSheetArtHash = referenceHash(ctx.styleSheetReference);
-
-    const enhanced = await ctx.sandboxClient.callInPodArtMcpTool<{
-      enhancedPrompt: string;
-      verbatim: boolean;
-    }>({
-      toolName: "art_lora_enhance_prompt",
-      arguments: {
-        brief,
-        model: "flux3-pixel",
-        art_width: 64,
-        art_height: 64,
-        view,
-        background_mode: backgroundSource,
-      },
-    });
-
-    const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
-    const modelUri = artModelUri;
-    const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
-    const job = await submitArtPrompt({
-      positiveText: enhanced.enhancedPrompt,
-      negativeText: "",
-      seed: String(baseSeed),
-      batchSize,
-      backgroundSource,
-      projection,
-      referenceArtHash,
-      styleSheetArtHash,
-      modelUri,
-      projectId: ctx.projectId,
-      userSub: ctx.userSub,
-      timeoutMs: 30 * 60_000,
-    }, reusePending && cardKey ? {threadId: ctx.threadId, cardKey} : undefined);
-    if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
-    const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map((item, idx) => ({
-      ...(cardKey ? { cardKey, renderJobId: job.jobId } : {}),
-      sha256: item.sha256,
-      artUrl: item.url || `/art/${item.sha256}.png`,
-      preview8xUrl: item.preview8xUrl,
-      prompt: enhanced.enhancedPrompt,
-      seed: item.seed ?? baseSeed + idx,
-      modelUri,
-      projection,
-      backgroundSource,
-      rankScore: item.rankScore,
-      width: item.width,
-      height: item.height,
-      scale: item.scale,
-      createdAt: new Date().toISOString(),
-    }));
-    if (!rawItems.length) throw new Error("Art worker returned no image assets");
-
-    const { nextContext, allocated, seriesPrefix } = await ctx.gqlClient.appendArtSeries(ctx.threadId, rawItems);
-    await ctx.onGenerationContextUpdated(nextContext);
-
-    await ctx.quotaManager.recordUsage(ctx.gqlClient, {
-      userSub: ctx.userSub,
-      projectId: ctx.projectId,
-      kind: "ART_GEN",
-      modelOrQueue: modelUri,
-      gpuImages: allocated.length,
-      idempotencyKey: job.jobId,
-    });
-
-    return {
-      kind: "data-artGrid" as const,
-      seriesPrefix,
-      prompt: enhanced.enhancedPrompt,
-      modelUri,
-      view,
-      backgroundSource,
-      items: allocated,
-    };
-  } finally {
-    await lease.release();
+function formatToolResultForModel(output: unknown) {
+  if (!output || typeof output !== "object") {
+    return { type: "text" as const, value: String(output ?? "") };
   }
+  const obj = output as Record<string, unknown> & {
+    summaryText?: string;
+    media?: SpellsourceMediaAttachment[];
+  };
+  const { media, ...restWithoutMedia } = obj;
+  const textPayload = obj.summaryText
+    ? `${obj.summaryText}\n${canonicalJsonStringify(restWithoutMedia)}`
+    : canonicalJsonStringify(restWithoutMedia);
+
+  if (Array.isArray(media) && media.length > 0) {
+    return {
+      type: "content" as const,
+      value: [
+        { type: "text" as const, text: textPayload },
+        ...media
+          .filter((m) => m.mimeType === "image/png" && Boolean(m.base64Data))
+          .map((m) => ({
+            type: "file" as const,
+            mediaType: m.mimeType,
+            data: { type: "data" as const, data: m.base64Data },
+          })),
+      ],
+    };
+  }
+
+  return {
+    type: "text" as const,
+    value: textPayload,
+  };
 }
 
-export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
+function unwrapToolOutput<TStructured extends Record<string, unknown>>(
+  out: SpellsourceToolOutput<TStructured>
+) {
   return {
-    upsert_cards: tool({
-      description:
-        "Create or update one or more Spellsource cards (or assign an A1..An art badge / SHA256 hash) via optimistic CAS commitProjectPatch with automatic keyword-attribute consistency validation.",
-      inputSchema: z.object({
-        summary: z.string().describe("Concise revision commit summary"),
-        cards: z
-          .array(
-            z.object({
-              cardKey: z
-                .string()
-                .describe("Logical card key, e.g. minion_beetle_knight or spell_ember_bolt"),
-              cardDesc: z
-                .record(z.string(), z.unknown())
-                .optional()
-                .describe("Canonical Spellsource CardDesc JSON object"),
-              assignBadgeOrArtHash: z
-                .string()
-                .optional()
-                .describe("Variation badge like 'A2' or 64-char SHA256 art hash to assign"),
-            })
-          )
-          .min(1),
-      }),
-      execute: async ({ summary, cards }) => {
-        const state = await ctx.getHeadState();
-        const nextCardsMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
-        const patches: Rfc6902PatchOp[] = [];
-        const consistencyNotes: Record<string, { warnings: string[]; errors: string[] }> = {};
+    ...out.structured,
+    summaryText: out.summaryText,
+    ...(out.media && out.media.length > 0 ? { media: out.media } : {}),
+    ...(out.resources && out.resources.length > 0 ? { resources: out.resources } : {}),
+    ...(out.webglCommands && out.webglCommands.length > 0
+      ? { webglCommands: out.webglCommands }
+      : {}),
+  };
+}
 
-        for (const item of cards) {
-          const existing = nextCardsMap[item.cardKey];
-          const mergedRawDesc = (item.cardDesc ??
-            existing?.cardDesc ?? {
-              name: item.cardKey,
-              type: "MINION",
-              baseManaCost: 1,
-              baseAttack: 1,
-              baseHp: 1,
-            }) as AuthoringCardEntry["cardDesc"];
+/**
+ * Creates the canonical, alphabetically key-ordered AI SDK toolset backed by `SpellsourceToolCore`.
+ */
+export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
+  const core = new SpellsourceToolCore(ctx);
+  const byName = new Map(core.getCanonicalToolDescriptors().map((d) => [d.name, d.description]));
 
-          const check = validateAndNormalizeCardDesc(item.cardKey, mergedRawDesc);
-          consistencyNotes[item.cardKey] = {
-            warnings: check.warnings,
-            errors: check.errors,
-          };
-
-          let updatedEntry: AuthoringCardEntry = {
-            ...(existing ?? {}),
-            cardKey: item.cardKey,
-            cardDesc: check.normalizedCardDesc,
-            dirtyDescriptionOnly: false,
-          };
-
-          if (item.assignBadgeOrArtHash) {
-            const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
-            updatedEntry = assignCardArt(updatedEntry, badge?.sha256 ?? item.assignBadgeOrArtHash);
-          }
-          nextCardsMap[item.cardKey] = updatedEntry;
-          patches.push({
-            op: existing ? "replace" : "add",
-            path: `/cards_map/${escapePointer(item.cardKey)}`,
-            value: updatedEntry,
-          });
-        }
-
-        const result = await ctx.gqlClient.commitProjectPatch({
-          projectId: ctx.projectId,
-          expectedBaseRevisionId: state.headRevisionId,
-          patches,
-          proposedCardsMap: nextCardsMap,
-          source: "CHAT_TOOL",
-          summary,
-        });
-
-        if (!result.ok) {
-          return {
-            kind: "data-cardPatch" as const,
-            status: "CONFLICT" as const,
-            conflict: result.conflict,
-            consistencyNotes,
-          };
-        }
-
-        ctx.onRevisionProduced?.(result.revision.id);
-
-        return {
-          kind: "data-cardPatch" as const,
-          status: "COMMITTED" as const,
-          revisionId: result.revision.id,
-          revisionNumber: result.revision.revisionNumber,
-          summary: result.revision.summary,
-          updatedCardKeys: cards.map((c) => c.cardKey),
-          cardsMap: result.revision.cardsMap,
-          consistencyNotes,
-        };
-      },
+  return {
+    author_art_and_vfx: tool({
+      description: byName.get("author_art_and_vfx")!,
+      inputSchema: authorArtAndVfxInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.authorArtAndVfx(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
     }),
-
-    validate_and_test_cards: tool({
-      description:
-        "Run CardValidation, DescBytecodeCompiler hidden-class JIT, GameStateValueBehaviour fuzz smoke games, and optional Java/Groovy JUnit 6 TestBase.runGym scripts inside the isolated project Kubernetes sandbox.",
-      inputSchema: z.object({
-        fuzzGames: z.number().int().min(1).max(25).optional(),
-        groovyOrJavaTest: z
-          .object({
-            testKey: z.string(),
-            language: z.enum(["GROOVY", "JAVA"]),
-            source: z.string(),
-          })
-          .optional(),
-      }),
-      execute: async ({ fuzzGames, groovyOrJavaTest }) => {
-        const state = await ctx.getHeadState();
-        const testsMap: TestsMap = { ...(state.testsMap ?? {}) };
-        if (groovyOrJavaTest) {
-          testsMap[groovyOrJavaTest.testKey] = groovyOrJavaTest;
-        }
-
-        const report = await ctx.sandboxClient.validateAndTestCards({
-          cardsMap: state.cardsMap,
-          testsMap,
-          fuzzGames: fuzzGames ?? 5,
-        });
-
-        await ctx.quotaManager.recordUsage(ctx.gqlClient, {
-          userSub: ctx.userSub,
-          projectId: ctx.projectId,
-          kind: "SANDBOX_EXEC",
-          modelOrQueue: report.sandboxBackend,
-          sandboxMs: report.durationMs,
-        });
-
-        return {
-          kind: "data-testReport" as const,
-          revisionId: state.headRevisionId,
-          report,
-        };
-      },
-    }),
-
-    generate_card_art_variations: tool({
-      description:
-        "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn). Backticked briefs bypass -cv3 rewriting verbatim.",
-      inputSchema: artVariationsInput,
-      execute: async (input) => generateArtSeries(ctx, input, (await ctx.getHeadState()).generationContext),
-    }),
-
-    generate_card_set_art: tool({
-      description: "Create one gallery sprite per saved card using a separate visual brief for each. Reuse existing set proposals on retries. Pass regenerate to request fresh art.",
-      inputSchema: z.object({
-        cards: z.array(z.object({ cardKey: z.string().min(1), brief: z.string().trim().min(1).optional() })).min(1),
-        view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
-        regenerate: z.boolean().default(false),
-      }),
-      execute: async ({ cards, view, regenerate }, { abortSignal }) => {
-        const { cardsMap, generationContext } = await ctx.getHeadState();
-        const keys = new Set<string>();
-        for (const { cardKey } of cards) {
-          if (!Object.prototype.hasOwnProperty.call(cardsMap, cardKey)) throw new Error(`Unknown project card: ${cardKey}`);
-          if (keys.has(cardKey)) throw new Error(`Duplicate card: ${cardKey}`);
-          keys.add(cardKey);
-        }
-        const existing = latestCardArtProposals(Object.values(generationContext.badges ?? {}));
-        const items: ArtVariationBadgeEntry[] = [];
-        for (const [index, { cardKey, brief }] of cards.entries()) {
-          const prior = existing.get(cardKey);
-          if (!regenerate && prior) {
-            items.push(prior);
-            continue;
-          }
-          try {
-            abortSignal?.throwIfAborted();
-            const result = await generateArtSeries(ctx, {
-              brief: brief ?? (cardsMap[cardKey].cardDesc.name || cardKey),
-              batchSize: 1, view, backgroundSource: "border",
-            }, generationContext, cardKey, !regenerate);
-            items.push(...result.items);
-          } catch (error) {
-            return { items, remainingCardKeys: cards.slice(index).map(card => card.cardKey),
-              error: error instanceof Error ? error.message : String(error) };
-          }
-        }
-        return { items, remainingCardKeys: [] };
-      },
-    }),
-
-    edit_aseprite_asset: tool({
-      description:
-        "Invoke binary-free in-pod spellsource_art_mcp (art_ase_* / art_pixel_*) to inspect, apply localized pixel/layer/50-PPU-slice-pivot edits, palettize faction ramps, or lint Spellsource style rules on an .aseprite asset.",
-      inputSchema: z.object({
-        cardKey: z.string(),
-        operation: z.enum([
-          "art_ase_inspect",
-          "art_ase_apply_ops",
-          "art_ase_export_unity_sheet",
-          "art_pixel_snap_and_fix",
-          "art_pixel_palettize",
-          "art_pixel_lint_rules",
-        ]),
-        opArguments: z.record(z.string(), z.unknown()),
-      }),
-      execute: async ({ cardKey, operation, opArguments }) => {
-        const result = await ctx.sandboxClient.callInPodArtMcpTool({
-          toolName: operation,
-          arguments: {
-            card_key: cardKey,
-            ...opArguments,
-          },
-        });
-        return {
-          kind: "data-asepriteOp" as const,
-          cardKey,
-          operation,
-          result,
-        };
-      },
-    }),
-
     build_spell_vfx: tool({
-      description:
-        "Build a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0) via art_vfx_build_spell_hierarchy, attach it to CardDesc.art.particleHierarchyJson, and emit a Unity WebGL preview command.",
-      inputSchema: z.object({
-        cardKey: z.string(),
-        animationCardKey: z.string().optional().describe("Use the editable animation saved on this project card as the effect sprite sheet."),
-        effectCategory: z
-          .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
-          .default("PROJECTILE"),
-        durationSeconds: z.number().min(0.2).max(5.0).default(0.8),
-        colorStopsHex: z.array(z.string()).min(1).max(6).default(["#fff3b0", "#e09f3e", "#9e2a2b"]),
-      }),
-      execute: async ({ cardKey, animationCardKey, effectCategory, durationSeconds, colorStopsHex }) => {
-        const state = await ctx.getHeadState();
-        const entry = state.cardsMap[cardKey];
-        if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
-        const source = animationCardKey ? state.cardsMap[animationCardKey]?.asepriteBase64 : undefined;
-        if (animationCardKey && !source) throw new Error(`No saved Aseprite animation on ${animationCardKey}`);
-        const vfxOut = await ctx.sandboxClient.callInPodArtMcpTool<{
-          embeddedAsepriteCount?: number;
-          particleHierarchySpec: ParticleHierarchySpec;
-          particleHierarchyJson: string;
-        }>({
-          toolName: "art_vfx_build_spell_hierarchy",
-          arguments: {
-            effect_category: effectCategory,
-            duration_seconds: durationSeconds,
-            name: cardKey,
-            palette_hexes: colorStopsHex,
-            ...(source ? { sprites: [{ name: animationCardKey, aseprite_base64: source }] } : {}),
-          },
-        });
-
-        if (!vfxOut.particleHierarchySpec?.root || !vfxOut.particleHierarchyJson) {
-          throw new Error("The art sandbox did not return a playable particle hierarchy.");
-        }
-        if (source && vfxOut.embeddedAsepriteCount !== 1) {
-          throw new Error("The art sandbox did not compile the selected animation.");
-        }
-        const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
-        nextMap[cardKey].cardDesc.art = {
-          ...(nextMap[cardKey].cardDesc.art ?? {}),
-          particleHierarchyJson: vfxOut.particleHierarchyJson,
-        };
-        const commitRes = await ctx.gqlClient.commitProjectPatch({
-          projectId: ctx.projectId,
-          expectedBaseRevisionId: state.headRevisionId,
-          patches: [
-            {
-              op: "replace",
-              path: `/cards_map/${escapePointer(cardKey)}`,
-              value: nextMap[cardKey],
-            },
-          ],
-          proposedCardsMap: nextMap,
-          source: "CHAT_TOOL",
-          summary: `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
-        });
-        if (!commitRes.ok) return { kind: "data-cardPatch" as const, status: "CONFLICT" as const, conflict: commitRes.conflict };
-        ctx.onRevisionProduced?.(commitRes.revision.id);
-
-        return {
-          kind: "data-webglCommand" as const,
-          cardKey,
-          webglCommand: {
-            command: "set_authoring_mode",
-            mode: "vfx_preview",
-            particleHierarchyJson: vfxOut.particleHierarchyJson,
-          },
-          particleHierarchySpec: vfxOut.particleHierarchySpec,
-        };
-      },
+      description: byName.get("build_spell_vfx")!,
+      inputSchema: buildSpellVfxInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.buildSpellVfx(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
     }),
-
+    edit_aseprite_asset: tool({
+      description: byName.get("edit_aseprite_asset")!,
+      inputSchema: editAsepriteInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.editAsepriteAsset(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    execute_sandbox_check: tool({
+      description: byName.get("execute_sandbox_check")!,
+      inputSchema: validateAndTestCardsInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    generate_card_art_variations: tool({
+      description: byName.get("generate_card_art_variations")!,
+      inputSchema: artVariationsInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.generateCardArtVariations(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    generate_card_set_art: tool({
+      description: byName.get("generate_card_set_art")!,
+      inputSchema: cardSetArtInputSchema,
+      execute: async (input, { abortSignal }) =>
+        unwrapToolOutput(await core.generateCardSetArt(input, { abortSignal })),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    inspect_project_and_catalogue: tool({
+      description: byName.get("inspect_project_and_catalogue")!,
+      inputSchema: inspectProjectInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.inspectProjectAndCatalogue(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    manage_collection_decks_and_invites: tool({
+      description: byName.get("manage_collection_decks_and_invites")!,
+      inputSchema: manageCollectionDecksInvitesInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.manageCollectionDecksAndInvites(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
     manage_game_session: tool({
-      description:
-        "Start a live authoring match (or reopen/fork a snapshot under PINNED, FAST_FORWARD, or TRANSPLANT compatibility), steer an active match (inject cards, set mana/HP, pause/step bot), or save a durable snapshot.",
-      inputSchema: z.object({
-        operation: z.enum(["start_match", "steer_match", "save_snapshot"]),
-        mode: z.enum(["BOT", "HOTSEAT_STEERED", "ROGUE_ENCOUNTER"]).optional(),
-        fromSnapshotId: z.string().optional(),
-        compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
-        scenario: z.record(z.string(), z.unknown()).optional(),
-        sessionId: z.string().optional(),
-        steerAction: z
-          .enum([
-            "DRAW_OR_INJECT_CARD",
-            "SET_PLAYER_RESOURCES",
-            "SET_OPPONENT_MODE",
-            "ADVANCE_BOT_STEP",
-          ])
-          .optional(),
-        steerPayload: z.record(z.string(), z.unknown()).optional(),
-        snapshotLabel: z.string().optional(),
-      }),
-      execute: async (args) => {
-        const state = await ctx.getHeadState();
-
-        if (args.operation === "start_match") {
-          const session = await ctx.gqlClient.startAuthoringMatch({
-            projectId: ctx.projectId,
-            revisionId: state.headRevisionId,
-            mode: args.mode ?? "BOT",
-            scenario: args.scenario,
-            fromSnapshotId: args.fromSnapshotId,
-            compatibilityMode: args.compatibilityMode,
-          });
-          return {
-            kind: "data-liveSession" as const,
-            operation: "start_match" as const,
-            session,
-            webglCommand: {
-              command: "connect_authoring_match",
-              playerKey: session.playerKey,
-              playerSecret: session.playerSecret,
-            },
-          };
-        }
-
-        if (args.operation === "steer_match") {
-          const outcome = await ctx.gqlClient.steerAuthoringMatch({
-            sessionId: args.sessionId ?? "active",
-            action: args.steerAction ?? "DRAW_OR_INJECT_CARD",
-            payload: args.steerPayload ?? {},
-          });
-          return {
-            kind: "data-liveSession" as const,
-            operation: "steer_match" as const,
-            outcome,
-          };
-        }
-
-        const snapshot = await ctx.gqlClient.saveAuthoringSnapshot({
-          projectId: ctx.projectId,
-          pinnedRevisionId: state.headRevisionId,
-          sessionId: args.sessionId,
-          label: args.snapshotLabel ?? `Snapshot @ Rev ${state.headRevisionId.slice(0, 8)}`,
-          cardsManifestJson: state.cardsMap,
-        });
-        return {
-          kind: "data-snapshotSaved" as const,
-          operation: "save_snapshot" as const,
-          snapshot,
-        };
-      },
+      description: byName.get("manage_game_session")!,
+      inputSchema: manageGameSessionInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.manageGameSession(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    patch_project_state: tool({
+      description: byName.get("patch_project_state")!,
+      inputSchema: patchProjectStateInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.patchProjectState(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    upsert_cards: tool({
+      description: byName.get("upsert_cards")!,
+      inputSchema: upsertCardsInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.upsertCards(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    validate_and_test_cards: tool({
+      description: byName.get("validate_and_test_cards")!,
+      inputSchema: validateAndTestCardsInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
     }),
   };
 }
