@@ -115,6 +115,7 @@ tasks.named("createDist").configure {
   def fs = services.get(org.gradle.api.file.FileSystemOperations)
   def contributeMdFile = project.parent.layout.projectDirectory.file("CONTRIBUTE.md").asFile
   def targetDistDir = layout.projectDirectory.dir(distDir).asFile
+  inputs.dir("skills")
   outputs.dir(distDir)
 
   group "spellsource"

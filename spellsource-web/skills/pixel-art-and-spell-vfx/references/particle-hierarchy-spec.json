@@ -1,0 +1,23 @@
+{
+  "formatVersion": "1.0",
+  "name": "TemporalPulseVfx",
+  "effectCategory": "SpellVfx",
+  "pixelsPerUnit": 50.0,
+  "fps": 10.0,
+  "gradientMode": "Fixed",
+  "paletteHexes": [
+    "#21215c",
+    "#145c6b",
+    "#29adb8",
+    "#8cf0f5",
+    "#fff6c4"
+  ],
+  "missileViewSpec": {
+    "includeCast": true,
+    "includeMissile": true,
+    "includeHit": true,
+    "missileSpeed": 7.0,
+    "missileHeight": 0.9,
+    "missileCurviness": 0.35
+  }
+}

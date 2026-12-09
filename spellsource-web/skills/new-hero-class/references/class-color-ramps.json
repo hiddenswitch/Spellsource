@@ -1,0 +1,56 @@
+{
+  "validHeroClassTokens": [
+    "BLUE",
+    "RED",
+    "GREEN",
+    "GOLD",
+    "WHITE",
+    "BLACK",
+    "VIOLET",
+    "SILVER",
+    "BROWN",
+    "RUST",
+    "TEAL",
+    "AMBER",
+    "CRIMSON",
+    "NAVY"
+  ],
+  "ramps": {
+    "TEAL": {
+      "naturalPaletteAnchor": "seafoam-teal, pale ice-cyan highlights, and deep abyssal-teal shadows with warm brass trim",
+      "body": { "r": 0.16, "g": 0.68, "b": 0.72, "a": 1.0 },
+      "highlight": { "r": 0.35, "g": 0.89, "b": 0.92, "a": 1.0 },
+      "shadow": { "r": 0.08, "g": 0.36, "b": 0.42, "a": 1.0 }
+    },
+    "AMBER": {
+      "naturalPaletteAnchor": "warm honey-amber, bright sun-gold highlights, and burnt umber shadows with dark iron fittings",
+      "body": { "r": 0.86, "g": 0.58, "b": 0.14, "a": 1.0 },
+      "highlight": { "r": 0.98, "g": 0.82, "b": 0.36, "a": 1.0 },
+      "shadow": { "r": 0.48, "g": 0.28, "b": 0.06, "a": 1.0 }
+    },
+    "CRIMSON": {
+      "naturalPaletteAnchor": "bright scarlet-crimson, warm coral-red highlights, and deep oxblood shadows with cold steel edges",
+      "body": { "r": 0.76, "g": 0.14, "b": 0.22, "a": 1.0 },
+      "highlight": { "r": 0.95, "g": 0.38, "b": 0.44, "a": 1.0 },
+      "shadow": { "r": 0.42, "g": 0.06, "b": 0.12, "a": 1.0 }
+    },
+    "VIOLET": {
+      "naturalPaletteAnchor": "rich amethyst-violet, pale lavender highlights, and deep plum-indigo shadows with silver filigree",
+      "body": { "r": 0.52, "g": 0.24, "b": 0.78, "a": 1.0 },
+      "highlight": { "r": 0.76, "g": 0.54, "b": 0.96, "a": 1.0 },
+      "shadow": { "r": 0.28, "g": 0.11, "b": 0.46, "a": 1.0 }
+    },
+    "RUST": {
+      "naturalPaletteAnchor": "weathered copper-rust, warm terracotta highlights, and dark soot-brown shadows with verdigris accents",
+      "body": { "r": 0.72, "g": 0.33, "b": 0.18, "a": 1.0 },
+      "highlight": { "r": 0.91, "g": 0.54, "b": 0.34, "a": 1.0 },
+      "shadow": { "r": 0.41, "g": 0.17, "b": 0.09, "a": 1.0 }
+    },
+    "NAVY": {
+      "naturalPaletteAnchor": "deep storm-navy, cool slate-blue highlights, and midnight-blue shadows with pale ivory trim",
+      "body": { "r": 0.18, "g": 0.31, "b": 0.64, "a": 1.0 },
+      "highlight": { "r": 0.42, "g": 0.58, "b": 0.88, "a": 1.0 },
+      "shadow": { "r": 0.09, "g": 0.16, "b": 0.38, "a": 1.0 }
+    }
+  }
+}

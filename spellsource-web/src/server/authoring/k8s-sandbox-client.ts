@@ -46,7 +46,7 @@ export function sandboxOwnerHash(userSub: string): string {
   return createHash("sha256").update(userSub).digest("hex").slice(0, 32);
 }
 
-export function projectSandboxName(userSub: string, projectId: string): string {
+export function projectWorkspaceId(userSub: string, projectId: string): string {
   if (!userSub) {
     throw new Error("Sandbox subject is required.");
   }
@@ -63,7 +63,11 @@ export function projectSandboxName(userSub: string, projectId: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 20)
     .replace(/-+$/g, "");
-  return hint ? `ss-sbx-${hint}-${digest}` : `ss-sbx-${digest}`;
+  return hint ? `${hint}-${digest}` : digest;
+}
+
+export function projectSandboxName(userSub: string, projectId: string): string {
+  return `ws-${projectWorkspaceId(userSub, projectId)}`;
 }
 
 export interface SandboxDaemonRpcRequest {

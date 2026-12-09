@@ -1,0 +1,342 @@
+/** @jest-environment node */
+import type { NextApiRequest, NextApiResponse } from "next";
+import { RequestContext } from "@mastra/core/request-context";
+import { createSkillTools } from "@mastra/core/workspace";
+import type { GenerationContextJson } from "../../lib/authoring-types";
+import authoringChatHandler from "../../pages/api/authoring/chat";
+import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
+import {
+  KubernetesAuthoringSandboxClient,
+  projectSandboxName,
+  projectWorkspaceId,
+  sandboxOwnerHash,
+} from "../../server/authoring/k8s-sandbox-client";
+import { AuthoringQuotaManager } from "../../server/authoring/quotas";
+import { createAuthoringAgentTools } from "../../server/authoring/tools";
+import {
+  buildAuthoringRequestContext,
+  buildSpellsourceKubernetesSandbox,
+  createSpellsourceMastraBundle,
+  getSpellsourceMastra,
+  inferSkillFileMimeType,
+  isKubernetesSandboxEnvironment,
+  listSpellsourceSkillDirectoryPaths,
+  listSpellsourceSkillsCatalog,
+  readSpellsourceSkillFile,
+  resetSpellsourceMastraForTests,
+  SPELLSOURCE_AUTHORING_AGENT_KEY,
+  SPELLSOURCE_SKILL_NAMES,
+} from "../../server/mastra";
+import { SpellsourceMcpServer } from "../../server/mcp/server";
+
+const offlineRemoteFetch = (async () => {
+  throw new Error("ECONNREFUSED local offline test");
+}) as unknown as typeof fetch;
+
+describe("Headless Spellsource Mastra backend, KubernetesSandbox, and 6 SKILL.md bundles", () => {
+  const savedEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+    resetSpellsourceMastraForTests();
+  });
+
+  it("discovers all 6 SKILL.md bundles and executes skill, skill_read, and skill_search tools via Mastra Workspace", async () => {
+    const catalog = listSpellsourceSkillsCatalog();
+    expect(catalog.map((s) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
+    expect(listSpellsourceSkillDirectoryPaths()).toHaveLength(6);
+
+    for (const entry of catalog) {
+      expect(entry.description.length).toBeGreaterThan(30);
+      expect(entry.instructions.length).toBeGreaterThan(200);
+      expect(entry.references.length).toBeGreaterThanOrEqual(1);
+    }
+
+    expect(inferSkillFileMimeType("template.json")).toBe("application/json");
+    expect(inferSkillFileMimeType("test.groovy")).toBe("text/x-groovy");
+    expect(inferSkillFileMimeType("Spell.java")).toBe("text/x-java-source");
+    expect(inferSkillFileMimeType("guide.md")).toBe("text/markdown");
+
+    expect(readSpellsourceSkillFile("../etc", "passwd")).toBeNull();
+    expect(readSpellsourceSkillFile("new-hero-class", "../../package.json")).toBeNull();
+    expect(readSpellsourceSkillFile("nonexistent-skill", "SKILL.md")).toBeNull();
+
+    const { mastra, agent, workspace } = await getSpellsourceMastra();
+    const cachedAgain = await getSpellsourceMastra();
+    expect(cachedAgain.mastra).toBe(mastra);
+    expect(mastra.getAgent(SPELLSOURCE_AUTHORING_AGENT_KEY)).toBe(agent);
+
+    const workspaceSkills = await workspace.skills!.list();
+    expect(workspaceSkills.map((s) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
+
+    const agentSkills = await agent.listSkills();
+    expect(agentSkills.map((s) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
+
+    const skillTools = createSkillTools(workspace.skills!);
+    expect(Object.keys(skillTools).sort()).toEqual(["skill", "skill_read", "skill_search"]);
+
+    const activated = await (skillTools.skill as any).execute({
+      name: "new-hero-class",
+    });
+    expect(JSON.stringify(activated)).toContain("New Hero Class End-to-End Authoring");
+    expect(JSON.stringify(activated)).toContain("class-triad-template.json");
+
+    const refContent = await (skillTools.skill_read as any).execute({
+      skillName: "new-hero-class",
+      path: "references/class-triad-template.json",
+    });
+    expect(JSON.stringify(refContent)).toContain("hero_power_chronomancer");
+
+    const searchOut = await (skillTools.skill_search as any).execute({
+      query: "FAST_FORWARD touch_live_game snapshot",
+    });
+    expect(JSON.stringify(searchOut)).toContain("live-playtest-and-rebalance");
+  });
+
+  it("resolves dynamic model, Spellsource tools, local filesystem, and KubernetesSandbox in spellsource-users", async () => {
+    delete process.env.KUBERNETES_SERVICE_HOST;
+    delete process.env.AUTHORING_REQUIRE_K8S_SANDBOX;
+    expect(isKubernetesSandboxEnvironment()).toBe(false);
+
+    process.env.AUTHORING_REQUIRE_K8S_SANDBOX = "true";
+    expect(isKubernetesSandboxEnvironment()).toBe(true);
+    delete process.env.AUTHORING_REQUIRE_K8S_SANDBOX;
+
+    const userSub = "2f528a63-3080-4fa4-8593-c0931188c335";
+    const projectId = "Chronomancer_Class_01";
+    const k8sSandbox = buildSpellsourceKubernetesSandbox({ userSub, projectId });
+
+    expect(k8sSandbox.id).toBe(projectWorkspaceId(userSub, projectId));
+    expect(k8sSandbox.sandboxName).toBe(projectSandboxName(userSub, projectId));
+    expect(k8sSandbox.sandboxName.startsWith("ws-")).toBe(true);
+    expect(k8sSandbox.sandboxName.length).toBeLessThanOrEqual(63);
+    expect(k8sSandbox.namespace).toBe("spellsource-users");
+    expect(k8sSandbox.workingDir).toBe("/workspace");
+    expect((k8sSandbox as any)._labels["spellsource.appmana.com/owner-hash"]).toBe(
+      sandboxOwnerHash(userSub)
+    );
+
+    const gqlClient = new AuthoringGraphQLDataClient(
+      { userSub, accessToken: "", email: "chrono@spellsource.com" },
+      { fetchImpl: offlineRemoteFetch }
+    );
+    const createdProject = await gqlClient.createProject({
+      title: "Chronomancer Class",
+      scope: "HERO_CLASS_OR_SET",
+    });
+    const thread = await gqlClient.ensureChatThread(createdProject.id);
+    let generationContext: GenerationContextJson = thread.generationContextJson;
+
+    const tools = createAuthoringAgentTools({
+      userSub,
+      projectId: createdProject.id,
+      threadId: thread.id,
+      gqlClient,
+      sandboxClient: new KubernetesAuthoringSandboxClient({
+        userSub,
+        projectId: createdProject.id,
+      }),
+      quotaManager: new AuthoringQuotaManager({}, { forceInMemory: true }),
+      getHeadState: async () => {
+        const latest = (await gqlClient.getProject(createdProject.id))!;
+        return {
+          headRevisionId: latest.headRevisionId,
+          cardsMap: latest.headRevision?.cardsMap ?? {},
+          encounterSpec: latest.headRevision?.encounterSpec ?? null,
+          testsMap: latest.headRevision?.testsMap ?? {},
+          generationContext,
+        };
+      },
+      onGenerationContextUpdated: async (next) => {
+        generationContext = next;
+      },
+    });
+
+    // Local bundle resolves LocalFilesystem + dynamic tools + default/injected model
+    process.env.OPENAI_API_KEY = "sk-test-mastra-key";
+    const localBundle = createSpellsourceMastraBundle({ forceKubernetes: false });
+    await localBundle.workspace.init();
+
+    const defaultModel = await localBundle.agent.getModel({
+      requestContext: new RequestContext(),
+    });
+    expect(defaultModel).toBeDefined();
+
+    const ctx = buildAuthoringRequestContext({
+      userSub,
+      projectId: createdProject.id,
+      threadId: thread.id,
+      model: "openai/gpt-5.4-mini",
+      tools: tools as any,
+    });
+    const resolvedTools = await localBundle.agent.listTools({ requestContext: ctx });
+    expect(Object.keys(resolvedTools)).toEqual(
+      expect.arrayContaining([
+        "upsert_cards",
+        "validate_and_test_cards",
+        "manage_game_session",
+        "generate_card_set_art",
+      ])
+    );
+
+    const localFs = await (localBundle.workspace as any).resolveFilesystem({
+      requestContext: ctx,
+    });
+    if (localFs) {
+      await localFs.writeFile("notes.txt", "chronomancer triad verified");
+      const text = await localFs.readFile("notes.txt", { encoding: "utf8" });
+      expect(String(text)).toContain("chronomancer triad verified");
+    }
+
+    // Missing tenant context throws cleanly instead of sharing directories
+    await expect(
+      Promise.resolve().then(() =>
+        (localBundle.workspace as any)._filesystemResolver?.({
+          requestContext: new RequestContext(),
+        })
+      )
+    ).rejects.toThrow(/requires spellsource\.userSub/);
+
+    // Kubernetes-forced Workspace resolves memoized KubernetesSandbox + PodFilesystem
+    const k8sBundle = createSpellsourceMastraBundle({ forceKubernetes: true });
+    await k8sBundle.workspace.init();
+    const resolvedSbx1 = await (k8sBundle.workspace as any)._sandboxResolver?.({
+      requestContext: ctx,
+    });
+    const resolvedSbx2 = await (k8sBundle.workspace as any)._sandboxResolver?.({
+      requestContext: ctx,
+    });
+    if (resolvedSbx1) {
+      expect(resolvedSbx1).toBe(resolvedSbx2);
+      expect(resolvedSbx1.namespace).toBe("spellsource-users");
+    }
+    const resolvedPodFs = await (k8sBundle.workspace as any)._filesystemResolver?.({
+      requestContext: ctx,
+    });
+    if (resolvedPodFs) {
+      expect(resolvedPodFs.provider).toBe("kubernetes");
+    }
+  });
+
+  it("exposes GET /api/authoring/chat metadata with engine='mastra' and all 6 skills", async () => {
+    let statusCode = 200;
+    let jsonPayload: any = null;
+    const req = { method: "GET", headers: {} } as unknown as NextApiRequest;
+    const res = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(body: unknown) {
+        jsonPayload = body;
+        return this;
+      },
+    } as unknown as NextApiResponse;
+
+    await authoringChatHandler(req, res);
+    expect(statusCode).toBe(200);
+    expect(jsonPayload.engine).toBe("mastra");
+    expect(Array.isArray(jsonPayload.models)).toBe(true);
+    expect(jsonPayload.skills.map((s: any) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
+  });
+
+  it("exposes all 6 skills and their reference templates over SpellsourceMcpServer prompts and resources", async () => {
+    const gqlClient = new AuthoringGraphQLDataClient(
+      { userSub: "user-mastra-mcp", accessToken: "", email: "mcp@spellsource.com" },
+      { fetchImpl: offlineRemoteFetch }
+    );
+    const mcp = new SpellsourceMcpServer({
+      userSub: "user-mastra-mcp",
+      gqlClient,
+    });
+
+    const initResp = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26" },
+    })) as any;
+    expect(initResp.result.capabilities.prompts).toEqual({ listChanged: false });
+
+    const promptsList = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "prompts/list",
+    })) as any;
+    expect(promptsList.result.prompts.map((p: any) => p.name)).toEqual([
+      ...SPELLSOURCE_SKILL_NAMES,
+    ]);
+
+    const promptGet = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "prompts/get",
+      params: {
+        name: "pixel-art-and-spell-vfx",
+        arguments: { goal: "Draw a clockwork owl sprite and 10 FPS teal temporal missile VFX" },
+      },
+    })) as any;
+    expect(promptGet.result.messages[0].content.text).toContain("Zero Body Hex Spam");
+    expect(promptGet.result.messages[0].content.text).toContain("clockwork owl sprite");
+    expect(promptGet.result.messages[0].content.text).toContain(
+      "spellsource://skills/pixel-art-and-spell-vfx/references/cv3-caption-guide.md"
+    );
+
+    const unknownPrompt = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "prompts/get",
+      params: { name: "nonexistent" },
+    })) as any;
+    expect(unknownPrompt.error.code).toBe(-32602);
+
+    const missingPromptName = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "prompts/get",
+      params: {},
+    })) as any;
+    expect(missingPromptName.error.code).toBe(-32602);
+
+    const resList = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "resources/list",
+    })) as any;
+    const uris: string[] = resList.result.resources.map((r: any) => r.uri);
+    expect(uris).toContain("spellsource://skills");
+    expect(uris).toContain("spellsource://skills/new-hero-class/SKILL.md");
+    expect(uris).toContain(
+      "spellsource://skills/new-hero-class/references/class-triad-template.json"
+    );
+
+    const skillCatalogRead = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "resources/read",
+      params: { uri: "spellsource://skills" },
+    })) as any;
+    expect(JSON.parse(skillCatalogRead.result.contents[0].text).skills).toHaveLength(6);
+
+    const refRead = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "resources/read",
+      params: {
+        uri: "spellsource://skills/rogue-boss-and-treasures/references/rogue-encounter-template.json",
+      },
+    })) as any;
+    expect(refRead.result.contents[0].mimeType).toBe("application/json");
+    expect(refRead.result.contents[0].text).toContain("hero_boss_furnace_king");
+
+    const missingSkillRef = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "resources/read",
+      params: {
+        uri: "spellsource://skills/new-hero-class/references/does-not-exist.json",
+      },
+    })) as any;
+    expect(missingSkillRef.error.code).toBe(-32602);
+  });
+});

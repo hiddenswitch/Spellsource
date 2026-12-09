@@ -12,6 +12,10 @@ import {
   type AuthoringQuotaManager,
   getAuthoringQuotaManager,
 } from "../authoring/quotas";
+import {
+  listSpellsourceSkillsCatalog,
+  readSpellsourceSkillFile,
+} from "../mastra/skills-catalog";
 
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26"] as const;
 export type SupportedMcpProtocolVersion = (typeof SUPPORTED_MCP_PROTOCOL_VERSIONS)[number];
@@ -253,6 +257,7 @@ export class SpellsourceMcpServer {
           capabilities: {
             tools: { listChanged: false },
             resources: { subscribe: false, listChanged: false },
+            prompts: { listChanged: false },
           },
           serverInfo: {
             name: "spellsource-authoring-mcp",
@@ -348,6 +353,16 @@ export class SpellsourceMcpServer {
         return {
           resourceTemplates: [
             {
+              uriTemplate: "spellsource://skills/{skillName}/SKILL.md",
+              name: "Spellsource Agent Skill Bundle (SKILL.md)",
+              mimeType: "text/markdown",
+            },
+            {
+              uriTemplate: "spellsource://skills/{skillName}/references/{fileName}",
+              name: "Spellsource Agent Skill Reference File",
+              mimeType: "text/markdown",
+            },
+            {
               uriTemplate: "spellsource://projects/{projectId}",
               name: "Spellsource Authoring Project",
               mimeType: "application/json",
@@ -371,6 +386,59 @@ export class SpellsourceMcpServer {
         };
       }
 
+      case "prompts/list": {
+        const skills = listSpellsourceSkillsCatalog();
+        return {
+          prompts: skills.map((s) => ({
+            name: s.name,
+            description: s.description,
+            arguments: [
+              {
+                name: "goal",
+                description: "Specific authoring request or design brief to execute with this skill.",
+                required: false,
+              },
+            ],
+          })),
+        };
+      }
+
+      case "prompts/get": {
+        const promptName = typeof params.name === "string" ? params.name.trim() : "";
+        if (!promptName) {
+          throw new McpJsonRpcError(-32602, "Invalid params: prompts/get requires string 'name'");
+        }
+        const skill = listSpellsourceSkillsCatalog().find((s) => s.name === promptName);
+        if (!skill) {
+          throw new McpJsonRpcError(-32602, `Unknown Spellsource skill prompt: '${promptName}'`);
+        }
+        const promptArgs =
+          params.arguments && typeof params.arguments === "object"
+            ? (params.arguments as Record<string, unknown>)
+            : {};
+        const goal = typeof promptArgs.goal === "string" ? promptArgs.goal.trim() : "";
+        const refSummary =
+          skill.references.length > 0
+            ? `\n\nBundled references (readable via resources/read):\n${skill.references
+                .map((r) => `- spellsource://skills/${skill.name}/references/${r}`)
+                .join("\n")}`
+            : "";
+        return {
+          description: skill.description,
+          messages: [
+            {
+              role: "user",
+              content: {
+                type: "text",
+                text: `${skill.instructions}${refSummary}${
+                  goal ? `\n\n---\nUser Authoring Goal:\n${goal}` : ""
+                }`,
+              },
+            },
+          ],
+        };
+      }
+
       case "resources/list": {
         const projects = await this.gqlClient.listProjects();
         const resources: Array<{
@@ -379,6 +447,12 @@ export class SpellsourceMcpServer {
           mimeType: string;
           description?: string;
         }> = [
+          {
+            uri: "spellsource://skills",
+            name: "Spellsource Agent Skills Catalog",
+            mimeType: "application/json",
+            description: "All Spellsource SKILL.md bundles and bundled reference files.",
+          },
           {
             uri: "spellsource://projects",
             name: "Authoring Projects",
@@ -392,6 +466,23 @@ export class SpellsourceMcpServer {
             description: "Hydrated constructed decks, mana curves, and validation reports.",
           },
         ];
+
+        for (const skill of listSpellsourceSkillsCatalog()) {
+          resources.push({
+            uri: `spellsource://skills/${skill.name}/SKILL.md`,
+            name: `Skill: ${skill.name}`,
+            mimeType: "text/markdown",
+            description: skill.description,
+          });
+          for (const refFile of skill.references) {
+            const readRef = readSpellsourceSkillFile(skill.name, `references/${refFile}`);
+            resources.push({
+              uri: `spellsource://skills/${skill.name}/references/${refFile}`,
+              name: `Skill Reference (${skill.name}): ${refFile}`,
+              mimeType: readRef?.mimeType ?? "text/markdown",
+            });
+          }
+        }
 
         for (const p of projects) {
           resources.push({
@@ -431,6 +522,43 @@ export class SpellsourceMcpServer {
   }
 
   private async readResourceByUri(uri: string): Promise<{ contents: Array<Record<string, unknown>> }> {
+    if (uri === "spellsource://skills") {
+      const skills = listSpellsourceSkillsCatalog().map((s) => ({
+        name: s.name,
+        description: s.description,
+        skillUri: `spellsource://skills/${s.name}/SKILL.md`,
+        references: s.references.map((r) => `spellsource://skills/${s.name}/references/${r}`),
+      }));
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: "application/json",
+            text: canonicalJsonStringify({ skills }, 2),
+          },
+        ],
+      };
+    }
+
+    const skillMatch = uri.match(/^spellsource:\/\/skills\/([a-z0-9-]+)\/(.+)$/);
+    if (skillMatch) {
+      const skillName = skillMatch[1];
+      const subpath = decodeURIComponent(skillMatch[2]);
+      const found = readSpellsourceSkillFile(skillName, subpath);
+      if (!found) {
+        throw new McpJsonRpcError(-32602, `Skill resource not found: ${uri}`);
+      }
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: found.mimeType,
+            text: found.content,
+          },
+        ],
+      };
+    }
+
     if (uri === "spellsource://projects") {
       const projects = await this.gqlClient.listProjects();
       return {

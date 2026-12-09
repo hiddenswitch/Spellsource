@@ -1,19 +1,16 @@
-import { authoringMessageId } from "../../../server/authoring/message-id";
-import { randomUUID } from "crypto";
-import type { NextApiRequest, NextApiResponse } from "next";
+import { toAISdkStream } from "@mastra/ai-sdk";
+import type { MastraLanguageModel, ToolsInput } from "@mastra/core/agent";
 import {
   convertToModelMessages,
   pipeUIMessageStreamToResponse,
-  stepCountIs,
-  streamText,
   type UIMessage,
+  type UIMessageChunk,
 } from "ai";
+import { randomUUID } from "crypto";
+import type { NextApiRequest, NextApiResponse } from "next";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
-import {
-  parseNextApiJsonBody,
-  requireAuthoringApiAuth,
-} from "../../../server/authoring/request-auth";
+import { authoringMessageId } from "../../../server/authoring/message-id";
 import {
   buildPromptCacheProviderOptions,
   extractCacheReadTokens,
@@ -23,12 +20,20 @@ import {
   AuthoringQuotaExceededError,
   getAuthoringQuotaManager,
 } from "../../../server/authoring/quotas";
+import {
+  parseNextApiJsonBody,
+  requireAuthoringApiAuth,
+} from "../../../server/authoring/request-auth";
 import { AuthoringStreamReplayBuffer } from "../../../server/authoring/stream-buffer";
 import {
-  AUTHORING_SYSTEM_PROMPT,
   buildDeterministicProjectSummary,
   createAuthoringAgentTools,
 } from "../../../server/authoring/tools";
+import {
+  buildAuthoringRequestContext,
+  getSpellsourceMastra,
+  SPELLSOURCE_AUTHORING_AGENT_KEY,
+} from "../../../server/mastra";
 
 export default async function authoringChatHandler(
   req: NextApiRequest,
@@ -36,8 +41,15 @@ export default async function authoringChatHandler(
 ) {
   if (req.method === "GET") {
     const registry = getAuthoringModelRegistry();
+    const { workspace } = await getSpellsourceMastra();
+    const skills = await workspace.skills?.list();
     res.status(200).json({
+      engine: "mastra",
       models: registry.listPublicModels(),
+      skills: (skills ?? []).map((s) => ({
+        name: s.name,
+        description: s.description,
+      })),
     });
     return;
   }
@@ -94,7 +106,10 @@ export default async function authoringChatHandler(
     }
 
     const requestedThread = body.threadId === `thread-${projectId}` ? undefined : body.threadId;
-    const thread = await gqlClient.ensureChatThread(projectId, requestedThread ?? project.chatThread?.id ?? projectId);
+    const thread = await gqlClient.ensureChatThread(
+      projectId,
+      requestedThread ?? project.chatThread?.id ?? projectId
+    );
     let generationContext = thread.generationContextJson ?? {
       nextSeriesIndex: 0,
       badges: {},
@@ -162,7 +177,9 @@ export default async function authoringChatHandler(
         };
       },
       onGenerationContextUpdated: async (nextCtx) => {
-        if (nextCtx.nextSeriesIndex >= (generationContext.nextSeriesIndex ?? 0)) generationContext = nextCtx;
+        if (nextCtx.nextSeriesIndex >= (generationContext.nextSeriesIndex ?? 0)) {
+          generationContext = nextCtx;
+        }
       },
       onRevisionProduced: (revId) => {
         producedRevisionId = revId;
@@ -187,99 +204,136 @@ export default async function authoringChatHandler(
       }
     }
 
-    let lastObservedCacheReadTokens = 0;
-
-    const result = streamText({
-      model,
-      system: AUTHORING_SYSTEM_PROMPT,
-      messages: modelMessages,
-      tools,
-      providerOptions,
-      stopWhen: stepCountIs(14),
-      onChunk: ({ chunk }) => {
-        replayBuffer.appendChunk(chunk as unknown as Record<string, unknown>);
-      },
-      onFinish: async ({ usage, steps }) => {
-        try {
-          const cacheReadTokens = extractCacheReadTokens(usage);
-          lastObservedCacheReadTokens = cacheReadTokens;
-          if (!res.headersSent) {
-            res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(cacheReadTokens));
-          }
-          replayBuffer.appendChunk({
-            type: "usage-summary",
-            promptCacheKey,
-            promptTokens: usage?.inputTokens ?? 0,
-            completionTokens: usage?.outputTokens ?? 0,
-            cacheReadTokens,
-          });
-          await replayBuffer.finalize("COMPLETE");
-          await gqlClient.upsertChatMessage({
-            id: assistantMessageId,
-            threadId: thread.id,
-            projectId,
-            authorSub: userSub,
-            role: "assistant",
-            partsJson: steps.flatMap(step => [
-              ...(step.text ? [{ type: "text", text: step.text }] : []),
-              ...step.toolResults.map(tr => ({
-                type: "tool-result",
-                toolName: tr.toolName,
-                toolCallId: tr.toolCallId,
-                input: tr.input,
-                output: tr.output,
-              })),
-            ]),
-            producedRevisionId,
-            modelId: choice.modelId,
-            promptTokens: usage?.inputTokens ?? 0,
-            completionTokens: usage?.outputTokens ?? 0,
-            status: "COMPLETE",
-            createdAt: new Date().toISOString(),
-          });
-          await quotaManager.recordUsage(gqlClient, {
-            userSub,
-            projectId,
-            kind: "LLM_TURN",
-            modelOrQueue: choice.modelId,
-            promptTokens: usage?.inputTokens ?? 0,
-            completionTokens: usage?.outputTokens ?? 0,
-            cachedTokens: cacheReadTokens,
-          });
-        } finally {
-          await lease.release();
-        }
-      },
-      onAbort: async () => {
-        await replayBuffer.finalize("ERROR").catch(() => undefined);
-        await lease.release();
-      },
-      onError: async () => {
-        await replayBuffer.finalize("ERROR").catch(() => undefined);
-        await lease.release();
-      },
+    const { mastra } = await getSpellsourceMastra();
+    const authoringAgent = mastra.getAgent(SPELLSOURCE_AUTHORING_AGENT_KEY);
+    const requestContext = buildAuthoringRequestContext({
+      userSub,
+      projectId,
+      threadId: thread.id,
+      model: model as unknown as MastraLanguageModel,
+      tools: tools as unknown as ToolsInput,
     });
 
+    let lastObservedCacheReadTokens = 0;
+
+    const mastraStream = await authoringAgent.stream(
+      modelMessages as unknown as Parameters<typeof authoringAgent.stream>[0],
+      {
+        requestContext,
+        maxSteps: 16,
+        providerOptions,
+        onChunk: (chunk) => {
+          replayBuffer.appendChunk(chunk as unknown as Record<string, unknown>);
+        },
+        onFinish: async (event) => {
+          try {
+            const usage = event.totalUsage ?? event.usage;
+            const cacheReadTokens = extractCacheReadTokens(usage);
+            lastObservedCacheReadTokens = cacheReadTokens;
+            if (!res.headersSent) {
+              res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(cacheReadTokens));
+            }
+            replayBuffer.appendChunk({
+              type: "usage-summary",
+              promptCacheKey,
+              promptTokens: usage?.inputTokens ?? 0,
+              completionTokens: usage?.outputTokens ?? 0,
+              cacheReadTokens,
+            });
+            await replayBuffer.finalize("COMPLETE");
+            await gqlClient.upsertChatMessage({
+              id: assistantMessageId,
+              threadId: thread.id,
+              projectId,
+              authorSub: userSub,
+              role: "assistant",
+              partsJson: (event.steps ?? []).flatMap((step) => [
+                ...(step.text ? [{ type: "text", text: step.text }] : []),
+                ...(step.toolResults ?? []).map((tr) => {
+                  const payload = (
+                    "payload" in tr && tr.payload
+                      ? tr.payload
+                      : (tr as unknown as {
+                          toolName?: string;
+                          toolCallId?: string;
+                          input?: unknown;
+                          output?: unknown;
+                        })
+                  ) as {
+                    toolName?: string;
+                    toolCallId?: string;
+                    args?: unknown;
+                    result?: unknown;
+                    input?: unknown;
+                    output?: unknown;
+                  };
+                  return {
+                    type: "tool-result",
+                    toolName: payload.toolName ?? "",
+                    toolCallId: payload.toolCallId ?? "",
+                    input: payload.args ?? payload.input ?? {},
+                    output: payload.result ?? payload.output ?? null,
+                  };
+                }),
+              ]),
+              producedRevisionId,
+              modelId: choice.modelId,
+              promptTokens: usage?.inputTokens ?? 0,
+              completionTokens: usage?.outputTokens ?? 0,
+              status: "COMPLETE",
+              createdAt: new Date().toISOString(),
+            });
+            await quotaManager.recordUsage(gqlClient, {
+              userSub,
+              projectId,
+              kind: "LLM_TURN",
+              modelOrQueue: choice.modelId,
+              promptTokens: usage?.inputTokens ?? 0,
+              completionTokens: usage?.outputTokens ?? 0,
+              cachedTokens: cacheReadTokens,
+            });
+          } finally {
+            await lease.release();
+          }
+        },
+        onAbort: async () => {
+          await replayBuffer.finalize("ERROR").catch(() => undefined);
+          await lease.release();
+        },
+        onError: async () => {
+          await replayBuffer.finalize("ERROR").catch(() => undefined);
+          await lease.release();
+        },
+      }
+    );
+
+    res.setHeader("X-Spellsource-Agent-Engine", "mastra");
     res.setHeader("X-Spellsource-Thread-Id", thread.id);
     res.setHeader("X-Spellsource-Message-Id", assistantMessageId);
     res.setHeader("X-Spellsource-Prompt-Cache-Key", promptCacheKey);
     res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(lastObservedCacheReadTokens));
+
+    const uiMessageStream = toAISdkStream(mastraStream, {
+      from: "agent",
+      version: "v7",
+      messageMetadata: ({ part }) => {
+        if (part.type === "finish") {
+          const cacheReadTokens = extractCacheReadTokens(part.totalUsage);
+          return {
+            engine: "mastra",
+            promptCacheKey,
+            cacheReadTokens,
+            promptTokens: part.totalUsage?.inputTokens ?? 0,
+            completionTokens: part.totalUsage?.outputTokens ?? 0,
+          };
+        }
+        return undefined;
+      },
+    }) as unknown as ReadableStream<UIMessageChunk>;
+
     pipeUIMessageStreamToResponse({
       response: res,
-      stream: result.toUIMessageStream({
-        messageMetadata: ({ part }) => {
-          if (part.type === "finish") {
-            const cacheReadTokens = extractCacheReadTokens(part.totalUsage);
-            return {
-              promptCacheKey,
-              cacheReadTokens,
-              promptTokens: part.totalUsage?.inputTokens ?? 0,
-              completionTokens: part.totalUsage?.outputTokens ?? 0,
-            };
-          }
-          return undefined;
-        },
-      }),
+      stream: uiMessageStream,
       keepAliveMs: 15_000,
     });
   } catch (error) {

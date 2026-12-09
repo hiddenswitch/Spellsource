@@ -107,6 +107,25 @@
     "noEmit": true,
     "incremental": true,
     "moduleResolution": "node",
+    "baseUrl": ".",
+    "paths": {
+      "@mastra/core/*": [
+        "./node_modules/@mastra/core/dist/*/index.d.ts",
+        "../node_modules/@mastra/core/dist/*/index.d.ts",
+        "./node_modules/@mastra/core/dist/*.d.ts",
+        "../node_modules/@mastra/core/dist/*.d.ts"
+      ],
+      "@mastra/ai-sdk": [
+        "./node_modules/@mastra/ai-sdk/dist/index.d.ts",
+        "../node_modules/@mastra/ai-sdk/dist/index.d.ts"
+      ],
+      "@mastra/ai-sdk/*": [
+        "./node_modules/@mastra/ai-sdk/dist/*/index.d.ts",
+        "../node_modules/@mastra/ai-sdk/dist/*/index.d.ts",
+        "./node_modules/@mastra/ai-sdk/dist/*.d.ts",
+        "../node_modules/@mastra/ai-sdk/dist/*.d.ts"
+      ]
+    },
     "resolveJsonModule": true,
     "isolatedModules": true
   },

@@ -157,7 +157,18 @@ SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 - Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.
 - Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, edit .aseprite layers and 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
 - Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
-- Use manage_collection_decks_and_invites to publish custom cards, build or import 30-card constructed decks (cardIds or community multiline deckList), and generate scannable PvP match invite QR code PNGs.`;
+- Use manage_collection_decks_and_invites to publish custom cards, build or import 30-card constructed decks (cardIds or community multiline deckList), and generate scannable PvP match invite QR code PNGs.
+
+================================================================================
+SECTION 5 — SPELLSOURCE AGENT SKILLS (PROACTIVE SKILL ACTIVATION)
+================================================================================
+Before executing multi-step authoring scenarios, activate the matching workspace Agent Skill via the skill tool (and read bundled templates in references/ via skill_read):
+- new-hero-class: Creating a new Hero Class (CLASS -> HERO -> HERO_POWER -> 10+ card Core skeleton, tokens, design_audit, sandbox validation, -cv3 art, 30-card starter deck, and live match).
+- custom-mechanic-and-card: Authoring custom triggers, auras, ValueProviders, safe DiscoverSpell pools, or custom Java/Groovy Spell classes with RED-to-GREEN TestBase.runGym verification.
+- live-playtest-and-rebalance: Launching playtests, mutating live Unity WebGL or server matches via touch_live_game / steer, and saving/forking PINNED, FAST_FORWARD, or TRANSPLANT snapshots across card rebalances.
+- rogue-boss-and-treasures: Designing single-player Rogue dungeon bosses, scaling onInitialized enchantments, passive equipment_* treasures, and /encounterSpec playtests.
+- pixel-art-and-spell-vfx: Crafting zero-body-hex -cv3 pixel-art prompts, referenceBadge/style-sheet conditioning, .aseprite 50-PPU feet pivots, and 10-FPS stepped ParticleHierarchySpec v1.0 VFX.
+- set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
 export type AuthoringToolExecutionContext = SpellsourceToolCoreContext;
 

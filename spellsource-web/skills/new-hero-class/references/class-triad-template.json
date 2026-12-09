@@ -1,0 +1,110 @@
+{
+  "hero_power_chronomancer": {
+    "name": "Temporal Pulse",
+    "baseManaCost": 2,
+    "type": "HERO_POWER",
+    "heroClass": "TEAL",
+    "rarity": "FREE",
+    "description": "Deal 1 damage to a minion. If it survives, reduce the cost of a random spell in your hand by (1).",
+    "targetSelection": "MINIONS",
+    "spell": {
+      "class": "MetaSpell",
+      "spells": [
+        {
+          "class": "DamageSpell",
+          "value": 1
+        },
+        {
+          "class": "ConditionalSpell",
+          "condition": {
+            "class": "IsDeadCondition",
+            "invert": true
+          },
+          "spell": {
+            "class": "CardCostModifierSpell",
+            "target": "FRIENDLY_HAND",
+            "randomTarget": true,
+            "filter": {
+              "class": "CardFilter",
+              "cardType": "SPELL"
+            },
+            "cardCostModifier": {
+              "class": "CardCostModifier",
+              "value": 1,
+              "operation": "SUBTRACT"
+            }
+          }
+        }
+      ]
+    },
+    "collectible": false,
+    "set": "CUSTOM",
+    "fileFormatVersion": 1
+  },
+  "hero_chronomancer": {
+    "name": "Vaelen the Timeweaver",
+    "baseManaCost": 0,
+    "type": "HERO",
+    "heroClass": "TEAL",
+    "rarity": "FREE",
+    "description": "Master of temporal echoes and spell cost manipulation.",
+    "heroPower": "hero_power_chronomancer",
+    "attributes": {
+      "HP": 30,
+      "MAX_HP": 30
+    },
+    "collectible": false,
+    "set": "CUSTOM",
+    "fileFormatVersion": 1
+  },
+  "class_chronomancer": {
+    "name": "Chronomancer",
+    "baseManaCost": 0,
+    "type": "CLASS",
+    "heroClass": "TEAL",
+    "rarity": "FREE",
+    "description": "Manipulates turn tempo, spell echoes, and suspended summons.",
+    "hero": "hero_chronomancer",
+    "art": {
+      "body": {
+        "vertex": {
+          "a": 1.0,
+          "b": 0.72,
+          "g": 0.68,
+          "r": 0.16
+        }
+      },
+      "highlight": {
+        "a": 1.0,
+        "b": 0.92,
+        "g": 0.89,
+        "r": 0.35
+      },
+      "shadow": {
+        "a": 1.0,
+        "b": 0.42,
+        "g": 0.36,
+        "r": 0.08
+      }
+    },
+    "collectible": true,
+    "set": "CUSTOM",
+    "fileFormatVersion": 1
+  },
+  "token_chrono_wisp": {
+    "name": "Chrono Wisp",
+    "baseManaCost": 1,
+    "type": "MINION",
+    "heroClass": "TEAL",
+    "baseAttack": 1,
+    "baseHp": 1,
+    "rarity": "FREE",
+    "description": "Dash.",
+    "attributes": {
+      "RUSH": true
+    },
+    "collectible": false,
+    "set": "CUSTOM",
+    "fileFormatVersion": 1
+  }
+}

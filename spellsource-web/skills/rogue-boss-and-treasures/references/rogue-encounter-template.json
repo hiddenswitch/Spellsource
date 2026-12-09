@@ -1,0 +1,112 @@
+{
+  "cards": {
+    "hero_power_boss_furnace_king": {
+      "name": "Bellows of Slag",
+      "baseManaCost": 1,
+      "type": "HERO_POWER",
+      "heroClass": "RUST",
+      "rarity": "FREE",
+      "description": "Deal 1 damage to all minions. Give friendly damaged minions +2 Attack.",
+      "targetSelection": "NONE",
+      "spell": {
+        "class": "MetaSpell",
+        "spells": [
+          {
+            "class": "DamageSpell",
+            "target": "ALL_MINIONS",
+            "value": 1
+          },
+          {
+            "class": "BuffSpell",
+            "target": "FRIENDLY_MINIONS",
+            "attackBonus": 2,
+            "filter": {
+              "class": "DamagedFilter"
+            }
+          }
+        ]
+      },
+      "collectible": false,
+      "set": "CUSTOM",
+      "fileFormatVersion": 1
+    },
+    "hero_boss_furnace_king": {
+      "name": "Ignis the Furnace King",
+      "baseManaCost": 0,
+      "type": "HERO",
+      "heroClass": "RUST",
+      "rarity": "LEGENDARY",
+      "description": "45 Health Rogue Boss whose forge empowers damaged constructs.",
+      "heroPower": "hero_power_boss_furnace_king",
+      "attributes": {
+        "HP": 45,
+        "MAX_HP": 45
+      },
+      "collectible": false,
+      "set": "CUSTOM",
+      "fileFormatVersion": 1
+    },
+    "enchantment_boss_furnace_scaling": {
+      "name": "Superheated Crucible",
+      "baseManaCost": 0,
+      "type": "ENCHANTMENT",
+      "heroClass": "RUST",
+      "rarity": "FREE",
+      "description": "At the start of your turn, gain 2 Armor.",
+      "trigger": {
+        "eventTrigger": {
+          "class": "TurnStartTrigger",
+          "targetPlayer": "SELF"
+        },
+        "spell": {
+          "class": "BuffSpell",
+          "target": "FRIENDLY_HERO",
+          "armorBonus": 2
+        }
+      },
+      "collectible": false,
+      "set": "CUSTOM",
+      "fileFormatVersion": 1
+    },
+    "equipment_quenched_anvil": {
+      "name": "Quenched Anvil",
+      "baseManaCost": 0,
+      "type": "ENCHANTMENT",
+      "heroClass": "ANY",
+      "rarity": "EPIC",
+      "description": "Passive: Your minions have +1 Health. Whenever a friendly minion survives damage, draw a card (once per turn).",
+      "aura": {
+        "class": "BuffAura",
+        "target": "FRIENDLY_MINIONS",
+        "attackBonus": 0,
+        "hpBonus": 1
+      },
+      "attributes": {
+        "EQUIPMENT": true
+      },
+      "collectible": false,
+      "set": "CUSTOM",
+      "fileFormatVersion": 1
+    }
+  },
+  "encounterSpecPatch": {
+    "op": "add",
+    "path": "/encounterSpec",
+    "value": {
+      "name": "The Slag Crucible",
+      "bossHeroCardKey": "hero_boss_furnace_king",
+      "bossHeroPowerCardKey": "hero_power_boss_furnace_king",
+      "encounterLevel": 4,
+      "onInitializedEnchantmentKeys": [
+        "enchantment_boss_furnace_scaling"
+      ],
+      "passiveEquipmentRewardPool": [
+        "equipment_quenched_anvil"
+      ],
+      "bossDeckCardKeys": [
+        "minion_bloodfen_raptor",
+        "minion_chillwind_yetis"
+      ]
+    }
+  }
+}

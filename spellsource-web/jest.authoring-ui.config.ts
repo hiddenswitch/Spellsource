@@ -5,7 +5,7 @@ const authoringUiConfig: JestConfigWithTsJest = {
   ...baseConfig,
   coverageProvider: "v8",
   transformIgnorePatterns: [
-    "/node_modules/(?!(?:@ai-sdk|ai|zod|@workflow|@standard-schema|@vercel|@assistant-ui|react-resizable-panels)/)",
+    "/node_modules/(?!(?:@ai-sdk|ai|zod|@workflow|@standard-schema|@vercel|@assistant-ui|react-resizable-panels|@mastra|@appmana-public|@kubernetes|jsonpath-plus|@jsep-plugin|jsep|openid-client|jose|oauth4webapi|rfc4648)/)",
   ],
   moduleNameMapper: {
     ...(baseConfig.moduleNameMapper ?? {}),
