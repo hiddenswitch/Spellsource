@@ -1,9 +1,10 @@
 import { allocateArtVariationBadges } from "./stream-buffer";
-import {pngDimensions} from "../../lib/png-dimensions";
+import { pngDimensions } from "../../lib/png-dimensions";
 import { randomUUID } from "crypto";
 import { graphqlHost } from "../../lib/config";
 import type {
   ArtVariationBadgeEntry,
+  AuthoringCardDesc,
   AuthoringGameSnapshot,
   AuthoringLiveSession,
   AuthoringProject,
@@ -14,7 +15,9 @@ import type {
   CardsMap,
   GenerationContextJson,
   LiveSessionMode,
+  PlayableMatchEntity,
   PlayableMatchSnapshot,
+  PlayableSpellAction,
   ProjectScope,
   RevisionConflictPayload,
   RevisionSource,
@@ -25,6 +28,8 @@ import type {
   TestsMap,
 } from "../../lib/authoring-types";
 import { threeWayMergeCardsMap } from "../../lib/card-consistency";
+import { getBuiltInCatalogueCards } from "./core/catalogue-loader";
+import { applyProjectStatePatches } from "./core/rfc6902-patch";
 import type { UsageLedgerEvent } from "./quotas";
 
 export interface AuthoringUserAuth {
@@ -56,9 +61,66 @@ export interface AuthoringChatThreadRecord {
   activeRevisionId?: string | null;
   activeSessionId?: string | null;
   generationContextJson: GenerationContextJson;
+  isArchived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+export interface SavedCardRecord {
+  cardId: string;
+  editableCardId?: string;
+  ownerSub: string;
+  published: boolean;
+  cardDesc: AuthoringCardDesc;
+  updatedAt: string;
+}
+
+export interface HydratedDeckCardEntry {
+  cardId: string;
+  count: number;
+  cardDesc: AuthoringCardDesc;
+}
+
+export interface HydratedConstructedDeck {
+  id: string;
+  name: string;
+  heroClass: string;
+  format: string;
+  ownerSub: string;
+  cardIds: string[];
+  cards: HydratedDeckCardEntry[];
+  manaCurve: Record<string, number>;
+  validationReport: {
+    valid: boolean;
+    errors: string[];
+  };
+  trashed?: boolean;
+  updatedAt: string;
+}
+
+export interface MatchInviteRecord {
+  id: string;
+  fromUserId: string;
+  fromName?: string;
+  toUserId: string;
+  toName?: string;
+  friendId?: string | null;
+  deckId?: string | null;
+  recipientDeckId?: string | null;
+  message?: string | null;
+  queueId?: string | null;
+  status: "PENDING" | "ACCEPTED" | "CANCELLED" | "REJECTED" | "TIMEOUT";
+  expiresAt: number;
+  joinUrl: string;
+}
+
+export type MatchSteerActionKind =
+  | "DRAW_OR_INJECT_CARD"
+  | "SET_PLAYER_RESOURCES"
+  | "REMOVE_OR_DAMAGE_ENTITY"
+  | "SET_OPPONENT_MODE"
+  | "ADVANCE_BOT_STEP"
+  | "FORCE_ACTION_INDEX";
 
 export interface AuthoringChatMessageRecord {
   id: string;
@@ -89,9 +151,23 @@ interface LocalTenantStore {
   streamEventsByThread: Map<string, AuthoringStreamEventRecord[]>;
   snapshots: Map<string, AuthoringGameSnapshot>;
   sessions: Map<string, AuthoringLiveSession>;
+  editableCards: Map<string, SavedCardRecord>;
+  publishedCards: Map<string, SavedCardRecord>;
+  decks: Map<string, HydratedConstructedDeck>;
+  liveMatches: Map<string, PlayableMatchSnapshot>;
 }
 
 const localStoresByTenant = new Map<string, LocalTenantStore>();
+const localPublishedCatalogue = new Map<string, AuthoringCardDesc>();
+const localInvitesById = new Map<string, MatchInviteRecord>();
+const localMatchesBySessionId = new Map<
+  string,
+  { ownerSub: string; snapshot: PlayableMatchSnapshot; discoverPool?: string[] }
+>();
+
+export function getLocalPublishedCardsOverlay(): Record<string, AuthoringCardDesc> {
+  return Object.fromEntries(localPublishedCatalogue.entries());
+}
 
 function getLocalTenantStore(userSub: string): LocalTenantStore {
   let store = localStoresByTenant.get(userSub);
@@ -105,6 +181,10 @@ function getLocalTenantStore(userSub: string): LocalTenantStore {
       streamEventsByThread: new Map(),
       snapshots: new Map(),
       sessions: new Map(),
+      editableCards: new Map(),
+      publishedCards: new Map(),
+      decks: new Map(),
+      liveMatches: new Map(),
     };
     localStoresByTenant.set(userSub, store);
   }
@@ -600,8 +680,19 @@ export class AuthoringGraphQLDataClient {
             isArchived
             createdAt
             updatedAt
-            threads: authoringChatThreadsByProjectId(condition: {isArchived: false}, orderBy: UPDATED_AT_DESC, first: 1) {
-              nodes { id generationContextJson }
+            threads: authoringChatThreadsByProjectId(condition: {isArchived: false}, orderBy: UPDATED_AT_DESC) {
+              nodes {
+                id
+                projectId
+                createdBySub
+                title
+                activeRevisionId
+                activeSessionId
+                generationContextJson
+                isArchived
+                createdAt
+                updatedAt
+              }
             }
             headRevision: authoringRevisionByHeadRevisionId {
               id
@@ -643,9 +734,11 @@ export class AuthoringGraphQLDataClient {
       );
       if (!data.authoringProjectById) return null;
       const { revisionsConn, threads, ...rest } = data.authoringProjectById;
+      const activeThreads = (threads?.nodes ?? []).filter((t) => !t.isArchived);
       return {
         ...rest,
-        chatThread: threads?.nodes[0],
+        threads: activeThreads,
+        chatThread: activeThreads[0],
         revisions:
           revisionsConn?.nodes ??
           (rest.headRevision ? [rest.headRevision] : []),
@@ -659,9 +752,13 @@ export class AuthoringGraphQLDataClient {
       const revisions = Array.from(store.revisions.values())
         .filter((r) => r.projectId === projectId)
         .sort((a, b) => b.revisionNumber - a.revisionNumber);
+      const activeThreads = Array.from(store.threads.values())
+        .filter((t) => t.projectId === projectId && !t.isArchived)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return {
         ...project,
-        chatThread: Array.from(store.threads.values()).find(t => t.projectId === projectId),
+        threads: activeThreads,
+        chatThread: activeThreads[0],
         headRevision,
         revisions,
       };
@@ -768,9 +865,23 @@ export class AuthoringGraphQLDataClient {
       const baseRev =
         store.revisions.get(input.expectedBaseRevisionId) ?? headRev;
 
+      const patchedState =
+        input.patches && input.patches.length > 0 && !input.proposedCardsMap
+          ? applyProjectStatePatches(
+              {
+                cardsMap: baseRev.cardsMap,
+                encounterSpec: baseRev.encounterSpec ?? null,
+                testsMap: baseRev.testsMap ?? {},
+              },
+              input.patches
+            )
+          : null;
+
       const proposedCardsMap: CardsMap = input.proposedCardsMap
         ? JSON.parse(JSON.stringify(input.proposedCardsMap))
-        : applyCardPatchesLocally(baseRev.cardsMap, input.patches);
+        : patchedState
+        ? patchedState.cardsMap
+        : JSON.parse(JSON.stringify(baseRev.cardsMap));
 
       let finalCardsMap = proposedCardsMap;
       let mergeParentRevisionId: string | null = null;
@@ -803,8 +914,14 @@ export class AuthoringGraphQLDataClient {
         summary: input.summary,
         cardsMap: sanitizePgJson(finalCardsMap),
         encounterSpec:
-          input.encounterSpec !== undefined ? input.encounterSpec : headRev.encounterSpec,
-        testsMap: input.testsMap ?? headRev.testsMap,
+          input.encounterSpec !== undefined
+            ? input.encounterSpec
+            : patchedState
+            ? patchedState.encounterSpec
+            : headRev.encounterSpec,
+        testsMap:
+          input.testsMap ??
+          (patchedState ? patchedState.testsMap : headRev.testsMap),
         validationStatus: "PENDING",
         createdAt: now,
       };
@@ -946,6 +1063,176 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async listChatThreads(
+    projectId: string,
+    includeArchived = false
+  ): Promise<AuthoringChatThreadRecord[]> {
+    try {
+      const data = await this.executeGraphQL<{
+        allAuthoringChatThreads?: { nodes: AuthoringChatThreadRecord[] };
+      }>(
+        `query ListAuthoringChatThreads($projectId: UUID!) {
+          allAuthoringChatThreads(
+            condition: { projectId: $projectId }
+            orderBy: UPDATED_AT_DESC
+          ) {
+            nodes {
+              id
+              projectId
+              createdBySub
+              title
+              activeRevisionId
+              activeSessionId
+              generationContextJson
+              isArchived
+              createdAt
+              updatedAt
+            }
+          }
+        }`,
+        { projectId }
+      );
+      const nodes = data.allAuthoringChatThreads?.nodes ?? [];
+      return includeArchived ? nodes : nodes.filter((t) => !t.isArchived);
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      return Array.from(store.threads.values())
+        .filter((t) => t.projectId === projectId && (includeArchived || !t.isArchived))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+  }
+
+  async createChatThread(params: {
+    projectId: string;
+    title?: string;
+    activeRevisionId?: string | null;
+  }): Promise<AuthoringChatThreadRecord> {
+    const title = params.title?.trim() || "Card Design Thread";
+    try {
+      const created = await this.executeGraphQL<{
+        createAuthoringChatThread: { authoringChatThread: AuthoringChatThreadRecord };
+      }>(
+        `mutation CreateAuthoringChatThreadExplicit($input: CreateAuthoringChatThreadInput!) {
+          createAuthoringChatThread(input: $input) {
+            authoringChatThread {
+              id
+              projectId
+              createdBySub
+              title
+              activeRevisionId
+              activeSessionId
+              generationContextJson
+              isArchived
+              createdAt
+              updatedAt
+            }
+          }
+        }`,
+        {
+          input: {
+            authoringChatThread: {
+              projectId: params.projectId,
+              createdBySub: this.auth.userSub,
+              title,
+              activeRevisionId: params.activeRevisionId ?? null,
+              generationContextJson: { nextSeriesIndex: 0, badges: {} },
+            },
+          },
+        }
+      );
+      return created.createAuthoringChatThread.authoringChatThread;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const proj = store.projects.get(params.projectId);
+      if (!proj) {
+        throw new Error(`Project ${params.projectId} not found`);
+      }
+      const now = new Date(Date.now() + store.threads.size).toISOString();
+      const record: AuthoringChatThreadRecord = {
+        id: randomUUID(),
+        projectId: params.projectId,
+        createdBySub: this.auth.userSub,
+        title,
+        activeRevisionId: params.activeRevisionId ?? proj.headRevisionId,
+        activeSessionId: null,
+        generationContextJson: { nextSeriesIndex: 0, badges: {} },
+        isArchived: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.threads.set(record.id, record);
+      return record;
+    }
+  }
+
+  async updateChatThread(params: {
+    threadId: string;
+    title?: string;
+    activeRevisionId?: string | null;
+    activeSessionId?: string | null;
+    isArchived?: boolean;
+    touchUpdatedAt?: boolean;
+  }): Promise<AuthoringChatThreadRecord> {
+    try {
+      const patch: Record<string, unknown> = {
+        updatedAt: new Date().toISOString(),
+      };
+      if (params.title !== undefined) patch.title = params.title.trim() || "Card Design Thread";
+      if (params.activeRevisionId !== undefined) patch.activeRevisionId = params.activeRevisionId;
+      if (params.activeSessionId !== undefined) patch.activeSessionId = params.activeSessionId;
+      if (params.isArchived !== undefined) patch.isArchived = params.isArchived;
+
+      const data = await this.executeGraphQL<{
+        updateAuthoringChatThreadById: { authoringChatThread: AuthoringChatThreadRecord };
+      }>(
+        `mutation UpdateAuthoringChatThread($input: UpdateAuthoringChatThreadByIdInput!) {
+          updateAuthoringChatThreadById(input: $input) {
+            authoringChatThread {
+              id
+              projectId
+              createdBySub
+              title
+              activeRevisionId
+              activeSessionId
+              generationContextJson
+              isArchived
+              createdAt
+              updatedAt
+            }
+          }
+        }`,
+        {
+          input: {
+            id: params.threadId,
+            authoringChatThreadPatch: patch,
+          },
+        }
+      );
+      return data.updateAuthoringChatThreadById.authoringChatThread;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const thread = store.threads.get(params.threadId);
+      if (!thread) {
+        throw new Error(`Thread ${params.threadId} not found`);
+      }
+      if (params.title !== undefined) thread.title = params.title.trim() || "Card Design Thread";
+      if (params.activeRevisionId !== undefined) thread.activeRevisionId = params.activeRevisionId;
+      if (params.activeSessionId !== undefined) thread.activeSessionId = params.activeSessionId;
+      if (params.isArchived !== undefined) thread.isArchived = params.isArchived;
+      if (params.touchUpdatedAt !== false) {
+        const latestMs = Math.max(
+          Date.now(),
+          ...Array.from(store.threads.values()).map((t) => Date.parse(t.updatedAt) || 0)
+        );
+        thread.updatedAt = new Date(latestMs + 1).toISOString();
+      }
+      return { ...thread };
+    }
+  }
+
   async ensureChatThread(
     projectId: string,
     threadId?: string,
@@ -965,6 +1252,7 @@ export class AuthoringGraphQLDataClient {
               activeRevisionId
               activeSessionId
               generationContextJson
+              isArchived
               createdAt
               updatedAt
             }
@@ -981,7 +1269,7 @@ export class AuthoringGraphQLDataClient {
         }>(
           `query FindProjectChatThread($projectId: UUID!) {
             allAuthoringChatThreads(
-              condition: { projectId: $projectId }
+              condition: { projectId: $projectId, isArchived: false }
               orderBy: UPDATED_AT_DESC
               first: 1
             ) {
@@ -993,6 +1281,7 @@ export class AuthoringGraphQLDataClient {
                 activeRevisionId
                 activeSessionId
                 generationContextJson
+                isArchived
                 createdAt
                 updatedAt
               }
@@ -1018,6 +1307,7 @@ export class AuthoringGraphQLDataClient {
               activeRevisionId
               activeSessionId
               generationContextJson
+              isArchived
               createdAt
               updatedAt
             }
@@ -1044,12 +1334,19 @@ export class AuthoringGraphQLDataClient {
         if (thread.projectId !== projectId) throw new Error("Thread belongs to a different project");
         return thread;
       }
+      if (!threadId) {
+        const existing = Array.from(store.threads.values())
+          .filter((t) => t.projectId === projectId && !t.isArchived)
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+        if (existing) return existing;
+      }
       const now = new Date().toISOString();
       const record: AuthoringChatThreadRecord = {
         id: threadId ?? randomUUID(),
         projectId,
         createdBySub: this.auth.userSub,
         title,
+        isArchived: false,
         generationContextJson: { nextSeriesIndex: 0, badges: {} },
         createdAt: now,
         updatedAt: now,
@@ -1330,11 +1627,20 @@ export class AuthoringGraphQLDataClient {
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
+      const rev = store.revisions.get(params.revisionId);
+      const originSnap = params.fromSnapshotId ? store.snapshots.get(params.fromSnapshotId) : undefined;
+      const cardsMap =
+        params.compatibilityMode === "PINNED" && originSnap
+          ? originSnap.cardsManifestJson
+          : rev?.cardsMap ?? originSnap?.cardsManifestJson ?? {};
       const session: AuthoringLiveSession = {
         id: randomUUID(),
         projectId: params.projectId,
         originSnapshotId: params.fromSnapshotId ?? null,
-        activeRevisionId: params.revisionId,
+        activeRevisionId:
+          params.compatibilityMode === "PINNED" && originSnap
+            ? originSnap.pinnedRevisionId
+            : params.revisionId,
         serverGameId: `local-game-${Date.now()}`,
         playerKey: `pk-${randomUUID()}`,
         playerSecret: `ps-${randomUUID()}`,
@@ -1347,23 +1653,123 @@ export class AuthoringGraphQLDataClient {
             ? "Fast-forwarded deterministic Trace onto HEAD revision with 0 traceErrors."
             : params.compatibilityMode === "TRANSPLANT"
             ? "Transplanted Board State onto HEAD revision rules."
-            : undefined,
+            : "Pinned snapshot manifest active.",
         updatedAt: new Date().toISOString(),
       };
       store.sessions.set(session.id, session);
+      const localSnap = buildLocalMatchSnapshot({
+        sessionId: session.id,
+        gameId: String(session.serverGameId),
+        playerKey: session.playerKey!,
+        playerSecret: session.playerSecret!,
+        activeRevisionId: session.activeRevisionId,
+        cardsMap,
+        scenario: params.scenario,
+        turnNumber: originSnap?.turnNumber ?? 1,
+      });
+      store.liveMatches.set(session.id, localSnap.snapshot);
+      localMatchesBySessionId.set(session.id, {
+        ownerSub: this.auth.userSub,
+        snapshot: localSnap.snapshot,
+        discoverPool: localSnap.discoverPool,
+      });
       return session;
+    }
+  }
+
+  async getAuthoringMatchState(params: {
+    sessionId?: string;
+    gameId?: string;
+  }): Promise<PlayableMatchSnapshot | null> {
+    try {
+      const data = await this.executeGraphQL<{
+        authoringMatchState?: PlayableMatchSnapshot | null;
+      }>(
+        `query GetAuthoringMatchState($sessionId: String, $gameId: String) {
+          authoringMatchState(sessionId: $sessionId, gameId: $gameId) {
+            sessionId
+            gameId
+            turnNumber
+            activePlayerId
+            summary
+            gameOver {
+              localPlayerWon
+              winningPlayerId
+            }
+            gameState {
+              isLocalPlayerTurn
+              turnNumber
+              turnState
+              entities {
+                id
+                cardId
+                name
+                description
+                cardType
+                entityType
+                owner
+                manaCost
+                baseManaCost
+                attack
+                baseAttack
+                hp
+                baseHp
+                maxHp
+                armor
+                mana
+                maxMana
+                playable
+                taunt
+                location {
+                  zone
+                  player
+                  index
+                }
+              }
+            }
+            actions {
+              all {
+                action
+                actionType
+                sourceId
+                description
+                choices {
+                  action
+                  actionType
+                  sourceId
+                  description
+                }
+              }
+            }
+          }
+        }`,
+        {
+          sessionId: params.sessionId ?? null,
+          gameId: params.gameId ?? null,
+        }
+      );
+      return data.authoringMatchState ?? null;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      if (params.sessionId) {
+        const found = localMatchesBySessionId.get(params.sessionId);
+        if (found) return JSON.parse(JSON.stringify(found.snapshot));
+      }
+      const store = getLocalTenantStore(this.auth.userSub);
+      for (const snap of store.liveMatches.values()) {
+        if (!params.gameId || snap.gameId === params.gameId) {
+          return JSON.parse(JSON.stringify(snap));
+        }
+      }
+      return null;
     }
   }
 
   async steerAuthoringMatch(params: {
     sessionId: string;
-    action:
-      | "DRAW_OR_INJECT_CARD"
-      | "SET_PLAYER_RESOURCES"
-      | "SET_OPPONENT_MODE"
-      | "ADVANCE_BOT_STEP";
+    action: MatchSteerActionKind;
     payload: Record<string, unknown>;
-  }): Promise<{ ok: boolean; summary: string; turnNumber?: number }> {
+  }): Promise<{ ok: boolean; summary: string; turnNumber?: number; state?: PlayableMatchSnapshot }> {
     try {
       const steerInput: Record<string, unknown> = {
         sessionId: params.sessionId,
@@ -1389,6 +1795,20 @@ export class AuthoringGraphQLDataClient {
       };
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const entry =
+        localMatchesBySessionId.get(params.sessionId) ??
+        Array.from(localMatchesBySessionId.values()).find((m) => m.ownerSub === this.auth.userSub);
+      if (entry) {
+        applyLocalSteeringMutation(entry.snapshot, params.action, params.payload);
+        store.liveMatches.set(entry.snapshot.sessionId, entry.snapshot);
+        return {
+          ok: true,
+          summary: `Executed steering action ${params.action} (${JSON.stringify(params.payload)})`,
+          turnNumber: entry.snapshot.turnNumber,
+          state: JSON.parse(JSON.stringify(entry.snapshot)),
+        };
+      }
       return {
         ok: true,
         summary: `Executed steering action ${params.action} (${JSON.stringify(params.payload)})`,
@@ -1582,15 +2002,37 @@ export class AuthoringGraphQLDataClient {
   }
 
   async submitRogueTreasure(revisionId: string, cardKey: string) {
-    const data = await this.executeGraphQL<{
-      submitRogueTreasure: { rogueTreasureSubmission: { id: string; reviewStatus: string } };
-    }>(
-      `mutation SubmitRogueTreasure($input: SubmitRogueTreasureInput!) {
-        submitRogueTreasure(input: $input) { rogueTreasureSubmission { id reviewStatus } }
-      }`,
-      { input: { pRevisionId: revisionId, pCardKey: cardKey } }
-    );
-    return data.submitRogueTreasure.rogueTreasureSubmission;
+    try {
+      const data = await this.executeGraphQL<{
+        submitRogueTreasure: { rogueTreasureSubmission: { id: string; reviewStatus: string } };
+      }>(
+        `mutation SubmitRogueTreasure($input: SubmitRogueTreasureInput!) {
+          submitRogueTreasure(input: $input) { rogueTreasureSubmission { id reviewStatus } }
+        }`,
+        { input: { pRevisionId: revisionId, pCardKey: cardKey } }
+      );
+      return data.submitRogueTreasure.rogueTreasureSubmission;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const rev = store.revisions.get(revisionId);
+      const entry = rev?.cardsMap?.[cardKey];
+      if (!rev || !entry) {
+        throw new Error("Card unavailable for submission");
+      }
+      const isEquipment =
+        (entry.cardDesc.type ?? "").toUpperCase() === "ENCHANTMENT" &&
+        (entry.cardDesc.attributes?.EQUIPMENT === true || cardKey.startsWith("equipment_"));
+      if (!isEquipment) {
+        throw new Error(
+          `Card '${cardKey}' must be a Rogue passive treasure (type: ENCHANTMENT, attributes.EQUIPMENT: true).`
+        );
+      }
+      return {
+        id: randomUUID(),
+        reviewStatus: "PENDING_REVIEW",
+      };
+    }
   }
 
   async setProjectSharing(params: {
@@ -1852,91 +2294,128 @@ export class AuthoringGraphQLDataClient {
     projectId?: string | null;
     cardKey: string;
   }): Promise<PlayableMatchSnapshot> {
-    const data = await this.executeGraphQL<{
-      startSharedAuthoringMatch: PlayableMatchSnapshot;
-    }>(
-      `mutation StartSharedAuthoringMatch($projectId: String, $cardKey: String!) {
-        startSharedAuthoringMatch(projectId: $projectId, cardKey: $cardKey) {
-          sessionId
-          gameId
-          playerKey
-          playerSecret
-          activeRevisionId
-          turnNumber
-          activePlayerId
-          gameOver {
-            localPlayerWon
-            winningPlayerId
-          }
-          gameState {
-            isLocalPlayerTurn
+    try {
+      const data = await this.executeGraphQL<{
+        startSharedAuthoringMatch: PlayableMatchSnapshot;
+      }>(
+        `mutation StartSharedAuthoringMatch($projectId: String, $cardKey: String!) {
+          startSharedAuthoringMatch(projectId: $projectId, cardKey: $cardKey) {
+            sessionId
+            gameId
+            playerKey
+            playerSecret
+            activeRevisionId
             turnNumber
-            turnState
-            entities {
-              id
-              cardId
-              name
-              description
-              cardType
-              entityType
-              owner
-              manaCost
-              baseManaCost
-              attack
-              baseAttack
-              hp
-              baseHp
-              maxHp
-              armor
-              mana
-              maxMana
-              playable
-              taunt
-              location {
-                zone
-                player
-                index
-              }
-              art {
-                sprite {
-                  named
+            activePlayerId
+            gameOver {
+              localPlayerWon
+              winningPlayerId
+            }
+            gameState {
+              isLocalPlayerTurn
+              turnNumber
+              turnState
+              entities {
+                id
+                cardId
+                name
+                description
+                cardType
+                entityType
+                owner
+                manaCost
+                baseManaCost
+                attack
+                baseAttack
+                hp
+                baseHp
+                maxHp
+                armor
+                mana
+                maxMana
+                playable
+                taunt
+                location {
+                  zone
+                  player
+                  index
+                }
+                art {
+                  sprite {
+                    named
+                  }
                 }
               }
             }
-          }
-          actions {
-            all {
-              action
-              actionType
-              sourceId
-              description
-              choices {
+            actions {
+              all {
                 action
                 actionType
                 sourceId
                 description
+                choices {
+                  action
+                  actionType
+                  sourceId
+                  description
+                  targetKeyToActions {
+                    action
+                    target
+                    friendlyBattlefieldIndex
+                  }
+                }
                 targetKeyToActions {
                   action
                   target
                   friendlyBattlefieldIndex
                 }
               }
-              targetKeyToActions {
-                action
-                target
-                friendlyBattlefieldIndex
-              }
             }
           }
+        }`,
+        {
+          projectId: params.projectId ?? null,
+          cardKey: params.cardKey,
+        },
+        true
+      );
+      return data.startSharedAuthoringMatch;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      if (params.projectId) {
+        const preview = await this.getSharedCardPreview({
+          projectId: params.projectId,
+          cardKey: params.cardKey,
+        });
+        if (!preview) {
+          throw new Error("Shared authoring project not found or private");
         }
-      }`,
-      {
-        projectId: params.projectId ?? null,
-        cardKey: params.cardKey,
-      },
-      true
-    );
-    return data.startSharedAuthoringMatch;
+        const sessionId = randomUUID();
+        const playerSecret = randomUUID();
+        const built = buildLocalMatchSnapshot({
+          sessionId,
+          gameId: `shared-game-${Date.now()}`,
+          playerKey: `authoring-shared-${sessionId}`,
+          playerSecret,
+          activeRevisionId: preview.headRevisionId,
+          cardsMap: preview.cardsMap,
+          scenario: {
+            player0: {
+              mana: Math.max(1, preview.cardDesc.baseManaCost ?? 3),
+              maxMana: Math.max(1, preview.cardDesc.baseManaCost ?? 3),
+              handCardIds: [preview.cardKey],
+            },
+          },
+        });
+        localMatchesBySessionId.set(sessionId, {
+          ownerSub: this.auth.userSub || "anonymous",
+          snapshot: built.snapshot,
+          discoverPool: built.discoverPool,
+        });
+        return JSON.parse(JSON.stringify(built.snapshot));
+      }
+      throw error;
+    }
   }
 
   async playAuthoringMatchAction(params: {
@@ -1944,166 +2423,1563 @@ export class AuthoringGraphQLDataClient {
     playerSecret: string;
     actionIndex: number;
   }): Promise<PlayableMatchSnapshot> {
-    const data = await this.executeGraphQL<{
-      playAuthoringMatchAction: PlayableMatchSnapshot;
-    }>(
-      `mutation PlayAuthoringMatchAction($sessionId: String!, $playerSecret: String!, $actionIndex: Int!) {
-        playAuthoringMatchAction(
-          sessionId: $sessionId
-          playerSecret: $playerSecret
-          actionIndex: $actionIndex
-        ) {
-          sessionId
-          gameId
-          turnNumber
-          activePlayerId
-          summary
-          gameOver {
-            localPlayerWon
-            winningPlayerId
-          }
-          gameState {
-            isLocalPlayerTurn
+    try {
+      const data = await this.executeGraphQL<{
+        playAuthoringMatchAction: PlayableMatchSnapshot;
+      }>(
+        `mutation PlayAuthoringMatchAction($sessionId: String!, $playerSecret: String!, $actionIndex: Int!) {
+          playAuthoringMatchAction(
+            sessionId: $sessionId
+            playerSecret: $playerSecret
+            actionIndex: $actionIndex
+          ) {
+            sessionId
+            gameId
             turnNumber
-            turnState
-            entities {
-              id
-              cardId
-              name
-              description
-              cardType
-              entityType
-              owner
-              manaCost
-              baseManaCost
-              attack
-              baseAttack
-              hp
-              baseHp
-              maxHp
-              armor
-              mana
-              maxMana
-              playable
-              taunt
-              location {
-                zone
-                player
-                index
-              }
-              art {
-                sprite {
-                  named
+            activePlayerId
+            summary
+            gameOver {
+              localPlayerWon
+              winningPlayerId
+            }
+            gameState {
+              isLocalPlayerTurn
+              turnNumber
+              turnState
+              entities {
+                id
+                cardId
+                name
+                description
+                cardType
+                entityType
+                owner
+                manaCost
+                baseManaCost
+                attack
+                baseAttack
+                hp
+                baseHp
+                maxHp
+                armor
+                mana
+                maxMana
+                playable
+                taunt
+                location {
+                  zone
+                  player
+                  index
+                }
+                art {
+                  sprite {
+                    named
+                  }
                 }
               }
             }
-          }
-          actions {
-            all {
-              action
-              actionType
-              sourceId
-              description
-              choices {
+            actions {
+              all {
                 action
                 actionType
                 sourceId
                 description
+                choices {
+                  action
+                  actionType
+                  sourceId
+                  description
+                  targetKeyToActions {
+                    action
+                    target
+                    friendlyBattlefieldIndex
+                  }
+                }
                 targetKeyToActions {
                   action
                   target
                   friendlyBattlefieldIndex
                 }
               }
-              targetKeyToActions {
-                action
-                target
-                friendlyBattlefieldIndex
+            }
+          }
+        }`,
+        {
+          sessionId: params.sessionId,
+          playerSecret: params.playerSecret,
+          actionIndex: params.actionIndex,
+        },
+        true
+      );
+      return {
+        ...data.playAuthoringMatchAction,
+        playerSecret: params.playerSecret,
+      };
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const entry = localMatchesBySessionId.get(params.sessionId);
+      if (!entry) {
+        throw new Error("Authoring match session not found");
+      }
+      if (params.playerSecret && entry.snapshot.playerSecret !== params.playerSecret) {
+        throw new Error("Not authorized to act on authoring match session");
+      }
+      stepLocalMatchAction(entry, params.actionIndex);
+      if (this.auth.userSub) {
+        getLocalTenantStore(this.auth.userSub).liveMatches.set(params.sessionId, entry.snapshot);
+      }
+      return JSON.parse(JSON.stringify(entry.snapshot));
+    }
+  }
+
+  // ─── Collection, Published Cards, Constructed Decks, Matchmaking & Invites ──
+
+  async listSavedContent(): Promise<{
+    projects: AuthoringProject[];
+    editableCards: SavedCardRecord[];
+    publishedCards: SavedCardRecord[];
+    decks: HydratedConstructedDeck[];
+  }> {
+    const projects = await this.listProjects();
+    try {
+      const data = await this.executeGraphQL<{
+        editableCards?: Array<{ id: string; ownerUserId: string; source: string }>;
+        decks?: Array<{
+          inventoryIdsSize: number;
+          collection?: {
+            id: string;
+            name: string;
+            heroClass: string;
+            format: string;
+            inventory?: Array<{
+              cardId?: string | null;
+              count: number;
+              entity?: {
+                cardId: string;
+                name: string;
+                description: string;
+                cardType: string;
+                rarity: string;
+                baseManaCost?: number | null;
+                baseAttack?: number | null;
+                baseHp?: number | null;
+              } | null;
+            }>;
+            validationReport?: { valid: boolean; errors: string[] } | null;
+          } | null;
+        }>;
+      }>(
+        `query ListSavedPlayerContent {
+          editableCards {
+            id
+            ownerUserId
+            source
+          }
+          decks {
+            inventoryIdsSize
+            collection {
+              id
+              name
+              heroClass
+              format
+              inventory {
+                cardId
+                count
+                entity {
+                  cardId
+                  name
+                  description
+                  cardType
+                  rarity
+                  baseManaCost
+                  baseAttack
+                  baseHp
+                }
+              }
+              validationReport {
+                valid
+                errors
               }
             }
           }
+        }`
+      );
+      const editableCards: SavedCardRecord[] = (data.editableCards ?? []).map((ec) => {
+        let cardDesc: AuthoringCardDesc = { name: ec.id, type: "MINION" };
+        try {
+          cardDesc = JSON.parse(ec.source) as AuthoringCardDesc;
+        } catch {
+          // ignore non-json source
         }
-      }`,
-      {
-        sessionId: params.sessionId,
-        playerSecret: params.playerSecret,
-        actionIndex: params.actionIndex,
-      },
-      true
-    );
-    return {
-      ...data.playAuthoringMatchAction,
-      playerSecret: params.playerSecret,
-    };
-  }
-}
-
-function unescapeJsonPointer(segment: string): string {
-  return segment.replace(/~1/g, "/").replace(/~0/g, "~");
-}
-
-function applyCardPatchesLocally(baseCardsMap: CardsMap, patches: Rfc6902PatchOp[]): CardsMap {
-  const next: CardsMap = JSON.parse(JSON.stringify(baseCardsMap));
-  for (const patch of patches) {
-    const parts = patch.path.replace(/^\//, "").split("/").map(unescapeJsonPointer);
-    if (parts[0] !== "cards_map" || !parts[1]) continue;
-    const cardKey = parts[1];
-    if (parts.length > 4) {
-      const value = patch.op === "remove" ? undefined : JSON.parse(JSON.stringify(patch.value ?? null));
-      let parent: unknown = next;
-      for (const segment of parts.slice(1, -1)) {
-        if (parent === null || typeof parent !== "object" ||
-            (Array.isArray(parent) && !/^(0|[1-9][0-9]*)$/.test(segment)) ||
-            !Object.prototype.hasOwnProperty.call(parent, segment)) {
-          throw new Error(`Missing parent in card patch: ${patch.path}`);
-        }
-        parent = (parent as Record<string, unknown>)[segment];
-      }
-      const key = parts[parts.length - 1];
-      if (Array.isArray(parent)) {
-        const append = key === "-" && patch.op === "add";
-        const index = append ? parent.length : Number(key);
-        if (!append && !/^(0|[1-9][0-9]*)$/.test(key)) {
-          throw new Error(`Invalid array index in card patch: ${patch.path}`);
-        }
-        if (!Number.isSafeInteger(index) || index > parent.length ||
-            (index === parent.length && patch.op !== "add")) {
-          throw new Error(`Invalid array index in card patch: ${patch.path}`);
-        }
-        if (patch.op === "remove") parent.splice(index, 1);
-        else if (patch.op === "add") parent.splice(index, 0, value);
-        else parent[index] = value;
-      } else {
-        if (!parent || typeof parent !== "object" ||
-            (patch.op !== "add" && !Object.prototype.hasOwnProperty.call(parent, key))) {
-          throw new Error(`Missing target in card patch: ${patch.path}`);
-        }
-        if (patch.op === "remove") delete (parent as Record<string, unknown>)[key];
-        else Object.defineProperty(parent, key, {
-          value, enumerable: true, writable: true, configurable: true,
+        return {
+          cardId: ec.id,
+          editableCardId: ec.id,
+          ownerSub: ec.ownerUserId,
+          published: false,
+          cardDesc,
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      const decks: HydratedConstructedDeck[] = (data.decks ?? [])
+        .filter((d) => Boolean(d.collection))
+        .map((d) => {
+          const coll = d.collection!;
+          const cardIds: string[] = [];
+          const cards: HydratedDeckCardEntry[] = [];
+          for (const inv of coll.inventory ?? []) {
+            const cid = inv.cardId || inv.entity?.cardId || "unknown";
+            for (let i = 0; i < (inv.count || 1); i++) cardIds.push(cid);
+            cards.push({
+              cardId: cid,
+              count: inv.count || 1,
+              cardDesc: {
+                id: cid,
+                name: inv.entity?.name ?? cid,
+                description: inv.entity?.description ?? "",
+                type: inv.entity?.cardType ?? "MINION",
+                rarity: inv.entity?.rarity ?? "COMMON",
+                baseManaCost: inv.entity?.baseManaCost ?? 0,
+                baseAttack: inv.entity?.baseAttack ?? undefined,
+                baseHp: inv.entity?.baseHp ?? undefined,
+              },
+            });
+          }
+          return {
+            id: coll.id,
+            name: coll.name,
+            heroClass: coll.heroClass,
+            format: coll.format || "Custom",
+            ownerSub: this.auth.userSub,
+            cardIds,
+            cards,
+            manaCurve: computeManaCurveFromEntries(cards),
+            validationReport: coll.validationReport ?? { valid: cardIds.length === 30, errors: [] },
+            updatedAt: new Date().toISOString(),
+          };
         });
-      }
-    } else if (parts.length === 2) {
-      if (patch.op === "remove") {
-        delete next[cardKey];
-      } else if (patch.value && typeof patch.value === "object") {
-        next[cardKey] = JSON.parse(JSON.stringify(patch.value));
-      }
-    } else if (parts.length === 3 && parts[2] === "cardDesc" && next[cardKey]) {
-      next[cardKey] = {
-        ...next[cardKey],
-        cardDesc: JSON.parse(JSON.stringify(patch.value)),
+      return {
+        projects,
+        editableCards,
+        publishedCards: [],
+        decks,
       };
-    } else if (parts.length === 4 && parts[2] === "cardDesc" && next[cardKey]) {
-      const field = parts[3] as keyof typeof next[typeof cardKey]["cardDesc"];
-      const desc = { ...next[cardKey].cardDesc };
-      if (patch.op === "remove") {
-        delete desc[field];
-      } else {
-        (desc as Record<string, unknown>)[field] = patch.value;
-      }
-      next[cardKey] = { ...next[cardKey], cardDesc: desc };
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      return {
+        projects,
+        editableCards: Array.from(store.editableCards.values()),
+        publishedCards: Array.from(store.publishedCards.values()),
+        decks: Array.from(store.decks.values()).filter((d) => !d.trashed),
+      };
     }
   }
-  return next;
+
+  async publishProjectCards(params: {
+    projectId: string;
+    cardKeys?: string[];
+  }): Promise<{ publishedCards: SavedCardRecord[]; errors: Record<string, string[]> }> {
+    const project = await this.getProject(params.projectId);
+    if (!project || !project.headRevision) {
+      throw new Error(`Project ${params.projectId} not found`);
+    }
+    const cardsMap = project.headRevision.cardsMap;
+    const targetKeys =
+      params.cardKeys && params.cardKeys.length > 0
+        ? params.cardKeys
+        : Object.keys(cardsMap);
+
+    const publishedCards: SavedCardRecord[] = [];
+    const errors: Record<string, string[]> = {};
+
+    for (const cardKey of targetKeys) {
+      const entry = cardsMap[cardKey];
+      if (!entry) {
+        errors[cardKey] = [`Card '${cardKey}' does not exist in project.`];
+        continue;
+      }
+      const descWithId: AuthoringCardDesc = {
+        ...entry.cardDesc,
+        id: entry.cardDesc.id || cardKey,
+      };
+
+      try {
+        const putRes = await this.executeGraphQL<{
+          putCard: { cardId: string; editableCardId: string; cardScriptErrors: string[] };
+        }>(
+          `mutation PutAuthoringCard($input: PutCardInput!) {
+            putCard(input: $input) {
+              cardId
+              editableCardId
+              cardScriptErrors
+            }
+          }`,
+          {
+            input: {
+              editableCardId: cardKey,
+              source: JSON.stringify(descWithId),
+            },
+          }
+        );
+        if ((putRes.putCard.cardScriptErrors ?? []).length > 0) {
+          errors[cardKey] = putRes.putCard.cardScriptErrors;
+          continue;
+        }
+        await this.executeGraphQL(
+          `mutation PublishAuthoringCard($cardId: String!) {
+            publishCard(input: { cardId: $cardId }) {
+              clientMutationId
+            }
+          }`,
+          { cardId: putRes.putCard.cardId }
+        );
+        const rec: SavedCardRecord = {
+          cardId: putRes.putCard.cardId,
+          editableCardId: putRes.putCard.editableCardId,
+          ownerSub: this.auth.userSub,
+          published: true,
+          cardDesc: descWithId,
+          updatedAt: new Date().toISOString(),
+        };
+        publishedCards.push(rec);
+        localPublishedCatalogue.set(rec.cardId, descWithId);
+      } catch (error) {
+        if (!this.canFallbackOffline(error)) throw error;
+        const store = getLocalTenantStore(this.auth.userSub);
+        const now = new Date().toISOString();
+        const cardId = descWithId.id || cardKey;
+        const editableRec: SavedCardRecord = {
+          cardId,
+          editableCardId: cardKey,
+          ownerSub: this.auth.userSub,
+          published: false,
+          cardDesc: descWithId,
+          updatedAt: now,
+        };
+        const pubRec: SavedCardRecord = {
+          ...editableRec,
+          published: true,
+        };
+        store.editableCards.set(cardId, editableRec);
+        store.publishedCards.set(cardId, pubRec);
+        localPublishedCatalogue.set(cardId, descWithId);
+        publishedCards.push(pubRec);
+      }
+    }
+
+    return { publishedCards, errors };
+  }
+
+  async createConstructedDeck(params: {
+    name?: string;
+    heroClass?: string;
+    format?: string;
+    cardIds?: string[];
+    deckList?: string;
+  }): Promise<HydratedConstructedDeck> {
+    try {
+      const data = await this.executeGraphQL<{
+        createDeck: {
+          deckId: string;
+          collection?: {
+            id: string;
+            name: string;
+            heroClass: string;
+            format: string;
+            validationReport?: { valid: boolean; errors: string[] } | null;
+          } | null;
+        };
+      }>(
+        `mutation CreateAuthoringConstructedDeck($input: DecksPutInput!) {
+          createDeck(input: $input) {
+            deckId
+            collection {
+              id
+              name
+              heroClass
+              format
+              validationReport {
+                valid
+                errors
+              }
+            }
+          }
+        }`,
+        {
+          input: {
+            name: params.name ?? "Custom Deck",
+            heroClass: (params.heroClass ?? "BLUE").toUpperCase(),
+            ...(params.format ? { format: params.format } : {}),
+            ...(params.cardIds ? { cardIds: params.cardIds } : {}),
+            ...(params.deckList ? { deckList: params.deckList } : {}),
+          },
+        }
+      );
+      const parsed = params.deckList
+        ? parseCommunityDeckList(params.deckList, this.auth.userSub)
+        : null;
+      const cardIds = params.cardIds ?? parsed?.cardIds ?? [];
+      const hydrated = hydrateLocalConstructedDeck({
+        id: data.createDeck.deckId,
+        name: data.createDeck.collection?.name ?? params.name ?? parsed?.name ?? "Custom Deck",
+        heroClass: data.createDeck.collection?.heroClass ?? params.heroClass ?? parsed?.heroClass ?? "BLUE",
+        format: data.createDeck.collection?.format ?? params.format ?? parsed?.format ?? "Custom",
+        ownerSub: this.auth.userSub,
+        cardIds,
+      });
+      if (data.createDeck.collection?.validationReport) {
+        hydrated.validationReport = data.createDeck.collection.validationReport;
+      }
+      return hydrated;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const parsed = params.deckList
+        ? parseCommunityDeckList(params.deckList, this.auth.userSub)
+        : null;
+      const name = (params.name ?? parsed?.name ?? "Custom Constructed Deck").trim();
+      const heroClass = (params.heroClass ?? parsed?.heroClass ?? "BLUE").toUpperCase();
+      const format = (params.format ?? parsed?.format ?? "Custom").trim() || "Custom";
+      const cardIds = params.cardIds ? [...params.cardIds] : parsed?.cardIds ?? [];
+
+      const deck = hydrateLocalConstructedDeck({
+        id: randomUUID(),
+        name,
+        heroClass,
+        format,
+        ownerSub: this.auth.userSub,
+        cardIds,
+        extraErrors: parsed?.errors ?? [],
+      });
+      store.decks.set(deck.id, deck);
+      return JSON.parse(JSON.stringify(deck));
+    }
+  }
+
+  async updateConstructedDeck(params: {
+    deckId: string;
+    pushCardIds?: string[];
+    pullAllCardIds?: string[];
+    setName?: string;
+    setHeroClass?: string;
+  }): Promise<HydratedConstructedDeck> {
+    try {
+      const data = await this.executeGraphQL<{
+        updateDeck: {
+          inventoryIdsSize: number;
+          collection?: {
+            id: string;
+            name: string;
+            heroClass: string;
+            format: string;
+            validationReport?: { valid: boolean; errors: string[] } | null;
+          } | null;
+        };
+      }>(
+        `mutation UpdateAuthoringConstructedDeck($input: DecksUpdateInput!) {
+          updateDeck(input: $input) {
+            inventoryIdsSize
+            collection {
+              id
+              name
+              heroClass
+              format
+              validationReport {
+                valid
+                errors
+              }
+            }
+          }
+        }`,
+        {
+          input: {
+            deckId: params.deckId,
+            ...(params.pushCardIds ? { pushCardIds: params.pushCardIds } : {}),
+            ...(params.pullAllCardIds ? { pullAllCardIds: params.pullAllCardIds } : {}),
+            ...(params.setName ? { setName: params.setName } : {}),
+            ...(params.setHeroClass ? { setHeroClass: params.setHeroClass } : {}),
+          },
+        }
+      );
+      const coll = data.updateDeck.collection;
+      return hydrateLocalConstructedDeck({
+        id: coll?.id ?? params.deckId,
+        name: coll?.name ?? params.setName ?? "Updated Deck",
+        heroClass: coll?.heroClass ?? params.setHeroClass ?? "BLUE",
+        format: coll?.format ?? "Custom",
+        ownerSub: this.auth.userSub,
+        cardIds: params.pushCardIds ?? [],
+      });
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const existing = store.decks.get(params.deckId);
+      if (!existing || existing.trashed) {
+        throw new Error(`Deck ${params.deckId} not found`);
+      }
+      const nextIds = [...existing.cardIds];
+      for (const removeId of params.pullAllCardIds ?? []) {
+        const idx = nextIds.indexOf(removeId);
+        if (idx >= 0) nextIds.splice(idx, 1);
+      }
+      for (const addId of params.pushCardIds ?? []) {
+        nextIds.push(addId);
+      }
+      const updated = hydrateLocalConstructedDeck({
+        id: existing.id,
+        name: params.setName?.trim() || existing.name,
+        heroClass: (params.setHeroClass || existing.heroClass).toUpperCase(),
+        format: existing.format,
+        ownerSub: this.auth.userSub,
+        cardIds: nextIds,
+      });
+      store.decks.set(updated.id, updated);
+      return JSON.parse(JSON.stringify(updated));
+    }
+  }
+
+  async duplicateConstructedDeck(deckId: string): Promise<HydratedConstructedDeck> {
+    try {
+      const data = await this.executeGraphQL<{
+        duplicateDeck: {
+          collection?: { id: string; name: string; heroClass: string; format: string } | null;
+        };
+      }>(
+        `mutation DuplicateAuthoringDeck($deckId: String!) {
+          duplicateDeck(deckId: $deckId) {
+            collection { id name heroClass format }
+          }
+        }`,
+        { deckId }
+      );
+      const coll = data.duplicateDeck.collection;
+      return hydrateLocalConstructedDeck({
+        id: coll?.id ?? randomUUID(),
+        name: coll?.name ?? "Duplicated Deck",
+        heroClass: coll?.heroClass ?? "BLUE",
+        format: coll?.format ?? "Custom",
+        ownerSub: this.auth.userSub,
+        cardIds: [],
+      });
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const existing = store.decks.get(deckId);
+      if (!existing || existing.trashed) {
+        throw new Error(`Deck ${deckId} not found`);
+      }
+      const copy = hydrateLocalConstructedDeck({
+        id: randomUUID(),
+        name: `${existing.name} Copy`,
+        heroClass: existing.heroClass,
+        format: existing.format,
+        ownerSub: this.auth.userSub,
+        cardIds: [...existing.cardIds],
+      });
+      store.decks.set(copy.id, copy);
+      return JSON.parse(JSON.stringify(copy));
+    }
+  }
+
+  async deleteConstructedDeck(deckId: string): Promise<boolean> {
+    try {
+      const data = await this.executeGraphQL<{ deleteDeck: boolean }>(
+        `mutation DeleteAuthoringDeck($deckId: String!) {
+          deleteDeck(deckId: $deckId)
+        }`,
+        { deckId }
+      );
+      return Boolean(data.deleteDeck);
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const existing = store.decks.get(deckId);
+      if (!existing) throw new Error(`Deck ${deckId} not found`);
+      existing.trashed = true;
+      return true;
+    }
+  }
+
+  async listMatchmakingQueues(): Promise<
+    Array<{ queueId: string; name: string; description: string; botDeckChoices: string[] }>
+  > {
+    try {
+      const data = await this.executeGraphQL<{
+        matchmakingQueues: Array<{
+          queueId: string;
+          name: string;
+          description: string;
+          requires?: { deckIdChoices?: string[] } | null;
+        }>;
+      }>(
+        `query ListMatchmakingQueues {
+          matchmakingQueues {
+            queueId
+            name
+            description
+            requires { deckIdChoices }
+          }
+        }`
+      );
+      return (data.matchmakingQueues ?? []).map((q) => ({
+        queueId: q.queueId,
+        name: q.name,
+        description: q.description,
+        botDeckChoices: q.requires?.deckIdChoices ?? [],
+      }));
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      return [
+        {
+          queueId: "BOT_CONSTRUCTED",
+          name: "Practice vs AI",
+          description: "Play a constructed 30-card deck against GameStateValueBehaviour AI.",
+          botDeckChoices: ["bot_classic_red", "bot_classic_blue"],
+        },
+        {
+          queueId: "QUICK_PLAY",
+          name: "Quick Play PvP",
+          description: "Matchmake with live players using custom and standard cards.",
+          botDeckChoices: [],
+        },
+      ];
+    }
+  }
+
+  async startConstructedBotMatch(params: {
+    deckId: string;
+    queueId?: string;
+    botDeckId?: string;
+  }): Promise<{
+    enqueued: boolean;
+    queueId: string;
+    deckId: string;
+    botDeckId?: string;
+    session?: AuthoringLiveSession;
+  }> {
+    const queues = await this.listMatchmakingQueues();
+    const chosenQueue =
+      params.queueId ??
+      queues.find((q) => /bot|practice|ai/i.test(`${q.queueId} ${q.name}`))?.queueId ??
+      queues[0]?.queueId ??
+      "BOT_CONSTRUCTED";
+    try {
+      const data = await this.executeGraphQL<{ enqueueMatchmaking: boolean }>(
+        `mutation EnqueueConstructedBotMatch($input: MatchmakingEnqueueInput!) {
+          enqueueMatchmaking(input: $input)
+        }`,
+        {
+          input: {
+            deckId: params.deckId,
+            queueId: chosenQueue,
+            ...(params.botDeckId ? { botDeckId: params.botDeckId } : {}),
+          },
+        }
+      );
+      return {
+        enqueued: Boolean(data.enqueueMatchmaking),
+        queueId: chosenQueue,
+        deckId: params.deckId,
+        botDeckId: params.botDeckId,
+      };
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const deck = store.decks.get(params.deckId);
+      if (!deck || deck.trashed) {
+        throw new Error(`Constructed deck ${params.deckId} not found`);
+      }
+      if (!deck.validationReport.valid) {
+        throw new Error(`Constructed deck is invalid: ${deck.validationReport.errors.join("; ")}`);
+      }
+      const session: AuthoringLiveSession = {
+        id: randomUUID(),
+        projectId: deck.id,
+        activeRevisionId: "constructed",
+        serverGameId: `bot-match-${Date.now()}`,
+        playerKey: `pk-${randomUUID()}`,
+        playerSecret: `ps-${randomUUID()}`,
+        mode: "BOT",
+        controlledPlayerMask: 1,
+        status: "ACTIVE",
+        updatedAt: new Date().toISOString(),
+      };
+      store.sessions.set(session.id, session);
+      return {
+        enqueued: true,
+        queueId: chosenQueue,
+        deckId: params.deckId,
+        botDeckId: params.botDeckId ?? "bot_classic_red",
+        session,
+      };
+    }
+  }
+
+  async sendMatchInvite(params: {
+    deckId?: string;
+    friend?: boolean;
+    toUserId?: string;
+    toUserNameWithToken?: string;
+    message?: string;
+    queueId?: string;
+    baseOrigin?: string;
+  }): Promise<MatchInviteRecord> {
+    const origin = (params.baseOrigin ?? "https://spellsource.com").replace(/\/+$/, "");
+    try {
+      const data = await this.executeGraphQL<{
+        sendInvite: {
+          invite?: {
+            id: string;
+            fromUserId: string;
+            fromName?: string;
+            toUserId: string;
+            toName?: string;
+            friendId?: string | null;
+            message?: string | null;
+            queueId?: string | null;
+            status: MatchInviteRecord["status"];
+            expiresAt?: number | string | null;
+          } | null;
+        };
+      }>(
+        `mutation SendConstructedMatchInvite($input: InvitePostInput!) {
+          sendInvite(input: $input) {
+            invite {
+              id
+              fromUserId
+              fromName
+              toUserId
+              toName
+              friendId
+              message
+              queueId
+              status
+              expiresAt
+            }
+          }
+        }`,
+        {
+          input: {
+            ...(params.deckId ? { deckId: params.deckId } : {}),
+            friend: Boolean(params.friend),
+            ...(params.toUserId ? { toUserId: params.toUserId } : {}),
+            ...(params.toUserNameWithToken ? { toUserNameWithToken: params.toUserNameWithToken } : {}),
+            ...(params.message ? { message: params.message } : {}),
+            ...(params.queueId ? { queueId: params.queueId } : {}),
+          },
+        }
+      );
+      const inv = data.sendInvite.invite;
+      if (!inv) throw new Error("sendInvite returned no invitation");
+      return {
+        id: inv.id,
+        fromUserId: inv.fromUserId,
+        fromName: inv.fromName,
+        toUserId: inv.toUserId ?? "",
+        toName: inv.toName,
+        friendId: inv.friendId ?? null,
+        deckId: params.deckId ?? null,
+        message: inv.message ?? null,
+        queueId: inv.queueId ?? `invite-${inv.id}`,
+        status: inv.status,
+        expiresAt: Number(inv.expiresAt ?? Date.now() + 15 * 60_000),
+        joinUrl: `${origin}/game?room=${inv.id}`,
+      };
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      const isFriend = Boolean(params.friend);
+      if (!isFriend) {
+        if (!params.deckId) {
+          throw new Error("A valid constructed deckId is required for a PvP match invitation.");
+        }
+        const deck = store.decks.get(params.deckId);
+        if (!deck || deck.trashed) {
+          throw new Error(`Constructed deck ${params.deckId} not found`);
+        }
+        if (!deck.validationReport.valid) {
+          throw new Error(`Constructed deck is invalid: ${deck.validationReport.errors.join("; ")}`);
+        }
+      }
+      if (params.toUserId && params.toUserId === this.auth.userSub) {
+        throw new Error("Choose another player");
+      }
+      const id = randomUUID();
+      const record: MatchInviteRecord = {
+        id,
+        fromUserId: this.auth.userSub,
+        fromName: this.auth.email ?? this.auth.userSub,
+        toUserId: params.toUserId ?? "",
+        friendId: isFriend ? params.toUserId ?? null : null,
+        deckId: isFriend ? null : params.deckId ?? null,
+        message: params.message ?? null,
+        queueId: isFriend ? null : `invite-${id}`,
+        status: "PENDING",
+        expiresAt: Date.now() + (isFriend ? 7 * 24 * 3600_000 : 15 * 60_000),
+        joinUrl: `${origin}/game?room=${id}`,
+      };
+      localInvitesById.set(id, record);
+      return { ...record };
+    }
+  }
+
+  async inspectMatchInvite(inviteId: string): Promise<MatchInviteRecord | null> {
+    try {
+      const data = await this.executeGraphQL<{
+        invite?: {
+          invite?: {
+            id: string;
+            fromUserId: string;
+            fromName?: string;
+            toUserId: string;
+            toName?: string;
+            friendId?: string | null;
+            message?: string | null;
+            queueId?: string | null;
+            status: MatchInviteRecord["status"];
+            expiresAt?: number | string | null;
+          } | null;
+        } | null;
+      }>(
+        `query InspectMatchInvite($id: String!) {
+          invite(id: $id) {
+            invite {
+              id
+              fromUserId
+              fromName
+              toUserId
+              toName
+              friendId
+              message
+              queueId
+              status
+              expiresAt
+            }
+          }
+        }`,
+        { id: inviteId }
+      );
+      const inv = data.invite?.invite;
+      if (!inv) return null;
+      return {
+        id: inv.id,
+        fromUserId: inv.fromUserId,
+        fromName: inv.fromName,
+        toUserId: inv.toUserId ?? "",
+        toName: inv.toName,
+        friendId: inv.friendId ?? null,
+        message: inv.message ?? null,
+        queueId: inv.queueId ?? `invite-${inv.id}`,
+        status: inv.status,
+        expiresAt: Number(inv.expiresAt ?? Date.now() + 15 * 60_000),
+        joinUrl: `https://spellsource.com/game?room=${inv.id}`,
+      };
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const found = localInvitesById.get(inviteId);
+      if (!found) return null;
+      if (found.status === "PENDING" && found.expiresAt <= Date.now()) {
+        found.status = "TIMEOUT";
+      }
+      return { ...found };
+    }
+  }
+
+  async acceptMatchInvite(params: {
+    inviteId: string;
+    deckId?: string;
+    queueId?: string;
+  }): Promise<MatchInviteRecord> {
+    try {
+      const data = await this.executeGraphQL<{
+        acceptInvite: {
+          invite?: {
+            id: string;
+            fromUserId: string;
+            fromName?: string;
+            toUserId: string;
+            toName?: string;
+            friendId?: string | null;
+            message?: string | null;
+            queueId?: string | null;
+            status: MatchInviteRecord["status"];
+            expiresAt?: number | string | null;
+          } | null;
+        };
+      }>(
+        `mutation AcceptConstructedMatchInvite($input: AcceptInviteInput!) {
+          acceptInvite(input: $input) {
+            invite {
+              id
+              fromUserId
+              fromName
+              toUserId
+              toName
+              friendId
+              message
+              queueId
+              status
+              expiresAt
+            }
+          }
+        }`,
+        {
+          input: {
+            inviteId: params.inviteId,
+            ...(params.deckId ? { deckId: params.deckId } : {}),
+            ...(params.queueId ? { queueId: params.queueId } : {}),
+          },
+        }
+      );
+      const inv = data.acceptInvite.invite;
+      if (!inv) throw new Error("acceptInvite returned empty invite");
+      return {
+        id: inv.id,
+        fromUserId: inv.fromUserId,
+        fromName: inv.fromName,
+        toUserId: inv.toUserId ?? this.auth.userSub,
+        toName: inv.toName,
+        friendId: inv.friendId ?? null,
+        recipientDeckId: params.deckId ?? null,
+        message: inv.message ?? null,
+        queueId: inv.queueId ?? `invite-${inv.id}`,
+        status: inv.status,
+        expiresAt: Number(inv.expiresAt ?? Date.now() + 15 * 60_000),
+        joinUrl: `https://spellsource.com/game?room=${inv.id}`,
+      };
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const current = localInvitesById.get(params.inviteId);
+      if (!current) {
+        throw new Error("Invitation unavailable");
+      }
+      if (current.fromUserId === this.auth.userSub) {
+        throw new Error("Invitation unavailable: sender cannot accept their own invite");
+      }
+      if (current.toUserId && current.toUserId !== this.auth.userSub) {
+        throw new Error("Invitation unavailable");
+      }
+      if (current.status !== "PENDING" || current.expiresAt <= Date.now()) {
+        throw new Error("Invitation is no longer pending");
+      }
+      if (!current.friendId) {
+        if (!params.deckId) {
+          throw new Error("Recipient must select a valid constructed deckId to accept invite");
+        }
+        const store = getLocalTenantStore(this.auth.userSub);
+        const deck = store.decks.get(params.deckId);
+        if (!deck || deck.trashed || !deck.validationReport.valid) {
+          throw new Error("Recipient deck is unavailable or invalid");
+        }
+        current.recipientDeckId = params.deckId;
+      }
+      current.status = "ACCEPTED";
+      current.toUserId = this.auth.userSub;
+      current.toName = this.auth.email ?? this.auth.userSub;
+      return { ...current };
+    }
+  }
+}
+
+export function applyCardPatchesLocally(
+  baseCardsMap: CardsMap,
+  patches: Rfc6902PatchOp[]
+): CardsMap {
+  return applyProjectStatePatches(
+    { cardsMap: baseCardsMap, encounterSpec: null, testsMap: {} },
+    patches
+  ).cardsMap;
+}
+
+const HERO_CLASS_ALIASES: Record<string, string> = {
+  warlock: "VIOLET",
+  warrior: "RED",
+  priest: "WHITE",
+  rogue: "BLACK",
+  mage: "BLUE",
+  paladin: "GOLD",
+  shaman: "SILVER",
+  druid: "BROWN",
+  hunter: "GREEN",
+};
+
+function resolveCardDescById(cardId: string, ownerSub?: string): AuthoringCardDesc | undefined {
+  if (ownerSub) {
+    const store = localStoresByTenant.get(ownerSub);
+    const pub = store?.publishedCards.get(cardId) ?? store?.editableCards.get(cardId);
+    if (pub) return pub.cardDesc;
+    for (const proj of store?.projects.values() ?? []) {
+      const rev = store?.revisions.get(proj.headRevisionId);
+      if (rev?.cardsMap?.[cardId]) return rev.cardsMap[cardId].cardDesc;
+    }
+  }
+  if (localPublishedCatalogue.has(cardId)) {
+    return localPublishedCatalogue.get(cardId);
+  }
+  return getBuiltInCatalogueCards().get(cardId);
+}
+
+function resolveCardIdByName(
+  cardName: string,
+  heroClass: string,
+  ownerSub?: string
+): { cardId: string; cardDesc: AuthoringCardDesc } | undefined {
+  const target = cardName.trim();
+  // First allow direct cardId if exact match
+  const direct = resolveCardDescById(target, ownerSub);
+  if (direct) return { cardId: target, cardDesc: direct };
+
+  const candidates: Array<{ cardId: string; desc: AuthoringCardDesc; priority: number }> = [];
+  if (ownerSub) {
+    const store = localStoresByTenant.get(ownerSub);
+    for (const [cid, rec] of store?.publishedCards.entries() ?? []) {
+      if ((rec.cardDesc.name ?? "").trim() === target) {
+        candidates.push({ cardId: cid, desc: rec.cardDesc, priority: 0 });
+      }
+    }
+  }
+  for (const [cid, desc] of localPublishedCatalogue.entries()) {
+    if ((desc.name ?? "").trim() === target) {
+      candidates.push({ cardId: cid, desc, priority: 1 });
+    }
+  }
+  for (const [cid, desc] of getBuiltInCatalogueCards().entries()) {
+    if ((desc.name ?? "").trim() === target) {
+      const heroMatch =
+        (desc.heroClass || "ANY").toUpperCase() === heroClass.toUpperCase() ||
+        (desc.heroClass || "ANY").toUpperCase() === "ANY";
+      const collectibleScore = desc.collectible !== false ? 0 : 10;
+      candidates.push({
+        cardId: cid,
+        desc,
+        priority: 2 + collectibleScore + (heroMatch ? 0 : 5),
+      });
+    }
+  }
+  candidates.sort((a, b) => a.priority - b.priority);
+  return candidates[0]
+    ? { cardId: candidates[0].cardId, cardDesc: candidates[0].desc }
+    : undefined;
+}
+
+export function parseCommunityDeckList(
+  deckList: string,
+  ownerSub?: string
+): {
+  name: string;
+  heroClass: string;
+  format: string;
+  cardIds: string[];
+  errors: string[];
+} {
+  let name = "";
+  let heroClass = "";
+  let format = "Custom";
+  const cardIds: string[] = [];
+  const errors: string[] = [];
+
+  for (const rawLine of deckList.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const nameMatch = line.match(/^(?:###+|#*\s*Name:)\s*(.+)$/i);
+    if (nameMatch) {
+      name = nameMatch[1].trim();
+      continue;
+    }
+    const classMatch = line.match(/^#*\s*Class:\s*(\w+)$/i);
+    if (classMatch) {
+      const raw = classMatch[1].trim();
+      heroClass = HERO_CLASS_ALIASES[raw.toLowerCase()] ?? raw.toUpperCase();
+      continue;
+    }
+    const formatMatch = line.match(/^#*\s*Format:\s*([\w\s-]+)$/i);
+    if (formatMatch) {
+      format = formatMatch[1].trim();
+      continue;
+    }
+    if (line.startsWith("#")) continue;
+
+    const cardMatch = line.match(/^(\d+)x(?:\s*\(\d*\))?\s+(.+)$/);
+    if (cardMatch) {
+      const count = Number(cardMatch[1]);
+      const cardName = cardMatch[2].trim();
+      const found = resolveCardIdByName(cardName, heroClass || "ANY", ownerSub);
+      if (!found) {
+        errors.push(`Could not find card named '${cardName}' while reading deck list.`);
+        continue;
+      }
+      for (let i = 0; i < count; i++) {
+        cardIds.push(found.cardId);
+      }
+    }
+  }
+
+  if (!name) name = "Imported Deck";
+  if (!heroClass) errors.push("You must specify a hero class.");
+  if (cardIds.length === 0) errors.push("You must specify a deck with at least 1 card.");
+
+  return {
+    name,
+    heroClass: heroClass || "BLUE",
+    format,
+    cardIds,
+    errors,
+  };
+}
+
+function computeManaCurveFromEntries(cards: HydratedDeckCardEntry[]): Record<string, number> {
+  const curve: Record<string, number> = {
+    "0": 0,
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0,
+    "5": 0,
+    "6": 0,
+    "7+": 0,
+  };
+  for (const entry of cards) {
+    const cost = Math.max(0, Math.floor(entry.cardDesc.baseManaCost ?? 0));
+    const bucket = cost >= 7 ? "7+" : String(cost);
+    curve[bucket] = (curve[bucket] ?? 0) + entry.count;
+  }
+  return curve;
+}
+
+function hydrateLocalConstructedDeck(params: {
+  id: string;
+  name: string;
+  heroClass: string;
+  format: string;
+  ownerSub: string;
+  cardIds: string[];
+  extraErrors?: string[];
+}): HydratedConstructedDeck {
+  const counts = new Map<string, number>();
+  for (const cid of params.cardIds) {
+    counts.set(cid, (counts.get(cid) ?? 0) + 1);
+  }
+  const errors: string[] = [...(params.extraErrors ?? [])];
+  const cards: HydratedDeckCardEntry[] = [];
+  const deckHero = params.heroClass.toUpperCase();
+
+  for (const [cid, count] of counts.entries()) {
+    const desc = resolveCardDescById(cid, params.ownerSub);
+    if (!desc) {
+      errors.push(`Unknown card '${cid}' is not published or in the catalogue.`);
+      cards.push({ cardId: cid, count, cardDesc: { id: cid, name: cid, type: "MINION", baseManaCost: 0 } });
+      continue;
+    }
+    cards.push({ cardId: cid, count, cardDesc: desc });
+    if (desc.collectible === false) {
+      errors.push(`Card '${desc.name || cid}' is uncollectible and cannot be put in a constructed deck.`);
+    }
+    const cardHero = (desc.heroClass || "ANY").toUpperCase();
+    if (cardHero !== "ANY" && cardHero !== deckHero) {
+      errors.push(`Card '${desc.name || cid}' (${cardHero}) is incompatible with ${deckHero} deck.`);
+    }
+    const maxCopies = (desc.rarity || "COMMON").toUpperCase() === "LEGENDARY" ? 1 : 2;
+    if (count > maxCopies) {
+      errors.push(`Card '${desc.name || cid}' has ${count} copies (maximum allowed: ${maxCopies}).`);
+    }
+  }
+
+  if (params.cardIds.length !== 30) {
+    errors.push(`Constructed deck has ${params.cardIds.length} cards (expected 30).`);
+  }
+
+  return {
+    id: params.id,
+    name: params.name,
+    heroClass: deckHero,
+    format: params.format,
+    ownerSub: params.ownerSub,
+    cardIds: [...params.cardIds],
+    cards,
+    manaCurve: computeManaCurveFromEntries(cards),
+    validationReport: {
+      valid: errors.length === 0,
+      errors,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function hasDiscoverMechanic(desc: AuthoringCardDesc): boolean {
+  const raw = JSON.stringify(desc);
+  return /DiscoverSpell|Discover/i.test(raw);
+}
+
+function buildLocalMatchSnapshot(params: {
+  sessionId: string;
+  gameId: string;
+  playerKey: string;
+  playerSecret: string;
+  activeRevisionId: string;
+  cardsMap: CardsMap;
+  scenario?: Record<string, unknown>;
+  turnNumber?: number;
+}): { snapshot: PlayableMatchSnapshot; discoverPool: string[] } {
+  let nextEntityId = 1;
+  const entities: PlayableMatchEntity[] = [];
+  const p0Spec = (params.scenario?.player0 ?? {}) as Record<string, unknown>;
+  const p1Spec = (params.scenario?.player1 ?? {}) as Record<string, unknown>;
+
+  const p0Mana = typeof p0Spec.mana === "number" ? p0Spec.mana : 5;
+  const p0MaxMana = typeof p0Spec.maxMana === "number" ? p0Spec.maxMana : p0Mana;
+  const p0Hp = typeof p0Spec.hp === "number" ? p0Spec.hp : 30;
+  const p1Hp = typeof p1Spec.hp === "number" ? p1Spec.hp : 30;
+
+  entities.push({
+    id: nextEntityId++,
+    cardId: String(p0Spec.heroCardId ?? "hero_player_0"),
+    name: "Player 0 Hero",
+    description: "",
+    cardType: "HERO",
+    entityType: "HERO",
+    owner: 0,
+    hp: p0Hp,
+    maxHp: Math.max(30, p0Hp),
+    armor: typeof p0Spec.armor === "number" ? p0Spec.armor : 0,
+    mana: p0Mana,
+    maxMana: p0MaxMana,
+    location: { zone: "HERO", player: 0, index: 0 },
+  });
+  entities.push({
+    id: nextEntityId++,
+    cardId: String(p1Spec.heroCardId ?? "hero_player_1"),
+    name: "Opponent Hero",
+    description: "",
+    cardType: "HERO",
+    entityType: "HERO",
+    owner: 1,
+    hp: p1Hp,
+    maxHp: Math.max(30, p1Hp),
+    armor: typeof p1Spec.armor === "number" ? p1Spec.armor : 0,
+    mana: typeof p1Spec.mana === "number" ? p1Spec.mana : 4,
+    maxMana: typeof p1Spec.maxMana === "number" ? p1Spec.maxMana : 4,
+    location: { zone: "HERO", player: 1, index: 0 },
+  });
+
+  const playableProjectKeys = Object.keys(params.cardsMap).filter((k) => {
+    const t = (params.cardsMap[k]?.cardDesc?.type ?? "MINION").toUpperCase();
+    return t === "MINION" || t === "SPELL" || t === "WEAPON";
+  });
+
+  const handIds = Array.isArray(p0Spec.handCardIds)
+    ? (p0Spec.handCardIds as string[])
+    : playableProjectKeys.slice(0, 3);
+  const p0BoardIds = Array.isArray(p0Spec.boardCardIds) ? (p0Spec.boardCardIds as string[]) : [];
+  const p1BoardIds = Array.isArray(p1Spec.boardCardIds) ? (p1Spec.boardCardIds as string[]) : [];
+
+  const lookupDesc = (cid: string): AuthoringCardDesc =>
+    params.cardsMap[cid]?.cardDesc ??
+    resolveCardDescById(cid) ?? {
+      id: cid,
+      name: cid,
+      type: "MINION",
+      baseManaCost: 2,
+      baseAttack: 2,
+      baseHp: 3,
+    };
+
+  handIds.forEach((cid, idx) => {
+    const d = lookupDesc(cid);
+    const cost = d.baseManaCost ?? 1;
+    entities.push({
+      id: nextEntityId++,
+      cardId: cid,
+      name: d.name || cid,
+      description: d.description || "",
+      cardType: (d.type || "MINION").toUpperCase(),
+      entityType: "CARD",
+      owner: 0,
+      manaCost: cost,
+      baseManaCost: cost,
+      attack: d.baseAttack ?? d.damage ?? 0,
+      baseAttack: d.baseAttack ?? d.damage ?? 0,
+      hp: d.baseHp ?? d.durability ?? 1,
+      baseHp: d.baseHp ?? d.durability ?? 1,
+      playable: cost <= p0Mana,
+      taunt: Boolean(d.attributes?.TAUNT),
+      location: { zone: "HAND", player: 0, index: idx },
+    });
+  });
+
+  p0BoardIds.forEach((cid, idx) => {
+    const d = lookupDesc(cid);
+    entities.push({
+      id: nextEntityId++,
+      cardId: cid,
+      name: d.name || cid,
+      description: d.description || "",
+      cardType: "MINION",
+      entityType: "MINION",
+      owner: 0,
+      attack: d.baseAttack ?? 2,
+      baseAttack: d.baseAttack ?? 2,
+      hp: d.baseHp ?? 3,
+      baseHp: d.baseHp ?? 3,
+      maxHp: d.baseHp ?? 3,
+      taunt: Boolean(d.attributes?.TAUNT),
+      location: { zone: "BATTLEFIELD", player: 0, index: idx },
+    });
+  });
+
+  p1BoardIds.forEach((cid, idx) => {
+    const d = lookupDesc(cid);
+    entities.push({
+      id: nextEntityId++,
+      cardId: cid,
+      name: d.name || cid,
+      description: d.description || "",
+      cardType: "MINION",
+      entityType: "MINION",
+      owner: 1,
+      attack: d.baseAttack ?? 2,
+      baseAttack: d.baseAttack ?? 2,
+      hp: d.baseHp ?? 3,
+      baseHp: d.baseHp ?? 3,
+      maxHp: d.baseHp ?? 3,
+      taunt: Boolean(d.attributes?.TAUNT),
+      location: { zone: "BATTLEFIELD", player: 1, index: idx },
+    });
+  });
+
+  const discoverPool = playableProjectKeys.filter((k) => !hasDiscoverMechanic(params.cardsMap[k].cardDesc));
+  if (discoverPool.length < 3) {
+    for (const [cid, desc] of getBuiltInCatalogueCards().entries()) {
+      if (desc.collectible !== false && (desc.type === "SPELL" || desc.type === "MINION")) {
+        discoverPool.push(cid);
+        if (discoverPool.length >= 4) break;
+      }
+    }
+  }
+
+  const actions = computeActionsForLocalEntities(entities, params.cardsMap, discoverPool);
+  return {
+    discoverPool,
+    snapshot: {
+      sessionId: params.sessionId,
+      gameId: params.gameId,
+      playerKey: params.playerKey,
+      playerSecret: params.playerSecret,
+      activeRevisionId: params.activeRevisionId,
+      turnNumber: params.turnNumber ?? 1,
+      activePlayerId: 0,
+      summary: "Authoring match ready",
+      gameState: {
+        entities,
+        isLocalPlayerTurn: true,
+        turnNumber: params.turnNumber ?? 1,
+        turnState: "IN_PROGRESS",
+      },
+      actions: { all: actions },
+      gameOver: null,
+    },
+  };
+}
+
+function computeActionsForLocalEntities(
+  entities: PlayableMatchEntity[],
+  cardsMap: CardsMap,
+  discoverPool: string[]
+): PlayableSpellAction[] {
+  const hero = entities.find((e) => e.owner === 0 && e.cardType === "HERO");
+  const mana = hero?.mana ?? 5;
+  const actions: PlayableSpellAction[] = [];
+  let idx = 0;
+
+  for (const ent of entities) {
+    if (ent.owner === 0 && ent.location?.zone === "HAND" && (ent.manaCost ?? 0) <= mana) {
+      const desc = cardsMap[ent.cardId]?.cardDesc ?? resolveCardDescById(ent.cardId) ?? {};
+      const isDiscover = hasDiscoverMechanic(desc);
+      const choices: PlayableSpellAction[] | undefined = isDiscover
+        ? discoverPool
+            .filter((cid) => cid !== ent.cardId)
+            .slice(0, 3)
+            .map((cid, cIdx) => ({
+              action: cIdx,
+              actionType: "DISCOVER",
+              sourceId: ent.id,
+              description: `Discover ${cardsMap[cid]?.cardDesc?.name || resolveCardDescById(cid)?.name || cid}`,
+            }))
+        : undefined;
+      actions.push({
+        action: idx++,
+        actionType: ent.cardType === "SPELL" ? "SPELL" : "SUMMON",
+        sourceId: ent.id,
+        description: `Play ${ent.name}`,
+        ...(choices && choices.length > 0 ? { choices } : {}),
+      });
+    }
+  }
+
+  actions.push({
+    action: idx++,
+    actionType: "END_TURN",
+    sourceId: hero?.id ?? 1,
+    description: "End Turn",
+  });
+
+  return actions;
+}
+
+function applyLocalSteeringMutation(
+  snapshot: PlayableMatchSnapshot,
+  action: MatchSteerActionKind,
+  payload: Record<string, unknown>
+): void {
+  const entities = snapshot.gameState?.entities ?? [];
+  const targetPlayer = typeof payload.playerIndex === "number" ? payload.playerIndex : 0;
+  const hero = entities.find((e) => e.owner === targetPlayer && e.cardType === "HERO");
+
+  if (action === "SET_PLAYER_RESOURCES" && hero) {
+    if (typeof payload.mana === "number") hero.mana = payload.mana;
+    if (typeof payload.maxMana === "number") hero.maxMana = payload.maxMana;
+    if (typeof payload.hp === "number") hero.hp = payload.hp;
+    if (typeof payload.armor === "number") hero.armor = payload.armor;
+  } else if (action === "DRAW_OR_INJECT_CARD") {
+    const cardId = String(payload.cardId ?? payload.cardKey ?? "minion_chillwind_yeti");
+    const zone = String(payload.zone ?? "HAND").toUpperCase();
+    const desc = resolveCardDescById(cardId) ?? { name: cardId, type: "MINION", baseManaCost: 2, baseAttack: 2, baseHp: 3 };
+    const nextId = Math.max(10, ...entities.map((e) => e.id)) + 1;
+    entities.push({
+      id: nextId,
+      cardId,
+      name: desc.name || cardId,
+      description: desc.description || "",
+      cardType: (desc.type || "MINION").toUpperCase(),
+      entityType: zone === "BATTLEFIELD" ? "MINION" : "CARD",
+      owner: targetPlayer,
+      manaCost: desc.baseManaCost ?? 1,
+      baseManaCost: desc.baseManaCost ?? 1,
+      attack: desc.baseAttack ?? 2,
+      baseAttack: desc.baseAttack ?? 2,
+      hp: desc.baseHp ?? 3,
+      baseHp: desc.baseHp ?? 3,
+      playable: true,
+      location: {
+        zone,
+        player: targetPlayer,
+        index: entities.filter((e) => e.owner === targetPlayer && e.location?.zone === zone).length,
+      },
+    });
+  } else if (action === "REMOVE_OR_DAMAGE_ENTITY") {
+    const entityId = Number(payload.entityId);
+    const damage = typeof payload.damage === "number" ? payload.damage : undefined;
+    const idx = entities.findIndex((e) => e.id === entityId);
+    if (idx >= 0) {
+      if (payload.remove === true || damage === undefined) {
+        entities.splice(idx, 1);
+      } else {
+        const nextHp = (entities[idx].hp ?? 1) - damage;
+        entities[idx].hp = nextHp;
+        if (nextHp <= 0 && entities[idx].cardType !== "HERO") {
+          entities.splice(idx, 1);
+        }
+      }
+    }
+  } else if (action === "ADVANCE_BOT_STEP") {
+    snapshot.turnNumber += 1;
+    if (snapshot.gameState) snapshot.gameState.turnNumber = snapshot.turnNumber;
+  } else if (action === "FORCE_ACTION_INDEX" && typeof payload.actionIndex === "number") {
+    snapshot.summary = `Forced action index #${payload.actionIndex}`;
+  }
+
+  snapshot.actions = {
+    all: computeActionsForLocalEntities(entities, {}, ["minion_bloodfen_raptor", "minion_chillwind_yeti", "spell_fireball"]),
+  };
+}
+
+function stepLocalMatchAction(
+  entry: { ownerSub: string; snapshot: PlayableMatchSnapshot; discoverPool?: string[] },
+  actionIndex: number
+): void {
+  const { snapshot } = entry;
+  const entities = snapshot.gameState?.entities ?? [];
+  const currentActions = snapshot.actions?.all ?? [];
+  const chosen = currentActions.find((a) => a.action === actionIndex) ?? currentActions[0];
+  if (!chosen) return;
+
+  if (chosen.actionType === "DISCOVER") {
+    const discoveredName = chosen.description.replace(/^Discover\s+/i, "").trim();
+    const discoveredId =
+      (entry.discoverPool ?? []).find((cid) => {
+        const d = resolveCardDescById(cid);
+        return cid === discoveredName || d?.name === discoveredName;
+      }) ??
+      entry.discoverPool?.[actionIndex] ??
+      "spell_fireball";
+    const desc = resolveCardDescById(discoveredId) ?? { name: discoveredName, type: "SPELL", baseManaCost: 2 };
+    const nextId = Math.max(10, ...entities.map((e) => e.id)) + 1;
+    entities.push({
+      id: nextId,
+      cardId: discoveredId,
+      name: desc.name || discoveredName,
+      description: desc.description || "",
+      cardType: (desc.type || "SPELL").toUpperCase(),
+      entityType: "CARD",
+      owner: 0,
+      manaCost: desc.baseManaCost ?? 2,
+      baseManaCost: desc.baseManaCost ?? 2,
+      playable: true,
+      location: {
+        zone: "HAND",
+        player: 0,
+        index: entities.filter((e) => e.owner === 0 && e.location?.zone === "HAND").length,
+      },
+    });
+    snapshot.summary = `Discovered ${desc.name || discoveredId}`;
+    snapshot.actions = {
+      all: computeActionsForLocalEntities(entities, {}, entry.discoverPool ?? []),
+    };
+    return;
+  }
+
+  if (chosen.actionType === "END_TURN") {
+    snapshot.turnNumber += 1;
+    const hero = entities.find((e) => e.owner === 0 && e.cardType === "HERO");
+    if (hero) {
+      hero.maxMana = Math.min(10, (hero.maxMana ?? 1) + 1);
+      hero.mana = hero.maxMana;
+    }
+    if (snapshot.gameState) snapshot.gameState.turnNumber = snapshot.turnNumber;
+    snapshot.summary = `Advanced to Turn ${snapshot.turnNumber}`;
+    snapshot.actions = {
+      all: computeActionsForLocalEntities(entities, {}, entry.discoverPool ?? []),
+    };
+    return;
+  }
+
+  const srcIdx = entities.findIndex((e) => e.id === chosen.sourceId);
+  if (srcIdx >= 0) {
+    const cardEnt = entities[srcIdx];
+    const hero = entities.find((e) => e.owner === 0 && e.cardType === "HERO");
+    if (hero) {
+      hero.mana = Math.max(0, (hero.mana ?? 0) - (cardEnt.manaCost ?? 0));
+    }
+    if (cardEnt.cardType === "MINION") {
+      cardEnt.entityType = "MINION";
+      cardEnt.location = {
+        zone: "BATTLEFIELD",
+        player: 0,
+        index: entities.filter((e) => e.owner === 0 && e.location?.zone === "BATTLEFIELD").length,
+      };
+    } else {
+      entities.splice(srcIdx, 1);
+    }
+
+    if (chosen.choices && chosen.choices.length > 0) {
+      snapshot.summary = `Played ${cardEnt.name} — awaiting Discover choice`;
+      snapshot.actions = { all: chosen.choices };
+      return;
+    }
+
+    snapshot.summary = `Played ${cardEnt.name}`;
+  }
+
+  snapshot.actions = {
+    all: computeActionsForLocalEntities(entities, {}, entry.discoverPool ?? []),
+  };
 }

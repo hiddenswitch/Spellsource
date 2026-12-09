@@ -30,6 +30,40 @@ export interface PublicModelDescriptor {
 
 export const FALLBACK_CONTEXT_TOKENS = 128_000;
 
+export function buildPromptCacheProviderOptions(
+  namespace: "spellsource-authoring" | "spellsource-bulk-recode",
+  projectId: string
+): { openai: { promptCacheKey: string } } {
+  return {
+    openai: {
+      promptCacheKey: `${namespace}:${projectId}`,
+    },
+  };
+}
+
+export function extractCacheReadTokens(usage: unknown): number {
+  if (!usage || typeof usage !== "object") return 0;
+  const u = usage as {
+    inputTokenDetails?: { cacheReadTokens?: number };
+    inputTokens?: number | { cacheRead?: number };
+    cachedInputTokens?: number;
+    raw?: { prompt_tokens_details?: { cached_tokens?: number } };
+  };
+  if (typeof u.inputTokenDetails?.cacheReadTokens === "number") {
+    return u.inputTokenDetails.cacheReadTokens;
+  }
+  if (u.inputTokens && typeof u.inputTokens === "object" && typeof u.inputTokens.cacheRead === "number") {
+    return u.inputTokens.cacheRead;
+  }
+  if (typeof u.cachedInputTokens === "number") {
+    return u.cachedInputTokens;
+  }
+  if (typeof u.raw?.prompt_tokens_details?.cached_tokens === "number") {
+    return u.raw.prompt_tokens_details.cached_tokens;
+  }
+  return 0;
+}
+
 export function healthUrlFor(modelBaseUrl: string): string {
   return `${modelBaseUrl.replace(/\/v1\/?$/, "")}/health`;
 }
@@ -337,11 +371,14 @@ export class AuthoringModelRegistry {
       };
     }
 
-    // Self-hosted OpenAI-compatible backend (e.g. vLLM DeepSeek-V4 / llama.cpp Qwen on cluster GPUs)
+    // Self-hosted OpenAI-compatible backend (e.g. vLLM DeepSeek-V4 / Qwen-VL on cluster GPUs)
     const compatProvider = createOpenAICompatible({
       name: choice.providerId,
       baseURL: choice.baseURL!,
       apiKey: apiKey || "cluster-internal",
+      includeUsage: true,
+      supportsStructuredOutputs: true,
+      supportsMultiPartToolContent: true,
     });
 
     return {

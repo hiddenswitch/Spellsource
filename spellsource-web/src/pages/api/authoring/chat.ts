@@ -11,7 +11,11 @@ import {
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
-import { getAuthoringModelRegistry } from "../../../server/authoring/model-registry";
+import {
+  buildPromptCacheProviderOptions,
+  extractCacheReadTokens,
+  getAuthoringModelRegistry,
+} from "../../../server/authoring/model-registry";
 import {
   AuthoringQuotaExceededError,
   getAuthoringQuotaManager,
@@ -19,6 +23,7 @@ import {
 import { AuthoringStreamReplayBuffer } from "../../../server/authoring/stream-buffer";
 import {
   AUTHORING_SYSTEM_PROMPT,
+  buildDeterministicProjectSummary,
   createAuthoringAgentTools,
 } from "../../../server/authoring/tools";
 
@@ -158,6 +163,7 @@ export default async function authoringChatHandler(
         return {
           headRevisionId: latest.headRevisionId,
           cardsMap: latest.headRevision?.cardsMap ?? {},
+          encounterSpec: latest.headRevision?.encounterSpec ?? null,
           testsMap: latest.headRevision?.testsMap ?? {},
           generationContext,
         };
@@ -170,31 +176,50 @@ export default async function authoringChatHandler(
       },
     });
 
-    const projectContextSummary = JSON.stringify({
-      projectId: project.id,
-      title: project.title,
-      scope: project.scope,
-      headRevisionId: project.headRevisionId,
-      cards: Object.entries(project.headRevision?.cardsMap ?? {}).map(([cardKey, entry]) => ({
-        cardKey, name: entry.cardDesc.name, description: entry.cardDesc.description,
-        hasArt: Boolean(entry.artHash || entry.cardDesc.art?.sprite?.named),
-      })),
-      availableArtBadges: Object.values(generationContext.badges ?? {}).map(({ badge, cardKey }) => ({ badge, cardKey })),
-    });
+    const projectContextSummary = buildDeterministicProjectSummary(project, generationContext);
+    const providerOptions = buildPromptCacheProviderOptions("spellsource-authoring", project.id);
+    const promptCacheKey = providerOptions.openai.promptCacheKey;
 
-    const modelMessages = await convertToModelMessages(uiMessages);
+    const modelMessages = await convertToModelMessages(uiMessages, { tools });
+    for (let idx = modelMessages.length - 1; idx >= 0; idx--) {
+      const msg = modelMessages[idx];
+      if (msg.role === "user") {
+        const suffix = `\n\n[Active Project Summary]\n${projectContextSummary}`;
+        if (typeof msg.content === "string") {
+          msg.content = `${msg.content}${suffix}`;
+        } else if (Array.isArray(msg.content)) {
+          msg.content = [...msg.content, { type: "text", text: suffix }];
+        }
+        break;
+      }
+    }
+
+    let lastObservedCacheReadTokens = 0;
 
     const result = streamText({
       model,
-      system: `${AUTHORING_SYSTEM_PROMPT}\n\nACTIVE PROJECT CONTEXT:\n${projectContextSummary}`,
+      system: AUTHORING_SYSTEM_PROMPT,
       messages: modelMessages,
       tools,
-      stopWhen: stepCountIs(6),
+      providerOptions,
+      stopWhen: stepCountIs(14),
       onChunk: ({ chunk }) => {
         replayBuffer.appendChunk(chunk as unknown as Record<string, unknown>);
       },
       onFinish: async ({ usage, steps }) => {
         try {
+          const cacheReadTokens = extractCacheReadTokens(usage);
+          lastObservedCacheReadTokens = cacheReadTokens;
+          if (!res.headersSent) {
+            res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(cacheReadTokens));
+          }
+          replayBuffer.appendChunk({
+            type: "usage-summary",
+            promptCacheKey,
+            promptTokens: usage?.inputTokens ?? 0,
+            completionTokens: usage?.outputTokens ?? 0,
+            cacheReadTokens,
+          });
           await replayBuffer.finalize("COMPLETE");
           await gqlClient.upsertChatMessage({
             id: assistantMessageId,
@@ -226,6 +251,7 @@ export default async function authoringChatHandler(
             modelOrQueue: choice.modelId,
             promptTokens: usage?.inputTokens ?? 0,
             completionTokens: usage?.outputTokens ?? 0,
+            cachedTokens: cacheReadTokens,
           });
         } finally {
           await lease.release();
@@ -243,9 +269,24 @@ export default async function authoringChatHandler(
 
     res.setHeader("X-Spellsource-Thread-Id", thread.id);
     res.setHeader("X-Spellsource-Message-Id", assistantMessageId);
+    res.setHeader("X-Spellsource-Prompt-Cache-Key", promptCacheKey);
+    res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(lastObservedCacheReadTokens));
     pipeUIMessageStreamToResponse({
       response: res,
-      stream: result.toUIMessageStream(),
+      stream: result.toUIMessageStream({
+        messageMetadata: ({ part }) => {
+          if (part.type === "finish") {
+            const cacheReadTokens = extractCacheReadTokens(part.totalUsage);
+            return {
+              promptCacheKey,
+              cacheReadTokens,
+              promptTokens: part.totalUsage?.inputTokens ?? 0,
+              completionTokens: part.totalUsage?.outputTokens ?? 0,
+            };
+          }
+          return undefined;
+        },
+      }),
       keepAliveMs: 15_000,
     });
   } catch (error) {

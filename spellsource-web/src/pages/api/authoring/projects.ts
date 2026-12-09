@@ -61,7 +61,22 @@ export default async function authoringProjectsHandler(
           | "fork_shared_project"
           | "start_match"
           | "steer_match"
-          | "save_snapshot";
+          | "save_snapshot"
+          | "list_threads"
+          | "create_thread"
+          | "rename_thread"
+          | "switch_thread"
+          | "archive_thread";
+        action?:
+          | "list_threads"
+          | "create_thread"
+          | "rename_thread"
+          | "switch_thread"
+          | "archive_thread";
+        threadId?: string;
+        activeRevisionId?: string | null;
+        activeSessionId?: string | null;
+        includeArchived?: boolean;
         defaultStyleSheetArtHash?: string | null;
         defaultPaletteHexes?: string[];
         title?: string;
@@ -87,14 +102,16 @@ export default async function authoringProjectsHandler(
         steerAction?:
           | "DRAW_OR_INJECT_CARD"
           | "SET_PLAYER_RESOURCES"
+          | "REMOVE_OR_DAMAGE_ENTITY"
           | "SET_OPPONENT_MODE"
-          | "ADVANCE_BOT_STEP";
+          | "ADVANCE_BOT_STEP"
+          | "FORCE_ACTION_INDEX";
         steerPayload?: Record<string, unknown>;
         snapshotLabel?: string;
         cardsManifestJson?: CardsMap;
       };
 
-      const op = body.operation ?? "create_project";
+      const op = body.operation ?? body.action ?? "create_project";
 
       if (op === "create_project") {
         const project = await gqlClient.createProject({
@@ -230,6 +247,76 @@ export default async function authoringProjectsHandler(
           cardsManifestJson: body.cardsManifestJson ?? {},
         });
         res.status(201).json({ snapshot });
+        return;
+      }
+
+      if (op === "list_threads") {
+        if (!body.projectId) {
+          res.status(400).json({ error: "projectId is required" });
+          return;
+        }
+        const threads = await gqlClient.listChatThreads(body.projectId, Boolean(body.includeArchived));
+        res.status(200).json({ threads });
+        return;
+      }
+
+      if (op === "create_thread") {
+        if (!body.projectId) {
+          res.status(400).json({ error: "projectId is required" });
+          return;
+        }
+        const thread = await gqlClient.createChatThread({
+          projectId: body.projectId,
+          title: body.title,
+          activeRevisionId: body.activeRevisionId ?? null,
+        });
+        const threads = await gqlClient.listChatThreads(body.projectId);
+        res.status(201).json({ thread, threads });
+        return;
+      }
+
+      if (op === "rename_thread") {
+        if (!body.threadId || !body.title?.trim()) {
+          res.status(400).json({ error: "threadId and non-empty title are required" });
+          return;
+        }
+        const thread = await gqlClient.updateChatThread({
+          threadId: body.threadId,
+          title: body.title.trim(),
+        });
+        res.status(200).json({ thread });
+        return;
+      }
+
+      if (op === "switch_thread") {
+        if (!body.threadId) {
+          res.status(400).json({ error: "threadId is required" });
+          return;
+        }
+        const thread = await gqlClient.updateChatThread({
+          threadId: body.threadId,
+          ...(body.activeRevisionId !== undefined ? { activeRevisionId: body.activeRevisionId } : {}),
+          ...(body.activeSessionId !== undefined ? { activeSessionId: body.activeSessionId } : {}),
+          touchUpdatedAt: true,
+        });
+        const messages = await gqlClient.getThreadMessages(body.threadId);
+        res.status(200).json({ thread, messages });
+        return;
+      }
+
+      if (op === "archive_thread") {
+        if (!body.threadId) {
+          res.status(400).json({ error: "threadId is required" });
+          return;
+        }
+        const thread = await gqlClient.updateChatThread({
+          threadId: body.threadId,
+          isArchived: true,
+        });
+        const remainingThreads = body.projectId
+          ? await gqlClient.listChatThreads(body.projectId)
+          : [];
+        res.status(200).json({ thread, threads: remainingThreads });
         return;
       }
     }

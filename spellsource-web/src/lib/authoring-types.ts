@@ -129,6 +129,19 @@ export interface AuthoringRevision {
   createdAt: string;
 }
 
+export interface AuthoringChatThread {
+  id: string;
+  projectId?: string;
+  createdBySub?: string;
+  title?: string;
+  activeRevisionId?: string | null;
+  activeSessionId?: string | null;
+  generationContextJson: GenerationContextJson;
+  isArchived?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface AuthoringProject {
   id: string;
   ownerSub: string;
@@ -138,7 +151,8 @@ export interface AuthoringProject {
   headRevisionId: string;
   headRevision?: AuthoringRevision;
   revisions?: AuthoringRevision[];
-  chatThread?: { id: string; generationContextJson: GenerationContextJson };
+  chatThread?: AuthoringChatThread;
+  threads?: AuthoringChatThread[];
   defaultStyleSheetArtHash?: string | null;
   defaultPaletteHexes?: string[];
   isShared?: boolean;
@@ -231,8 +245,9 @@ export interface PlayableMatchSnapshot {
 }
 
 export interface Rfc6902PatchOp {
-  op: "add" | "replace" | "remove";
+  op: "add" | "replace" | "remove" | "copy" | "move";
   path: string;
+  from?: string;
   value?: unknown;
 }
 
