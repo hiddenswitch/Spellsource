@@ -915,7 +915,7 @@ export const RogueEncounterBuilder: React.FC<RogueEncounterBuilderProps> = ({
                           ...activeBossHero.cardDesc,
                           baseHp: hp,
                           attributes: {
-                            ...(activeBossHero.cardDesc.attributes ?? {}),
+                            ...activeBossHero.cardDesc.attributes,
                             MAX_HP: hp,
                           },
                         },
@@ -942,7 +942,7 @@ export const RogueEncounterBuilder: React.FC<RogueEncounterBuilderProps> = ({
                           ...activeBossHero.cardDesc,
                           armor,
                           attributes: {
-                            ...(activeBossHero.cardDesc.attributes ?? {}),
+                            ...activeBossHero.cardDesc.attributes,
                             ARMOR: armor,
                           },
                         },

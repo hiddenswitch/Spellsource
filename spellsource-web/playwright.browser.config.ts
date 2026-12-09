@@ -4,7 +4,7 @@ const publicUrl = process.env.SPELLSOURCE_BASE_URL || undefined;
 
 export default defineConfig({
   testDir: "./src-dev/e2e/production",
-  testMatch: ["browser-mobile.spec.ts", "resume.spec.ts"],
+  testMatch: ["browser-mobile.spec.ts", "resume.spec.ts", "authoring-webgl-gamestate.spec.ts"],
   timeout: 180_000,
   retries: 0,
   workers: 1,

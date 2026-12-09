@@ -1,5 +1,6 @@
 package com.hiddenswitch.framework.graphql;
 
+
 public class AuthoringArtUploadPayload implements java.io.Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -18,7 +19,6 @@ public class AuthoringArtUploadPayload implements java.io.Serializable {
     public String getSha256() {
         return sha256;
     }
-
     public void setSha256(String sha256) {
         this.sha256 = sha256;
     }
@@ -26,18 +26,23 @@ public class AuthoringArtUploadPayload implements java.io.Serializable {
     public String getArtUrl() {
         return artUrl;
     }
-
     public void setArtUrl(String artUrl) {
         this.artUrl = artUrl;
     }
 
-    public static Builder builder() {
-        return new Builder();
+
+
+    public static AuthoringArtUploadPayload.Builder builder() {
+        return new AuthoringArtUploadPayload.Builder();
     }
 
     public static class Builder {
+
         private String sha256;
         private String artUrl;
+
+        public Builder() {
+        }
 
         public Builder setSha256(String sha256) {
             this.sha256 = sha256;
@@ -49,8 +54,10 @@ public class AuthoringArtUploadPayload implements java.io.Serializable {
             return this;
         }
 
+
         public AuthoringArtUploadPayload build() {
             return new AuthoringArtUploadPayload(sha256, artUrl);
         }
+
     }
 }

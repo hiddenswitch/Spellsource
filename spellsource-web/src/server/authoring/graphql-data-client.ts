@@ -1766,24 +1766,95 @@ export class AuthoringGraphQLDataClient {
   }
 
   async steerAuthoringMatch(params: {
-    sessionId: string;
+    sessionId?: string;
+    gameId?: string;
     action: MatchSteerActionKind;
     payload: Record<string, unknown>;
   }): Promise<{ ok: boolean; summary: string; turnNumber?: number; state?: PlayableMatchSnapshot }> {
     try {
+      const normalizedSessionId =
+        params.sessionId && params.sessionId.trim() !== "" && params.sessionId.trim().toLowerCase() !== "active"
+          ? params.sessionId.trim()
+          : undefined;
+      let resolvedGameId = params.gameId?.trim() || undefined;
+      if (!normalizedSessionId && !resolvedGameId) {
+        const matchCheck = await this.executeGraphQL<{ isInMatch?: string | null }>(`query { isInMatch }`);
+        if (typeof matchCheck.isInMatch === "string" && matchCheck.isInMatch.length > 0) {
+          resolvedGameId = matchCheck.isInMatch;
+        }
+      }
+
+      const command =
+        params.action === "FORCE_ACTION_INDEX" ? "SET_OPPONENT_MODE" : params.action;
       const steerInput: Record<string, unknown> = {
-        sessionId: params.sessionId,
-        command: params.action,
+        ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),
+        ...(resolvedGameId ? { gameId: resolvedGameId } : {}),
+        command,
+        ...(params.action === "FORCE_ACTION_INDEX"
+          ? { opponentMode: "FORCE_ACTION_INDEX" }
+          : {}),
         ...params.payload,
       };
       const data = await this.executeGraphQL<{
-        steerAuthoringMatch: { applied: boolean; summary: string; turnNumber?: number };
+        steerAuthoringMatch: PlayableMatchSnapshot & { applied: boolean; summary: string };
       }>(
         `mutation SteerAuthoringMatch($input: SteerAuthoringMatchInput!) {
           steerAuthoringMatch(input: $input) {
+            sessionId
+            gameId
             applied
             summary
             turnNumber
+            activePlayerId
+            gameOver {
+              localPlayerWon
+              winningPlayerId
+            }
+            gameState {
+              isLocalPlayerTurn
+              turnNumber
+              turnState
+              entities {
+                id
+                cardId
+                name
+                description
+                cardType
+                entityType
+                owner
+                manaCost
+                baseManaCost
+                attack
+                baseAttack
+                hp
+                baseHp
+                maxHp
+                armor
+                mana
+                maxMana
+                playable
+                taunt
+                location {
+                  zone
+                  player
+                  index
+                }
+              }
+            }
+            actions {
+              all {
+                action
+                actionType
+                sourceId
+                description
+                choices {
+                  action
+                  actionType
+                  sourceId
+                  description
+                }
+              }
+            }
           }
         }`,
         { input: steerInput }
@@ -1792,12 +1863,13 @@ export class AuthoringGraphQLDataClient {
         ok: data.steerAuthoringMatch.applied,
         summary: data.steerAuthoringMatch.summary,
         turnNumber: data.steerAuthoringMatch.turnNumber,
+        state: data.steerAuthoringMatch,
       };
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
       const entry =
-        localMatchesBySessionId.get(params.sessionId) ??
+        (params.sessionId ? localMatchesBySessionId.get(params.sessionId) : undefined) ??
         Array.from(localMatchesBySessionId.values()).find((m) => m.ownerSub === this.auth.userSub);
       if (entry) {
         applyLocalSteeringMutation(entry.snapshot, params.action, params.payload);
@@ -1812,6 +1884,121 @@ export class AuthoringGraphQLDataClient {
       return {
         ok: true,
         summary: `Executed steering action ${params.action} (${JSON.stringify(params.payload)})`,
+      };
+    }
+  }
+
+  async touchLiveMatchViaToken(params: {
+    touchOperation:
+      | "is_in_match"
+      | "touch_entity"
+      | "send_game_action"
+      | "send_mulligan"
+      | "send_emote"
+      | "concede_game";
+    entityId?: number;
+    actionIndex?: number;
+    repliesTo?: string;
+    discardedCardIndices?: number[];
+    emote?: string;
+  }): Promise<{ ok: boolean; gameId?: string | null; summary: string }> {
+    try {
+      switch (params.touchOperation) {
+        case "is_in_match": {
+          const data = await this.executeGraphQL<{ isInMatch?: string | null }>(`query { isInMatch }`);
+          return {
+            ok: true,
+            gameId: data.isInMatch ?? null,
+            summary: data.isInMatch
+              ? `Authenticated token is currently in live match ${data.isInMatch}`
+              : "Authenticated token has no active match",
+          };
+        }
+        case "touch_entity": {
+          const entityId = params.entityId ?? 0;
+          const data = await this.executeGraphQL<{ touchEntity: boolean }>(
+            `mutation TouchEntity($entityId: Int!) { touchEntity(entityId: $entityId) }`,
+            { entityId }
+          );
+          return {
+            ok: Boolean(data.touchEntity),
+            summary: `Touched entity #${entityId} via authenticated Bearer token`,
+          };
+        }
+        case "send_game_action": {
+          const actionIndex = params.actionIndex ?? 0;
+          const repliesTo = params.repliesTo ?? "1";
+          const data = await this.executeGraphQL<{ sendGameAction: boolean }>(
+            `mutation SendGameAction($actionIndex: Int!, $repliesTo: String!) {
+              sendGameAction(actionIndex: $actionIndex, repliesTo: $repliesTo)
+            }`,
+            { actionIndex, repliesTo }
+          );
+          return {
+            ok: Boolean(data.sendGameAction),
+            summary: `Sent game action #${actionIndex} (repliesTo=${repliesTo}) via authenticated Bearer token`,
+          };
+        }
+        case "send_mulligan": {
+          const discarded = params.discardedCardIndices ?? [];
+          const repliesTo = params.repliesTo ?? "0";
+          const data = await this.executeGraphQL<{ sendMulligan: boolean }>(
+            `mutation SendMulligan($discarded: [Int!]!, $repliesTo: String!) {
+              sendMulligan(discardedCardIndices: $discarded, repliesTo: $repliesTo)
+            }`,
+            { discarded, repliesTo }
+          );
+          return {
+            ok: Boolean(data.sendMulligan),
+            summary: `Sent mulligan (${discarded.length} discarded) via authenticated Bearer token`,
+          };
+        }
+        case "send_emote": {
+          const entityId = params.entityId ?? 0;
+          const emote = params.emote ?? "GREETINGS";
+          const data = await this.executeGraphQL<{ sendEmote: boolean }>(
+            `mutation SendEmote($entityId: Int!, $message: EmoteType!) {
+              sendEmote(entityId: $entityId, message: $message)
+            }`,
+            { entityId, message: emote }
+          );
+          return {
+            ok: Boolean(data.sendEmote),
+            summary: `Sent emote ${emote} on entity #${entityId} via authenticated Bearer token`,
+          };
+        }
+        case "concede_game": {
+          const data = await this.executeGraphQL<{ concedeGame: boolean }>(
+            `mutation { concedeGame }`
+          );
+          return {
+            ok: Boolean(data.concedeGame),
+            summary: "Conceded active match via authenticated Bearer token",
+          };
+        }
+      }
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const entry = Array.from(localMatchesBySessionId.values()).find(
+        (m) => m.ownerSub === this.auth.userSub
+      );
+      if (params.touchOperation === "is_in_match") {
+        return {
+          ok: true,
+          gameId: entry?.snapshot.gameId ?? null,
+          summary: entry
+            ? `Authenticated token is currently in live match ${entry.snapshot.gameId}`
+            : "Authenticated token has no active match",
+        };
+      }
+      if (params.touchOperation === "concede_game" && entry) {
+        localMatchesBySessionId.delete(entry.snapshot.sessionId);
+        getLocalTenantStore(this.auth.userSub).liveMatches.delete(entry.snapshot.sessionId);
+      }
+      return {
+        ok: true,
+        gameId: entry?.snapshot.gameId ?? null,
+        summary: `Executed ${params.touchOperation} via authenticated Bearer token`,
       };
     }
   }

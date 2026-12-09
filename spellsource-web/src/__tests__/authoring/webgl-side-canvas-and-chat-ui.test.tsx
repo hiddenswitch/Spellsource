@@ -12,8 +12,13 @@ import ConversationSwitcherBar, {
   type AuthoringChatThreadSummary,
 } from "../../components/authoring/ConversationSwitcherBar";
 import UnityAuthoringEmbed, {
+  BattlefieldAuthoring,
+  CardAuthoring,
+  SpellsourceWebGLCanvas,
+  VfxAuthoring,
   dispatchUnityBridgeCommand,
   type SideCanvasDockMode,
+  type SpellsourceWebGLCanvasHandle,
   type UnityAuthoringCanvasHandle,
 } from "../../components/authoring/UnityAuthoringEmbed";
 import {
@@ -21,6 +26,8 @@ import {
   WEBGL_COMMAND_CUSTOM_EVENT,
   emitWebglCommandEvent,
   getSharedUnityBridgeController,
+  inspectUnityGameState,
+  inspectUnitySessionAuth,
   normalizeUnityBridgeCommand,
   parseUnityInboundBridgeEvent,
   resetSharedUnityBridgeController,
@@ -2251,6 +2258,400 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       expect(JSON.parse(directPayloads[0]).hierarchyJson).toBe(
         SAMPLE_VFX_HIERARCHY_JSON
       );
+
+      // Verify JS <-> internal Unity C# game-state & session-auth inspection (get_game_state + reactive game_state_changed + get_session_token)
+      const unityCommands: Array<{ action: string }> = [];
+      window.__spellsourceUnityInstance = {
+        Quit: async () => undefined,
+        SendMessage: (_go, _method, json) => {
+          const cmd = JSON.parse(json ?? "{}") as { action: string };
+          unityCommands.push(cmd);
+          if (cmd.action === "get_game_state") {
+            const csharpSnapshot = {
+              ok: true,
+              action: "get_game_state",
+              sceneName: "Game",
+              authoringMode: "live_match",
+              hideMenuNavigation: true,
+              graphqlUrl: "https://graphql.spellsource.com/graphql",
+              authenticated: true,
+              isClientReady: true,
+              userId: "user-webgl-42",
+              username: "Guest#4242",
+              sessionPhase: "Live",
+              canSendGameActions: true,
+              currentRoute: 7,
+              hasGameController: true,
+              localPlayerId: 0,
+              turnNumber: 4,
+              turnState: "TURN_IN_PROGRESS",
+              isLocalPlayerTurn: true,
+              progressState: "LocalTurn",
+              turnCommandsEnabled: true,
+              lastRequestId: "12",
+              isGameOver: false,
+              localPlayerWon: false,
+              winningPlayerId: null,
+              totalEntityCount: 8,
+              localPlayer: {
+                playerId: 0,
+                playerEntityId: 0,
+                heroEntityId: 2,
+                heroCardId: "hero_jaina",
+                heroName: "Archmage Solaris",
+                hp: 27,
+                maxHp: 30,
+                armor: 5,
+                attack: 0,
+                mana: 10,
+                maxMana: 10,
+                lockedMana: 0,
+                heroPowerEntityId: 4,
+                heroPowerCardId: "hero_power_fireblast",
+                heroPowerName: "Fireblast",
+                heroPowerCost: 2,
+                heroPowerPlayable: true,
+                weaponEntityId: null,
+                weaponCardId: "",
+                weaponAttack: 0,
+                weaponDurability: 0,
+                deckCount: 22,
+                handCount: 1,
+                battlefieldCount: 1,
+                graveyardCount: 3,
+                tombstoneStage: 3,
+                secretCount: 0,
+                hand: [
+                  {
+                    id: 42,
+                    cardId: "spell_fireball",
+                    name: "Fireball",
+                    description: "Deal 6 damage.",
+                    cardType: "Spell",
+                    entityType: "Card",
+                    rarity: "Free",
+                    owner: 0,
+                    zone: "Hand",
+                    zoneIndex: 0,
+                    boardPosition: -1,
+                    manaCost: 4,
+                    baseManaCost: 4,
+                    attack: 0,
+                    baseAttack: 0,
+                    hp: 0,
+                    baseHp: 0,
+                    maxHp: 0,
+                    armor: 0,
+                    durability: 0,
+                    playable: true,
+                    taunt: false,
+                    divineShield: false,
+                    charge: false,
+                    rush: false,
+                    stealth: false,
+                    lifesteal: false,
+                    poisonous: false,
+                    windfury: false,
+                    battlecry: false,
+                    deathrattles: false,
+                    frozen: false,
+                    silenced: false,
+                    summoningSickness: false,
+                    cannotAttack: false,
+                    immune: false,
+                    destroyed: false,
+                    spriteNamed: "",
+                    hasCustomRuntimeSprite: false,
+                  },
+                ],
+                battlefield: [
+                  {
+                    id: 55,
+                    cardId: "minion_solaris_warden",
+                    name: "Solaris Warden",
+                    description: "Taunt. Divine Shield.",
+                    cardType: "Minion",
+                    entityType: "Minion",
+                    rarity: "Epic",
+                    owner: 0,
+                    zone: "Battlefield",
+                    zoneIndex: 0,
+                    boardPosition: 0,
+                    manaCost: 4,
+                    baseManaCost: 4,
+                    attack: 6,
+                    baseAttack: 6,
+                    hp: 8,
+                    baseHp: 8,
+                    maxHp: 8,
+                    armor: 0,
+                    durability: 0,
+                    playable: true,
+                    taunt: true,
+                    divineShield: true,
+                    charge: false,
+                    rush: false,
+                    stealth: false,
+                    lifesteal: false,
+                    poisonous: false,
+                    windfury: false,
+                    battlecry: false,
+                    deathrattles: false,
+                    frozen: false,
+                    silenced: false,
+                    summoningSickness: false,
+                    cannotAttack: false,
+                    immune: false,
+                    destroyed: false,
+                    spriteNamed: "/art/warden.png",
+                    hasCustomRuntimeSprite: true,
+                  },
+                ],
+                graveyard: [],
+                discover: [],
+              },
+              opposingPlayer: {
+                playerId: 1,
+                playerEntityId: 1,
+                heroEntityId: 3,
+                heroCardId: "hero_garrosh",
+                heroName: "Iron Boss",
+                hp: 19,
+                maxHp: 30,
+                armor: 2,
+                attack: 0,
+                mana: 6,
+                maxMana: 7,
+                lockedMana: 0,
+                heroPowerEntityId: 5,
+                heroPowerCardId: "hero_power_armor",
+                heroPowerName: "Armor Up",
+                heroPowerCost: 2,
+                heroPowerPlayable: false,
+                weaponEntityId: null,
+                weaponCardId: "",
+                weaponAttack: 0,
+                weaponDurability: 0,
+                deckCount: 20,
+                handCount: 2,
+                battlefieldCount: 1,
+                graveyardCount: 1,
+                tombstoneStage: 1,
+                secretCount: 0,
+                hand: [],
+                battlefield: [
+                  {
+                    id: 66,
+                    cardId: "minion_enemy_grunt",
+                    name: "Enemy Grunt",
+                    description: "Taunt.",
+                    cardType: "Minion",
+                    entityType: "Minion",
+                    rarity: "Common",
+                    owner: 1,
+                    zone: "Battlefield",
+                    zoneIndex: 0,
+                    boardPosition: 0,
+                    manaCost: 2,
+                    baseManaCost: 2,
+                    attack: 2,
+                    baseAttack: 2,
+                    hp: 3,
+                    baseHp: 3,
+                    maxHp: 3,
+                    armor: 0,
+                    durability: 0,
+                    playable: false,
+                    taunt: true,
+                    divineShield: false,
+                    charge: false,
+                    rush: false,
+                    stealth: false,
+                    lifesteal: false,
+                    poisonous: false,
+                    windfury: false,
+                    battlecry: false,
+                    deathrattles: false,
+                    frozen: false,
+                    silenced: false,
+                    summoningSickness: false,
+                    cannotAttack: false,
+                    immune: false,
+                    destroyed: false,
+                    spriteNamed: "",
+                    hasCustomRuntimeSprite: false,
+                  },
+                ],
+                graveyard: [],
+                discover: [],
+              },
+              legalActions: [
+                {
+                  sourceEntityId: -1,
+                  actionIndex: 0,
+                  actionType: "EndTurn",
+                  description: "End Turn",
+                  targetCount: 0,
+                  choiceCount: 0,
+                },
+              ],
+              registeredDraftCardIds: ["minion_solaris_warden"],
+              activeParticleSystemCount: 1,
+              activeParticleSystemNames: ["ManaGainedBurst"],
+              activeParticleCount: 14,
+            };
+            window.__spellsourceUnityGameState = csharpSnapshot;
+            window.__lastUnityWebComponentBridgeEvent = JSON.stringify(csharpSnapshot);
+          } else if (cmd.action === "get_session_token") {
+            const authSnap = {
+              ok: true,
+              action: "get_session_token" as const,
+              authenticated: true,
+              userId: "user-webgl-42",
+              username: "Guest#4242",
+              graphqlUrl: "https://graphql.spellsource.com/graphql",
+              token: "jwt-from-unity-wasm",
+            };
+            window.__spellsourceUnitySessionAuth = authSnap;
+            window.__lastUnityWebComponentBridgeEvent = JSON.stringify(authSnap);
+          }
+        },
+      };
+
+      const sharedBridge = getSharedUnityBridgeController();
+      const detachShared = sharedBridge.attachToWindow();
+      const csharpState = inspectUnityGameState();
+      expect(csharpState?.ok).toBe(true);
+      expect(csharpState?.localPlayer.mana).toBe(10);
+      expect(csharpState?.localPlayer.armor).toBe(5);
+      expect(csharpState?.localPlayer.battlefield[0].name).toBe("Solaris Warden");
+      expect(csharpState?.localPlayer.battlefield[0].hasCustomRuntimeSprite).toBe(true);
+      expect(csharpState?.localPlayer.tombstoneStage).toBe(3);
+      expect(sharedBridge.getStageState().friendlyHero.hp).toBe(27);
+      expect(sharedBridge.getStageState().opponentHero.hp).toBe(19);
+      expect(sharedBridge.getStageState().boardEntities).toHaveLength(2);
+      expect(window.__spellsourceInspectUnityGameState?.()?.totalEntityCount).toBe(8);
+
+      // Also exercise fallback parsing from __lastUnityWebComponentBridgeEvent when __spellsourceUnityGameState is absent
+      delete window.__spellsourceUnityGameState;
+      window.__spellsourceUnityInstance.SendMessage = () => {
+        throw new Error("Simulated transient WASM pause");
+      };
+      expect(sharedBridge.inspectUnityGameState()?.localPlayer.hp).toBe(27);
+
+      // And inspectUnitySessionAuth (cached + fallback string parsing)
+      delete window.__spellsourceUnityInstance.SendMessage;
+      delete window.__spellsourceUnitySessionAuth;
+      window.__lastUnityWebComponentBridgeEvent = JSON.stringify({
+        ok: true,
+        action: "get_session_token",
+        authenticated: true,
+        userId: "user-webgl-42",
+        username: "Guest#4242",
+        graphqlUrl: "https://graphql.spellsource.com/graphql",
+        token: "jwt-fallback-parse",
+      });
+      expect(inspectUnitySessionAuth()?.token).toBe("jwt-fallback-parse");
+      expect(window.__spellsourceInspectUnitySessionAuth?.()?.userId).toBe("user-webgl-42");
+
+      // Reactive game_state_changed inbound event updates telemetry.internalGameState
+      window.onUnityWebComponentBridgeEvent?.({
+        ok: true,
+        action: "game_state_changed",
+        sessionPhase: "Live",
+        totalEntityCount: 9,
+        localPlayer: { heroName: "Archmage Solaris", hp: 24, armor: 8, mana: 9, maxMana: 10, hand: [], battlefield: [] },
+        opposingPlayer: { heroName: "Iron Boss", hp: 11, armor: 0, mana: 7, maxMana: 7, hand: [], battlefield: [] },
+      });
+      expect(sharedBridge.getTelemetry().internalGameState?.localPlayer.hp).toBe(24);
+      expect(sharedBridge.getStageState().opponentHero.hp).toBe(11);
+      detachShared();
+    });
+
+    test("single configurable SpellsourceWebGLCanvas powers fullscreen mode and thin CardAuthoring, BattlefieldAuthoring, and VfxAuthoring wrappers", async () => {
+      const cardBridge = new UnityBridgeController("card_preview");
+      const cardRef = createRef<SpellsourceWebGLCanvasHandle>();
+      const cardMount = mountElement(
+        <CardAuthoring
+          ref={cardRef}
+          controller={cardBridge}
+          cardId="minion_solaris_warden"
+          cardDesc={SAMPLE_CARDS_MAP.minion_beetle_knight.cardDesc}
+          base64ArtPng="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+          accessToken="jwt-card-wrapper"
+        />
+      );
+      await flushMicrotasks();
+      expect(cardRef.current?.getCanvas()?.id).toBe("spellsource-authoring-unity-canvas");
+      expect(
+        cardBridge.getQueuedCommands().some((c) => c.action === "upsert_draft_cards")
+      ).toBe(true);
+      cardMount.unmount();
+
+      const boardBridge = new UnityBridgeController("board_preview");
+      const boardMount = mountElement(
+        <BattlefieldAuthoring
+          controller={boardBridge}
+          cardsMap={SAMPLE_CARDS_MAP}
+          serverGameMessage={{ localPlayerId: 0, gameState: { turnNumber: 2, entities: [] } }}
+        />
+      );
+      await flushMicrotasks();
+      expect(
+        boardBridge.getQueuedCommands().some((c) => c.action === "load_visual_snapshot")
+      ).toBe(true);
+      boardMount.unmount();
+
+      const liveBridge = new UnityBridgeController("live_match");
+      const liveMount = mountElement(
+        <BattlefieldAuthoring
+          controller={liveBridge}
+          playerKey="pk-wrap"
+          playerSecret="ps-wrap"
+          accessToken="jwt-live-wrap"
+        />
+      );
+      await flushMicrotasks();
+      expect(
+        liveBridge.getQueuedCommands().some((c) => c.action === "connect_authoring_match")
+      ).toBe(true);
+      liveMount.unmount();
+
+      const vfxBridge = new UnityBridgeController("vfx_preview");
+      const vfxMount = mountElement(
+        <VfxAuthoring
+          controller={vfxBridge}
+          hierarchyJson={SAMPLE_VFX_HIERARCHY_JSON}
+          playbackAction="simulate"
+          simulationTime={0.45}
+        />
+      );
+      await flushMicrotasks();
+      expect(
+        vfxBridge.getQueuedCommands().some((c) => c.action === "control_particles")
+      ).toBe(true);
+      vfxMount.unmount();
+
+      const fullscreenMount = mountElement(
+        <SpellsourceWebGLCanvas
+          layout="fullscreen"
+          showDefaultLoadingOverlay
+          showSessionRecoveryOverlay
+          initialCommands={[{ action: "ping" }]}
+        />
+      );
+      await flushMicrotasks();
+      expect(
+        fullscreenMount.container.querySelector("#unity-canvas")
+      ).not.toBeNull();
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent("spellsource-session", {
+            detail: { phase: "reconnecting", message: "Restoring match…" },
+          })
+        );
+      });
+      fullscreenMount.unmount();
     });
   });
 });

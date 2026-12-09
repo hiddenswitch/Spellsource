@@ -10,6 +10,10 @@ export type UnityBridgeAction =
   | "upsert_draft_cards"
   | "connect_authoring_match"
   | "load_visual_snapshot"
+  | "get_game_state"
+  | "get_session_token"
+  | "submit_game_action"
+  | "submit_mulligan"
   | "render_scene_dom"
   | "clear_scene_dom"
   | "step_scene_dom"
@@ -45,10 +49,141 @@ export interface UnityInboundBridgeEvent {
   payload: Record<string, unknown>;
 }
 
+export interface UnityInternalEntitySnapshot {
+  id: number;
+  cardId: string;
+  name: string;
+  description: string;
+  cardType: string;
+  entityType: string;
+  rarity: string;
+  owner: number;
+  zone: string;
+  zoneIndex: number;
+  boardPosition: number;
+  manaCost: number;
+  baseManaCost: number;
+  attack: number;
+  baseAttack: number;
+  hp: number;
+  baseHp: number;
+  maxHp: number;
+  armor: number;
+  durability: number;
+  playable: boolean;
+  taunt: boolean;
+  divineShield: boolean;
+  charge: boolean;
+  rush: boolean;
+  stealth: boolean;
+  lifesteal: boolean;
+  poisonous: boolean;
+  windfury: boolean;
+  battlecry: boolean;
+  deathrattles: boolean;
+  frozen: boolean;
+  silenced: boolean;
+  summoningSickness: boolean;
+  cannotAttack: boolean;
+  immune: boolean;
+  destroyed: boolean;
+  spriteNamed: string;
+  hasCustomRuntimeSprite: boolean;
+}
+
+export interface UnityInternalPlayerSnapshot {
+  playerId: number;
+  playerEntityId: number | null;
+  heroEntityId: number | null;
+  heroCardId: string;
+  heroName: string;
+  hp: number;
+  maxHp: number;
+  armor: number;
+  attack: number;
+  mana: number;
+  maxMana: number;
+  lockedMana: number;
+  heroPowerEntityId: number | null;
+  heroPowerCardId: string;
+  heroPowerName: string;
+  heroPowerCost: number;
+  heroPowerPlayable: boolean;
+  weaponEntityId: number | null;
+  weaponCardId: string;
+  weaponAttack: number;
+  weaponDurability: number;
+  deckCount: number;
+  handCount: number;
+  battlefieldCount: number;
+  graveyardCount: number;
+  tombstoneStage: number;
+  secretCount: number;
+  hand: UnityInternalEntitySnapshot[];
+  battlefield: UnityInternalEntitySnapshot[];
+  graveyard: UnityInternalEntitySnapshot[];
+  discover: UnityInternalEntitySnapshot[];
+}
+
+export interface UnityInternalLegalActionSnapshot {
+  sourceEntityId: number;
+  actionIndex: number;
+  actionType: string;
+  description: string;
+  targetCount: number;
+  choiceCount: number;
+}
+
+export interface UnityInternalGameState {
+  ok: boolean;
+  action: string;
+  sceneName: string;
+  authoringMode: string;
+  hideMenuNavigation: boolean;
+  graphqlUrl: string;
+  authenticated: boolean;
+  isClientReady: boolean;
+  userId: string;
+  username: string;
+  sessionPhase: string;
+  canSendGameActions: boolean;
+  currentRoute: number;
+  hasGameController: boolean;
+  localPlayerId: number;
+  turnNumber: number;
+  turnState: string;
+  isLocalPlayerTurn: boolean;
+  progressState: string;
+  turnCommandsEnabled: boolean;
+  lastRequestId: string;
+  isGameOver: boolean;
+  localPlayerWon: boolean;
+  winningPlayerId: number | null;
+  totalEntityCount: number;
+  localPlayer: UnityInternalPlayerSnapshot;
+  opposingPlayer: UnityInternalPlayerSnapshot;
+  legalActions: UnityInternalLegalActionSnapshot[];
+  registeredDraftCardIds: string[];
+  activeParticleSystemCount: number;
+  activeParticleSystemNames: string[];
+  activeParticleCount: number;
+}
+
+export interface UnitySessionAuthSnapshot {
+  ok: boolean;
+  action: "get_session_token";
+  authenticated: boolean;
+  userId: string;
+  username: string;
+  graphqlUrl: string;
+  token: string;
+}
+
 export interface UnityBridgeTelemetry {
   ready: boolean;
   activeMode: UnityAuthoringMode;
   lastBridgeEvent: UnityInboundBridgeEvent | null;
+  internalGameState: UnityInternalGameState | null;
   spriteMeasurements: UnitySpriteMeasurement | null;
   fps: number | null;
   matchConnected: boolean;
@@ -136,6 +271,11 @@ interface WindowMultiplexerState {
 declare global {
   interface Window {
     __spellsourceUnityInstance?: SpellsourceUnityInstance;
+    __lastUnityWebComponentBridgeEvent?: unknown;
+    __spellsourceUnityGameState?: UnityInternalGameState;
+    __spellsourceUnitySessionAuth?: UnitySessionAuthSnapshot;
+    __spellsourceInspectUnityGameState?: () => UnityInternalGameState | null;
+    __spellsourceInspectUnitySessionAuth?: () => UnitySessionAuthSnapshot | null;
     onUnityWebComponentBridgeEvent?: RawBridgeEventListener;
     __spellsourceUnityBridgeMux?: WindowMultiplexerState;
   }
@@ -421,6 +561,7 @@ export class UnityBridgeController {
 
   private activeMode: UnityAuthoringMode;
   private lastBridgeEvent: UnityInboundBridgeEvent | null = null;
+  private internalGameState: UnityInternalGameState | null = null;
   private spriteMeasurements: UnitySpriteMeasurement | null = null;
   private fps: number | null = null;
   private matchConnected = false;
@@ -446,6 +587,8 @@ export class UnityBridgeController {
     const unsubBridge = subscribeWindowBridgeEvents((raw) => {
       this.handleInboundBridgeEvent(raw);
     }, win);
+    win.__spellsourceInspectUnityGameState = () => this.inspectUnityGameState(win);
+    win.__spellsourceInspectUnitySessionAuth = () => this.inspectUnitySessionAuth(win);
 
     const onCustomCommand = (ev: Event) => {
       const detail = (ev as CustomEvent<unknown>).detail;
@@ -607,6 +750,15 @@ export class UnityBridgeController {
     }
 
     if (
+      normalizedType === "get_game_state" ||
+      normalizedType === "game_state_changed" ||
+      payload.action === "get_game_state" ||
+      payload.action === "game_state_changed"
+    ) {
+      this.applyInternalGameStatePayload(payload);
+    }
+
+    if (
       normalizedType === "sprite_measurements" ||
       normalizedType === "spritemeasurements" ||
       (payload.spriteMeasurements && typeof payload.spriteMeasurements === "object")
@@ -680,11 +832,201 @@ export class UnityBridgeController {
     return this.queue.map((cmd) => ({ ...cmd }));
   }
 
+  public inspectUnityGameState(targetWindow?: Window): UnityInternalGameState | null {
+    const win = targetWindow ?? (typeof window !== "undefined" ? window : undefined);
+    const target = this.resolveSendTarget() ?? win?.__spellsourceUnityInstance ?? null;
+    if (target && typeof target.SendMessage === "function") {
+      try {
+        target.SendMessage(
+          "UnityWebComponentBridge",
+          "ExecuteBridgeCommandJson",
+          JSON.stringify({ action: "get_game_state" })
+        );
+        this.dispatchedCount += 1;
+      } catch {
+        // Fall through to latest cached state if WASM bridge is still booting
+      }
+    }
+    if (win?.__spellsourceUnityGameState?.ok) {
+      this.applyInternalGameStatePayload(
+        win.__spellsourceUnityGameState as unknown as Record<string, unknown>
+      );
+      this.notifySubscribers();
+      return this.internalGameState;
+    }
+    const raw = win?.__lastUnityWebComponentBridgeEvent;
+    if (raw) {
+      const parsedObj =
+        typeof raw === "string"
+          ? (() => {
+              try {
+                return JSON.parse(raw) as Record<string, unknown>;
+              } catch {
+                return null;
+              }
+            })()
+          : (raw as Record<string, unknown>);
+      if (
+        parsedObj &&
+        parsedObj.ok === true &&
+        (parsedObj.action === "get_game_state" || parsedObj.action === "game_state_changed")
+      ) {
+        this.applyInternalGameStatePayload(parsedObj);
+        this.notifySubscribers();
+      }
+    }
+    return this.internalGameState;
+  }
+
+  public inspectUnitySessionAuth(targetWindow?: Window): UnitySessionAuthSnapshot | null {
+    const win = targetWindow ?? (typeof window !== "undefined" ? window : undefined);
+    const target = this.resolveSendTarget() ?? win?.__spellsourceUnityInstance ?? null;
+    if (target && typeof target.SendMessage === "function") {
+      try {
+        target.SendMessage(
+          "UnityWebComponentBridge",
+          "ExecuteBridgeCommandJson",
+          JSON.stringify({ action: "get_session_token" })
+        );
+        this.dispatchedCount += 1;
+      } catch {
+        // Ignore if WASM bridge is not ready yet
+      }
+    }
+    if (win?.__spellsourceUnitySessionAuth?.ok) {
+      return win.__spellsourceUnitySessionAuth;
+    }
+    const raw = win?.__lastUnityWebComponentBridgeEvent;
+    if (!raw) return null;
+    try {
+      const parsedObj =
+        typeof raw === "string"
+          ? (JSON.parse(raw) as Record<string, unknown>)
+          : (raw as Record<string, unknown>);
+      if (parsedObj.ok === true && parsedObj.action === "get_session_token") {
+        return parsedObj as unknown as UnitySessionAuthSnapshot;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private applyInternalGameStatePayload(payload: Record<string, unknown>): void {
+    const state = payload as unknown as UnityInternalGameState;
+    this.internalGameState = state;
+    const isLive =
+      state.sessionPhase === "Live" ||
+      (typeof state.totalEntityCount === "number" && state.totalEntityCount > 0);
+    if (isLive) {
+      this.matchConnected = true;
+      this.stage = {
+        ...this.stage,
+        match: {
+          ...this.stage.match,
+          connecting: false,
+          connected: true,
+        },
+      };
+    }
+    if (state.localPlayer && typeof state.localPlayer === "object") {
+      this.stage.friendlyHero = {
+        name: state.localPlayer.heroName || this.stage.friendlyHero.name,
+        hp: typeof state.localPlayer.hp === "number" ? state.localPlayer.hp : this.stage.friendlyHero.hp,
+        armor:
+          typeof state.localPlayer.armor === "number"
+            ? state.localPlayer.armor
+            : this.stage.friendlyHero.armor,
+        mana:
+          typeof state.localPlayer.mana === "number"
+            ? state.localPlayer.mana
+            : this.stage.friendlyHero.mana,
+        maxMana:
+          typeof state.localPlayer.maxMana === "number"
+            ? state.localPlayer.maxMana
+            : this.stage.friendlyHero.maxMana,
+      };
+      if (Array.isArray(state.localPlayer.hand)) {
+        this.stage.stagedCards = state.localPlayer.hand.map((c) => ({
+          id: String(c.id ?? c.cardId),
+          name: c.name || c.cardId,
+          cardType: c.cardType || "CARD",
+          zone: "HAND",
+          owner: 0,
+          manaCost: c.manaCost,
+          attack: c.attack,
+          hp: c.hp,
+          taunt: c.taunt,
+          description: c.description,
+          spriteNamed: c.spriteNamed,
+        }));
+      }
+    }
+    if (state.opposingPlayer && typeof state.opposingPlayer === "object") {
+      this.stage.opponentHero = {
+        name: state.opposingPlayer.heroName || this.stage.opponentHero.name,
+        hp:
+          typeof state.opposingPlayer.hp === "number"
+            ? state.opposingPlayer.hp
+            : this.stage.opponentHero.hp,
+        armor:
+          typeof state.opposingPlayer.armor === "number"
+            ? state.opposingPlayer.armor
+            : this.stage.opponentHero.armor,
+        mana:
+          typeof state.opposingPlayer.mana === "number"
+            ? state.opposingPlayer.mana
+            : this.stage.opponentHero.mana,
+        maxMana:
+          typeof state.opposingPlayer.maxMana === "number"
+            ? state.opposingPlayer.maxMana
+            : this.stage.opponentHero.maxMana,
+      };
+    }
+    const localBoard = Array.isArray(state.localPlayer?.battlefield)
+      ? state.localPlayer.battlefield
+      : [];
+    const oppBoard = Array.isArray(state.opposingPlayer?.battlefield)
+      ? state.opposingPlayer.battlefield
+      : [];
+    if (localBoard.length > 0 || oppBoard.length > 0) {
+      this.stage.boardEntities = [
+        ...oppBoard.map((m) => ({
+          id: String(m.id ?? m.cardId),
+          name: m.name || m.cardId,
+          cardType: m.cardType || "MINION",
+          zone: "BATTLEFIELD" as const,
+          owner: 1 as const,
+          manaCost: m.manaCost,
+          attack: m.attack,
+          hp: m.hp,
+          taunt: m.taunt,
+          description: m.description,
+          spriteNamed: m.spriteNamed,
+        })),
+        ...localBoard.map((m) => ({
+          id: String(m.id ?? m.cardId),
+          name: m.name || m.cardId,
+          cardType: m.cardType || "MINION",
+          zone: "BATTLEFIELD" as const,
+          owner: 0 as const,
+          manaCost: m.manaCost,
+          attack: m.attack,
+          hp: m.hp,
+          taunt: m.taunt,
+          description: m.description,
+          spriteNamed: m.spriteNamed,
+        })),
+      ];
+    }
+  }
+
   public getTelemetry(): UnityBridgeTelemetry {
     return {
       ready: this.ready,
       activeMode: this.activeMode,
       lastBridgeEvent: this.lastBridgeEvent,
+      internalGameState: this.internalGameState,
       spriteMeasurements: this.spriteMeasurements
         ? { ...this.spriteMeasurements }
         : null,
@@ -722,6 +1064,7 @@ export class UnityBridgeController {
     this.dispatchedCount = 0;
     this.activeMode = initialMode;
     this.lastBridgeEvent = null;
+    this.internalGameState = null;
     this.spriteMeasurements = null;
     this.fps = null;
     this.matchConnected = false;
@@ -1060,4 +1403,12 @@ export function emitWebglCommandEvent(
   }
   const event = new CustomEvent(WEBGL_COMMAND_CUSTOM_EVENT, { detail: payload });
   return win.dispatchEvent(event);
+}
+
+export function inspectUnityGameState(targetWindow?: Window): UnityInternalGameState | null {
+  return getSharedUnityBridgeController().inspectUnityGameState(targetWindow);
+}
+
+export function inspectUnitySessionAuth(targetWindow?: Window): UnitySessionAuthSnapshot | null {
+  return getSharedUnityBridgeController().inspectUnitySessionAuth(targetWindow);
 }

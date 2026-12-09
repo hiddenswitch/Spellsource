@@ -16,24 +16,53 @@ import type {
   SnapshotCompatibilityMode,
 } from "../../lib/authoring-types";
 import { graphqlHost } from "../../lib/config";
-import { resolveLegacyBuild, type UnityBuild } from "../../lib/webgl-build";
+import SpellsourceWebGLCanvas, {
+  BattlefieldAuthoring,
+  CardAuthoring,
+  VfxAuthoring,
+  type BattlefieldAuthoringProps,
+  type CardAuthoringProps,
+  type SpellsourceWebGLCanvasHandle,
+  type SpellsourceWebGLCanvasProps,
+  type VfxAuthoringProps,
+} from "../webgl/SpellsourceWebGLCanvas";
 import {
   UnityBridgeController,
   getSharedUnityBridgeController,
+  inspectUnityGameState,
+  inspectUnitySessionAuth,
   normalizeUnityBridgeCommand,
   type NormalizedUnityBridgeCommand,
   type SpellsourceUnityInstance,
   type UnityAuthoringMode,
   type UnityBridgeTelemetry,
+  type UnityInternalGameState,
+  type UnitySessionAuthSnapshot,
   type UnityStageMirrorState,
 } from "./UnityBridgeController";
 
+export {
+  BattlefieldAuthoring,
+  CardAuthoring,
+  SpellsourceWebGLCanvas,
+  VfxAuthoring,
+  inspectUnityGameState,
+  inspectUnitySessionAuth,
+};
+
 export type {
+  BattlefieldAuthoringProps,
+  CardAuthoringProps,
   NormalizedUnityBridgeCommand,
   SpellsourceUnityInstance,
+  SpellsourceWebGLCanvasHandle,
+  SpellsourceWebGLCanvasProps,
   UnityAuthoringMode,
   UnityBridgeTelemetry,
+  UnityInternalGameState,
+  UnitySessionAuthSnapshot,
   UnityStageMirrorState,
+  VfxAuthoringProps,
 };
 
 export type SideCanvasDockMode = "docked" | "maximized" | "collapsed";
@@ -50,39 +79,12 @@ export interface UnityAuthoringCanvasHandle {
   getTelemetry: () => UnityBridgeTelemetry;
   getQueuedCommands: () => NormalizedUnityBridgeCommand[];
   getStageState: () => UnityStageMirrorState;
+  inspectUnityGameState: () => UnityInternalGameState | null;
+  inspectUnitySessionAuth: () => UnitySessionAuthSnapshot | null;
 }
 
 const FALLBACK_STAGE_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
-
-async function resolveUnityBuild(): Promise<UnityBuild> {
-  const legacy = process.env.NEXT_PUBLIC_SPELLSOURCE_WEBGL_INDEX;
-  if (legacy) return resolveLegacyBuild(legacy);
-  const response = await fetch("/api/webgl/build", { cache: "no-store" });
-  if (!response.ok) {
-    throw new Error("Unity WebGL build endpoint (/api/webgl/build) is currently offline.");
-  }
-  return response.json();
-}
-
-function loadLoaderScriptOnce(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (window.createUnityInstance) {
-      resolve();
-      return;
-    }
-    const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = src;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`Failed to load Unity loader ${src}`));
-    document.body.appendChild(script);
-  });
-}
 
 /**
  * Dispatches a normalized command to the active UnityBridgeController (queueing
@@ -310,6 +312,8 @@ export const UnityAuthoringEmbed = forwardRef<
       getTelemetry: () => bridge.getTelemetry(),
       getQueuedCommands: () => bridge.getQueuedCommands(),
       getStageState: () => bridge.getStageState(),
+      inspectUnityGameState: () => bridge.inspectUnityGameState(),
+      inspectUnitySessionAuth: () => bridge.inspectUnitySessionAuth(),
     }),
     [bridge, captureScreenshotDataUrl, sendCommand]
   );
@@ -343,65 +347,6 @@ export const UnityAuthoringEmbed = forwardRef<
       hideMenuNavigation: authoringMode !== "live_match",
     });
   }, [bridge, accessToken, authoringMode]);
-
-  // Mount Unity WebGL WASM instance ONCE and keep warm across mode & tab changes
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    let cancelled = false;
-
-    (async () => {
-      try {
-        const build = await resolveUnityBuild();
-        if (cancelled) return;
-        await loadLoaderScriptOnce(build.loaderUrl);
-        if (cancelled || !window.createUnityInstance) return;
-
-        const rawInstance = await window.createUnityInstance(
-          canvas,
-          {
-            arguments: [],
-            devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-            dataUrl: build.dataUrl,
-            frameworkUrl: build.frameworkUrl,
-            codeUrl: build.codeUrl,
-            symbolsUrl: build.symbolsUrl,
-            streamingAssetsUrl: build.baseUrl + "StreamingAssets",
-            companyName: "Hidden Switch",
-            productName: "Spellsource",
-            productVersion: build.productVersion,
-            autoSyncPersistentDataPath: true,
-          },
-          (p) => {
-            if (!cancelled) setProgress(p);
-          }
-        );
-
-        if (cancelled) {
-          await rawInstance.Quit();
-          return;
-        }
-
-        const typedInstance = rawInstance as SpellsourceUnityInstance;
-        window.__spellsourceUnityInstance = typedInstance;
-        bridge.attachUnityInstance(typedInstance);
-      } catch (err) {
-        if (!cancelled) {
-          const msg = err instanceof Error ? err.message : String(err);
-          setBootError(msg);
-          bridge.setBootError(msg);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      const inst = window.__spellsourceUnityInstance;
-      window.__spellsourceUnityInstance = undefined;
-      bridge.attachUnityInstance(null);
-      inst?.Quit?.().catch(() => undefined);
-    };
-  }, [bridge]);
 
   // Hot-upsert draft CardDesc JSONs (queued durably during boot, sent live when ready)
   useEffect(() => {
@@ -875,31 +820,18 @@ export const UnityAuthoringEmbed = forwardRef<
         </div>
 
         {/* Persistent Single-Instance Unity 6 WebGL Canvas + Interactive 2D Stage Fallback */}
-        <div
-          style={{
-            position: "relative",
-            flex: "1 1 300px",
-            minHeight: 280,
-            background: "#0b0d17",
-            borderRadius: 8,
-            border: "1px solid #2b3052",
-            overflow: "hidden",
-          }}
+        <SpellsourceWebGLCanvas
+          layout="embedded"
+          controller={bridge}
+          manageControllerWindowLifecycle={false}
+          canvasRefOut={canvasRef}
+          showDefaultLoadingOverlay={false}
+          showSessionRecoveryOverlay={false}
+          unavailableErrorMessage="Unity WebGL build endpoint (/api/webgl/build) is currently offline."
+          containerStyle={{ flex: "1 1 300px", minHeight: 280 }}
+          onProgress={(p) => setProgress(p)}
+          onError={(msg) => setBootError(msg)}
         >
-          <canvas
-            ref={canvasRef}
-            id="spellsource-authoring-unity-canvas"
-            width={960}
-            height={540}
-            tabIndex={-1}
-            style={{
-              width: "100%",
-              height: "100%",
-              display: "block",
-              imageRendering: "pixelated",
-            }}
-          />
-
           {showLiveStageMirror && (
             <div
               data-testid="webgl-live-stage-mirror"
@@ -1248,7 +1180,7 @@ export const UnityAuthoringEmbed = forwardRef<
               </div>
             </div>
           )}
-        </div>
+        </SpellsourceWebGLCanvas>
 
         {/* Live Match Steering Toolbar */}
         {onSteerMatch && (

@@ -4,7 +4,8 @@ public enum AuthoringSteerZone {
 
     HAND("HAND"),
     BATTLEFIELD("BATTLEFIELD"),
-    TOP_OF_DECK("TOP_OF_DECK");
+    TOP_OF_DECK("TOP_OF_DECK"),
+    GRAVEYARD("GRAVEYARD");
 
     private final String graphqlName;
 

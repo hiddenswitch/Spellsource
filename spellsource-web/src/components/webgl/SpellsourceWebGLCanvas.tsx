@@ -1,0 +1,714 @@
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
+import type { AuthoringCardDesc, CardsMap, InlineSpriteSheetSpec } from "../../lib/authoring-types";
+import { graphqlHost } from "../../lib/config";
+import { resolveLegacyBuild, type UnityBuild } from "../../lib/webgl-build";
+import { trackSpellsourceEvent } from "../GoogleAnalytics";
+import {
+  UnityBridgeController,
+  getSharedUnityBridgeController,
+  inspectUnityGameState,
+  inspectUnitySessionAuth,
+  normalizeUnityBridgeCommand,
+  type NormalizedUnityBridgeCommand,
+  type SpellsourceUnityInstance,
+  type UnityAuthoringMode,
+  type UnityBridgeTelemetry,
+  type UnityInternalGameState,
+  type UnitySessionAuthSnapshot,
+  type UnitySessionConfiguration,
+  type UnityStageMirrorState,
+} from "../authoring/UnityBridgeController";
+
+declare global {
+  interface Window {
+    createUnityInstance?: (
+      canvas: HTMLCanvasElement,
+      config: Record<string, unknown>,
+      onProgress?: (progress: number) => void
+    ) => Promise<{ Quit: () => Promise<void> }>;
+  }
+}
+
+export interface SpellsourceWebGLCanvasHandle {
+  getCanvas: () => HTMLCanvasElement | null;
+  dispatchCommand: (payload: Record<string, unknown>) => boolean;
+  dispatchBatch: (payloads: Record<string, unknown>[]) => boolean[];
+  captureScreenshotDataUrl: () => string;
+  getTelemetry: () => UnityBridgeTelemetry;
+  getQueuedCommands: () => NormalizedUnityBridgeCommand[];
+  getStageState: () => UnityStageMirrorState;
+  inspectUnityGameState: () => UnityInternalGameState | null;
+  inspectUnitySessionAuth: () => UnitySessionAuthSnapshot | null;
+}
+
+export interface SpellsourceWebGLCanvasProps {
+  layout?: "fullscreen" | "embedded";
+  canvasId?: string;
+  width?: number;
+  height?: number;
+  buildId?: string;
+  controller?: UnityBridgeController;
+  manageControllerWindowLifecycle?: boolean;
+  sessionConfig?: UnitySessionConfiguration;
+  initialMode?: UnityAuthoringMode;
+  initialCommands?: Record<string, unknown>[];
+  showDefaultLoadingOverlay?: boolean;
+  showSessionRecoveryOverlay?: boolean;
+  unavailableErrorMessage?: string;
+  containerStyle?: CSSProperties;
+  canvasStyle?: CSSProperties;
+  canvasRefOut?: MutableRefObject<HTMLCanvasElement | null>;
+  paintFallback2dCanvas?: (
+    canvas: HTMLCanvasElement | null,
+    stage: UnityStageMirrorState,
+    telemetry: UnityBridgeTelemetry
+  ) => void;
+  onProgress?: (progress: number, status: string) => void;
+  onReady?: (build: UnityBuild, instance: SpellsourceUnityInstance) => void;
+  onError?: (errorMessage: string) => void;
+  children?: ReactNode;
+}
+
+const FALLBACK_1X1_PNG_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+async function resolveSpellsourceUnityBuild(
+  explicitBuildId?: string,
+  unavailableMessage?: string
+): Promise<UnityBuild> {
+  const legacy = process.env.NEXT_PUBLIC_SPELLSOURCE_WEBGL_INDEX;
+  if (legacy) return resolveLegacyBuild(legacy);
+  const queryBuildId =
+    explicitBuildId ??
+    (typeof location !== "undefined"
+      ? new URLSearchParams(location.search).get("buildId") ?? undefined
+      : undefined) ??
+    process.env.NEXT_PUBLIC_SPELLSOURCE_WEBGL_BUILD_ID;
+  const url = `/api/webgl/build${queryBuildId ? `?buildId=${encodeURIComponent(queryBuildId)}` : ""}`;
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(
+      unavailableMessage ?? "The browser build is temporarily unavailable. Please retry."
+    );
+  }
+  return response.json();
+}
+
+function loadUnityLoaderScriptOnce(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (typeof window !== "undefined" && window.createUnityInstance) {
+      resolve();
+      return;
+    }
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener(
+        "error",
+        () => reject(new Error(`Failed to load Unity loader ${src}`)),
+        { once: true }
+      );
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = src;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Failed to load Unity loader ${src}`));
+    document.body.appendChild(script);
+  });
+}
+
+/**
+ * Canonical, single configurable Unity 6 WebGL canvas component for Spellsource.
+ * Used directly in fullscreen mode by `/game` and wrapped by `<CardAuthoring />`,
+ * `<BattlefieldAuthoring />`, `<VfxAuthoring />`, and `<UnityAuthoringEmbed />`.
+ */
+export const SpellsourceWebGLCanvas = forwardRef<
+  SpellsourceWebGLCanvasHandle,
+  SpellsourceWebGLCanvasProps
+>(function SpellsourceWebGLCanvasInner(
+  {
+    layout = "embedded",
+    canvasId,
+    width,
+    height,
+    buildId,
+    controller: externalController,
+    manageControllerWindowLifecycle = true,
+    sessionConfig,
+    initialMode = "card_preview",
+    initialCommands,
+    showDefaultLoadingOverlay,
+    showSessionRecoveryOverlay,
+    unavailableErrorMessage,
+    containerStyle,
+    canvasStyle,
+    canvasRefOut,
+    paintFallback2dCanvas,
+    onProgress,
+    onReady,
+    onError,
+    children,
+  },
+  ref
+) {
+  const isFullscreen = layout === "fullscreen";
+  const resolvedShowLoading = showDefaultLoadingOverlay ?? isFullscreen;
+  const resolvedShowRecovery = showSessionRecoveryOverlay ?? isFullscreen;
+
+  const bridge = useMemo(
+    () => externalController ?? getSharedUnityBridgeController(),
+    [externalController]
+  );
+
+  const frameRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onProgressRef = useRef(onProgress);
+  const onReadyRef = useRef(onReady);
+  const onErrorRef = useRef(onError);
+  onProgressRef.current = onProgress;
+  onReadyRef.current = onReady;
+  onErrorRef.current = onError;
+
+  const [progress, setProgress] = useState(0);
+  const [status, setStatus] = useState("Finding the latest build");
+  const [version, setVersion] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [ready, setReady] = useState(false);
+  const [sessionStatus, setSessionStatus] = useState<string>();
+
+  const setCanvasElement = useCallback(
+    (node: HTMLCanvasElement | null) => {
+      (canvasRef as MutableRefObject<HTMLCanvasElement | null>).current = node;
+      if (canvasRefOut) {
+        canvasRefOut.current = node;
+      }
+    },
+    [canvasRefOut]
+  );
+
+  const captureScreenshotDataUrl = useCallback((): string => {
+    const canvas = canvasRef.current;
+    paintFallback2dCanvas?.(canvas, bridge.getStageState(), bridge.getTelemetry());
+    if (canvas && typeof canvas.toDataURL === "function") {
+      try {
+        const dataUrl = canvas.toDataURL("image/png");
+        if (typeof dataUrl === "string" && dataUrl.startsWith("data:image/")) {
+          return dataUrl;
+        }
+      } catch {
+        // Fallback when canvas context restricts readback
+      }
+    }
+    return FALLBACK_1X1_PNG_DATA_URL;
+  }, [bridge, paintFallback2dCanvas]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getCanvas: () => canvasRef.current,
+      dispatchCommand: (payload: Record<string, unknown>) =>
+        bridge.dispatchCommand(normalizeUnityBridgeCommand(payload)),
+      dispatchBatch: (payloads: Record<string, unknown>[]) =>
+        payloads.map((cmd) => bridge.dispatchCommand(normalizeUnityBridgeCommand(cmd))),
+      captureScreenshotDataUrl,
+      getTelemetry: () => bridge.getTelemetry(),
+      getQueuedCommands: () => bridge.getQueuedCommands(),
+      getStageState: () => bridge.getStageState(),
+      inspectUnityGameState: () => bridge.inspectUnityGameState(),
+      inspectUnitySessionAuth: () => bridge.inspectUnitySessionAuth(),
+    }),
+    [bridge, captureScreenshotDataUrl]
+  );
+
+  useEffect(() => {
+    if (!manageControllerWindowLifecycle) return;
+    bridge.beginBootLifecycle();
+    const detach = bridge.attachToWindow();
+    return () => {
+      detach();
+      bridge.endBootLifecycle();
+    };
+  }, [bridge, manageControllerWindowLifecycle]);
+
+  useEffect(() => {
+    if (!sessionConfig) return;
+    bridge.setSessionConfig(sessionConfig);
+  }, [bridge, sessionConfig]);
+
+  useEffect(() => {
+    if (!initialMode || isFullscreen) return;
+    if (!externalController && bridge.getQueuedCommands().length === 0 && !bridge.getTelemetry().ready) {
+      bridge.dispatchCommand({ action: "set_authoring_mode", mode: initialMode });
+    }
+  }, [bridge, externalController, initialMode, isFullscreen]);
+
+  useEffect(() => {
+    if (!initialCommands || initialCommands.length === 0) return;
+    for (const cmd of initialCommands) {
+      bridge.dispatchCommand(normalizeUnityBridgeCommand(cmd));
+    }
+  }, [bridge, initialCommands]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let cancelled = false;
+    let instance: SpellsourceUnityInstance | undefined;
+
+    const fitFullscreen = () => {
+      if (!isFullscreen) return;
+      const frame = frameRef.current;
+      const style = frame ? getComputedStyle(frame) : undefined;
+      const horizontal = style ? parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) : 0;
+      const vertical = style ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : 0;
+      canvas.style.width = `${Math.max(1, (window.visualViewport?.width ?? window.innerWidth) - horizontal)}px`;
+      canvas.style.height = `${Math.max(1, (window.visualViewport?.height ?? window.innerHeight) - vertical)}px`;
+    };
+
+    const onSession = (event: Event) => {
+      const state = (event as CustomEvent<{ phase: string; message?: string }>).detail;
+      setSessionStatus(
+        ["live", "idle", "ended", "authenticationRequired"].includes(state.phase)
+          ? undefined
+          : state.message ?? "Reconnecting…"
+      );
+      document.documentElement.dataset.gameSession = state.phase;
+      if (state.phase === "live" || state.phase === "ended") {
+        trackSpellsourceEvent("game_session_phase", { phase: state.phase });
+      }
+    };
+
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      const msg = "The graphics context was interrupted. Reload to restore your session.";
+      setError(msg);
+      bridge.setBootError(msg);
+      onErrorRef.current?.(msg);
+    };
+
+    window.addEventListener("spellsource-session", onSession);
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    if (isFullscreen) {
+      window.visualViewport?.addEventListener("resize", fitFullscreen);
+      window.addEventListener("resize", fitFullscreen);
+      fitFullscreen();
+    }
+
+    (async () => {
+      const build = await resolveSpellsourceUnityBuild(buildId, unavailableErrorMessage);
+      if (cancelled) return;
+      setVersion(build.productVersion);
+      if (isFullscreen) {
+        document.documentElement.dataset.webglBuild = build.buildId ?? "legacy";
+        document.documentElement.dataset.webglRevision = build.sourceRevision ?? "";
+      }
+      setStatus("Downloading");
+      onProgressRef.current?.(0, "Downloading");
+      await loadUnityLoaderScriptOnce(build.loaderUrl);
+      if (cancelled || !window.createUnityInstance) return;
+
+      const rawInstance = await window.createUnityInstance(
+        canvas,
+        {
+          arguments: [],
+          devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+          dataUrl: build.dataUrl,
+          frameworkUrl: build.frameworkUrl,
+          codeUrl: build.codeUrl,
+          symbolsUrl: build.symbolsUrl,
+          streamingAssetsUrl: build.baseUrl + "StreamingAssets",
+          companyName: "Hidden Switch",
+          productName: "Spellsource",
+          productVersion: build.productVersion,
+          autoSyncPersistentDataPath: true,
+        },
+        (p) => {
+          if (cancelled) return;
+          const nextStatus = p < 0.9 ? "Downloading" : "Starting";
+          setProgress(p);
+          setStatus(nextStatus);
+          onProgressRef.current?.(p, nextStatus);
+        }
+      );
+
+      if (cancelled) {
+        await rawInstance.Quit();
+        return;
+      }
+
+      instance = rawInstance as SpellsourceUnityInstance;
+      window.__spellsourceUnityInstance = instance;
+      window.__spellsourceInspectUnityGameState = () => inspectUnityGameState(window);
+      window.__spellsourceInspectUnitySessionAuth = () => inspectUnitySessionAuth(window);
+      bridge.attachUnityInstance(instance);
+      setReady(true);
+      onReadyRef.current?.(build, instance);
+    })().catch((e: unknown) => {
+      if (!cancelled) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setError(msg);
+        bridge.setBootError(msg);
+        onErrorRef.current?.(msg);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (window.__spellsourceUnityInstance === instance || !isFullscreen) {
+        window.__spellsourceUnityInstance = undefined;
+      }
+      bridge.attachUnityInstance(null);
+      if (isFullscreen) {
+        window.removeEventListener("resize", fitFullscreen);
+        window.visualViewport?.removeEventListener("resize", fitFullscreen);
+      }
+      window.removeEventListener("spellsource-session", onSession);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      instance?.Quit?.().catch(() => undefined);
+    };
+  }, [bridge, buildId, isFullscreen, unavailableErrorMessage]);
+
+  const resolvedCanvasId =
+    canvasId ?? (isFullscreen ? "unity-canvas" : "spellsource-authoring-unity-canvas");
+  const resolvedWidth = width ?? (isFullscreen ? 1280 : 960);
+  const resolvedHeight = height ?? (isFullscreen ? 720 : 540);
+
+  return (
+    <div
+      ref={frameRef}
+      data-testid={isFullscreen ? "spellsource-webgl-fullscreen-root" : "spellsource-webgl-embedded-root"}
+      style={
+        isFullscreen
+          ? {
+              position: "fixed",
+              inset: 0,
+              background: "#000",
+              padding:
+                "env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)",
+              ...containerStyle,
+            }
+          : {
+              position: "relative",
+              width: "100%",
+              height: "100%",
+              minHeight: 340,
+              background: "#0b0d17",
+              borderRadius: 8,
+              border: "1px solid #2b3052",
+              overflow: "hidden",
+              ...containerStyle,
+            }
+      }
+    >
+      <canvas
+        ref={setCanvasElement}
+        id={resolvedCanvasId}
+        width={resolvedWidth}
+        height={resolvedHeight}
+        tabIndex={-1}
+        style={
+          isFullscreen
+            ? {
+                position: "absolute",
+                top: "env(safe-area-inset-top)",
+                left: "env(safe-area-inset-left)",
+                imageRendering: "pixelated",
+                touchAction: "none",
+                ...canvasStyle,
+              }
+            : {
+                width: "100%",
+                height: "100%",
+                display: "block",
+                imageRendering: "pixelated",
+                ...canvasStyle,
+              }
+        }
+      />
+
+      {children}
+
+      {resolvedShowLoading && (!ready || error) && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 24,
+            background: "linear-gradient(180deg, #1d1e5b 0%, #341f42 100%)",
+            color: "#fff",
+            fontFamily: "sans-serif",
+            textAlign: "center",
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/static/assets/spellsource.png"
+            alt="Spellsource"
+            style={{ width: "min(70vw, 480px)" }}
+          />
+          {error ? (
+            <div style={{ maxWidth: 480, padding: "0 24px" }}>
+              <p>Spellsource could not continue.</p>
+              <p style={{ opacity: 0.7, fontSize: 14 }}>{error}</p>
+              <button onClick={() => location.reload()}>Reload and restore session</button>
+            </div>
+          ) : (
+            <>
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progress * 100)}
+                style={{
+                  width: "min(60vw, 400px)",
+                  height: 12,
+                  border: "2px solid #fab982",
+                  borderRadius: 6,
+                  overflow: "hidden",
+                  background: "rgba(0,0,0,0.4)",
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.round(progress * 100)}%`,
+                    height: "100%",
+                    background: "#fab982",
+                    transition: "width 200ms linear",
+                  }}
+                />
+              </div>
+              <div style={{ fontSize: 14, opacity: 0.85 }}>
+                {status}
+                {status === "Downloading" ? ` ${Math.round(progress * 100)}%` : ""}
+                {version ? ` · v${version}` : ""}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {resolvedShowRecovery && ready && !error && sessionStatus && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="game-recovery"
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "rgba(0,0,0,0.75)",
+            color: "white",
+            display: "grid",
+            placeItems: "center",
+            padding: "max(24px, env(safe-area-inset-top))",
+            touchAction: "none",
+          }}
+        >
+          {sessionStatus}
+        </div>
+      )}
+    </div>
+  );
+});
+
+export interface CardAuthoringProps {
+  cardId: string;
+  cardDesc: AuthoringCardDesc;
+  base64ArtPng?: string;
+  spriteSheetSpec?: InlineSpriteSheetSpec;
+  accessToken?: string;
+  controller?: UnityBridgeController;
+  height?: number;
+}
+
+/**
+ * Simple, non-configured card-preview wrapper around `<SpellsourceWebGLCanvas />`.
+ */
+export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthoringProps>(
+  function CardAuthoringInner(
+    { cardId, cardDesc, base64ArtPng, spriteSheetSpec, accessToken, controller, height = 420 },
+    ref
+  ) {
+    const bridge = useMemo(() => controller ?? new UnityBridgeController("card_preview"), [controller]);
+    const sessionConfig = useMemo<UnitySessionConfiguration>(() => {
+      const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
+      return {
+        graphqlUrl: gqlUrl,
+        wsUrl: gqlUrl.replace(/^http/, "ws"),
+        accessToken: accessToken ?? "",
+        hideMenuNavigation: true,
+      };
+    }, [accessToken]);
+
+    useEffect(() => {
+      bridge.dispatchBatch([
+        {
+          action: "upsert_draft_cards",
+          selectedCardId: cardId,
+          cards: [
+            {
+              cardId,
+              cardDescJson: JSON.stringify(cardDesc),
+              ...(base64ArtPng ? { base64ArtPng } : {}),
+              ...(spriteSheetSpec ? { spriteSheetSpec } : {}),
+            },
+          ],
+        },
+        {
+          action: "set_authoring_mode",
+          mode: "card_preview",
+          selectedCardId: cardId,
+        },
+      ]);
+    }, [base64ArtPng, bridge, cardDesc, cardId, spriteSheetSpec]);
+
+    return (
+      <SpellsourceWebGLCanvas
+        ref={ref}
+        layout="embedded"
+        controller={bridge}
+        sessionConfig={sessionConfig}
+        initialMode="card_preview"
+        containerStyle={{ minHeight: height }}
+      />
+    );
+  }
+);
+
+export interface BattlefieldAuthoringProps {
+  cardsMap?: CardsMap;
+  serverGameMessage?: Record<string, unknown>;
+  playerKey?: string;
+  playerSecret?: string;
+  accessToken?: string;
+  controller?: UnityBridgeController;
+  height?: number;
+}
+
+/**
+ * Simple, non-configured board/match wrapper around `<SpellsourceWebGLCanvas />`.
+ */
+export const BattlefieldAuthoring = forwardRef<
+  SpellsourceWebGLCanvasHandle,
+  BattlefieldAuthoringProps
+>(function BattlefieldAuthoringInner(
+  { cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height = 480 },
+  ref
+) {
+  const isLive = Boolean(playerKey);
+  const bridge = useMemo(
+    () => controller ?? new UnityBridgeController(isLive ? "live_match" : "board_preview"),
+    [controller, isLive]
+  );
+  const sessionConfig = useMemo<UnitySessionConfiguration>(() => {
+    const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
+    return {
+      graphqlUrl: gqlUrl,
+      wsUrl: gqlUrl.replace(/^http/, "ws"),
+      accessToken: accessToken ?? "",
+      hideMenuNavigation: !isLive,
+    };
+  }, [accessToken, isLive]);
+
+  useEffect(() => {
+    if (cardsMap && Object.keys(cardsMap).length > 0) {
+      bridge.dispatchCommand({
+        action: "upsert_draft_cards",
+        cards: Object.entries(cardsMap).map(([key, entry]) => ({
+          cardId: entry.cardDesc.id || key,
+          cardDescJson: JSON.stringify(entry.cardDesc),
+        })),
+      });
+    }
+    if (playerKey) {
+      bridge.dispatchCommand({
+        action: "connect_authoring_match",
+        playerKey,
+        playerSecret: playerSecret ?? "",
+      });
+    } else if (serverGameMessage) {
+      bridge.dispatchCommand({
+        action: "load_visual_snapshot",
+        serverGameMessage,
+      });
+    } else {
+      bridge.dispatchCommand({
+        action: "set_authoring_mode",
+        mode: "board_preview",
+      });
+    }
+  }, [bridge, cardsMap, playerKey, playerSecret, serverGameMessage]);
+
+  return (
+    <SpellsourceWebGLCanvas
+      ref={ref}
+      layout="embedded"
+      controller={bridge}
+      sessionConfig={sessionConfig}
+      initialMode={isLive ? "live_match" : "board_preview"}
+      containerStyle={{ minHeight: height }}
+    />
+  );
+});
+
+export interface VfxAuthoringProps {
+  hierarchyJson: string;
+  playbackAction?: "play" | "pause" | "stop" | "simulate";
+  simulationTime?: number;
+  controller?: UnityBridgeController;
+  height?: number;
+}
+
+/**
+ * Simple, non-configured spell-particle VFX wrapper around `<SpellsourceWebGLCanvas />`.
+ */
+export const VfxAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, VfxAuthoringProps>(
+  function VfxAuthoringInner(
+    { hierarchyJson, playbackAction = "simulate", simulationTime = 0.6, controller, height = 420 },
+    ref
+  ) {
+    const bridge = useMemo(() => controller ?? new UnityBridgeController("vfx_preview"), [controller]);
+
+    useEffect(() => {
+      bridge.dispatchBatch([
+        {
+          action: "set_authoring_mode",
+          mode: "vfx_preview",
+          hierarchyJson,
+        },
+        {
+          action: "control_particles",
+          playbackAction,
+          simulationTime,
+        },
+      ]);
+    }, [bridge, hierarchyJson, playbackAction, simulationTime]);
+
+    return (
+      <SpellsourceWebGLCanvas
+        ref={ref}
+        layout="embedded"
+        controller={bridge}
+        initialMode="vfx_preview"
+        containerStyle={{ minHeight: height }}
+      />
+    );
+  }
+);
+
+export default SpellsourceWebGLCanvas;

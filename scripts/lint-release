@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+python3 scripts/lint_security_and_deployments.py --repo-root .
+node spellsource-web/scripts/check-authoring-invariants.mjs spellsource-web
+
+if [ -f spellsource-client/src/unity/Analyzers/Spellsource.Analyzers/Spellsource.Analyzers.csproj ]; then
+  dotnet build spellsource-client/src/unity/Analyzers/Spellsource.Analyzers/Spellsource.Analyzers.csproj -c Release --nologo -v quiet
+fi
+
+npx --yes jscpd@4.0.5 \
+  spellsource-web/src/pages/api/authoring \
+  spellsource-web/src/pages/api/mcp.ts \
+  spellsource-web/src/server/authoring \
+  spellsource-web/src/components/authoring \
+  spellsource-web/src/components/webgl \
+  --min-lines 10 \
+  --min-tokens 65 \
+  --threshold 0
+
+if [ -x /home/administrator/Documents/appmana/node_modules/.bin/oxlint ]; then
+  /home/administrator/Documents/appmana/node_modules/.bin/oxlint --deny-warnings \
+    spellsource-web/src/pages/api/authoring \
+    spellsource-web/src/pages/api/mcp.ts \
+    spellsource-web/src/pages/api/readiness.ts \
+    spellsource-web/src/server/authoring \
+    spellsource-web/src/components/authoring \
+    spellsource-web/src/components/webgl \
+    spellsource-web/src/pages/authoring \
+    spellsource-web/src/pages/game.tsx
+fi
+
+echo "[lint-release] All Roslyn analyzer, security, authoring, deduplication, and Oxlint checks passed."

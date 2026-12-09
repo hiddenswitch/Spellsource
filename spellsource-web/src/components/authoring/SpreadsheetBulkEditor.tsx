@@ -121,7 +121,7 @@ export function parseBulkPasteRows(
       ? line.split("\t").map((c) => c.trim())
       : splitCsvLine(line);
 
-    if (cols.length === 0 || cols.every((c) => !c)) {
+    if (cols.every((c) => !c)) {
       continue;
     }
 
@@ -570,8 +570,8 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       const base = cardsMap[cardKey]?.cardDesc;
       const staged = stagedEdits[cardKey];
       const merged: AuthoringCardEntry["cardDesc"] = {
-        ...(base ?? {}),
-        ...(staged?.editedFields ?? {}),
+        ...base,
+        ...staged?.editedFields,
       };
       const type = (merged.type ?? "MINION").toUpperCase();
       const isWeapon = type === "WEAPON";

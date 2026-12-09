@@ -1,7 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { generateObject } from "ai";
 import { z } from "zod";
-import { getSessionDirect } from "../auth/[...nextauth]";
 import type { AuthoringCardEntry, BulkRecodeRow, CardsMap } from "../../../lib/authoring-types";
 import {
   buildBatchApplyPatches,
@@ -10,6 +9,10 @@ import {
 } from "../../../lib/card-consistency";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
+import {
+  parseNextApiJsonBody,
+  requireAuthoringApiAuth,
+} from "../../../server/authoring/request-auth";
 import {
   buildPromptCacheProviderOptions,
   extractCacheReadTokens,
@@ -42,7 +45,7 @@ function synthesizeFallbackCardDescFromText(
   const descText = merged.description ?? "";
 
   if (descChanged) {
-    const attrs = { ...(merged.attributes ?? {}) };
+    const attrs = { ...merged.attributes };
     if (!/\bGuard\b/i.test(descText)) delete attrs.TAUNT;
     if (!/\bOpener\s*:/i.test(descText)) {
       delete attrs.BATTLECRY;
@@ -129,21 +132,11 @@ export default async function bulkRecodeHandler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
-  if (req.method !== "POST") {
-    res.status(405).json({ error: "Method not allowed" });
-    return;
-  }
+  const auth = await requireAuthoringApiAuth(req, res, { allowedMethods: ["POST"] });
+  if (!auth) return;
+  const { userSub, accessToken } = auth;
 
-  const session = await getSessionDirect(req);
-  const userSub = session?.token?.sub;
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
-
-  if (!userSub) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
-
-  const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
+  const body = parseNextApiJsonBody<{
     action?: "commit_recode" | "apply_approved" | "revert_batch";
     projectId?: string;
     baseRevisionId?: string;
@@ -152,7 +145,7 @@ export default async function bulkRecodeHandler(
     approvedCardKeys?: string[];
     batchCardKeys?: string[];
     modelId?: string;
-  };
+  }>(req);
 
   const projectId = body.projectId?.trim();
   if (!projectId) {
@@ -347,7 +340,7 @@ export default async function bulkRecodeHandler(
 
       const check = validateAndNormalizeCardDesc(row.cardKey, rawProposed);
       candidateCardsMap[row.cardKey] = {
-        ...(candidateCardsMap[row.cardKey] ?? {}),
+        ...candidateCardsMap[row.cardKey],
         cardKey: row.cardKey,
         cardDesc: check.normalizedCardDesc,
         dirtyDescriptionOnly: false,

@@ -326,6 +326,7 @@ export const manageGameSessionInputSchema = z.object({
     "inspect_state",
     "play_action",
     "steer_match",
+    "touch_live_game",
     "save_snapshot",
     "list_snapshots",
     "start_constructed_bot_match",
@@ -340,6 +341,20 @@ export const manageGameSessionInputSchema = z.object({
   gameId: z.string().optional(),
   playerSecret: z.string().optional(),
   actionIndex: z.number().int().optional(),
+  repliesTo: z.string().optional(),
+  entityId: z.number().int().optional(),
+  discardedCardIndices: z.array(z.number().int()).optional(),
+  emote: z.string().optional(),
+  touchOperation: z
+    .enum([
+      "is_in_match",
+      "touch_entity",
+      "send_game_action",
+      "send_mulligan",
+      "send_emote",
+      "concede_game",
+    ])
+    .optional(),
   steerAction: z
     .enum([
       "DRAW_OR_INJECT_CARD",
@@ -719,7 +734,7 @@ export class SpellsourceToolCore {
       };
 
       let updatedEntry: AuthoringCardEntry = {
-        ...(existing ?? {}),
+        ...existing,
         cardKey: item.cardKey,
         cardDesc: check.normalizedCardDesc,
         dirtyDescriptionOnly: false,
@@ -848,7 +863,7 @@ export class SpellsourceToolCore {
         if (filter && !matchesCardFilter(cardKey, entry.cardDesc, filter)) continue;
         const nextDesc: AuthoringCardDesc = {
           ...entry.cardDesc,
-          ...(setFields ?? {}),
+          ...setFields,
         };
         if (typeof adjustManaCost === "number" && typeof nextDesc.baseManaCost === "number") {
           nextDesc.baseManaCost = Math.max(0, nextDesc.baseManaCost + adjustManaCost);
@@ -948,7 +963,7 @@ export class SpellsourceToolCore {
     const { fuzzGames, groovyOrJavaTest, customSpellExperiment } =
       validateAndTestCardsInputSchema.parse(rawInput);
     const state = await this.ctx.getHeadState();
-    const testsMap: TestsMap = { ...(state.testsMap ?? {}) };
+    const testsMap: TestsMap = { ...state.testsMap };
     const resources: SpellsourceResourceAttachment[] = [];
 
     if (groovyOrJavaTest) {
@@ -1485,9 +1500,9 @@ export class SpellsourceToolCore {
     const hierarchyJson = JSON.stringify(particleHierarchySpec);
     const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
     nextMap[cardKey].cardDesc = {
-      ...(nextMap[cardKey].cardDesc ?? {}),
+      ...nextMap[cardKey].cardDesc,
       art: {
-        ...(nextMap[cardKey].cardDesc?.art ?? {}),
+        ...nextMap[cardKey].cardDesc?.art,
         particleHierarchyJson: hierarchyJson,
       },
     };
@@ -1610,7 +1625,7 @@ export class SpellsourceToolCore {
       const media: SpellsourceMediaAttachment[] = [];
       if (args.includeBoardDiagram) {
         const diagram = await renderBoardDiagramPng({
-          ...(matchState ?? {}),
+          ...matchState,
           label: `Live Match (${session.mode}${session.compatibilityMode ? ` / ${session.compatibilityMode}` : ""})`,
         });
         media.push({
@@ -1722,7 +1737,8 @@ export class SpellsourceToolCore {
 
     if (args.operation === "steer_match") {
       const outcome = await this.ctx.gqlClient.steerAuthoringMatch({
-        sessionId: args.sessionId ?? "active",
+        sessionId: args.sessionId,
+        gameId: args.gameId,
         action: args.steerAction ?? "DRAW_OR_INJECT_CARD",
         payload: args.steerPayload ?? {},
       });
@@ -1738,14 +1754,51 @@ export class SpellsourceToolCore {
           height: diagram.height,
         });
       }
+      const webglCommands = outcome.state
+        ? [
+            {
+              action: "load_visual_snapshot",
+              serverGameMessage: {
+                localPlayerId: 0,
+                gameState: outcome.state.gameState,
+              },
+            },
+            {
+              action: "get_game_state",
+            },
+          ]
+        : [{ action: "get_game_state" }];
       return {
         summaryText: outcome.summary,
         structured: {
           kind: "data-liveSession" as const,
           operation: "steer_match" as const,
           outcome,
+          webglCommands,
         },
         ...(media.length > 0 ? { media } : {}),
+        webglCommands,
+      };
+    }
+
+    if (args.operation === "touch_live_game") {
+      const touchOutcome = await this.ctx.gqlClient.touchLiveMatchViaToken({
+        touchOperation: args.touchOperation ?? "is_in_match",
+        entityId: args.entityId,
+        actionIndex: args.actionIndex,
+        repliesTo: args.repliesTo,
+        discardedCardIndices: args.discardedCardIndices,
+        emote: args.emote,
+      });
+      return {
+        summaryText: touchOutcome.summary,
+        structured: {
+          kind: "data-liveSession" as const,
+          operation: "touch_live_game" as const,
+          touchOutcome,
+          webglCommands: [{ action: "get_game_state" }],
+        },
+        webglCommands: [{ action: "get_game_state" }],
       };
     }
 

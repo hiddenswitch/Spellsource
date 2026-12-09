@@ -49,7 +49,7 @@ test("a touch session recovers offline and after closing the tab", async ({ page
   const restored = await watchGraphQL(reopened);
   await reopened.goto("/game");
   await waitForClient(reopened);
-  expect((await restored.waitFor("account", 60_000)).id).toBe(userId);
+  expect((await restored.waitFor("account", 60_000, (a) => typeof a?.id === "string" && a.id.length > 0)).id).toBe(userId);
   expect(await restored.waitFor("isInMatch", 60_000, Boolean)).toBe(gameId);
   await expect(reopened.locator("html")).toHaveAttribute("data-game-session", "live", { timeout: 30_000 });
   expect(restored.seen.some(event => event.key === "createAccount")).toBe(false);

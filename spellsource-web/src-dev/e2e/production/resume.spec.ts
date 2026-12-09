@@ -18,7 +18,7 @@ test.describe("browser client session", () => {
 
     // the saved guest must be restored rather than recreated, and the client
     // must find the same game and reconnect to it on its own
-    const account = await graphql.waitFor("account", 60_000);
+    const account = await graphql.waitFor("account", 60_000, (a) => typeof a?.id === "string" && a.id.length > 0);
     expect(account.id).toBe(userId);
     const resumedGameId = await graphql.waitFor("isInMatch", 60_000, (id) => typeof id === "string" && id.length > 0);
     expect(resumedGameId).toBe(gameId);

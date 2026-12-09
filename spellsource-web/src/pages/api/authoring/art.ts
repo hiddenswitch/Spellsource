@@ -3,7 +3,10 @@ import { createHash } from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { putS3Object } from "../../../lib/s3-storage";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
-import { getSessionDirect } from "../auth/[...nextauth]";
+import {
+  parseNextApiJsonBody,
+  requireAuthoringApiAuth,
+} from "../../../server/authoring/request-auth";
 
 export const config = {
   api: {
@@ -17,30 +20,19 @@ export default async function authoringArtUploadHandler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
-  if (req.method !== "POST") {
-    res.status(405).json({ error: "Method not allowed" });
-    return;
-  }
+  const auth = await requireAuthoringApiAuth(req, res, {
+    allowedMethods: ["POST"],
+    allowDevAnonymous: true,
+  });
+  if (!auth) return;
+  const { userSub, accessToken } = auth;
 
-  const session = await getSessionDirect(req);
-  const allowDevAnon =
-    process.env.NODE_ENV !== "production" &&
-    !process.env.KUBERNETES_SERVICE_HOST &&
-    process.env.AUTHORING_REQUIRE_GRAPHQL !== "true";
-  const userSub = session?.token?.sub || (allowDevAnon ? "dev-local-user" : "");
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
-
-  if (!userSub) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
-
-  const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
+  const body = parseNextApiJsonBody<{
     projectId?: string;
     cardKey?: string;
     pngBase64?: string;
     prompt?: string;
-  };
+  }>(req);
 
   if (!body.pngBase64 || typeof body.pngBase64 !== "string") {
     res.status(400).json({ error: "pngBase64 is required" });

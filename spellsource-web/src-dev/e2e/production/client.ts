@@ -1,4 +1,84 @@
+import fs from "fs";
+import http from "http";
+import path from "path";
 import { expect, test as base, type APIRequestContext, type Page, type WebSocket } from "@playwright/test";
+
+function startLocalWebglStaticServer(buildRootDir: string): Promise<{ url: string; close: () => Promise<void> }> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+      const safeRel = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, "").replace(/^\/+/, "");
+      const fullPath = path.join(buildRootDir, safeRel);
+      if (!fullPath.startsWith(path.resolve(buildRootDir)) || !fs.existsSync(fullPath)) {
+        res.writeHead(404, { "access-control-allow-origin": "*" });
+        res.end("Not found");
+        return;
+      }
+      const stat = fs.statSync(fullPath);
+      if (stat.isDirectory()) {
+        res.writeHead(404, { "access-control-allow-origin": "*" });
+        res.end("Not found");
+        return;
+      }
+
+      const headers: Record<string, string | number> = {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-length": stat.size,
+      };
+      if (fullPath.endsWith(".br")) {
+        headers["content-encoding"] = "br";
+      } else if (fullPath.endsWith(".gz")) {
+        headers["content-encoding"] = "gzip";
+      }
+
+      if (fullPath.includes(".wasm")) {
+        headers["content-type"] = "application/wasm";
+      } else if (fullPath.includes(".js")) {
+        headers["content-type"] = "application/javascript";
+      } else {
+        headers["content-type"] = "application/octet-stream";
+      }
+
+      res.writeHead(200, headers);
+      fs.createReadStream(fullPath).pipe(res);
+    });
+
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        reject(new Error("Failed to bind local WebGL static server"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise<void>((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+function resolveLocalBuildFiles(buildDir: string, baseUrl: string) {
+  const files = fs.readdirSync(path.join(buildDir, "Build"));
+  const pick = (suffixes: string[]): string => {
+    const found = files.find((f) => suffixes.some((s) => f.endsWith(s)));
+    if (!found) {
+      throw new Error(`Missing WebGL artifact matching ${suffixes.join(" | ")} in ${buildDir}/Build`);
+    }
+    return `${baseUrl}/Build/${found}`;
+  };
+  return {
+    schemaVersion: 1,
+    buildId: "local-webgl-4012",
+    productVersion: "4.0.12",
+    baseUrl: `${baseUrl}/`,
+    loaderUrl: pick([".loader.js"]),
+    dataUrl: pick([".data.br", ".data.gz", ".data"]),
+    frameworkUrl: pick([".framework.js.br", ".framework.js.gz", ".framework.js"]),
+    codeUrl: pick([".wasm.br", ".wasm.gz", ".wasm"]),
+  };
+}
 
 /**
  * Helpers for driving the Unity WebGL client through playwright. The client
@@ -174,6 +254,154 @@ export async function queryUnityUiTargets(page: Page): Promise<UnityUiTargetSpec
   });
 }
 
+export interface UnityInternalEntitySnapshot {
+  id: number;
+  cardId: string;
+  name: string;
+  description: string;
+  cardType: string;
+  entityType: string;
+  rarity: string;
+  owner: number;
+  zone: string;
+  zoneIndex: number;
+  boardPosition: number;
+  manaCost: number;
+  baseManaCost: number;
+  attack: number;
+  baseAttack: number;
+  hp: number;
+  baseHp: number;
+  maxHp: number;
+  armor: number;
+  durability: number;
+  playable: boolean;
+  taunt: boolean;
+  divineShield: boolean;
+  charge: boolean;
+  rush: boolean;
+  stealth: boolean;
+  lifesteal: boolean;
+  poisonous: boolean;
+  windfury: boolean;
+  battlecry: boolean;
+  deathrattles: boolean;
+  frozen: boolean;
+  silenced: boolean;
+  summoningSickness: boolean;
+  cannotAttack: boolean;
+  immune: boolean;
+  destroyed: boolean;
+  spriteNamed: string;
+  hasCustomRuntimeSprite: boolean;
+}
+
+export interface UnityInternalPlayerSnapshot {
+  playerId: number;
+  playerEntityId: number | null;
+  heroEntityId: number | null;
+  heroCardId: string;
+  heroName: string;
+  hp: number;
+  maxHp: number;
+  armor: number;
+  attack: number;
+  mana: number;
+  maxMana: number;
+  lockedMana: number;
+  heroPowerEntityId: number | null;
+  heroPowerCardId: string;
+  heroPowerName: string;
+  heroPowerCost: number;
+  heroPowerPlayable: boolean;
+  weaponEntityId: number | null;
+  weaponCardId: string;
+  weaponAttack: number;
+  weaponDurability: number;
+  deckCount: number;
+  handCount: number;
+  battlefieldCount: number;
+  graveyardCount: number;
+  tombstoneStage: number;
+  secretCount: number;
+  hand: UnityInternalEntitySnapshot[];
+  battlefield: UnityInternalEntitySnapshot[];
+  graveyard: UnityInternalEntitySnapshot[];
+  discover: UnityInternalEntitySnapshot[];
+}
+
+export interface UnityInternalGameStateSnapshot {
+  ok: boolean;
+  action: string;
+  sceneName: string;
+  authoringMode: string;
+  hideMenuNavigation: boolean;
+  graphqlUrl: string;
+  authenticated: boolean;
+  isClientReady: boolean;
+  userId: string;
+  username: string;
+  sessionPhase: string;
+  canSendGameActions: boolean;
+  currentRoute: number;
+  hasGameController: boolean;
+  localPlayerId: number;
+  turnNumber: number;
+  turnState: string;
+  isLocalPlayerTurn: boolean;
+  progressState: string;
+  turnCommandsEnabled: boolean;
+  lastRequestId: string;
+  isGameOver: boolean;
+  localPlayerWon: boolean;
+  winningPlayerId: number | null;
+  totalEntityCount: number;
+  localPlayer: UnityInternalPlayerSnapshot;
+  opposingPlayer: UnityInternalPlayerSnapshot;
+  legalActions: Array<{
+    sourceEntityId: number;
+    actionIndex: number | null;
+    actionType: string;
+    description: string;
+    targetCount: number;
+    choiceCount: number;
+    targetActions?: Array<{
+      targetEntityId: number;
+      actionIndex: number;
+    }>;
+  }>;
+  registeredDraftCardIds: string[];
+  activeParticleSystemCount: number;
+  activeParticleSystemNames: string[];
+  activeParticleCount: number;
+}
+
+export async function queryUnityGameState(page: Page): Promise<UnityInternalGameStateSnapshot | null> {
+  return page.evaluate(() => {
+    const win = window as unknown as {
+      __spellsourceUnityInstance?: { SendMessage?: (obj: string, method: string, arg: string) => void };
+      __spellsourceUnityGameState?: UnityInternalGameStateSnapshot;
+      __lastUnityWebComponentBridgeEvent?: UnityInternalGameStateSnapshot | string;
+    };
+    const inst = win.__spellsourceUnityInstance;
+    if (!inst || typeof inst.SendMessage !== "function") return null;
+    try {
+      inst.SendMessage("UnityWebComponentBridge", "ExecuteBridgeCommandJson", JSON.stringify({ action: "get_game_state" }));
+      if (win.__spellsourceUnityGameState?.ok) {
+        return win.__spellsourceUnityGameState;
+      }
+      const raw = win.__lastUnityWebComponentBridgeEvent;
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (parsed && parsed.ok && parsed.action === "get_game_state") {
+        return parsed as UnityInternalGameStateSnapshot;
+      }
+    } catch {
+      // Bridge not ready yet
+    }
+    return null;
+  });
+}
+
 /**
  * Play as Guest, then Single Player with the first starter deck, and return
  * once the client has connected to the created game.
@@ -225,22 +453,33 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
 
     const menuTargets = await queryUnityUiTargets(page);
     const singlePlayer = menuTargets.find(t => /single\s*player|quick\s*play/i.test(t.label) || /quick\s*play/i.test(t.name));
+    const alreadyOnDeckSelection = menuTargets.some(
+      t => /^play$/i.test(t.label.trim()) || /^choose$/i.test(t.name) || /include\s*standard|configure\s*bot/i.test(`${t.name} ${t.label}`)
+    );
     if (singlePlayer) {
       await click(singlePlayer.fx, singlePlayer.fy);
-    } else {
+      await page.waitForTimeout(1_000);
+    } else if (!alreadyOnDeckSelection) {
       await click(geometry.portrait ? 0.5 : 0.55,
         geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.25); // Single Player (2-col landscape / 1-col portrait)
+      await page.waitForTimeout(1_000);
     }
-    await page.waitForTimeout(1_000);
 
     const deckTargets = await queryUnityUiTargets(page);
     const deckButtons = deckTargets
-      .filter(t => (/deck/i.test(t.parentName) || /deck/i.test(t.name)) && !/back|menu|hamburger|edit|configure|play|choose|new|create|import|delete/i.test(`${t.name} ${t.label}`))
+      .filter(
+        t =>
+          (/CellGroupViewsHolder|Holder\(Clone\)/i.test(`${t.parentName}/${t.name}`) ||
+            (t.label.includes("•") && t.fy > 0.16)) &&
+          !/back|menu|hamburger|edit|configure|play|choose|new|create|import|delete|dropdown|toggle|starter|standard|search|input/i.test(
+            `${t.name} ${t.label}`
+          )
+      )
       .sort((a, b) => (Math.abs(a.fy - b.fy) > 0.04 ? a.fy - b.fy : a.fx - b.fx));
     if (deckButtons.length > 0) {
       await click(deckButtons[0].fx, deckButtons[0].fy);
     } else {
-      await click(205 * uiScale / geometry.width, geometry.portrait ? 0.25 : 0.37); // first starter deck
+      await click(205 * uiScale / geometry.width, geometry.portrait ? 0.22 : 0.37); // first starter deck
     }
     await page.waitForTimeout(1_000);
 
@@ -260,6 +499,28 @@ type DriveGuestIntoMatch = (page: Page, graphql: Awaited<ReturnType<typeof watch
   => Promise<{ userId: string; token: string }>;
 
 export const test = base.extend<{ driveGuestIntoMatch: DriveGuestIntoMatch }>({
+  page: async ({ page }, use) => {
+    const localBuildDir = process.env.SPELLSOURCE_LOCAL_WEBGL_DIR;
+    let staticServer: { url: string; close: () => Promise<void> } | null = null;
+    if (localBuildDir && fs.existsSync(path.join(localBuildDir, "Build"))) {
+      staticServer = await startLocalWebglStaticServer(localBuildDir);
+      const descriptor = resolveLocalBuildFiles(localBuildDir, staticServer.url);
+      await page.context().route("**/api/webgl/build*", (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(descriptor),
+        })
+      );
+    }
+    try {
+      await use(page);
+    } finally {
+      if (staticServer) {
+        await staticServer.close();
+      }
+    }
+  },
   driveGuestIntoMatch: async ({ request }, use) => {
     const guests: { origin: string; token: string }[] = [];
     await use((page, graphql, touch = false) =>

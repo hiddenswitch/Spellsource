@@ -2370,5 +2370,32 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       operation: "fork_shared_project",
       sourceProjectId: edgeWs.project.id,
     });
+
+    // Server-side live game touch via user Bearer token (touch_live_game: is_in_match, touch_entity, send_game_action, send_mulligan, send_emote, concede_game)
+    const touchCheck = await fullCbCore.manageGameSession({
+      operation: "touch_live_game",
+      touchOperation: "is_in_match",
+    });
+    expect((touchCheck.structured as any).touchOutcome.ok).toBe(true);
+    expect(touchCheck.webglCommands).toEqual([{ action: "get_game_state" }]);
+
+    for (const touchOperation of [
+      "touch_entity",
+      "send_game_action",
+      "send_mulligan",
+      "send_emote",
+      "concede_game",
+    ] as const) {
+      const res = await fullCbCore.manageGameSession({
+        operation: "touch_live_game",
+        touchOperation,
+        entityId: 1,
+        actionIndex: 0,
+        repliesTo: "1",
+        discardedCardIndices: [0],
+        emote: "WELL_PLAYED",
+      });
+      expect((res.structured as any).touchOutcome.ok).toBe(true);
+    }
   });
 });

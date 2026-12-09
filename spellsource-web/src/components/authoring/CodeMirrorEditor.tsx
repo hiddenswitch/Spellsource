@@ -477,6 +477,47 @@ export const SideBySideCardDiff: React.FC<SideBySideCardDiffProps> = ({
               ? "rgba(15, 17, 32, 0.6)"
               : "transparent";
 
+          const renderPane = (opts: {
+            attrName: "data-diff-before" | "data-diff-after";
+            attrValue: string;
+            bg: string;
+            fg: string;
+            borderRight?: string;
+            lineNumber?: number;
+            marker: string;
+            text?: string;
+          }) => (
+            <div
+              {...{ [opts.attrName]: opts.attrValue }}
+              style={{
+                display: "flex",
+                background: opts.bg,
+                color: opts.fg,
+                ...(opts.borderRight ? { borderRight: opts.borderRight } : {}),
+                padding: "1px 6px",
+                whiteSpace: "pre",
+                overflowX: "auto",
+              }}
+            >
+              <span
+                style={{
+                  width: 24,
+                  flexShrink: 0,
+                  opacity: 0.45,
+                  userSelect: "none",
+                  textAlign: "right",
+                  marginRight: 6,
+                }}
+              >
+                {opts.lineNumber ?? ""}
+              </span>
+              <span style={{ width: 12, flexShrink: 0, userSelect: "none" }}>
+                {opts.marker}
+              </span>
+              <span>{opts.text ?? ""}</span>
+            </div>
+          );
+
           return (
             <div
               key={idx}
@@ -485,64 +526,25 @@ export const SideBySideCardDiff: React.FC<SideBySideCardDiffProps> = ({
                 gridTemplateColumns: "1fr 1fr",
               }}
             >
-              <div
-                data-diff-before={row.beforeType}
-                style={{
-                  display: "flex",
-                  background: beforeBg,
-                  color: row.beforeType === "removed" ? "#ffb4a2" : "#cbd2ef",
-                  borderRight: "1px solid #222642",
-                  padding: "1px 6px",
-                  whiteSpace: "pre",
-                  overflowX: "auto",
-                }}
-              >
-                <span
-                  style={{
-                    width: 24,
-                    flexShrink: 0,
-                    opacity: 0.45,
-                    userSelect: "none",
-                    textAlign: "right",
-                    marginRight: 6,
-                  }}
-                >
-                  {row.beforeLineNumber ?? ""}
-                </span>
-                <span style={{ width: 12, flexShrink: 0, userSelect: "none" }}>
-                  {row.beforeType === "removed" ? "-" : " "}
-                </span>
-                <span>{row.beforeText ?? ""}</span>
-              </div>
-
-              <div
-                data-diff-after={row.afterType}
-                style={{
-                  display: "flex",
-                  background: afterBg,
-                  color: row.afterType === "added" ? "#a8f0c6" : "#cbd2ef",
-                  padding: "1px 6px",
-                  whiteSpace: "pre",
-                  overflowX: "auto",
-                }}
-              >
-                <span
-                  style={{
-                    width: 24,
-                    flexShrink: 0,
-                    opacity: 0.45,
-                    userSelect: "none",
-                    textAlign: "right",
-                    marginRight: 6,
-                  }}
-                >
-                  {row.afterLineNumber ?? ""}
-                </span>
-                <span style={{ width: 12, flexShrink: 0, userSelect: "none" }}>
-                  {row.afterType === "added" ? "+" : " "}
-                </span>
-                <span>{row.afterText ?? ""}</span>
-              </div>
+              {renderPane({
+                attrName: "data-diff-before",
+                attrValue: row.beforeType,
+                bg: beforeBg,
+                fg: row.beforeType === "removed" ? "#ffb4a2" : "#cbd2ef",
+                borderRight: "1px solid #222642",
+                lineNumber: row.beforeLineNumber,
+                marker: row.beforeType === "removed" ? "-" : " ",
+                text: row.beforeText,
+              })}
+              {renderPane({
+                attrName: "data-diff-after",
+                attrValue: row.afterType,
+                bg: afterBg,
+                fg: row.afterType === "added" ? "#a8f0c6" : "#cbd2ef",
+                lineNumber: row.afterLineNumber,
+                marker: row.afterType === "added" ? "+" : " ",
+                text: row.afterText,
+              })}
             </div>
           );
         })}

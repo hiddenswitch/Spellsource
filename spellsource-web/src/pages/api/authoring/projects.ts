@@ -1,5 +1,4 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { getSessionDirect } from "../auth/[...nextauth]";
 import type {
   CardsMap,
   LiveSessionMode,
@@ -10,23 +9,20 @@ import type {
   TestsMap,
 } from "../../../lib/authoring-types";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
+import {
+  parseNextApiJsonBody,
+  requireAuthoringApiAuth,
+} from "../../../server/authoring/request-auth";
 
 export default async function authoringProjectsHandler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
-  const session = await getSessionDirect(req);
-  const allowDevAnon =
-    process.env.NODE_ENV !== "production" &&
-    !process.env.KUBERNETES_SERVICE_HOST &&
-    process.env.AUTHORING_REQUIRE_GRAPHQL !== "true";
-  const userSub = session?.token?.sub || (allowDevAnon ? "dev-local-user" : "");
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
-
-  if (!userSub) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
+  const auth = await requireAuthoringApiAuth(req, res, {
+    allowDevAnonymous: true,
+  });
+  if (!auth) return;
+  const { userSub, accessToken } = auth;
 
   const gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken });
 
@@ -51,7 +47,7 @@ export default async function authoringProjectsHandler(
     }
 
     if (req.method === "POST") {
-      const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
+      const body = parseNextApiJsonBody<{
         operation?:
           | "create_project"
           | "commit_patch"
@@ -109,7 +105,7 @@ export default async function authoringProjectsHandler(
         steerPayload?: Record<string, unknown>;
         snapshotLabel?: string;
         cardsManifestJson?: CardsMap;
-      };
+      }>(req);
 
       const op = body.operation ?? body.action ?? "create_project";
 

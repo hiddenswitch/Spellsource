@@ -21,10 +21,6 @@ public class AuthoringMatchConnection implements java.io.Serializable {
     public AuthoringMatchConnection() {
     }
 
-    public AuthoringMatchConnection(String sessionId, String gameId, String playerKey, String playerSecret, String activeRevisionId, AuthoringSnapshotCompatibilityMode appliedCompatibilityTier, String behavioralDiffSummary, int turnNumber, int activePlayerId, GameState gameState) {
-        this(sessionId, gameId, playerKey, playerSecret, activeRevisionId, appliedCompatibilityTier, behavioralDiffSummary, turnNumber, activePlayerId, gameState, null, null);
-    }
-
     public AuthoringMatchConnection(String sessionId, String gameId, String playerKey, String playerSecret, String activeRevisionId, AuthoringSnapshotCompatibilityMode appliedCompatibilityTier, String behavioralDiffSummary, int turnNumber, int activePlayerId, GameState gameState, GameActions actions, GameOver gameOver) {
         this.sessionId = sessionId;
         this.gameId = gameId;

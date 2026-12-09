@@ -683,6 +683,7 @@ enum AuthoringSnapshotCompatibilityMode {
 enum AuthoringSteerCommandType {
     DRAW_OR_INJECT_CARD
     SET_PLAYER_RESOURCES
+    REMOVE_OR_DAMAGE_ENTITY
     SET_OPPONENT_MODE
     ADVANCE_BOT_STEP
 }
@@ -691,6 +692,7 @@ enum AuthoringSteerZone {
     HAND
     BATTLEFIELD
     TOP_OF_DECK
+    GRAVEYARD
 }
 
 enum AuthoringOpponentMode {
@@ -770,6 +772,9 @@ input SteerAuthoringMatchInput {
     maxMana: Int
     hp: Int
     armor: Int
+    targetEntityId: Int
+    damage: Int
+    destroy: Boolean
     opponentMode: AuthoringOpponentMode
     forcedActionIndex: Int
 }

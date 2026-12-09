@@ -16,13 +16,16 @@ public class SteerAuthoringMatchInput implements java.io.Serializable {
     private Integer maxMana;
     private Integer hp;
     private Integer armor;
+    private Integer targetEntityId;
+    private Integer damage;
+    private Boolean destroy;
     private AuthoringOpponentMode opponentMode;
     private Integer forcedActionIndex;
 
     public SteerAuthoringMatchInput() {
     }
 
-    public SteerAuthoringMatchInput(String sessionId, String gameId, AuthoringSteerCommandType command, Integer playerIndex, String cardId, String cardDescJson, AuthoringSteerZone zone, Integer mana, Integer maxMana, Integer hp, Integer armor, AuthoringOpponentMode opponentMode, Integer forcedActionIndex) {
+    public SteerAuthoringMatchInput(String sessionId, String gameId, AuthoringSteerCommandType command, Integer playerIndex, String cardId, String cardDescJson, AuthoringSteerZone zone, Integer mana, Integer maxMana, Integer hp, Integer armor, Integer targetEntityId, Integer damage, Boolean destroy, AuthoringOpponentMode opponentMode, Integer forcedActionIndex) {
         this.sessionId = sessionId;
         this.gameId = gameId;
         this.command = command;
@@ -34,6 +37,9 @@ public class SteerAuthoringMatchInput implements java.io.Serializable {
         this.maxMana = maxMana;
         this.hp = hp;
         this.armor = armor;
+        this.targetEntityId = targetEntityId;
+        this.damage = damage;
+        this.destroy = destroy;
         this.opponentMode = opponentMode;
         this.forcedActionIndex = forcedActionIndex;
     }
@@ -115,6 +121,27 @@ public class SteerAuthoringMatchInput implements java.io.Serializable {
         this.armor = armor;
     }
 
+    public Integer getTargetEntityId() {
+        return targetEntityId;
+    }
+    public void setTargetEntityId(Integer targetEntityId) {
+        this.targetEntityId = targetEntityId;
+    }
+
+    public Integer getDamage() {
+        return damage;
+    }
+    public void setDamage(Integer damage) {
+        this.damage = damage;
+    }
+
+    public Boolean getDestroy() {
+        return destroy;
+    }
+    public void setDestroy(Boolean destroy) {
+        this.destroy = destroy;
+    }
+
     public AuthoringOpponentMode getOpponentMode() {
         return opponentMode;
     }
@@ -148,6 +175,9 @@ public class SteerAuthoringMatchInput implements java.io.Serializable {
         private Integer maxMana;
         private Integer hp;
         private Integer armor;
+        private Integer targetEntityId;
+        private Integer damage;
+        private Boolean destroy;
         private AuthoringOpponentMode opponentMode;
         private Integer forcedActionIndex;
 
@@ -209,6 +239,21 @@ public class SteerAuthoringMatchInput implements java.io.Serializable {
             return this;
         }
 
+        public Builder setTargetEntityId(Integer targetEntityId) {
+            this.targetEntityId = targetEntityId;
+            return this;
+        }
+
+        public Builder setDamage(Integer damage) {
+            this.damage = damage;
+            return this;
+        }
+
+        public Builder setDestroy(Boolean destroy) {
+            this.destroy = destroy;
+            return this;
+        }
+
         public Builder setOpponentMode(AuthoringOpponentMode opponentMode) {
             this.opponentMode = opponentMode;
             return this;
@@ -221,7 +266,7 @@ public class SteerAuthoringMatchInput implements java.io.Serializable {
 
 
         public SteerAuthoringMatchInput build() {
-            return new SteerAuthoringMatchInput(sessionId, gameId, command, playerIndex, cardId, cardDescJson, zone, mana, maxMana, hp, armor, opponentMode, forcedActionIndex);
+            return new SteerAuthoringMatchInput(sessionId, gameId, command, playerIndex, cardId, cardDescJson, zone, mana, maxMana, hp, armor, targetEntityId, damage, destroy, opponentMode, forcedActionIndex);
         }
 
     }

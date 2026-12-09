@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { getSessionDirect } from "../auth/[...nextauth]";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
+import { requireAuthoringApiAuth } from "../../../server/authoring/request-auth";
 import { AuthoringStreamReplayBuffer } from "../../../server/authoring/stream-buffer";
 
 export default async function streamResumeHandler(
@@ -8,19 +8,9 @@ export default async function streamResumeHandler(
   res: NextApiResponse
 ) {
   res.setHeader("Cache-Control", "private, no-store");
-  if (req.method !== "GET") {
-    res.status(405).json({ error: "Method not allowed" });
-    return;
-  }
-
-  const session = await getSessionDirect(req);
-  const userSub = session?.token?.sub;
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
-
-  if (!userSub) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
+  const auth = await requireAuthoringApiAuth(req, res, { allowedMethods: ["GET"] });
+  if (!auth) return;
+  const { userSub, accessToken } = auth;
 
   const threadId = Array.isArray(req.query.threadId)
     ? req.query.threadId[0]

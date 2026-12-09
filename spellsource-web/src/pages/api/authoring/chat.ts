@@ -8,9 +8,12 @@ import {
   streamText,
   type UIMessage,
 } from "ai";
-import { getSessionDirect } from "../auth/[...nextauth]";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
+import {
+  parseNextApiJsonBody,
+  requireAuthoringApiAuth,
+} from "../../../server/authoring/request-auth";
 import {
   buildPromptCacheProviderOptions,
   extractCacheReadTokens,
@@ -39,28 +42,18 @@ export default async function authoringChatHandler(
     return;
   }
 
-  if (req.method !== "POST") {
-    res.status(405).json({ error: "Method not allowed" });
-    return;
-  }
+  const auth = await requireAuthoringApiAuth(req, res, { allowedMethods: ["POST"] });
+  if (!auth) return;
+  const { userSub, accessToken } = auth;
 
-  const session = await getSessionDirect(req);
-  const userSub = session?.token?.sub;
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
-
-  if (!userSub) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
-
-  const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
+  const body = parseNextApiJsonBody<{
     projectId?: string;
     threadId?: string;
     modelId?: string;
     dimetricView?: boolean;
     styleSheetReference?: string;
     messages?: UIMessage[];
-  };
+  }>(req);
 
   const projectId = body.projectId?.trim();
   if (!projectId) {
@@ -89,7 +82,7 @@ export default async function authoringChatHandler(
   const gqlClient = new AuthoringGraphQLDataClient({
     userSub,
     accessToken,
-    email: session?.user?.email ?? undefined,
+    email: auth.email,
   });
 
   try {

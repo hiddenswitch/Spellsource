@@ -34,7 +34,7 @@ export function allocateArtVariationBadges(
   const base: GenerationContextJson = existing
     ? {
         nextSeriesIndex: existing.nextSeriesIndex ?? 0,
-        badges: { ...(existing.badges ?? {}) },
+        badges: { ...existing.badges },
       }
     : {
         nextSeriesIndex: 0,

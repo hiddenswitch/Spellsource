@@ -289,6 +289,47 @@ public class AuthoringWorkspaceTests {
 						.build()));
 		assertTrue(steerRes2.getApplied());
 
+		var steerBattlefield = runOnVertx(() -> AuthoringMatchManager.steerAuthoringMatch(userA,
+				new SteerAuthoringMatchInput.Builder()
+						.setSessionId(matchR1.getSessionId())
+						.setCommand(AuthoringSteerCommandType.DRAW_OR_INJECT_CARD)
+						.setPlayerIndex(0)
+						.setCardId("minion_alien_invader")
+						.setZone(AuthoringSteerZone.BATTLEFIELD)
+						.build()));
+		assertTrue(steerBattlefield.getApplied());
+		var summonedMinion = liveCtxAfterBolt.getPlayer1().getMinions().stream()
+				.filter(m -> "minion_alien_invader".equals(m.getSourceCard().getCardId()))
+				.findFirst()
+				.orElseThrow();
+
+		var steerDamage = runOnVertx(() -> AuthoringMatchManager.steerAuthoringMatch(userA,
+				new SteerAuthoringMatchInput.Builder()
+						.setCommand(AuthoringSteerCommandType.REMOVE_OR_DAMAGE_ENTITY)
+						.setTargetEntityId(summonedMinion.getId())
+						.setDamage(1)
+						.setDestroy(false)
+						.build()));
+		assertTrue(steerDamage.getApplied(), "Token-only owner session lookup + damage entity must succeed");
+		assertEquals(3, summonedMinion.getHp());
+
+		var steerDestroy = runOnVertx(() -> AuthoringMatchManager.steerAuthoringMatch(userA,
+				new SteerAuthoringMatchInput.Builder()
+						.setCommand(AuthoringSteerCommandType.REMOVE_OR_DAMAGE_ENTITY)
+						.setTargetEntityId(summonedMinion.getId())
+						.setDestroy(true)
+						.build()));
+		assertTrue(steerDestroy.getApplied());
+
+		var steerGraveyard = runOnVertx(() -> AuthoringMatchManager.steerAuthoringMatch(userA,
+				new SteerAuthoringMatchInput.Builder()
+						.setCommand(AuthoringSteerCommandType.DRAW_OR_INJECT_CARD)
+						.setPlayerIndex(0)
+						.setCardId("spell_ember_bolt_draft")
+						.setZone(AuthoringSteerZone.GRAVEYARD)
+						.build()));
+		assertTrue(steerGraveyard.getApplied());
+
 		var steerRes3 = runOnVertx(() -> AuthoringMatchManager.steerAuthoringMatch(userA,
 				new SteerAuthoringMatchInput.Builder()
 						.setSessionId(matchR1.getSessionId())

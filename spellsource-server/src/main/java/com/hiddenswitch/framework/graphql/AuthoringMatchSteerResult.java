@@ -20,10 +20,6 @@ public class AuthoringMatchSteerResult implements java.io.Serializable {
     public AuthoringMatchSteerResult() {
     }
 
-    public AuthoringMatchSteerResult(String sessionId, String gameId, boolean applied, AuthoringOpponentMode opponentMode, int pendingBotActionsCount, int turnNumber, int activePlayerId, String summary, GameState gameState) {
-        this(sessionId, gameId, applied, opponentMode, pendingBotActionsCount, turnNumber, activePlayerId, summary, gameState, null, null);
-    }
-
     public AuthoringMatchSteerResult(String sessionId, String gameId, boolean applied, AuthoringOpponentMode opponentMode, int pendingBotActionsCount, int turnNumber, int activePlayerId, String summary, GameState gameState, GameActions actions, GameOver gameOver) {
         this.sessionId = sessionId;
         this.gameId = gameId;

@@ -63,6 +63,7 @@ public final class AuthoringMatchManager {
 
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_ID = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_GAME_ID = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_OWNER = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredSnapshot> SNAPSHOTS_CACHE = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredRevision> IN_MEMORY_REVISIONS = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, String> IN_MEMORY_PROJECT_HEAD = new ConcurrentHashMap<>();
@@ -154,6 +155,7 @@ public final class AuthoringMatchManager {
 		}
 		SESSIONS_BY_ID.clear();
 		SESSIONS_BY_GAME_ID.clear();
+		SESSIONS_BY_OWNER.clear();
 		SNAPSHOTS_CACHE.clear();
 		IN_MEMORY_REVISIONS.clear();
 		IN_MEMORY_PROJECT_HEAD.clear();
@@ -202,6 +204,10 @@ public final class AuthoringMatchManager {
 								resolved.startedMidTurn()
 						);
 
+						var prior = SESSIONS_BY_OWNER.put(userId, session);
+						if (prior != null && prior != session) {
+							prior.close();
+						}
 						SESSIONS_BY_ID.put(sessionId, session);
 						SESSIONS_BY_GAME_ID.put(gameId, session);
 						session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null);
@@ -331,7 +337,9 @@ public final class AuthoringMatchManager {
 			@NotNull String playerSecret,
 			int actionIndex
 	) {
-		var session = SESSIONS_BY_ID.get(sessionId);
+		var session = (sessionId.isBlank() || "active".equalsIgnoreCase(sessionId)) && callerUserId != null
+				? SESSIONS_BY_OWNER.get(callerUserId)
+				: SESSIONS_BY_ID.get(sessionId);
 		if (session == null) {
 			return Future.failedFuture("Authoring match session not found");
 		}
@@ -437,10 +445,12 @@ public final class AuthoringMatchManager {
 			@Nullable String gameId
 	) {
 		LiveAuthoringSession session = null;
-		if (sessionId != null && !sessionId.isBlank()) {
+		if (sessionId != null && !sessionId.isBlank() && !"active".equalsIgnoreCase(sessionId.trim())) {
 			session = SESSIONS_BY_ID.get(sessionId);
 		} else if (gameId != null && !gameId.isBlank()) {
 			session = SESSIONS_BY_GAME_ID.get(gameId);
+		} else {
+			session = SESSIONS_BY_OWNER.get(userId);
 		}
 		if (session == null || !Objects.equals(session.ownerSub, userId)) {
 			return null;
@@ -1627,15 +1637,23 @@ public final class AuthoringMatchManager {
 						if (input.getCardDescJson() != null && !input.getCardDescJson().isBlank()) {
 							var desc = Json.decodeValue(input.getCardDescJson(), CardDesc.class);
 							if (desc.getId() == null || desc.getId().isBlank()) {
-								desc.setId("adhoc_" + UUID.randomUUID().toString().substring(0, 8));
+								desc.setId(input.getCardId() != null && !input.getCardId().isBlank()
+										? input.getCardId()
+										: "adhoc_" + UUID.randomUUID().toString().substring(0, 8));
 							}
-							if (desc.getHeroClass() == null) {
+							if (desc.getSet() == null || desc.getSet().isBlank()) {
+								desc.setSet("CUSTOM");
+							}
+							if (desc.getHeroClass() == null && (desc.getHeroClasses() == null || desc.getHeroClasses().length == 0)) {
 								desc.setHeroClass(HeroClass.ANY);
 							}
 							card = desc.create();
 							context.addTempCard(card);
 						} else if (input.getCardId() != null && !input.getCardId().isBlank()) {
 							card = context.getCardById(input.getCardId());
+							if (card == null) {
+								throw new IllegalArgumentException("Unknown cardId: " + input.getCardId());
+							}
 						} else {
 							throw new IllegalArgumentException("DRAW_OR_INJECT_CARD requires cardId or cardDescJson");
 						}
@@ -1648,10 +1666,16 @@ public final class AuthoringMatchManager {
 							}
 							case BATTLEFIELD -> {
 								if (card.getCardType() == CardType.MINION) {
+									card.setId(logic.generateId());
+									card.setOwner(pid);
+									card.moveOrAddTo(context, Zones.SET_ASIDE_ZONE);
 									Minion m = card.minion();
 									logic.summon(pid, m, card, -1, false);
 									summary = "Summoned " + card.getCardId() + " onto Player " + pid + " BATTLEFIELD";
 								} else if (card.getCardType() == CardType.WEAPON) {
+									card.setId(logic.generateId());
+									card.setOwner(pid);
+									card.moveOrAddTo(context, Zones.SET_ASIDE_ZONE);
 									Weapon w = card.weapon();
 									logic.equipWeapon(pid, w, card, false);
 									summary = "Equipped " + card.getCardId() + " for Player " + pid;
@@ -1664,9 +1688,49 @@ public final class AuthoringMatchManager {
 								logic.insertIntoDeck(player, card, player.getDeck().size());
 								summary = "Placed " + card.getCardId() + " on TOP_OF_DECK for Player " + pid;
 							}
+							case GRAVEYARD -> {
+								card.setId(logic.generateId());
+								card.setOwner(pid);
+								card.moveOrAddTo(context, Zones.GRAVEYARD);
+								summary = "Placed " + card.getCardId() + " into Player " + pid + " GRAVEYARD";
+							}
 							default -> throw new IllegalArgumentException("Unsupported zone: " + targetZone);
 						}
 						logic.endOfSequence();
+						refreshParkedValidActions();
+					} finally {
+						stateLock.unlock();
+					}
+					pushClientStateAndActionsIfParked();
+					return toSteerResult(true, summary);
+				}
+
+				case REMOVE_OR_DAMAGE_ENTITY -> {
+					stateLock.lock();
+					try {
+						Integer targetId = input.getTargetEntityId();
+						if (targetId == null) {
+							throw new IllegalArgumentException("REMOVE_OR_DAMAGE_ENTITY requires targetEntityId");
+						}
+						var targetEntity = context.tryFind(new EntityReference(targetId));
+						if (targetEntity == null) {
+							throw new IllegalArgumentException("Target entity not found: " + targetId);
+						}
+						boolean shouldDestroy = Boolean.TRUE.equals(input.getDestroy()) || input.getDamage() == null;
+						if (shouldDestroy && targetEntity instanceof Actor actor) {
+							context.getLogic().markAsDestroyed(actor, null);
+							context.getLogic().endOfSequence();
+							summary = "Destroyed entity #" + targetId + " (" + actor.getName() + ")";
+						} else if (targetEntity instanceof Actor actor && input.getDamage() != null) {
+							int dmg = Math.max(0, input.getDamage());
+							context.getLogic().damage(context.getPlayer(0), actor, dmg, actor, true);
+							context.getLogic().endOfSequence();
+							summary = "Dealt " + dmg + " damage to entity #" + targetId + " (" + actor.getName() + ")";
+						} else {
+							targetEntity.moveOrAddTo(context, Zones.REMOVED_FROM_PLAY);
+							context.getLogic().endOfSequence();
+							summary = "Removed entity #" + targetId + " from play";
+						}
 						refreshParkedValidActions();
 					} finally {
 						stateLock.unlock();
@@ -1940,6 +2004,7 @@ public final class AuthoringMatchManager {
 			if (!closed.compareAndSet(false, true)) {
 				return;
 			}
+			SESSIONS_BY_OWNER.remove(ownerSub, this);
 			player0Behaviour.close();
 			opponentBehaviour.close();
 			if (gameThread != null) {

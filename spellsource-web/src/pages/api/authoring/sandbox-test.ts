@@ -1,34 +1,27 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { getSessionDirect } from "../auth/[...nextauth]";
 import type { CardsMap, TestsMap } from "../../../lib/authoring-types";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
 import { getAuthoringQuotaManager } from "../../../server/authoring/quotas";
+import {
+  parseNextApiJsonBody,
+  requireAuthoringApiAuth,
+} from "../../../server/authoring/request-auth";
 
 export default async function sandboxTestHandler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
-  if (req.method !== "POST") {
-    res.status(405).json({ error: "Method not allowed" });
-    return;
-  }
+  const auth = await requireAuthoringApiAuth(req, res, { allowedMethods: ["POST"] });
+  if (!auth) return;
+  const { userSub, accessToken } = auth;
 
-  const session = await getSessionDirect(req);
-  const userSub = session?.token?.sub;
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
-
-  if (!userSub) {
-    res.status(401).json({ error: "Authentication required" });
-    return;
-  }
-
-  const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
+  const body = parseNextApiJsonBody<{
     projectId?: string;
     cardsMap?: CardsMap;
     testsMap?: TestsMap;
     fuzzGames?: number;
-  };
+  }>(req);
 
   if (!body.projectId) {
     res.status(400).json({ error: "projectId is required" });

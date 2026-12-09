@@ -437,13 +437,9 @@ export class KubernetesAuthoringSandboxClient {
     });
   }
 
-  async validateAndTestCards(params: {
-    cardsMap: CardsMap;
-    testsMap?: TestsMap;
-    fuzzGames?: number;
-  }): Promise<SandboxValidationReport> {
-    const startMs = Date.now();
-
+  private async resolveSandboxDaemonSender(): Promise<
+    ((jsonLinePayload: string) => Promise<string>) | null
+  > {
     const localSocketPath =
       process.env.SANDBOX_SOCKET_PATH?.trim() ||
       process.env.AUTHORING_SANDBOX_UNIX_SOCKET?.trim() ||
@@ -451,42 +447,53 @@ export class KubernetesAuthoringSandboxClient {
     const hasLocalDaemonSocket =
       !this.isKubernetesMode() && Boolean(localSocketPath) && fs.existsSync(localSocketPath);
 
-    if (this.isKubernetesMode() || hasLocalDaemonSocket) {
-      let sendToDaemon: (jsonLinePayload: string) => Promise<string>;
-      if (this.isKubernetesMode()) {
-        const namespace = authoringSandboxNamespace();
-        const sandboxName = projectSandboxName(this.userSub, this.projectId);
-        const bearerToken = this.getSandboxClientBearerToken();
-        const podName = await this.ensureSandboxReady(namespace, sandboxName, bearerToken);
-        sendToDaemon = (payload: string) =>
-          this.execInSandboxPod(
-            namespace,
-            podName,
-            bearerToken,
-            ["/usr/local/bin/sandbox-runner-cli"],
-            payload
-          );
-      } else {
-        sendToDaemon = (payload: string) =>
-          new Promise<string>((resolve, reject) => {
-            const client = net.createConnection(localSocketPath);
-            let buf = "";
-            client.setEncoding("utf8");
-            client.on("connect", () => {
-              client.write(payload.trim() + "\n");
-            });
-            client.on("data", (chunk: string) => {
-              buf += chunk;
-              if (buf.includes("\n")) {
-                client.end();
-              }
-            });
-            client.on("end", () => resolve(buf.trim()));
-            client.on("close", () => resolve(buf.trim()));
-            client.on("error", reject);
-          });
-      }
+    if (!this.isKubernetesMode() && !hasLocalDaemonSocket) {
+      return null;
+    }
 
+    if (this.isKubernetesMode()) {
+      const namespace = authoringSandboxNamespace();
+      const sandboxName = projectSandboxName(this.userSub, this.projectId);
+      const bearerToken = this.getSandboxClientBearerToken();
+      const podName = await this.ensureSandboxReady(namespace, sandboxName, bearerToken);
+      return (payload: string) =>
+        this.execInSandboxPod(
+          namespace,
+          podName,
+          bearerToken,
+          ["/usr/local/bin/sandbox-runner-cli"],
+          payload
+        );
+    }
+
+    return (payload: string) =>
+      new Promise<string>((resolve, reject) => {
+        const client = net.createConnection(localSocketPath);
+        let buf = "";
+        client.setEncoding("utf8");
+        client.on("connect", () => {
+          client.write(payload.trim() + "\n");
+        });
+        client.on("data", (chunk: string) => {
+          buf += chunk;
+          if (buf.includes("\n")) {
+            client.end();
+          }
+        });
+        client.on("end", () => resolve(buf.trim()));
+        client.on("close", () => resolve(buf.trim()));
+        client.on("error", reject);
+      });
+  }
+
+  async validateAndTestCards(params: {
+    cardsMap: CardsMap;
+    testsMap?: TestsMap;
+    fuzzGames?: number;
+  }): Promise<SandboxValidationReport> {
+    const startMs = Date.now();
+    const sendToDaemon = await this.resolveSandboxDaemonSender();
+    if (sendToDaemon) {
       const rawCards: Record<string, unknown> = {};
       for (const [cardKey, entry] of Object.entries(params.cardsMap)) {
         rawCards[cardKey] = entry.cardDesc;
@@ -688,45 +695,8 @@ export class KubernetesAuthoringSandboxClient {
       };
     }
 
-    const localSocketPath =
-      process.env.SANDBOX_SOCKET_PATH?.trim() ||
-      process.env.AUTHORING_SANDBOX_UNIX_SOCKET?.trim() ||
-      "";
-    const hasLocalDaemonSocket =
-      !this.isKubernetesMode() && Boolean(localSocketPath) && fs.existsSync(localSocketPath);
-
-    if (this.isKubernetesMode() || hasLocalDaemonSocket) {
-      let sendToDaemon: (jsonLinePayload: string) => Promise<string>;
-      if (this.isKubernetesMode()) {
-        const namespace = authoringSandboxNamespace();
-        const sandboxName = projectSandboxName(this.userSub, this.projectId);
-        const bearerToken = this.getSandboxClientBearerToken();
-        const podName = await this.ensureSandboxReady(namespace, sandboxName, bearerToken);
-        sendToDaemon = (payload: string) =>
-          this.execInSandboxPod(
-            namespace,
-            podName,
-            bearerToken,
-            ["/usr/local/bin/sandbox-runner-cli"],
-            payload
-          );
-      } else {
-        sendToDaemon = (payload: string) =>
-          new Promise<string>((resolve, reject) => {
-            const client = net.createConnection(localSocketPath);
-            let buf = "";
-            client.setEncoding("utf8");
-            client.on("connect", () => client.write(payload.trim() + "\n"));
-            client.on("data", (chunk: string) => {
-              buf += chunk;
-              if (buf.includes("\n")) client.end();
-            });
-            client.on("end", () => resolve(buf.trim()));
-            client.on("close", () => resolve(buf.trim()));
-            client.on("error", reject);
-          });
-      }
-
+    const sendToDaemon = await this.resolveSandboxDaemonSender();
+    if (sendToDaemon) {
       const rawCards: Record<string, unknown> = {};
       for (const [cardKey, entry] of Object.entries(params.cardsMap ?? {})) {
         rawCards[cardKey] = entry.cardDesc;

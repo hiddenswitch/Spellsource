@@ -498,7 +498,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     setRunningTests(true);
     try {
       const testsMap: TestsMap = {
-        ...(project.headRevision?.testsMap ?? {}),
+        ...project.headRevision?.testsMap,
         [`custom_${testLanguage.toLowerCase()}_test`]: {
           testKey: `custom_${testLanguage.toLowerCase()}_test`,
           language: testLanguage,
@@ -1708,9 +1708,9 @@ const AuthoringWorkspacePage: React.FC = () => {
                           const nextDesc: AuthoringCardEntry["cardDesc"] = {
                             ...activeEntry.cardDesc,
                             art: {
-                              ...(activeEntry.cardDesc.art ?? {}),
+                              ...activeEntry.cardDesc.art,
                               sprite: {
-                                ...(activeEntry.cardDesc.art?.sprite ?? {}),
+                                ...activeEntry.cardDesc.art?.sprite,
                                 named: assignedSpritePath,
                               },
                             },
@@ -1766,7 +1766,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                             {
                               ...activeEntry.cardDesc,
                               art: {
-                                ...(activeEntry.cardDesc.art ?? {}),
+                                ...activeEntry.cardDesc.art,
                                 particleHierarchyJson: nextJson,
                               },
                             },
