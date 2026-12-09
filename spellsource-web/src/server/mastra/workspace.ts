@@ -38,8 +38,11 @@ export function buildSpellsourceKubernetesSandbox(params: {
   projectId: string;
   templateName?: string;
   idleTimeoutSeconds?: number;
+  kubeconfigPath?: string;
 }): KubernetesSandbox {
   const workspaceId = projectWorkspaceId(params.userSub, params.projectId);
+  const kubeconfigPath =
+    params.kubeconfigPath ?? process.env.MASTRA_K8S_KUBECONFIG_PATH?.trim() ?? undefined;
   return new KubernetesSandbox({
     id: workspaceId,
     namespace: authoringSandboxNamespace(),
@@ -57,7 +60,6 @@ export function buildSpellsourceKubernetesSandbox(params: {
       "sandbox-runner-cli",
     ],
     labels: {
-      "app.kubernetes.io/part-of": "spellsource-authoring-sandbox",
       "spellsource.appmana.com/owner-hash": sandboxOwnerHash(params.userSub),
     },
     annotations: {
@@ -65,6 +67,7 @@ export function buildSpellsourceKubernetesSandbox(params: {
     },
     auth: {
       strategy: "static",
+      ...(kubeconfigPath ? { kubeconfigPath } : {}),
     },
   });
 }

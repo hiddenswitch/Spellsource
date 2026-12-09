@@ -164,6 +164,7 @@ export class KubernetesAuthoringSandboxClient {
   public isKubernetesMode(): boolean {
     return (
       Boolean(process.env.KUBERNETES_SERVICE_HOST) ||
+      Boolean(process.env.K8S_API_SERVER_URL && process.env.K8S_CONTROLLER_BEARER_TOKEN) ||
       process.env.AUTHORING_REQUIRE_K8S_SANDBOX === "true"
     );
   }
@@ -181,9 +182,10 @@ export class KubernetesAuthoringSandboxClient {
   }
 
   private getCaCert(): Buffer | undefined {
+    const caPath = process.env.K8S_CA_CERT_PATH?.trim() || CONTROLLER_CA_CERT_PATH;
     try {
-      if (fs.existsSync(CONTROLLER_CA_CERT_PATH)) {
-        return fs.readFileSync(CONTROLLER_CA_CERT_PATH);
+      if (fs.existsSync(caPath)) {
+        return fs.readFileSync(caPath);
       }
     } catch {
       // ignore if custom trust store
