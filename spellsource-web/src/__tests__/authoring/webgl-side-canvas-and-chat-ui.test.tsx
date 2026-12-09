@@ -1822,8 +1822,18 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
   });
 
   describe("5. AuthoringMultimediaCard — Inline Images, CardDesc JSON, JUnit, Mana Curves, Design Audits & PvP QR Invites", () => {
-    test("renders all 12 MCP-parity tool card categories, dispatches webglCommands once per toolCallId, and handles interactive multimedia actions", async () => {
-      expect(AUTHORING_MULTIMEDIA_TOOL_NAMES).toHaveLength(12);
+    test("renders MCP-parity tool cards, dispatches webglCommands once per toolCallId, and handles interactive multimedia actions", async () => {
+      expect(AUTHORING_MULTIMEDIA_TOOL_NAMES).toContain("compile_card_script");
+      const onCardsPatched = jest.fn();
+      const compiler = mountElement(
+        <AuthoringMultimediaCard toolName="compile_card_script" toolCallId="tc-compile"
+          onCardsPatched={onCardsPatched}
+          result={{ status: "COMPILED", revisionId: "rev-script", cardsMap: SAMPLE_CARDS_MAP,
+            summaryText: "Compiled and saved example.fire/onCast." }} />
+      );
+      expect(compiler.container.textContent).toContain("Compiled and saved example.fire/onCast.");
+      expect(onCardsPatched).toHaveBeenCalledWith("rev-script", SAMPLE_CARDS_MAP);
+      compiler.unmount();
       expect(
         resolveMultimediaImageSrc({ base64: SAMPLE_PNG_BASE64, mimeType: "image/png" })
       ).toBe(`data:image/png;base64,${SAMPLE_PNG_BASE64}`);

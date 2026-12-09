@@ -6,12 +6,18 @@ import https from "https";
 import net from "net";
 import WebSocket from "ws";
 import type {
+  AuthoringCardScriptModule,
   CardsMap,
   SandboxCardTestAssertion,
   SandboxValidationReport,
   TestsMap,
 } from "../../lib/authoring-types";
 import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
+import {
+  AuthoringScriptCompilerService,
+  type AuthoringScriptLanguage,
+  type CompiledScriptArtifactEnvelope,
+} from "./core/script-authoring";
 
 export const DEFAULT_AUTHORING_SANDBOX_NAMESPACE = "spellsource-users";
 
@@ -75,6 +81,7 @@ export interface SandboxDaemonRpcRequest {
     | "validate_and_jit_cards"
     | "run_junit_or_groovy_tests"
     | "compile_custom_spell_experiment"
+    | "compile_and_verify_card_script"
     | "mcp_tool_call";
   payload: Record<string, unknown>;
 }
@@ -501,14 +508,19 @@ export class KubernetesAuthoringSandboxClient {
     const sendToDaemon = await this.resolveSandboxDaemonSender();
     if (sendToDaemon) {
       const rawCards: Record<string, unknown> = {};
+      const scriptModules: AuthoringCardScriptModule[] = [];
       for (const [cardKey, entry] of Object.entries(params.cardsMap)) {
         rawCards[cardKey] = entry.cardDesc;
+        if (entry.scriptModule) {
+          scriptModules.push(entry.scriptModule);
+        }
       }
 
       const rawValidateOut = await sendToDaemon(
         JSON.stringify({
           command: "validate_and_jit_cards",
           cards: rawCards,
+          ...(scriptModules.length > 0 ? { scriptModules } : {}),
           smokeGames: params.fuzzGames ?? 5,
           timeoutMs: 10000,
         })
@@ -572,6 +584,7 @@ export class KubernetesAuthoringSandboxClient {
           JSON.stringify({
             command: "run_junit_or_groovy_tests",
             cards: rawCards,
+            ...(scriptModules.length > 0 ? { scriptModules } : {}),
             tests: testEntries.map(([name, entry]) => ({
               name,
               language: entry.language,
@@ -613,6 +626,28 @@ export class KubernetesAuthoringSandboxClient {
         testAssertions,
         sandboxBackend: "kubernetes-agent-sandbox",
         durationMs: Date.now() - startMs,
+      };
+    }
+
+    if (Object.values(params.cardsMap).some((entry) => entry.scriptModule)) {
+      const message = "Running scripted card validation requires an authoring sandbox daemon.";
+      const cardResults: SandboxValidationReport["cardResults"] = {};
+      for (const [key, entry] of Object.entries(params.cardsMap)) {
+        const check = validateAndNormalizeCardDesc(key, entry.cardDesc);
+        cardResults[key] = {
+          validSchema: check.valid,
+          jitCompiled: false,
+          fuzzGamesPlayed: 0,
+          warnings: check.warnings,
+          errors: [...check.errors, message],
+        };
+      }
+      return {
+        status: "FAILED",
+        sandboxBackend: "local-fallback",
+        durationMs: Date.now() - startMs,
+        cardResults,
+        testAssertions: [{ name: "Sandbox validation", passed: false, durationMs: 0, message }],
       };
     }
 
@@ -704,8 +739,12 @@ export class KubernetesAuthoringSandboxClient {
     const sendToDaemon = await this.resolveSandboxDaemonSender();
     if (sendToDaemon) {
       const rawCards: Record<string, unknown> = {};
+      const scriptModules: AuthoringCardScriptModule[] = [];
       for (const [cardKey, entry] of Object.entries(params.cardsMap ?? {})) {
         rawCards[cardKey] = entry.cardDesc;
+        if (entry.scriptModule) {
+          scriptModules.push(entry.scriptModule);
+        }
       }
 
       const rawOut = await sendToDaemon(
@@ -719,6 +758,7 @@ export class KubernetesAuthoringSandboxClient {
           ...(params.testName ? { testName: params.testName } : {}),
           timeoutMs: params.timeoutMs ?? 5000,
           cards: rawCards,
+          ...(scriptModules.length > 0 ? { scriptModules } : {}),
         })
       );
       const parsed = JSON.parse(rawOut.split("\n")[0]) as {
@@ -809,6 +849,77 @@ export class KubernetesAuthoringSandboxClient {
           ],
         },
       ],
+    };
+  }
+
+  async compileCardScript(params: {
+    moduleId: string;
+    language: AuthoringScriptLanguage;
+    source: string;
+  }): Promise<
+    CompiledScriptArtifactEnvelope & {
+      sandboxBackend: "kubernetes-agent-sandbox" | "local-fallback";
+    }
+  > {
+    let usedK8sDaemon = false;
+    const compiler = new AuthoringScriptCompilerService({
+      compileJvmScript: async (req) => {
+        const sendToDaemon = await this.resolveSandboxDaemonSender();
+        if (!sendToDaemon) {
+          return {
+            ok: false,
+            diagnostics: ["Java and Groovy compilation requires a running authoring sandbox daemon."],
+          };
+        }
+        usedK8sDaemon = this.isKubernetesMode();
+        const rawOut = await sendToDaemon(
+          JSON.stringify({
+            command: "compile_and_verify_card_script",
+            moduleId: req.moduleId,
+            language: req.language,
+            source: req.source,
+          })
+        );
+        const parsed = JSON.parse(rawOut.split("\n")[0]) as {
+          ok?: boolean;
+          artifactKind?: "VERIFIED_JVM_BYTECODE" | "WASM_BINARY";
+          primaryClassName?: string | null;
+          sha256?: string;
+          payloadBytesLength?: number;
+          base64Payload?: string;
+          auxiliaryClassesBase64?: Record<string, string>;
+          compileTimeMicros?: number;
+          diagnostics?: string[];
+          error?: string;
+        };
+        return {
+          ok: Boolean(parsed.ok),
+          artifactKind: parsed.artifactKind,
+          primaryClassName: parsed.primaryClassName,
+          sha256: parsed.sha256,
+          payloadBytesLength: parsed.payloadBytesLength,
+          base64Payload: parsed.base64Payload,
+          auxiliaryClassesBase64: parsed.auxiliaryClassesBase64 ?? {},
+          compileTimeMicros: parsed.compileTimeMicros,
+          diagnostics:
+            parsed.diagnostics && parsed.diagnostics.length > 0
+              ? parsed.diagnostics
+              : parsed.error
+              ? [parsed.error]
+              : [],
+        };
+      },
+    });
+
+    const compiled = await compiler.compile({
+      moduleId: params.moduleId,
+      language: params.language,
+      source: params.source,
+    });
+    return {
+      ...compiled,
+      sandboxBackend:
+        usedK8sDaemon ? "kubernetes-agent-sandbox" : "local-fallback",
     };
   }
 

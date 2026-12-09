@@ -19,7 +19,7 @@ export interface SpellsourceMediaAttachment {
 export interface SpellsourceResourceAttachment {
   /** e.g. `spellsource://projects/<projectId>/cards/<cardKey>.json` */
   uri: string;
-  mimeType: "application/json" | "text/x-groovy" | "text/x-java";
+  mimeType: "application/json" | "text/x-groovy" | "text/x-java" | "text/typescript";
   text: string;
 }
 

@@ -109,7 +109,10 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 		int baseMaxHand = player.hasAttribute(Attribute.MAX_HAND_SIZE)
 				? player.getAttributeValue(Attribute.MAX_HAND_SIZE)
 				: MAX_HAND_CARDS;
-		return baseMaxHand + player.getAttributeValue(Attribute.EXTRA_HAND_CARDS);
+		return baseMaxHand + player.getAttributeValue(Attribute.EXTRA_HAND_CARDS)
+				+ net.demilich.metastone.game.spells.trigger.ScriptEnchantment.sumCounters(
+						context, player.getReference(),
+						net.demilich.metastone.game.spells.trigger.ScriptEnchantment.RULE_EXTRA_HAND_CARDS, "delta");
 	}
 
 	/**

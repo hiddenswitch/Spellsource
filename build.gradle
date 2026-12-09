@@ -256,6 +256,10 @@ subprojects {
           details.useVersion '2.21.1'
         }
 
+        if (details.requested.group == 'org.ow2.asm') {
+          details.useVersion '9.9.1'
+        }
+
         if (details.requested.group == 'org.infinispan') {
           // Infinispan 15 merged -jakarta suffixed artifacts back to base names
           if (details.requested.name.endsWith('-jakarta')) {

@@ -29,6 +29,23 @@ describe("spellsource-users static sandbox namespace and claim naming", () => {
     expect(() => authoringSandboxNamespace()).toThrow(/valid DNS label/);
   });
 
+  it.each(["java", "groovy"] as const)("requires a compiler daemon to produce a %s artifact", async (language) => {
+    delete process.env.KUBERNETES_SERVICE_HOST;
+    delete process.env.K8S_API_SERVER_URL;
+    delete process.env.AUTHORING_REQUIRE_K8S_SANDBOX;
+    delete process.env.SANDBOX_SOCKET_PATH;
+    delete process.env.AUTHORING_SANDBOX_UNIX_SOCKET;
+    const client = new KubernetesAuthoringSandboxClient({ userSub: "user", projectId: "project" });
+    const result = await client.compileCardScript({
+      language,
+      moduleId: "example",
+      source: "class Example { public static int onCast(SpellHost api, int p, int s, int t, int v) { return v; } }",
+    });
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics.join(" ")).toMatch(/sandbox daemon/);
+    expect(result.base64Payload).toBeUndefined();
+  });
+
   it("produces collision-free DNS-1123 SandboxClaim names across users and projects", () => {
     const subjects = [
       "2f528a63-3080-4fa4-8593-c0931188c335",

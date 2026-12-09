@@ -2276,6 +2276,8 @@ export class AuthoringGraphQLDataClient {
 
   async setProjectStyleConfig(params: {
     projectId: string;
+    title?: string;
+    isArchived?: boolean;
     defaultStyleSheetArtHash?: string | null;
     defaultPaletteHexes?: string[];
   }): Promise<AuthoringProject> {
@@ -2309,7 +2311,11 @@ export class AuthoringGraphQLDataClient {
           input: {
             id: params.projectId,
             authoringProjectPatch: {
-              defaultStyleSheetArtHash: params.defaultStyleSheetArtHash ?? null,
+              ...(params.title !== undefined ? { title: params.title } : {}),
+              ...(params.isArchived !== undefined ? { isArchived: params.isArchived } : {}),
+              ...(params.defaultStyleSheetArtHash !== undefined
+                ? { defaultStyleSheetArtHash: params.defaultStyleSheetArtHash }
+                : {}),
               ...(params.defaultPaletteHexes
                 ? { defaultPaletteHexes: params.defaultPaletteHexes }
                 : {}),
@@ -2325,7 +2331,15 @@ export class AuthoringGraphQLDataClient {
       if (!proj) {
         throw new Error("Project not found");
       }
-      proj.defaultStyleSheetArtHash = params.defaultStyleSheetArtHash ?? undefined;
+      if (params.title !== undefined && params.title.trim()) {
+        proj.title = params.title.trim();
+      }
+      if (params.isArchived !== undefined) {
+        proj.isArchived = params.isArchived;
+      }
+      if (params.defaultStyleSheetArtHash !== undefined) {
+        proj.defaultStyleSheetArtHash = params.defaultStyleSheetArtHash ?? undefined;
+      }
       if (params.defaultPaletteHexes) {
         proj.defaultPaletteHexes = params.defaultPaletteHexes;
       }

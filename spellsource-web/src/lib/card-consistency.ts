@@ -450,8 +450,8 @@ export function threeWayMergeCardsMap(params: {
       }
     }
 
-    // Also merge non-cardDesc metadata fields (artHash, asepriteUri)
-    for (const metaField of ["artHash", "asepriteUri", "asepriteBase64"] as const) {
+    // Also merge non-cardDesc metadata fields (artHash, asepriteUri, asepriteBase64, scriptModule)
+    for (const metaField of ["artHash", "asepriteUri", "asepriteBase64", "scriptModule"] as const) {
       const bMeta = JSON.stringify(baseEntry?.[metaField] ?? null);
       const hMeta = JSON.stringify(headEntry[metaField] ?? null);
       const pMeta = JSON.stringify(propEntry[metaField] ?? null);

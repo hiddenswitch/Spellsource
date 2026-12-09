@@ -41,10 +41,16 @@ Call `upsert_cards` (or `patch_project_state` for surgical RFC 6902 edits) obeyi
 1. Attach a Groovy or Java JUnit test in `patch_project_state` (`/testsMap/<TestName>`) or pass `testsMap` directly to `validate_and_test_cards`.
 2. Assert **both** positive trigger behavior AND negative boundary behavior (e.g., verify an enemy spell does NOT fire a `"targetPlayer": "SELF"` `AfterSpellCastedTrigger`, or verify `hostTargetType: "IGNORE_OTHER_TARGETS"` ignores damage dealt to a different minion).
 
-### Stage 4: Custom Java/Groovy `Spell` Subclass (Only When Declarative `SpellDesc` Cannot Express It)
-If the mechanic genuinely requires imperative `GameLogic` operations not covered by built-in `net.demilich.metastone.game.spells.*` classes:
-1. Prototype and compile the `Spell` subclass (`extends Spell`, overriding `onCast(GameContext context, Player player, SpellDesc desc, Entity source, Entity target)`) inside the isolated `spellsource-users` sandbox via `validate_and_test_cards` (or workspace `execute_command` / custom spell experiment).
-2. Verify `TestBase.runGym` assertions pass (`status: "PASSED"`).
+### Stage 4: Coherent Scripted Spells & Dynamic Enchantments (`compile_card_script`)
+When a mechanic genuinely requires multi-zone iteration, custom targeting math, or dynamic per-match counters/rules not covered by declarative `SpellDesc` primitives:
+1. Call `compile_card_script` (`language: "groovy" | "java" | "assemblyscript"`, `moduleId`, `source`, `cardKey`, `bindSlot: "auto" | "spell" | "battlecry" | "deathrattle"`, `persistToProject: true`).
+2. Author handlers against the unified 20-method `SpellHost` capability API (receiving opaque frame-relative entity handles `1..N`, never raw engine references):
+   - **Groovy / Java (Path 1 — Closed-World Verified JVM Bytecode)**:
+     `static void onCast(SpellHost api, int playerId, int sourceId, int targetId, int value)`
+   - **AssemblyScript (Path 2 — Soroban-Metered Chicory WebAssembly AOT)**:
+     `export function onCast(api: SpellHost, playerId: i32, sourceId: i32, targetId: i32, value: i32): void`
+3. Never request new `Attribute` enum values for bespoke card state! Instead, attach a dynamic `ScriptEnchantment` via `api.ensureEnchantment(playerId, hostHandle, tag, eventType, "moduleId/onTrigger")` and track state with `api.addEnchantmentCounter(enchHandle, key, delta)` / `api.getEnchantmentCounter(hostHandle, tag, key)` (including `"rule:extra_hand_cards"` on `api.playerEntity(playerId)` for dynamic hand-size bonuses).
+4. Run `validate_and_test_cards` (which automatically hydrates all persisted `scriptModule` artifacts into the sandbox `CardScriptRegistry`) and verify `TestBase.runGym` assertions pass (`status: "PASSED"`).
 
 ### Stage 5: Visual Card Frame & Art Verification
 1. Call `generate_card_art_variations` with a natural-English `-cv3` sprite brief (`count: 2..4`), then bind the chosen badge via `upsert_cards` (`artSelections`) so `<CardAuthoring />` renders the finished card frame immediately.

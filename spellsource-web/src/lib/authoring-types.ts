@@ -52,6 +52,24 @@ export interface AuthoringCardDesc {
   [key: string]: unknown;
 }
 
+export type AuthoringCardScriptLanguage = "groovy" | "java" | "assemblyscript";
+
+export type AuthoringCardScriptArtifactKind = "VERIFIED_JVM_BYTECODE" | "WASM_BINARY";
+
+export interface AuthoringCardScriptModule {
+  moduleId: string;
+  language: AuthoringCardScriptLanguage;
+  source: string;
+  artifactKind: AuthoringCardScriptArtifactKind;
+  primaryClassName?: string | null;
+  sha256: string;
+  payloadBytesLength: number;
+  base64Payload: string;
+  auxiliaryClassesBase64?: Record<string, string>;
+  exportedEntryPoints: string[];
+  updatedAt: string;
+}
+
 export interface AuthoringCardEntry {
   cardKey: string;
   cardDesc: AuthoringCardDesc;
@@ -59,6 +77,7 @@ export interface AuthoringCardEntry {
   asepriteUri?: string | null;
   asepriteBase64?: string | null;
   blocklyWorkspace?: Record<string, unknown> | string | null;
+  scriptModule?: AuthoringCardScriptModule | null;
   dirtyDescriptionOnly?: boolean;
 }
 

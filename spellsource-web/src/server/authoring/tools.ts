@@ -12,6 +12,7 @@ import {
   authorArtAndVfxInputSchema,
   buildSpellVfxInputSchema,
   cardSetArtInputSchema,
+  compileCardScriptInputSchema,
   editAsepriteInputSchema,
   inspectProjectInputSchema,
   manageCollectionDecksInvitesInputSchema,
@@ -154,6 +155,7 @@ SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 - Use inspect_project_and_catalogue to inspect project cards, encounter specs, history, catalogue cards, and run CCG Design Skeleton / ASFAN / NWO / Team 5 / Discover audits.
 - Use upsert_cards to create or update CardDesc entries or assign badged pixel-art variations (A1..An, B1..Bn) and inspect rendered card frame PNGs.
 - Use patch_project_state for surgical RFC 6902 JSON Patches (add, replace, remove, copy, move), batch stat/field transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap.
+- Use compile_card_script to author, closed-world verify, Soroban fuel-meter, and persist custom card scripts in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API (binding ScriptSpell and dynamic ScriptEnchantment counters without adding engine Attribute enum values).
 - Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.
 - Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, edit .aseprite layers and 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
 - Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
@@ -320,6 +322,12 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("build_spell_vfx")!,
       inputSchema: buildSpellVfxInputSchema,
       execute: async (input) => unwrapToolOutput(await core.buildSpellVfx(input)),
+      toModelOutput: ({ output }) => formatToolResultForModel(output),
+    }),
+    compile_card_script: tool({
+      description: byName.get("compile_card_script")!,
+      inputSchema: compileCardScriptInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.compileCardScript(input)),
       toModelOutput: ({ output }) => formatToolResultForModel(output),
     }),
     edit_aseprite_asset: tool({

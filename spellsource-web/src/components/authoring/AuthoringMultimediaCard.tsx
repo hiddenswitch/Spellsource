@@ -19,6 +19,7 @@ import {
 export const AUTHORING_MULTIMEDIA_TOOL_NAMES = [
   "upsert_cards",
   "patch_project_state",
+  "compile_card_script",
   "inspect_project_and_catalogue",
   "validate_and_test_cards",
   "execute_sandbox_check",
@@ -130,6 +131,7 @@ export interface AuthoringMultimediaCardProps extends AuthoringMultimediaCallbac
 
 const TOOL_TITLES: Record<string, string> = {
   upsert_cards: "Card Patch",
+  compile_card_script: "Card script",
   patch_project_state: "Project State Patch",
   inspect_project_and_catalogue: "Project & Catalogue Inspection",
   validate_and_test_cards: "Isolated Sandbox JUnit 6 & JIT Verification",
@@ -320,7 +322,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   useEffect(() => {
     if (
       !restoredToolIds?.has(toolCallId) &&
-      patchStatus === "COMMITTED" &&
+      (patchStatus === "COMMITTED" || (toolName === "compile_card_script" && patchStatus === "COMPILED")) &&
       revisionId &&
       patchedCardsMap &&
       notifiedPatchRef.current !== revisionId
@@ -328,7 +330,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       notifiedPatchRef.current = revisionId;
       onCardsPatched?.(revisionId, patchedCardsMap);
     }
-  }, [onCardsPatched, patchStatus, patchedCardsMap, restoredToolIds, revisionId, toolCallId]);
+  }, [onCardsPatched, patchStatus, patchedCardsMap, restoredToolIds, revisionId, toolCallId, toolName]);
 
   // Art variations items callback
   const artItems = useMemo<ArtVariationBadgeEntry[]>(() => {
@@ -572,7 +574,9 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   const headerTitle =
     TOOL_TITLES[toolName] ?? `Authoring Tool (${toolName})`;
   const summaryText =
-    typeof result?.summary === "string"
+    toolName === "compile_card_script" && typeof result?.summaryText === "string"
+      ? result.summaryText
+      : typeof result?.summary === "string"
       ? result.summary
       : typeof args?.summary === "string"
       ? args.summary
@@ -632,6 +636,8 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         <span style={{ fontSize: 11, color: "#fab982" }}>
           {isRunning
             ? "Running…"
+            : patchStatus === "COMPILATION_ERROR"
+            ? "Compilation failed"
             : patchStatus === "CONFLICT"
             ? "3-Way Conflict"
             : revisionNumber !== undefined
