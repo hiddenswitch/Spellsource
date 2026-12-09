@@ -53,6 +53,8 @@ export const heroSectionTitle: string;
 export const heroSpellsourceLogo: string;
 export const heroTextContainer: string;
 export const heroTitle: string;
+export const heroWorldMap: string;
+export const heroWorldMapVignette: string;
 export const highlight: string;
 export const hll: string;
 export const hoverCardDisplay: string;

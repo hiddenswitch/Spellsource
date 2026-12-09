@@ -16,6 +16,8 @@ export const spellsourcePages: Record<string, RouteSeoEntry> = {
     title: "Spellsource | Multiplayer Tactical Card Game & Authoring Studio",
     description:
       "Play Spellsource in your browser, on Steam, or on mobile. Collect hundreds of community-built cards, forge custom hero sets and pixel art in the Authoring Studio, and battle online.",
+    image: `${SPELLSOURCE_ORIGIN}/static/game-ui/spellsource-world-map.png`,
+    imageAlt: "Spellsource dimetric pixel-art world map",
   },
   "/home": {
     title: "Explore Spellsource | Play, Create, Collect & Lore Wiki",
