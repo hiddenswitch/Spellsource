@@ -9,6 +9,7 @@
     "node": ">=26.12.1"
   },
   "scripts": {
+    "test-workspace-files": "TEST_WORKSPACE_FILES_LIVE=1 jest --runInBand --runTestsByPath src/__tests__/authoring/workspace-files.live.test.ts",
     "test": "yarn playwright test",
     "test-unit": "jest",
     "test-coverage": "jest --coverage --coverageProvider=v8 --collectCoverageFrom='src/server/authoring/core/**/*.ts' --collectCoverageFrom='src/server/mastra/**/*.ts' --collectCoverageFrom='src/server/mcp/**/*.ts' --collectCoverageFrom='src/pages/api/mcp.ts' --collectCoverageFrom='src/components/authoring/{UnityBridgeController,UnityAuthoringEmbed,AuthoringMultimediaCard,ConversationSwitcherBar}.{ts,tsx}'",
@@ -24,8 +25,8 @@
     "scss": "typed-scss-modules src",
     "openapi-ts": "openapi-ts",
     "storybook": "node scripts/prepare-stories.mjs && storybook dev --port 6006 --no-open",
-    "build:stories": "node scripts/prepare-stories.mjs && storybook build --output-dir build/storybook",
-    "audit:stories": "node scripts/audit-stories.mjs"
+    "build-stories": "node scripts/prepare-stories.mjs && storybook build --output-dir build/storybook",
+    "audit-stories": "node scripts/audit-stories.mjs"
   },
   "author": "Benjamin Berman",
   "license": "AGPL-3.0-or-later",
