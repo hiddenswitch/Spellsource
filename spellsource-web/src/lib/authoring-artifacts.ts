@@ -31,6 +31,12 @@ export function messageUploads(message: WorkshopSourceMessage): WorkshopArtifact
   return array(message.partsJson).flatMap((raw,index) => {
     const part = record(raw);
     if (part.type !== "file" || typeof part.url !== "string") return [];
+    if (!part.url.startsWith("/api/authoring/uploads?")) {
+      let origin: string;
+      try { origin = new URL(part.url).origin; } catch { return []; }
+      if (!["https://spellsource.com", "https://playspellsource.com", process.env.NEXTAUTH_URL,
+        typeof window !== "undefined" ? location.origin : undefined].includes(origin)) return [];
+    }
     const file = uploadedFile(part.url);
     if (!file || file.owner !== message.authorSub) return [];
     const url = uploadUrl(file.owner,file.name);
