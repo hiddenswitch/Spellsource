@@ -396,20 +396,20 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       execute: async (input) => {
         if (input.operation === "start_match") {
           const {headRevisionId} = await ctx.getHeadState();
-          return {summaryText:"Playtest ready. Press Play to begin.", matchSetup:{
+          return {playLabel:input.playLabel, summaryText:"Playtest ready. Press Play to begin.", matchSetup:{
             projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode ?? "BOT",
             scenario:input.scenario, fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
           }};
         }
         if (input.operation === "start_shared_match") {
           if (!input.cardKey) throw new Error("Choose a card for the shared playtest.");
-          return { summaryText: "Ready to play.", matchSetup: {
+          return { playLabel: input.playLabel, summaryText: "Ready to play.", matchSetup: {
             kind: "shared-card", projectId: ctx.projectId, cardKey: input.cardKey,
           }};
         }
         if (input.operation === "start_constructed_bot_match") {
           if (!input.deckId) throw new Error("Choose a constructed deck.");
-          return { summaryText: "Ready to play.", matchSetup: {
+          return { playLabel: input.playLabel, summaryText: "Ready to play.", matchSetup: {
             kind: "constructed", deckId: input.deckId, queueId: input.queueId, botDeckId: input.botDeckId,
           }};
         }

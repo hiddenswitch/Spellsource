@@ -14,7 +14,7 @@ export default async function draftImage(req: NextApiRequest, res: NextApiRespon
     return res.status(422).json({ error: "Supply sprite pixels or a built-in sprite name." });
   }
   try {
-    const png = await renderCardImage(req.body);
+    const png = await renderCardImage(req.body, undefined, req.query?.view === "portrait");
     return res.setHeader("Content-Type", "image/png").status(200).send(png);
   } catch (err) {
     return res.status(err instanceof PreviewInputError ? 422 : 503).json({ error: err instanceof PreviewInputError ? err.message : "The card preview is temporarily unavailable." });

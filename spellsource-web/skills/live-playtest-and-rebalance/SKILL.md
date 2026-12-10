@@ -19,7 +19,7 @@ Follow this workflow to set up exact gameplay board states, verify live Unity We
 
 ### Start a playable reply
 
-Call `manage_game_session` with `{"operation":"start_match","mode":"BOT"}` for a new private playtest. This uses the active draft cards and fills both decks. When a particular matchup is requested, inspect the catalogue for real card IDs, then supply `scenario.player0.deckCardIds` and `scenario.player1.deckCardIds`. Put a requested opening card in `player0.handCardIds`. Omit scenario for default decks.
+Call `manage_game_session` with `{"operation":"start_match","mode":"BOT"}` for a new private playtest. This uses the active draft cards and fills both decks. When a particular matchup is requested, inspect the catalogue for real card IDs, then supply `scenario.player0.deckCardIds` and `scenario.player1.deckCardIds`. Put a requested opening card in `player0.handCardIds`. Omit scenario for default decks. Give each setup a short distinctive `playLabel` describing what the player will test (for example, “Test Index Spark against Taunt”). To offer alternatives in one reply, call the tool once for each setup. The player starts their chosen match by clicking its label.
 
 A returned `session.id` means the match started. The designer can now act on the battlefield in this reply. Do not take their turn, ask them to launch Unity, or start another match unless they request it. If state is needed later, call `inspect_state` with that session ID.
 

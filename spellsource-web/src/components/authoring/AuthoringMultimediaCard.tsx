@@ -1,5 +1,4 @@
-import DeckReply, {type ReplyDeck} from "./DeckReply";
-import preview from "./card-preview.module.scss";
+import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
 import MatchReply, {type MatchSetup} from "./MatchReply";
 import TestReply from "./TestReply";
@@ -554,14 +553,16 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   if (typeof playUrl === "string" && /^\/playtest\/[a-zA-Z0-9_-]+$/.test(playUrl)) {
     return <p><a href={playUrl}>Play from this position</a></p>;
   }
+  const title = result?.playLabel ?? structured?.playLabel ?? args?.playLabel;
+  const playLabel = typeof title === "string" ? title.trim() || undefined : undefined;
   const setup = result?.matchSetup ?? structured?.matchSetup;
-  if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) return <MatchReply replyId={toolCallId} setup={setup as MatchSetup} />;
+  if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) return <MatchReply replyId={toolCallId} label={playLabel} setup={setup as MatchSetup} />;
   const snapshotReply = savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId ? <MatchReply replyId={toolCallId} setup={{
     projectId: savedSnapshot.projectId, expectedBaseRevisionId: savedSnapshot.pinnedRevisionId,
     mode: "BOT", fromSnapshotId: savedSnapshot.id, compatibilityMode: "PINNED",
   }} label={`Play from ${savedSnapshot.label || "snapshot"}`} /> : null;
   if (toolName === "manage_game_session" && snapshotReply) return snapshotReply;
-  if (liveSession?.projectId && liveSession.activeRevisionId) return <MatchReply replyId={toolCallId} setup={{
+  if (liveSession?.projectId && liveSession.activeRevisionId) return <MatchReply label={playLabel} replyId={toolCallId} setup={{
     projectId:liveSession.projectId, expectedBaseRevisionId:liveSession.activeRevisionId, mode:liveSession.mode,
     fromSnapshotId:liveSession.originSnapshotId ?? undefined, scenario:args?.scenario,
   }} />;
@@ -594,9 +595,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     const compiledCard = result?.cardKey ?? structured?.cardKey;
     const keys = Array.isArray(changedKeys) ? changedKeys : typeof compiledCard === "string" ? [compiledCard] : Object.keys(patchedCardsMap);
     const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
-    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <div className={preview.cards}>{changed.map(key =>
-      <LargeCardPreview key={key} card={patchedCardsMap[key].cardDesc} entry={patchedCardsMap[key]} />
-    )}</div>;
+    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <CardResults entries={Object.fromEntries(changed.map(key => [key, patchedCardsMap[key]]))}/>;
   }
   if (toolName === "inspect_project_and_catalogue") return null;
   if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
@@ -604,7 +603,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }
 
   if (decks.length && !pvpInvite && !testReport && !designAudit && toolName === "manage_collection_decks_and_invites") {
-    return <>{decks.map((deck, index) => <DeckReply key={deck.id ?? index} deck={deck} initiallyOpen={decks.length === 1} />)}</>;
+    return <DeckReplies decks={decks}/>;
   }
   return (
     <div
@@ -1139,7 +1138,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         </div>
       )}
 
-      {decks.map((deck, index) => <DeckReply key={deck.id ?? index} deck={deck} initiallyOpen={decks.length === 1} />)}
+      {decks.length > 0 && <DeckReplies decks={decks}/>}
 
       {/* Nuts & Bolts ASFAN / NWO Design Audit Summary */}
       {designAudit && (

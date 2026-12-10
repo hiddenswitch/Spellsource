@@ -1,3 +1,4 @@
+import type {AuthoringCardDesc} from "../../lib/authoring-types";
 import { DeckCardList, DeckCardRow } from "./deck-card-list";
 import { useMutation } from "@apollo/client/react";
 import React, { FunctionComponent, useContext } from "react";
@@ -37,10 +38,9 @@ function DeckCard(props: { cardDefs: CardDef[]; card: CardDef; heroClass: any; m
 
   return (
     <DeckCardRow
-      entry={{cardId:card.id, name:card.name, count:props.cardDefs.length + 1, manaCost:card.baseManaCost ?? 0}}
+      entry={{cardId:card.id, name:card.name, count:props.cardDefs.length + 1, manaCost:card.baseManaCost, card:card as unknown as AuthoringCardDesc}}
       invalidCount={props.cardDefs.length + 1 > (card.rarity === "LEGENDARY" ? 1 : 2)}
       invalidClass={card.heroClass !== "ANY" && card.heroClass !== props.heroClass}
-      nameStyle={textDecorationStyle(card.heroClass, props.classColors)}
       buttonRef={node => { dragRef(node); }}
       buttonProps={myDeck ? {
         onClick:props.onClick,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
-import { FiPlay } from "@react-icons/all-files/fi/FiPlay";
+import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
 import type { AuthoringLiveSession } from "../../lib/authoring-types";
 import studio from "./Studio.module.css";
@@ -19,12 +19,16 @@ interface Connection {
 }
 
 function playLabel(setup: MatchSetup) {
-  if (setup.kind && setup.kind !== "draft") return "Play";
-  const scenario = setup.scenario as { player0?: { deckCardIds?: unknown[]; handCardIds?: unknown[] };
-    player1?: { deckCardIds?: unknown[] } } | undefined;
-  if (scenario?.player0?.deckCardIds?.length || scenario?.player1?.deckCardIds?.length) return "Play with custom decks";
-  if (scenario?.player0?.handCardIds?.length) return "Play with opening hand";
-  return "Play";
+  if (setup.kind && setup.kind !== "draft") return "Play match";
+  const scenario = setup.scenario as { player0?: { handCardIds?: string[]; deckCardIds?: string[] };
+    player1?: { deckCardIds?: string[] } } | undefined;
+  const name = (id: string) => id.replace(/^(spell|minion|weapon|hero_power|card)_/, "").replace(/_/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
+  const opponent = scenario?.player1?.deckCardIds?.[0];
+  if (opponent) return `Play against ${name(opponent)}’s deck`;
+  const deck = scenario?.player0?.deckCardIds?.[0];
+  if (deck) return `Play the ${name(deck)} deck`;
+  const opening = scenario?.player0?.handCardIds?.[0];
+  return opening ? `Start with ${name(opening)} in hand` : "Play match";
 }
 
 interface MatchReplyProps {
@@ -120,11 +124,11 @@ function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: s
     }
   }
 
-  return <div className={studio.matchReply} aria-label="Playtest">
+  return <div className={studio.matchReply} data-ready={!connection && !resumeToken || undefined} aria-label="Playtest">
     {connection ? <BattlefieldAuthoring key={connection.playerKey || identity} resumeAttempt={reconnectCount} live {...connection} onResumeMatch={resumeToken ? reconnect : undefined} /> :
       resumeToken ? pending && <small role="status">Connecting…</small> :
-      <button type="button" disabled={pending} onClick={() => void play()}>
-        <FiPlay aria-hidden /> {pending ? "Starting…" : label}
+      <button className={studio.startMatch} type="button" disabled={pending} onClick={() => void play()}>
+        <IoPlayCircleOutline size={17} aria-hidden /> {pending ? "Starting…" : label}
       </button>}
     {error && <p role="alert">{error} {resumeToken &&
       <button type="button" disabled={pending} onClick={() => void reconnect()}>Reconnect to match</button>}</p>}

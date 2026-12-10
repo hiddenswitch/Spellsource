@@ -30,7 +30,7 @@ export default async function cardImage(req: NextApiRequest, res: NextApiRespons
   if (!card) return res.status(404).end();
   let png: Buffer;
   try {
-    png = await renderCardImage(card);
+    png = await renderCardImage(card, undefined, req.query?.view === "portrait");
   } catch {
     return res.setHeader("Cache-Control", "no-store").setHeader("Retry-After", "2").status(503).end();
   }
