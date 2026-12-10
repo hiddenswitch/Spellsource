@@ -1,4 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, {useEffect, useRef, useState} from "react";
+import Link from "next/link";
+import Dropdown from "react-bootstrap/Dropdown";
+import {FiSidebar} from "@react-icons/all-files/fi/FiSidebar";
+import {FiEdit2} from "@react-icons/all-files/fi/FiEdit2";
+import {FiArchive} from "@react-icons/all-files/fi/FiArchive";
+import {FiCheck} from "@react-icons/all-files/fi/FiCheck";
+import {FiMoreHorizontal} from "@react-icons/all-files/fi/FiMoreHorizontal";
+import styles from "./AuthoringNavigation.module.css";
 
 export interface AuthoringChatThreadSummary {
   id: string;
@@ -8,347 +16,86 @@ export interface AuthoringChatThreadSummary {
   createdAt?: string;
   updatedAt?: string;
 }
-
-export interface AuthoringSavedProjectOption {
-  id: string;
-  title: string;
-  scope?: string;
-}
-
+export interface AuthoringSavedProjectOption { id: string; title: string; scope?: string; }
 export interface ConversationSwitcherBarProps {
   threads: AuthoringChatThreadSummary[];
   activeThreadId: string;
-  onSelectThread?: (threadId: string) => void | Promise<void>;
+  onSelectThread?: (id: string) => void | Promise<void>;
   onCreateThread?: (title?: string) => void | Promise<void>;
-  onRenameThread?: (threadId: string, nextTitle: string) => void | Promise<void>;
-  onArchiveThread?: (threadId: string) => void | Promise<void>;
+  onRenameThread?: (id: string, title: string) => void | Promise<void>;
+  onArchiveThread?: (id: string) => void | Promise<void>;
   savedProjects?: AuthoringSavedProjectOption[];
   activeProjectId?: string;
-  onSelectProject?: (projectId: string) => void | Promise<void>;
+  sidebarOpen?: boolean;
+  onToggle?: () => void;
 }
 
-export const ConversationSwitcherBar: React.FC<ConversationSwitcherBarProps> = ({
-  threads,
-  activeThreadId,
-  onSelectThread,
-  onCreateThread,
-  onRenameThread,
-  onArchiveThread,
-  savedProjects,
-  activeProjectId,
-  onSelectProject,
-}) => {
-  const [isRenaming, setIsRenaming] = useState(false);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
-
-  const normalizedThreads = useMemo<AuthoringChatThreadSummary[]>(() => {
-    if (threads.length > 0) {
-      return threads;
-    }
-    return [
-      {
-        id: activeThreadId || "default-thread",
-        title: "Main Conversation",
-        isArchived: false,
-      },
-    ];
-  }, [threads, activeThreadId]);
-
-  const visibleThreads = useMemo(() => {
-    const filtered = showArchived
-      ? normalizedThreads
-      : normalizedThreads.filter((t) => !t.isArchived);
-    if (filtered.length > 0) {
-      return filtered;
-    }
-    return normalizedThreads;
-  }, [normalizedThreads, showArchived]);
-
-  const archivedCount = useMemo(
-    () => normalizedThreads.filter((t) => Boolean(t.isArchived)).length,
-    [normalizedThreads]
-  );
-
-  const activeThread = useMemo(
-    () =>
-      normalizedThreads.find((t) => t.id === activeThreadId) ??
-      visibleThreads[0] ?? {
-        id: activeThreadId,
-        title: "Main Conversation",
-      },
-    [normalizedThreads, visibleThreads, activeThreadId]
-  );
-
+export function useConversationSidebar() {
+  const [open, setOpen] = useState(false);
   useEffect(() => {
-    setIsRenaming(false);
-    setRenameDraft(activeThread.title);
-  }, [activeThread.id, activeThread.title]);
-
-  const handleStartRename = () => {
-    setRenameDraft(activeThread.title);
-    setIsRenaming(true);
+    const saved = localStorage.getItem("spellsource-conversations-open");
+    setOpen(window.innerWidth > 760 && (saved === null ? window.innerWidth >= 900 : saved === "true"));
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && window.innerWidth <= 760) setOpen(false); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [open]);
+  const toggle = () => {
+    if (window.innerWidth > 760) localStorage.setItem("spellsource-conversations-open", String(!open));
+    setOpen(!open);
   };
+  return {open, toggle, dismissMobile: () => { if (window.innerWidth < 761) setOpen(false); }};
+}
 
-  const handleCommitRename = async () => {
-    const trimmed = renameDraft.trim();
-    if (!trimmed) {
-      setIsRenaming(false);
-      return;
-    }
-    setIsRenaming(false);
-    await onRenameThread?.(activeThread.id, trimmed);
+export default function ConversationSwitcherBar({
+  threads, activeThreadId, onSelectThread, onCreateThread, onRenameThread, onArchiveThread,
+  savedProjects = [], activeProjectId, sidebarOpen = true, onToggle,
+}: ConversationSwitcherBarProps) {
+  const [editing, setEditing] = useState<string>();
+  const [title, setTitle] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const renameInput = useRef<HTMLInputElement>(null);
+  const archivedCount = threads.filter(t => t.isArchived).length;
+  useEffect(() => {
+    if (editing) {renameInput.current?.focus(); renameInput.current?.select();}
+  }, [editing]);
+  const saveName = () => {
+    if (editing && title.trim()) void onRenameThread?.(editing, title.trim());
+    setEditing(undefined);
   };
-
-  return (
-    <div
-      data-testid="conversation-switcher-bar"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        padding: "8px 12px",
-        borderBottom: "1px solid #262b47",
-        background: "#131628",
-        fontSize: 12,
-      }}
-    >
-      {/* Top Row: Title + Saved Project Switcher + New/Rename/Archive Actions */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-          flexWrap: "wrap",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 13 }}>Conversations</strong>
-          {savedProjects && savedProjects.length > 0 && onSelectProject && (
-            <select
-              aria-label="Switch saved authoring project"
-              data-testid="conversation-project-switcher"
-              value={activeProjectId ?? ""}
-              onChange={(e) => {
-                if (e.target.value) {
-                  void onSelectProject(e.target.value);
-                }
-              }}
-              style={{
-                background: "#0f111d",
-                color: "#fab982",
-                border: "1px solid #323861",
-                borderRadius: 4,
-                padding: "2px 6px",
-                fontSize: 11,
-              }}
-            >
-              {savedProjects.map((proj) => (
-                <option key={proj.id} value={proj.id}>
-                  {proj.title}
-                  {proj.scope ? ` (${proj.scope})` : ""}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-          {onCreateThread && (
-            <button
-              type="button"
-              data-testid="conversation-new-btn"
-              onClick={() =>
-                void onCreateThread(`Conversation ${normalizedThreads.length + 1}`)
-              }
-              style={{
-                fontSize: 11,
-                padding: "3px 8px",
-                borderRadius: 4,
-                background: "#2a6f4e",
-                border: "1px solid #48a97b",
-                color: "#fff",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              + New Chat
-            </button>
-          )}
-
-          {onRenameThread && !isRenaming && (
-            <button
-              type="button"
-              data-testid="conversation-rename-btn"
-              onClick={handleStartRename}
-              style={{
-                fontSize: 11,
-                padding: "3px 8px",
-                borderRadius: 4,
-                background: "#1c2038",
-                border: "1px solid #353d6b",
-                color: "#cfd5f0",
-                cursor: "pointer",
-              }}
-            >
-              Rename
-            </button>
-          )}
-
-          {onArchiveThread && (
-            <button
-              type="button"
-              data-testid="conversation-archive-btn"
-              onClick={() => void onArchiveThread(activeThread.id)}
-              style={{
-                fontSize: 11,
-                padding: "3px 8px",
-                borderRadius: 4,
-                background: "#2c1d27",
-                border: "1px solid #6b3b53",
-                color: "#f2c6d8",
-                cursor: "pointer",
-              }}
-            >
-              Archive
-            </button>
-          )}
-
-          {archivedCount > 0 && (
-            <button
-              type="button"
-              data-testid="conversation-toggle-archived-btn"
-              onClick={() => setShowArchived((prev) => !prev)}
-              style={{
-                fontSize: 10,
-                padding: "2px 6px",
-                borderRadius: 4,
-                background: "transparent",
-                border: "1px solid #323861",
-                color: "#9aa3cc",
-                cursor: "pointer",
-              }}
-            >
-              {showArchived ? "Hide Archived" : `Archived (${archivedCount})`}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Inline Rename Row */}
-      {isRenaming && (
-        <div
-          data-testid="conversation-rename-row"
-          style={{ display: "flex", gap: 6, alignItems: "center" }}
-        >
-          <input
-            type="text"
-            aria-label="Conversation title"
-            data-testid="conversation-rename-input"
-            value={renameDraft}
-            onChange={(e) => setRenameDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void handleCommitRename();
-              } else if (e.key === "Escape") {
-                setIsRenaming(false);
-              }
-            }}
-            style={{
-              flex: 1,
-              background: "#0e101d",
-              color: "#fff",
-              border: "1px solid #fab982",
-              borderRadius: 4,
-              padding: "3px 8px",
-              fontSize: 12,
-            }}
-          />
-          <button
-            type="button"
-            data-testid="conversation-rename-save-btn"
-            onClick={() => void handleCommitRename()}
-            style={{
-              fontSize: 11,
-              padding: "3px 8px",
-              borderRadius: 4,
-              background: "#fab982",
-              color: "#131524",
-              border: "none",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            Save
-          </button>
-          <button
-            type="button"
-            data-testid="conversation-rename-cancel-btn"
-            onClick={() => setIsRenaming(false)}
-            style={{
-              fontSize: 11,
-              padding: "3px 8px",
-              borderRadius: 4,
-              background: "#1c2038",
-              border: "1px solid #353d6b",
-              color: "#cfd5f0",
-              cursor: "pointer",
-            }}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-
-      {/* Thread Selector Tabs */}
-      <div
-        role="tablist"
-        aria-label="Authoring conversations"
-        style={{
-          display: "flex",
-          gap: 6,
-          overflowX: "auto",
-          paddingBottom: 2,
-          alignItems: "center",
-        }}
-      >
-        {visibleThreads.map((thread) => {
-          const isActive = thread.id === activeThread.id;
-          return (
-            <button
-              key={thread.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`conversation-tab-${thread.id}`}
-              onClick={() => {
-                if (thread.id !== activeThreadId) {
-                  void onSelectThread?.(thread.id);
-                }
-              }}
-              style={{
-                padding: "4px 10px",
-                borderRadius: 12,
-                border: isActive ? "1px solid #fab982" : "1px solid #2e355c",
-                background: isActive ? "#27213d" : "#171a2d",
-                color: isActive ? "#fab982" : thread.isArchived ? "#8b90ad" : "#cfd5f0",
-                fontSize: 11,
-                fontWeight: isActive ? 600 : 400,
-                whiteSpace: "nowrap",
-                cursor: "pointer",
-                opacity: thread.isArchived ? 0.72 : 1,
-              }}
-            >
-              {thread.title}
-              {thread.isArchived ? " (Archived)" : ""}
-            </button>
-          );
-        })}
-      </div>
+  return <aside className={styles.sidebar} data-expanded={sidebarOpen} aria-label="Chat sidebar" data-testid="conversation-switcher-bar">
+    <div className={styles.sidebarHeader}>
+      {sidebarOpen && <Link className={styles.brand} href="/authoring"><img src="/static/assets/spellsource.png" alt="" />Spellsource</Link>}
+      {onToggle && <button className={styles.iconButton} aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"} title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+        aria-expanded={sidebarOpen} onClick={onToggle}><FiSidebar /></button>}
     </div>
-  );
-};
-
-export default ConversationSwitcherBar;
+    {onCreateThread && <button type="button" className={styles.newChat} data-testid="conversation-new-btn" aria-label="New chat" title="New chat"
+      onClick={()=>void onCreateThread("New chat")}><FiEdit2 />{sidebarOpen && "New chat"}</button>}
+    {sidebarOpen && <nav aria-label="Chats" className={styles.chatList}>
+      <h2>Chats</h2>
+      {threads.filter(t => showArchived || !t.isArchived).map(thread =>
+        <div key={thread.id} className={styles.row} data-selected={thread.id === activeThreadId}>
+          {editing === thread.id ?
+            <form className={styles.rename} onSubmit={e=>{e.preventDefault();saveName();}}>
+              <input ref={renameInput} aria-label="Conversation title" data-testid="conversation-rename-input" value={title} onChange={e=>setTitle(e.target.value)}
+                onKeyDown={e=>{if(e.key==="Escape")setEditing(undefined);}} />
+              <button className={styles.iconButton} aria-label="Save name" type="submit" data-testid="conversation-rename-save-btn"><FiCheck /></button>
+            </form> : <>
+            <button type="button" className={styles.chatLink} aria-current={thread.id === activeThreadId ? "page" : undefined}
+              data-testid={`conversation-tab-${thread.id}`} onClick={()=>void onSelectThread?.(thread.id)}>{thread.title}{thread.isArchived && " (Archived)"}</button>
+            {(onRenameThread || (onArchiveThread && !thread.isArchived)) && <Dropdown align="end" className={styles.actions}>
+              <Dropdown.Toggle variant="link" className={styles.iconButton} aria-label={`Actions for ${thread.title}`}><FiMoreHorizontal /></Dropdown.Toggle>
+              <Dropdown.Menu variant="dark" className={styles.menu}>
+                {onRenameThread && <Dropdown.Item as="button" data-testid="conversation-rename-btn" onClick={()=>{setEditing(thread.id);setTitle(thread.title);}}><FiEdit2 />Rename</Dropdown.Item>}
+                {onArchiveThread && !thread.isArchived && <Dropdown.Item as="button" data-testid="conversation-archive-btn" onClick={()=>void onArchiveThread(thread.id)}><FiArchive />Archive</Dropdown.Item>}
+              </Dropdown.Menu>
+            </Dropdown>}
+          </>}
+        </div>)}
+      {savedProjects.filter(p=>p.id!==activeProjectId).map(p=><Link className={styles.projectLink} key={p.id} href={`/authoring/${encodeURIComponent(p.id)}`}>{p.title}</Link>)}
+      {archivedCount>0 && <button className={styles.newChat} data-testid="conversation-toggle-archived-btn" onClick={()=>setShowArchived(!showArchived)}><FiArchive />{showArchived?"Hide archived":`Archived (${archivedCount})`}</button>}
+    </nav>}
+  </aside>;
+}

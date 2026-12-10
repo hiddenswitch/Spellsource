@@ -2,7 +2,6 @@ import React, { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
-  computeManaCurveBuckets,
   extractWebglCommandsFromToolResult,
   resetDispatchedMultimediaToolCalls,
   resolveMultimediaImageSrc,
@@ -1477,13 +1476,12 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
   });
 
   describe("4. Multi-Conversation Switcher & ChatPane Thread Isolation", () => {
-    test("ConversationSwitcherBar supports creating, switching, inline renaming (Enter/Save/Escape), archiving, and project switching", async () => {
+    test("ConversationSwitcherBar supports creating, switching, inline renaming (Enter/Save/Escape), archiving, and project links", async () => {
       let threads: AuthoringChatThreadSummary[] = [
         { id: "t-1", title: "Beetle Mechanics", isArchived: false },
         { id: "t-2", title: "Ember VFX Polish", isArchived: false },
       ];
       let activeId = "t-1";
-      const selectedProjects: string[] = [];
 
       const harness = mountElement(
         <ConversationSwitcherBar
@@ -1494,9 +1492,6 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
             { id: "proj-2", title: "Frostweaver Set", scope: "HERO_CLASS_OR_SET" },
           ]}
           activeProjectId="proj-1"
-          onSelectProject={(pid) => {
-            selectedProjects.push(pid);
-          }}
           onSelectThread={(id) => {
             activeId = id;
           }}
@@ -1518,16 +1513,13 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       );
 
       try {
-        // Switch project via project switcher dropdown
-        const projSelect = harness.container.querySelector(
-          '[data-testid="conversation-project-switcher"]'
-        ) as HTMLSelectElement;
-        act(() => {
-          projSelect.value = "proj-2";
-          projSelect.dispatchEvent(new Event("change", { bubbles: true }));
+        expect(harness.container.querySelector('select')).toBeNull();
+        expect(harness.container.querySelector('a[href="/authoring/proj-2"]')?.textContent).toBe("Frostweaver Set");
+        const openActions = (name: string) => act(() => {
+          (harness.container.querySelector(`button[aria-label="Actions for ${name}"]`) as HTMLButtonElement).click();
         });
-        expect(selectedProjects).toEqual(["proj-2"]);
-
+        expect(harness.container.querySelector('[data-testid="conversation-rename-btn"]')).toBeNull();
+        openActions("Beetle Mechanics");
         // Start inline rename and cancel via Escape
         act(() => {
           (
@@ -1548,6 +1540,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
           harness.container.querySelector('[data-testid="conversation-rename-input"]')
         ).toBeNull();
 
+        openActions("Beetle Mechanics");
         // Rename active thread and commit via Save button
         act(() => {
           (
@@ -1596,15 +1589,16 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
           ).click();
         });
         expect(activeId).toBe("t-2");
+        openActions("Ember VFX Polish");
 
         await act(async () => {
           (
             harness.container.querySelector(
-              '[data-testid="conversation-archive-btn"]'
+              '.dropdown-menu.show [data-testid="conversation-archive-btn"]'
             ) as HTMLButtonElement
           ).click();
         });
-        expect(threads[0].isArchived).toBe(true);
+        expect(threads[1].isArchived).toBe(true);
 
         // Rerender with updated threads to test Archived (1) toggle
         act(() => {
@@ -1977,20 +1971,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       expect(openedSnapshots).toEqual([{ id: "snap-1", mode: "PINNED" }]);
       artAndAuditHarness.unmount();
 
-      // 5c. Decklist Mana-Curve Mini-Bars + Scannable PvP Match Invite QR Code Card
-      expect(
-        computeManaCurveBuckets({
-          name: "Array Curve",
-          manaCurve: [0, 2, 6, 8, 6, 4, 2, 2],
-        })[3].count
-      ).toBe(8);
-      expect(
-        computeManaCurveBuckets({
-          name: "Record Curve",
-          manaCurve: { "1": 4, "3": 7, "7+": 3 },
-        })[7].count
-      ).toBe(3);
-
+      // Hydrated collection decks and shareable invitations can appear in one reply.
       const inviteAndDeckHarness = mountElement(
         <AuthoringMultimediaCard
           toolName="manage_collection_decks_and_invites"
@@ -2003,7 +1984,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
               heroClass: "GOLD",
               format: "Custom",
               cards: [
-                { cardId: "weapon_ember_blade", name: "Ember Blade", manaCost: 2, count: 2 },
+                { cardId: "weapon_ember_blade", cardDesc: { name: "Ember Blade", baseManaCost: 2 }, count: 2 },
                 { cardId: "minion_beetle_knight", name: "Beetle Knight", manaCost: 3, count: 2 },
                 { cardId: "minion_ancient_colossus", name: "Colossus", manaCost: 9, count: 1 },
               ],
@@ -2020,21 +2001,11 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         />
       );
 
-      expect(
-        inviteAndDeckHarness.container.querySelector(
-          '[data-testid="multimedia-deck-mana-curve"]'
-        )
-      ).not.toBeNull();
-      expect(
-        inviteAndDeckHarness.container.querySelector(
-          '[data-testid="mana-curve-bar-3"]'
-        )?.textContent
-      ).toContain("2");
-      expect(
-        inviteAndDeckHarness.container.querySelector(
-          '[data-testid="mana-curve-bar-7+"]'
-        )?.textContent
-      ).toContain("1");
+      const deckList = inviteAndDeckHarness.container.querySelector('[data-testid="multimedia-deck-card"]')!;
+      expect(deckList.querySelector("summary")?.textContent).toContain("5 cards");
+      expect(Array.from(deckList.querySelectorAll("li")).map(item => item.textContent)).toEqual([
+        "2Ember Blade×2", "3Beetle Knight×2", "9Colossus×1",
+      ]);
 
       const qrCard = inviteAndDeckHarness.container.querySelector(
         '[data-testid="pvp-invite-qr-card"]'

@@ -1,3 +1,9 @@
+import Dropdown from "react-bootstrap/Dropdown";
+import Modal from "react-bootstrap/Modal";
+import {FiShare} from "@react-icons/all-files/fi/FiShare";
+import {FiPlus} from "@react-icons/all-files/fi/FiPlus";
+import {FiX} from "@react-icons/all-files/fi/FiX";
+import navigation from "../../components/authoring/AuthoringNavigation.module.css";
 import Seo from "../../components/seo";
 import { assignCardArt, contentAddressedArtHash } from "../../lib/assigned-card-art";
 import Link from "next/link";
@@ -95,9 +101,10 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [activeConflict, setActiveConflict] = useState<RevisionConflictPayload | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [shareOpen,setShareOpen] = useState(false);
+  const [shareCopied,setShareCopied] = useState(false);
   const [togglingShare, setTogglingShare] = useState(false);
   const [submittingTreasure, setSubmittingTreasure] = useState(false);
-  const [addingToRogueRun, setAddingToRogueRun] = useState(false);
 
   const requestedCardQuery =
     typeof router.query.card === "string" ? router.query.card : "";
@@ -584,47 +591,6 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
-  const handleAddCardToRogueRun = async () => {
-    if (!activeEntry || addingToRogueRun) return;
-    setAddingToRogueRun(true);
-    try {
-      const desc = activeEntry.cardDesc;
-      const cardType = (desc.type || "MINION").toUpperCase();
-      const attack = cardType === "WEAPON" ? (desc.damage ?? 2) : (desc.baseAttack ?? 3);
-      const hp = cardType === "WEAPON" ? (desc.durability ?? 2) : (desc.baseHp ?? 4);
-      const res = await fetch("/api/authoring/rogue-run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "author_card",
-          name: desc.name || selectedCardKey,
-          cardType,
-          manaCost: desc.baseManaCost ?? 3,
-          attack,
-          hp,
-          description: desc.description ?? "",
-          artSpriteNamed: desc.art?.sprite?.named ?? null,
-        }),
-      });
-      const json = (await res.json()) as {
-        cardId?: string;
-        rogueRun?: { id?: string; state?: string };
-        error?: string;
-      };
-      if (res.ok && json.cardId) {
-        setStatusBanner(
-          `Added "${desc.name || selectedCardKey}" to Rogue Run #${json.rogueRun?.id ?? ""} (${
-            json.rogueRun?.state ?? "PRE_MATCH"
-          })`
-        );
-      } else {
-        setStatusBanner(json.error || "Could not add card to Rogue Run");
-      }
-    } finally {
-      setAddingToRogueRun(false);
-    }
-  };
-
   if (loadError) {
     return (
       <div
@@ -709,13 +675,17 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
-  const tools = <details className={studio.tools}><summary aria-label="Open authoring tools">＋ Tools</summary><div>
-    {([["inspector","Card preview"],["script","Card code"],["spreadsheet","Spreadsheet"],["play_webgl","Playtest"],["tests_revisions","Tests & history"]] as const).map(([id,label]) =>
-      <button type="button" key={id} onClick={event => {if (id === "play_webgl" || id === "tests_revisions") {
-        setChatPrefill(id === "play_webgl" ? "Start a private playtest with this card." : "Write and run a test for this card.");
-      } else { setActiveTab(id); setWidgetOpen(true); }
-      event.currentTarget.closest("details")?.removeAttribute("open");}}>{label}</button>)}
-  </div></details>;
+  const tools = <Dropdown drop="up">
+    <Dropdown.Toggle variant="link" className={navigation.iconButton} aria-label="Open authoring tools" title="Tools"><FiPlus /></Dropdown.Toggle>
+    <Dropdown.Menu variant="dark" className={navigation.menu}>
+      {([["inspector","Card preview"],["script","Card code"],["spreadsheet","Spreadsheet"],["play_webgl","Playtest"],["tests_revisions","Tests & history"]] as const).map(([id,label]) =>
+        <Dropdown.Item as="button" key={id} onClick={()=>{
+          if (id === "play_webgl" || id === "tests_revisions") {
+            setChatPrefill(id === "play_webgl" ? "Prepare a private playtest with this card." : "Write and run a test for this card.");
+          } else { setActiveTab(id); setWidgetOpen(true); }
+        }}>{label}</Dropdown.Item>)}
+    </Dropdown.Menu>
+  </Dropdown>;
   const widget = <div className={studio.widget}>
     {Object.keys(cardsMap).length > 1 && <select aria-label="Current card" value={selectedCardKey} onChange={e=>setSelectedCardKey(e.target.value)}>{Object.entries(cardsMap).map(([key,entry])=><option key={key} value={key}>{entry.cardDesc.name || key}</option>)}</select>}
     {activeTab === "inspector" && activeEntry && <LargeCardPreview card={activeEntry.cardDesc} entry={activeEntry} />}
@@ -1334,14 +1304,26 @@ const AuthoringWorkspacePage: React.FC = () => {
   </div>;
   return <main className={studio.workspace}>
     <Seo title={project.title + " | Spellsource Authoring"} />
-    <header className={studio.header}><Link href="/authoring">Spellsource</Link><span>{project.title}</span>
-      <details className={studio.projectMenu}><summary>Project options</summary><div>
-        <button disabled={togglingShare} onClick={()=>void handleToggleProjectSharing()}>{project.isShared ? "Stop sharing project source" : "Share project source and allow forks"}</button>
-        <button onClick={()=>void handleAddCardToRogueRun()}>Add to Rogue Run</button>
-      </div></details>
-    </header>
-    {statusBanner && <output className={studio.status}>{statusBanner}</output>}
+    <Modal show={shareOpen} onHide={()=>setShareOpen(false)} centered contentClassName={navigation.shareDialog}>
+      <Modal.Header closeButton closeVariant="white"><Modal.Title>Share {project.title}</Modal.Title></Modal.Header>
+      <Modal.Body>
+        <p>Anyone with the link can preview the selected card, play it, and fork the shared project source.</p>
+        {project.isShared && <input aria-label="Shared card link" readOnly onFocus={e=>e.target.select()} value={`${typeof window === "undefined" ? "" : window.location.origin}/try/${encodeURIComponent(project.sharedCardKey || selectedCardKey)}?projectId=${encodeURIComponent(project.id)}`} />}
+        {statusBanner && <output>{statusBanner}</output>}
+      </Modal.Body>
+      <Modal.Footer>
+        {project.isShared && <button onClick={async ()=>{
+          const url = new URL("/try/" + encodeURIComponent(project.sharedCardKey || selectedCardKey), location.origin);
+          url.searchParams.set("projectId",project.id);
+          try {await navigator.clipboard.writeText(url.href);setShareCopied(true);} catch {setStatusBanner("Select and copy the link above.");}
+        }}>{shareCopied ? "Copied" : "Copy link"}</button>}
+        <button disabled={togglingShare || !selectedCardKey} onClick={()=>void handleToggleProjectSharing()}>{project.isShared ? "Stop sharing" : "Create share link"}</button>
+      </Modal.Footer>
+    </Modal>
               <ChatPane
+                header={<><header className={navigation.header}><strong>{project.title}</strong>
+                  <button className={navigation.share} onClick={()=>{setShareCopied(false);setShareOpen(true);}}><FiShare />Share</button>
+                </header>{statusBanner && !shareOpen && <output className={studio.status}>{statusBanner}</output>}</>}
                 projectId={project.id}
                 threadId={resolvedThreadId || project.id}
                 threads={threads}
@@ -1352,13 +1334,8 @@ const AuthoringWorkspacePage: React.FC = () => {
                 onArchiveThread={handleArchiveThread}
                 savedProjects={savedProjects}
                 activeProjectId={project.id}
-                onSelectProject={(nextProjId) => {
-                  if (nextProjId && nextProjId !== project.id) {
-                    void router.push(`/authoring/${encodeURIComponent(nextProjId)}`);
-                  }
-                }}
                 tools={tools}
-                widget={widgetOpen ? <><button aria-label="Close tool" onClick={()=>setWidgetOpen(false)}>Close</button>{widget}</> : null}
+                widget={widgetOpen ? <><button className={navigation.iconButton} aria-label="Close tool" onClick={()=>setWidgetOpen(false)}><FiX /></button>{widget}</> : null}
                 dimetricView={dimetric2to1View}
                 styleSheetReference={lockedStyleSheetHash.trim()}
                 prefillPrompt={chatPrefill}
