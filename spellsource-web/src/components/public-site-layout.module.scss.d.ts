@@ -4,7 +4,7 @@ export const collectionLoading: string;
 export const collectionResults: string;
 export const collectionShell: string;
 export const collectionTile: string;
-export const collectionTileArtwork: string;
+export const sharedCard: string;
 export const collectionToolbar: string;
 export const collectionWorkspace: string;
 export const documentPanel: string;

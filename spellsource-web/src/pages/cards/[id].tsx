@@ -1,17 +1,13 @@
-import { useQuery } from "@apollo/client/react";
-import { useRouter } from "next/router";
+import type { GetServerSideProps } from "next";
 import CardTemplate from "../../templates/card-template";
-import { isArray } from "lodash";
-import { GetCardDocument } from "../../__generated__/client";
+import type { CardDef } from "../../components/collection/card-display";
+import { getPublicCatalogueCard } from "../../server/public-catalogue-card";
 
-export default () => {
-  const router = useRouter();
-  const idParam = router.query["id"];
-  const id = isArray(idParam) ? idParam.join("_") : idParam ?? "";
-
-  const getCard = useQuery(GetCardDocument, { variables: { id } });
-  const cardRecord = getCard.data?.getLatestCard;
-  const card = cardRecord?.cardScript ?? undefined;
-
-  return <CardTemplate data={{ card }} />;
+export const getServerSideProps: GetServerSideProps = async ({ params }) => {
+  const card = await getPublicCatalogueCard(String(params?.id ?? ""));
+  return card ? { props: { card } } : { notFound: true };
 };
+
+export default function CardPage({ card }: { card: CardDef }) {
+  return <CardTemplate data={{ card }} />;
+}
