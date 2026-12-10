@@ -1476,7 +1476,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
   });
 
   describe("4. Multi-Conversation Switcher & ChatPane Thread Isolation", () => {
-    test("ConversationSwitcherBar supports creating, switching, inline renaming (Enter/Save/Escape), archiving, and project links", async () => {
+    test("ConversationSwitcherBar supports creating, switching, inline renaming (Enter/Save/Escape), and archiving", async () => {
       let threads: AuthoringChatThreadSummary[] = [
         { id: "t-1", title: "Beetle Mechanics", isArchived: false },
         { id: "t-2", title: "Ember VFX Polish", isArchived: false },
@@ -1487,11 +1487,6 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         <ConversationSwitcherBar
           threads={threads}
           activeThreadId={activeId}
-          savedProjects={[
-            { id: "proj-1", title: "Beetle Knight", scope: "SINGLE_CARD" },
-            { id: "proj-2", title: "Frostweaver Set", scope: "HERO_CLASS_OR_SET" },
-          ]}
-          activeProjectId="proj-1"
           onSelectThread={(id) => {
             activeId = id;
           }}
@@ -1514,7 +1509,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
 
       try {
         expect(harness.container.querySelector('select')).toBeNull();
-        expect(harness.container.querySelector('a[href="/authoring/proj-2"]')?.textContent).toBe("Frostweaver Set");
+        expect(harness.container.querySelector('a[href="/authoring/proj-2"]')).toBeNull();
         const openActions = (name: string) => act(() => {
           (harness.container.querySelector(`button[aria-label="Actions for ${name}"]`) as HTMLButtonElement).click();
         });

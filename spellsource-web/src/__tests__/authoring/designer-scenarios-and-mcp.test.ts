@@ -127,6 +127,24 @@ function createMockRes() {
   };
 }
 
+test("conversation history uses the signed-in owner and paginates across projects", async () => {
+  const cursors: unknown[] = [];
+  const client = new AuthoringGraphQLDataClient({userSub:"owner", accessToken:"test-token"}, {fetchImpl:async (_url, options) => {
+    const {query, variables} = JSON.parse(String(options?.body));
+    expect(query).toContain("condition: {createdBySub: $owner}");
+    expect(variables.owner).toBe("owner");
+    expect((options?.headers as Record<string,string>).Authorization).toBe("Bearer test-token");
+    cursors.push(variables.after);
+    const row = (id: string, title: string, archivedProject = false) => ({id, projectId:"project-"+id, title, updatedAt:"2026-01-01",
+      project:{title:"Project "+id, isArchived:archivedProject}});
+    const nodes = variables.after ? [row("b","Second conversation")] : [row("a","Main Thread"),row("old","Hidden",true)];
+    return new Response(JSON.stringify({data:{allAuthoringChatThreads:{nodes,pageInfo:{
+      hasNextPage:!variables.after, endCursor:variables.after ? null : "next"}}}}), {status:200});
+  }});
+  expect((await client.listConversationHistory()).map(t => [t.id,t.title])).toEqual([["a","Project a"],["b","Second conversation"]]);
+  expect(cursors).toEqual([null,"next"]);
+});
+
 async function createDesignerWorkspace(userSub: string, title: string, scope: "SINGLE_CARD" | "HERO_CLASS_OR_SET" | "ROGUE_ENCOUNTER" = "SINGLE_CARD") {
   const gqlClient = new AuthoringGraphQLDataClient(
     { userSub, accessToken: "", email: `${userSub}@spellsource.com` },
@@ -1379,6 +1397,8 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       createdAt: new Date().toISOString(),
     });
 
+    const beforeSwitch = await ws1.gqlClient.getChatThread(ws1.thread.id);
+    const beforeOrder = (await ws1.gqlClient.listConversationHistory()).map(t=>t.id);
     const switchT1 = createMockRes();
     await authoringProjectsHandler(
       {
@@ -1397,7 +1417,8 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     // Verify getProject returns threads[] ordered by updatedAt DESC with chatThread = threads[0]
     const projHydrated = await ws1.gqlClient.getProject(ws1.project.id);
     expect(projHydrated!.threads!.length).toBe(2);
-    expect(projHydrated!.chatThread!.id).toBe(ws1.thread.id);
+    expect((await ws1.gqlClient.getChatThread(ws1.thread.id))!.updatedAt).toBe(beforeSwitch!.updatedAt);
+    expect((await ws1.gqlClient.listConversationHistory()).map(t=>t.id)).toEqual(beforeOrder);
 
     // Archive Thread 2 and confirm list_threads only shows active threads
     const archiveT2 = createMockRes();

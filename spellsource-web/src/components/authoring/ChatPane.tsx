@@ -35,9 +35,10 @@ import AuthoringMultimediaCard, {
 } from "./AuthoringMultimediaCard";
 import ConversationSwitcherBar, {
   type AuthoringChatThreadSummary,
-  type AuthoringSavedProjectOption,
   useConversationSidebar,
 } from "./ConversationSwitcherBar";
+
+import {useConversationHistory} from "./ConversationWorkspace";
 
 export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 
@@ -175,8 +176,6 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   onCreateThread?: (title?: string) => void | Promise<void>;
   onRenameThread?: (threadId: string, nextTitle: string) => void | Promise<void>;
   onArchiveThread?: (threadId: string) => void | Promise<void>;
-  savedProjects?: AuthoringSavedProjectOption[];
-  activeProjectId?: string;
   header?: React.ReactNode;
   tools?: React.ReactNode;
   widget?: React.ReactNode;
@@ -195,11 +194,10 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
     onCreateThread,
     onRenameThread,
     onArchiveThread,
-    savedProjects,
-    activeProjectId,
     header,
   } = props;
 
+  const workspace = useConversationHistory();
   const sidebar = useConversationSidebar();
 
   // Fallback client-side multi-thread state when parent doesn't supply controlled handlers
@@ -313,17 +311,15 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
       data-active-thread-id={effectiveThreadId}
       className={navigation.frame}
     >
-      {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
-      <ConversationSwitcherBar sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
+      {!workspace && sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
+      {!workspace && <ConversationSwitcherBar sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
         threads={effectiveThreads}
         activeThreadId={effectiveThreadId}
         onSelectThread={id=>{sidebar.dismissMobile(); return handleSelectThread(id);}}
         onCreateThread={title=>{sidebar.dismissMobile(); return handleCreateThread(title);}}
         onRenameThread={handleRenameThread}
         onArchiveThread={handleArchiveThread}
-        savedProjects={savedProjects}
-        activeProjectId={activeProjectId ?? props.projectId}
-      />
+      />}
 
       <div className={navigation.column}>
         {header}
@@ -453,7 +449,8 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
     [projectId, threadId]
   );
 
-  const runtime = useChatRuntime({ transport, messages: history, adapters: { attachments: imageAttachments } });
+  const conversations = useConversationHistory();
+  const runtime = useChatRuntime({ transport, messages: history, onFinish: () => { void conversations?.refresh(); }, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(
     () => ({

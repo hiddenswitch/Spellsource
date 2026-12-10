@@ -1,0 +1,84 @@
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from "react";
+import {useRouter} from "next/router";
+import {useSession} from "next-auth/react";
+import ConversationSwitcherBar, {type AuthoringChatThreadSummary, conversationHref, useConversationSidebar} from "./ConversationSwitcherBar";
+import navigation from "./AuthoringNavigation.module.css";
+import studio from "./Studio.module.css";
+
+type Conversation = AuthoringChatThreadSummary & {projectId: string};
+const Context = createContext<{threads: Conversation[]; ready: boolean; newChatRequest: number; refresh: () => Promise<void>} | null>(null);
+export const useConversationHistory = () => useContext(Context);
+
+export default function ConversationWorkspace({children}: React.PropsWithChildren) {
+  const {data: session} = useSession();
+  const owner = session?.token?.sub;
+  return <OwnerWorkspace key={owner ?? ""} owner={owner}>{children}</OwnerWorkspace>;
+}
+
+function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: string}>) {
+  const router = useRouter();
+  const sidebar = useConversationSidebar();
+  const [threads, setThreads] = useState<Conversation[]>([]);
+  const [ready, setReady] = useState(false);
+  const [newChatRequest, setNewChatRequest] = useState(0);
+  const [error, setError] = useState("");
+  const pending = useRef<AbortController | null>(null);
+  const currentRoute = useRef(router.asPath);
+  currentRoute.current = router.asPath;
+  const projectId = typeof router.query.projectId === "string" ? router.query.projectId : "";
+  const currentId = typeof router.query.threadId === "string" ? router.query.threadId : "";
+  const buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
+
+  const refresh = useCallback(async () => {
+    if (!owner) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    try {
+      const res = await fetch("/api/authoring/projects?view=conversations", {signal: controller.signal});
+      if (!res.ok) throw Error("Could not load conversations.");
+      const data = await res.json();
+      if (!controller.signal.aborted) {setThreads(data.threads); setReady(true); setError("");}
+    } catch {
+      if (!controller.signal.aborted) setError("Could not load conversations.");
+    }
+  }, [owner]);
+  useEffect(() => {void refresh(); return () => pending.current?.abort();}, [refresh]);
+
+  const mutate = async (operation: string, project: string, id?: string, title?: string) => {
+    const route = router.asPath;
+    try {
+      const res = await fetch("/api/authoring/projects", {method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({operation, projectId:project, threadId:id, title})});
+      const data = await res.json();
+      if (!res.ok || !data.thread?.id) throw Error(data.error || "Could not save the conversation.");
+      await refresh();
+      if (currentRoute.current !== route) return;
+      if (operation === "create_thread") await router.push(conversationHref(project, data.thread.id, buildId));
+      if (operation === "archive_thread" && id === currentId) {
+        const next = threads.find(t => t.id !== id && !t.isArchived);
+        await router.push(next ? conversationHref(next.projectId, next.id, buildId) : "/authoring");
+      }
+    } catch (cause) {
+      if (!(cause as {cancelled?: boolean}).cancelled) setError(cause instanceof Error ? cause.message : "Could not save the conversation.");
+    }
+  };
+  return <Context.Provider value={{threads, ready, newChatRequest, refresh}}>
+    <div className={studio.workspace}><div className={navigation.frame}>
+      {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
+      <ConversationSwitcherBar threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
+        onNavigate={sidebar.dismissMobile} buildId={buildId}
+        onCreateThread={async () => {
+          sidebar.dismissMobile();
+          if (projectId) await mutate("create_thread", projectId, undefined, "New chat");
+          else setNewChatRequest(value => value + 1);
+        }}
+        onRenameThread={(id,title) => {const t=threads.find(t=>t.id===id); if(t) return mutate("rename_thread",t.projectId,id,title);}}
+        onArchiveThread={id => {const t=threads.find(t=>t.id===id); if(t) return mutate("archive_thread",t.projectId,id);}} />
+      <section className={navigation.column}>
+        {error && <div role="alert">{error} <button onClick={()=>void refresh()}>Retry</button></div>}
+        {children}
+      </section>
+    </div></div>
+  </Context.Provider>;
+}
