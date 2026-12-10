@@ -113,7 +113,7 @@ const AuthoringHubPage: React.FC = () => {
       {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
       <ConversationSwitcherBar threads={[]} activeThreadId="" sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
         savedProjects={projects.filter(p=>!p.isArchived)} onCreateThread={()=>{setTitle("");sidebar.dismissMobile();composer.current?.focus();}} />
-      <section className={studio.welcome+" "+navigation.welcome}><h1>What would you like to make?</h1>
+      <section className={studio.welcome+" "+navigation.welcome}><h1 className={navigation.greeting}>What shall we make?</h1>
         <form className={studio.composer} onSubmit={handleCreateProject}>
           <textarea ref={composer} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
           <div className={navigation.hubActions}>{status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || !title.trim()} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>

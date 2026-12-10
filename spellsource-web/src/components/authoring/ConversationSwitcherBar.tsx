@@ -33,8 +33,14 @@ export interface ConversationSwitcherBarProps {
 export function useConversationSidebar() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    const saved = localStorage.getItem("spellsource-conversations-open");
-    setOpen(window.innerWidth > 760 && (saved === null ? window.innerWidth >= 900 : saved === "true"));
+    const breakpoint = window.matchMedia?.("(max-width: 760px)");
+    const update = () => {
+      const saved = localStorage.getItem("spellsource-conversations-open");
+      setOpen(window.innerWidth > 760 && (saved === null ? window.innerWidth >= 900 : saved === "true"));
+    };
+    update();
+    breakpoint?.addEventListener?.("change", update);
+    return () => breakpoint?.removeEventListener?.("change", update);
   }, []);
   useEffect(() => {
     if (!open) return;

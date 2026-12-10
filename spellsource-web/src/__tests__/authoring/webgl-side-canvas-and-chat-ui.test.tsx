@@ -1737,7 +1737,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
           "BETA_THREAD_EXCLUSIVE_HISTORY"
         );
         expect(harness.container.textContent).toContain(
-          "What would you like to make?"
+          "What shall we make?"
         );
       } finally {
         harness.unmount();

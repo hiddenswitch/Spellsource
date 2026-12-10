@@ -463,7 +463,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
 
         <ThreadPrimitive.Root className={studio.thread}>
           <ThreadPrimitive.Viewport className={studio.viewport}>
-            <ThreadPrimitive.Empty><h1>What would you like to make?</h1></ThreadPrimitive.Empty>
+            <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
 
             <ThreadPrimitive.Messages components={conversationMessageComponents} />
             {widget}

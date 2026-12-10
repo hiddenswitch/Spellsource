@@ -39,12 +39,16 @@
 .composerActions .send:disabled,.send:disabled {background:#474747; color:#bbb; cursor:default;}
 .composerActions .send:not(:disabled):hover {background:white;color:black;}
 .composerActions > button:focus-visible,.sidebar :is(button,a):focus-visible,.share:focus-visible,.menu button:focus-visible {outline:2px solid var(--primary-color,#a2fc8f); outline-offset:-2px;}
+.frame h1.greeting {font-size:28px; line-height:1.25;}
 .scrim {display:none;}
 @media (max-width:760px) {
   .sidebar[data-expanded=true] {position:absolute; inset:0 auto 0 0; width:min(264px,84vw); z-index:8;}
-  .sidebar[data-expanded=false] {width:40px; flex-basis:40px;}
+  .sidebar[data-expanded=false] {position:absolute; top:0; left:4px; width:auto; padding:0; background:transparent;}
+  .sidebar[data-expanded=false] .newChat {display:none;}
+  .frame h1.greeting {font-size:24px !important;} /* The shared site stylesheet sets mobile h1 sizes with !important. */
+  .sidebar .chatList h2 {font-size:13px !important;}
   .scrim {display:block; position:absolute; inset:0; background:#0008; border:0; z-index:7;}
-  .header {padding-inline:6px;}
+  .header {padding-inline:46px 8px;}
 }
 @media (hover:none) {.actions {opacity:1;}}
 .shareDialog {color-scheme:dark; background:#242424; color:#f2f2f2; border:1px solid #565656;}
