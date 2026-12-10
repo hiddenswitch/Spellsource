@@ -63,7 +63,9 @@
 .cost {
   width: 24px;
   height: 24px;
-  color: #111343;
+  /* The 12px gem is displayed at 2x. A hard 2px shadow is one art pixel. */
+  color: #fff;
+  text-shadow: -2px 2px 0 #000;
   background-image: url('/static/assets/editor/hand-mana-gem.png');
 }
 .stat[data-stat="attack"] {

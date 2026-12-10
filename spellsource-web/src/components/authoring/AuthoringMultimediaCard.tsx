@@ -4,6 +4,7 @@ import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
 import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
 import replyStyle from "./ToolReply.module.css";
 import inviteStyle from "./InviteReply.module.css";
+import {PendingArt} from "../../lib/card-face/hand-card-image";
 import {ArtworkReply} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
@@ -589,7 +590,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       {typeof content?.error === "string" && <p role="alert">{content.error}</p>}
     </div>;
     if (!result && ["generate_card_art_variations", "generate_card_set_art"].includes(toolName)) {
-      return isRunning ? <span role="status">Generating artwork…</span> : null;
+      return isRunning ? <PendingArt label="Generating artwork…" /> : null;
     }
   }
   const playUrl = result?.playUrl ?? structured?.playUrl;

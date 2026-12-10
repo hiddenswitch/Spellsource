@@ -1,0 +1,19 @@
+.mark {
+  display: inline-grid;
+  place-items: center;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.mark::before {
+  content: "";
+  width: 42px;
+  height: 36px;
+  background: url("/static/assets/editor/Imbue Icon Color.png") center / contain no-repeat;
+  image-rendering: pixelated;
+  animation: glimmer 1.6s ease-in-out infinite alternate;
+}
+.portrait { width: 36px; height: 36px; }
+.portrait::before { width: 28px; height: 24px; }
+.face { width: 204px; aspect-ratio: 204 / 316; }
+@keyframes glimmer { from { opacity: .55; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mark::before { animation: none; } }

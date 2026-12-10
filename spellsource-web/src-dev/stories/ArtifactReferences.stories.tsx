@@ -20,6 +20,8 @@ type Story=StoryObj<typeof meta>;
 export const InConversation: Story = {play:async({canvasElement})=>{
   const canvas=within(canvasElement);
   await userEvent.type(await canvas.findByRole("textbox",{name:"Message"}),"Refine the outline.");
+  const opener = canvas.queryByRole("button",{name:"Open sidebar"});
+  if (opener && !canvas.queryByRole("button",{name:"Artifacts",exact:true})) await userEvent.click(opener);
   await userEvent.click(await canvas.findByRole("button",{name:"Artifacts",exact:true}));
   await userEvent.click(await canvas.findByRole("button",{name:"Reference Beruel in chat"}));
   await canvas.findByRole("button",{name:"Remove Beruel"});
@@ -27,6 +29,8 @@ export const InConversation: Story = {play:async({canvasElement})=>{
 export const FirstMessage: Story = {args:{landing:true},play:async({canvasElement})=>{
   const canvas=within(canvasElement);
   await userEvent.type(await canvas.findByRole("textbox",{name:"Message Spellsource"}),"Use the same palette.");
+  const opener = canvas.queryByRole("button",{name:"Open sidebar"});
+  if (opener && !canvas.queryByRole("button",{name:"Artifacts",exact:true})) await userEvent.click(opener);
   await userEvent.click(await canvas.findByRole("button",{name:"Artifacts",exact:true}));
   await userEvent.click(await canvas.findByRole("tab",{name:"Uploads"}));
   await userEvent.click(await canvas.findByRole("button",{name:"Reference beruel.png in chat"}));

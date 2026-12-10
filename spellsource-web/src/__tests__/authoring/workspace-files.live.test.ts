@@ -22,7 +22,7 @@ live("SeaweedFS STS objects and tenant coding workspaces", () => {
     const run = (sub: string, stage: string, code: string) => {
       const sandboxClient = sandbox(sub, stage);
       const toolset = createAuthoringAgentTools({userSub: sub, projectId: id+"-"+stage, sandboxClient} as Parameters<typeof createAuthoringAgentTools>[0]);
-      return toolset.run_workspace_python.execute!({code}, {toolCallId: stage, messages: []});
+      return toolset.run_workspace_python.execute!({code}, {toolCallId: stage, messages: [], context: {}});
     };
     const files = userUploadStore(owner.sub, owner.token);
     const output = id + "-organized.json";
