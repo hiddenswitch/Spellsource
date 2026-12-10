@@ -1,1 +1,21 @@
-{"schemaVersion":1,"buildId":"20261210T213216Z-dc2b287b-spellsource-browser-f4cb954e3a6648c66378c380c66dd1c7b91e3272","sourceRevision":"f4cb954e3a6648c66378c380c66dd1c7b91e3272","unityRevision":"dc2b287b9202e885070004aea6e9d58f8910b167","unityVersion":"6000.6.3f1","productVersion":"4.0.18","baseUrl":"https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T213216Z-dc2b287b-spellsource-browser-f4cb954e3a6648c66378c380c66dd1c7b91e3272/","checksums":{"Build/webgl.data.br":"cf60f8413f00fd288f3bedaa26e3243b7c8323d71693191ec4e1815e31d87759","Build/webgl.framework.js.br":"ea2b91aa6f7ec7737b93965aa4b65fbbf958ce37373c2cd436dffe3e0cb610db","Build/webgl.loader.js":"2ad6193d32983ec7a0b0f7de3209e4bc04eca8405e541719a59333b05837788a","Build/webgl.wasm.br":"64713d214dd6cc701269650c9392e2e69c0c3f9f2659a82cfc8a3a9dd0e2b47c","StreamingAssets/UnityServicesProjectConfiguration.json":"94c38f37ee7c72dfb396552b7b9a103a92c7527d7ed1ed8be68a09770704db24","index.html":"7353c3811dc3418c7e46a34d59a1491bc3a174bf63e24a43c38852b6670741cc"},"loaderUrl":"https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T213216Z-dc2b287b-spellsource-browser-f4cb954e3a6648c66378c380c66dd1c7b91e3272/Build/webgl.loader.js","dataUrl":"https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T213216Z-dc2b287b-spellsource-browser-f4cb954e3a6648c66378c380c66dd1c7b91e3272/Build/webgl.data.br","frameworkUrl":"https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T213216Z-dc2b287b-spellsource-browser-f4cb954e3a6648c66378c380c66dd1c7b91e3272/Build/webgl.framework.js.br","codeUrl":"https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T213216Z-dc2b287b-spellsource-browser-f4cb954e3a6648c66378c380c66dd1c7b91e3272/Build/webgl.wasm.br"}
+{
+  "schemaVersion": 1,
+  "buildId": "20261210T224811Z-d87abcd4-spellsource-browser-staged-420-v2",
+  "sourceRevision": "aec17cc99edfcc8a20a90868fcec45a47a3b989a",
+  "unityRevision": "d87abcd424bd381533867e0d555fbb1adad087c6",
+  "unityVersion": "6000.6.3f1",
+  "productVersion": "4.0.20",
+  "baseUrl": "https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T224811Z-d87abcd4-spellsource-browser-staged-420-v2/",
+  "checksums": {
+    "Build/webgl.data.br": "4bf8d82951a73589aa747a01f1c47db18120b93c05a9adbfe1408a7ccee70832",
+    "Build/webgl.framework.js.br": "80a9247ab27df531ec188ffe77177cae63ac71d00c91d19f8f9689e73401776b",
+    "Build/webgl.loader.js": "2ad6193d32983ec7a0b0f7de3209e4bc04eca8405e541719a59333b05837788a",
+    "Build/webgl.wasm.br": "5c08fbc7a2ad23065cccaf5d17097e0a4b2a8e54a17fb1e77b5d495459dfc9bb",
+    "StreamingAssets/UnityServicesProjectConfiguration.json": "94c38f37ee7c72dfb396552b7b9a103a92c7527d7ed1ed8be68a09770704db24",
+    "index.html": "59a177bad8bb06d20766d7dbe4f7fac2715262d32c07d5aa66a86fe5b63c938e"
+  },
+  "loaderUrl": "https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T224811Z-d87abcd4-spellsource-browser-staged-420-v2/Build/webgl.loader.js",
+  "dataUrl": "https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T224811Z-d87abcd4-spellsource-browser-staged-420-v2/Build/webgl.data.br",
+  "frameworkUrl": "https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T224811Z-d87abcd4-spellsource-browser-staged-420-v2/Build/webgl.framework.js.br",
+  "codeUrl": "https://s3-builds.appmana.com/spellsource-build-artifacts/spellsource-client/webgl/20261210T224811Z-d87abcd4-spellsource-browser-staged-420-v2/Build/webgl.wasm.br"
+}
