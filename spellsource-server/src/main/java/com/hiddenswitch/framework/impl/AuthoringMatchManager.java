@@ -624,7 +624,7 @@ public final class AuthoringMatchManager {
 		return UnityClientBehaviour.toClientEvent(context, event, viewer).build();
 	}
 
-	private static boolean hiddenSpellEntity(Entity entity, int viewer) {
+	static boolean hiddenSpellEntity(Entity entity, int viewer) {
 		if (entity.getOwner() == viewer) return false;
 		var card = entity.getSourceCard();
 		return (card != null && card.isSecret()) || switch (entity.getZone()) {
@@ -1646,6 +1646,7 @@ public final class AuthoringMatchManager {
 		private @Nullable MessageConsumer<String> inGameConsumer;
 		private @Nullable MessageConsumer<String> concedeConsumer;
 		private @Nullable MessageProducer<Spellsource.ServerToClientMessage> clientWriter;
+		private final AuthoringSpellAnimations spellAnimations = new AuthoringSpellAnimations();
 
 		LiveAuthoringSession(
 				String sessionId,
@@ -1680,16 +1681,15 @@ public final class AuthoringMatchManager {
 			context.setNotificationObserver(event -> {
 				var writer = clientWriter;
 				if (writer != null) {
-					var animation = spellAnimationEvent(context, event, 0);
-					if (animation != null) {
+					spellAnimations.observe(context, event, 0, animation -> {
 						var state = context.getGameStateCopy();
-						writer.write(Spellsource.ServerToClientMessage.newBuilder()
+						return Spellsource.ServerToClientMessage.newBuilder()
 								.setMessageType(MessageType.ON_GAME_EVENT)
 								.setLocalPlayerId(0)
 								.setEvent(animation)
 								.setGameState(UnityClientBehaviour.getClientGameState(0, state))
-								.setChanges(ModelConversions.visibleEntities(state)).build());
-					}
+								.setChanges(ModelConversions.visibleEntities(state)).build();
+					}, writer::write);
 				}
 				if (event.isClientInterested() && event.isPowerHistory()) {
 					var entry = UnityClientBehaviour.toClientEvent(context, event, 0);
@@ -1795,6 +1795,8 @@ public final class AuthoringMatchManager {
 		}
 
 		private void onParkedAtActionBoundary() {
+			var writer = clientWriter;
+			if (writer != null) spellAnimations.finishAction(0, writer::write);
 			pushClientStateAndActionsIfParked();
 			quiescentSignal.complete(null);
 		}
