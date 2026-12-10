@@ -82,6 +82,7 @@ export type Art = {
   missile?: Maybe<ArtPrefab>;
   onCast?: Maybe<ArtPrefab>;
   onHit?: Maybe<ArtPrefab>;
+  particleHierarchyJson?: Maybe<Scalars['String']['output']>;
   primary?: Maybe<ArtColor>;
   secondary?: Maybe<ArtColor>;
   shadow?: Maybe<ArtColor>;
