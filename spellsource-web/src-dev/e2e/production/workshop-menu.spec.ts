@@ -77,11 +77,13 @@ for (const loss of [
 ]) {
   test(`a game transport close (${loss.code}) explains the interruption and recovers the same seat`, async ({ page }) => {
     let breakTransport: (() => Promise<void>) | undefined;
+    let gameSubscriptions = 0;
     await page.routeWebSocket(/\/subscriptions(?:\?|$)/, socket => {
       const server = socket.connectToServer();
       socket.onMessage(message => {
         const frame = JSON.parse(message.toString());
         if (frame.type === "subscribe" && /\bgameMessages\s*\(/.test(frame.payload?.query || "")) {
+          gameSubscriptions++;
           breakTransport = () => socket.close({ code: loss.code, reason: loss.reason });
         }
         server.send(message);
@@ -100,12 +102,16 @@ for (const loss of [
     await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
     const turn = (await queryUnityGameState(page))!.turnNumber;
     expect(breakTransport).toBeDefined();
+    const subscriptionsBeforeClose = gameSubscriptions;
     const restored = responseFor("resume_match");
     await breakTransport!();
     await expect(page.getByText(loss.message, { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Reconnect to match" })).toBeVisible();
+    const reconnect = page.getByRole("button", { name: "Reconnect to match" });
+    await expect(reconnect).toBeVisible();
+    if (loss.code === 1006) await reconnect.click();
     const seat = (await (await restored).json()).session;
     expect(seat.playerKey).toBe(original.playerKey);
+    await expect.poll(() => gameSubscriptions, { timeout: 90_000 }).toBeGreaterThan(subscriptionsBeforeClose);
     await expect.poll(async () => (await queryUnityGameState(page))?.sessionPhase, { timeout: 90_000 }).toBe("Live");
     expect((await queryUnityGameState(page))!.turnNumber).toBe(turn);
     expect(launches).toBe(1);
