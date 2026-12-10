@@ -101,6 +101,9 @@ public static class ExportLargeCardLayers
             child.gameObject.SetActive(true);
             foreach (var graphic in child.GetComponentsInChildren<Graphic>(true))
                 graphic.enabled = !(graphic is TMP_Text);
+            foreach (var component in child.GetComponentsInChildren<MonoBehaviour>(true))
+                if (component.GetType().Name == "SpriteOutline" && component.isActiveAndEnabled)
+                    component.GetType().GetMethod("Regenerate").Invoke(component,null);
             LayoutRebuilder.ForceRebuildLayoutImmediate(root);
             Canvas.ForceUpdateCanvases();
             var corners = new Vector3[4];
