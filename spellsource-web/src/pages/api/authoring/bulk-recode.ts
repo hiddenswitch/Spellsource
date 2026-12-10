@@ -284,7 +284,7 @@ export default async function bulkRecodeHandler(
 
       if (hasOpenAiKey || hasCustomModels) {
         const registry = getAuthoringModelRegistry();
-        const { choice, model } = registry.resolveModel(body.modelId);
+        const { choice, model } = registry.resolveModel();
 
         // Process in chunks of up to 8 cards sharing project glossary & class context
         const chunkSize = 8;
@@ -294,7 +294,7 @@ export default async function bulkRecodeHandler(
             model,
             schema: RecodedBatchSchema,
             system: AUTHORING_SYSTEM_PROMPT,
-            providerOptions: bulkProviderOptions,
+            providerOptions: { openai: { ...bulkProviderOptions.openai, reasoningEffort: "medium" } },
             prompt: `Recode the following edited Spellsource card rows into valid, complete CardDesc JSON matching their updated description and stats.\n\nROWS:\n${canonicalJsonStringify(
               chunk.map((r) => ({
                 cardKey: r.cardKey,

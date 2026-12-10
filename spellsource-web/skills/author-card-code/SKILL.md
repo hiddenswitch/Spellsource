@@ -1,0 +1,10 @@
+---
+name: author-card-code
+description: Implement a card mechanic from a designer's request, compile it, exercise it in the game engine, and repair failing behavior.
+---
+
+Inspect the active project and its current revision. Find a similar card and check the actual handler contract in references/SpellHost.java. Reuse existing effects for declarative mechanics. Write the implementation yourself when the mechanic needs code. Preserve the designer's other cards and handlers.
+
+Use compile_card_script to compile and bind the exported handler on the target card. Examine the compiler diagnostics and fix the source. A successful compile only verifies the artifact. Use validate_and_test_cards to execute a scenario against the card. For a custom spell experiment, supply both the experimental implementation and its test. For a lasting regression test, set groovyOrJavaTest.commitToProject. See references/rungym-assertions.groovy for engine assertions. Assert an observable board, hand, resource, or event change and cover the relevant edge case.
+
+Report the actual result and saved revision. When the designer asks to play, call manage_game_session with start_match and the requested scenario. The session result renders as a playable reply. Leave publication to the designer.

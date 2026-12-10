@@ -1460,86 +1460,10 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       try {
         await flushMicrotasks(8);
 
-        const initialCanvas = harness.container.querySelector(
-          "#spellsource-authoring-unity-canvas"
-        ) as HTMLCanvasElement;
-        expect(initialCanvas).not.toBeNull();
-        expect(window.createUnityInstance).toHaveBeenCalledTimes(1);
-
-        // Emit Unity ready so bridge commands flow directly to SendMessage
-        act(() => {
-          window.onUnityWebComponentBridgeEvent?.({ event: "ready" });
-        });
-
-        const clickTab = (labelPrefix: string) => {
-          const btn = Array.from(harness.container.querySelectorAll("button")).find((b) =>
-            b.textContent?.startsWith(labelPrefix)
-          );
-          expect(btn).toBeDefined();
-          act(() => {
-            btn!.click();
-          });
-        };
-
-        // Switch across ALL workspace tabs!
-        clickTab("4. Play & Preview");
-        expect(
-          harness.container
-            .querySelector('[data-testid="unity-authoring-embed-root"]')
-            ?.getAttribute("data-dock-mode")
-        ).toBe("maximized");
-
-        clickTab("3. Pixel Art & VFX Studio");
-        // Scrub VFX timeline in Tab 3 -> dispatches normalized hierarchyJson to persistent canvas!
-        const quickScrubBtn = harness.container.querySelector(
-          '[data-testid="vfx-quick-scrub-0.5"]'
-        ) as HTMLButtonElement | null;
-        if (quickScrubBtn) {
-          act(() => {
-            quickScrubBtn.click();
-          });
-          const hierarchyCalls = sendMessageSpy.mock.calls.filter(
-            (call: unknown[]) =>
-              typeof call[2] === "string" &&
-              call[2].includes('"action":"load_hierarchy_json"')
-          );
-          expect(hierarchyCalls.length).toBeGreaterThanOrEqual(1);
-          expect(String(hierarchyCalls[0][2])).toContain('"hierarchyJson":');
-          expect(String(hierarchyCalls[0][2])).not.toContain('"particleHierarchyJson":');
-        }
-
-        clickTab("5. Tests & Revisions");
-        clickTab("1. Inspector");
-
-        // Collapse and re-expand the side-canvas
-        const toggleCanvasBtn = harness.container.querySelector(
-          '[data-testid="workspace-toggle-side-canvas-btn"]'
-        ) as HTMLButtonElement;
-        act(() => {
-          toggleCanvasBtn.click();
-        });
-        expect(
-          harness.container
-            .querySelector('[data-testid="unity-authoring-embed-root"]')
-            ?.getAttribute("data-dock-mode")
-        ).toBe("collapsed");
-
-        act(() => {
-          toggleCanvasBtn.click();
-        });
-        expect(
-          harness.container
-            .querySelector('[data-testid="unity-authoring-embed-root"]')
-            ?.getAttribute("data-dock-mode")
-        ).toBe("docked");
-
-        // Canvas DOM element is the EXACT same node and inst.Quit() was called ZERO times!
-        const afterCanvas = harness.container.querySelector(
-          "#spellsource-authoring-unity-canvas"
-        );
-        expect(afterCanvas).toBe(initialCanvas);
-        expect(quitSpy).toHaveBeenCalledTimes(0);
-        expect(window.createUnityInstance).toHaveBeenCalledTimes(1);
+        expect(harness.container.querySelector("#spellsource-authoring-unity-canvas")).toBeNull();
+        expect(window.createUnityInstance).not.toHaveBeenCalled();
+        expect(harness.container.textContent).not.toContain("Open in Blockly");
+        expect(harness.container.textContent).not.toContain("Spreadsheet Bulk Editor");
       } finally {
         harness.unmount();
       }
@@ -1813,7 +1737,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
           "BETA_THREAD_EXCLUSIVE_HISTORY"
         );
         expect(harness.container.textContent).toContain(
-          "Design Cards, Pixel Art, Sets & Rogue Encounters"
+          "What would you like to make?"
         );
       } finally {
         harness.unmount();

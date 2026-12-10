@@ -1,3 +1,5 @@
+import MatchReply from "./MatchReply";
+import LargeCardPreview from "./LargeCardPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ArtVariationBadgeEntry,
@@ -597,6 +599,11 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     1,
     ...manaCurveBuckets.map((b) => b.count)
   );
+
+  if (liveSession?.id) return <MatchReply sessionId={liveSession.id} />;
+  if (patchedCardsMap && revisionId && Object.keys(patchedCardsMap).length === 1) {
+    return <LargeCardPreview card={Object.values(patchedCardsMap)[0].cardDesc} />;
+  }
 
   return (
     <div

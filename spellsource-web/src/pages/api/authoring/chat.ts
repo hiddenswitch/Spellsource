@@ -149,7 +149,7 @@ export default async function authoringChatHandler(
     });
 
     const registry = getAuthoringModelRegistry();
-    const { choice, model } = registry.resolveModel(body.modelId);
+    const { choice, model } = registry.resolveModel();
     const sandboxClient = new KubernetesAuthoringSandboxClient({
       userSub,
       projectId,
@@ -221,7 +221,7 @@ export default async function authoringChatHandler(
       {
         requestContext,
         maxSteps: 16,
-        providerOptions,
+        providerOptions: { openai: { ...providerOptions.openai, reasoningEffort: "medium" } },
         onChunk: (chunk) => {
           replayBuffer.appendChunk(chunk as unknown as Record<string, unknown>);
         },

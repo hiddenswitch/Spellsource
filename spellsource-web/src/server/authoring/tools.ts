@@ -36,7 +36,17 @@ import type { AuthoringQuotaManager } from "./quotas";
  * 100% static, byte-identical system prompt (>= 1,450 tokens) for OpenAI & vLLM automatic
  * prefix-cache hits. Contains ZERO dynamic timestamps, project IDs, revision IDs, or volatile state.
  */
+/** Chat history can be shared. The signed-in reply uses session ownership to play. */
+function chatSessionResult(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(chatSessionResult);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !["playerSecret", "playerKey", "webglCommand", "webglCommands"].includes(key))
+    .map(([key, item]) => [key, chatSessionResult(item)]));
+}
+
 export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art, Deckbuilding & Rogue Encounter Authoring Architect.
+Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, use start_match and let the returned session render in the reply.
 You design playable, mechanically rigorous, competitively balanced collectible card game (CCG) content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
 
 ================================================================================
@@ -370,7 +380,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     manage_game_session: tool({
       description: byName.get("manage_game_session")!,
       inputSchema: manageGameSessionInputSchema,
-      execute: async (input) => unwrapToolOutput(await core.manageGameSession(input)),
+      execute: async (input) => chatSessionResult(unwrapToolOutput(await core.manageGameSession(input))),
       toModelOutput: ({ output }) => formatToolResultForModel(output),
     }),
     patch_project_state: tool({

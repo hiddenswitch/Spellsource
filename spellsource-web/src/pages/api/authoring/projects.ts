@@ -55,6 +55,8 @@ export default async function authoringProjectsHandler(
           | "set_sharing"
           | "set_style_config"
           | "fork_shared_project"
+          | "match_state"
+          | "match_action"
           | "start_match"
           | "steer_match"
           | "save_snapshot"
@@ -105,12 +107,22 @@ export default async function authoringProjectsHandler(
           | "FORCE_ACTION_INDEX";
         steerPayload?: Record<string, unknown>;
         snapshotLabel?: string;
+        actionIndex?: number;
         snapshotId?: string;
         enabled?: boolean;
         cardsManifestJson?: CardsMap;
       }>(req);
 
       const op = body.operation ?? body.action ?? "create_project";
+
+      if (op === "match_state" || op === "match_action") {
+        if (!body.sessionId || (op === "match_action" && !Number.isInteger(body.actionIndex))) {
+          return res.status(400).json({error: "Invalid match request"});
+        }
+        const match = op === "match_state" ? await gqlClient.getAuthoringMatchState({sessionId:body.sessionId})
+          : await gqlClient.playAuthoringMatchAction({sessionId:body.sessionId, playerSecret:"", actionIndex:body.actionIndex!});
+        return match ? res.json({match}) : res.status(404).json({error:"Match unavailable"});
+      }
 
       if (op === "create_project") {
         const project = await gqlClient.createProject({

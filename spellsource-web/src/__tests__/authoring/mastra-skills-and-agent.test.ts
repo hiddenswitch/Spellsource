@@ -33,7 +33,7 @@ const offlineRemoteFetch = (async () => {
   throw new Error("ECONNREFUSED local offline test");
 }) as unknown as typeof fetch;
 
-describe("Headless Spellsource Mastra backend, KubernetesSandbox, and 6 SKILL.md bundles", () => {
+describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring SKILL.md bundles", () => {
   const savedEnv = { ...process.env };
 
   afterEach(() => {
@@ -41,10 +41,10 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and 6 SKILL.md
     resetSpellsourceMastraForTests();
   });
 
-  it("discovers all 6 SKILL.md bundles and executes skill, skill_read, and skill_search tools via Mastra Workspace", async () => {
+  it("discovers all authoring SKILL.md bundles and executes skill, skill_read, and skill_search tools via Mastra Workspace", async () => {
     const catalog = listSpellsourceSkillsCatalog();
     expect(catalog.map((s) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
-    expect(listSpellsourceSkillDirectoryPaths()).toHaveLength(6);
+    expect(listSpellsourceSkillDirectoryPaths()).toHaveLength(SPELLSOURCE_SKILL_NAMES.length);
 
     for (const entry of catalog) {
       expect(entry.description.length).toBeGreaterThan(30);
@@ -218,7 +218,7 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and 6 SKILL.md
     }
   });
 
-  it("exposes GET /api/authoring/chat metadata with engine='mastra' and all 6 skills", async () => {
+  it("exposes GET /api/authoring/chat metadata with engine='mastra' and all authoring skills", async () => {
     let statusCode = 200;
     let jsonPayload: any = null;
     const req = { method: "GET", headers: {} } as unknown as NextApiRequest;
@@ -240,7 +240,7 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and 6 SKILL.md
     expect(jsonPayload.skills.map((s: any) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
   });
 
-  it("exposes all 6 skills and their reference templates over SpellsourceMcpServer prompts and resources", async () => {
+  it("exposes all authoring skills and their reference templates over SpellsourceMcpServer prompts and resources", async () => {
     const gqlClient = new AuthoringGraphQLDataClient(
       { userSub: "user-mastra-mcp", accessToken: "", email: "mcp@spellsource.com" },
       { fetchImpl: offlineRemoteFetch }
@@ -316,7 +316,7 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and 6 SKILL.md
       method: "resources/read",
       params: { uri: "spellsource://skills" },
     })) as any;
-    expect(JSON.parse(skillCatalogRead.result.contents[0].text).skills).toHaveLength(6);
+    expect(JSON.parse(skillCatalogRead.result.contents[0].text).skills).toHaveLength(SPELLSOURCE_SKILL_NAMES.length);
 
     const refRead = (await mcp.handlePayload({
       jsonrpc: "2.0",
