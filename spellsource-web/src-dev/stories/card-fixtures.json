@@ -7,8 +7,14 @@
       "heroClass": "ANY",
       "baseManaCost": 2,
       "description": "Deal 1 damage.",
-      "id": "spell_index_spark"
-    }
+      "id": "spell_index_spark",
+      "art": {
+        "sprite": {
+          "named": "/art/bd430b2984b41f906596b78665902865e5f1360af3dded86e3f1ee4e3ee8adad.png"
+        }
+      }
+    },
+    "artHash": "bd430b2984b41f906596b78665902865e5f1360af3dded86e3f1ee4e3ee8adad"
   },
   {
     "cardKey": "minion_beruel",

@@ -105,6 +105,8 @@ jest.mock("@assistant-ui/react", () => {
   } | null>(null);
 
   return {
+    useAuiState: (select: (state: {message: {id: string}}) => unknown) =>
+      select({message: React.useContext(MessageCtx) ?? {id: ""}}),
     SimpleImageAttachmentAdapter: class {},
     AttachmentPrimitive: {},
     AssistantRuntimeProvider: ({

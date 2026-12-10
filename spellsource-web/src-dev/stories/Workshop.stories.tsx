@@ -8,6 +8,7 @@ import {ChatTools, ShareProjectDialog} from "../../src/components/authoring/Chat
 import Sidebar from "../../src/components/authoring/ConversationSwitcherBar";
 import ArtifactSidebar from "../../src/components/authoring/ArtifactSidebar";
 import ChatPane from "../../src/components/authoring/ChatPane";
+import trainerSprites from "./fixtures/trainer-sprites.json";
 import {entries,art} from "./story-fixtures";
 
 const meta = {title:"Workshop",parameters:{layout:"fullscreen"}} satisfies Meta;
@@ -23,6 +24,10 @@ const threads=[
 const card=cards[1];
 export const Minion: Story={render:()=> <CardPreview card={card.cardDesc} entry={card}/>};
 export const Spell: Story={render:()=> <CardPreview card={cards[0].cardDesc} entry={cards[0]}/>};
+export const SpellEffectFallback: Story={render:()=> {
+  const spell = {...cards[0].cardDesc, art: undefined};
+  return <CardPreview card={spell} entry={{...cards[0], artHash: null, cardDesc:spell}}/>;
+}};
 export const CardDefinition: Story={...Minion,play:async({canvasElement})=>{
   await userEvent.click(await within(canvasElement).findByLabelText("View details for Beruel"));
 }};
@@ -31,7 +36,7 @@ export const NineCards: Story={render:()=> <CardResults entries={entries}/>};
 export const DeckList: Story={render:()=> <DeckReplies decks={[deck]}/>};
 export const DeckGrid: Story={render:()=> <DeckReplies decks={[{...deck,cards:deck.cards.slice(0,3)}]}/>};
 export const MultipleDecks: Story={render:()=> <DeckReplies decks={[deck,{...deck,name:"Opening hand",cards:deck.cards.slice(0,3)}]}/>};
-export const Artwork: Story={render:()=> <ArtworkReply src={art} alt="Beruel" prompt="A tidal creature holding a trident, drawn in dark indigo and sea green."/>};
+export const Artwork: Story={render:()=> <ArtworkReply src="/story-fixtures/tidepool-sentinel.png" alt="Tidepool sentinel" prompt={trainerSprites[0].positivePrompt}/>};
 export const ArtworkPrompt: Story={...Artwork,play:async({canvasElement})=>{
   await userEvent.click(await within(canvasElement).findByRole("button",{name:"Show prompt"}));
 }};
@@ -39,7 +44,12 @@ export const Folders: Story={render:()=> <Sidebar threads={threads} activeThread
 export const ClosedFolder: Story={...Folders,play:async({canvasElement})=>{
   await userEvent.click(await within(canvasElement).findByRole("button",{name:"Archivist Workshop"}));
 }};
-export const Artifacts: Story={render:()=> <ArtifactSidebar onClose={()=>{}}/>};
+export const Artifacts: Story={render:()=> <ArtifactSidebar onReference={()=>{}} onClose={()=>{}}/>};
+export const Uploads: Story={...Artifacts,play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await userEvent.click(await canvas.findByRole("tab",{name:"Uploads"}));
+  await canvas.findByRole("link",{name:/design.md/});
+}};
 export const AttachmentAndComposer: Story={parameters:{fullWorkspace:true},render:()=> <ChatPane projectId="workshop" threadId="index-spark" threads={threads} tools={<ChatTools onChoose={()=>{}}/>}/>};
 
 export const ComposerTools: Story={...AttachmentAndComposer,play:async({canvasElement})=>{

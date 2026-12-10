@@ -1,0 +1,1867 @@
+{
+  "id": "state-09_board_7v7_overload_999plus",
+  "localPlayerId": 0,
+  "messageType": "ON_REQUEST_ACTION",
+  "gameState": {
+    "isLocalPlayerTurn": true,
+    "turnNumber": 15,
+    "turnState": "IN_PROGRESS",
+    "timestamp": "1700000015000",
+    "hasPowerHistory": true,
+    "entities": [
+      {
+        "id": 0,
+        "owner": 0,
+        "name": "Local Player",
+        "entityType": "PLAYER",
+        "mana": 10,
+        "maxMana": 10,
+        "gameStarted": true,
+        "location": {
+          "player": 0,
+          "zone": "PLAYER",
+          "index": 0
+        }
+      },
+      {
+        "id": 1,
+        "owner": 1,
+        "name": "Opponent",
+        "entityType": "PLAYER",
+        "mana": 10,
+        "maxMana": 10,
+        "gameStarted": true,
+        "location": {
+          "player": 1,
+          "zone": "PLAYER",
+          "index": 0
+        }
+      },
+      {
+        "id": 10,
+        "owner": 0,
+        "cardId": "hero_local",
+        "name": "Shiramba Tanooki Hengeyokai Champion",
+        "entityType": "HERO",
+        "cardType": "HERO",
+        "hp": 30,
+        "baseHp": 30,
+        "maxHp": 30,
+        "armor": 9,
+        "mana": 10,
+        "maxMana": 10,
+        "location": {
+          "player": 0,
+          "zone": "HERO",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Shiramba Tanooki Hengeyokai Champion"
+          }
+        },
+        "attack": 5,
+        "baseAttack": 5
+      },
+      {
+        "id": 11,
+        "owner": 1,
+        "cardId": "hero_opposing",
+        "name": "Shun He Champion",
+        "entityType": "HERO",
+        "cardType": "HERO",
+        "hp": 19,
+        "baseHp": 30,
+        "maxHp": 30,
+        "armor": 7,
+        "mana": 10,
+        "maxMana": 10,
+        "location": {
+          "player": 1,
+          "zone": "HERO",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Shun He Champion"
+          }
+        },
+        "attack": 3,
+        "baseAttack": 3
+      },
+      {
+        "id": 12,
+        "owner": 0,
+        "cardId": "hero_power_local",
+        "name": "Spirit Strike",
+        "description": "Skill: Deal 1 damage.",
+        "entityType": "CARD",
+        "cardType": "HERO_POWER",
+        "manaCost": 2,
+        "baseManaCost": 2,
+        "location": {
+          "player": 0,
+          "zone": "HERO_POWER",
+          "index": 0
+        }
+      },
+      {
+        "id": 13,
+        "owner": 1,
+        "cardId": "hero_power_opposing",
+        "name": "Flameweaving",
+        "description": "Skill: Gain 1 Armor and +1 Attack this turn.",
+        "entityType": "CARD",
+        "cardType": "HERO_POWER",
+        "manaCost": 2,
+        "baseManaCost": 2,
+        "location": {
+          "player": 1,
+          "zone": "HERO_POWER",
+          "index": 0
+        }
+      },
+      {
+        "id": 14,
+        "owner": 0,
+        "cardId": "weapon_runed_broadsword",
+        "name": "Runed Broadsword",
+        "entityType": "WEAPON",
+        "cardType": "WEAPON",
+        "attack": 5,
+        "baseAttack": 5,
+        "hp": 3,
+        "baseHp": 3,
+        "maxHp": 3,
+        "durability": 3,
+        "location": {
+          "player": 0,
+          "zone": "WEAPON",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Automated Sword"
+          }
+        }
+      },
+      {
+        "id": 15,
+        "owner": 1,
+        "cardId": "weapon_war_cleaver",
+        "name": "War Cleaver",
+        "entityType": "WEAPON",
+        "cardType": "WEAPON",
+        "attack": 3,
+        "baseAttack": 3,
+        "hp": 2,
+        "baseHp": 2,
+        "maxHp": 2,
+        "durability": 2,
+        "location": {
+          "player": 1,
+          "zone": "WEAPON",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Automated Axe"
+          }
+        }
+      },
+      {
+        "id": 16,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 0
+        }
+      },
+      {
+        "id": 17,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 1
+        }
+      },
+      {
+        "id": 18,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 2
+        }
+      },
+      {
+        "id": 19,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 3
+        }
+      },
+      {
+        "id": 20,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 4
+        }
+      },
+      {
+        "id": 21,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 5
+        }
+      },
+      {
+        "id": 22,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 6
+        }
+      },
+      {
+        "id": 23,
+        "owner": 0,
+        "entityType": "CARD",
+        "location": {
+          "player": 0,
+          "zone": "DECK",
+          "index": 7
+        }
+      },
+      {
+        "id": 24,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 0
+        }
+      },
+      {
+        "id": 25,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 1
+        }
+      },
+      {
+        "id": 26,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 2
+        }
+      },
+      {
+        "id": 27,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 3
+        }
+      },
+      {
+        "id": 28,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 4
+        }
+      },
+      {
+        "id": 29,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 5
+        }
+      },
+      {
+        "id": 30,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 6
+        }
+      },
+      {
+        "id": 31,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 7
+        }
+      },
+      {
+        "id": 32,
+        "owner": 1,
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "DECK",
+          "index": 8
+        }
+      },
+      {
+        "id": 33,
+        "owner": 0,
+        "cardId": "card_0_sylvan_mage",
+        "name": "Sylvan Mage",
+        "description": "Opener: Restore 3 Health to all friendly characters.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "COMMON",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 4,
+        "baseManaCost": 4,
+        "heroClasses": [
+          "JADE"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 0
+        },
+        "art": {
+          "primary": {
+            "r": 0.1804,
+            "g": 0.4863,
+            "b": 0.3608,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.1333,
+            "g": 0.3686,
+            "b": 0.2824,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.3765,
+            "g": 0.698,
+            "b": 0.5412,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.0863,
+            "g": 0.2431,
+            "b": 0.1882,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Mage"
+          }
+        },
+        "attack": 4,
+        "baseAttack": 4,
+        "hp": 5,
+        "baseHp": 5,
+        "maxHp": 5
+      },
+      {
+        "id": 34,
+        "owner": 0,
+        "cardId": "card_1_arcane_bolt",
+        "name": "Arcane Bolt",
+        "description": "Deal 3 damage to any target. Draw a card.",
+        "entityType": "CARD",
+        "cardType": "SPELL",
+        "rarity": "RARE",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 2,
+        "baseManaCost": 2,
+        "heroClasses": [
+          "BLUE"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 1
+        },
+        "art": {
+          "primary": {
+            "r": 0.2431,
+            "g": 0.4,
+            "b": 0.6588,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.1804,
+            "g": 0.3059,
+            "b": 0.5255,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.4392,
+            "g": 0.6039,
+            "b": 0.8392,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.1098,
+            "g": 0.1882,
+            "b": 0.3451,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          }
+        }
+      },
+      {
+        "id": 35,
+        "owner": 0,
+        "cardId": "card_2_iron_dreadnaught",
+        "name": "Iron Dreadnaught",
+        "description": "Guard. Aftermath: Summon two 1/1 Sparks.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "EPIC",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 6,
+        "baseManaCost": 6,
+        "heroClasses": [
+          "RUST"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 2
+        },
+        "art": {
+          "primary": {
+            "r": 0.5569,
+            "g": 0.1882,
+            "b": 0.2196,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.4235,
+            "g": 0.1333,
+            "b": 0.1725,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.7765,
+            "g": 0.3608,
+            "b": 0.3843,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.2667,
+            "g": 0.0784,
+            "b": 0.1176,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Dreadnaught"
+          }
+        },
+        "attack": 6,
+        "baseAttack": 6,
+        "hp": 8,
+        "baseHp": 8,
+        "maxHp": 8
+      },
+      {
+        "id": 36,
+        "owner": 0,
+        "cardId": "card_3_void_watcher",
+        "name": "Void Watcher",
+        "description": "Spellpower +1.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "LEGENDARY",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 2,
+        "baseManaCost": 2,
+        "heroClasses": [
+          "VIOLET"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 3
+        },
+        "art": {
+          "primary": {
+            "r": 0.4157,
+            "g": 0.2431,
+            "b": 0.5961,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.3059,
+            "g": 0.1725,
+            "b": 0.4627,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.6118,
+            "g": 0.4392,
+            "b": 0.8,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.1882,
+            "g": 0.102,
+            "b": 0.3059,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "attack": 2,
+        "baseAttack": 2,
+        "hp": 3,
+        "baseHp": 3,
+        "maxHp": 3
+      },
+      {
+        "id": 37,
+        "owner": 0,
+        "cardId": "card_4_venom_ooze",
+        "name": "Venom Ooze",
+        "description": "Toxic. Lifedrain.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "COMMON",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 2,
+        "baseManaCost": 2,
+        "heroClasses": [
+          "EMERALD"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 4
+        },
+        "art": {
+          "primary": {
+            "r": 0.1804,
+            "g": 0.4863,
+            "b": 0.3608,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.1333,
+            "g": 0.3686,
+            "b": 0.2824,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.3765,
+            "g": 0.698,
+            "b": 0.5412,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.0863,
+            "g": 0.2431,
+            "b": 0.1882,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Blue Slime"
+          }
+        },
+        "attack": 2,
+        "baseAttack": 2,
+        "hp": 4,
+        "baseHp": 4,
+        "maxHp": 4
+      },
+      {
+        "id": 38,
+        "owner": 0,
+        "cardId": "card_5_abyssal_behemoth",
+        "name": "Abyssal Behemoth",
+        "description": "Guard. Double Strike.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "RARE",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 9,
+        "baseManaCost": 9,
+        "heroClasses": [
+          "CRIMSON"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 5
+        },
+        "art": {
+          "primary": {
+            "r": 0.5569,
+            "g": 0.1882,
+            "b": 0.2196,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.4235,
+            "g": 0.1333,
+            "b": 0.1725,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.7765,
+            "g": 0.3608,
+            "b": 0.3843,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.2667,
+            "g": 0.0784,
+            "b": 0.1176,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Tank Demon"
+          }
+        },
+        "attack": 8,
+        "baseAttack": 8,
+        "hp": 10,
+        "baseHp": 10,
+        "maxHp": 10
+      },
+      {
+        "id": 39,
+        "owner": 0,
+        "cardId": "card_6_radiant_blessing",
+        "name": "Radiant Blessing",
+        "description": "Give a minion +2/+4 and Guard.",
+        "entityType": "CARD",
+        "cardType": "SPELL",
+        "rarity": "EPIC",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 3,
+        "baseManaCost": 3,
+        "heroClasses": [
+          "GOLD"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 6
+        },
+        "art": {
+          "primary": {
+            "r": 0.6118,
+            "g": 0.4549,
+            "b": 0.1804,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.4627,
+            "g": 0.3294,
+            "b": 0.1255,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.8314,
+            "g": 0.6588,
+            "b": 0.3373,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.2902,
+            "g": 0.1961,
+            "b": 0.0706,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          }
+        }
+      },
+      {
+        "id": 40,
+        "owner": 0,
+        "cardId": "card_7_vanguard_pikeman",
+        "name": "Vanguard Pikeman",
+        "description": "Dash. Deals +2 damage while undamaged.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "LEGENDARY",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 3,
+        "baseManaCost": 3,
+        "heroClasses": [
+          "AMBER"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 7
+        },
+        "art": {
+          "primary": {
+            "r": 0.6118,
+            "g": 0.4549,
+            "b": 0.1804,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.4627,
+            "g": 0.3294,
+            "b": 0.1255,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.8314,
+            "g": 0.6588,
+            "b": 0.3373,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.2902,
+            "g": 0.1961,
+            "b": 0.0706,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Foot Soldier"
+          }
+        },
+        "attack": 3,
+        "baseAttack": 3,
+        "hp": 4,
+        "baseHp": 4,
+        "maxHp": 4
+      },
+      {
+        "id": 41,
+        "owner": 0,
+        "cardId": "card_8_shellback_snapper",
+        "name": "Shellback Snapper",
+        "description": "Guard.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "COMMON",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 4,
+        "baseManaCost": 4,
+        "heroClasses": [
+          "TEAL"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 8
+        },
+        "art": {
+          "primary": {
+            "r": 0.2431,
+            "g": 0.4,
+            "b": 0.6588,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.1804,
+            "g": 0.3059,
+            "b": 0.5255,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.4392,
+            "g": 0.6039,
+            "b": 0.8392,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.1098,
+            "g": 0.1882,
+            "b": 0.3451,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Grumpy Turtle"
+          }
+        },
+        "attack": 2,
+        "baseAttack": 2,
+        "hp": 7,
+        "baseHp": 7,
+        "maxHp": 7
+      },
+      {
+        "id": 42,
+        "owner": 0,
+        "cardId": "card_9_boulderfist_ogre",
+        "name": "Boulderfist Ogre",
+        "description": "Good stats for the cost.",
+        "entityType": "CARD",
+        "cardType": "MINION",
+        "rarity": "RARE",
+        "collectible": true,
+        "playable": true,
+        "manaCost": 6,
+        "baseManaCost": 6,
+        "heroClasses": [
+          "ANY"
+        ],
+        "location": {
+          "player": 0,
+          "zone": "HAND",
+          "index": 9
+        },
+        "art": {
+          "primary": {
+            "r": 0.2431,
+            "g": 0.4,
+            "b": 0.6588,
+            "a": 1
+          },
+          "secondary": {
+            "r": 0.1804,
+            "g": 0.3059,
+            "b": 0.5255,
+            "a": 1
+          },
+          "highlight": {
+            "r": 0.4392,
+            "g": 0.6039,
+            "b": 0.8392,
+            "a": 1
+          },
+          "shadow": {
+            "r": 0.1098,
+            "g": 0.1882,
+            "b": 0.3451,
+            "a": 1
+          },
+          "body": {
+            "vertex": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "sprite": {
+            "named": "Ogre"
+          }
+        },
+        "attack": 6,
+        "baseAttack": 6,
+        "hp": 7,
+        "baseHp": 7,
+        "maxHp": 7
+      },
+      {
+        "id": 43,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 0
+        }
+      },
+      {
+        "id": 44,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 1
+        }
+      },
+      {
+        "id": 45,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 2
+        }
+      },
+      {
+        "id": 46,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 3
+        }
+      },
+      {
+        "id": 47,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 4
+        }
+      },
+      {
+        "id": 48,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 5
+        }
+      },
+      {
+        "id": 49,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 6
+        }
+      },
+      {
+        "id": 50,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 7
+        }
+      },
+      {
+        "id": 51,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 8
+        }
+      },
+      {
+        "id": 52,
+        "owner": 1,
+        "cardId": "hidden",
+        "entityType": "CARD",
+        "location": {
+          "player": 1,
+          "zone": "HAND",
+          "index": 9
+        }
+      },
+      {
+        "id": 53,
+        "owner": 1,
+        "boardPosition": 0,
+        "cardId": "minion_mage",
+        "name": "Mage",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 125,
+        "baseAttack": 125,
+        "hp": 250,
+        "baseHp": 250,
+        "maxHp": 250,
+        "taunt": true,
+        "frozen": true,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": true,
+        "lifesteal": true,
+        "windfury": false,
+        "deathrattles": false,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Mage"
+          }
+        },
+        "spellDamage": 1
+      },
+      {
+        "id": 54,
+        "owner": 1,
+        "boardPosition": 1,
+        "cardId": "minion_dreadnaught",
+        "name": "Dreadnaught",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 480,
+        "baseAttack": 480,
+        "hp": 760,
+        "baseHp": 760,
+        "maxHp": 760,
+        "taunt": true,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": false,
+        "windfury": false,
+        "deathrattles": true,
+        "hostsTrigger": false,
+        "silenced": true,
+        "enraged": true,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 1
+        },
+        "art": {
+          "sprite": {
+            "named": "Dreadnaught"
+          }
+        }
+      },
+      {
+        "id": 55,
+        "owner": 1,
+        "boardPosition": 2,
+        "cardId": "minion_amazon",
+        "name": "Amazon",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 1500,
+        "baseAttack": 1500,
+        "hp": 2200,
+        "baseHp": 2200,
+        "maxHp": 2200,
+        "taunt": false,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": true,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": false,
+        "windfury": true,
+        "deathrattles": false,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": true,
+        "charge": false,
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 2
+        },
+        "art": {
+          "sprite": {
+            "named": "Amazon"
+          }
+        }
+      },
+      {
+        "id": 56,
+        "owner": 1,
+        "boardPosition": 3,
+        "cardId": "minion_tank_demon",
+        "name": "Tank Demon",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 9999,
+        "baseAttack": 9999,
+        "hp": 9999,
+        "baseHp": 9999,
+        "maxHp": 9999,
+        "taunt": true,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": true,
+        "lifesteal": true,
+        "windfury": false,
+        "deathrattles": true,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 3
+        },
+        "art": {
+          "sprite": {
+            "named": "Tank Demon"
+          }
+        }
+      },
+      {
+        "id": 57,
+        "owner": 1,
+        "boardPosition": 4,
+        "cardId": "minion_blue_slime",
+        "name": "Blue Slime",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 310,
+        "baseAttack": 310,
+        "hp": 440,
+        "baseHp": 440,
+        "maxHp": 440,
+        "taunt": false,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": true,
+        "poisonous": true,
+        "lifesteal": false,
+        "windfury": false,
+        "deathrattles": false,
+        "hostsTrigger": false,
+        "silenced": false,
+        "enraged": true,
+        "summoningSickness": true,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 4
+        },
+        "art": {
+          "sprite": {
+            "named": "Blue Slime"
+          }
+        }
+      },
+      {
+        "id": 58,
+        "owner": 1,
+        "boardPosition": 5,
+        "cardId": "minion_ogre",
+        "name": "Ogre",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 1250,
+        "baseAttack": 1250,
+        "hp": 1800,
+        "baseHp": 1800,
+        "maxHp": 1800,
+        "taunt": true,
+        "frozen": true,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": false,
+        "windfury": false,
+        "deathrattles": true,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 5
+        },
+        "art": {
+          "sprite": {
+            "named": "Ogre"
+          }
+        },
+        "spellDamage": 1
+      },
+      {
+        "id": 59,
+        "owner": 1,
+        "boardPosition": 6,
+        "cardId": "minion_floating_eye",
+        "name": "Floating Eye",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 275,
+        "baseAttack": 275,
+        "hp": 390,
+        "baseHp": 390,
+        "maxHp": 390,
+        "taunt": false,
+        "frozen": false,
+        "divineShield": true,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": true,
+        "windfury": false,
+        "deathrattles": false,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 6
+        },
+        "art": {
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "spellDamage": 1
+      },
+      {
+        "id": 60,
+        "owner": 0,
+        "boardPosition": 0,
+        "cardId": "minion_blue_slime",
+        "name": "Blue Slime",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 215,
+        "baseAttack": 215,
+        "hp": 340,
+        "baseHp": 340,
+        "maxHp": 340,
+        "taunt": true,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": true,
+        "lifesteal": true,
+        "windfury": false,
+        "deathrattles": false,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Blue Slime"
+          }
+        }
+      },
+      {
+        "id": 61,
+        "owner": 0,
+        "boardPosition": 1,
+        "cardId": "minion_priest",
+        "name": "Priest",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 640,
+        "baseAttack": 640,
+        "hp": 890,
+        "baseHp": 890,
+        "maxHp": 890,
+        "taunt": false,
+        "frozen": true,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": true,
+        "windfury": false,
+        "deathrattles": true,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 1
+        },
+        "art": {
+          "sprite": {
+            "named": "Priest"
+          }
+        },
+        "spellDamage": 1
+      },
+      {
+        "id": 62,
+        "owner": 0,
+        "boardPosition": 2,
+        "cardId": "minion_dreadnaught",
+        "name": "Dreadnaught",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 1800,
+        "baseAttack": 1800,
+        "hp": 2400,
+        "baseHp": 2400,
+        "maxHp": 2400,
+        "taunt": true,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": false,
+        "windfury": true,
+        "deathrattles": true,
+        "hostsTrigger": false,
+        "silenced": false,
+        "enraged": true,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 2
+        },
+        "art": {
+          "sprite": {
+            "named": "Dreadnaught"
+          }
+        }
+      },
+      {
+        "id": 63,
+        "owner": 0,
+        "boardPosition": 3,
+        "cardId": "minion_tank_demon",
+        "name": "Tank Demon",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 9999,
+        "baseAttack": 9999,
+        "hp": 9999,
+        "baseHp": 9999,
+        "maxHp": 9999,
+        "taunt": true,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": true,
+        "lifesteal": false,
+        "windfury": true,
+        "deathrattles": true,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 3
+        },
+        "art": {
+          "sprite": {
+            "named": "Tank Demon"
+          }
+        }
+      },
+      {
+        "id": 64,
+        "owner": 0,
+        "boardPosition": 4,
+        "cardId": "minion_amazon",
+        "name": "Amazon",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 520,
+        "baseAttack": 520,
+        "hp": 680,
+        "baseHp": 680,
+        "maxHp": 680,
+        "taunt": false,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": true,
+        "poisonous": true,
+        "lifesteal": true,
+        "windfury": false,
+        "deathrattles": false,
+        "hostsTrigger": false,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": true,
+        "charge": false,
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 4
+        },
+        "art": {
+          "sprite": {
+            "named": "Amazon"
+          }
+        }
+      },
+      {
+        "id": 65,
+        "owner": 0,
+        "boardPosition": 5,
+        "cardId": "minion_tank_demon",
+        "name": "Tank Demon",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 2500,
+        "baseAttack": 2500,
+        "hp": 3200,
+        "baseHp": 3200,
+        "maxHp": 3200,
+        "taunt": true,
+        "frozen": true,
+        "divineShield": false,
+        "deflect": false,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": false,
+        "windfury": false,
+        "deathrattles": true,
+        "hostsTrigger": true,
+        "silenced": true,
+        "enraged": false,
+        "summoningSickness": false,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 5
+        },
+        "art": {
+          "sprite": {
+            "named": "Tank Demon"
+          }
+        }
+      },
+      {
+        "id": 66,
+        "owner": 0,
+        "boardPosition": 6,
+        "cardId": "minion_floating_eye",
+        "name": "Floating Eye",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "collectible": true,
+        "attack": 190,
+        "baseAttack": 190,
+        "hp": 260,
+        "baseHp": 260,
+        "maxHp": 260,
+        "taunt": false,
+        "frozen": false,
+        "divineShield": false,
+        "deflect": true,
+        "stealth": false,
+        "untargetableBySpells": false,
+        "poisonous": false,
+        "lifesteal": false,
+        "windfury": false,
+        "deathrattles": false,
+        "hostsTrigger": true,
+        "silenced": false,
+        "enraged": false,
+        "summoningSickness": true,
+        "rush": false,
+        "charge": false,
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 6
+        },
+        "art": {
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "spellDamage": 1
+      }
+    ],
+    "powerHistory": [
+      {
+        "id": 1,
+        "isPowerHistory": true,
+        "isSourcePlayerLocal": false,
+        "isTargetPlayerLocal": true,
+        "eventType": "PERFORMED_GAME_ACTION",
+        "description": "",
+        "performedGameAction": {
+          "actionType": "SPELL"
+        }
+      },
+      {
+        "id": 2,
+        "isPowerHistory": true,
+        "isSourcePlayerLocal": false,
+        "isTargetPlayerLocal": true,
+        "eventType": "KILL",
+        "description": ""
+      },
+      {
+        "id": 3,
+        "isPowerHistory": true,
+        "isSourcePlayerLocal": true,
+        "isTargetPlayerLocal": false,
+        "eventType": "PERFORMED_GAME_ACTION",
+        "description": "",
+        "performedGameAction": {
+          "actionType": "SUMMON"
+        }
+      },
+      {
+        "id": 4,
+        "isPowerHistory": true,
+        "isSourcePlayerLocal": true,
+        "isTargetPlayerLocal": false,
+        "eventType": "PERFORMED_GAME_ACTION",
+        "description": "",
+        "performedGameAction": {
+          "actionType": "PHYSICAL_ATTACK"
+        }
+      },
+      {
+        "id": 5,
+        "isPowerHistory": true,
+        "isSourcePlayerLocal": true,
+        "isTargetPlayerLocal": false,
+        "eventType": "DAMAGE",
+        "description": "",
+        "value": 12
+      }
+    ]
+  },
+  "actions": {
+    "all": [
+      {
+        "action": 0,
+        "actionType": "END_TURN",
+        "sourceId": 0,
+        "description": "End Turn"
+      },
+      {
+        "action": 1,
+        "actionType": "SUMMON",
+        "sourceId": 33,
+        "description": "Play Sylvan Mage"
+      },
+      {
+        "action": 2,
+        "actionType": "SPELL",
+        "sourceId": 34,
+        "description": "Play Arcane Bolt"
+      },
+      {
+        "action": 3,
+        "actionType": "SUMMON",
+        "sourceId": 35,
+        "description": "Play Iron Dreadnaught"
+      },
+      {
+        "action": 4,
+        "actionType": "SUMMON",
+        "sourceId": 36,
+        "description": "Play Void Watcher"
+      },
+      {
+        "action": 5,
+        "actionType": "SUMMON",
+        "sourceId": 37,
+        "description": "Play Venom Ooze"
+      },
+      {
+        "action": 6,
+        "actionType": "SUMMON",
+        "sourceId": 38,
+        "description": "Play Abyssal Behemoth"
+      },
+      {
+        "action": 7,
+        "actionType": "SPELL",
+        "sourceId": 39,
+        "description": "Play Radiant Blessing"
+      },
+      {
+        "action": 8,
+        "actionType": "SUMMON",
+        "sourceId": 40,
+        "description": "Play Vanguard Pikeman"
+      },
+      {
+        "action": 9,
+        "actionType": "SUMMON",
+        "sourceId": 41,
+        "description": "Play Shellback Snapper"
+      },
+      {
+        "action": 10,
+        "actionType": "SUMMON",
+        "sourceId": 42,
+        "description": "Play Boulderfist Ogre"
+      },
+      {
+        "action": 11,
+        "actionType": "PHYSICAL_ATTACK",
+        "sourceId": 60,
+        "description": "Attack"
+      },
+      {
+        "action": 12,
+        "actionType": "PHYSICAL_ATTACK",
+        "sourceId": 62,
+        "description": "Attack"
+      },
+      {
+        "action": 13,
+        "actionType": "PHYSICAL_ATTACK",
+        "sourceId": 63,
+        "description": "Attack"
+      },
+      {
+        "action": 14,
+        "actionType": "PHYSICAL_ATTACK",
+        "sourceId": 64,
+        "description": "Attack"
+      }
+    ],
+    "compatibility": []
+  },
+  "changes": {
+    "ids": [
+      0,
+      1,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66
+    ]
+  }
+}

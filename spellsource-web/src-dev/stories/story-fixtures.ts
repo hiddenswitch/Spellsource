@@ -14,9 +14,9 @@ const artifactRows = [
   {id:"effect",kind:"Effect",title:"Frost impact"},
 ].map(item=>({...item,projectId:"workshop",threadId:"index-spark",messageId:"answer",toolCallId:"preview"}));
 
-async function cardImage(id: string | null, portrait: boolean) {
+async function cardImage(id: string | null, portrait: boolean, effectOnly = false) {
   if (!id || !fixtureCards.has(id)) return new HttpResponse(null,{status:404});
-  return fetch("/story-fixtures/"+id+(portrait?"-portrait":"")+".png");
+  return fetch("/story-fixtures/"+id+(effectOnly && id === "spell_index_spark" ? "-effect" : "")+(portrait?"-portrait":"")+".png");
 }
 
 let saved: ArrayBuffer | undefined;
@@ -25,6 +25,7 @@ let startup: Promise<unknown> | undefined;
 export function startStoryFixtures() {
   if (startup) return startup;
   const worker=setupWorker(
+    http.get("/art/bd430b2984b41f906596b78665902865e5f1360af3dded86e3f1ee4e3ee8adad.png",()=>fetch("/story-fixtures/index-spark-illustration.png")),
     http.post(/\/graphql$/, async ({request}) => {
       const {operationName} = await request.json() as {operationName?: string};
       if (operationName === "GetConfiguration") return HttpResponse.json({data: {configuration: {
@@ -39,8 +40,8 @@ export function startStoryFixtures() {
     http.post(/\/graphql\/traces$/, () => new HttpResponse(null, {status:204})),
     http.get("/api/webgl/build",()=>fetch("/story-fixtures/webgl-build.json")),
     http.post("/api/authoring/card-image",async ({request})=>{
-      const {id}=await request.json() as {id:string};
-      return cardImage(id,new URL(request.url).searchParams.get("view")==="portrait");
+      const {id, art}=await request.json() as {id:string; art?: {sprite?: {named?: string}}};
+      return cardImage(id,new URL(request.url).searchParams.get("view")==="portrait", !art?.sprite?.named);
     }),
     http.get("/api/try/card-image",({request})=>{
       const query=new URL(request.url).searchParams;
@@ -49,6 +50,9 @@ export function startStoryFixtures() {
     http.post("/api/try/deck-cards",()=>HttpResponse.json(Object.fromEntries(definitions.map(c=>[c.cardKey,c.cardDesc])))),
     http.get("/api/authoring/artifacts",({request})=>HttpResponse.json({items:new URL(request.url).searchParams.get("tab")==="uploads" ? [{
       id:"upload",kind:"Upload",title:"beruel.png",thumbnail:upload,projectId:"workshop",threadId:"index-spark",messageId:"reference",toolCallId:"file-0"
+    }, {
+      id:"document", kind:"Upload", title:"design.md", fileUrl:"/api/authoring/uploads?owner="+owner+"&name="+"b".repeat(64)+"-design.md",
+      projectId:"workshop", threadId:"index-spark", messageId:"design",toolCallId:"file-0"
     }] : artifactRows,after:null})),
     http.post("/api/authoring/projects",async({request})=>{
       const body = await request.json() as {operation?:string};
