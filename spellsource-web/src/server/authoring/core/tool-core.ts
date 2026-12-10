@@ -14,8 +14,9 @@ import {
   writeAsepriteDocument,
 } from "../../../lib/aseprite-codec";
 import { artModelUri, spriteMatte } from "../../../lib/art-prompt";
+import type {ArtworkChange} from "../artwork-consent";
 import {privateArtBytes, storePrivateArt, prepareAssignedArt} from "../art-proposals";
-import { assignCardArt, latestCardArtProposals } from "../../../lib/assigned-card-art";
+import { assignCardArt, contentAddressedArtHash, latestCardArtProposals } from "../../../lib/assigned-card-art";
 import type {
   ArtVariationBadgeEntry,
   AuthoringCardDesc,
@@ -63,6 +64,7 @@ import {
 
 export interface SpellsourceToolCoreContext {
   accessToken?: string;
+  authorizeArtwork?: (change: ArtworkChange) => Promise<boolean>;
   dimetricView?: boolean;
   styleSheetReference?: string;
   attachedImageReference?: string;
@@ -719,6 +721,36 @@ export class SpellsourceToolCore {
     this.ctx = ctx;
   }
 
+  private async confirmArtwork(change: ArtworkChange): Promise<SpellsourceToolOutput | undefined> {
+    if (!this.ctx.authorizeArtwork || await this.ctx.authorizeArtwork(change)) return;
+    return {summaryText:"No artwork was saved or assigned. If the designer wants this operation, ask one short, specific confirmation question and wait for their next message. Honor a refusal.",
+      structured:{kind:"data-artworkConfirmation", change}};
+  }
+
+  private async prepareArtChanges(previous: CardsMap, next: CardsMap, context: GenerationContextJson) {
+    const proposals = Object.values(context?.badges ?? {});
+    const changes = Object.entries(next).flatMap(([cardKey, entry]) => {
+      const named = entry.cardDesc?.art?.sprite?.named;
+      const prior = previous?.[cardKey];
+      const effect = entry.cardDesc?.art?.particleHierarchyJson;
+      const changedEffect = effect && prior?.cardDesc?.art?.particleHierarchyJson !== effect
+        ? [{cardKey, source: "particle effect " + createHash("sha256").update(effect).digest("hex").slice(0, 12), proposal: undefined}] : [];
+      if (!(named || entry.artHash) || (prior?.cardDesc?.art?.sprite?.named === named && prior?.artHash === entry.artHash)) return changedEffect;
+      const namedHash = contentAddressedArtHash(named);
+      if (namedHash && entry.artHash && entry.artHash !== namedHash) throw new Error("Assign a single consistent sprite reference using its badge.");
+      const hash = namedHash || entry.artHash;
+      const proposal = proposals.find(p => p.sha256 === hash || p.artUrl === named);
+      if (named && uploadedFile(named)) throw new Error("Assign the selected artwork using its conversation badge.");
+      return [...changedEffect, {cardKey, source: proposal?.badge || named || entry.artHash!, proposal}];
+    });
+    if (!changes.length) return;
+    const confirmation = await this.confirmArtwork({operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))});
+    if (confirmation) return confirmation;
+    for (const {proposal} of changes) {
+      if (proposal?.artUrl) await prepareAssignedArt(this.ctx, proposal.artUrl, proposal.sha256);
+    }
+  }
+
   private async buildCardArtifacts(
     cardsMap: CardsMap,
     updatedKeys: string[],
@@ -955,7 +987,6 @@ export class SpellsourceToolCore {
         requireSpriteCard(updatedEntry);
         const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
         const proposal = badge ?? Object.values(state.generationContext?.badges ?? {}).find(b => b.sha256 === item.assignBadgeOrArtHash);
-        if (proposal?.artUrl) await prepareAssignedArt(this.ctx, proposal.artUrl, proposal.sha256);
         updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
       }
       nextCardsMap[item.cardKey] = updatedEntry;
@@ -966,6 +997,8 @@ export class SpellsourceToolCore {
       });
     }
 
+    const confirmation = await this.prepareArtChanges(state.cardsMap, nextCardsMap, state.generationContext);
+    if (confirmation) return confirmation;
     const result = await this.ctx.gqlClient.commitProjectPatch({
       projectId: this.ctx.projectId,
       expectedBaseRevisionId: state.headRevisionId,
@@ -1116,6 +1149,8 @@ export class SpellsourceToolCore {
       consistencyNotes[key] = { warnings: check.warnings, errors: check.errors };
     }
 
+    const confirmation = await this.prepareArtChanges(state.cardsMap, workingState.cardsMap, state.generationContext);
+    if (confirmation) return confirmation;
     const result = await this.ctx.gqlClient.commitProjectPatch({
       projectId: this.ctx.projectId,
       expectedBaseRevisionId: state.headRevisionId,
@@ -1407,6 +1442,8 @@ export class SpellsourceToolCore {
 
   async saveGeneratedArt(raw: z.input<typeof saveGeneratedArtInputSchema>): Promise<SpellsourceToolOutput> {
     const {source, filename} = saveGeneratedArtInputSchema.parse(raw);
+    const confirmation = await this.confirmArtwork({operation:"save",source,filename});
+    if (confirmation) return confirmation;
     const {generationContext} = await this.ctx.getHeadState();
     const proposal = generationContext?.badges?.[source.toUpperCase()];
     let bytes = await privateArtBytes(this.ctx, proposal?.artUrl ?? source);
@@ -1849,6 +1886,13 @@ export class SpellsourceToolCore {
         ...nextMap[cardKey].cardDesc?.art,
         particleHierarchyJson: hierarchyJson,
       },
+    };
+
+    const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext);
+    if (confirmation) return {
+      summaryText: confirmation.summaryText + " To apply the preview after confirmation, pass this exact particleHierarchySpec as hierarchySpecOverride.",
+      structured: {...confirmation.structured, kind:"data-effectProposal", cardKey,
+        particleHierarchySpec, cardDesc:nextMap[cardKey].cardDesc},
     };
 
     const commitRes = await this.ctx.gqlClient.commitProjectPatch({

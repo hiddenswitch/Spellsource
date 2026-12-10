@@ -550,6 +550,10 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       })
     : null;
 
+  const proposed = structured ?? result;
+  if (proposed?.kind === "data-effectProposal" && proposed.cardDesc) return <div data-tool-call-id={toolCallId}>
+    <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/></div>;
+  if (proposed?.kind === "data-artworkConfirmation") return null;
   if (toolName === "save_generated_art") {
     const saved = structured ?? result;
     if (typeof saved?.error === "string") return <p role="alert">{saved.error}</p>;
