@@ -39,3 +39,16 @@ it("rejects invented object keys and external file URLs", async () => {
   expect(uploadedFile(uploadUrl(owner, "../a.png"))).toBeNull();
   await expect(prepareChatAttachments([{...msg(owner), parts: [{...part(owner), url: "https://example.com/a.png"}]}], owner, "token")).rejects.toMatchObject({status: 400});
 });
+
+it("checks the selected artifact before persisting and restores the canonical typed reference", async () => {
+  const locator = {messageId:"message", toolCallId:"generated", artifactId:"sprite"};
+  const data = {...locator, title:"Pasted prompt", kind:"Upload"};
+  const selected: UIMessage = {id:"selection", role:"user", parts:[{type:"data-artifactReference",data}]};
+  const read = jest.fn().mockResolvedValue({artifact:{title:"Celadon Snail",kind:"Artwork"}});
+  const {saved,model} = await prepareChatAttachments([selected], owner, "token", read);
+  expect(read).toHaveBeenCalledWith(data);
+  expect(saved[0].parts).toEqual([{type:"data-artifactReference",data:{...locator,title:"Celadon Snail",kind:"Artwork"}}]);
+  expect(restoreAuthoringMessages([{id:"selection",status:"COMPLETE",role:"user",partsJson:saved[0].parts}],[])[0].parts).toEqual(saved[0].parts);
+  expect(model[0].parts).toEqual([{type:"text",text:expect.stringContaining(JSON.stringify(locator))}]);
+  await expect(prepareChatAttachments([selected], owner, "token", async()=>null)).rejects.toMatchObject({status:404});
+});

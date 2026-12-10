@@ -27,6 +27,7 @@ import {
 } from "@assistant-ui/react";
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
+import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} from "../../lib/authoring-artifact-reference";
 import { uploadChatImage, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import AuthoringMultimediaCard, {
@@ -46,7 +47,7 @@ const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
 
 const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
 class UserImageAttachments extends SimpleImageAttachmentAdapter {
-  override accept = uploadMediaTypes.join(",");
+  override accept = [...uploadMediaTypes, artifactReferenceMediaType].join(",");
   override async send(attachment: PendingAttachment, options?: {signal?: AbortSignal}) {
     const uploaded = await uploadChatImage(attachment.file, options?.signal);
     return {...attachment, ...uploaded, status: {type: "complete" as const}};
@@ -70,7 +71,7 @@ function AttachmentChip({editable = false}: {editable?: boolean}) {
   return <AttachmentPrimitive.Root className={editable ? studio.attachment : studio.sentAttachment}>
     {src && <img src={src} alt={attachment.name} />}
     <AttachmentPrimitive.Name />
-    {editable && <AttachmentPrimitive.Remove aria-label="Remove image">×</AttachmentPrimitive.Remove>}
+    {editable && <AttachmentPrimitive.Remove aria-label={attachment.type === "artifact" ? "Remove "+attachment.name : "Remove image"}>×</AttachmentPrimitive.Remove>}
   </AttachmentPrimitive.Root>;
 }
 function ComposerAttachment() { return <AttachmentChip editable />; }
@@ -128,6 +129,21 @@ export const UniversalMultimediaFallback: React.FC<{
   );
 };
 
+function ReferenceComposerBridge() {
+  const aui = useAui();
+  const history = useConversationHistory();
+  useEffect(() => {
+    const composer = aui.composer();
+    for (const data of history?.references ?? []) {
+      if (!composer.getState().attachments.some(item => item.id === data.artifactId)) {
+        void composer.addAttachment(referenceAttachment(data));
+      }
+      history?.removeReference(data.artifactId);
+    }
+  }, [aui, history]);
+  return null;
+}
+
 function FirstMessage({projectId}: {projectId: string}) {
   const aui = useAui();
   useEffect(() => {
@@ -138,9 +154,12 @@ function FirstMessage({projectId}: {projectId: string}) {
     const imagesKey = key + ":images";
     const images = JSON.parse(sessionStorage.getItem(imagesKey) || "[]") as Awaited<ReturnType<typeof uploadChatImage>>[];
     sessionStorage.removeItem(imagesKey);
+    const stored = JSON.parse(sessionStorage.getItem(key + ":references") || "[]") as unknown[];
+    sessionStorage.removeItem(key + ":references");
     const composer = aui.composer();
     composer.setText(message);
     void (async () => {
+      for (const ref of stored.filter(isArtifactReference)) await composer.addAttachment(referenceAttachment(ref));
       for (const image of images) await composer.addAttachment(image);
       composer.send();
     })();
@@ -482,6 +501,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
     <ChatToolCallbacksContext.Provider value={callbacksValue}>
       <AssistantRuntimeProvider runtime={runtime}>
         <FirstMessage projectId={projectId} />
+        <ReferenceComposerBridge />
         <ExternalPrefillInjector
           prefillPrompt={prefillPrompt}
           onConsumed={onPrefillConsumed}
@@ -500,7 +520,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
 
           <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}>
             <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />
-            <ComposerPrimitive.Input placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
+            <ComposerPrimitive.Input data-workshop-composer placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
             <div className={navigation.composerActions}>
               {tools}
               <ComposerPrimitive.AddAttachment aria-label="Attach reference image" title="Attach image"><FiImage /></ComposerPrimitive.AddAttachment>
@@ -515,7 +535,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
 
 const conversationMessageComponents = {
   UserMessage: () => (
-    <MessagePrimitive.Root
+    <MessagePrimitive.Root data-message-id={useAuiState(s=>s.message.id)}
       style={{
         alignSelf: "flex-end",
         maxWidth: "88%",
@@ -526,11 +546,12 @@ const conversationMessageComponents = {
       }}
     >
       <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
-      <MessagePrimitive.Parts />
+      <MessagePrimitive.Parts components={{data:{by_name:{artifactReference: ({data}) => isArtifactReference(data)
+        ? <span aria-label={`Referenced ${data.kind} ${data.title}`} className={studio.sentAttachment}>{data.title}</span> : null}}}} />
     </MessagePrimitive.Root>
   ),
   AssistantMessage: () => (
-    <MessagePrimitive.Root
+    <MessagePrimitive.Root data-message-id={useAuiState(s=>s.message.id)}
       style={{
         alignSelf: "stretch",
         minWidth: 0,

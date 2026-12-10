@@ -12,7 +12,7 @@ const artifactRows = [
   {id:"image",kind:"Artwork",title:"Beruel",thumbnail:art},
   {id:"card",kind:"Card",title:"Index Spark",cardKey:"spell_index_spark"},
   {id:"effect",kind:"Effect",title:"Frost impact"},
-].map(item=>({...item,projectId:"workshop",threadId:"index-spark",toolCallId:"preview"}));
+].map(item=>({...item,projectId:"workshop",threadId:"index-spark",messageId:"answer",toolCallId:"preview"}));
 
 async function cardImage(id: string | null, portrait: boolean) {
   if (!id || !fixtureCards.has(id)) return new HttpResponse(null,{status:404});
@@ -47,9 +47,21 @@ export function startStoryFixtures() {
       return cardImage(query.get("cardId"),query.get("view")==="portrait");
     }),
     http.post("/api/try/deck-cards",()=>HttpResponse.json(Object.fromEntries(definitions.map(c=>[c.cardKey,c.cardDesc])))),
-    http.get("/api/authoring/artifacts",()=>HttpResponse.json({items:artifactRows,after:null})),
+    http.get("/api/authoring/artifacts",({request})=>HttpResponse.json({items:new URL(request.url).searchParams.get("tab")==="uploads" ? [{
+      id:"upload",kind:"Upload",title:"beruel.png",thumbnail:upload,projectId:"workshop",threadId:"index-spark",messageId:"reference",toolCallId:"file-0"
+    }] : artifactRows,after:null})),
+    http.post("/api/authoring/projects",async({request})=>{
+      const body = await request.json() as {operation?:string};
+      return body.operation === "create_project" ? HttpResponse.json({project:{id:"workshop"}}) : new HttpResponse(null,{status:400});
+    }),
+    http.get("/api/authoring/projects",()=>HttpResponse.json({threads:[{id:"index-spark",projectId:"workshop",projectTitle:"Workshop",title:"Index Spark"}]})),
     http.get("/api/authoring/uploads",()=>fetch(art)),
-    http.get("/api/authoring/stream-resume",()=>HttpResponse.json({events:[],messages:[
+    http.get("/api/authoring/stream-resume",({request})=>HttpResponse.json({events:[],messages:new URL(request.url).searchParams.get("threadId") === "restored-reference" ? [{
+      role:"user",id:"sent-reference",status:"COMPLETE",partsJson:[
+        {type:"text",text:"Use this sprite."},
+        {type:"data-artifactReference",data:{messageId:"answer",toolCallId:"preview",artifactId:"image",title:"Celadon Snail",kind:"Artwork"}}
+      ]
+    }] : [
       {role:"user",id:"reference",status:"COMPLETE",partsJson:[{type:"file",mediaType:"image/png",filename:"beruel.png",url:new URL(upload,location.origin).href},{type:"text",text:"Use this as the art reference."}]},
       {role:"assistant",id:"answer",status:"COMPLETE",partsJson:[{type:"text",text:"Which card would you like to use it for?"}]},
     ]})),

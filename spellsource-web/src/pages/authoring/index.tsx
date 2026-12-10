@@ -13,6 +13,7 @@ const AuthoringHubPage: React.FC = () => {
   const router = useRouter();
   const {status} = useSession();
   const history = useConversationHistory();
+  const references = history?.references ?? [];
   const [title, setTitle] = useState("");
   const composer = React.useRef<HTMLTextAreaElement>(null);
   const picker = React.useRef<HTMLInputElement>(null);
@@ -40,7 +41,7 @@ const AuthoringHubPage: React.FC = () => {
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!title.trim() && !files.length) || creating) return;
+    if ((!title.trim() && !files.length && !references.length) || creating) return;
     setCreating(true);
     setErrorMsg(null);
     try {
@@ -50,7 +51,7 @@ const AuthoringHubPage: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           operation: "create_project",
-          title: (title.trim() || files[0]?.name || "New chat").slice(0, 80),
+          title: (title.trim() || files[0]?.name || references[0]?.title || "New chat").slice(0, 80),
           scope: "SINGLE_CARD",
         }),
       });
@@ -61,6 +62,7 @@ const AuthoringHubPage: React.FC = () => {
       }
       const key = "authoring-first-message:" + json.project.id;
       sessionStorage.setItem(key, title.trim());
+      if (references.length) sessionStorage.setItem(key + ":references",JSON.stringify(references));
       if (images.length) sessionStorage.setItem(key + ":images", JSON.stringify(images));
       await history?.refresh();
       await router.push(`/authoring/${json.project.id}`);
@@ -77,12 +79,15 @@ const AuthoringHubPage: React.FC = () => {
         <form className={studio.composer} onSubmit={handleCreateProject}
           onDragOver={e=>{if (e.dataTransfer.types.includes("Files")) e.preventDefault();}}
           onDrop={e=>{e.preventDefault(); if (!creating && status==="authenticated") addImages(Array.from(e.dataTransfer.files));}}>
+          {references.map(ref=><span key={ref.artifactId} className={studio.attachment}>{ref.title}
+            <button type="button" aria-label={`Remove ${ref.title}`} disabled={creating} onClick={()=>history?.removeReference(ref.artifactId)}><FiX /></button>
+          </span>)}
           {files.map((file,index)=><span className={studio.attachment} key={index}>
             {previews[index] && <img src={previews[index]} alt={file.name}/>}
             <button type="button" className={navigation.iconButton} aria-label={"Remove "+file.name} title="Remove image" disabled={creating}
               onClick={()=>setFiles(current=>current.filter((_,i)=>i!==index))}><FiX /></button>
           </span>)}
-          <textarea ref={composer} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
+          <textarea data-workshop-composer ref={composer} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
           <div className={navigation.composerActions}>
             {status==="authenticated" && <>
               <input hidden type="file" multiple ref={picker} accept={uploadMediaTypes.join(",")} onChange={e=>{
@@ -90,7 +95,7 @@ const AuthoringHubPage: React.FC = () => {
               }}/>
               <button type="button" aria-label="Attach reference image" title="Attach image" disabled={creating} onClick={()=>picker.current?.click()}><FiImage /></button>
             </>}
-            {status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
+            {status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length && !references.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
         </form>
         <div className={studio.examples}><small>Suggested</small>{["Make a two-mana spell that discovers a card.", "Play my card against an aggressive deck.", "Design a dusk palette for my set."].map(t=><button key={t} onClick={()=>setTitle(t)}>{t}</button>)}</div>
         {errorMsg && <p role="alert">{errorMsg}</p>}
