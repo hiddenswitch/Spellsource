@@ -73,7 +73,7 @@ function useDraftImage(payload: string | undefined, portraitOnly = false) {
 
 export function PendingArt({variant, label}: {variant?: "portrait" | "face"; label: string}) {
   return <span className={[pendingArt.mark, variant && pendingArt[variant]].filter(Boolean).join(" ")}
-    role="status" aria-label={label} />;
+    data-pending-card={variant} role="status" aria-label={label} />;
 }
 
 export function DeckPortrait({card, draft}: {card: AuthoringCardDesc; draft?: boolean}) {

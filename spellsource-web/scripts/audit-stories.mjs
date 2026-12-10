@@ -15,9 +15,15 @@ const browser=await chromium.launch({executablePath:process.env.CHROME_BIN || un
 const reports=[];
 const sizes=JSON.parse(await readFile(new URL("../src-dev/stories/viewports.json",import.meta.url),"utf8"));
 try {
-  for (const [mode,{width,height,type}] of Object.entries(sizes)) {
+  const matrix = Object.entries(sizes).flatMap(([id,size]) => [
+    {id,size,pointer:size.type === "mobile" ? "touch" : "mouse",primary:true},
+    {id,size,pointer:size.type === "mobile" ? "mouse" : "touch",primary:false},
+  ]);
+  for (const {id,size:{width,height},pointer,primary} of matrix) {
+    const mode = primary ? id : id+"-"+pointer;
+    const nativeOnly = !["phone","desktop"].includes(id);
     const viewport={width,height};
-    const context=await browser.newContext({viewport,hasTouch:type==="mobile",colorScheme:"dark"});
+    const context=await browser.newContext({viewport,hasTouch:pointer==="touch",colorScheme:"dark"});
     await context.addInitScript(()=>{
       const observe=()=>{
         const channel=window.__STORYBOOK_ADDONS_CHANNEL__;
@@ -29,13 +35,15 @@ try {
       observe();
     });
     for(const story of stories) {
-      if (!["phone","desktop"].includes(mode) && !story.title.startsWith("Unity/")) continue;
+      if (nativeOnly && !story.title.startsWith("Unity/")) continue;
+      if (!primary && !story.title.startsWith("Unity/Hand")) continue;
       const page=await context.newPage();
       const problems=[];
       page.on("pageerror",e=>problems.push(e.message));
       try {
         const url=new URL("/iframe.html",origin);
         url.search=new URLSearchParams({id:story.id,viewMode:"story"});
+        if (story.title.startsWith("Unity/")) url.searchParams.set("args","screenSize:"+id+";pointerMode:"+pointer);
         await page.goto(url.href,{waitUntil:"domcontentloaded"});
         await page.waitForFunction(()=>window.storyAuditReady || window.storyAuditError ||
           document.body.classList.contains("sb-show-errordisplay"),{},{timeout:90000});
@@ -56,6 +64,9 @@ try {
           if (!integerScale) throw Error("Artwork no longer displays at its native integer pixel scale.");
         }
         await page.evaluate(()=>document.fonts.ready);
+        await page.waitForFunction(()=>![...document.querySelectorAll("[data-pending-card]")].some(e=>{
+          const r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && r.top<innerHeight && r.bottom>0;
+        }),{},{timeout:30000});
         // Hidden disclosure panels can contain lazy images that the browser never requests.
         await page.waitForFunction(()=>[...document.querySelectorAll("[data-workshop-story] img")].filter(i=>{
           const r=i.getBoundingClientRect();return r.width>0 && r.height>0 && r.top<innerHeight && r.bottom>0;
@@ -79,7 +90,7 @@ try {
       } catch(e) { problems.push(e.message); }
       const file=story.id+"--"+mode+".png";
       await page.screenshot({path:path.join(directory,file),animations:"disabled"});
-      reports.push({story:story.id,mode,file,problems});
+      reports.push({story:story.id,mode,pointer,viewport,file,problems});
       console.log(mode,story.id,problems.length?"FAIL "+problems.join(" | "):"OK");
       await page.close();
     }
