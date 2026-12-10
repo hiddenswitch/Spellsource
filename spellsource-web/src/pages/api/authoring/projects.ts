@@ -277,7 +277,7 @@ export default async function authoringProjectsHandler(
         const timeout = Date.now() + 40_000;
         while (!match && Date.now() < timeout) {
           const { isInMatch } = await currentGame();
-          if (isInMatch) {
+          if (isInMatch && isInMatch !== activeGame) {
             res.setHeader("Cache-Control", "private, no-store");
             res.status(200).json({ session: { serverGameId: isInMatch }, ...await matchCredentials(accessToken, {serverGameId: isInMatch}) });
             return;
