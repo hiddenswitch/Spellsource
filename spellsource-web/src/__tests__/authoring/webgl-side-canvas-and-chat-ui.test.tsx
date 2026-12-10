@@ -2080,7 +2080,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       const onWebglSpy = jest.fn();
       const structuredHarness = mountElement(
         <AuthoringMultimediaCard
-          toolName="execute_sandbox_check"
+          toolName="author_art_and_vfx"
           toolCallId="tc-restored-skip"
           restoredToolIds={new Set(["tc-restored-skip"])}
           onWebglCommands={onWebglSpy}
@@ -2145,6 +2145,12 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       });
       expect(onWebglSpy).toHaveBeenCalledTimes(1);
       structuredHarness.unmount();
+      const testReply = mountElement(<AuthoringMultimediaCard toolName="execute_sandbox_check" toolCallId="tc-test-result"
+        result={{report:{status:"FAILED",testAssertions:[{name:"drawsExactlyOne",passed:false,message:"expected one draw"}]}}} />);
+      expect(testReply.container.querySelector("details")?.open).toBe(true);
+      expect(testReply.container.textContent).toContain("Tests failed · 0/1");
+      expect(testReply.container.textContent).toContain("expected one draw");
+      testReply.unmount();
 
       // Verify standalone dispatchUnityBridgeCommand backwards compatibility when external instance is set
       resetSharedUnityBridgeController();
