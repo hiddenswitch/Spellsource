@@ -44,6 +44,10 @@ try {
         if (story.title.startsWith("Unity/")) {
           await page.locator('[data-native-ready="true"]').waitFor({timeout:120000});
         }
+        if (story.id === "workshop-players--besprited-layered-artwork") {
+          await page.frameLocator('iframe[title="Besprited artwork editor"]').locator("canvas").first().waitFor({timeout:60000});
+          await page.waitForFunction(()=>document.querySelector('section[aria-label="Artwork editor"] [role="status"]')?.textContent==="");
+        }
         if (story.id === "workshop--artwork") {
           const sprite = page.getByRole("img", {name:"Tidepool sentinel"});
           await sprite.waitFor();

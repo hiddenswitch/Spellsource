@@ -1,6 +1,7 @@
 import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
 import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
+import {FiX} from "@react-icons/all-files/fi/FiX";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
 import dynamic from "next/dynamic";
@@ -78,7 +79,7 @@ function AttachmentChip({editable = false}: {editable?: boolean}) {
     {src && <img src={src} alt={attachment.name} />}
     {attachment.type === "file" && <FiFileText aria-hidden/>}
     <AttachmentPrimitive.Name />
-    {editable && <AttachmentPrimitive.Remove aria-label={attachment.type === "image" ? "Remove image" : "Remove "+attachment.name}>×</AttachmentPrimitive.Remove>}
+    {editable && <AttachmentPrimitive.Remove aria-label={attachment.type === "image" ? "Remove image" : "Remove "+attachment.name}><FiX aria-hidden/></AttachmentPrimitive.Remove>}
   </AttachmentPrimitive.Root>;
 }
 function ComposerAttachment() { return <AttachmentChip editable />; }
