@@ -8,6 +8,7 @@ import com.hiddenswitch.spellsource.rpc.Spellsource.ActionTypeMessage.ActionType
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
 import com.hiddenswitch.spellsource.rpc.Spellsource.MessageTypeMessage.MessageType;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones;
+import io.vertx.await.Async;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.eventbus.MessageConsumer;
@@ -78,8 +79,12 @@ public final class AuthoringMatchManager {
 			@NotNull String revisionId,
 			@NotNull String ownerSub,
 			@NotNull Map<String, CardDesc> draftCards,
-			@Nullable JsonObject encounterSpec
+			@Nullable JsonObject encounterSpec,
+			@Nullable JsonObject entries
 	) {
+		StoredRevision(String projectId, String revisionId, String ownerSub, Map<String, CardDesc> draftCards, JsonObject encounterSpec) {
+			this(projectId, revisionId, ownerSub, draftCards, encounterSpec, null);
+		}
 	}
 
 	public record StoredSnapshot(
@@ -177,8 +182,18 @@ public final class AuthoringMatchManager {
 							? loadSnapshot(userId, input.getProjectId(), input.getFromSnapshotId())
 							: Future.succeededFuture(null);
 
-					return snapFut.compose(snapshot -> Environment.executeBlocking(() -> {
-						var resolved = buildMatchContext(userId, input, rev, snapshot, effectiveBase);
+					return snapFut.compose(snapshot -> runMatchSetup(() -> {
+						boolean pinned = snapshot != null && (input.getCompatibilityMode() == null
+								|| input.getCompatibilityMode() == AuthoringSnapshotCompatibilityMode.PINNED);
+						String historicalVersion = snapshot == null ? null : snapshot.traceJson().getString("contentVersion");
+						var head = pinned ? null : preparePlayable(rev, effectiveBase);
+						CardCatalogue historical = null;
+						if (historicalVersion != null) {
+							historical = restorePlayable(snapshot.projectId(), historicalVersion);
+						}
+						var resolved = buildMatchContext(userId, input, rev, snapshot,
+								head == null ? effectiveBase : head.catalogue(), historical);
+						resolved.context().getTrace().setContentVersion(pinned ? historicalVersion : head.version());
 						var sessionId = UUID.randomUUID().toString();
 						var gameId = Long.toString(SYNTHETIC_GAME_ID_SEQ.incrementAndGet());
 						var playerKey = "authoring-" + sessionId;
@@ -189,7 +204,7 @@ public final class AuthoringMatchManager {
 								sessionId,
 								gameId,
 								input.getProjectId(),
-								rev.revisionId(),
+								pinned ? snapshot.pinnedRevisionId() : rev.revisionId(),
 								snapshot != null ? snapshot.snapshotId() : null,
 								userId,
 								playerKey,
@@ -231,8 +246,9 @@ public final class AuthoringMatchManager {
 		final CardCatalogue effectiveBase = baseCatalogue != null ? baseCatalogue : ClasspathCardCatalogue.INSTANCE;
 
 		return loadSharedProjectRevision(callerUserId, projectId, cardKey.trim(), effectiveBase)
-				.compose(rev -> Environment.executeBlocking(() -> {
-					var overlay = buildOverlayCatalogue(rev.draftCards(), effectiveBase);
+				.compose(rev -> runMatchSetup(() -> {
+					var playable = preparePlayable(rev, effectiveBase);
+					var overlay = playable.catalogue();
 					Card targetCard;
 					try {
 						targetCard = overlay.getCardById(cardKey.trim());
@@ -267,7 +283,7 @@ public final class AuthoringMatchManager {
 					for (var cid : fillerDeck) {
 						deckArr.add(cid);
 					}
-					var botDeck = buildFallbackDeckIds(HeroClass.RED, Map.of(), effectiveBase, 16);
+					var botDeck = buildFallbackDeckIds(HeroClass.RED, Map.of(), overlay, 16);
 					var botHand = new JsonArray();
 					for (int i = 0; i < Math.min(3, botDeck.size()); i++) {
 						botHand.add(botDeck.get(i));
@@ -297,6 +313,7 @@ public final class AuthoringMatchManager {
 							? callerUserId
 							: "ephemeral:" + UUID.randomUUID();
 					var ctx = buildScenarioContext(sessionOwner, scenarioJson, overlay);
+					ctx.getTrace().setContentVersion(playable.version());
 
 					var sessionId = UUID.randomUUID().toString();
 					var gameId = Long.toString(SYNTHETIC_GAME_ID_SEQ.incrementAndGet());
@@ -460,6 +477,68 @@ public final class AuthoringMatchManager {
 
 	// ─── Catalogue & Revision Loading ──────────────────────────────────────────
 
+	private record Playable(String version, CardCatalogue catalogue) {}
+
+	private static <T> Future<T> runMatchSetup(Callable<T> setup) {
+		var context = Vertx.currentContext();
+		return context == null ? Environment.executeBlocking(setup) : Async.vt(context.owner(), setup);
+	}
+
+	private static Playable preparePlayable(StoredRevision revision, CardCatalogue fallback) {
+		if (revision.entries() == null) {
+			if (fallback instanceof SqlCachedCardCatalogue) {
+				var version = SqlCachedCardCatalogue.currentContentVersion();
+				return new Playable(version, SqlCachedCardCatalogue.atContentVersion(version));
+			}
+			return new Playable(null, buildOverlayCatalogue(revision.draftCards(), fallback));
+		}
+		var entries = revision.entries().copy();
+		for (var key : entries.fieldNames()) {
+			var module = entries.getJsonObject(key).getJsonObject("scriptModule");
+			if (module != null) module.remove("source");
+		}
+		var collectionVersion = SqlCachedCardCatalogue.currentContentVersion();
+		var catalogue = loadPlayable(collectionVersion, entries);
+		var rows = Async.await(Environment.sqlClient().preparedQuery("""
+				with cutoff as (
+				  update spellsource.content_clock set version = version + 1, writer = pg_current_xact_id()
+				  where singleton returning version
+				)
+				insert into spellsource.authoring_playable_content(version,project_id,revision_id,entries,collection_version)
+				select version,$1,$2,$3,$4::text::numeric from cutoff returning version::text
+				""").execute(Tuple.of(UUID.fromString(revision.projectId()), UUID.fromString(revision.revisionId()), entries, collectionVersion)));
+		var version = rows.iterator().next().getString(0);
+		return new Playable(version, catalogue);
+	}
+
+	private static CardCatalogue restorePlayable(String projectId, String version) {
+		var rows = Async.await(Environment.sqlClient().preparedQuery("""
+				select entries, collection_version::text from spellsource.authoring_playable_content where version=$1::text::numeric and project_id=$2
+				""").execute(Tuple.of(version, UUID.fromString(projectId))));
+		if (rows.size() != 1) throw new IllegalArgumentException("Missing playable content for snapshot");
+		var release = rows.iterator().next();
+		return loadPlayable(release.getString(1), release.getJsonObject(0));
+	}
+
+	private static CardCatalogue loadPlayable(String version, JsonObject entries) {
+		var catalogue = SqlCachedCardCatalogue.atContentVersion(version);
+		var bound = entries.copy();
+		var ids = new JsonObject();
+		for (var key : bound.fieldNames()) {
+			var entry = bound.getJsonObject(key);
+			var desc = entry.getJsonObject("cardDesc", entry);
+			ids.put(key, desc.getString("id", key));
+		}
+		for (var key : bound.fieldNames()) {
+			var entry = bound.getJsonObject(key);
+			var desc = entry.getJsonObject("cardDesc", entry);
+			catalogue.bind("draft/" + ids.getString(key), desc, entry.getJsonObject("scriptModule"), ids);
+		}
+		var cards = parseCardsMap(bound);
+		catalogue.loadCards(prepareDraftCards(cards));
+		return catalogue;
+	}
+
 	public static CardCatalogue buildOverlayCatalogue(
 			@NotNull Map<String, CardDesc> draftCards,
 			@NotNull CardCatalogue baseCatalogue
@@ -468,6 +547,11 @@ public final class AuthoringMatchManager {
 			return baseCatalogue;
 		}
 		var draftList = new ListCardCatalogue();
+		draftList.loadCards(prepareDraftCards(draftCards));
+		return new ConcatenatedCardCatalogues(List.of(draftList, baseCatalogue));
+	}
+
+	private static List<CardDesc> prepareDraftCards(Map<String, CardDesc> draftCards) {
 		var prepared = new ArrayList<CardDesc>(draftCards.size());
 		for (var entry : draftCards.entrySet()) {
 			var desc = entry.getValue().clone();
@@ -482,8 +566,7 @@ public final class AuthoringMatchManager {
 			}
 			prepared.add(desc);
 		}
-		draftList.loadCards(prepared);
-		return new ConcatenatedCardCatalogues(List.of(draftList, baseCatalogue));
+		return prepared;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -618,7 +701,7 @@ public final class AuthoringMatchManager {
 							revId,
 							ownerSub,
 							draftCards,
-							row.getJsonObject("encounter_spec")
+							row.getJsonObject("encounter_spec"), row.getJsonObject("cards_map")
 					));
 				});
 	}
@@ -691,16 +774,18 @@ public final class AuthoringMatchManager {
 			}
 			var row = rows.iterator().next();
 			var resolvedRevId = row.getUUID("id").toString();
-			var draftCards = parseCardsMap(row.getJsonObject("cards_map"));
+			var entries = row.getJsonObject("cards_map").copy();
 			if (draftCardsOverride != null) {
-				draftCards.putAll(parseCardsMap(draftCardsOverride));
+				var overrides = draftCardsOverride instanceof String str ? new JsonObject(str) : JsonObject.mapFrom(draftCardsOverride);
+				entries.mergeIn(overrides);
 			}
+			var draftCards = parseCardsMap(entries);
 			return Future.succeededFuture(new StoredRevision(
 					projectId,
 					resolvedRevId,
 					userId,
 					draftCards,
-					row.getJsonObject("encounter_spec")
+					row.getJsonObject("encounter_spec"), entries
 			));
 		});
 	}
@@ -756,16 +841,15 @@ public final class AuthoringMatchManager {
 			StartAuthoringMatchInput input,
 			StoredRevision headRevision,
 			@Nullable StoredSnapshot snapshot,
-			CardCatalogue baseCatalogue
+			CardCatalogue headCatalogue, CardCatalogue historical
 	) {
-		var headCatalogue = buildOverlayCatalogue(headRevision.draftCards(), baseCatalogue);
 
 		if (snapshot != null) {
 			var requestedTier = input.getCompatibilityMode() != null
 					? input.getCompatibilityMode()
 					: AuthoringSnapshotCompatibilityMode.PINNED;
 			var pinnedCards = parseCardsMap(snapshot.cardsManifestJson());
-			var pinnedCatalogue = buildOverlayCatalogue(pinnedCards, baseCatalogue);
+			var pinnedCatalogue = historical != null ? historical : buildOverlayCatalogue(pinnedCards, headCatalogue);
 
 			if (requestedTier == AuthoringSnapshotCompatibilityMode.PINNED) {
 				var replayed = replaySnapshotDeterministic(snapshot, pinnedCatalogue, null);

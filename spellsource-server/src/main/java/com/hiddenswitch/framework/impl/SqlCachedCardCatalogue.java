@@ -166,7 +166,7 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 	private static final com.github.benmanes.caffeine.cache.Cache<String, ListCardCatalogue> HISTORICAL_BASES =
 			com.github.benmanes.caffeine.cache.Caffeine.newBuilder().maximumSize(3).build();
 
-	public static ListCardCatalogue atContentVersion(String version) {
+	public static PublishedCardCatalogue atContentVersion(String version) {
 		var client = Environment.sqlClient();
 		var digestRows = await(client.preparedQuery("""
 				select encode(digest, 'hex') from spellsource.packaged_catalogue_versions

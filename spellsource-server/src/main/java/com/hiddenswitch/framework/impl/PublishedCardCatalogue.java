@@ -9,7 +9,7 @@ import net.demilich.metastone.game.scripting.CompiledScriptArtifact;
 import java.util.Set;
 
 /** A match owns this catalogue and its code bindings for its entire lifetime. */
-final class PublishedCardCatalogue extends ListCardCatalogue {
+public final class PublishedCardCatalogue extends ListCardCatalogue {
 	private final CardScriptRegistry scripts = CardScriptRegistry.createWithStandardBackends();
 	private static final Set<String> CARD_FIELDS = Set.of("card", "cards", "cardId", "cardIds");
 
