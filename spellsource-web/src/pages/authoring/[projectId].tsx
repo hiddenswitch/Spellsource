@@ -1404,7 +1404,8 @@ const AuthoringWorkspacePage: React.FC = () => {
                 onArtGridReceived={(items) => {
                   setArtGallery((prev) => {
                     const existing = new Set(prev.map((p) => p.badge));
-                    return [...items.filter((i) => !existing.has(i.badge)), ...prev];
+                    const additions = items.filter(item => !existing.has(item.badge));
+                    return additions.length ? [...additions, ...prev] : prev;
                   });
                 }}
                 onRestoreRevision={async (revId) => {

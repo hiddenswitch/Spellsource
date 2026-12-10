@@ -461,47 +461,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
           <ThreadPrimitive.Viewport className={studio.viewport}>
             <ThreadPrimitive.Empty><h1>What would you like to make?</h1></ThreadPrimitive.Empty>
 
-            <ThreadPrimitive.Messages
-              components={{
-                UserMessage: () => (
-                  <MessagePrimitive.Root
-                    style={{
-                      alignSelf: "flex-end",
-                      maxWidth: "88%",
-                      background: "#36383b",
-                      padding: "8px 12px",
-                      borderRadius: "10px 10px 2px 10px",
-                      fontSize: 15,
-                    }}
-                  >
-                    <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
-                    <MessagePrimitive.Parts />
-                  </MessagePrimitive.Root>
-                ),
-                AssistantMessage: () => (
-                  <MessagePrimitive.Root
-                    style={{
-                      alignSelf: "flex-start",
-                      maxWidth: "94%",
-                      background: "transparent",
-                      border: "none",
-                      padding: "10px 12px",
-                      borderRadius: "10px 10px 10px 2px",
-                      fontSize: 15,
-                    }}
-                  >
-                    <MessagePrimitive.Parts
-                      components={{
-                        Text: ({text}) => <ConversationMarkdown text={text} />,
-                        tools: {
-                          Fallback: UniversalMultimediaFallback as never,
-                        },
-                      }}
-                    />
-                  </MessagePrimitive.Root>
-                ),
-              }}
-            />
+            <ThreadPrimitive.Messages components={conversationMessageComponents} />
             {widget}
           </ThreadPrimitive.Viewport>
 
@@ -514,6 +474,46 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
       </AssistantRuntimeProvider>
     </ChatToolCallbacksContext.Provider>
   );
+};
+
+const conversationMessageComponents = {
+  UserMessage: () => (
+    <MessagePrimitive.Root
+      style={{
+        alignSelf: "flex-end",
+        maxWidth: "88%",
+        background: "#36383b",
+        padding: "8px 12px",
+        borderRadius: "10px 10px 2px 10px",
+        fontSize: 15,
+      }}
+    >
+      <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
+      <MessagePrimitive.Parts />
+    </MessagePrimitive.Root>
+  ),
+  AssistantMessage: () => (
+    <MessagePrimitive.Root
+      style={{
+        alignSelf: "flex-start",
+        maxWidth: "94%",
+        background: "transparent",
+        border: "none",
+        padding: "10px 12px",
+        borderRadius: "10px 10px 10px 2px",
+        fontSize: 15,
+      }}
+    >
+      <MessagePrimitive.Parts
+        components={{
+          Text: ({text}) => <ConversationMarkdown text={text} />,
+          tools: {
+            Fallback: UniversalMultimediaFallback as never,
+          },
+        }}
+      />
+    </MessagePrimitive.Root>
+  ),
 };
 
 export default ChatPane;
