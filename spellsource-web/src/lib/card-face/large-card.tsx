@@ -16,6 +16,7 @@ export type FaceCard = {
   name?: string;
   type?: string;
   race?: string;
+  tribes?: readonly string[];
   heroClass?: string;
   rarity?: string;
   collectible?: boolean;
@@ -270,6 +271,8 @@ export function LargeCardFace({ card, portrait, portraitSize, scale = 2 }: { car
   const left = 111 - width / 2,
     top = 207 - height;
   const mana = String(card.baseManaCost ?? 0);
+  const tribe = (card.tribes?.length ? card.tribes : [card.race]).filter((name) => name && name !== "NONE").join("/");
+  const bodyColor = toRgbaString(card.art?.body?.vertex) ?? (classPalettes[card.heroClass as keyof typeof classPalettes] ?? classPalettes.ANY).body;
   return (
     <svg xmlns="http://www.w3.org/2000/svg" xmlnsXlink="http://www.w3.org/1999/xlink" width={CARD_WIDTH * scale} height={CARD_HEIGHT * scale} viewBox={`0 0 216 ${(216 * CARD_HEIGHT) / CARD_WIDTH}`} role="img" aria-label={name} data-card-face={card.id || name} style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle", imageRendering: "pixelated" }}>
       <title>{name}</title>
@@ -295,13 +298,14 @@ export function LargeCardFace({ card, portrait, portraitSize, scale = 2 }: { car
         .map((layer) => prefabLayer(layer, id))}
       <Lettering text={name} x={25.5} y={12} width={148.5} height={40} size={26} tracking={0.75} maxLines={2} lineHeight={1.06} alignMiddle />
       <Lettering text={mana} x={179} y={23} width={26} height={18} size={13} numeric center />
-      <Lettering text={rules} x={25.5} y={230.5} width={177} height={71} size={17} tracking={0.9} lineHeight={1.37} color={toRgbaString(card.art?.body?.vertex) ?? (classPalettes[card.heroClass as keyof typeof classPalettes] ?? classPalettes.ANY).body} />
+      <Lettering text={rules} x={25.5} y={230.5} width={177} height={tribe ? 64.6 : 71} size={17} tracking={0.9} lineHeight={1.37} color={bodyColor} />
       {stats && (
         <>
           <Lettering text={String(stats[0])} x={24} y={311} width={28} height={17} size={13} numeric center color="#ff7086" />
           <Lettering text={String(stats[1])} x={182} y={311} width={26} height={17} size={13} numeric center color="#b3e6c9" />
         </>
       )}
+      {tribe && <Lettering text={tribe} x={62} y={291.4} width={104} height={12} size={10.5} center maxLines={1} color={bodyColor} />}
       <IconTray card={card} />
     </svg>
   );

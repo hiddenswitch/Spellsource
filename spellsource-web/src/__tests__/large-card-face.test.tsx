@@ -46,3 +46,10 @@ test("catalogue cards with a missing default mana value show the same gem and ze
   expect(compact).toContain("0 mana");
   expect(compact).toEqual(renderToStaticMarkup(<LargeCardFace card={{ ...card, baseManaCost: 0 }} />));
 });
+
+test("a tribal collection card keeps the native lower-tray label with its type and keyword", () => {
+  const markup = renderToStaticMarkup(<LargeCardFace card={{ name: "Alien Ravager", type: "MINION", race: "BEAST", attributes: { WINDFURY: true } }} />);
+  expect(markup).toContain('data-card-lettering="BEAST"');
+  expect(markup).toContain('aria-label="Double Strike"');
+  expect(renderToStaticMarkup(<LargeCardFace card={{ name: "Beruel", type: "MINION", race: "NONE" }} />)).not.toContain('data-card-lettering="NONE"');
+});
