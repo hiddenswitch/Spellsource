@@ -33,6 +33,11 @@ export async function getPublicCatalogueCard(id: string) {
   if (!result.errors?.some((error) => error.message.includes('Cannot query field "catalogueCard"'))) {
     throw new Error("The card catalogue is unavailable.");
   }
+  return (await getPublicCatalogue()).get(id);
+}
+
+// Decks may contain many repeated IDs. Share a single catalogue read for the batch.
+export async function getPublicCatalogue() {
   if (!legacy || Date.now() >= legacy.expires) {
     const cards = loadLegacyCatalogue();
     legacy = { cards, expires: Date.now() + 60000 };
@@ -40,5 +45,5 @@ export async function getPublicCatalogueCard(id: string) {
       if (legacy?.cards === cards) legacy = undefined;
     });
   }
-  return (await legacy.cards).get(id);
+  return legacy.cards;
 }

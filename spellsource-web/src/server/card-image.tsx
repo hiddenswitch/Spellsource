@@ -132,7 +132,7 @@ function checkParticleHierarchy(json: string) {
   checkSheets(spec, 0);
 }
 
-async function produce(card: AuthoringCardDesc, embeddedArt?: string) {
+async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOnly = false) {
   const entity = handEntity(card);
   const named = entity.art.sprite?.named;
   let spritePng: string | undefined;
@@ -155,12 +155,13 @@ async function produce(card: AuthoringCardDesc, embeddedArt?: string) {
     spritePng = png.toString("base64");
     entity.art.sprite = { named: "/art/" + createHash("sha256").update(png).digest("hex") + ".png" };
   }
-  const bytes = await requestHandPng(JSON.stringify({ entity, spritePng }));
+  const bytes = await requestHandPng(JSON.stringify({ entity, spritePng, portraitOnly }));
+  if (portraitOnly) return sharp(bytes, { limitInputPixels: 4_000_000 }).resize(96, 96, { fit: "contain", kernel: "nearest", background: "transparent" }).png().toBuffer();
   return sharp(bytes, { limitInputPixels: 4_000_000 }).resize(CARD_IMAGE_WIDTH, CARD_IMAGE_HEIGHT, { fit: "contain", background: "transparent" }).png().toBuffer();
 }
 
-export async function renderCardImage(card: AuthoringCardDesc, embeddedArt?: string) {
-  const body = JSON.stringify([handEntity(card), embeddedArt ?? ""]);
+export async function renderCardImage(card: AuthoringCardDesc, embeddedArt?: string, portraitOnly = false) {
+  const body = JSON.stringify([handEntity(card), embeddedArt ?? "", portraitOnly]);
   if (body.length > 3_000_000) throw new PreviewInputError("Card artwork exceeds the preview limit.");
   const key = createHash("sha256").update(body).digest("hex");
   const cached = ready.get(key);
@@ -172,7 +173,7 @@ export async function renderCardImage(card: AuthoringCardDesc, embeddedArt?: str
   const ongoing = active.get(key);
   if (ongoing) return ongoing;
   if (active.size >= 64) throw new Error("The hand renderer is busy.");
-  const result = produce(card, embeddedArt)
+  const result = produce(card, embeddedArt, portraitOnly)
     .then((png) => {
       ready.set(key, png);
       cacheBytes += png.byteLength;

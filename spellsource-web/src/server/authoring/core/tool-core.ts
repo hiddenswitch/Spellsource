@@ -471,6 +471,7 @@ export const manageGameSessionInputSchema = z.object({
     "start_shared_match",
   ]),
   mode: z.enum(["BOT", "HOTSEAT_STEERED", "ROGUE_ENCOUNTER"]).optional(),
+  playLabel: z.string().trim().min(1).max(80).optional().describe("Short button label identifying this matchup or test. When offering alternatives, prepare each with a separate call and a distinct label."),
   fromSnapshotId: z.string().optional(),
   compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
   scenario: z.object({player0: scenarioPlayer.optional(), player1: scenarioPlayer.optional(), seed: z.number().int().safe().optional()}).strict().optional().describe("Use the default draft decks when omitted. For custom decks, use actual card IDs from the project or catalogue."),

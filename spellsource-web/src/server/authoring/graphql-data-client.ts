@@ -1,6 +1,7 @@
 import { allocateArtVariationBadges } from "./stream-buffer";
 import { pngDimensions } from "../../lib/png-dimensions";
 import { randomUUID } from "crypto";
+import {getPublicCatalogue} from "../public-catalogue-card";
 import { graphqlHost } from "../../lib/config";
 import type {
   ArtVariationBadgeEntry,
@@ -106,6 +107,46 @@ export interface HydratedConstructedDeck {
   };
   trashed?: boolean;
   updatedAt: string;
+}
+
+interface DeckInventory {
+  id: string;
+  name: string;
+  heroClass: string;
+  format: string;
+  validationReport?: HydratedConstructedDeck["validationReport"] | null;
+  inventory: Array<{
+    cardId?: string | null;
+    count: number;
+    entity?: {cardId: string; name: string; description?: string; cardType?: string; rarity?: string;
+      baseManaCost?: number | null; manaCost?: number | null; baseAttack?: number | null; baseHp?: number | null; heroClasses?: string[]} | null;
+  }>;
+}
+
+const DECK_INVENTORY_FIELDS = `id name heroClass format validationReport { valid errors }
+  inventory { cardId count entity { cardId name description cardType rarity baseManaCost manaCost baseAttack baseHp heroClasses } }`;
+
+function hydrateInventory(coll: DeckInventory, ownerSub: string, catalogue: Map<string, AuthoringCardDesc>): HydratedConstructedDeck {
+  const grouped = new Map<string, HydratedDeckCardEntry>();
+  for (const {cardId, count, entity} of coll.inventory) {
+    const id = cardId || entity?.cardId;
+    if (!id || count <= 0) continue;
+    const existing = grouped.get(id);
+    if (existing) { existing.count += count; continue; }
+    const cardDesc = catalogue.get(id) ?? {id, name: entity?.name ?? id, description: entity?.description,
+      type: entity?.cardType, rarity: entity?.rarity, baseManaCost: entity?.baseManaCost ?? entity?.manaCost ?? undefined,
+      baseAttack: entity?.baseAttack ?? undefined, baseHp: entity?.baseHp ?? undefined, heroClasses: entity?.heroClasses};
+    grouped.set(id, {cardId: id, count, cardDesc});
+  }
+  const cards = [...grouped.values()];
+  const cardIds = cards.flatMap(card => Array<string>(card.count).fill(card.cardId));
+  return {id: coll.id, name: coll.name, heroClass: coll.heroClass, format: coll.format || "Custom", ownerSub,
+    cards, cardIds, manaCurve: computeManaCurveFromEntries(cards), updatedAt: new Date().toISOString(),
+    validationReport: coll.validationReport ?? {valid: cardIds.length === 30, errors: []}};
+}
+
+async function deckCatalogue() {
+  try { return await getPublicCatalogue(); } catch { return getBuiltInCatalogueCards(); }
 }
 
 export interface MatchInviteRecord {
@@ -2763,30 +2804,7 @@ ${PLAYABLE_MATCH_FIELDS}
     try {
       const data = await this.executeGraphQL<{
         editableCards?: Array<{ id: string; ownerUserId: string; source: string }>;
-        decks?: Array<{
-          inventoryIdsSize: number;
-          collection?: {
-            id: string;
-            name: string;
-            heroClass: string;
-            format: string;
-            inventory?: Array<{
-              cardId?: string | null;
-              count: number;
-              entity?: {
-                cardId: string;
-                name: string;
-                description: string;
-                cardType: string;
-                rarity: string;
-                baseManaCost?: number | null;
-                baseAttack?: number | null;
-                baseHp?: number | null;
-              } | null;
-            }>;
-            validationReport?: { valid: boolean; errors: string[] } | null;
-          } | null;
-        }>;
+        decks?: Array<{collection?: DeckInventory | null}>;
       }>(
         `query ListSavedPlayerContent {
           editableCards {
@@ -2796,30 +2814,7 @@ ${PLAYABLE_MATCH_FIELDS}
           }
           decks {
             inventoryIdsSize
-            collection {
-              id
-              name
-              heroClass
-              format
-              inventory {
-                cardId
-                count
-                entity {
-                  cardId
-                  name
-                  description
-                  cardType
-                  rarity
-                  baseManaCost
-                  baseAttack
-                  baseHp
-                }
-              }
-              validationReport {
-                valid
-                errors
-              }
-            }
+            collection { ${DECK_INVENTORY_FIELDS} }
           }
         }`
       );
@@ -2839,43 +2834,8 @@ ${PLAYABLE_MATCH_FIELDS}
           updatedAt: new Date().toISOString(),
         };
       });
-      const decks: HydratedConstructedDeck[] = (data.decks ?? [])
-        .filter((d) => Boolean(d.collection))
-        .map((d) => {
-          const coll = d.collection!;
-          const cardIds: string[] = [];
-          const cards: HydratedDeckCardEntry[] = [];
-          for (const inv of coll.inventory ?? []) {
-            const cid = inv.cardId || inv.entity?.cardId || "unknown";
-            for (let i = 0; i < (inv.count || 1); i++) cardIds.push(cid);
-            cards.push({
-              cardId: cid,
-              count: inv.count || 1,
-              cardDesc: {
-                id: cid,
-                name: inv.entity?.name ?? cid,
-                description: inv.entity?.description ?? "",
-                type: inv.entity?.cardType ?? "MINION",
-                rarity: inv.entity?.rarity ?? "COMMON",
-                baseManaCost: inv.entity?.baseManaCost ?? 0,
-                baseAttack: inv.entity?.baseAttack ?? undefined,
-                baseHp: inv.entity?.baseHp ?? undefined,
-              },
-            });
-          }
-          return {
-            id: coll.id,
-            name: coll.name,
-            heroClass: coll.heroClass,
-            format: coll.format || "Custom",
-            ownerSub: this.auth.userSub,
-            cardIds,
-            cards,
-            manaCurve: computeManaCurveFromEntries(cards),
-            validationReport: coll.validationReport ?? { valid: cardIds.length === 30, errors: [] },
-            updatedAt: new Date().toISOString(),
-          };
-        });
+      const catalogue = await deckCatalogue();
+      const decks = (data.decks ?? []).flatMap(deck => deck.collection ? [hydrateInventory(deck.collection, this.auth.userSub, catalogue)] : []);
       return {
         projects,
         editableCards,
@@ -2960,28 +2920,13 @@ ${PLAYABLE_MATCH_FIELDS}
       const data = await this.executeGraphQL<{
         createDeck: {
           deckId: string;
-          collection?: {
-            id: string;
-            name: string;
-            heroClass: string;
-            format: string;
-            validationReport?: { valid: boolean; errors: string[] } | null;
-          } | null;
+          collection?: DeckInventory | null;
         };
       }>(
         `mutation CreateAuthoringConstructedDeck($input: DecksPutInput!) {
           createDeck(input: $input) {
             deckId
-            collection {
-              id
-              name
-              heroClass
-              format
-              validationReport {
-                valid
-                errors
-              }
-            }
+            collection { ${DECK_INVENTORY_FIELDS} }
           }
         }`,
         {
@@ -2994,22 +2939,9 @@ ${PLAYABLE_MATCH_FIELDS}
           },
         }
       );
-      const parsed = params.deckList
-        ? parseCommunityDeckList(params.deckList, this.auth.userSub)
-        : null;
-      const cardIds = params.cardIds ?? parsed?.cardIds ?? [];
-      const hydrated = hydrateLocalConstructedDeck({
-        id: data.createDeck.deckId,
-        name: data.createDeck.collection?.name ?? params.name ?? parsed?.name ?? "Custom Deck",
-        heroClass: data.createDeck.collection?.heroClass ?? params.heroClass ?? parsed?.heroClass ?? "BLUE",
-        format: data.createDeck.collection?.format ?? params.format ?? parsed?.format ?? "Custom",
-        ownerSub: this.auth.userSub,
-        cardIds,
-      });
-      if (data.createDeck.collection?.validationReport) {
-        hydrated.validationReport = data.createDeck.collection.validationReport;
-      }
-      return hydrated;
+      const coll = data.createDeck.collection;
+      if (!coll) throw Error("The deck inventory was unavailable.");
+      return hydrateInventory(coll, this.auth.userSub, await deckCatalogue());
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
@@ -3046,28 +2978,13 @@ ${PLAYABLE_MATCH_FIELDS}
       const data = await this.executeGraphQL<{
         updateDeck: {
           inventoryIdsSize: number;
-          collection?: {
-            id: string;
-            name: string;
-            heroClass: string;
-            format: string;
-            validationReport?: { valid: boolean; errors: string[] } | null;
-          } | null;
+          collection?: DeckInventory | null;
         };
       }>(
         `mutation UpdateAuthoringConstructedDeck($input: DecksUpdateInput!) {
           updateDeck(input: $input) {
             inventoryIdsSize
-            collection {
-              id
-              name
-              heroClass
-              format
-              validationReport {
-                valid
-                errors
-              }
-            }
+            collection { ${DECK_INVENTORY_FIELDS} }
           }
         }`,
         {
@@ -3081,14 +2998,8 @@ ${PLAYABLE_MATCH_FIELDS}
         }
       );
       const coll = data.updateDeck.collection;
-      return hydrateLocalConstructedDeck({
-        id: coll?.id ?? params.deckId,
-        name: coll?.name ?? params.setName ?? "Updated Deck",
-        heroClass: coll?.heroClass ?? params.setHeroClass ?? "BLUE",
-        format: coll?.format ?? "Custom",
-        ownerSub: this.auth.userSub,
-        cardIds: params.pushCardIds ?? [],
-      });
+      if (!coll) throw Error("The deck inventory was unavailable.");
+      return hydrateInventory(coll, this.auth.userSub, await deckCatalogue());
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
@@ -3121,25 +3032,19 @@ ${PLAYABLE_MATCH_FIELDS}
     try {
       const data = await this.executeGraphQL<{
         duplicateDeck: {
-          collection?: { id: string; name: string; heroClass: string; format: string } | null;
+          collection?: DeckInventory | null;
         };
       }>(
         `mutation DuplicateAuthoringDeck($deckId: String!) {
           duplicateDeck(deckId: $deckId) {
-            collection { id name heroClass format }
+            collection { ${DECK_INVENTORY_FIELDS} }
           }
         }`,
         { deckId }
       );
       const coll = data.duplicateDeck.collection;
-      return hydrateLocalConstructedDeck({
-        id: coll?.id ?? randomUUID(),
-        name: coll?.name ?? "Duplicated Deck",
-        heroClass: coll?.heroClass ?? "BLUE",
-        format: coll?.format ?? "Custom",
-        ownerSub: this.auth.userSub,
-        cardIds: [],
-      });
+      if (!coll) throw Error("The deck inventory was unavailable.");
+      return hydrateInventory(coll, this.auth.userSub, await deckCatalogue());
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
@@ -3718,7 +3623,8 @@ function computeManaCurveFromEntries(cards: HydratedDeckCardEntry[]): Record<str
     "7+": 0,
   };
   for (const entry of cards) {
-    const cost = Math.max(0, Math.floor(entry.cardDesc.baseManaCost ?? 0));
+    if (entry.cardDesc.baseManaCost == null) continue;
+    const cost = Math.max(0, Math.floor(entry.cardDesc.baseManaCost));
     const bucket = cost >= 7 ? "7+" : String(cost);
     curve[bucket] = (curve[bucket] ?? 0) + entry.count;
   }

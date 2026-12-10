@@ -49,7 +49,7 @@ test("restored match inspection renders one turn summary and each distinct setup
   try {
     await act(async () => root.render(<>
       <MultimediaCard toolName="manage_game_session" toolCallId="with-hand" result={start}
-        args={{ scenario: { player0: { handCardIds: ["spell"] } } }} />
+        args={{ playLabel: "Test Index Spark", scenario: { player0: { handCardIds: ["spell"] } } }} />
       <MultimediaCard toolName="manage_game_session" toolCallId="with-decks" result={start}
         args={{ scenario: { player0: { handCardIds: ["spell"], deckCardIds: ["spell"] } } }} />
       <MultimediaCard toolName="manage_game_session" toolCallId="inspect" result={{
@@ -57,7 +57,7 @@ test("restored match inspection renders one turn summary and each distinct setup
         matchState: { turnNumber: 2, gameState: { isLocalPlayerTurn: true } }, media: start.media,
       }} />
     </>));
-    expect([...container.querySelectorAll("button")].map(b => b.textContent?.trim())).toEqual(["Play with opening hand", "Play with custom decks"]);
+    expect([...container.querySelectorAll("button")].map(b => b.textContent?.trim())).toEqual(["Test Index Spark", "Play the Spell deck"]);
     expect(container.querySelector("p")?.textContent).toBe("Turn 2 · Your turn");
     expect(container.querySelector("img, canvas, [data-testid=multimedia-tool-card-manage_game_session]")).toBeNull();
   } finally {
