@@ -2482,7 +2482,17 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       ).toBe(true);
       boardMount.unmount();
 
+      const previousFetch = global.fetch;
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ loaderUrl: "/unity.js", baseUrl: "/" }) })) as any;
+      const sent: string[] = [];
+      window.createUnityInstance = jest.fn(async () => ({
+        SendMessage: (_obj: string, _method: string, command: string) => sent.push(JSON.parse(command).action),
+        Quit: async () => undefined,
+      }));
       const liveBridge = new UnityBridgeController("live_match");
+      const state = { ok: true, authenticated: false, isClientReady: false };
+      jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as any);
+      jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as any);
       const liveMount = mountElement(
         <BattlefieldAuthoring
           controller={liveBridge}
@@ -2492,10 +2502,16 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         />
       );
       await flushMicrotasks();
-      expect(
-        liveBridge.getQueuedCommands().some((c) => c.action === "connect_authoring_match")
-      ).toBe(true);
+      await new Promise(resolve => setTimeout(resolve, 550));
+      expect(sent).toContain("configure_session");
+      expect(sent).not.toContain("connect_authoring_match");
+      state.authenticated = true;
+      state.isClientReady = true;
+      await new Promise(resolve => setTimeout(resolve, 1050));
+      expect(sent.filter(action => action === "connect_authoring_match")).toHaveLength(1);
       liveMount.unmount();
+      global.fetch = previousFetch;
+      window.createUnityInstance = undefined;
 
       const vfxBridge = new UnityBridgeController("vfx_preview");
       const vfxMount = mountElement(
