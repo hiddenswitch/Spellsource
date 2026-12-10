@@ -13,28 +13,29 @@ import styles from "./artifact-sidebar.module.css";
 
 const icons = {Artwork: FiImage, Card: FiSquare, Effect: FiZap, Deck: FiLayers, Palette: FiDroplet};
 
+function revealArtifact(call: string, item?: string) {
+  const result = document.querySelector<HTMLElement>(`[data-tool-call-id="${CSS.escape(call)}"]`);
+  if (!result) return false;
+  const image = item && Array.from(result.querySelectorAll("img"))
+    .find(img => img.getAttribute("src") === item || img.dataset.cardFace === item);
+  (image || result).scrollIntoView({block:"center"});
+  return true;
+}
+
 export function useArtifactNavigation() {
   const router = useRouter();
   const call = router.query.artifact;
-  const item = router.query.item;
+  const item = typeof router.query.item === "string" ? router.query.item : undefined;
   useEffect(() => {
-    if (typeof call !== "string") return;
-    function reveal() {
-      const result = document.querySelector<HTMLElement>(`[data-tool-call-id="${CSS.escape(String(call))}"]`);
-      if (!result) return false;
-      const image = typeof item === "string" && Array.from(result.querySelectorAll("img"))
-        .find(img => img.getAttribute("src") === item || img.dataset.cardFace === item);
-      (image || result).scrollIntoView({block:"center"});
-      return true;
-    }
-    if (reveal()) return;
-    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
+    if (typeof call !== "string" || revealArtifact(call, item)) return;
+    const observer = new MutationObserver(() => { if (revealArtifact(call, item)) observer.disconnect(); });
     observer.observe(document.body, {childList:true, subtree:true});
     return () => observer.disconnect();
   }, [router.asPath, call, item]);
 }
 
 export default function ArtifactSidebar({onClose, buildId}: {onClose: () => void; buildId?: string}) {
+  const router = useRouter();
   const [items, setItems] = useState<WorkshopArtifact[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -84,8 +85,15 @@ export default function ArtifactSidebar({onClose, buildId}: {onClose: () => void
       const Icon = icons[item.kind];
       const params = new URLSearchParams({artifact:item.toolCallId});
       if (item.cardKey || item.thumbnail) params.set("item",item.cardKey || item.thumbnail!);
-      return <li key={item.id}><Link href={conversationHref(item.projectId,item.threadId,buildId)+"&"+params}
-        scroll={false} onClick={e=>{if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey) onClose();}}>
+      const href = conversationHref(item.projectId,item.threadId,buildId)+"&"+params;
+      return <li key={item.id}><Link href={href} scroll={false} onClick={e=>{
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        onClose();
+        if (router.asPath === href) {
+          e.preventDefault();
+          requestAnimationFrame(()=>revealArtifact(item.toolCallId, item.cardKey || item.thumbnail));
+        }
+      }}>
         {item.thumbnail ? <img src={item.thumbnail} alt="" loading="lazy"/> : <Icon aria-hidden="true"/>}
         <span>{item.title}<small>{item.kind}</small></span>
       </Link></li>;
