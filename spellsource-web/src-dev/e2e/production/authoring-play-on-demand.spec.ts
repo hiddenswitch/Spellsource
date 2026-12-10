@@ -4,7 +4,8 @@ import { queryUnityGameState } from "./client";
 test("a guest opens a shared card, then plays the inline Unity match", async ({ page }, testInfo) => {
   let launches = 0;
   page.on("request", request => {
-    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/authoring/share-play") launches++;
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/authoring/share-play"
+      && request.postDataJSON()?.operation === "start_shared_match") launches++;
   });
   await page.goto("/try/minion_beruel");
   const play = page.getByRole("button", { name: "Play this card" });
@@ -37,4 +38,24 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
     await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber,
       { timeout: 3500, intervals: [300] }).toBeGreaterThan(firstTurn);
   }).toPass({ timeout: 15_000 });
+
+  const playingTurn = (await queryUnityGameState(page))!.turnNumber;
+  const resumed = page.waitForResponse(response => response.url().endsWith("/api/authoring/share-play")
+    && response.request().postDataJSON()?.operation === "resume_match" && response.ok());
+  await page.reload();
+  const session = (await (await resumed).json()).session;
+  await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber ?? 0,
+    { timeout: 90_000 }).toBeGreaterThanOrEqual(playingTurn);
+  expect(launches).toBe(1);
+
+  const restarted = page.waitForResponse(response => response.url().endsWith("/api/authoring/share-play")
+    && response.request().postDataJSON()?.operation === "start_shared_match" && response.ok());
+  await page.getByRole("button", { name: "Restart match" }).click();
+  const fresh = await (await restarted).json();
+  const newSeat = fresh.session ?? fresh.match;
+  expect(newSeat.playerKey).toBeTruthy();
+  expect(newSeat.playerKey).not.toEqual(session.playerKey);
+  await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber ?? 0,
+    { timeout: 90_000 }).toBeGreaterThan(0);
+  expect(launches).toBe(2);
 });
