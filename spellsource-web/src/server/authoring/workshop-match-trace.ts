@@ -29,18 +29,14 @@ export async function recordWorkshopMatchSpan(sessionId: string, operation: stri
   } catch { console.warn("Workshop trace collector unavailable."); }
 }
 
-/** Only call after checking session/project membership with an actor-authenticated query. */
-export async function readWorkshopMatchSpans(sessionId: string) {
-  const id = traceId(sessionId);
-  const base = process.env.WORKSHOP_JAEGER_QUERY || "http://jaeger-production-query.monitoring.svc.cluster.local:16686";
-  const response = await fetch(new URL("/api/traces/"+id, base), {redirect:"error", signal:AbortSignal.timeout(6000)});
-  if (response.status === 404) return [];
+/** The monitoring reader independently verifies the caller's token and match ownership. */
+export async function readWorkshopMatchSpans(sessionId: string, accessToken: string) {
+  if (!sessionPattern.test(sessionId)) throw new Error("Invalid match session.");
+  const base = process.env.WORKSHOP_MATCH_TRACE_URL || "http://workshop-match-reader.monitoring.svc.cluster.local:8080";
+  const response = await fetch(new URL("/matches/" + sessionId, base), {
+    headers:{Authorization:"Bearer " + accessToken}, redirect:"error", signal:AbortSignal.timeout(12000),
+  });
   if (!response.ok) throw new Error("Match telemetry is temporarily unavailable.");
-  type Span = {traceID:string;spanID:string;operationName:string;startTime:number;duration:number;processID:string;tags?:{key:string;value:unknown}[]};
-  const json = await response.json() as {data?:{traceID:string;spans?:Span[];processes?:Record<string,{serviceName:string}>}[]};
-  return (json.data ?? []).filter(t=>t.traceID === id).flatMap(t=>(t.spans ?? []).filter(s=>
-    s.traceID === id && allowed.has(s.operationName) && t.processes?.[s.processID]?.serviceName === service &&
-    s.tags?.some(tag=>tag.key === "spellsource.session.id" && tag.value === sessionId)
-  ).map(s=>({traceId:id,spanId:s.spanID,operation:s.operationName,startTimeMicros:s.startTime,durationMicros:s.duration})))
-    .sort((a,b)=>a.startTimeMicros-b.startTimeMicros);
+  const {spans} = await response.json() as {spans:{traceId:string;spanId:string;operation:string;startTimeMicros:number;durationMicros:number}[]};
+  return spans;
 }

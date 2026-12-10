@@ -216,7 +216,7 @@ export async function materializeWorkshopArtifact(client: Client, owner: string,
         "query ArtifactReplay($project:UUID!,$session:UUID,$snapshot:UUID){workshopReplayText(matchProject:$project,matchSession:$session,savedSnapshot:$snapshot)}",
         {project:projectId,session:session?.id ?? null,snapshot:artifact.kind === "Snapshot" ? detail.id : null});
       if (!workshopReplayText) throw new Error("A saved replay is unavailable for this match.");
-      const spans = session ? await readWorkshopMatchSpans(session.id) : [];
+      const spans = session ? await readWorkshopMatchSpans(session.id,accessToken) : [];
       // PostgreSQL returns an authorized JSON object as text; re-serializing it would round a 64-bit replay seed.
       json = '{"artifact":'+JSON.stringify(detail)+',"replay":'+workshopReplayText+
         ',"telemetry":'+JSON.stringify({service:"spellsource-workshop",spans})+'}';
