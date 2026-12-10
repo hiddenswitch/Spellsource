@@ -27,7 +27,7 @@ import type {
   SnapshotCompatibilityMode,
   TestsMap,
 } from "../../lib/authoring-types";
-import { threeWayMergeCardsMap } from "../../lib/card-consistency";
+import { mergeCardEdits } from "../../lib/card-consistency";
 import { getBuiltInCatalogueCards } from "./core/catalogue-loader";
 import { applyProjectStatePatches } from "./core/rfc6902-patch";
 import type { UsageLedgerEvent } from "./quotas";
@@ -862,45 +862,24 @@ export class AuthoringGraphQLDataClient {
         throw new Error(`Project ${input.projectId} not found for current user.`);
       }
       const headRev = store.revisions.get(project.headRevisionId)!;
-      const baseRev =
-        store.revisions.get(input.expectedBaseRevisionId) ?? headRev;
-
-      const patchedState =
-        input.patches && input.patches.length > 0 && !input.proposedCardsMap
-          ? applyProjectStatePatches(
-              {
-                cardsMap: baseRev.cardsMap,
-                encounterSpec: baseRev.encounterSpec ?? null,
-                testsMap: baseRev.testsMap ?? {},
-              },
-              input.patches
-            )
-          : null;
-
-      const proposedCardsMap: CardsMap = input.proposedCardsMap
-        ? JSON.parse(JSON.stringify(input.proposedCardsMap))
-        : patchedState
-        ? patchedState.cardsMap
-        : JSON.parse(JSON.stringify(baseRev.cardsMap));
-
-      let finalCardsMap = proposedCardsMap;
-      let mergeParentRevisionId: string | null = null;
-
-      if (project.headRevisionId !== input.expectedBaseRevisionId) {
-        const merged = threeWayMergeCardsMap({
-          projectId: project.id,
-          expectedBaseRevisionId: input.expectedBaseRevisionId,
-          actualHeadRevisionId: project.headRevisionId,
-          baseCardsMap: baseRev.cardsMap,
-          headCardsMap: headRev.cardsMap,
-          proposedCardsMap,
-        });
-        if (!merged.ok) {
-          return { ok: false, conflict: merged.conflict };
-        }
-        finalCardsMap = merged.mergedCardsMap;
-        mergeParentRevisionId = input.expectedBaseRevisionId;
+      const baseRev = store.revisions.get(input.expectedBaseRevisionId);
+      if (!baseRev || baseRev.projectId !== project.id) {
+        throw new Error("Expected base revision not found in project");
       }
+      const patchedState = input.patches?.length
+        ? applyProjectStatePatches(
+            {
+              cardsMap: headRev.cardsMap,
+              encounterSpec: headRev.encounterSpec ?? null,
+              testsMap: headRev.testsMap ?? {},
+            },
+            input.patches
+          )
+        : null;
+      const finalCardsMap = patchedState?.cardsMap ?? (input.proposedCardsMap
+        ? mergeCardEdits(baseRev.cardsMap, input.proposedCardsMap, headRev.cardsMap)
+        : headRev.cardsMap);
+      const mergeParentRevisionId = headRev.id === baseRev.id ? null : baseRev.id;
 
       const now = new Date().toISOString();
       const newRev: AuthoringRevision = {

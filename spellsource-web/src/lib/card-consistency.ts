@@ -1,9 +1,8 @@
+import isEqual from "lodash/isEqual";
 import type {
   AuthoringCardEntry,
   BulkRecodeRow,
   CardsMap,
-  RevisionConflictItem,
-  RevisionConflictPayload,
   Rfc6902PatchOp,
 } from "./authoring-types";
 
@@ -354,147 +353,26 @@ export function buildBatchRevertPatches(
   return { patches, revertedCardsMap };
 }
 
-/**
- * 3-Way CAS field-level merge across `CardsMap` (`base -> head` vs `base -> proposed`):
- * - Disjoint cards or disjoint top-level CardDesc fields auto-merge cleanly!
- * - Overlapping `(cardKey, topLevelField)` modifications return a typed `RevisionConflictPayload`.
- */
-export function threeWayMergeCardsMap(params: {
-  projectId: string;
-  expectedBaseRevisionId: string;
-  actualHeadRevisionId: string;
-  baseCardsMap: CardsMap;
-  headCardsMap: CardsMap;
-  proposedCardsMap: CardsMap;
-}): { ok: true; mergedCardsMap: CardsMap } | { ok: false; conflict: RevisionConflictPayload } {
-  const {
-    projectId,
-    expectedBaseRevisionId,
-    actualHeadRevisionId,
-    baseCardsMap,
-    headCardsMap,
-    proposedCardsMap,
-  } = params;
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
-  const allCardKeys = new Set<string>([
-    ...Object.keys(baseCardsMap),
-    ...Object.keys(headCardsMap),
-    ...Object.keys(proposedCardsMap),
-  ]);
-
-  const mergedCardsMap: CardsMap = JSON.parse(JSON.stringify(headCardsMap));
-  const conflicts: RevisionConflictItem[] = [];
-
-  for (const cardKey of allCardKeys) {
-    const baseEntry = baseCardsMap[cardKey];
-    const headEntry = headCardsMap[cardKey];
-    const propEntry = proposedCardsMap[cardKey];
-
-    const baseJson = JSON.stringify(baseEntry ?? null);
-    const headJson = JSON.stringify(headEntry ?? null);
-    const propJson = JSON.stringify(propEntry ?? null);
-
-    if (propJson === baseJson || propJson === headJson) {
-      continue;
-    }
-    if (headJson === baseJson) {
-      if (propEntry) {
-        mergedCardsMap[cardKey] = JSON.parse(propJson);
-      } else {
-        delete mergedCardsMap[cardKey];
-      }
-      continue;
-    }
-
-    // Both head and proposed changed this card relative to base: check top-level fields
-    if (!headEntry || !propEntry) {
-      conflicts.push({
-        cardKey,
-        conflictingFields: ["__cardEntry__"],
-        baseCardDesc: (baseEntry?.cardDesc as Record<string, unknown>) ?? null,
-        headCardDesc: (headEntry?.cardDesc as Record<string, unknown>) ?? null,
-        proposedCardDesc: (propEntry?.cardDesc as Record<string, unknown>) ?? null,
-      });
-      continue;
-    }
-
-    const baseDesc = (baseEntry?.cardDesc ?? {}) as Record<string, unknown>;
-    const headDesc = (headEntry.cardDesc ?? {}) as Record<string, unknown>;
-    const propDesc = (propEntry.cardDesc ?? {}) as Record<string, unknown>;
-
-    const allFields = new Set<string>([
-      ...Object.keys(baseDesc),
-      ...Object.keys(headDesc),
-      ...Object.keys(propDesc),
-    ]);
-
-    const mergedDesc: Record<string, unknown> = JSON.parse(JSON.stringify(headDesc));
-    const cardConflicts: string[] = [];
-
-    for (const field of allFields) {
-      const bVal = JSON.stringify(baseDesc[field] ?? null);
-      const hVal = JSON.stringify(headDesc[field] ?? null);
-      const pVal = JSON.stringify(propDesc[field] ?? null);
-
-      if (pVal === bVal || pVal === hVal) {
-        continue;
-      }
-      if (hVal === bVal) {
-        if (propDesc[field] === undefined) {
-          delete mergedDesc[field];
-        } else {
-          mergedDesc[field] = JSON.parse(pVal);
-        }
-      } else {
-        cardConflicts.push(field);
-      }
-    }
-
-    // Also merge non-cardDesc metadata fields (artHash, asepriteUri, asepriteBase64, scriptModule)
-    for (const metaField of ["artHash", "asepriteUri", "asepriteBase64", "scriptModule"] as const) {
-      const bMeta = JSON.stringify(baseEntry?.[metaField] ?? null);
-      const hMeta = JSON.stringify(headEntry[metaField] ?? null);
-      const pMeta = JSON.stringify(propEntry[metaField] ?? null);
-      if (pMeta !== bMeta && pMeta !== hMeta) {
-        if (hMeta === bMeta) {
-          mergedCardsMap[cardKey] = {
-            ...mergedCardsMap[cardKey],
-            [metaField]: propEntry[metaField],
-          };
-        } else {
-          cardConflicts.push(metaField);
-        }
-      }
-    }
-
-    if (cardConflicts.length > 0) {
-      conflicts.push({
-        cardKey,
-        conflictingFields: cardConflicts,
-        baseCardDesc: baseDesc,
-        headCardDesc: headDesc,
-        proposedCardDesc: propDesc,
-      });
-    } else {
-      mergedCardsMap[cardKey] = {
-        ...mergedCardsMap[cardKey],
-        cardDesc: mergedDesc as AuthoringCardEntry["cardDesc"],
-      };
+// Mirror apply_revision_delta: arrays are whole values, objects merge by changed key.
+function applyRevisionDelta(base: unknown, proposal: unknown, head: unknown): unknown {
+  if (isEqual(proposal, base)) return head;
+  if (!isObject(proposal) || !isObject(head)) return proposal;
+  const old = isObject(base) ? base : {};
+  const result: Record<string, unknown> = Object.assign(Object.create(null), head);
+  for (const key of new Set([...Object.keys(old), ...Object.keys(proposal)])) {
+    if (!Object.prototype.hasOwnProperty.call(proposal, key)) {
+      delete result[key];
+    } else if (!isEqual(proposal[key], old[key])) {
+      result[key] = applyRevisionDelta(old[key], proposal[key], head[key]);
     }
   }
+  return result;
+}
 
-  if (conflicts.length > 0) {
-    return {
-      ok: false,
-      conflict: {
-        kind: "REVISION_CONFLICT",
-        projectId,
-        expectedBaseRevisionId,
-        actualHeadRevisionId,
-        conflicts,
-      },
-    };
-  }
-
-  return { ok: true, mergedCardsMap };
+export function mergeCardEdits(base: CardsMap, proposal: CardsMap, head: CardsMap): CardsMap {
+  return applyRevisionDelta(base, proposal, head) as CardsMap;
 }
