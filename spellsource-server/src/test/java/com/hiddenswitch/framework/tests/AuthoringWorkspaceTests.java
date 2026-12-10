@@ -670,6 +670,31 @@ public class AuthoringWorkspaceTests {
 				}
 			}
 
+			try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password");
+			     var install = conn.prepareStatement("select spellsource.install_packaged_catalogue(?::jsonb)::text");
+			     var st = conn.createStatement()) {
+				conn.setAutoCommit(false);
+				install.setString(1, "{\"cards\":[{\"id\":\"old\"}]}");
+				try (var rs = install.executeQuery()) { assertTrue(rs.next()); assertEquals("1", rs.getString(1)); }
+				st.executeUpdate("update spellsource.content_clock set version=18446744073709551616");
+				install.setString(1, "{\"cards\":[{\"id\":\"new\"}]}");
+				for (int repeat = 0; repeat < 2; repeat++) {
+					try (var rs = install.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals("18446744073709551617", rs.getString(1));
+					}
+				}
+				try (var rs = st.executeQuery("""
+						select catalogue #>> '{cards,0,id}' from spellsource.packaged_catalogues
+						join spellsource.packaged_catalogue_versions using (digest)
+						where version <= 18446744073709551616 order by version desc limit 1
+						""")) {
+					assertTrue(rs.next());
+					assertEquals("old", rs.getString(1));
+				}
+				conn.rollback();
+			}
+
 			// Verify all 11 authoring_* tables have BOTH relrowsecurity AND relforcerowsecurity enabled!
 			try (Connection conn = DriverManager.getConnection(jdbcUrl, "admin", "password");
 			     PreparedStatement ps = conn.prepareStatement("""

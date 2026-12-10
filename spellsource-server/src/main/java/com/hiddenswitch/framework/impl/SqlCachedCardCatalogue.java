@@ -163,8 +163,24 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 				.iterator().next().getString(0);
 	}
 
+	private static final com.github.benmanes.caffeine.cache.Cache<String, ListCardCatalogue> HISTORICAL_BASES =
+			com.github.benmanes.caffeine.cache.Caffeine.newBuilder().maximumSize(3).build();
+
 	public static ListCardCatalogue atContentVersion(String version) {
-		var base = getBaseGitCatalogue(Environment.getSpellsourceUserId());
+		var client = Environment.sqlClient();
+		var digestRows = await(client.preparedQuery("""
+				select encode(digest, 'hex') from spellsource.packaged_catalogue_versions
+				where version <= $1::text::numeric order by version desc limit 1
+				""").execute(io.vertx.sqlclient.Tuple.of(version)));
+		if (digestRows.size() == 0) throw new IllegalStateException("Missing packaged catalogue at version " + version);
+		String digest = digestRows.iterator().next().getString(0);
+		String owner = Environment.getSpellsourceUserId();
+		var base = HISTORICAL_BASES.get(owner + ":" + digest, ignored -> {
+			var rows = await(client.preparedQuery("""
+					select catalogue from spellsource.packaged_catalogues where digest = decode($1,'hex')
+					""").execute(io.vertx.sqlclient.Tuple.of(digest)));
+			return new PackagedCardCatalogue(rows.iterator().next().getJsonObject(0), owner);
+		});
 		var catalogue = new PublishedCardCatalogue(base);
 		var rows = await(Environment.sqlClient().preparedQuery("""
 				with latest as (

@@ -37,6 +37,18 @@ class PublishedCardCatalogueTests {
 	}
 
 	@Test
+	void packagedCatalogueSurvivesSerializedReleaseBoundary() {
+		var archived = PackagedCardCatalogue.releasePayload().encode();
+		var restored = new PackagedCardCatalogue(new JsonObject(archived), "cards-owner");
+		var original = net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue.INSTANCE;
+		assertFalse(original.getCards().isEmpty());
+		assertEquals(original.getCards().keySet(), restored.getCards().keySet());
+		assertEquals(original.getBannedDraftCards(), restored.getBannedDraftCards());
+		assertEquals(original.getHardRemovalCardIds(), restored.getHardRemovalCardIds());
+		assertEquals(original.formats().keySet(), restored.formats().keySet());
+	}
+
+	@Test
 	void simultaneousVersionsResolveTheirOwnExecutableAndCardReferences() throws Exception {
 		var first = new PublishedCardCatalogue(new ListCardCatalogue());
 		var second = new PublishedCardCatalogue(new ListCardCatalogue());
