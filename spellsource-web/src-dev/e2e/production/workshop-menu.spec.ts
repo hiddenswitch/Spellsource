@@ -5,9 +5,12 @@ const staged = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
 const pathFor = (url: string) => staged ? url + "?buildId=" + encodeURIComponent(staged) : url;
 
 async function target(page: Page, predicate: (item: UnityUiTargetSpec) => boolean) {
-  await expect.poll(async () => (await queryUnityUiTargets(page)).some(predicate),
-    { timeout: 90_000, intervals: [300] }).toBe(true);
-  return (await queryUnityUiTargets(page)).find(predicate)!;
+  let match: UnityUiTargetSpec | undefined;
+  await expect.poll(async () => {
+    match = (await queryUnityUiTargets(page)).find(predicate);
+    return Boolean(match);
+  }, { timeout: 90_000, intervals: [300] }).toBe(true);
+  return match!;
 }
 
 async function pointAt(page: Page, item: UnityUiTargetSpec) {
@@ -36,12 +39,12 @@ test("the Workshop menu keeps Escape and the end of a match inside the battlefie
   await expect.poll(async () => (await queryUnityUiTargets(page)).some(item => item.label === "RESUME")).toBe(false);
   await page.keyboard.press("Escape");
   expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
-  await click(page, hamburger);
   await click(page, await target(page, item => item.label === "CONCEDE MATCH"));
   await expect.poll(async () => {
     const state = await queryUnityGameState(page);
     return state?.isGameOver || state?.sessionPhase === "Ended";
   }, { timeout: 20_000 }).toBe(true);
+  await click(page, await target(page, item => /^home$/i.test(item.label)));
   await page.keyboard.press("Escape");
   expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
   await page.locator("canvas").last().screenshot({ path: info.outputPath("workshop-after-exit-attempt.png") });
