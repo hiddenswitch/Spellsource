@@ -550,10 +550,14 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       })
     : null;
 
-  if (toolName === "save_generated_art") return null;
+  if (toolName === "save_generated_art") {
+    const saved = structured ?? result;
+    if (typeof saved?.error === "string") return <p role="alert">{saved.error}</p>;
+    return typeof saved?.filename === "string" ? <p data-tool-call-id={toolCallId}>Saved {saved.filename}</p> : null;
+  }
   const artReplies = artItems.length > 0 && <div data-testid="multimedia-art-variations-grid">
     {artItems.map(item => <ArtworkReply key={item.badge} src={item.artUrl} sha256={item.sha256}
-      alt={item.cardKey || item.badge || "Generated artwork"} prompt={item.prompt}/>)}
+      alt={(typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork"} prompt={item.prompt}/>)}
   </div>;
   const content = structured ?? result;
   if (["generate_card_art_variations", "generate_card_set_art"].includes(toolName) ||
@@ -572,6 +576,9 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         <ArtworkReply key={src + i} src={src} alt={alt} prompt={prompt} nativeSource={source?.asepriteBase64}/>)}
       {typeof content?.error === "string" && <p role="alert">{content.error}</p>}
     </div>;
+    if (!result && ["generate_card_art_variations", "generate_card_set_art"].includes(toolName)) {
+      return isRunning ? <span role="status">Generating artwork…</span> : null;
+    }
   }
   const playUrl = result?.playUrl ?? structured?.playUrl;
   if (typeof playUrl === "string" && /^\/playtest\/[a-zA-Z0-9_-]+$/.test(playUrl)) {
