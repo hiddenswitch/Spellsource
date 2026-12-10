@@ -1997,6 +1997,8 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
 
       const deckList = inviteAndDeckHarness.container.querySelector('[data-testid="multimedia-deck-card"]')!;
       expect(deckList.querySelector("summary")?.textContent).toContain("5 cards");
+      expect(deckList.querySelector('[aria-label="Grid view"]')?.getAttribute("aria-pressed")).toBe("true");
+      act(() => deckList.querySelector<HTMLButtonElement>('[aria-label="Table view"]')!.click());
       expect(Array.from(deckList.querySelectorAll("li")).map(item => item.textContent)).toEqual([
         "2Ember Blade×2", "3Beetle Knight×2", "9Colossus×1",
       ]);

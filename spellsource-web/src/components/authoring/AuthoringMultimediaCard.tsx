@@ -1,5 +1,4 @@
-import DeckReply, {type ReplyDeck} from "./DeckReply";
-import preview from "./card-preview.module.scss";
+import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
 import MatchReply, {type MatchSetup} from "./MatchReply";
 import TestReply from "./TestReply";
@@ -596,9 +595,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     const compiledCard = result?.cardKey ?? structured?.cardKey;
     const keys = Array.isArray(changedKeys) ? changedKeys : typeof compiledCard === "string" ? [compiledCard] : Object.keys(patchedCardsMap);
     const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
-    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <div className={preview.cards}>{changed.map(key =>
-      <LargeCardPreview key={key} card={patchedCardsMap[key].cardDesc} entry={patchedCardsMap[key]} />
-    )}</div>;
+    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <CardResults entries={Object.fromEntries(changed.map(key => [key, patchedCardsMap[key]]))}/>;
   }
   if (toolName === "inspect_project_and_catalogue") return null;
   if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
@@ -606,7 +603,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }
 
   if (decks.length && !pvpInvite && !testReport && !designAudit && toolName === "manage_collection_decks_and_invites") {
-    return <>{decks.map((deck, index) => <DeckReply key={deck.id ?? index} deck={deck} initiallyOpen={decks.length === 1} />)}</>;
+    return <DeckReplies decks={decks}/>;
   }
   return (
     <div
@@ -1141,7 +1138,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         </div>
       )}
 
-      {decks.map((deck, index) => <DeckReply key={deck.id ?? index} deck={deck} initiallyOpen={decks.length === 1} />)}
+      {decks.length > 0 && <DeckReplies decks={decks}/>}
 
       {/* Nuts & Bolts ASFAN / NWO Design Audit Summary */}
       {designAudit && (

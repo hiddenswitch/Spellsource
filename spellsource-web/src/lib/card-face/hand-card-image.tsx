@@ -22,7 +22,7 @@ async function draftBody(payload: string, signal: AbortSignal) {
   return JSON.stringify({ ...card, art: { ...card.art, sprite: { named: src } } });
 }
 
-function useDraftImage(payload: string | undefined) {
+function useDraftImage(payload: string | undefined, portraitOnly = false) {
   const [image, setImage] = React.useState<{ payload: string; url: string }>();
   const [failure, setFailure] = React.useState<string>();
   const [retry, setRetry] = React.useState(0);
@@ -35,7 +35,7 @@ function useDraftImage(payload: string | undefined) {
     const load = async (attempt: number) => {
       try {
         prepared ??= await draftBody(payload, controller.signal);
-        const response = await fetch("/api/authoring/card-image", { method: "POST", headers: { "content-type": "application/json" }, body: prepared, signal: controller.signal });
+        const response = await fetch("/api/authoring/card-image" + (portraitOnly ? "?view=portrait" : ""), { method: "POST", headers: { "content-type": "application/json" }, body: prepared, signal: controller.signal });
         if (!response.ok) {
           if (response.status >= 500 && attempt < 2) {
             timer = setTimeout(() => load(attempt + 1), 500 * (attempt + 1));
@@ -59,7 +59,7 @@ function useDraftImage(payload: string | undefined) {
       clearTimeout(timer);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [payload, retry]);
+  }, [payload, retry, portraitOnly]);
   return {
     url: image?.payload === payload ? image?.url : undefined,
     failed: !!payload && failure === payload,
@@ -68,6 +68,12 @@ function useDraftImage(payload: string | undefined) {
       setRetry((n) => n + 1);
     },
   };
+}
+
+export function DeckPortrait({card, draft}: {card: AuthoringCardDesc; draft?: boolean}) {
+  const rendered = useDraftImage(draft ? JSON.stringify(card) : undefined, true);
+  const src = draft ? rendered.url : "/api/try/card-image?view=portrait&cardId=" + encodeURIComponent(card.id || "");
+  return <img width={36} height={36} src={src} alt="" loading="lazy" data-deck-portrait="" />;
 }
 
 export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDesc; draft?: boolean; imageUrl?: string }) {
