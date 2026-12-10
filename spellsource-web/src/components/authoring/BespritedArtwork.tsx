@@ -103,7 +103,7 @@ export function BespritedFrame({reference, initial, converted = false}: {
     };
     frame.current?.contentWindow?.postMessage({type:"besprited:connect"}, location.origin, [channel.port2]);
   }
-  return <section aria-label="Artwork editor">
+  return <section aria-label="Artwork editor" style={{width:"100%", minWidth:0, maxWidth:"none", margin:0}}>
     <iframe title="Besprited artwork editor" ref={frame} onLoad={connect} src="/static/besprited/besprited.html"
       style={{width:"100%",height:"min(75vh, 780px)",minHeight:400,border:0,display:"block"}} />
     <small role="status">{status}</small>
