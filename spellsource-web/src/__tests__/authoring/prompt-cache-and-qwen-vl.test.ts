@@ -283,8 +283,8 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
       ]),
     });
     await registry.healthTracker.checkAll();
-    registry.healthTracker.stopPolling();
     const { model, publicDescriptor } = registry.resolveModel("qwen3-vl-2b-local");
+    registry.healthTracker.stopPolling();
     expect(publicDescriptor.selfHosted).toBe(true);
 
     // Setup real stateful Spellsource project + tools
