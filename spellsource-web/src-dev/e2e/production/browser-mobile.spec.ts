@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { currentGameId, queryUnityUiTargets, test, waitForClient, watchGraphQL } from "./client";
 
 // Telemetry availability is independent of player startup and can emit WebKit
@@ -24,6 +24,34 @@ test("the exact candidate starts at the device viewport", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+const handLayout = (page: Page) => page.evaluate(() => (window as unknown as {
+    __spellsourceHandLayout?: { count: number; expanded: boolean; bottom: number; top: number;
+      left: number; right: number; width: number; height: number; hovered: number; descriptions: number; largeFaces: number; rows: number };
+  }).__spellsourceHandLayout);
+
+async function keepOpeningHand(page: Page, touch = false) {
+  const canvas = page.locator("canvas");
+  const bounds = (await canvas.boundingBox())!;
+
+  await expect.poll(async () => {
+    const targets = await queryUnityUiTargets(page);
+    // The native touch tray exposes its card targets directly; the fine-pointer reporter is absent on phones.
+    if (touch && targets.some(t => /Hand/i.test(t.parentName) && /^\d+ id=/.test(t.name))) return 1;
+    const count = (await handLayout(page))?.count ?? 0;
+    if (count === 0) {
+      // Unity processes input on rendered frames. Keep the pointer over the button
+      // until the hand appears; moving it away immediately can lose the click.
+      const confirmBtn = targets.find(t => /^(mulligan|confirm|done|keep)$/i.test(t.label) || /mulligan button|confirm/i.test(t.name));
+      if (!confirmBtn) return 0;
+      const clickX = bounds.x + bounds.width * confirmBtn.fx;
+      const clickY = bounds.y + bounds.height * confirmBtn.fy;
+      if (touch) await page.touchscreen.tap(clickX, clickY);
+      else await page.mouse.click(clickX, clickY, { delay: 100 });
+    }
+    return count;
+  }, { timeout: 30_000, intervals: [1_000] }).toBeGreaterThan(0);
+}
+
 test("a touch session recovers offline and after closing the tab", async ({ page, context, request, isMobile, driveGuestIntoMatch }) => {
   test.skip(!isMobile, "Desktop recovery is covered separately");
   test.setTimeout(300_000);
@@ -34,6 +62,12 @@ test("a touch session recovers offline and after closing the tab", async ({ page
   const gameId = await currentGameId(request, graphql.origin, token);
   expect(gameId).toBeTruthy();
   await expect(page.locator("html")).toHaveAttribute("data-game-session", "live", { timeout: 30_000 });
+
+  await keepOpeningHand(page, true);
+  await expect.poll(async () => {
+    const cards = (await queryUnityUiTargets(page)).filter(t => /Hand/i.test(t.parentName) && /^\d+ id=/.test(t.name));
+    return cards.length > 0 && cards.every(t => t.fy > .75 && t.yMax > .99);
+  }).toBe(true);
 
   await context.setOffline(true);
   await expect(page.getByTestId("game-recovery")).toBeVisible({ timeout: 12_000 });
@@ -55,67 +89,41 @@ test("a touch session recovers offline and after closing the tab", async ({ page
   expect(restored.seen.some(event => event.key === "createAccount")).toBe(false);
 });
 
-test("desktop hand expands when it fits and tucks away after resizing", async ({ page, isMobile, driveGuestIntoMatch }, testInfo) => {
+test("desktop hand stays visible and interactive across board layouts", async ({ page, isMobile, driveGuestIntoMatch }, testInfo) => {
   test.skip(isMobile, "Mouse hand layout; touch keeps its existing tray");
   test.setTimeout(300_000);
   const graphql = await watchGraphQL(page);
   await page.goto("/game");
   await waitForClient(page);
   await driveGuestIntoMatch(page, graphql);
-  // Keep the initial cards. The button sits 64 canvas units above the bottom edge.
   const canvas = page.locator("canvas");
-  const size = await canvas.evaluate(c => ({ width: (c as HTMLCanvasElement).width, height: (c as HTMLCanvasElement).height }));
-  const bounds = (await canvas.boundingBox())!;
-  const scale = Math.min(2, size.width / 400, size.height / 400);
-
-  const layout = () => page.evaluate(() => (window as unknown as {
-    __spellsourceHandLayout?: { count: number; expanded: boolean; bottom: number; top: number;
-      left: number; right: number; width: number; height: number; hovered: number; descriptions: number; largeFaces: number };
-  }).__spellsourceHandLayout);
-  await expect.poll(async () => {
-    const count = (await layout())?.count ?? 0;
-    if (count === 0) {
-      // Unity processes input on rendered frames. Keep the pointer over the button
-      // until the hand appears; moving it away immediately can lose the click.
-      const targets = await queryUnityUiTargets(page);
-      const confirmBtn = targets.find(t => /confirm|done|keep/i.test(t.label) || /confirm/i.test(t.name));
-      const clickX = bounds.x + bounds.width * (confirmBtn ? confirmBtn.fx : 0.5);
-      const clickY = bounds.y + bounds.height * (confirmBtn ? confirmBtn.fy : (1 - 64 * scale / size.height));
-      await page.mouse.click(clickX, clickY, { delay: 100 });
-    }
-    return count;
-  }, { timeout: 30_000, intervals: [1_000] }).toBeGreaterThan(0);
+  await keepOpeningHand(page);
   await page.mouse.move(0, 0);
 
   // Cross the existing board's 1.25 aspect threshold, then portrait and compact layouts.
   for (const viewport of [
-    { width: 2560, height: 1440, expanded: true },
-    { width: 1600, height: 1279, expanded: true },
-    { width: 1600, height: 1281, expanded: false },
-    { width: 1600, height: 2560, expanded: true },
-    { width: 960, height: 600, expanded: false },
-    { width: 2560, height: 1440, expanded: true },
+    { width: 2560, height: 1440 },
+    { width: 1600, height: 1279 },
+    { width: 1600, height: 1281 },
+    { width: 1600, height: 2560 },
+    { width: 960, height: 600 },
+    { width: 2560, height: 1440 },
   ]) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    const { expanded } = viewport;
     await expect.poll(async () => {
-      const value = await layout();
+      const value = await handLayout(page);
       return !!value && value.width === viewport.width && value.height === viewport.height &&
-        value.largeFaces === 0 && value.expanded === expanded && (expanded
-          ? value.descriptions === value.count && value.bottom >= 0 && value.top <= value.height && value.left >= 0 && value.right <= value.width
-          : value.bottom < 0);
+        value.rows === 1 && value.largeFaces === 0 && value.expanded && value.descriptions === value.count &&
+        value.bottom >= 0 && value.top <= value.height && value.left >= 0 && value.right <= value.width;
     }, { timeout: 20_000 }).toBe(true);
-    if (expanded) {
-      const value = (await layout())!;
-      const box = (await canvas.boundingBox())!;
-      // Aim at the upper half of the first card, well above the old tucked-away hit area.
-      const x = value.left + (value.right - value.left) / value.count / 2;
-      const y = value.bottom + (value.top - value.bottom) * 0.75;
-      await page.mouse.move(box.x + x * box.width / value.width, box.y + (value.height - y) * box.height / value.height);
-      await expect.poll(async () => (await layout())?.hovered ?? 0).toBeGreaterThan(0);
-      await page.mouse.move(0, 0);
-      await expect.poll(async () => (await layout())?.hovered).toBe(0);
-    }
+    const value = (await handLayout(page))!;
+    const box = (await canvas.boundingBox())!;
+    const x = value.left + (value.right - value.left) / value.count / 2;
+    const y = value.bottom + (value.top - value.bottom) * 0.75;
+    await page.mouse.move(box.x + x * box.width / value.width, box.y + (value.height - y) * box.height / value.height);
+    await expect.poll(async () => (await handLayout(page))?.hovered ?? 0).toBeGreaterThan(0);
+    await page.mouse.move(0, 0);
+    await expect.poll(async () => (await handLayout(page))?.hovered).toBe(0);
     await testInfo.attach(`hand-${viewport.width}x${viewport.height}`, {
       body: await page.screenshot(), contentType: "image/png",
     });
