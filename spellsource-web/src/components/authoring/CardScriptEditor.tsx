@@ -19,8 +19,10 @@ export default function CardScriptEditor({ projectId, cardKey, entry, revisionId
   const [handler, setHandler] = useState(stored?.exportedEntryPoints[0] ?? "onCast");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
   async function submit(publish: boolean) {
     setPending(true);
+    setFailed(false);
     setMessage("");
     try {
       const name = publish ? "manage_collection_decks_and_invites" : "compile_card_script";
@@ -42,8 +44,10 @@ export default function CardScriptEditor({ projectId, cardKey, entry, revisionId
       } else {
         setMessage(output.diagnostics?.length ? output.diagnostics.join("\n") : summary);
       }
+      if (output.status === "COMPILATION_ERROR" || output.status === "CONFLICT") setFailed(true);
       if (output.persisted) await onSaved();
     } catch (error) {
+      setFailed(true);
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setPending(false);
@@ -64,6 +68,6 @@ export default function CardScriptEditor({ projectId, cardKey, entry, revisionId
         !stored.exportedEntryPoints.includes(handler)} onClick={() => void submit(true)}>Publish card to collection</button>
     </div>
     {stored && <small>Saved artifact · {stored.artifactKind} · {stored.sha256.slice(0, 12)}</small>}
-    <output aria-live="polite" style={{ whiteSpace: "pre-wrap" }}>{pending ? "Working…" : message}</output>
+    <output role={failed ? "alert" : "status"} style={{ whiteSpace: "pre-wrap" }}>{pending ? "Working…" : message}</output>
   </section>;
 }

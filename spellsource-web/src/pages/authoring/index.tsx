@@ -1,4 +1,6 @@
-import Link from "next/link";
+import ConversationSwitcherBar, {useConversationSidebar} from "../../components/authoring/ConversationSwitcherBar";
+import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
+import navigation from "../../components/authoring/AuthoringNavigation.module.css";
 import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
 import { gql } from "@apollo/client";
@@ -34,15 +36,8 @@ const AuthoringHubPage: React.FC = () => {
   const [projects, setProjects] = useState<AuthoringProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
-  const [sidebarOpen,setSidebarOpen] = useState(false);
-  useEffect(() => {
-    const preference = localStorage.getItem("spellsource-conversations-open");
-    setSidebarOpen(preference === null ? window.innerWidth >= 900 : preference === "true");
-  }, []);
-  const toggleConversations = () => {
-    localStorage.setItem("spellsource-conversations-open", String(!sidebarOpen));
-    setSidebarOpen(!sidebarOpen);
-  };
+  const sidebar = useConversationSidebar();
+  const composer = React.useRef<HTMLTextAreaElement>(null);
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -114,15 +109,14 @@ const AuthoringHubPage: React.FC = () => {
 
   return <main className={studio.workspace}>
     <Seo title="Spellsource" />
-    <div className={studio.layout} data-sidebar-open={sidebarOpen}>
-      <button className={studio.toggle} aria-label="Toggle conversations" aria-expanded={sidebarOpen} onClick={toggleConversations}>☰</button>
-      <nav className={studio.rail}><strong>Spellsource</strong><h2>Conversations</h2>
-        {projects.filter(p=>!p.isArchived).map(p=><Link key={p.id} href={`/authoring/${p.id}`}>{p.title}</Link>)}
-      </nav>
-      <section className={studio.welcome}><h1>What would you like to make?</h1>
+    <div className={navigation.frame}>
+      {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
+      <ConversationSwitcherBar threads={[]} activeThreadId="" sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
+        savedProjects={projects.filter(p=>!p.isArchived)} onCreateThread={()=>{setTitle("");sidebar.dismissMobile();composer.current?.focus();}} />
+      <section className={studio.welcome+" "+navigation.welcome}><h1 className={navigation.greeting}>What shall we make?</h1>
         <form className={studio.composer} onSubmit={handleCreateProject}>
-          <textarea value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
-          <div>{status==="unauthenticated" ? <button type="button" onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || !title.trim()}>Start chat ↑</button>}</div>
+          <textarea ref={composer} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
+          <div className={navigation.hubActions}>{status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || !title.trim()} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
         </form>
         <div className={studio.examples}><small>Suggested</small>{["Make a two-mana spell that discovers a card.", "Play my card against an aggressive deck.", "Design a dusk palette for my set."].map(t=><button key={t} onClick={()=>setTitle(t)}>{t}</button>)}</div>
         {errorMsg && <p role="alert">{errorMsg}</p>}

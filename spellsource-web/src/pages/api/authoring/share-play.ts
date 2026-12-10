@@ -1,6 +1,35 @@
 import type { NextApiRequest, NextApiResponse } from "next";
+import { decode, encode } from "next-auth/jwt";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
+
+// Reuse a guest seat across explicit plays, including reloads. The browser
+// sends the encrypted cookie only to this endpoint.
+async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: AuthoringGraphQLDataClient) {
+  const secret = process.env.NEXTAUTH_SECRET;
+  const cookie = "spellsource-play-guest";
+  if (secret && req.cookies[cookie]) {
+    const saved = await decode({ token: req.cookies[cookie], secret }).catch(() => null);
+    if (saved && typeof saved.accessToken === "string" && Number(saved.accessTokenExpires) > Date.now() + 30_000) {
+      return saved.accessToken;
+    }
+  }
+  const data = await client.executeGraphQL<{ createAccount: { accessToken: { token: string } } }>(
+    `mutation CreatePlayGuest {
+      createAccount(input: {guest: true, decks: false, email: "", username: "", password: ""}) {
+        accessToken { token }
+      }
+    }`, {}, true
+  );
+  const accessToken = data.createAccount.accessToken.token;
+  if (secret) {
+    const { exp } = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString());
+    const maxAge = Math.max(1, Math.floor(exp - Date.now() / 1000));
+    const encrypted = await encode({ secret, maxAge, token: { accessToken, accessTokenExpires: exp * 1000 } });
+    res.setHeader("Set-Cookie", `${cookie}=${encrypted}; HttpOnly; SameSite=Lax; Path=/api/authoring/share-play; Max-Age=${maxAge}${process.env.NODE_ENV === "production" ? "; Secure" : ""}`);
+  }
+  return accessToken;
+}
 
 export default async function authoringSharePlayHandler(
   req: NextApiRequest,
@@ -8,9 +37,9 @@ export default async function authoringSharePlayHandler(
 ) {
   const session = await getSessionDirect(req);
   const userSub = session?.token?.sub ?? "";
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
+  let accessToken = (session?.token?.accessToken as string | undefined) ?? "";
 
-  const gqlClient = new AuthoringGraphQLDataClient(
+  let gqlClient = new AuthoringGraphQLDataClient(
     { userSub, accessToken },
     { allowAnonymous: true }
   );
@@ -45,9 +74,20 @@ export default async function authoringSharePlayHandler(
         sessionId?: string;
         playerSecret?: string;
         actionIndex?: number;
+        webgl?: boolean;
       };
 
       const op = body.operation ?? "start_shared_match";
+
+      const wantsWebGL = body.webgl === true && (
+        (op === "play_snapshot" && body.token) || (op === "start_shared_match" && body.cardKey)
+      );
+      if (wantsWebGL && !accessToken) {
+        accessToken = await guestSeat(req, res, gqlClient);
+        gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken }, { allowAnonymous: true });
+      }
+      res.setHeader("Cache-Control", "private, no-store");
+      const webgl = wantsWebGL ? { webglAccessToken: accessToken } : {};
 
       if (op === "play_snapshot") {
         if (!body.token) {
@@ -56,7 +96,7 @@ export default async function authoringSharePlayHandler(
         }
         const match = await gqlClient.startSharedSnapshotMatch(body.token);
         res.setHeader("Cache-Control", "private, no-store");
-        res.status(200).json({ match });
+        res.status(200).json({ match, ...webgl });
         return;
       }
 
@@ -70,7 +110,7 @@ export default async function authoringSharePlayHandler(
             projectId: body.projectId ?? null,
             cardKey: body.cardKey,
           });
-          res.status(200).json({ match });
+          res.status(200).json({ match, ...webgl });
           return;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -95,7 +135,7 @@ export default async function authoringSharePlayHandler(
             playerSecret: body.playerSecret,
             actionIndex: body.actionIndex,
           });
-          res.status(200).json({ match });
+          res.status(200).json({ match, ...webgl });
           return;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);

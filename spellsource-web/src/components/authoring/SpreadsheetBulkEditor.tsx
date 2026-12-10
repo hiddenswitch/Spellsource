@@ -649,7 +649,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         cell: ({ row }) => {
           const { staged } = row.original;
           if (!staged) {
-            return <span style={{ opacity: 0.55 }}>Clean</span>;
+            return <span style={{ color: "#bcbcbc" }}>Clean</span>;
           }
           if (staged.needsLlmRecode) {
             return <span style={{ color: "#fab982", fontWeight: 600 }}>Dirty Text (Staged)</span>;
@@ -1242,7 +1242,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                           }}
                         >
                           {flexRender(header.column.columnDef.header, header.getContext())}
-                          <span style={{ fontSize: 10, opacity: sortedDir ? 1 : 0.4 }}>
+                          <span style={{ fontSize: 10, color: sortedDir ? "#fab982" : "#bcbcbc" }}>
                             {sortedDir === "asc" ? "▲" : sortedDir === "desc" ? "▼" : "⇅"}
                           </span>
                         </button>
@@ -1463,7 +1463,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                   </div>
 
                   {row.consistencyWarnings?.length || row.sandboxAssertions?.length ? (
-                    <div style={{ fontSize: 11, opacity: 0.85 }}>
+                    <div style={{ fontSize: 12 }}>
                       {row.consistencyWarnings?.map((w, i) => (
                         <div key={i} style={{ color: "#fab982" }}>
                           • {w}

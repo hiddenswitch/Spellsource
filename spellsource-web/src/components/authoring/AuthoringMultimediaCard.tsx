@@ -1,5 +1,8 @@
+import DeckReply, {type ReplyDeck} from "./DeckReply";
+import preview from "./card-preview.module.scss";
 import BespritedArtwork from "./BespritedArtwork";
-import MatchReply from "./MatchReply";
+import MatchReply, {type MatchSetup} from "./MatchReply";
+import TestReply from "./TestReply";
 import LargeCardPreview from "./LargeCardPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -9,6 +12,7 @@ import type {
   AuthoringLiveSession,
   CardsMap,
   ParticleHierarchySpec,
+  PlayableMatchSnapshot,
   SandboxValidationReport,
   SnapshotCompatibilityMode,
 } from "../../lib/authoring-types";
@@ -68,22 +72,6 @@ export interface MultimediaResourceItem {
   kind?: "card_desc" | "groovy_test" | "decklist" | "design_audit" | (string & {});
   text?: string;
   data?: unknown;
-}
-
-export interface MultimediaDeckCardEntry {
-  cardId: string;
-  name?: string;
-  manaCost: number;
-  count: number;
-}
-
-export interface MultimediaDeckPayload {
-  id?: string;
-  name: string;
-  heroClass?: string;
-  format?: string;
-  cards?: MultimediaDeckCardEntry[];
-  manaCurve?: Record<string, number> | number[];
 }
 
 export interface MultimediaPvpInvitePayload {
@@ -215,34 +203,7 @@ export function extractWebglCommandsFromToolResult(
   return rawList.map((cmd) => normalizeUnityBridgeCommand(cmd));
 }
 
-export function computeManaCurveBuckets(
-  deck: MultimediaDeckPayload
-): Array<{ label: string; count: number }> {
-  const bucketLabels = ["0", "1", "2", "3", "4", "5", "6", "7+"];
-  const counts = [0, 0, 0, 0, 0, 0, 0, 0];
 
-  if (Array.isArray(deck.manaCurve)) {
-    deck.manaCurve.forEach((val, idx) => {
-      const bucket = Math.min(7, Math.max(0, idx));
-      counts[bucket] += typeof val === "number" ? val : 0;
-    });
-  } else if (deck.manaCurve && typeof deck.manaCurve === "object") {
-    for (const [k, val] of Object.entries(deck.manaCurve)) {
-      if (typeof val !== "number") continue;
-      const numeric = k === "7+" ? 7 : Number.parseInt(k, 10);
-      if (Number.isFinite(numeric)) {
-        counts[Math.min(7, Math.max(0, numeric))] += val;
-      }
-    }
-  } else if (Array.isArray(deck.cards)) {
-    for (const entry of deck.cards) {
-      const bucket = Math.min(7, Math.max(0, Math.floor(entry.manaCost ?? 0)));
-      counts[bucket] += entry.count ?? 1;
-    }
-  }
-
-  return bucketLabels.map((label, idx) => ({ label, count: counts[idx] }));
-}
 
 async function copyTextSafe(text: string): Promise<boolean> {
   try {
@@ -514,21 +475,11 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     | undefined;
 
   // Decklist & Mana Curve
-  const deckPayload = useMemo<MultimediaDeckPayload | null>(() => {
-    const rawDeck =
-      result?.deck ??
-      structured?.deck ??
-      (Array.isArray(result?.decks) ? result.decks[0] : undefined);
-    if (rawDeck && typeof rawDeck === "object") {
-      return rawDeck as MultimediaDeckPayload;
-    }
-    return null;
+  const decks = useMemo<ReplyDeck[]>(() => {
+    const singleton = result?.deck ?? structured?.deck;
+    const payload = singleton ? [singleton] : result?.decks ?? structured?.decks;
+    return Array.isArray(payload) ? payload.filter(deck => deck && typeof deck.name === "string") : [];
   }, [result, structured]);
-
-  const manaCurveBuckets = useMemo(
-    () => (deckPayload ? computeManaCurveBuckets(deckPayload) : []),
-    [deckPayload]
-  );
 
   // Nuts & Bolts ASFAN / NWO Design Audit
   const designAudit = useMemo<MultimediaDesignAuditPayload | null>(() => {
@@ -599,33 +550,62 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       })
     : null;
 
-  const maxManaBucketCount = Math.max(
-    1,
-    ...manaCurveBuckets.map((b) => b.count)
-  );
-
   const playUrl = result?.playUrl ?? structured?.playUrl;
   if (typeof playUrl === "string" && /^\/playtest\/[a-zA-Z0-9_-]+$/.test(playUrl)) {
     return <p><a href={playUrl}>Play from this position</a></p>;
   }
-  if (liveSession?.id) return <MatchReply sessionId={liveSession.id} />;
+  const setup = result?.matchSetup ?? structured?.matchSetup;
+  if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) return <MatchReply setup={setup as MatchSetup} />;
+  const snapshotReply = savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId ? <MatchReply setup={{
+    projectId: savedSnapshot.projectId, expectedBaseRevisionId: savedSnapshot.pinnedRevisionId,
+    mode: "BOT", fromSnapshotId: savedSnapshot.id, compatibilityMode: "PINNED",
+  }} label={`Play from ${savedSnapshot.label || "snapshot"}`} /> : null;
+  if (toolName === "manage_game_session" && snapshotReply) return snapshotReply;
+  if (liveSession?.projectId && liveSession.activeRevisionId) return <MatchReply setup={{
+    projectId:liveSession.projectId, expectedBaseRevisionId:liveSession.activeRevisionId, mode:liveSession.mode,
+    fromSnapshotId:liveSession.originSnapshotId ?? undefined, scenario:args?.scenario,
+  }} />;
+  if (toolName === "manage_game_session") {
+    const game = structured ?? result;
+    const operation = game?.operation ?? args?.operation;
+    if (!game) return null;
+    if (typeof game.error === "string") return <p role="alert">{game.error}</p>;
+    if (operation === "list_snapshots" && Array.isArray(game.snapshots)) {
+      const snapshots = game.snapshots as AuthoringGameSnapshot[];
+      return snapshots.length ? <>{snapshots.map(snapshot => <MatchReply key={snapshot.id} setup={{
+        projectId: snapshot.projectId, expectedBaseRevisionId: snapshot.pinnedRevisionId, mode: "BOT",
+        fromSnapshotId: snapshot.id, compatibilityMode: "PINNED",
+      }} label={`Play from ${snapshot.label || "snapshot"}`} />)}</> : <p>No saved positions.</p>;
+    }
+    const outcome = game.outcome as { state?: PlayableMatchSnapshot; summary?: string } | undefined;
+    const state = (game.matchState ?? outcome?.state) as PlayableMatchSnapshot | undefined;
+    if (typeof state?.turnNumber === "number") {
+      const active = state.gameState?.isLocalPlayerTurn;
+      const position = state.gameOver ? (state.gameOver.localPlayerWon ? "Victory" : "Defeat")
+        : active === true ? "Your turn" : active === false ? "Opponent’s turn" : undefined;
+      return <p>Turn {state.turnNumber}{position && ` · ${position}`}</p>;
+    }
+    if (operation === "inspect_state") return <p>No active playtest.</p>;
+    const summary = outcome?.summary ?? game.summaryText ?? result?.summaryText;
+    return typeof summary === "string" ? <p>{summary}</p> : null;
+  }
   const changedKeys = result?.updatedCardKeys ?? structured?.updatedCardKeys;
-  if (patchedCardsMap && revisionId) {
+  if (patchedCardsMap && revisionId && ["patch_project_state", "upsert_cards", "compile_card_script"].includes(toolName)) {
     const compiledCard = result?.cardKey ?? structured?.cardKey;
     const keys = Array.isArray(changedKeys) ? changedKeys : typeof compiledCard === "string" ? [compiledCard] : Object.keys(patchedCardsMap);
     const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
-    if (changed.length === 1) return <LargeCardPreview card={patchedCardsMap[changed[0]].cardDesc} entry={patchedCardsMap[changed[0]]} />;
+    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <div className={preview.cards}>{changed.map(key =>
+      <LargeCardPreview key={key} card={patchedCardsMap[key].cardDesc} entry={patchedCardsMap[key]} />
+    )}</div>;
   }
   if (toolName === "inspect_project_and_catalogue") return null;
   if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
-    const assertions = testReport.testAssertions || [];
-    const passed = assertions.filter(a => a.passed).length;
-    return <details open={testReport.status === "FAILED"} data-testid="multimedia-junit-assertions">
-      <summary>{testReport.status === "PASSED" ? "Tests passed" : "Tests failed"} · {passed}/{assertions.length}</summary>
-      <ul>{assertions.map((a, index) => <li key={index}>{a.name}{a.message && " — " + a.message}</li>)}</ul>
-    </details>;
+    return <TestReply report={testReport} />;
   }
 
+  if (decks.length && !pvpInvite && !testReport && !designAudit && toolName === "manage_collection_decks_and_invites") {
+    return <>{decks.map((deck, index) => <DeckReply key={deck.id ?? index} deck={deck} initiallyOpen={decks.length === 1} />)}</>;
+  }
   return (
     <div
       data-testid={`multimedia-tool-card-${toolName}`}
@@ -1146,99 +1126,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         </div>
       )}
 
-      {/* Decklist + Mana-Curve Mini-Bars */}
-      {deckPayload && (
-        <div
-          data-testid="multimedia-deck-card"
-          style={{
-            background: "#121629",
-            border: "1px solid #2e365e",
-            borderRadius: 6,
-            padding: 8,
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <strong>{deckPayload.name}</strong>
-            <span style={{ fontSize: 11, opacity: 0.78 }}>
-              {deckPayload.heroClass ?? "ANY"}
-              {deckPayload.format ? ` · ${deckPayload.format}` : ""}
-            </span>
-          </div>
-
-          <div
-            data-testid="multimedia-deck-mana-curve"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(8, minmax(0, 1fr))",
-              gap: 4,
-              alignItems: "end",
-              height: 54,
-              padding: "4px 6px",
-              background: "#0d101f",
-              borderRadius: 4,
-            }}
-          >
-            {manaCurveBuckets.map((bucket) => {
-              const barPx =
-                bucket.count === 0
-                  ? 3
-                  : Math.max(6, Math.round((bucket.count / maxManaBucketCount) * 30));
-              return (
-                <div
-                  key={bucket.label}
-                  data-testid={`mana-curve-bar-${bucket.label}`}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: 2,
-                    fontSize: 9,
-                  }}
-                >
-                  <span style={{ color: "#cfd5f0" }}>{bucket.count}</span>
-                  <div
-                    style={{
-                      width: "100%",
-                      maxWidth: 18,
-                      height: barPx,
-                      background: bucket.count > 0 ? "#fab982" : "#262d4f",
-                      borderRadius: 2,
-                    }}
-                  />
-                  <span style={{ opacity: 0.7 }}>{bucket.label}</span>
-                </div>
-              );
-            })}
-          </div>
-
-          {Array.isArray(deckPayload.cards) && deckPayload.cards.length > 0 && (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 4,
-                fontSize: 11,
-              }}
-            >
-              {deckPayload.cards.map((c) => (
-                <span
-                  key={c.cardId}
-                  style={{
-                    padding: "2px 6px",
-                    borderRadius: 4,
-                    background: "#1b213d",
-                  }}
-                >
-                  {c.count}x {c.name ?? c.cardId} ({c.manaCost})
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {decks.map((deck, index) => <DeckReply key={deck.id ?? index} deck={deck} initiallyOpen={decks.length === 1} />)}
 
       {/* Nuts & Bolts ASFAN / NWO Design Audit Summary */}
       {designAudit && (
@@ -1294,29 +1182,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         </div>
       )}
 
-      {/* Durable Game Snapshot Fork Controls */}
-      {savedSnapshot && (
-        <div
-          style={{
-            display: "flex",
-            gap: 6,
-            alignItems: "center",
-            flexWrap: "wrap",
-          }}
-        >
-          <span>Saved Snapshot: {savedSnapshot.label}</span>
-          {(["PINNED", "FAST_FORWARD", "TRANSPLANT"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => onOpenSnapshot?.(savedSnapshot.id, m)}
-              style={{ fontSize: 10, padding: "2px 6px", cursor: "pointer" }}
-            >
-              Open ({m})
-            </button>
-          ))}
-        </div>
-      )}
+      {snapshotReply}
 
       {/* Collapsible & Copyable CardDesc JSON Script */}
       {cardJsonPayload && (

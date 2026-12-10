@@ -1,0 +1,57 @@
+/* Open WebUI's expanded rail has a brand/toggle header, pencil action, then history. */
+.frame {display:flex; flex:1; position:relative; min-height:0; min-width:0;}
+.sidebar {box-sizing:border-box; display:flex; flex-direction:column; flex:0 0 248px; width:248px; padding:4px 8px; background:#181818; color:#eee; z-index:3;}
+.sidebar[data-expanded=false] {flex-basis:48px; width:48px; padding-inline:4px;}
+.sidebarHeader {display:flex; align-items:center; justify-content:space-between; height:44px;}
+.brand {display:flex; gap:9px; align-items:center; font-size:15px; color:#f5f5f5; text-decoration:none;}
+.brand img {width:23px; height:23px; object-fit:contain;}
+.sidebar button,.chatList a,.brand {font-family:inherit; color:inherit;}
+.iconButton,.newChat,.chatLink,.projectLink,.share,.composerActions > button {border:0; background:transparent; color:#eee; cursor:pointer;}
+.sidebar .iconButton,.composerActions .iconButton,.composerActions > button {display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; padding:0; border:0; border-radius:8px; color:#ddd;}
+.iconButton::after {display:none !important;}
+.sidebar svg,.composerActions svg,.share svg,.menu svg {width:18px; height:18px; flex-shrink:0;}
+.newChat,.share {display:inline-flex; gap:9px; align-items:center; border-radius:9px; font-size:14px; padding:7px 10px;}
+.sidebar[data-expanded=false] .newChat {justify-content:center;}
+.chatList {margin:18px 0 0; padding:0 0 120px; min-height:0; overflow-y:auto;}
+.chatList h2 {margin:0 0 6px; padding:0 10px; color:#aaa; font-family:inherit; font-size:13px; font-weight:500; line-height:1.5;}
+.row {display:flex; align-items:center; border-radius:9px; padding-right:3px; min-height:33px;}
+.row:hover,.newChat:hover,.brand:hover,.projectLink:hover,.share:hover,.iconButton:hover,.composerActions > button:hover,.composerActions .iconButton:hover {background:#303030; color:#fff;}
+.row[data-selected=true],.row:focus-within {background:#303030;}
+.chatLink,.projectLink {flex:1; display:block; min-width:0; text-align:left; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; padding:7px 10px; border-radius:9px; font-size:14px; line-height:1.4; text-decoration:none;}
+.actions {opacity:0;}
+.row:hover .actions,.row:focus-within .actions,.actions:global(.show) {opacity:1;}
+.actions .iconButton {width:28px; height:28px;}
+.menu {background:#282828; border:1px solid #555; border-radius:11px; padding:4px; color:#f1f1f1;}
+.menu :global(.dropdown-item) {display:flex; align-items:center; gap:9px; padding:8px 12px; border:0; border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:14px;}
+.menu :global(.dropdown-item):is(:hover,:focus) {background:#424242;}
+.rename {display:flex; width:100%; align-items:center;}
+.rename input {background:#242424; color:white; min-width:0; flex:1; font:inherit; border:1px solid #888; padding:4px 6px; border-radius:6px;}
+.header {height:48px; display:flex; align-items:center; justify-content:space-between; padding:0 16px; width:100%; color:#eee;}
+.header strong {font-size:16px; font-weight:500; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;}
+.column {display:flex; flex:1; flex-direction:column; min-width:0; min-height:0;}
+.column > :last-child {min-height:0; flex:1;}
+.hubActions {display:flex; justify-content:flex-end; align-items:center;}
+.signIn {border:0; background:#eee; color:#171717; padding:5px 14px; border-radius:18px;}
+.welcome {flex:1; min-width:0;}
+.composerActions {display:flex; gap:4px; align-items:center; width:100%; justify-content:flex-start !important;}
+.composerActions .iconButton,.composerActions > button {border-radius:50%; height:32px; width:32px; padding:0 !important;}
+.composerActions .send,.send {margin-left:auto; border-radius:50%; background:#eee; color:#171717; width:32px; height:32px; border:0; display:inline-grid; place-items:center;}
+.composerActions .send:disabled,.send:disabled {background:#474747; color:#bbb; cursor:default;}
+.composerActions .send:not(:disabled):hover {background:white;color:black;}
+.composerActions > button:focus-visible,.sidebar :is(button,a):focus-visible,.share:focus-visible,.menu button:focus-visible {outline:2px solid var(--primary-color,#a2fc8f); outline-offset:-2px;}
+.frame h1.greeting {font-size:28px; line-height:1.25;}
+.scrim {display:none;}
+@media (max-width:760px) {
+  .sidebar[data-expanded=true] {position:absolute; inset:0 auto 0 0; width:min(264px,84vw); z-index:8;}
+  .sidebar[data-expanded=false] {position:absolute; top:0; left:4px; width:auto; padding:0; background:transparent;}
+  .sidebar[data-expanded=false] .newChat {display:none;}
+  .frame h1.greeting {font-size:24px !important;} /* The shared site stylesheet sets mobile h1 sizes with !important. */
+  .sidebar .chatList h2 {font-size:13px !important;}
+  .scrim {display:block; position:absolute; inset:0; background:#0008; border:0; z-index:7;}
+  .header {padding-inline:46px 8px;}
+}
+@media (hover:none) {.actions {opacity:1;}}
+.shareDialog {color-scheme:dark; background:#242424; color:#f2f2f2; border:1px solid #565656;}
+.shareDialog :is(p,h4) {color:inherit;}
+.shareDialog input {width:100%; background:#181818; color:white; border:1px solid #666; border-radius:6px; padding:8px;}
+.shareDialog :global(.modal-footer) button {background:#373737; color:white; border:1px solid #555; border-radius:8px; padding:6px 12px;}

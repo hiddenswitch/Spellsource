@@ -57,6 +57,7 @@ export default async function authoringProjectsHandler(
           | "fork_shared_project"
           | "match_state"
           | "match_action"
+          | "start_constructed_bot_match"
           | "start_match"
           | "steer_match"
           | "save_snapshot"
@@ -82,6 +83,10 @@ export default async function authoringProjectsHandler(
         scope?: ProjectScope;
         initialCardsMap?: CardsMap;
         projectId?: string;
+        webgl?: boolean;
+        deckId?: string;
+        queueId?: string;
+        botDeckId?: string;
         sourceProjectId?: string;
         cardKey?: string;
         isShared?: boolean;
@@ -240,6 +245,37 @@ export default async function authoringProjectsHandler(
         }
       }
 
+      if (op === "start_constructed_bot_match") {
+        if (!body.deckId) {
+          res.status(400).json({ error: "A deck is required to play a constructed match." });
+          return;
+        }
+        const currentGame = () => gqlClient.executeGraphQL<{ isInMatch?: string }>("query { isInMatch }");
+        if ((await currentGame()).isInMatch) {
+          res.status(409).json({ error: "Finish your current match before starting another constructed match." });
+          return;
+        }
+        const launch = await gqlClient.startConstructedBotMatch({
+          deckId: body.deckId, botDeckId: body.botDeckId, queueId: body.queueId,
+        });
+        if (!launch.enqueued) throw new Error("The matchmaking queue declined the deck.");
+        const match = launch.session;
+        const timeout = Date.now() + 40_000;
+        while (!match && Date.now() < timeout) {
+          const { isInMatch } = await currentGame();
+          if (isInMatch) {
+            res.setHeader("Cache-Control", "private, no-store");
+            res.status(200).json({ session: { serverGameId: isInMatch }, webglAccessToken: accessToken });
+            return;
+          }
+          await new Promise(done => setTimeout(done, 1000));
+        }
+        if (!match) throw new Error("The matchmaking queue did not supply a game in time.");
+        res.setHeader("Cache-Control", "private, no-store");
+        res.status(200).json({ session: match, webglAccessToken: accessToken });
+        return;
+      }
+
       if (op === "start_match") {
         const matchSession = await gqlClient.startAuthoringMatch({
           projectId: body.projectId!,
@@ -249,7 +285,8 @@ export default async function authoringProjectsHandler(
           fromSnapshotId: body.fromSnapshotId,
           compatibilityMode: body.compatibilityMode,
         });
-        res.status(200).json({ session: matchSession });
+        res.setHeader("Cache-Control", "private, no-store");
+        res.status(200).json({ session: matchSession, ...(body.webgl === true ? { webglAccessToken: accessToken } : {}) });
         return;
       }
 

@@ -1,3 +1,6 @@
+import navigation from "./AuthoringNavigation.module.css";
+import {FiImage} from "@react-icons/all-files/fi/FiImage";
+import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
 import dynamic from "next/dynamic";
 import studio from "./Studio.module.css";
 import React, {
@@ -29,6 +32,7 @@ import AuthoringMultimediaCard, {
 import ConversationSwitcherBar, {
   type AuthoringChatThreadSummary,
   type AuthoringSavedProjectOption,
+  useConversationSidebar,
 } from "./ConversationSwitcherBar";
 
 export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
@@ -140,7 +144,7 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   onArchiveThread?: (threadId: string) => void | Promise<void>;
   savedProjects?: AuthoringSavedProjectOption[];
   activeProjectId?: string;
-  onSelectProject?: (projectId: string) => void | Promise<void>;
+  header?: React.ReactNode;
   tools?: React.ReactNode;
   widget?: React.ReactNode;
   dimetricView?: boolean;
@@ -160,18 +164,10 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
     onArchiveThread,
     savedProjects,
     activeProjectId,
-    onSelectProject,
+    header,
   } = props;
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEffect(() => {
-    const preference = localStorage.getItem("spellsource-conversations-open");
-    setSidebarOpen(preference === null ? window.innerWidth >= 900 : preference === "true");
-  }, []);
-  const toggleConversations = () => {
-    localStorage.setItem("spellsource-conversations-open", String(!sidebarOpen));
-    setSidebarOpen(!sidebarOpen);
-  };
+  const sidebar = useConversationSidebar();
 
   // Fallback client-side multi-thread state when parent doesn't supply controlled handlers
   const [fallbackThreads, setFallbackThreads] = useState<AuthoringChatThreadSummary[]>(() =>
@@ -282,22 +278,22 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
     <div
       data-testid="authoring-chat-pane"
       data-active-thread-id={effectiveThreadId}
-      className={studio.layout} data-sidebar-open={sidebarOpen}
+      className={navigation.frame}
     >
-      <button className={studio.toggle} aria-label="Toggle conversations" aria-expanded={sidebarOpen} onClick={toggleConversations}>☰</button>
-      <ConversationSwitcherBar
+      {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
+      <ConversationSwitcherBar sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
         threads={effectiveThreads}
         activeThreadId={effectiveThreadId}
-        onSelectThread={handleSelectThread}
-        onCreateThread={handleCreateThread}
+        onSelectThread={id=>{sidebar.dismissMobile(); return handleSelectThread(id);}}
+        onCreateThread={title=>{sidebar.dismissMobile(); return handleCreateThread(title);}}
         onRenameThread={handleRenameThread}
         onArchiveThread={handleArchiveThread}
         savedProjects={savedProjects}
         activeProjectId={activeProjectId ?? props.projectId}
-        onSelectProject={onSelectProject}
       />
 
-      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <div className={navigation.column}>
+        {header}
         <SavedConversation
           key={effectiveThreadId}
           {...props}
@@ -467,7 +463,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
 
         <ThreadPrimitive.Root className={studio.thread}>
           <ThreadPrimitive.Viewport className={studio.viewport}>
-            <ThreadPrimitive.Empty><h1>What would you like to make?</h1></ThreadPrimitive.Empty>
+            <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
 
             <ThreadPrimitive.Messages components={conversationMessageComponents} />
             {widget}
@@ -476,7 +472,11 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
           <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}>
             <ComposerPrimitive.Attachments components={{Attachment: AttachmentChip}} />
             <ComposerPrimitive.Input placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
-            <div>{tools}<ComposerPrimitive.AddAttachment aria-label="Attach reference image">Attach image</ComposerPrimitive.AddAttachment><ComposerPrimitive.Send aria-label="Send message">Send ↑</ComposerPrimitive.Send></div>
+            <div className={navigation.composerActions}>
+              {tools}
+              <ComposerPrimitive.AddAttachment aria-label="Attach reference image" title="Attach image"><FiImage /></ComposerPrimitive.AddAttachment>
+              <ComposerPrimitive.Send className={navigation.send} aria-label="Send message" title="Send message"><FiArrowUp /></ComposerPrimitive.Send>
+            </div>
           </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
