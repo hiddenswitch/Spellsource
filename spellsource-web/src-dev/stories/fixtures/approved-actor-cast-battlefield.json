@@ -1,0 +1,703 @@
+{
+  "messageType": "ON_UPDATE",
+  "localPlayerId": 0,
+  "gameState": {
+    "isLocalPlayerTurn": true,
+    "turnNumber": 1,
+    "turnState": "TURN_IN_PROGRESS",
+    "entities": [
+      {
+        "id": 0,
+        "name": "Author",
+        "description": "",
+        "cardId": "",
+        "entityType": "PLAYER",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 0,
+        "location": {
+          "zone": "PLAYER",
+          "player": 0,
+          "index": 0
+        },
+        "mana": 10,
+        "maxMana": 10,
+        "gameStarted": true,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 1,
+        "name": "Scenario Opponent",
+        "description": "",
+        "cardId": "",
+        "entityType": "PLAYER",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "PLAYER",
+          "player": 1,
+          "index": 0
+        },
+        "mana": 10,
+        "maxMana": 10,
+        "gameStarted": true,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 2,
+        "name": "Hero",
+        "description": "",
+        "cardId": "hero_neutral",
+        "entityType": "HERO",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 0,
+        "location": {
+          "zone": "HERO",
+          "player": 0,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Hero"
+          }
+        },
+        "mana": 10,
+        "maxMana": 10,
+        "hp": 29,
+        "maxHp": 30,
+        "baseHp": 30,
+        "attack": 0,
+        "baseAttack": 0,
+        "manaCost": 0,
+        "baseManaCost": 0,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 3,
+        "name": "Neutral Hero Power",
+        "description": "Does nothing.",
+        "cardId": "hero_power_neutral",
+        "entityType": "CARD",
+        "cardType": "HERO_POWER",
+        "rarity": "FREE",
+        "owner": 0,
+        "location": {
+          "zone": "HERO_POWER",
+          "player": 0,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Neutral Hero Power"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "manaCost": 2,
+        "baseManaCost": 2,
+        "gameStarted": false,
+        "playable": true,
+        "uncensored": false
+      },
+      {
+        "id": 4,
+        "name": "Hero",
+        "description": "",
+        "cardId": "hero_neutral",
+        "entityType": "HERO",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "HERO",
+          "player": 1,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Hero"
+          }
+        },
+        "mana": 10,
+        "maxMana": 10,
+        "hp": 30,
+        "maxHp": 30,
+        "baseHp": 30,
+        "attack": 0,
+        "baseAttack": 0,
+        "manaCost": 0,
+        "baseManaCost": 0,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 5,
+        "name": "Neutral Hero Power",
+        "description": "Does nothing.",
+        "cardId": "hero_power_neutral",
+        "entityType": "CARD",
+        "cardType": "HERO_POWER",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "HERO_POWER",
+          "player": 1,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Neutral Hero Power"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "manaCost": 2,
+        "baseManaCost": 2,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 7,
+        "name": "",
+        "description": "",
+        "cardId": "",
+        "entityType": "CARD",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 0,
+        "location": {
+          "zone": "DECK",
+          "player": 0,
+          "index": 0
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 8,
+        "name": "",
+        "description": "",
+        "cardId": "",
+        "entityType": "CARD",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 0,
+        "location": {
+          "zone": "DECK",
+          "player": 0,
+          "index": 1
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 9,
+        "name": "Arcane Missile",
+        "description": "Deal 2 damage to an enemy.",
+        "cardId": "spell_review_arcane_missile",
+        "entityType": "CARD",
+        "cardType": "SPELL",
+        "rarity": "FREE",
+        "owner": 0,
+        "location": {
+          "zone": "HAND",
+          "player": 0,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Arcane Missile"
+          },
+          "particleHierarchyJson": "{\"schemaVersion\":\"1.0\",\"effectCategory\":\"SpellVfx\",\"author\":\"spellsource-web-vfx-editor\",\"description\":\"High-arc violet-cyan arcane bolts quantized to the 10-FPS pixel stepper.\",\"stepperFps\":10,\"inlineTextures\":[{\"name\":\"spell_arcane_missile\",\"textureId\":\"spell_arcane_missile\",\"base64Png\":\"iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAACXBIWXMAAAPoAAAD6AG1e1JrAAACIUlEQVR4nO2cQWrDMBBFdZKsdYccIZscoSfIKbT0FXyHXqDrbnIEQ1fNpptuSqEUUqZkYGKs2JLGeGz9ByK2wZ+Z0WQsCdnOAQAAADURTudL7rXVEnrOjJ2P4Z9fPlLOF0E6FTtOQToVO15ST9vfO2Pa7/efEuNq1fvn+Pb6SYL0WyzmKtKj1CUhal/X3ysf56R0OJ0v1JtDenQ9RZO1Humlamr7u44eXoOe9RrjLevhKWxoPBlqHAdaJdQ4EwEAAAAAAEALGigf9k3nLGLauBntVJ299I3b7Z6u3EoMO+ybTmpZ0lPxd8g4WhvjRks9uUYe9k1HE33W4Zajx/axXql9pCX9LbJvyFlapeWWIhpuWlJPamnoadhHxxr2RTOlL7qbICj/GjFnU/QYbfsITfvMZ6Ab6ZTFM9B6DQyiU7TsU62B0kg+t/TUHBpymHkKr20c6AzrAQAAAAAAAAAAAOSBDYsF8K53zSD6WnaQyuBpBdHP0CEm1wWlo/L9ixLH/YCehrPcSrXU9ZCBCqAGKlBN0QcAAAAAAADko/X5AFALx8yMSb1vc5npb583kb9uy7Ri2yy3HB3KhFiweAux2xqt+JANZ0xuEMcyzVQmlmYLEfsKUE4QpwbHRBCHXh/I1QmRJXIO4lStqUvtJvY7awbQP6hZU3Uf1b6UWlhaIyffjwxUADXQCG2tT2FNWowDbeFrm4nMBebCYFtsci7tDPIHeOfGodmR+5IAAAAASUVORK5CYII=\",\"gridCols\":4,\"gridRows\":4,\"pixelsPerUnit\":50,\"framesPerSecond\":10}],\"root\":{\"name\":\"arcane_volley\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":null,\"particleSystem\":null,\"missileView\":{\"enabled\":true,\"role\":\"Missile\",\"m_Height\":1.35,\"m_Speed\":8,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[{\"name\":\"Cast\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":{\"enabled\":false,\"sprite\":{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},\"animatedSprites\":[],\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"sortingOrder\":8,\"flipX\":false,\"flipY\":false,\"facingDirection\":\"Right\",\"materialPath\":\"\"},\"particleSystem\":{\"main\":{\"duration\":0.4,\"loop\":false,\"prewarm\":false,\"playOnAwake\":true,\"simulationSpace\":\"Local\",\"simulationSpeed\":1,\"scalingMode\":\"Local\",\"maxParticles\":64,\"startDelay\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startLifetime\":{\"mode\":\"Constant\",\"constant\":0.4,\"constantMin\":0,\"constantMax\":0.4,\"curveKeys\":[]},\"startSpeed\":{\"mode\":\"Constant\",\"constant\":0.45,\"constantMin\":0,\"constantMax\":0.45,\"curveKeys\":[]},\"startSize\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"startRotationZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startColor\":{\"mode\":\"Color\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorKeys\":[],\"alphaKeys\":[]},\"gravityModifier\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"emission\":{\"enabled\":true,\"rateOverTime\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"rateOverDistance\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"bursts\":[{\"time\":0,\"minCount\":8,\"maxCount\":8,\"cycleCount\":1,\"repeatInterval\":0.01,\"probability\":1}]},\"shape\":{\"enabled\":true,\"shapeType\":\"Circle\",\"radius\":0.18,\"radiusThickness\":1,\"angle\":15,\"arc\":360,\"position\":{\"x\":0,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1},\"alignToDirection\":false,\"randomDirectionAmount\":0},\"velocityOverLifetime\":{\"enabled\":false,\"space\":\"Local\",\"x\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":0.12,\"constantMin\":0,\"constantMax\":0.12,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalX\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalY\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"radial\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"speedModifier\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"colorOverLifetime\":{\"enabled\":true,\"color\":{\"mode\":\"Gradient\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1},\"colorMin\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1},\"colorMax\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":0},\"colorKeys\":[{\"time\":0.25,\"color\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1}},{\"time\":0.5,\"color\":{\"r\":0.78039,\"g\":0.4902,\"b\":1,\"a\":1}},{\"time\":0.75,\"color\":{\"r\":0.35294,\"g\":0.09412,\"b\":0.60392,\"a\":1}},{\"time\":1,\"color\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":1}}],\"alphaKeys\":[{\"time\":0,\"alpha\":1},{\"time\":0.3333,\"alpha\":1},{\"time\":0.6667,\"alpha\":0.85},{\"time\":1,\"alpha\":0}]}},\"sizeOverLifetime\":{\"enabled\":false,\"separateAxes\":false,\"size\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"x\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"rotationOverLifetime\":{\"enabled\":false,\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"noise\":{\"enabled\":false,\"strength\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"frequency\":0.5,\"scrollSpeed\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"damping\":true,\"octaveCount\":1},\"textureSheetAnimation\":{\"enabled\":true,\"mode\":\"Sprites\",\"timeMode\":\"Lifetime\",\"fps\":10,\"framesPerSecond\":10,\"frameOverTime\":{\"mode\":\"Curve\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[{\"time\":0,\"value\":0,\"inTangent\":1,\"outTangent\":1},{\"time\":1,\"value\":1,\"inTangent\":1,\"outTangent\":1}]},\"cycleCount\":1,\"sprites\":[{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_1\",\"frameIndex\":1,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_2\",\"frameIndex\":2,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_3\",\"frameIndex\":3,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_4\",\"frameIndex\":4,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_5\",\"frameIndex\":5,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_6\",\"frameIndex\":6,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_7\",\"frameIndex\":7,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_8\",\"frameIndex\":8,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_9\",\"frameIndex\":9,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_10\",\"frameIndex\":10,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_11\",\"frameIndex\":11,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_12\",\"frameIndex\":12,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_13\",\"frameIndex\":13,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_14\",\"frameIndex\":14,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_15\",\"frameIndex\":15,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4}]},\"renderer\":{\"enabled\":true,\"renderMode\":\"Billboard\",\"materialPath\":\"\",\"sortingOrder\":8,\"minParticleSize\":0,\"maxParticleSize\":1,\"useUIParticle\":false,\"uiParticleScale\":1}},\"missileView\":{\"enabled\":true,\"role\":\"Cast\",\"m_Height\":1.35,\"m_Speed\":8,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[]},{\"name\":\"Missile\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":{\"enabled\":false,\"sprite\":{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},\"animatedSprites\":[],\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"sortingOrder\":8,\"flipX\":false,\"flipY\":false,\"facingDirection\":\"Right\",\"materialPath\":\"\"},\"particleSystem\":{\"main\":{\"duration\":0.8,\"loop\":true,\"prewarm\":true,\"playOnAwake\":true,\"simulationSpace\":\"World\",\"simulationSpeed\":1,\"scalingMode\":\"Local\",\"maxParticles\":64,\"startDelay\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startLifetime\":{\"mode\":\"Constant\",\"constant\":0.35,\"constantMin\":0,\"constantMax\":0.35,\"curveKeys\":[]},\"startSpeed\":{\"mode\":\"Constant\",\"constant\":0.15,\"constantMin\":0,\"constantMax\":0.15,\"curveKeys\":[]},\"startSize\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"startRotationZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startColor\":{\"mode\":\"Color\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorKeys\":[],\"alphaKeys\":[]},\"gravityModifier\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"emission\":{\"enabled\":true,\"rateOverTime\":{\"mode\":\"Constant\",\"constant\":18,\"constantMin\":0,\"constantMax\":18,\"curveKeys\":[]},\"rateOverDistance\":{\"mode\":\"Constant\",\"constant\":6,\"constantMin\":0,\"constantMax\":6,\"curveKeys\":[]},\"bursts\":[]},\"shape\":{\"enabled\":true,\"shapeType\":\"Circle\",\"radius\":0.1,\"radiusThickness\":1,\"angle\":15,\"arc\":360,\"position\":{\"x\":0,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1},\"alignToDirection\":false,\"randomDirectionAmount\":0},\"velocityOverLifetime\":{\"enabled\":false,\"space\":\"Local\",\"x\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":0.12,\"constantMin\":0,\"constantMax\":0.12,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalX\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalY\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"radial\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"speedModifier\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"colorOverLifetime\":{\"enabled\":true,\"color\":{\"mode\":\"Gradient\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1},\"colorMin\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1},\"colorMax\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":0},\"colorKeys\":[{\"time\":0.25,\"color\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1}},{\"time\":0.5,\"color\":{\"r\":0.78039,\"g\":0.4902,\"b\":1,\"a\":1}},{\"time\":0.75,\"color\":{\"r\":0.35294,\"g\":0.09412,\"b\":0.60392,\"a\":1}},{\"time\":1,\"color\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":1}}],\"alphaKeys\":[{\"time\":0,\"alpha\":1},{\"time\":0.3333,\"alpha\":1},{\"time\":0.6667,\"alpha\":0.85},{\"time\":1,\"alpha\":0}]}},\"sizeOverLifetime\":{\"enabled\":false,\"separateAxes\":false,\"size\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"x\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"rotationOverLifetime\":{\"enabled\":false,\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"noise\":{\"enabled\":false,\"strength\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"frequency\":0.5,\"scrollSpeed\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"damping\":true,\"octaveCount\":1},\"textureSheetAnimation\":{\"enabled\":true,\"mode\":\"Sprites\",\"timeMode\":\"Lifetime\",\"fps\":10,\"framesPerSecond\":10,\"frameOverTime\":{\"mode\":\"Curve\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[{\"time\":0,\"value\":0,\"inTangent\":1,\"outTangent\":1},{\"time\":1,\"value\":1,\"inTangent\":1,\"outTangent\":1}]},\"cycleCount\":1,\"sprites\":[{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_1\",\"frameIndex\":1,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_2\",\"frameIndex\":2,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_3\",\"frameIndex\":3,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_4\",\"frameIndex\":4,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_5\",\"frameIndex\":5,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_6\",\"frameIndex\":6,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_7\",\"frameIndex\":7,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_8\",\"frameIndex\":8,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_9\",\"frameIndex\":9,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_10\",\"frameIndex\":10,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_11\",\"frameIndex\":11,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_12\",\"frameIndex\":12,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_13\",\"frameIndex\":13,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_14\",\"frameIndex\":14,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_15\",\"frameIndex\":15,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4}]},\"renderer\":{\"enabled\":true,\"renderMode\":\"Billboard\",\"materialPath\":\"\",\"sortingOrder\":8,\"minParticleSize\":0,\"maxParticleSize\":1,\"useUIParticle\":false,\"uiParticleScale\":1}},\"missileView\":{\"enabled\":true,\"role\":\"Missile\",\"m_Height\":1.35,\"m_Speed\":8,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[]},{\"name\":\"Hit\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":{\"enabled\":false,\"sprite\":{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},\"animatedSprites\":[],\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"sortingOrder\":8,\"flipX\":false,\"flipY\":false,\"facingDirection\":\"Right\",\"materialPath\":\"\"},\"particleSystem\":{\"main\":{\"duration\":0.45,\"loop\":false,\"prewarm\":false,\"playOnAwake\":true,\"simulationSpace\":\"Local\",\"simulationSpeed\":1,\"scalingMode\":\"Local\",\"maxParticles\":64,\"startDelay\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startLifetime\":{\"mode\":\"Constant\",\"constant\":0.45,\"constantMin\":0,\"constantMax\":0.45,\"curveKeys\":[]},\"startSpeed\":{\"mode\":\"Constant\",\"constant\":0.85,\"constantMin\":0,\"constantMax\":0.85,\"curveKeys\":[]},\"startSize\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"startRotationZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startColor\":{\"mode\":\"Color\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorKeys\":[],\"alphaKeys\":[]},\"gravityModifier\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"emission\":{\"enabled\":true,\"rateOverTime\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"rateOverDistance\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"bursts\":[{\"time\":0,\"minCount\":14,\"maxCount\":14,\"cycleCount\":1,\"repeatInterval\":0.01,\"probability\":1}]},\"shape\":{\"enabled\":true,\"shapeType\":\"Circle\",\"radius\":0.22,\"radiusThickness\":1,\"angle\":15,\"arc\":360,\"position\":{\"x\":0,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1},\"alignToDirection\":false,\"randomDirectionAmount\":0},\"velocityOverLifetime\":{\"enabled\":false,\"space\":\"Local\",\"x\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":0.12,\"constantMin\":0,\"constantMax\":0.12,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalX\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalY\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"radial\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"speedModifier\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"colorOverLifetime\":{\"enabled\":true,\"color\":{\"mode\":\"Gradient\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1},\"colorMin\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1},\"colorMax\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":0},\"colorKeys\":[{\"time\":0.25,\"color\":{\"r\":0.95686,\"g\":0.90196,\"b\":1,\"a\":1}},{\"time\":0.5,\"color\":{\"r\":0.78039,\"g\":0.4902,\"b\":1,\"a\":1}},{\"time\":0.75,\"color\":{\"r\":0.35294,\"g\":0.09412,\"b\":0.60392,\"a\":1}},{\"time\":1,\"color\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":1}}],\"alphaKeys\":[{\"time\":0,\"alpha\":1},{\"time\":0.3333,\"alpha\":1},{\"time\":0.6667,\"alpha\":0.85},{\"time\":1,\"alpha\":0}]}},\"sizeOverLifetime\":{\"enabled\":false,\"separateAxes\":false,\"size\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"x\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"rotationOverLifetime\":{\"enabled\":false,\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"noise\":{\"enabled\":false,\"strength\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"frequency\":0.5,\"scrollSpeed\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"damping\":true,\"octaveCount\":1},\"textureSheetAnimation\":{\"enabled\":true,\"mode\":\"Sprites\",\"timeMode\":\"Lifetime\",\"fps\":10,\"framesPerSecond\":10,\"frameOverTime\":{\"mode\":\"Curve\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[{\"time\":0,\"value\":0,\"inTangent\":1,\"outTangent\":1},{\"time\":1,\"value\":1,\"inTangent\":1,\"outTangent\":1}]},\"cycleCount\":1,\"sprites\":[{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_1\",\"frameIndex\":1,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_2\",\"frameIndex\":2,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_3\",\"frameIndex\":3,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_4\",\"frameIndex\":4,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_5\",\"frameIndex\":5,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_6\",\"frameIndex\":6,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_7\",\"frameIndex\":7,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_8\",\"frameIndex\":8,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_9\",\"frameIndex\":9,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_10\",\"frameIndex\":10,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_11\",\"frameIndex\":11,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_12\",\"frameIndex\":12,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_13\",\"frameIndex\":13,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_14\",\"frameIndex\":14,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4},{\"assetPath\":\"inline://spell_arcane_missile\",\"spriteName\":\"spell_arcane_missile_15\",\"frameIndex\":15,\"base64Png\":\"\",\"gridCols\":4,\"gridRows\":4}]},\"renderer\":{\"enabled\":true,\"renderMode\":\"Billboard\",\"materialPath\":\"\",\"sortingOrder\":8,\"minParticleSize\":0,\"maxParticleSize\":1,\"useUIParticle\":false,\"uiParticleScale\":1}},\"missileView\":{\"enabled\":true,\"role\":\"Hit\",\"m_Height\":1.35,\"m_Speed\":8,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[]}]}}"
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": true,
+        "uncensored": false
+      },
+      {
+        "id": 10,
+        "name": "Frost Lance",
+        "description": "Deal 2 damage to an enemy unit.",
+        "cardId": "spell_review_frost_lance",
+        "entityType": "CARD",
+        "cardType": "SPELL",
+        "rarity": "FREE",
+        "owner": 0,
+        "location": {
+          "zone": "HAND",
+          "player": 0,
+          "index": 1
+        },
+        "art": {
+          "sprite": {
+            "named": "Frost Lance"
+          },
+          "particleHierarchyJson": "{\"schemaVersion\":\"1.0\",\"effectCategory\":\"SpellVfx\",\"author\":\"spellsource-web-vfx-editor\",\"description\":\"Crystalline ice shards with fast glacial spear trajectory and frost shatter.\",\"stepperFps\":10,\"inlineTextures\":[{\"name\":\"spell_frost_nova\",\"textureId\":\"spell_frost_nova\",\"base64Png\":\"iVBORw0KGgoAAAANSUhEUgAAAJwAAABACAYAAADvRB4ZAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAChUlEQVR4nO2cQU7DMBBFfZKus+MM3IAjcJNegCvkDr1A11yhO1awYcOCCgkhFRlhyRrNJFHqJh7nPSmqqQT1MM/fjlQlBAAAAAAAAAAAAACAOex2j5dW6millmaJDYp4b1Sq4/Tpv5amF08sqoUm5cLt33zXs2tp8cgCknCemyRl81yL7InrWrTtsxXh8gbF625/clnPrqXFI7dPWZxskodCtQZ5F+6U1aL1xE1dMs2GivNyM6GlW6rFs3R7QzY3u5F2qB4TrvZDqyWbd+G0JMtrdVGXJZf2npeVJOffHY7NCGelXlPCyfdrLyxvQpRNClfz3OcQ63GxkMbE0t730rQ015bTLcfFTYOWbvGyDtuuzgrKduNl3s2SVsXcKzjAzXYD7eBpgQAAAAAAAAAAAAAAAAAAAAAAQFWcLz8X7eoOx/eHl+cP69X6vbXrgcqQggxJNecVAeGPMcmsxJp6jckXYBtYkmkydIfj/TXjIanPiNc2VvLkjb9WsKHxlM+HRtCaXTrNpo7PSuIhXUHiox9CRbJlPy8imDU+G/MqXf+mSM8ZWUu6WmWTZzykK4gl2+nz8hRuTM2yhWyOcp6Fyodctv/0u5l08qxUo2xdtr1y93oFU0S6dcINJcfagmkpx7Y6kyhSfP7GElvmEP3X63e8UnLEcS2CdWIs55nmChOxZFvyEQmpcSk5/sdVCBbEWM4T4Qqx9BMvreRYWzApm5bEUIg1Us7armqUrUc431hNRTZYTLr8rLTGDUKfndlItg1Jt2TijX1+gDbREiZPvJJnvPxvWp8XYBsMyZAnz9xL+1Jnr0gNG0OKUvLr5VKyHtFgTMChxJqSiPyHAQAAAAAAwnR+AZcW3oPFIxPhAAAAAElFTkSuQmCC\",\"gridCols\":3,\"gridRows\":2,\"pixelsPerUnit\":50,\"framesPerSecond\":10}],\"root\":{\"name\":\"frost_lance\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":null,\"particleSystem\":null,\"missileView\":{\"enabled\":true,\"role\":\"Missile\",\"m_Height\":0.35,\"m_Speed\":9.5,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[{\"name\":\"Cast\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":{\"enabled\":false,\"sprite\":{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},\"animatedSprites\":[],\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"sortingOrder\":8,\"flipX\":false,\"flipY\":false,\"facingDirection\":\"Right\",\"materialPath\":\"\"},\"particleSystem\":{\"main\":{\"duration\":0.4,\"loop\":false,\"prewarm\":false,\"playOnAwake\":true,\"simulationSpace\":\"Local\",\"simulationSpeed\":1,\"scalingMode\":\"Local\",\"maxParticles\":64,\"startDelay\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startLifetime\":{\"mode\":\"Constant\",\"constant\":0.4,\"constantMin\":0,\"constantMax\":0.4,\"curveKeys\":[]},\"startSpeed\":{\"mode\":\"Constant\",\"constant\":0.45,\"constantMin\":0,\"constantMax\":0.45,\"curveKeys\":[]},\"startSize\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"startRotationZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startColor\":{\"mode\":\"Color\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorKeys\":[],\"alphaKeys\":[]},\"gravityModifier\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"emission\":{\"enabled\":true,\"rateOverTime\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"rateOverDistance\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"bursts\":[{\"time\":0,\"minCount\":8,\"maxCount\":8,\"cycleCount\":1,\"repeatInterval\":0.01,\"probability\":1}]},\"shape\":{\"enabled\":true,\"shapeType\":\"Circle\",\"radius\":0.18,\"radiusThickness\":1,\"angle\":15,\"arc\":360,\"position\":{\"x\":0,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1},\"alignToDirection\":false,\"randomDirectionAmount\":0},\"velocityOverLifetime\":{\"enabled\":false,\"space\":\"Local\",\"x\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":0.12,\"constantMin\":0,\"constantMax\":0.12,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalX\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalY\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"radial\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"speedModifier\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"colorOverLifetime\":{\"enabled\":true,\"color\":{\"mode\":\"Gradient\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":0},\"colorKeys\":[{\"time\":0.25,\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1}},{\"time\":0.5,\"color\":{\"r\":0.61961,\"g\":0.76863,\"b\":0.94118,\"a\":1}},{\"time\":0.75,\"color\":{\"r\":0.26275,\"g\":0.46667,\"b\":0.76078,\"a\":1}},{\"time\":1,\"color\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":1}}],\"alphaKeys\":[{\"time\":0,\"alpha\":1},{\"time\":0.3333,\"alpha\":1},{\"time\":0.6667,\"alpha\":0.9},{\"time\":1,\"alpha\":0}]}},\"sizeOverLifetime\":{\"enabled\":false,\"separateAxes\":false,\"size\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"x\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"rotationOverLifetime\":{\"enabled\":false,\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"noise\":{\"enabled\":false,\"strength\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"frequency\":0.5,\"scrollSpeed\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"damping\":true,\"octaveCount\":1},\"textureSheetAnimation\":{\"enabled\":true,\"mode\":\"Sprites\",\"timeMode\":\"Lifetime\",\"fps\":10,\"framesPerSecond\":10,\"frameOverTime\":{\"mode\":\"Curve\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[{\"time\":0,\"value\":0,\"inTangent\":1,\"outTangent\":1},{\"time\":1,\"value\":1,\"inTangent\":1,\"outTangent\":1}]},\"cycleCount\":1,\"sprites\":[{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_1\",\"frameIndex\":1,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_2\",\"frameIndex\":2,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_3\",\"frameIndex\":3,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_4\",\"frameIndex\":4,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_5\",\"frameIndex\":5,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2}]},\"renderer\":{\"enabled\":true,\"renderMode\":\"Billboard\",\"materialPath\":\"\",\"sortingOrder\":8,\"minParticleSize\":0,\"maxParticleSize\":1,\"useUIParticle\":false,\"uiParticleScale\":1}},\"missileView\":{\"enabled\":true,\"role\":\"Cast\",\"m_Height\":0.35,\"m_Speed\":9.5,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[]},{\"name\":\"Missile\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":{\"enabled\":false,\"sprite\":{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},\"animatedSprites\":[],\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"sortingOrder\":8,\"flipX\":false,\"flipY\":false,\"facingDirection\":\"Right\",\"materialPath\":\"\"},\"particleSystem\":{\"main\":{\"duration\":0.8,\"loop\":true,\"prewarm\":true,\"playOnAwake\":true,\"simulationSpace\":\"World\",\"simulationSpeed\":1,\"scalingMode\":\"Local\",\"maxParticles\":64,\"startDelay\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startLifetime\":{\"mode\":\"Constant\",\"constant\":0.35,\"constantMin\":0,\"constantMax\":0.35,\"curveKeys\":[]},\"startSpeed\":{\"mode\":\"Constant\",\"constant\":0.15,\"constantMin\":0,\"constantMax\":0.15,\"curveKeys\":[]},\"startSize\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"startRotationZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startColor\":{\"mode\":\"Color\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorKeys\":[],\"alphaKeys\":[]},\"gravityModifier\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"emission\":{\"enabled\":true,\"rateOverTime\":{\"mode\":\"Constant\",\"constant\":18,\"constantMin\":0,\"constantMax\":18,\"curveKeys\":[]},\"rateOverDistance\":{\"mode\":\"Constant\",\"constant\":6,\"constantMin\":0,\"constantMax\":6,\"curveKeys\":[]},\"bursts\":[]},\"shape\":{\"enabled\":true,\"shapeType\":\"Cone\",\"radius\":0.1,\"radiusThickness\":1,\"angle\":15,\"arc\":360,\"position\":{\"x\":0,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1},\"alignToDirection\":false,\"randomDirectionAmount\":0},\"velocityOverLifetime\":{\"enabled\":false,\"space\":\"Local\",\"x\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":0.12,\"constantMin\":0,\"constantMax\":0.12,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalX\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalY\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"radial\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"speedModifier\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"colorOverLifetime\":{\"enabled\":true,\"color\":{\"mode\":\"Gradient\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":0},\"colorKeys\":[{\"time\":0.25,\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1}},{\"time\":0.5,\"color\":{\"r\":0.61961,\"g\":0.76863,\"b\":0.94118,\"a\":1}},{\"time\":0.75,\"color\":{\"r\":0.26275,\"g\":0.46667,\"b\":0.76078,\"a\":1}},{\"time\":1,\"color\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":1}}],\"alphaKeys\":[{\"time\":0,\"alpha\":1},{\"time\":0.3333,\"alpha\":1},{\"time\":0.6667,\"alpha\":0.9},{\"time\":1,\"alpha\":0}]}},\"sizeOverLifetime\":{\"enabled\":false,\"separateAxes\":false,\"size\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"x\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"rotationOverLifetime\":{\"enabled\":false,\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"noise\":{\"enabled\":false,\"strength\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"frequency\":0.5,\"scrollSpeed\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"damping\":true,\"octaveCount\":1},\"textureSheetAnimation\":{\"enabled\":true,\"mode\":\"Sprites\",\"timeMode\":\"Lifetime\",\"fps\":10,\"framesPerSecond\":10,\"frameOverTime\":{\"mode\":\"Curve\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[{\"time\":0,\"value\":0,\"inTangent\":1,\"outTangent\":1},{\"time\":1,\"value\":1,\"inTangent\":1,\"outTangent\":1}]},\"cycleCount\":1,\"sprites\":[{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_1\",\"frameIndex\":1,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_2\",\"frameIndex\":2,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_3\",\"frameIndex\":3,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_4\",\"frameIndex\":4,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_5\",\"frameIndex\":5,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2}]},\"renderer\":{\"enabled\":true,\"renderMode\":\"Billboard\",\"materialPath\":\"\",\"sortingOrder\":8,\"minParticleSize\":0,\"maxParticleSize\":1,\"useUIParticle\":false,\"uiParticleScale\":1}},\"missileView\":{\"enabled\":true,\"role\":\"Missile\",\"m_Height\":0.35,\"m_Speed\":9.5,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[]},{\"name\":\"Hit\",\"active\":true,\"layer\":0,\"isRectTransform\":false,\"localPosition\":{\"x\":0,\"y\":0,\"z\":0},\"localEulerAngles\":{\"x\":0,\"y\":0,\"z\":0},\"localScale\":{\"x\":1,\"y\":1,\"z\":1},\"anchoredPosition\":{\"x\":0,\"y\":0},\"sizeDelta\":{\"x\":80,\"y\":80},\"spriteRenderer\":{\"enabled\":false,\"sprite\":{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},\"animatedSprites\":[],\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"sortingOrder\":8,\"flipX\":false,\"flipY\":false,\"facingDirection\":\"Right\",\"materialPath\":\"\"},\"particleSystem\":{\"main\":{\"duration\":0.45,\"loop\":false,\"prewarm\":false,\"playOnAwake\":true,\"simulationSpace\":\"Local\",\"simulationSpeed\":1,\"scalingMode\":\"Local\",\"maxParticles\":64,\"startDelay\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startLifetime\":{\"mode\":\"Constant\",\"constant\":0.45,\"constantMin\":0,\"constantMax\":0.45,\"curveKeys\":[]},\"startSpeed\":{\"mode\":\"Constant\",\"constant\":0.85,\"constantMin\":0,\"constantMax\":0.85,\"curveKeys\":[]},\"startSize\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"startRotationZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"startColor\":{\"mode\":\"Color\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorKeys\":[],\"alphaKeys\":[]},\"gravityModifier\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"emission\":{\"enabled\":true,\"rateOverTime\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"rateOverDistance\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"bursts\":[{\"time\":0,\"minCount\":14,\"maxCount\":14,\"cycleCount\":1,\"repeatInterval\":0.01,\"probability\":1}]},\"shape\":{\"enabled\":true,\"shapeType\":\"Circle\",\"radius\":0.22,\"radiusThickness\":1,\"angle\":15,\"arc\":360,\"position\":{\"x\":0,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1},\"alignToDirection\":false,\"randomDirectionAmount\":0},\"velocityOverLifetime\":{\"enabled\":false,\"space\":\"Local\",\"x\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":0.12,\"constantMin\":0,\"constantMax\":0.12,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalX\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalY\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"orbitalZ\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"radial\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"speedModifier\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"colorOverLifetime\":{\"enabled\":true,\"color\":{\"mode\":\"Gradient\",\"gradientMode\":\"Fixed\",\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMin\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1},\"colorMax\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":0},\"colorKeys\":[{\"time\":0.25,\"color\":{\"r\":1,\"g\":1,\"b\":1,\"a\":1}},{\"time\":0.5,\"color\":{\"r\":0.61961,\"g\":0.76863,\"b\":0.94118,\"a\":1}},{\"time\":0.75,\"color\":{\"r\":0.26275,\"g\":0.46667,\"b\":0.76078,\"a\":1}},{\"time\":1,\"color\":{\"r\":0.12941,\"g\":0.12941,\"b\":0.36078,\"a\":1}}],\"alphaKeys\":[{\"time\":0,\"alpha\":1},{\"time\":0.3333,\"alpha\":1},{\"time\":0.6667,\"alpha\":0.9},{\"time\":1,\"alpha\":0}]}},\"sizeOverLifetime\":{\"enabled\":false,\"separateAxes\":false,\"size\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"x\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"y\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]},\"z\":{\"mode\":\"Constant\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[]}},\"rotationOverLifetime\":{\"enabled\":false,\"z\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]}},\"noise\":{\"enabled\":false,\"strength\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"frequency\":0.5,\"scrollSpeed\":{\"mode\":\"Constant\",\"constant\":0,\"constantMin\":0,\"constantMax\":0,\"curveKeys\":[]},\"damping\":true,\"octaveCount\":1},\"textureSheetAnimation\":{\"enabled\":true,\"mode\":\"Sprites\",\"timeMode\":\"Lifetime\",\"fps\":10,\"framesPerSecond\":10,\"frameOverTime\":{\"mode\":\"Curve\",\"constant\":1,\"constantMin\":0,\"constantMax\":1,\"curveKeys\":[{\"time\":0,\"value\":0,\"inTangent\":1,\"outTangent\":1},{\"time\":1,\"value\":1,\"inTangent\":1,\"outTangent\":1}]},\"cycleCount\":1,\"sprites\":[{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_0\",\"frameIndex\":0,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_1\",\"frameIndex\":1,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_2\",\"frameIndex\":2,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_3\",\"frameIndex\":3,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_4\",\"frameIndex\":4,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2},{\"assetPath\":\"inline://spell_frost_nova\",\"spriteName\":\"spell_frost_nova_5\",\"frameIndex\":5,\"base64Png\":\"\",\"gridCols\":3,\"gridRows\":2}]},\"renderer\":{\"enabled\":true,\"renderMode\":\"Billboard\",\"materialPath\":\"\",\"sortingOrder\":8,\"minParticleSize\":0,\"maxParticleSize\":1,\"useUIParticle\":false,\"uiParticleScale\":1}},\"missileView\":{\"enabled\":true,\"role\":\"Hit\",\"m_Height\":0.35,\"m_Speed\":9.5,\"m_Curviness\":0.35,\"m_Ease\":\"InSine\"},\"children\":[]}]}}"
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": true,
+        "uncensored": false
+      },
+      {
+        "id": 12,
+        "name": "Beruel",
+        "description": "Aftermath: Receive an \"Endless Hunger\".",
+        "cardId": "minion_beruel",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "rarity": "LEGENDARY",
+        "owner": 0,
+        "location": {
+          "zone": "BATTLEFIELD",
+          "player": 0,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Beruel"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 3,
+        "maxHp": 3,
+        "baseHp": 3,
+        "attack": 1,
+        "baseAttack": 1,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": true,
+        "uncensored": false
+      },
+      {
+        "id": 13,
+        "name": "Beruel",
+        "description": "Aftermath: Receive an \"Endless Hunger\".",
+        "cardId": "minion_beruel",
+        "entityType": "ENCHANTMENT",
+        "cardType": "MINION",
+        "rarity": "LEGENDARY",
+        "owner": 0,
+        "location": {
+          "zone": "ENCHANTMENT",
+          "player": 0,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Beruel"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 3,
+        "maxHp": 3,
+        "baseHp": 3,
+        "attack": 1,
+        "baseAttack": 1,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": true
+      },
+      {
+        "id": 14,
+        "name": "",
+        "description": "",
+        "cardId": "",
+        "entityType": "CARD",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "DECK",
+          "player": 1,
+          "index": 0
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 15,
+        "name": "",
+        "description": "",
+        "cardId": "",
+        "entityType": "CARD",
+        "cardType": "HERO",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "DECK",
+          "player": 1,
+          "index": 1
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 17,
+        "name": "Floating Eye",
+        "description": "",
+        "cardId": "minion_review_floating_eye",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "BATTLEFIELD",
+          "player": 1,
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 4,
+        "maxHp": 4,
+        "baseHp": 4,
+        "attack": 2,
+        "baseAttack": 2,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 19,
+        "name": "Bogling",
+        "description": "",
+        "cardId": "minion_review_bogling",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "BATTLEFIELD",
+          "player": 1,
+          "index": 1
+        },
+        "art": {
+          "sprite": {
+            "named": "Bogling"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 4,
+        "maxHp": 4,
+        "baseHp": 4,
+        "attack": 2,
+        "baseAttack": 2,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 21,
+        "name": "Cat",
+        "description": "",
+        "cardId": "minion_review_cat",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "BATTLEFIELD",
+          "player": 1,
+          "index": 2
+        },
+        "art": {
+          "sprite": {
+            "named": "Cat"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 4,
+        "maxHp": 4,
+        "baseHp": 4,
+        "attack": 2,
+        "baseAttack": 2,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 23,
+        "name": "Dryad",
+        "description": "",
+        "cardId": "minion_review_dryad",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "BATTLEFIELD",
+          "player": 1,
+          "index": 3
+        },
+        "art": {
+          "sprite": {
+            "named": "Dryad"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 4,
+        "maxHp": 4,
+        "baseHp": 4,
+        "attack": 2,
+        "baseAttack": 2,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 25,
+        "name": "Dreadnaught",
+        "description": "",
+        "cardId": "minion_review_dreadnaught",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "BATTLEFIELD",
+          "player": 1,
+          "index": 4
+        },
+        "art": {
+          "sprite": {
+            "named": "Dreadnaught"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 4,
+        "maxHp": 4,
+        "baseHp": 4,
+        "attack": 2,
+        "baseAttack": 2,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      },
+      {
+        "id": 27,
+        "name": "Tank Demon",
+        "description": "",
+        "cardId": "minion_review_tank_demon",
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "rarity": "FREE",
+        "owner": 1,
+        "location": {
+          "zone": "BATTLEFIELD",
+          "player": 1,
+          "index": 5
+        },
+        "art": {
+          "sprite": {
+            "named": "Tank Demon"
+          }
+        },
+        "mana": 0,
+        "maxMana": 0,
+        "hp": 4,
+        "maxHp": 4,
+        "baseHp": 4,
+        "attack": 2,
+        "baseAttack": 2,
+        "manaCost": 1,
+        "baseManaCost": 1,
+        "gameStarted": false,
+        "playable": false,
+        "uncensored": false
+      }
+    ]
+  },
+  "actions": {
+    "all": [
+      {
+        "action": 0,
+        "actionType": "SPELL",
+        "sourceId": 9,
+        "description": "",
+        "targetKeyToActions": [
+          {
+            "target": 4,
+            "action": 8,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 17,
+            "action": 9,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 19,
+            "action": 10,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 21,
+            "action": 11,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 23,
+            "action": 12,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 25,
+            "action": 13,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 27,
+            "action": 14,
+            "friendlyBattlefieldIndex": 0
+          }
+        ]
+      },
+      {
+        "action": 0,
+        "actionType": "SPELL",
+        "sourceId": 10,
+        "description": "",
+        "targetKeyToActions": [
+          {
+            "target": 17,
+            "action": 15,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 19,
+            "action": 16,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 21,
+            "action": 17,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 23,
+            "action": 18,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 25,
+            "action": 19,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 27,
+            "action": 20,
+            "friendlyBattlefieldIndex": 0
+          }
+        ]
+      },
+      {
+        "action": 21,
+        "actionType": "END_TURN",
+        "sourceId": 0,
+        "description": "Author ended their turn.",
+        "targetKeyToActions": []
+      },
+      {
+        "action": 7,
+        "actionType": "HERO_POWER",
+        "sourceId": 3,
+        "description": "Author played Neutral Hero Power.",
+        "targetKeyToActions": []
+      },
+      {
+        "action": 0,
+        "actionType": "PHYSICAL_ATTACK",
+        "sourceId": 12,
+        "description": "",
+        "targetKeyToActions": [
+          {
+            "target": 4,
+            "action": 0,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 17,
+            "action": 1,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 19,
+            "action": 2,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 21,
+            "action": 3,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 23,
+            "action": 4,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 25,
+            "action": 5,
+            "friendlyBattlefieldIndex": 0
+          },
+          {
+            "target": 27,
+            "action": 6,
+            "friendlyBattlefieldIndex": 0
+          }
+        ]
+      }
+    ]
+  }
+}

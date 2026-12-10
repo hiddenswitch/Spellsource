@@ -14,16 +14,22 @@ function uiTargets(handle: SpellsourceWebGLCanvasHandle) {
   const raw = (window as NativeWindow).__lastUnityWebComponentBridgeEvent;
   return ((typeof raw === "string" ? JSON.parse(raw) : raw)?.uiTargets ?? []) as NativeTarget[];
 }
-function point(canvas: HTMLCanvasElement, fx: number, fy: number, click: boolean) {
+function point(canvas: HTMLCanvasElement, fx: number, fy: number, click: boolean, touch = false) {
   const bounds = canvas.getBoundingClientRect();
   const event = {bubbles: true, clientX: bounds.left + bounds.width * fx, clientY: bounds.top + bounds.height * fy, button: 0};
+  if (touch && typeof Touch === "function") {
+    const finger = new Touch({identifier: 1, target: canvas, clientX: event.clientX, clientY: event.clientY});
+    canvas.dispatchEvent(new TouchEvent("touchstart", {bubbles: true, touches: [finger], changedTouches: [finger], targetTouches:[finger]}));
+    window.setTimeout(() => canvas.dispatchEvent(new TouchEvent("touchend", {bubbles: true, changedTouches:[finger]})), 100);
+    return;
+  }
   canvas.dispatchEvent(new MouseEvent("mousemove", event));
   if (click) {
     canvas.dispatchEvent(new MouseEvent("mousedown", {...event, buttons: 1}));
     window.setTimeout(() => canvas.dispatchEvent(new MouseEvent("mouseup", event)), 100);
   }
 }
-type Props = {message: {gameState: {entities: unknown[]}}; panel?: NativePanel} | {hierarchy: string};
+type Props = {message: {gameState: {entities: unknown[]}}; panel?: NativePanel; cast?: {source: number; target?: number}} | {hierarchy: string};
 
 export function NativeViewport(props: Props) {
   const {screenSize,pointerMode} = useNativeControls();
@@ -34,6 +40,7 @@ export function NativeViewport(props: Props) {
   const [ready, setReady] = useState(false);
   const message = "message" in props ? props.message : undefined;
   const panel = "message" in props ? props.panel : undefined;
+  const cast = "message" in props ? props.cast : undefined;
   const hierarchy = "hierarchy" in props ? props.hierarchy : undefined;
   useLayoutEffect(() => {
     const target = container.current!;
@@ -47,13 +54,18 @@ export function NativeViewport(props: Props) {
     setReady(false);
     let stableSince = 0;
     let lastInput = 0;
+    let castRequested = false;
     const timer = window.setInterval(() => {
       const state = player.current?.inspectUnityGameState();
       if (!state?.ok) return;
       const hand = (window as Window & {__spellsourceHandLayout?: {width: number; count: number; right: number}}).__spellsourceHandLayout;
+      const touch = pointerMode === "touch" || pointerMode === "auto" && !matchMedia("(hover: hover) and (pointer: fine)").matches;
+      const touchHand = touch && message && state.currentRoute === 12
+        ? uiTargets(player.current!).filter(t => t.parentName.endsWith("/Hand")) : [];
       const shown = message
         ? state.currentRoute === 12 && state.totalEntityCount === message.gameState.entities.length &&
-          (!state.localPlayer.handCount || Boolean(hand && hand.count === state.localPlayer.handCount && hand.right > hand.width / 2))
+          (!state.localPlayer.handCount || (touch ? touchHand.length === state.localPlayer.handCount && touchHand.some(t=>t.fx>.4) :
+            Boolean(hand && hand.count === state.localPlayer.handCount && hand.right > hand.width / 2)))
         : state.activeParticleCount > 0;
       if (!shown) { stableSince = 0; return; }
       stableSince ||= performance.now();
@@ -61,12 +73,19 @@ export function NativeViewport(props: Props) {
       const handle = player.current;
       const canvas = handle?.getCanvas();
       if (!handle || !canvas?.isConnected) return;
+      if (cast) {
+        if (!castRequested) {
+          handle.dispatchCommand({action: "play_recorded_cast", sourceId: cast.source, targetId: cast.target});
+          castRequested = true;
+        }
+        if (!(state.completedRecordedCasts && state.recordedCastVisible)) return;
+      }
       if (panel) {
         const targets = uiTargets(handle);
         const layout = (window as NativeWindow).__spellsourceHandLayout;
         const open = panel === "menu" ? targets.some(t => t.label === "RESUME") :
           panel === "graveyard" ? targets.some(t => t.name.includes("Back") && t.parentName.includes("Dialog")) :
-          panel === "edgeTooltip" ? Boolean(layout?.hovered) : (state.powerHistoryCount ?? 0) > 0;
+          panel === "edgeTooltip" ? (touch ? touchHand.some(t => t.fy < .55) : Boolean(layout?.hovered)) : (state.powerHistoryCount ?? 0) > 0;
         if (!open) {
           if (performance.now() - lastInput < 1600) return;
           lastInput = performance.now();
@@ -78,7 +97,8 @@ export function NativeViewport(props: Props) {
             const stone = targets.find(t => t.label === "Enemy Graveyard");
             point(canvas, stone?.fx ?? .505, stone?.fy ?? (layout?.expanded ? .19 : .084), true);
           }
-          if (panel === "edgeTooltip" && layout) {
+          if (panel === "edgeTooltip" && touch) point(canvas, .5, .97, true, true);
+          if (panel === "edgeTooltip" && !touch && layout) {
             const edge = targets.filter(t => t.parentName.endsWith("/Hand")).sort((a,b) => a.fx-b.fx)[0];
             if (edge) point(canvas, edge.fx, layout.expanded ? 1 - (layout.bottom+(layout.top-layout.bottom)*.65)/layout.height : edge.fy, false);
           }
@@ -89,7 +109,7 @@ export function NativeViewport(props: Props) {
       window.clearInterval(timer);
     }, 250);
     return () => window.clearInterval(timer);
-  }, [message, hierarchy, height, panel, pointerMode, screenSize]);
+  }, [message, hierarchy, height, panel, pointerMode, screenSize, cast?.source, cast?.target]);
   return <div style={{height:"100dvh",width:"100%",overflow:"auto"}}><div ref={container} data-native-ready={ready} data-pointer-mode={pointerMode} data-screen-size={screenSize} style={{width: preset?.width ?? "100%", height: preset?.height ?? "100dvh"}}>
     {height > 0 && (message ? <BattlefieldAuthoring previewPointerMode={pointerMode} ref={player} height={height} serverGameMessage={message} /> :
       <VfxAuthoring ref={player} height={height} hierarchyJson={hierarchy!} simulationTime={0.4} />)}
