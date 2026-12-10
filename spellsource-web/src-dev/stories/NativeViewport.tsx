@@ -49,12 +49,13 @@ export function NativeViewport(props: Props) {
     if (!preset || frame?.id !== "storybook-preview-iframe" || !pane) return;
     const {width, height} = preset;
     const previous = {width: frame.style.width, height: frame.style.height,
+      marginLeft: frame.style.marginLeft, marginRight: frame.style.marginRight,
       transform: frame.style.transform, transformOrigin: frame.style.transformOrigin};
     const fit = () => {
       const scale = Math.min(1, pane.clientWidth / width, pane.clientHeight / height);
       const left = Math.max(0, (pane.clientWidth - width * scale) / 2);
       Object.assign(frame.style, {width: `${width}px`, height: `${height}px`,
-        transformOrigin: "top left", transform: `translateX(${left}px) scale(${scale})`});
+        marginLeft: "0", marginRight: "0", transformOrigin: "top left", transform: `translateX(${left}px) scale(${scale})`});
     };
     fit();
     const observer = new ResizeObserver(fit);

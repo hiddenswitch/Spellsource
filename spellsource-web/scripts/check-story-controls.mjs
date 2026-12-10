@@ -31,7 +31,7 @@ export async function checkHandControls(browser, origin, output) {
       const fits = await page.locator("#storybook-preview-iframe").evaluate(node => {
         const device = node.getBoundingClientRect();
         const pane = node.parentElement.getBoundingClientRect();
-        return device.left >= pane.left-1 && device.top >= pane.top-1 && device.right <= pane.right+1 && device.bottom <= pane.bottom+1;
+        return Math.abs(device.left + device.right - pane.left - pane.right) <= 2 && device.left >= pane.left-1 && device.top >= pane.top-1 && device.right <= pane.right+1 && device.bottom <= pane.bottom+1;
       });
       assert.ok(fits, `entire ${screen} battlefield is visible with Controls open`);
       if (screen === "wide") await page.screenshot({path:output});
