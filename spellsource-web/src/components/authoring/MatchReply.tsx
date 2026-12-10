@@ -41,6 +41,7 @@ export default function MatchReply({ setup, label = playLabel(setup), replyId }:
 function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: string }) {
   const [connection, setConnection] = useState<Connection>();
   const [pending, setPending] = useState(false);
+  const [reconnectCount, setReconnectCount] = useState(0);
   const [resumeToken, setResumeToken] = useState("");
   const [error, setError] = useState("");
   const busy = useRef(false);
@@ -55,9 +56,10 @@ function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: s
     });
     if (signal?.aborted) return;
     if (body.operation === "resume_match" && [401, 403].includes(response.status)) {
+      setConnection(undefined);
       setResumeToken("");
       try { localStorage.removeItem(storageKey()); } catch { /* Storage can be disabled. */ }
-      return;
+      return false;
     }
     const data = await response.json();
     const seat = data.session ?? data.match;
@@ -69,6 +71,7 @@ function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: s
       try { localStorage.setItem(storageKey(), data.resumeToken); } catch { /* Storage can be disabled. */ }
     }
     setConnection({ playerKey: seat.playerKey, playerSecret: seat.playerSecret, accessToken: data.webglAccessToken });
+    return true;
   }
 
   useEffect(() => {
@@ -83,6 +86,21 @@ function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: s
       .finally(() => { if (!controller.signal.aborted) setPending(false); });
     return () => controller.abort();
   }, [identity, endpoint]);
+
+  async function reconnect() {
+    if (busy.current || !resumeToken) return;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    try {
+      if (await requestSeat({ operation: "resume_match", resumeToken })) setReconnectCount(count => count + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reconnect to this match.");
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
 
   async function play() {
     if (busy.current || pending) return;
@@ -103,12 +121,13 @@ function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: s
   }
 
   return <div className={studio.matchReply} aria-label="Playtest">
-    {connection ? <BattlefieldAuthoring key={resumeToken || connection.playerKey} live {...connection} /> :
+    {connection ? <BattlefieldAuthoring key={`${resumeToken || connection.playerKey}.${reconnectCount}`} live {...connection} onResumeMatch={resumeToken ? reconnect : undefined} /> :
       resumeToken ? pending && <small role="status">Connecting…</small> :
       <button type="button" disabled={pending} onClick={() => void play()}>
         <FiPlay aria-hidden /> {pending ? "Starting…" : label}
       </button>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{error} {!connection && resumeToken &&
+      <button type="button" disabled={pending} onClick={() => void reconnect()}>Reconnect to match</button>}</p>}
     {(connection || resumeToken) && <div className={studio.matchActions} role="group" aria-label="Match actions">
       <button type="button" title="Restart match" aria-label="Restart match" disabled={pending} onClick={() => void play()}>
         <FiRefreshCw aria-hidden />{!connection && !pending && " Restart match"}

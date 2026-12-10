@@ -1,0 +1,110 @@
+import { expect, type Page, test } from "@playwright/test";
+import { queryUnityGameState, queryUnityUiTargets, type UnityUiTargetSpec } from "./client";
+
+const staged = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
+const pathFor = (url: string) => staged ? url + "?buildId=" + encodeURIComponent(staged) : url;
+
+async function target(page: Page, predicate: (item: UnityUiTargetSpec) => boolean) {
+  await expect.poll(async () => (await queryUnityUiTargets(page)).some(predicate),
+    { timeout: 90_000, intervals: [300] }).toBe(true);
+  return (await queryUnityUiTargets(page)).find(predicate)!;
+}
+
+async function pointAt(page: Page, item: UnityUiTargetSpec) {
+  const canvas = page.locator("canvas").last();
+  await canvas.scrollIntoViewIfNeeded();
+  const bounds = (await canvas.boundingBox())!;
+  return { x: bounds.x + item.fx * bounds.width, y: bounds.y + item.fy * bounds.height };
+}
+
+async function click(page: Page, item: UnityUiTargetSpec) {
+  const point = await pointAt(page, item);
+  await page.mouse.click(point.x, point.y);
+}
+
+test("the Workshop menu keeps Escape and the end of a match inside the battlefield", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(pathFor("/try/spell_lightning_strike"));
+  await page.getByRole("button", { name: "Play this card" }).click();
+  await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
+  const hamburger = await target(page, item => item.name === "Button - Hamburger");
+  await click(page, hamburger);
+  await target(page, item => item.label === "CONCEDE MATCH");
+  expect((await queryUnityUiTargets(page)).some(item => item.label === "RETURN TO MAIN MENU")).toBe(false);
+  await page.locator("canvas").last().screenshot({ path: info.outputPath("workshop-menu.png") });
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await queryUnityUiTargets(page)).some(item => item.label === "RESUME")).toBe(false);
+  await page.keyboard.press("Escape");
+  expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
+  await click(page, hamburger);
+  await click(page, await target(page, item => item.label === "CONCEDE MATCH"));
+  await expect.poll(async () => {
+    const state = await queryUnityGameState(page);
+    return state?.isGameOver || state?.sessionPhase === "Ended";
+  }, { timeout: 20_000 }).toBe(true);
+  await page.keyboard.press("Escape");
+  expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
+  await page.locator("canvas").last().screenshot({ path: info.outputPath("workshop-after-exit-attempt.png") });
+});
+
+test("the standalone main menu retains its Friends action and native button faces", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
+  await page.goto(pathFor("/game"));
+  const guest = await target(page, item => /guest/i.test(item.name + " " + item.label));
+  await click(page, guest);
+  const friends = await target(page, item => /^Friends$/i.test(item.name) && /Friends/i.test(item.label));
+  expect((await queryUnityGameState(page))?.currentRoute).toBe(2);
+  const point = await pointAt(page, friends);
+  await page.mouse.move(point.x, point.y);
+  await page.locator("canvas").last().screenshot({ path: info.outputPath("standalone-menu-hover.png") });
+  await page.mouse.down();
+  try {
+    await page.locator("canvas").last().screenshot({ path: info.outputPath("standalone-menu-pressed.png") });
+  } finally {
+    await page.mouse.up();
+  }
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(11);
+  await click(page, await target(page, item => /Button - Back/.test(item.name)));
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(2);
+});
+
+for (const loss of [
+  { code: 1006, reason: "", message: "The connection to the game was interrupted." },
+  { code: 1012, reason: "maintenance", message: "The game service is undergoing maintenance." },
+]) {
+  test(`a game transport close (${loss.code}) explains the interruption and recovers the same seat`, async ({ page }) => {
+    let breakTransport: (() => Promise<void>) | undefined;
+    await page.routeWebSocket(/\/subscriptions(?:\?|$)/, socket => {
+      const server = socket.connectToServer();
+      socket.onMessage(message => {
+        const frame = JSON.parse(message.toString());
+        if (frame.type === "subscribe" && /\bgameMessages\s*\(/.test(frame.payload?.query || "")) {
+          breakTransport = () => socket.close({ code: loss.code, reason: loss.reason });
+        }
+        server.send(message);
+      });
+    });
+    let launches = 0;
+    page.on("request", req => {
+      if (req.url().endsWith("/api/authoring/share-play") && req.postDataJSON()?.operation === "start_shared_match") launches++;
+    });
+    const responseFor = (operation: string) => page.waitForResponse(res =>
+      res.url().endsWith("/api/authoring/share-play") && res.request().postDataJSON()?.operation === operation && res.ok());
+    await page.goto(pathFor("/try/spell_lightning_strike"));
+    const first = responseFor("start_shared_match");
+    await page.getByRole("button", { name: "Play this card" }).click();
+    const original = (await (await first).json()).session;
+    await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
+    const turn = (await queryUnityGameState(page))!.turnNumber;
+    expect(breakTransport).toBeDefined();
+    const restored = responseFor("resume_match");
+    await breakTransport!();
+    await expect(page.getByText(loss.message, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reconnect to match" })).toBeVisible();
+    const seat = (await (await restored).json()).session;
+    expect(seat.playerKey).toBe(original.playerKey);
+    await expect.poll(async () => (await queryUnityGameState(page))?.sessionPhase, { timeout: 90_000 }).toBe("Live");
+    expect((await queryUnityGameState(page))!.turnNumber).toBe(turn);
+    expect(launches).toBe(1);
+  });
+}
