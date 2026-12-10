@@ -28,11 +28,14 @@ export default async function cardImage(req: NextApiRequest, res: NextApiRespons
     card = await getPublicCatalogueCard(cardId);
   }
   if (!card) return res.status(404).end();
-  let png:Buffer;
-  try { png=await renderCardImage(card); }
-  catch { return res.setHeader("Cache-Control","no-store").setHeader("Retry-After","2").status(503).end(); }
+  let png: Buffer;
+  try {
+    png = await renderCardImage(card);
+  } catch {
+    return res.setHeader("Cache-Control", "no-store").setHeader("Retry-After", "2").status(503).end();
+  }
   const etag = '"' + createHash("sha256").update(png).digest("hex") + '"';
   res.setHeader("ETag", etag);
   if (req.headers["if-none-match"] === etag) return res.status(304).end();
-  return res.setHeader("Content-Type", "image/png").setHeader("Content-Length",png.byteLength).status(200).end(png);
+  return res.setHeader("Content-Type", "image/png").setHeader("Content-Length", png.byteLength).status(200).end(png);
 }

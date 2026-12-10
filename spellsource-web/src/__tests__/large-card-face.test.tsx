@@ -45,3 +45,9 @@ test("a worker failure is retryable, identical successes coalesce and a new draf
   expect(request).toHaveBeenCalledTimes(3);
   expect(JSON.parse(request.mock.calls[2][0]).entity.description).toBe("Deal 2 damage.");
 });
+
+test("checks the grid dimensions of inline sprite references before native rendering", async () => {
+  const base64Png = readFileSync(path.join(__dirname, "fixtures/native-hand-spark.png")).toString("base64");
+  const particleHierarchyJson = JSON.stringify({ root: { particleSystem: { renderer: { sprite: { base64Png, gridCols: 32, gridRows: 32 } } } } });
+  await expect(renderCardImage({ ...spark, art: { particleHierarchyJson } })).rejects.toThrow("Too many particle frames.");
+});

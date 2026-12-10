@@ -106,10 +106,30 @@ function checkParticleHierarchy(json: string) {
   };
   visit(spec.root, 0);
   if (!Array.isArray(spec.inlineTextures ?? []) || (spec.inlineTextures?.length ?? 0) > 8) throw new PreviewInputError("Too many particle textures.");
-  for (const tex of spec.inlineTextures ?? []) {
-    const png = Buffer.from(String(tex.base64Png ?? ""), "base64");
-    if (png.length < 24 || !png.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) || png.readUInt32BE(16) * png.readUInt32BE(20) > 1024 * 1024) throw new PreviewInputError("Invalid particle texture.");
-  }
+  // The native binding accepts sheets both in the top-level collection and in
+  // individual sprite references. Bound the decoded textures and frame count
+  // across both forms before passing the hierarchy to Unity.
+  let textures = 0;
+  let frames = 0;
+  const checkSheets = (value: unknown, depth: number) => {
+    if (!value || typeof value !== "object") return;
+    if (depth > 32) throw new PreviewInputError("Particle configuration is too deeply nested.");
+    const sheet = value as Record<string, unknown>;
+    if (sheet.base64Png) {
+      if (typeof sheet.base64Png !== "string" || ++textures > 8) throw new PreviewInputError("Too many particle textures.");
+      const png = Buffer.from(sheet.base64Png.replace(/^data:image\/png;base64,/, ""), "base64");
+      if (png.length < 24 || !png.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw new PreviewInputError("Invalid particle texture.");
+      const width = png.readUInt32BE(16),
+        height = png.readUInt32BE(20);
+      const cols = Number(sheet.gridCols || 1),
+        rows = Number(sheet.gridRows || 1);
+      if (!Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) || cols < 1 || rows < 1 || cols > width || rows > height || width * height > 1024 * 1024) throw new PreviewInputError("Invalid particle sheet dimensions.");
+      frames += cols * rows;
+      if (frames > 512) throw new PreviewInputError("Too many particle frames.");
+    }
+    for (const child of Object.values(sheet)) checkSheets(child, depth + 1);
+  };
+  checkSheets(spec, 0);
 }
 
 async function produce(card: AuthoringCardDesc, embeddedArt?: string) {
