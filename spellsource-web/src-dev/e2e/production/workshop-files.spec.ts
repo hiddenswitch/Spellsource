@@ -1,4 +1,5 @@
 import {createHash, randomInt, randomUUID} from "node:crypto";
+import {writeFile} from "node:fs/promises";
 import {expect, test, type Page} from "@playwright/test";
 
 // Run with WORKSHOP_E2E_FILES=1, WORKSHOP_E2E_USERNAME, WORKSHOP_E2E_PASSWORD and
@@ -93,7 +94,7 @@ test("a signed designer reopens private files and uses the recorded match replay
   await page.getByRole("button",{name:"Artifacts",exact:true}).click();
   const match=page.getByRole("button",{name:"Reference Match "+session.id.slice(0,8)+" in chat"});
   await match.click({timeout:90_000});
-  await chat(page,'Use search_workshop_artifacts to find the match I just started and read_workshop_artifact with materialize:true on the selected match. Use run_workspace_python to open the exported JSON. Print a single JSON object with fields "traceId" (the first span traceId), "spans" (each operation in telemetry.spans), and "catalogueVersion" (replay.catalogueVersion). Use actual file values.');
+  await chat(page,'Use search_workshop_artifacts to find the match I just started and read_workshop_artifact with materialize:true on the selected match. Use run_workspace_python to open the exported JSON. Print a single JSON object with fields "traceId" (the first span traceId), "spans" (each operation in telemetry.spans), "catalogueVersion" (replay.catalogueVersion), "seed" (str(replay.seed)), and "deckSizes" (the number of cardIds in each replay.deckCardIds entry). Use actual file values.');
   const traceId=session.id.replaceAll("-","");
   await expect.poll(async()=>(await messages(page,thread)).some(r=>r.status==="COMPLETE" &&
     r.partsJson.some(p=>p.toolName==="search_workshop_artifacts") &&
@@ -101,10 +102,19 @@ test("a signed designer reopens private files and uses the recorded match replay
     pythonOutput(r).includes(traceId) && pythonOutput(r).includes("workshop.match.start")),
     {timeout:300_000,intervals:[1500,3000]}).toBe(true);
   const row=(await messages(page,thread)).find(r=>pythonOutput(r).includes(traceId))!;
+  const traceOutput=pythonOutput(row).split("\n").map(line=>{
+    try { return JSON.parse(line); } catch { return null; }
+  }).find(value=>value?.traceId===traceId);
+  expect(traceOutput?.spans).toContain("workshop.match.start");
+  expect(traceOutput?.seed).toMatch(/^-?\d+$/);
+  expect(traceOutput?.deckSizes).toHaveLength(2);
+  for(const size of traceOutput.deckSizes) expect(size).toBeGreaterThan(0);
   const materialization=row.partsJson.find(p=>p.toolName==="read_workshop_artifact" && p.input?.materialize)!;
   const detail=(materialization.output?.result as {detail?:{workspacePath?:string}})?.detail;
   expect(detail?.workspacePath).toMatch(/^\/workspace\/artifacts\//);
   const proof={thread,project:posted.projectId,sessionId:session.id,traceId,sha256:createHash("sha256").update(bytes).digest("hex"),
     sourceMessage:source.id,artifactPath:detail!.workspacePath,workspaceOutput:pythonOutput(row)};
-  await info.attach("signed-workspace-proof",{body:Buffer.from(JSON.stringify(proof,null,2)),contentType:"application/json"});
+  const proofPath=info.outputPath("signed-workspace-proof.json");
+  await writeFile(proofPath,JSON.stringify(proof,null,2)+"\n");
+  await info.attach("signed-workspace-proof",{path:proofPath,contentType:"application/json"});
 });
