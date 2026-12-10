@@ -19,6 +19,15 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   }, { timeout: 90_000, intervals: [500] }).toBe(true);
   expect(launches).toBe(1);
   const canvas = page.getByTestId("spellsource-webgl-embedded-root").locator("canvas");
+  const frame = page.getByTestId("spellsource-webgl-embedded-root");
+  for (const width of [480, 1100]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect.poll(() => frame.evaluate(node => {
+      const drawing = node.querySelector("canvas")!.getBoundingClientRect();
+      return Math.max(Math.abs(node.clientHeight - drawing.height), Math.abs(node.clientWidth - drawing.width),
+        Math.abs(drawing.width * 9 / 16 - drawing.height));
+    })).toBeLessThan(2);
+  }
   await canvas.screenshot({ path: testInfo.outputPath("shared-card-battlefield.png") });
   const firstTurn = (await queryUnityGameState(page))!.turnNumber;
   await expect(async () => {
