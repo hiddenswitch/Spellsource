@@ -1201,7 +1201,7 @@ public final class AuthoringMatchManager {
 
 	// ─── Scenario, Rogue Encounter & Standard Context Builders ─────────────────
 
-	private static GameContext buildScenarioContext(
+	static GameContext buildScenarioContext(
 			String userId,
 			JsonObject scenarioJson,
 			CardCatalogue catalogue
@@ -1350,6 +1350,8 @@ public final class AuthoringMatchManager {
 				}
 				var card = catalogue.getCardById(cid);
 				if (card.getCardType() == CardType.MINION) {
+					card.setOwner(pid);
+					card.setId(logic.generateId());
 					Minion minion = card.minion();
 					if (logic.summon(pid, minion, card, -1, false)) {
 						minion.getAttributes().remove(Attribute.SUMMONING_SICKNESS);
