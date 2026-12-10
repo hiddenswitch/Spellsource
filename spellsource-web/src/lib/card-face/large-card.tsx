@@ -34,9 +34,17 @@ function particleFrame(card: FaceCard) {
   if (!isSpellPortrait(card) || !card.art?.particleHierarchyJson) return;
   try {
     const hierarchy = JSON.parse(card.art.particleHierarchyJson);
-    const texture = hierarchy.inlineTextures?.[0];
+    const emitter = hierarchy.root?.children?.[0]?.particleSystem ?? hierarchy.root?.particleSystem;
+    const assetPath = emitter?.textureSheetAnimation?.sprites?.[0]?.assetPath;
+    const name = typeof assetPath === "string" ? assetPath.replace(/^inline:\/\//, "") : undefined;
+    const textures = Array.isArray(hierarchy.inlineTextures) ? hierarchy.inlineTextures : [];
+    const texture = textures.find((item: { name?: string }) => item.name === name) ?? textures[0];
     if (typeof texture?.base64Png === "string" && texture.base64Png.startsWith("iVBORw0KGgo")) {
-      return { src: "data:image/png;base64," + texture.base64Png, cols: Math.max(1, Number(texture.gridCols) || 1), rows: Math.max(1, Number(texture.gridRows) || 1) };
+      const start = emitter?.main?.startColor?.color;
+      const stops = emitter?.colorOverLifetime?.color?.colorKeys;
+      const middle = Array.isArray(stops) && stops.length ? stops[Math.floor(stops.length / 2)]?.color : undefined;
+      const tint = (channel: keyof Color) => Math.max(0, Math.min(1, (start?.[channel] ?? 1) * (middle?.[channel] ?? 1)));
+      return { tint: { r: tint("r"), g: tint("g"), b: tint("b"), a: tint("a") }, src: "data:image/png;base64," + texture.base64Png, cols: Math.max(1, Number(texture.gridCols) || 1), rows: Math.max(1, Number(texture.gridRows) || 1) };
     }
   } catch {
     // Older drafts can contain an unfinished JSON hierarchy.
@@ -146,6 +154,7 @@ export function LargeCardFace({ card, portrait, scale = 2 }: { card: FaceCard; p
   const stats = cardStats(card as Parameters<typeof cardStats>[0]);
   const name = card.name || card.id || "";
   const rules = (card.description ?? "").replace(/<[^>]+>|[$#\[\]]/g, "");
+  const tintId = React.useId();
   const particle = particleFrame(card);
   const sprite = portrait === undefined ? spriteSource(card) : portrait;
   return (
@@ -158,7 +167,17 @@ export function LargeCardFace({ card, portrait, scale = 2 }: { card: FaceCard; p
       <path fill="#1d1e5f" d={art.stroke} />
       {particle ? (
         <svg x="12" y="26" width="78" height="79" viewBox="0 0 1 1">
-          <image xlinkHref={particle.src} width={particle.cols} height={particle.rows} preserveAspectRatio="none" imageRendering="pixelated" />
+          <defs>
+            <filter id={tintId} colorInterpolationFilters="sRGB">
+              <feComponentTransfer>
+                <feFuncR type="linear" slope={particle.tint.r} />
+                <feFuncG type="linear" slope={particle.tint.g} />
+                <feFuncB type="linear" slope={particle.tint.b} />
+                <feFuncA type="linear" slope={particle.tint.a} />
+              </feComponentTransfer>
+            </filter>
+          </defs>
+          <image filter={`url(#${tintId})`} xlinkHref={particle.src} width={particle.cols} height={particle.rows} preserveAspectRatio="none" imageRendering="pixelated" />
         </svg>
       ) : (
         sprite && <image xlinkHref={sprite} x="12" y="26" width="78" height="79" preserveAspectRatio="xMidYMid meet" imageRendering="pixelated" />
