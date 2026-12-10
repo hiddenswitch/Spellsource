@@ -64,7 +64,7 @@ export const NineDecks: Story={render:()=> <DeckReplies decks={cards.map(c=>({
   id:c.cardKey,name:c.cardDesc.name+" deck",cards:[{cardId:c.cardKey,count:2,cardDesc:c.cardDesc}],
 }))}/>};
 export const AttachedDraft: Story={...AttachmentAndComposer,play:async({canvasElement})=>{
-  const chooser=await within(canvasElement).findByRole("button",{name:"Attach reference image"});
+  const chooser=await within(canvasElement).findByRole("button",{name:"Attach file"});
   const blob=await (await fetch(art)).blob();
   const transfer=new DataTransfer();
   transfer.items.add(new File([blob],"beruel-reference.png",{type:"image/png"}));

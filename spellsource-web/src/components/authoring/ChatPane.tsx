@@ -1,5 +1,6 @@
 import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
+import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
 import dynamic from "next/dynamic";
@@ -28,7 +29,7 @@ import {
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
 import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} from "../../lib/authoring-artifact-reference";
-import { uploadChatImage, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
+import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
@@ -46,32 +47,37 @@ export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
 
 const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
-class UserImageAttachments extends SimpleImageAttachmentAdapter {
-  override accept = [...uploadMediaTypes, artifactReferenceMediaType].join(",");
+class ChatAttachments extends SimpleImageAttachmentAdapter {
+  override accept = [...acceptedUploads, artifactReferenceMediaType].join(",");
+  override async add({file}: {file:File}) {
+    const pending = await super.add({file});
+    return {...pending, type:uploadMediaTypes.includes(chatFileType(file) || "") ? "image" : "file"};
+  }
   override async send(attachment: PendingAttachment, options?: {signal?: AbortSignal}) {
-    const uploaded = await uploadChatImage(attachment.file, options?.signal);
+    const uploaded = await uploadChatFile(attachment.file, options?.signal);
     return {...attachment, ...uploaded, status: {type: "complete" as const}};
   }
 }
-const imageAttachments = new UserImageAttachments();
+const imageAttachments = new ChatAttachments();
 
 function AttachmentChip({editable = false}: {editable?: boolean}) {
   const attachment = useAuiState(s => s.attachment);
   const [local, setLocal] = useState<string>();
   useEffect(() => {
-    if (!attachment.file) { setLocal(undefined); return; }
+    if (!attachment.file || attachment.type !== "image") { setLocal(undefined); return; }
     const objectUrl = URL.createObjectURL(attachment.file);
     setLocal(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
-  }, [attachment.file]);
+  }, [attachment.file,attachment.type]);
   const image = attachment.content?.find(p => p.type === "image")?.image;
   const stored = typeof image === "string" && uploadedFile(image);
   const src = local || (stored ? uploadUrl(stored.owner, stored.name) :
     typeof image === "string" && /^data:image\/(png|jpeg|webp|gif);base64,/.test(image) ? image : undefined);
   return <AttachmentPrimitive.Root className={editable ? studio.attachment : studio.sentAttachment}>
     {src && <img src={src} alt={attachment.name} />}
+    {attachment.type === "file" && <FiFileText aria-hidden/>}
     <AttachmentPrimitive.Name />
-    {editable && <AttachmentPrimitive.Remove aria-label={attachment.type === "artifact" ? "Remove "+attachment.name : "Remove image"}>×</AttachmentPrimitive.Remove>}
+    {editable && <AttachmentPrimitive.Remove aria-label={attachment.type === "image" ? "Remove image" : "Remove "+attachment.name}>×</AttachmentPrimitive.Remove>}
   </AttachmentPrimitive.Root>;
 }
 function ComposerAttachment() { return <AttachmentChip editable />; }
@@ -152,7 +158,7 @@ function FirstMessage({projectId}: {projectId: string}) {
     if (message === null) return;
     sessionStorage.removeItem(key);
     const imagesKey = key + ":images";
-    const images = JSON.parse(sessionStorage.getItem(imagesKey) || "[]") as Awaited<ReturnType<typeof uploadChatImage>>[];
+    const images = JSON.parse(sessionStorage.getItem(imagesKey) || "[]") as Awaited<ReturnType<typeof uploadChatFile>>[];
     sessionStorage.removeItem(imagesKey);
     const stored = JSON.parse(sessionStorage.getItem(key + ":references") || "[]") as unknown[];
     sessionStorage.removeItem(key + ":references");
@@ -523,7 +529,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
             <ComposerPrimitive.Input data-workshop-composer placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
             <div className={navigation.composerActions}>
               {tools}
-              <ComposerPrimitive.AddAttachment aria-label="Attach reference image" title="Attach image"><FiImage /></ComposerPrimitive.AddAttachment>
+              <ComposerPrimitive.AddAttachment aria-label="Attach file" title="Attach image or document"><FiImage /></ComposerPrimitive.AddAttachment>
               <ComposerPrimitive.Send className={navigation.send} aria-label="Send message" title="Send message"><FiArrowUp /></ComposerPrimitive.Send>
             </div>
           </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>

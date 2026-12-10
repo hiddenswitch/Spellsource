@@ -1,7 +1,8 @@
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
+import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiX} from "@react-icons/all-files/fi/FiX";
-import {uploadChatImage, uploadLimit, uploadMediaTypes} from "../../lib/authoring-uploads";
+import {uploadChatFile, uploadLimit, acceptedUploads, chatFileType, uploadMediaTypes} from "../../lib/authoring-uploads";
 import navigation from "../../components/authoring/AuthoringNavigation.module.css";
 import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
@@ -20,13 +21,13 @@ const AuthoringHubPage: React.FC = () => {
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   useEffect(() => {
-    const urls = files.map(file => URL.createObjectURL(file));
+    const urls = files.map(file => uploadMediaTypes.includes(file.type) ? URL.createObjectURL(file) : "");
     setPreviews(urls);
-    return () => urls.forEach(url => URL.revokeObjectURL(url));
+    return () => urls.filter(Boolean).forEach(url => URL.revokeObjectURL(url));
   }, [files]);
   function addImages(selected: File[]) {
-    if (selected.some(file => !uploadMediaTypes.includes(file.type) || file.size > uploadLimit)) {
-      setErrorMsg("Choose PNG, JPEG, GIF or WebP images under 8 MB.");
+    if (selected.some(file => !chatFileType(file) || file.size > uploadLimit)) {
+      setErrorMsg("Choose a PNG, JPEG, GIF, WebP, TXT, Markdown, JSON or CSV file under 8 MB.");
       return;
     }
     setErrorMsg(null);
@@ -45,7 +46,7 @@ const AuthoringHubPage: React.FC = () => {
     setCreating(true);
     setErrorMsg(null);
     try {
-      const images = await Promise.all(files.map(file => uploadChatImage(file)));
+      const images = await Promise.all(files.map(file => uploadChatFile(file)));
       const res = await fetch("/api/authoring/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -83,17 +84,17 @@ const AuthoringHubPage: React.FC = () => {
             <button type="button" aria-label={`Remove ${ref.title}`} disabled={creating} onClick={()=>history?.removeReference(ref.artifactId)}><FiX /></button>
           </span>)}
           {files.map((file,index)=><span className={studio.attachment} key={index}>
-            {previews[index] && <img src={previews[index]} alt={file.name}/>}
-            <button type="button" className={navigation.iconButton} aria-label={"Remove "+file.name} title="Remove image" disabled={creating}
+            {previews[index] ? <img src={previews[index]} alt={file.name}/> : <><FiFileText aria-hidden/>{file.name}</>}
+            <button type="button" className={navigation.iconButton} aria-label={"Remove "+file.name} title="Remove file" disabled={creating}
               onClick={()=>setFiles(current=>current.filter((_,i)=>i!==index))}><FiX /></button>
           </span>)}
           <textarea data-workshop-composer ref={composer} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
           <div className={navigation.composerActions}>
             {status==="authenticated" && <>
-              <input hidden type="file" multiple ref={picker} accept={uploadMediaTypes.join(",")} onChange={e=>{
+              <input hidden type="file" multiple ref={picker} accept={acceptedUploads.join(",")} onChange={e=>{
                 addImages(Array.from(e.target.files || [])); e.target.value="";
               }}/>
-              <button type="button" aria-label="Attach reference image" title="Attach image" disabled={creating} onClick={()=>picker.current?.click()}><FiImage /></button>
+              <button type="button" aria-label="Attach file" title="Attach image or document" disabled={creating} onClick={()=>picker.current?.click()}><FiImage /></button>
             </>}
             {status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length && !references.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
         </form>

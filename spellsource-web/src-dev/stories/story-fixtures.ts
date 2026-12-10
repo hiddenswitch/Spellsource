@@ -56,6 +56,11 @@ export function startStoryFixtures() {
     }),
     http.get("/api/authoring/projects",()=>HttpResponse.json({threads:[{id:"index-spark",projectId:"workshop",projectTitle:"Workshop",title:"Index Spark"}]})),
     http.get("/api/authoring/uploads",()=>fetch(art)),
+    http.post("/api/authoring/uploads",({request})=>{
+      const name = new URL(request.url).searchParams.get("filename") || "reference.png";
+      return HttpResponse.json({url:"/api/authoring/uploads?owner="+owner+"&name="+"a".repeat(64)+"-"+encodeURIComponent(name),
+        mediaType:request.headers.get("Content-Type") || "image/png"});
+    }),
     http.get("/api/authoring/stream-resume",({request})=>HttpResponse.json({events:[],messages:new URL(request.url).searchParams.get("threadId") === "restored-reference" ? [{
       role:"user",id:"sent-reference",status:"COMPLETE",partsJson:[
         {type:"text",text:"Use this sprite."},
