@@ -45,6 +45,11 @@ test("the Workshop menu keeps Escape and the end of a match inside the battlefie
     return state?.isGameOver || state?.sessionPhase === "Ended";
   }, { timeout: 20_000 }).toBe(true);
   await click(page, await target(page, item => /^home$/i.test(item.label)));
+  // The native Home button debounces navigation for 200ms.
+  for (let frame = 0; frame < 8; frame++) {
+    await page.waitForTimeout(100);
+    expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
+  }
   await page.keyboard.press("Escape");
   expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
   await page.locator("canvas").last().screenshot({ path: info.outputPath("workshop-after-exit-attempt.png") });
