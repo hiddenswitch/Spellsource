@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { FiPlay } from "@react-icons/all-files/fi/FiPlay";
 import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
 import type { AuthoringLiveSession } from "../../lib/authoring-types";
@@ -26,32 +27,73 @@ function playLabel(setup: MatchSetup) {
   return "Play";
 }
 
-export default function MatchReply({ setup, label = playLabel(setup) }: { setup: MatchSetup; label?: string }) {
+interface MatchReplyProps {
+  setup: MatchSetup;
+  label?: string;
+  replyId?: string;
+}
+
+export default function MatchReply({ setup, label = playLabel(setup), replyId }: MatchReplyProps) {
+  const identity = replyId ?? JSON.stringify(setup);
+  return <MatchPlayer key={identity} identity={identity} setup={setup} label={label} />;
+}
+
+function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: string }) {
   const [connection, setConnection] = useState<Connection>();
   const [pending, setPending] = useState(false);
+  const [resumeToken, setResumeToken] = useState("");
   const [error, setError] = useState("");
   const busy = useRef(false);
+  const shared = setup.kind === "shared-card" || setup.kind === "shared-snapshot";
+  const endpoint = shared ? "/api/authoring/share-play" : "/api/authoring/projects";
+  const storageKey = () => "spellsource.match." + location.pathname + "." + identity;
+
+  async function requestSeat(body: Record<string, unknown>, signal?: AbortSignal) {
+    const response = await fetch(endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal,
+    });
+    if (signal?.aborted) return;
+    if (body.operation === "resume_match" && [401, 403].includes(response.status)) {
+      setResumeToken("");
+      try { localStorage.removeItem(storageKey()); } catch { /* Storage can be disabled. */ }
+      return;
+    }
+    const data = await response.json();
+    const seat = data.session ?? data.match;
+    if (!response.ok || !seat || (!seat.playerKey && !seat.serverGameId) || !data.webglAccessToken)
+      throw new Error(data.error || "The battlefield could not connect to this match.");
+    if (signal?.aborted) return;
+    if (data.resumeToken) {
+      setResumeToken(data.resumeToken);
+      try { localStorage.setItem(storageKey(), data.resumeToken); } catch { /* Storage can be disabled. */ }
+    }
+    setConnection({ playerKey: seat.playerKey, playerSecret: seat.playerSecret, accessToken: data.webglAccessToken });
+  }
+
+  useEffect(() => {
+    let token: string | null;
+    try { token = localStorage.getItem(storageKey()); } catch { return; }
+    if (!token) return;
+    const controller = new AbortController();
+    setResumeToken(token);
+    setPending(true);
+    requestSeat({ operation: "resume_match", resumeToken: token }, controller.signal)
+      .catch(err => { if (!controller.signal.aborted) setError(err.message || "Could not restore this match."); })
+      .finally(() => { if (!controller.signal.aborted) setPending(false); });
+    return () => controller.abort();
+  }, [identity, endpoint]);
 
   async function play() {
-    if (busy.current) return;
+    if (busy.current || pending) return;
     busy.current = true;
     setPending(true);
     setError("");
-    const shared = setup.kind === "shared-card" || setup.kind === "shared-snapshot";
     const operation = setup.kind === "shared-card" ? "start_shared_match"
       : setup.kind === "shared-snapshot" ? "play_snapshot"
       : setup.kind === "constructed" ? "start_constructed_bot_match" : "start_match";
     try {
-      const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...setup, operation, webgl: true }),
-      });
-      const data = await response.json();
-      const seat = data.session ?? data.match;
-      if (!response.ok || !seat || (!seat.playerKey && !seat.serverGameId) || !data.webglAccessToken) {
-        throw new Error(data.error || "The battlefield could not connect to this match.");
-      }
-      setConnection({ playerKey: seat.playerKey, playerSecret: seat.playerSecret, accessToken: data.webglAccessToken });
+      await requestSeat({ ...setup, operation, webgl: true, previousResumeToken: resumeToken || undefined });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -61,10 +103,16 @@ export default function MatchReply({ setup, label = playLabel(setup) }: { setup:
   }
 
   return <div className={studio.matchReply} aria-label="Playtest">
-    {connection ? <BattlefieldAuthoring live {...connection} /> :
+    {connection ? <BattlefieldAuthoring key={resumeToken || connection.playerKey} live {...connection} /> :
+      resumeToken ? pending && <small role="status">Connecting…</small> :
       <button type="button" disabled={pending} onClick={() => void play()}>
         <FiPlay aria-hidden /> {pending ? "Starting…" : label}
       </button>}
     {error && <p role="alert">{error}</p>}
+    {(connection || resumeToken) && <div className={studio.matchActions} role="group" aria-label="Match actions">
+      <button type="button" title="Restart match" aria-label="Restart match" disabled={pending} onClick={() => void play()}>
+        <FiRefreshCw aria-hidden />{!connection && !pending && " Restart match"}
+      </button>
+    </div>}
   </div>;
 }
