@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
@@ -16,6 +17,7 @@ interface Connection {
   playerKey?: string;
   playerSecret?: string;
   accessToken: string;
+  matchId?: string;
 }
 
 function playLabel(setup: MatchSetup) {
@@ -37,105 +39,180 @@ interface MatchReplyProps {
   replyId?: string;
 }
 
-export default function MatchReply({ setup, label = playLabel(setup), replyId }: MatchReplyProps) {
-  const identity = replyId ?? JSON.stringify(setup);
-  return <MatchPlayer key={identity} identity={identity} setup={setup} label={label} />;
+type Reply = { identity: string; setup: MatchSetup };
+type Seat = { key: string; connection: Connection; reply: Reply; attempt: number };
+type RequestKind = "start" | "resume";
+
+const MatchPlayerContext = createContext<{
+  keyFor: (reply: Reply) => string;
+  seat?: Seat;
+  pending?: string;
+  error?: {key: string; message: string};
+  receipt: (reply: Reply) => string;
+  request: (reply: Reply, kind: RequestKind) => void;
+  register: (reply: Reply, slot: HTMLDivElement) => () => void;
+} | null>(null);
+
+function stored(key: string) {
+  try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
 }
 
-function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: string }) {
-  const [connection, setConnection] = useState<Connection>();
-  const [pending, setPending] = useState(false);
-  const [reconnectCount, setReconnectCount] = useState(0);
-  const [resumeToken, setResumeToken] = useState("");
-  const [error, setError] = useState("");
-  const busy = useRef(false);
-  const shared = setup.kind === "shared-card" || setup.kind === "shared-snapshot";
-  const endpoint = shared ? "/api/authoring/share-play" : "/api/authoring/projects";
-  const storageKey = () => "spellsource.match." + location.pathname + "." + identity;
+function remember(key: string, value: string) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch { /* A private window can still play using its in-memory seat. */ }
+}
 
-  async function requestSeat(body: Record<string, unknown>, signal?: AbortSignal) {
-    const response = await fetch(endpoint, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body), signal,
-    });
-    if (signal?.aborted) return;
-    if (body.operation === "resume_match" && [401, 403].includes(response.status)) {
-      setConnection(undefined);
-      setResumeToken("");
-      try { localStorage.removeItem(storageKey()); } catch { /* Storage can be disabled. */ }
-      return false;
-    }
-    const data = await response.json();
-    const seat = data.session ?? data.match;
-    if (!response.ok || !seat || (!seat.playerKey && !seat.serverGameId) || !data.webglAccessToken)
-      throw new Error(data.error || "The battlefield could not connect to this match.");
-    if (signal?.aborted) return;
-    if (data.resumeToken) {
-      setResumeToken(data.resumeToken);
-      try { localStorage.setItem(storageKey(), data.resumeToken); } catch { /* Storage can be disabled. */ }
-    }
-    setConnection({ playerKey: seat.playerKey, playerSecret: seat.playerSecret, accessToken: data.webglAccessToken });
-    return true;
-  }
+export function MatchPlayerProvider({children, scope = ""}: {children: ReactNode; scope?: string}) {
+  const [seat, setSeat] = useState<Seat>();
+  const [pending, setPending] = useState<string>();
+  const [error, setError] = useState<{key: string; message: string}>();
+  const [host, setHost] = useState<HTMLDivElement>();
+  const parking = useRef<HTMLDivElement>(null);
+  const slots = useRef(new Map<string, HTMLDivElement>());
+  const receipts = useRef(new Map<string, string>());
+  const selected = useRef(new Map<string, string>());
+  const activeSeat = useRef<Seat | undefined>(undefined);
+  const busy = useRef<AbortController | undefined>(undefined);
+  const keyFor = useCallback((reply: Reply) => "spellsource.match." + location.pathname + "." + reply.identity, []);
+  const scopeKey = useCallback(() => "spellsource.active-match." + location.pathname + "." + scope, [scope]);
+  const receipt = useCallback((reply: Reply) => receipts.current.get(keyFor(reply)) ?? stored(keyFor(reply)), [keyFor]);
 
-  useEffect(() => {
-    let token: string | null;
-    try { token = localStorage.getItem(storageKey()); } catch { return; }
-    if (!token) return;
+  const request = useCallback(async (reply: Reply, kind: RequestKind) => {
+    if (busy.current) return;
+    const key = keyFor(reply);
+    const token = receipt(reply);
+    const selection = scopeKey();
+    if (kind === "resume" && !token) return;
     const controller = new AbortController();
-    setResumeToken(token);
-    setPending(true);
-    requestSeat({ operation: "resume_match", resumeToken: token }, controller.signal)
-      .catch(err => { if (!controller.signal.aborted) setError(err.message || "Could not restore this match."); })
-      .finally(() => { if (!controller.signal.aborted) setPending(false); });
-    return () => controller.abort();
-  }, [identity, endpoint]);
-
-  async function reconnect() {
-    if (busy.current || !resumeToken) return;
-    busy.current = true;
-    setPending(true);
-    setError("");
-    try {
-      if (await requestSeat({ operation: "resume_match", resumeToken })) setReconnectCount(count => count + 1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not reconnect to this match.");
-    } finally {
-      busy.current = false;
-      setPending(false);
-    }
-  }
-
-  async function play() {
-    if (busy.current || pending) return;
-    busy.current = true;
-    setPending(true);
-    setError("");
+    busy.current = controller;
+    setPending(key);
+    setError(undefined);
+    const setup = reply.setup;
+    const shared = setup.kind === "shared-card" || setup.kind === "shared-snapshot";
     const operation = setup.kind === "shared-card" ? "start_shared_match"
       : setup.kind === "shared-snapshot" ? "play_snapshot"
       : setup.kind === "constructed" ? "start_constructed_bot_match" : "start_match";
     try {
-      await requestSeat({ ...setup, operation, webgl: true, previousResumeToken: resumeToken || undefined });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
+        method: "POST", headers: {"Content-Type":"application/json"}, signal: controller.signal,
+        body: JSON.stringify(kind === "resume" ? {operation:"resume_match", resumeToken:token}
+          : {...setup, operation, webgl:true, previousResumeToken:token || undefined}),
+      });
+      if (controller.signal.aborted) return;
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      const next = data.session ?? data.match;
+      if (!response.ok || !next || (!next.playerKey && !next.serverGameId) || !data.webglAccessToken) {
+        if (kind === "resume" && [401, 403, 410].includes(response.status)) {
+          receipts.current.delete(key);
+          remember(key, "");
+          if (activeSeat.current?.key === key) {
+            activeSeat.current = {...activeSeat.current, key: ""};
+            setSeat(activeSeat.current);
+          }
+        }
+        throw new Error(data.error || "The battlefield could not connect to this match.");
+      }
+      if (data.resumeToken) {
+        receipts.current.set(key, data.resumeToken);
+        remember(key, data.resumeToken);
+      }
+      selected.current.set(selection, key);
+      remember(selection, key);
+      const nextSeat = {key, reply, connection:{playerKey:next.playerKey, playerSecret:next.playerSecret,
+        matchId:String(next.serverGameId ?? next.gameId ?? next.playerKey), accessToken:data.webglAccessToken},
+        attempt:(activeSeat.current?.attempt ?? 0) + 1};
+      activeSeat.current = nextSeat;
+      if (!host) setHost(document.createElement("div"));
+      setSeat(nextSeat);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError({key, message: cause instanceof Error ? cause.message : String(cause)});
     } finally {
-      busy.current = false;
-      setPending(false);
+      if (busy.current === controller) {
+        busy.current = undefined;
+        setPending(undefined);
+      }
     }
-  }
+  }, [host, keyFor, receipt, scopeKey]);
 
-  return <div className={studio.matchReply} data-ready={!connection && !resumeToken || undefined} aria-label="Playtest">
-    {connection ? <BattlefieldAuthoring key={connection.playerKey || identity} resumeAttempt={reconnectCount} live {...connection} onResumeMatch={resumeToken ? reconnect : undefined} /> :
-      resumeToken ? pending && <small role="status">Connecting…</small> :
-      <button className={studio.startMatch} type="button" disabled={pending} onClick={() => void play()}>
-        <IoPlayCircleOutline size={17} aria-hidden /> {pending ? "Starting…" : label}
-      </button>}
-    {error && <p role="alert">{error} {resumeToken &&
-      <button type="button" disabled={pending} onClick={() => void reconnect()}>Reconnect to match</button>}</p>}
-    {(connection || resumeToken) && <div className={studio.matchActions} role="group" aria-label="Match actions">
-      <button type="button" title="Restart match" aria-label="Restart match" disabled={pending} onClick={() => void play()}>
-        <FiRefreshCw aria-hidden />{!connection && !pending && " Restart match"}
-      </button>
+  // Keep register stable across renders. A streamed reply may remount while its seat is already live.
+  const latestRequest = useRef(request);
+  latestRequest.current = request;
+  const register = useCallback((reply: Reply, slot: HTMLDivElement) => {
+    const key = keyFor(reply);
+    slots.current.set(key, slot);
+    if (activeSeat.current?.key === key && host) slot.appendChild(host);
+    const selection = scopeKey();
+    let mounted = true;
+    queueMicrotask(() => {
+      if (!mounted || activeSeat.current?.key === key || !receipt(reply)) return;
+      const preferred = selected.current.get(selection) ?? stored(selection);
+      // Older receipts predate the active-reply marker. Pick one reproducibly, once.
+      if (preferred && preferred !== key) return;
+      selected.current.set(selection, key);
+      void latestRequest.current(reply, "resume");
+    });
+    return () => {
+      mounted = false;
+      if (slots.current.get(key) === slot) slots.current.delete(key);
+      if (host?.parentNode === slot && parking.current) parking.current.appendChild(host);
+    };
+  }, [host, keyFor, receipt, scopeKey]);
+
+  useLayoutEffect(() => {
+    if (!host) return;
+    const slot = seat && slots.current.get(seat.key);
+    (slot ?? parking.current)?.appendChild(host);
+  }, [host, seat]);
+
+  useEffect(() => () => {
+    busy.current?.abort();
+    busy.current = undefined;
+  }, []);
+
+  return <MatchPlayerContext.Provider value={{keyFor, seat, pending, error, receipt, request, register}}>
+    {children}
+    <div hidden ref={parking} />
+    {host && seat && createPortal(<BattlefieldAuthoring live {...seat.connection} resumeAttempt={seat.attempt}
+      onResumeMatch={receipt(seat.reply) ? () => { if (slots.current.has(seat.key)) void request(seat.reply, "resume"); } : undefined} />, host)}
+  </MatchPlayerContext.Provider>;
+}
+
+export default function MatchReply(props: MatchReplyProps) {
+  return useContext(MatchPlayerContext) ? <MatchPlayer {...props} /> :
+    <MatchPlayerProvider><MatchPlayer {...props} /></MatchPlayerProvider>;
+}
+
+function MatchPlayer({setup, replyId, label = playLabel(setup)}: MatchReplyProps) {
+  const {keyFor, seat, pending, error, request, receipt, register} = useContext(MatchPlayerContext)!;
+  const identity = replyId ?? JSON.stringify(setup);
+  const reply = {identity, setup};
+  const props = useRef(reply);
+  props.current = reply;
+  const slot = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+  useLayoutEffect(() => {
+    setMounted(true);
+    return register(props.current, slot.current!);
+  }, [identity, register]);
+  const key = mounted ? keyFor(reply) : "";
+  const token = mounted && receipt(reply);
+  const active = Boolean(key && seat?.key === key);
+  const waiting = Boolean(key && pending === key);
+  return <div className={studio.matchReply} data-ready={!active || undefined} aria-label="Playtest">
+    <div ref={slot} />
+    {!active && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
+      title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match · ${label}` : undefined}
+      onClick={() => void request(reply, token ? "resume" : "start")}>
+      <IoPlayCircleOutline size={17} aria-hidden /> {waiting ? "Connecting…" : label}
+    </button>}
+    {error?.key === key && <p role="alert">{error.message} {token &&
+      <button type="button" disabled={Boolean(pending)} onClick={() => void request(reply, "resume")}>Reconnect to match</button>}</p>}
+    {(active || token) && <div className={studio.matchActions} role="group" aria-label="Match actions">
+      <button type="button" title="Restart match" aria-label="Restart match" disabled={Boolean(pending)}
+        onClick={() => void request(reply, "start")}><FiRefreshCw aria-hidden /></button>
     </div>}
   </div>;
 }

@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import MatchReply, { type MatchSetup } from "../../components/authoring/MatchReply";
+import MatchReply, { MatchPlayerProvider, type MatchSetup } from "../../components/authoring/MatchReply";
 
 jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
   BattlefieldAuthoring: (props: { playerKey: string; accessToken: string }) =>
@@ -94,5 +94,50 @@ test("refresh resumes only the existing reply and Restart explicitly replaces it
     await act(async () => root.unmount());
     localStorage.clear();
     global.fetch = previousFetch;
+  }
+});
+
+test("two saved match replies move the same canvas and reload only the selected game", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  const previous = global.fetch;
+  const calls: {operation: string; resumeToken?: string; projectId?: string}[] = [];
+  global.fetch = jest.fn(async (_url, options) => {
+    const request = JSON.parse(String(options?.body));
+    calls.push(request);
+    const seat = request.resumeToken ?? request.projectId;
+    return {ok:true, json:async()=>({session:{playerKey:seat},webglAccessToken:"token",resumeToken:seat})};
+  }) as unknown as typeof fetch;
+  const node = document.createElement("div");
+  let root = createRoot(node);
+  const replies = <React.StrictMode><MatchPlayerProvider scope="room">
+    {["one","two"].map(id=><MatchReply key={id} setup={{projectId:id,expectedBaseRevisionId:"r",mode:"BOT"}} replyId={id} label={id}/>)}
+  </MatchPlayerProvider></React.StrictMode>;
+  try {
+    await act(async()=>root.render(replies));
+    const click = async (text:string) => {
+      const button = [...node.querySelectorAll("button")].find(el=>el.textContent?.trim() === text)!;
+      await act(async()=>button.click());
+    };
+    await click("one");
+    const canvas = node.querySelector("canvas");
+    await click("two");
+    expect(node.querySelectorAll("canvas")).toHaveLength(1);
+    expect(node.querySelector("canvas")).toBe(canvas);
+    expect(canvas?.closest('[aria-label="Playtest"]')).toBe(node.querySelectorAll('[aria-label="Playtest"]')[1]);
+    await click("one");
+    expect(node.querySelector("canvas")).toBe(canvas);
+    expect(canvas?.getAttribute("aria-label")).toBe("one");
+    expect(calls.map(r=>r.operation)).toEqual(["start_match","start_match","resume_match"]);
+    await act(async()=>root.unmount());
+    root = createRoot(node);
+    await act(async()=>root.render(replies));
+    expect(calls.slice(3)).toEqual([{operation:"resume_match",resumeToken:"one"}]);
+    expect(node.querySelectorAll("canvas")).toHaveLength(1);
+    expect(node.querySelector("canvas")?.getAttribute("aria-label")).toBe("one");
+  } finally {
+    await act(async()=>root.unmount());
+    localStorage.clear();
+    global.fetch = previous;
   }
 });
