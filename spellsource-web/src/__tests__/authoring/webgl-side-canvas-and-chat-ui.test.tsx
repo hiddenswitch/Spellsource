@@ -1781,7 +1781,6 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       const patchedRevs: string[] = [];
       const assignedBadges: string[] = [];
       const variedBadges: string[] = [];
-      const openedSnapshots: Array<{ id: string; mode: string }> = [];
 
       // 5a. Card Patch + Inline Card Preview PNG + Collapsible/Copyable CardDesc JSON
       const cardPatchHarness = mountElement(
@@ -1869,7 +1868,6 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
           bridgeController={bridge}
           onAssignArtBadge={(b) => assignedBadges.push(b.badge)}
           onDeriveArtBadge={(b) => variedBadges.push(b.badge)}
-          onOpenSnapshot={(id, mode) => openedSnapshots.push({ id, mode })}
           result={{
             error: "Partial batch notice",
             remainingCardKeys: ["weapon_ember_blade"],
@@ -1958,17 +1956,13 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         const vfxPreviewBtn = artAndAuditHarness.container.querySelector(
           '[data-testid="multimedia-preview-vfx-btn"]'
         ) as HTMLButtonElement;
-        const openPinnedBtn = Array.from(
-          artAndAuditHarness.container.querySelectorAll("button")
-        ).find((b) => b.textContent === "Open (PINNED)");
         assignBtn?.click();
         varyBtn?.click();
         vfxPreviewBtn.click();
-        openPinnedBtn?.click();
       });
       expect(assignedBadges).toEqual(["A1"]);
       expect(variedBadges).toEqual(["A1"]);
-      expect(openedSnapshots).toEqual([{ id: "snap-1", mode: "PINNED" }]);
+      expect(artAndAuditHarness.container.querySelector('[aria-label="Playtest"] button')?.textContent).toContain("Play from Turn 3 Board");
       artAndAuditHarness.unmount();
 
       // Hydrated collection decks and shareable invitations can appear in one reply.

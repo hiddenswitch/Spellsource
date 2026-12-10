@@ -554,10 +554,11 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }
   const setup = result?.matchSetup ?? structured?.matchSetup;
   if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) return <MatchReply setup={setup as MatchSetup} />;
-  if (savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId) return <MatchReply setup={{
+  const snapshotReply = savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId ? <MatchReply setup={{
     projectId: savedSnapshot.projectId, expectedBaseRevisionId: savedSnapshot.pinnedRevisionId,
     mode: "BOT", fromSnapshotId: savedSnapshot.id, compatibilityMode: "PINNED",
-  }} label={`Play from ${savedSnapshot.label || "snapshot"}`} />;
+  }} label={`Play from ${savedSnapshot.label || "snapshot"}`} /> : null;
+  if (toolName === "manage_game_session" && snapshotReply) return snapshotReply;
   if (liveSession?.projectId && liveSession.activeRevisionId) return <MatchReply setup={{
     projectId:liveSession.projectId, expectedBaseRevisionId:liveSession.activeRevisionId, mode:liveSession.mode,
     fromSnapshotId:liveSession.originSnapshotId ?? undefined, scenario:args?.scenario,
@@ -1159,6 +1160,8 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             )}
         </div>
       )}
+
+      {snapshotReply}
 
       {/* Collapsible & Copyable CardDesc JSON Script */}
       {cardJsonPayload && (
