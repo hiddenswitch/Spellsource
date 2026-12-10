@@ -1368,6 +1368,14 @@ public class AuthoringWorkspaceTests {
 			assertEquals(currentGame, runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body());
 		}
 
+		var conceded = runOnVertx(() -> AuthoringMatchManager.startSharedAuthoringMatch(
+				viewerB, projectId, "spell_shared_meteor_1960", null));
+		var concededContext = AuthoringMatchManager.inspectLiveContextForTesting(conceded.getSessionId());
+		runOnVertx(() -> vertx.eventBus().request(com.hiddenswitch.framework.Games.ADDRESS_CONCEDE_GAME + viewerB, ""));
+		assertTrue(concededContext.getPlayer(0).hasAttribute(Attribute.CONCEDED));
+		assertTrue(concededContext.updateAndGetGameOver());
+		assertEquals(1, concededContext.getWinner().getId());
+
 		// Wrong secret is rejected
 		ExecutionErrorGuard.expectFailure(
 				() -> runOnVertx(() -> AuthoringMatchManager.playAuthoringMatchAction(null, guestConn.getSessionId(), "wrong-secret", 0)),
