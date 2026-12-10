@@ -1,11 +1,11 @@
 import {expect, test} from "@playwright/test";
 
-test("the same conversation list survives switching projects, slow responses, Back and refresh", async ({page}) => {
+test("the same conversation list survives switching projects, slow responses, Back and refresh", async ({page}, testInfo) => {
   await page.setViewportSize({width:1300,height:850});
   const threads = [
-    {id:"a1",projectId:"alpha",title:"First spark",isArchived:false},
-    {id:"b1",projectId:"beta",title:"Second deck",isArchived:false},
-    {id:"a2",projectId:"alpha",title:"Third study",isArchived:false},
+    {id:"a1",projectId:"alpha",projectTitle:"Workshop",title:"First spark",isArchived:false},
+    {id:"b1",projectId:"beta",projectTitle:"Workshop",title:"Second deck",isArchived:false},
+    {id:"a2",projectId:"alpha",projectTitle:"Workshop",title:"First spark",isArchived:false},
   ];
   const writes: string[] = [];
   let releaseAlpha: () => void;
@@ -33,45 +33,64 @@ test("the same conversation list survives switching projects, slow responses, Ba
     return route.fulfill({json:{messages:[{id:"message-"+id,role:"assistant",partsJson:[{type:"text",text:"Saved body "+id}],status:"COMPLETE"}],events:[]}});
   });
   await page.goto("/authoring");
-  const rows = page.getByRole("navigation",{name:"Chats"}).locator("a");
-  const hrefs = ["/authoring/alpha?threadId=a1","/authoring/beta?threadId=b1","/authoring/alpha?threadId=a2"];
+  const sidebar = page.getByRole("navigation",{name:"Chats"});
+  const rows = sidebar.locator('a[data-testid^="conversation-tab-"]');
+  const alpha = sidebar.locator('[data-project-id="alpha"]');
+  const beta = sidebar.locator('[data-project-id="beta"]');
+  const thread = (id: string) => page.getByTestId("conversation-tab-"+id);
+  const hrefs = ["/authoring/alpha?threadId=a1","/authoring/alpha?threadId=a2","/authoring/beta?threadId=b1"];
   const stable = async () => expect.poll(()=>rows.evaluateAll(links=>links.map(a=>a.getAttribute("href")))).toEqual(hrefs);
   await stable();
-  await rows.nth(0).click();
+  await expect(alpha.locator('a[data-testid^="conversation-tab-"]')).toHaveCount(2);
+  await expect(beta.locator('a[data-testid^="conversation-tab-"]')).toHaveCount(1);
+  await expect(alpha.getByRole("heading",{name:"Workshop"})).toHaveCount(1);
+  await expect(beta.getByRole("heading",{name:"Workshop"})).toHaveCount(1);
+  await beta.getByRole("button",{name:"Collapse Workshop"}).click();
+  await expect(thread("b1")).toBeHidden();
+  await expect(thread("a2")).toBeVisible();
+  await alpha.getByRole("link",{name:"Workshop",exact:true}).click();
+  await expect(page).toHaveURL(/alpha\?folder=1$/);
+  await expect(beta.getByRole("button",{name:"Expand Workshop"})).toBeVisible();
+  await page.reload();
+  await expect(beta.getByRole("button",{name:"Expand Workshop"})).toBeVisible();
+  await beta.getByRole("button",{name:"Expand Workshop"}).click();
+  await thread("a1").click();
   await expect(page).toHaveURL(/threadId=a1$/);
-  await rows.nth(1).click();
+  await thread("b1").click();
   await expect(page.getByText("Saved body b1")).toBeVisible();
+  await expect(page.locator("header")).toContainText("Second deck");
+  await testInfo.attach("Expanded project folders", {body: await page.getByLabel("Chat sidebar").screenshot(), contentType:"image/png"});
   releaseAlpha!();
   await stable();
   await expect(page.getByText("Saved body a1")).toHaveCount(0);
   await page.goBack();
   await expect(page.getByText("Saved body a1")).toBeVisible();
-  await rows.nth(2).click();
+  await thread("a2").click();
   await expect(page.getByText("Saved body a2")).toBeVisible();
   await page.reload();
   await stable();
   await expect(page.getByText("Saved body a2")).toBeVisible();
   expect(writes).toEqual([]);
-  await rows.nth(1).hover();
+  await thread("b1").hover();
   await page.getByRole("button",{name:"Actions for Second deck"}).click();
   await page.getByTestId("conversation-rename-btn").click();
   await page.getByLabel("Conversation title").fill("Renamed deck");
   await page.getByLabel("Conversation title").press("Enter");
-  await expect(rows.nth(1)).toHaveText("Renamed deck");
-  await rows.nth(1).hover();
+  await expect(thread("b1")).toHaveText("Renamed deck");
+  await thread("b1").hover();
   await page.getByRole("button",{name:"Actions for Renamed deck"}).click();
   await page.getByTestId("conversation-archive-btn").click();
   await expect(rows).toHaveCount(2);
   await page.getByTestId("conversation-toggle-archived-btn").click();
   await stable();
-  await expect(rows.nth(1)).toContainText("Archived");
+  await expect(thread("b1")).toContainText("Archived");
   await expect(page).toHaveURL(/threadId=a2$/);
   expect(writes).toEqual(["rename_thread","archive_thread"]);
   await page.goto("/authoring/alpha?buildId=staged");
   await expect(page).toHaveURL(/threadId=a1/);
-  await expect(page.getByRole("link",{name:"First spark"})).toHaveAttribute("aria-current", "page");
+  await expect(thread("a1")).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Saved body a1")).toBeVisible();
-  await expect(page.getByRole("link",{name:"Third study"})).toHaveAttribute("href","/authoring/alpha?threadId=a2&buildId=staged");
+  await expect(thread("a2")).toHaveAttribute("href","/authoring/alpha?threadId=a2&buildId=staged");
   await page.goto("/authoring/alpha?threadId=b1");
   await expect(page.getByText("This conversation is unavailable in this project.")).toBeVisible();
   await expect(page.getByText("Saved body b1")).toHaveCount(0);

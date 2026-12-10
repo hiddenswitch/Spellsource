@@ -66,8 +66,9 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   return <Context.Provider value={{threads, ready, newChatRequest, refresh}}>
     <div className={studio.workspace}><div className={navigation.frame}>
       {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
-      <ConversationSwitcherBar threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
-        onNavigate={sidebar.dismissMobile} buildId={buildId}
+      <ConversationSwitcherBar owner={owner} threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
+        onNavigate={sidebar.dismissMobile} buildId={buildId} activeFolder={router.query.folder === "1" ? projectId : undefined}
+        onNewInFolder={id=>{ sidebar.dismissMobile(); void mutate("create_thread", id, undefined, "New chat"); }}
         onCreateThread={async () => {
           sidebar.dismissMobile();
           if (projectId) await mutate("create_thread", projectId, undefined, "New chat");
