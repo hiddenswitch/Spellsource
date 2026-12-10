@@ -12,12 +12,12 @@ const reference = "a".repeat(64);
 const sheet = "b".repeat(64);
 const output = "c".repeat(64);
 
-function fixture(dimetricView = false) {
+function fixture(dimetricView = false, attachedImageReference?: string) {
   const enhance = jest.fn().mockResolvedValue({enhancedPrompt: "a green sprite"});
   const release = jest.fn();
   const appendArtSeries = jest.fn((_thread, items) => ({nextContext: {}, allocated: items, seriesPrefix: "B"}));
   const execute = createAuthoringAgentTools({
-    projectId: "project", userSub: "artist", dimetricView, threadId: "thread", styleSheetReference: sheet,
+    projectId: "project", userSub: "artist", dimetricView, attachedImageReference, threadId: "thread", styleSheetReference: sheet,
     quotaManager: {acquireLease: async () => ({release}), recordUsage: jest.fn()},
     gqlClient: {appendArtSeries},
     sandboxClient: {callInPodArtMcpTool: enhance},
@@ -43,7 +43,7 @@ test("a variation submits the source image and the locked sheet and registers th
   expect(submitArtPrompt).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
     backgroundSource: "border", backgroundHex: "#ff00ff", modelUri: "models:/flux3-pixel/56"
-  }), undefined);
+  }), undefined, undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
 
@@ -54,7 +54,7 @@ test("a locked style sheet alone keeps text generation on Flux", async () => {
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel"})}));
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: undefined, styleSheetArtHash: sheet, backgroundSource: "border"
-  }), undefined);
+  }), undefined, undefined);
 });
 
 test.each(["unknown reference", "missing worker", "empty result"])("%s cannot create a gallery asset", async failure => {
@@ -151,4 +151,13 @@ test.each(["SPELL", "HERO_POWER"])("routes %s artwork to the particle builder be
   await expect(tools.generate_card_art_variations.execute!({cardKey: "spark", brief: "A burst", batchSize: 1, view: "front-facing", backgroundSource: "border"}, {} as any))
     .rejects.toThrow("build_spell_vfx for spark");
   expect(enqueue).not.toHaveBeenCalled();
+});
+
+
+test("supplies private uploaded pixels directly to image generation", async () => {
+  enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
+  const bytes = Buffer.from("private pixels");
+  const {run} = fixture(false, "data:image/png;base64," + bytes.toString("base64"));
+  await run("");
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({styleSheetArtHash: undefined}), undefined, bytes);
 });
