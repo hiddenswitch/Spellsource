@@ -62,11 +62,9 @@ test("desktop hand expands when it fits and tucks away after resizing", async ({
   await page.goto("/game");
   await waitForClient(page);
   await driveGuestIntoMatch(page, graphql);
-  // Keep the initial cards. The button sits 64 canvas units above the bottom edge.
+  // Click the current native mulligan button, whose position follows the responsive hand.
   const canvas = page.locator("canvas");
-  const size = await canvas.evaluate(c => ({ width: (c as HTMLCanvasElement).width, height: (c as HTMLCanvasElement).height }));
   const bounds = (await canvas.boundingBox())!;
-  const scale = Math.min(2, size.width / 400, size.height / 400);
 
   const layout = () => page.evaluate(() => (window as unknown as {
     __spellsourceHandLayout?: { count: number; expanded: boolean; bottom: number; top: number;
@@ -78,9 +76,10 @@ test("desktop hand expands when it fits and tucks away after resizing", async ({
       // Unity processes input on rendered frames. Keep the pointer over the button
       // until the hand appears; moving it away immediately can lose the click.
       const targets = await queryUnityUiTargets(page);
-      const confirmBtn = targets.find(t => /confirm|done|keep/i.test(t.label) || /confirm/i.test(t.name));
-      const clickX = bounds.x + bounds.width * (confirmBtn ? confirmBtn.fx : 0.5);
-      const clickY = bounds.y + bounds.height * (confirmBtn ? confirmBtn.fy : (1 - 64 * scale / size.height));
+      const confirmBtn = targets.find(t => /^(mulligan|confirm|done|keep)$/i.test(t.label) || /mulligan button|confirm/i.test(t.name));
+      if (!confirmBtn) return 0;
+      const clickX = bounds.x + bounds.width * confirmBtn.fx;
+      const clickY = bounds.y + bounds.height * confirmBtn.fy;
       await page.mouse.click(clickX, clickY, { delay: 100 });
     }
     return count;
