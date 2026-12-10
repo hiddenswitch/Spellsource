@@ -21,9 +21,28 @@ test("a custom particle sheet retains its frame grid, alpha and authored particl
   expect(markup).not.toContain(SPELL_PORTRAIT);
 });
 
+test("the large prefab renders a native-sized unit over its class-colored pedestal", () => {
+  const face = renderToStaticMarkup(<LargeCardFace card={{ name: "Beruel", type: "MINION", heroClass: "TWILIGHT", rarity: "LEGENDARY", baseAttack: 1, baseHp: 3, attributes: { DEATHRATTLES: true } }} />);
+  expect(face).toContain('data-card-portrait="true" x="88" y="139" width="46" height="68"');
+  for (const status of ["Minion Icon", "Legendary Rarity", "Aftermath Icon"]) expect(face).toContain('aria-label="' + status + '"');
+  expect(face).toContain('slope="0.5882352941176471"');
+});
+
+test("custom art uses its own dimensions and palette even without a named sprite", () => {
+  const face = renderToStaticMarkup(<LargeCardFace card={{ name: "Test", type: "MINION", heroClass: "TWILIGHT", art: { primary: { r: 0.125, g: 0.5, b: 1 } } }} portrait="data:image/png;base64,fixture" portraitSize={[19, 27]} />);
+  expect(face).toContain('data-card-portrait="true" x="92" y="153" width="38" height="54"');
+  expect(face).toContain('slope="0.125"');
+});
+
+test("the two-line authored header keeps both words of Runeforged Aegis", () => {
+  const face = renderToStaticMarkup(<LargeCardFace card={{ name: "Runeforged Aegis", type: "WEAPON" }} />);
+  const title = face.split('data-card-lettering="Runeforged Aegis"')[1].split("</defs>")[0];
+  expect(title.match(/<g><path/g)).toHaveLength(2);
+});
+
 test("catalogue cards with a missing default mana value show the same gem and zero as an explicit zero", () => {
-  const card = {id: "spell_battlefield", name: "Battlefield", type: "SPELL"};
-  const compact = renderToStaticMarkup(<LargeCardFace card={card}/>);
+  const card = { id: "spell_battlefield", name: "Battlefield", type: "SPELL" };
+  const compact = renderToStaticMarkup(<LargeCardFace card={card} />);
   expect(compact).toContain("0 mana");
-  expect(compact).toEqual(renderToStaticMarkup(<LargeCardFace card={{...card, baseManaCost: 0}}/>));
+  expect(compact).toEqual(renderToStaticMarkup(<LargeCardFace card={{ ...card, baseManaCost: 0 }} />));
 });

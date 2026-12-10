@@ -84,9 +84,9 @@ export async function renderCardImage(card: FaceCard, embeddedArt?: string) {
   const safePortrait = portrait
     ? await sharp(portrait, { limitInputPixels: 16_777_216 })
         .png()
-        .toBuffer()
+        .toBuffer({ resolveWithObject: true })
         .catch(() => null)
     : null;
-  const svg = renderToStaticMarkup(<LargeCardFace card={card} scale={CARD_IMAGE_SCALE} portrait={safePortrait ? "data:image/png;base64," + safePortrait.toString("base64") : null} />);
+  const svg = renderToStaticMarkup(<LargeCardFace card={card} scale={CARD_IMAGE_SCALE} portrait={safePortrait ? "data:image/png;base64," + safePortrait.data.toString("base64") : null} portraitSize={safePortrait ? [safePortrait.info.width, safePortrait.info.height] : undefined} />);
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
