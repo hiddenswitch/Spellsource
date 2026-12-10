@@ -28,6 +28,7 @@ import {
 } from "@assistant-ui/react";
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
+import {messageArtifacts} from "../../lib/authoring-artifacts";
 import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} from "../../lib/authoring-artifact-reference";
 import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
@@ -117,7 +118,7 @@ export const UniversalMultimediaFallback: React.FC<{
   status?: { type: string };
 }> = ({ toolName, toolCallId, args, result, status }) => {
   const callbacks = useContext(ChatToolCallbacksContext);
-  if (toolName.startsWith("mastra_workspace_") || ["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source"].includes(toolName)) return null;
+  if (toolName.startsWith("mastra_workspace_") || ["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source", "search_workshop_artifacts", "read_workshop_artifact"].includes(toolName)) return null;
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
   if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
@@ -539,6 +540,16 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   );
 };
 
+function AssistantText({text}: {text: string}) {
+  const content = useAuiState(state => state.message.content);
+  const images = useMemo(() => {
+    const partsJson = content.filter(part=>part.type === "tool-call" && part.result !== undefined);
+    return messageArtifacts({projectId:"",threadId:"",partsJson}).flatMap(item =>
+      item.kind === "Artwork" && item.thumbnail ? [item.thumbnail] : []);
+  }, [content]);
+  return <ConversationMarkdown text={text} displayedImages={images}/>;
+}
+
 const conversationMessageComponents = {
   UserMessage: () => (
     <MessagePrimitive.Root data-message-id={useAuiState(s=>s.message.id)}
@@ -570,7 +581,7 @@ const conversationMessageComponents = {
     >
       <MessagePrimitive.Parts
         components={{
-          Text: ({text}) => <ConversationMarkdown text={text} />,
+          Text: AssistantText,
           tools: {
             Fallback: UniversalMultimediaFallback as never,
           },
