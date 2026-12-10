@@ -146,9 +146,9 @@ test.each(["SPELL", "HERO_POWER"])("routes %s artwork to the particle builder be
   const tools = createAuthoringAgentTools({getHeadState: async () => ({cardsMap: {
     spark: {cardKey: "spark", cardDesc: {type, name: "Spark"}}
   }})} as any);
-  await expect(tools.generate_card_set_art.execute!({cards: [{cardKey:"spark"}]}, {} as any))
+  await expect(tools.generate_card_set_art.execute!({cards: [{cardKey:"spark"}], view: "front-facing", regenerate: false}, {} as any))
     .rejects.toThrow("build_spell_vfx for spark");
-  await expect(tools.generate_card_art_variations.execute!({cardKey: "spark", brief: "A burst"}, {} as any))
+  await expect(tools.generate_card_art_variations.execute!({cardKey: "spark", brief: "A burst", batchSize: 1, view: "front-facing", backgroundSource: "border"}, {} as any))
     .rejects.toThrow("build_spell_vfx for spark");
   expect(enqueue).not.toHaveBeenCalled();
 });
