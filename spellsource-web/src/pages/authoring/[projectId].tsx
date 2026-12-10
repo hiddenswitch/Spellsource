@@ -827,8 +827,8 @@ const AuthoringWorkspacePage: React.FC = () => {
                   {togglingShare
                     ? "Updating…"
                     : project.isShared
-                    ? "Shared ✓ (Make Private)"
-                    : "Share Card"}
+                    ? "Stop sharing project source"
+                    : "Share project source and allow forks"}
                 </button>
 
                 <Link
@@ -1152,7 +1152,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                   {/* TAB 1: INSPECTOR */}
                   {activeEntry && <div hidden={activeTab !== "script"}>
                     <CardScriptEditor key={projectId + "/" + selectedCardKey} projectId={projectId}
-                      cardKey={selectedCardKey} entry={activeEntry} onSaved={loadProject} />
+                      cardKey={selectedCardKey} entry={activeEntry} revisionId={project.headRevisionId} onSaved={loadProject} />
                   </div>}
                   {activeTab === "inspector" && activeEntry && (
                     <div

@@ -6,10 +6,11 @@ const initialSource = `export function onCast(api: SpellHost, player: i32, sourc
   api.drawCards(player, 1);
 }`;
 
-export default function CardScriptEditor({ projectId, cardKey, entry, onSaved }: {
+export default function CardScriptEditor({ projectId, cardKey, entry, revisionId, onSaved }: {
   projectId: string;
   cardKey: string;
   entry: AuthoringCardEntry;
+  revisionId: string;
   onSaved: () => Promise<void>;
 }) {
   const stored = entry.scriptModule;
@@ -24,7 +25,7 @@ export default function CardScriptEditor({ projectId, cardKey, entry, onSaved }:
     try {
       const name = publish ? "manage_collection_decks_and_invites" : "compile_card_script";
       const args = publish
-        ? { projectId, operation: "publish_project_cards", cardKeys: [cardKey] }
+        ? { projectId, operation: "publish_project_cards", cardKeys: [cardKey], targetRevisionId: revisionId }
         : { projectId, cardKey, moduleId: stored?.moduleId ?? cardKey, source, language, entryPoint: handler };
       const res = await fetch("/api/mcp", {
         method: "POST", headers: { "Content-Type": "application/json" },

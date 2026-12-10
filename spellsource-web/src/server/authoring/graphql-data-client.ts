@@ -2877,10 +2877,14 @@ ${PLAYABLE_MATCH_FIELDS}
     projectId: string;
     cardKeys?: string[];
     requestId?: string;
+    revisionId?: string;
   }): Promise<{ publishedCards: SavedCardRecord[]; errors: Record<string, string[]>; contentVersion?: string }> {
     const project = await this.getProject(params.projectId);
     if (!project?.headRevision) throw new Error(`Project ${params.projectId} not found`);
-    const cards = project.headRevision.cardsMap;
+    const revision = !params.revisionId || params.revisionId === project.headRevision.id
+      ? project.headRevision : project.revisions?.find(rev => rev.id === params.revisionId);
+    if (!revision) throw new Error("The selected project revision is unavailable. Reload the editor before publishing.");
+    const cards = revision.cardsMap;
     const keys = [...new Set(params.cardKeys?.length ? params.cardKeys : Object.keys(cards))];
     const errors: Record<string, string[]> = {};
     for (const key of keys) {
@@ -2894,7 +2898,7 @@ ${PLAYABLE_MATCH_FIELDS}
         `mutation PublishAuthoringRevision($input: PublishAuthoringRevisionInput!) {
           publishAuthoringRevision(input: $input) { json }
         }`,
-        { input: { projectId: project.id, revisionId: project.headRevision.id, cardKeys: keys,
+        { input: { projectId: project.id, revisionId: revision.id, cardKeys: keys,
           requestId: params.requestId ?? randomUUID() } }
       );
       receipt = data.publishAuthoringRevision.json;

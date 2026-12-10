@@ -2134,6 +2134,7 @@ export class SpellsourceToolCore {
         const res = await this.ctx.gqlClient.publishProjectCards({
           projectId: this.ctx.projectId,
           cardKeys: args.cardKeys,
+          revisionId: args.targetRevisionId,
         });
         return {
           summaryText: `Published ${res.publishedCards.length} project card(s) to collection (${
