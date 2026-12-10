@@ -1,0 +1,121 @@
+import React from "react";
+import type { AuthoringCardDesc } from "../authoring-types";
+
+// A draft can submit its own pixels and built-in sprite names. Resolve an
+// uploaded reference through the viewer's existing same-origin asset access.
+async function draftBody(payload: string, signal: AbortSignal) {
+  const card = JSON.parse(payload) as AuthoringCardDesc;
+  const named = card.art?.sprite?.named;
+  if (card.type === "SPELL" || card.type === "HERO_POWER" || !named) return payload;
+  const hash = named.match(/^(?:\/art\/|\/api\/art\/(?:generated\/)?)?([a-f0-9]{64})(?:\.png)?$/i)?.[1];
+  if (!hash) return payload;
+  const result = await fetch("/art/" + hash + ".png", { credentials: "same-origin", signal });
+  if (!result.ok) throw new Error("Card artwork is unavailable.");
+  const blob = await result.blob();
+  if (blob.size > 2_000_000) throw new Error("The sprite exceeds the image limit.");
+  const src = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not open the sprite."));
+    reader.readAsDataURL(new Blob([blob], { type: "image/png" }));
+  });
+  return JSON.stringify({ ...card, art: { ...card.art, sprite: { named: src } } });
+}
+
+function useDraftImage(payload: string | undefined) {
+  const [image, setImage] = React.useState<{ payload: string; url: string }>();
+  const [failure, setFailure] = React.useState<string>();
+  const [retry, setRetry] = React.useState(0);
+  React.useEffect(() => {
+    if (!payload) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    let prepared: string | undefined;
+    const load = async (attempt: number) => {
+      try {
+        prepared ??= await draftBody(payload, controller.signal);
+        const response = await fetch("/api/authoring/card-image", { method: "POST", headers: { "content-type": "application/json" }, body: prepared, signal: controller.signal });
+        if (!response.ok) {
+          if (response.status >= 500 && attempt < 2) {
+            timer = setTimeout(() => load(attempt + 1), 500 * (attempt + 1));
+            return;
+          }
+          throw new Error("Preview unavailable");
+        }
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setImage({ url, payload });
+        setFailure(undefined);
+      } catch {
+        if (!controller.signal.aborted) setFailure(payload);
+      }
+    };
+    // Text and spreadsheet editors can deliver several prop changes in one keystroke.
+    timer = setTimeout(() => load(0), 80);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [payload, retry]);
+  return {
+    url: image?.payload === payload ? image?.url : undefined,
+    failed: !!payload && failure === payload,
+    retry: () => {
+      setFailure(undefined);
+      setRetry((n) => n + 1);
+    },
+  };
+}
+
+export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDesc; draft?: boolean; imageUrl?: string }) {
+  const payload = draft || (!imageUrl && !card.id) ? JSON.stringify(card) : undefined;
+  const rendered = useDraftImage(payload);
+  const publicUrl = imageUrl || (!payload && card.id ? "/api/try/card-image?cardId=" + encodeURIComponent(card.id) : undefined);
+  const [retry, setRetry] = React.useState(0);
+  const [failed, setFailed] = React.useState(false);
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => {
+    setFailed(false);
+    setRetry(0);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [publicUrl]);
+  const src = publicUrl ? publicUrl + (retry ? (publicUrl.includes("?") ? "&" : "?") + "retry=" + retry : "") : rendered.url;
+  const label = [card.name || card.id, card.type, (card.baseManaCost ?? 0) + " mana", card.description].filter(Boolean).join(". ");
+  if (rendered.failed || failed)
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          if (publicUrl) {
+            setRetry((n) => n + 1);
+            setFailed(false);
+          } else rendered.retry();
+        }}
+      >
+        Retry card preview
+      </button>
+    );
+  return (
+    <img
+      data-card-face={card.id || card.name}
+      data-renderer="unity-hand"
+      alt={label}
+      aria-busy={!src}
+      width={204}
+      height={316}
+      loading="lazy"
+      src={src}
+      style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle", imageRendering: "pixelated", visibility: src ? undefined : "hidden" }}
+      onError={() => {
+        if (!publicUrl) return;
+        if (retry < 2) timer.current = setTimeout(() => setRetry((n) => n + 1), 500 * (retry + 1));
+        else setFailed(true);
+      }}
+    />
+  );
+}

@@ -1,29 +1,47 @@
 /** @jest-environment node */
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LargeCardFace, type FaceCard, SPELL_PORTRAIT } from "../lib/card-face/large-card";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { HandCardImage } from "../lib/card-face/hand-card-image";
+import { handEntity } from "../lib/card-face/hand-entity";
+import { renderCardImage } from "../server/card-image";
+import { requestHandPng } from "../server/native-hand-worker";
 
-test("spell faces use their particle portrait and ignore legacy combat defaults", () => {
-  const card = { name: "Index Spark", type: "SPELL", baseManaCost: 1, baseAttack: 0, baseHp: 0, art: { sprite: { named: "Selkie" } } };
-  const face = renderToStaticMarkup(<LargeCardFace card={card} />);
-  expect(face).toContain(SPELL_PORTRAIT);
-  expect(face).not.toContain("Selkie");
-  expect(face).not.toContain("0/0");
+jest.mock("../server/native-hand-worker", () => ({ requestHandPng: jest.fn() }));
+const request = requestHandPng as jest.MockedFunction<typeof requestHandPng>;
+const spark = { id: "spell_index_spark", name: "Index Spark", type: "SPELL", description: "Deal 1 damage to the enemy hero.", heroClass: "ANY", rarity: "COMMON", art: { sprite: { named: "Selkie" } } };
+
+test("a published tile and authorized share embed reference native images", () => {
+  expect(renderToStaticMarkup(<HandCardImage card={spark} />)).toContain("/api/try/card-image?cardId=spell_index_spark");
+  expect(renderToStaticMarkup(<HandCardImage card={spark} imageUrl="/api/try/card-image?projectId=P&amp;rev=2" />)).toContain("projectId=P");
+  expect(renderToStaticMarkup(<HandCardImage card={spark} draft />)).not.toContain("/api/try/card-image");
 });
 
-test("a custom particle sheet retains its frame grid, alpha and authored particle color", () => {
-  const hierarchy = { inlineTextures: [{ name: "spark", base64Png: "iVBORw0KGgo=", gridCols: 2, gridRows: 1 }], root: { children: [{ particleSystem: { main: { startColor: { color: { r: 1, g: 0.5, b: 1, a: 1 } } }, colorOverLifetime: { color: { colorKeys: [{ color: { r: 0.5, g: 0.5, b: 1, a: 0.8 } }] } } } }] } };
-  const card: FaceCard = { type: "SPELL", art: { particleHierarchyJson: JSON.stringify(hierarchy) } };
-  const markup = renderToStaticMarkup(<LargeCardFace card={card} />);
-  expect(markup).toContain('feFuncG type="linear" slope="0.25"');
-  expect(markup).toContain('feFuncA type="linear" slope="0.8"');
-  expect(markup).toContain('width="2" height="1"');
-  expect(markup).not.toContain(SPELL_PORTRAIT);
+test("zero-cost spell keeps its particle hierarchy and omits legacy combat data", () => {
+  const card = { ...spark, baseManaCost: 0, baseAttack: 0, baseHp: 0, art: { ...spark.art, particleHierarchyJson: "{}" } };
+  const entity = handEntity(card);
+  expect(entity).toMatchObject({ entityType: "CARD", cardType: "SPELL", manaCost: 0, baseManaCost: 0, rarity: "COMMON", art: { particleHierarchyJson: "{}" } });
+  expect(entity.art.sprite).toBeUndefined();
+  expect(entity.attack).toBeUndefined();
+  expect(entity.hp).toBeUndefined();
+  expect(handEntity({ ...card, baseManaCost: undefined })).toEqual(entity);
 });
 
-test("catalogue cards with a missing default mana value show the same gem and zero as an explicit zero", () => {
-  const card = {id: "spell_battlefield", name: "Battlefield", type: "SPELL"};
-  const compact = renderToStaticMarkup(<LargeCardFace card={card}/>);
-  expect(compact).toContain("0 mana");
-  expect(compact).toEqual(renderToStaticMarkup(<LargeCardFace card={{...card, baseManaCost: 0}}/>));
+test("the game entity carries the real unit portrait, class colors, tribe and keywords", () => {
+  const entity = handEntity({ id: "minion_alien_ravager", name: "Alien Ravager", type: "MINION", baseAttack: 2, baseHp: 5, race: "BEAST", attributes: { WINDFURY: true }, art: { sprite: { named: "Mothman" } } });
+  expect(entity).toMatchObject({ cardType: "MINION", attack: 2, hp: 5, tribes: ["BEAST"], windfury: true, art: { sprite: { named: "Mothman" } } });
+});
+
+test("a worker failure is retryable, identical successes coalesce and a new draft repaints", async () => {
+  const png = readFileSync(path.join(__dirname, "fixtures/native-hand-spark.png"));
+  request.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValue(png);
+  await expect(renderCardImage(spark)).rejects.toThrow("Unavailable");
+  const [first, second] = await Promise.all([renderCardImage(spark), renderCardImage(spark)]);
+  expect(first).toEqual(second);
+  expect(first.readUInt32BE(16)).toBe(408);
+  expect(first.readUInt32BE(20)).toBe(632);
+  await renderCardImage({ ...spark, description: "Deal 2 damage." });
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(request.mock.calls[2][0]).entity.description).toBe("Deal 2 damage.");
 });
