@@ -196,7 +196,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
   useEffect(() => {
     if (!canReconnect || !resumeMatchRef.current) return;
     const resumeWhenOnline = () => {
-      if (navigator.onLine) resumeMatchRef.current?.();
+      if (navigator.onLine && !document.hidden) resumeMatchRef.current?.();
     };
     const timer = window.setTimeout(resumeWhenOnline, 3000);
     window.addEventListener("online", resumeWhenOnline);
@@ -693,6 +693,10 @@ export const BattlefieldAuthoring = forwardRef<
       if (lastConnect && state.sessionPhase === "Live" && state.totalEntityCount > 0) {
         window.clearInterval(timer);
       } else if (Date.now() - lastConnect >= 8000) {
+        // A cached, matching Unity login bypasses the authentication branch above.
+        if (!lastLogin && !lastConnect) {
+          send({ action: "configure_session", embeddedMatch: true, receiptRecovery, hideMenuNavigation: false });
+        }
         lastConnect = Date.now();
         send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: false });
       }
