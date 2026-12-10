@@ -722,6 +722,11 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 	}
 
 	@Override
+	public Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token) {
+		return AuthoringMatchManager.startSharedSnapshotMatch(token);
+	}
+
+	@Override
 	public Future<AuthoringMatchConnection> startSharedAuthoringMatch(String projectId, String cardKey) throws Exception {
 		var userId = Accounts.userId();
 		return AuthoringMatchManager.startSharedAuthoringMatch(userId, projectId, cardKey, cardCatalogue);

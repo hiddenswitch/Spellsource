@@ -435,6 +435,78 @@ export function createStarterCardsForScope(
  * `Bearer ${accessToken}` so PostgreSQL `FORCE ROW LEVEL SECURITY` (`auth.verify_jwt`)
  * is enforced on every transaction.
  */
+const PLAYABLE_MATCH_FIELDS = `sessionId
+            gameId
+            playerKey
+            playerSecret
+            activeRevisionId
+            turnNumber
+            activePlayerId
+            gameOver {
+              localPlayerWon
+              winningPlayerId
+            }
+            gameState {
+              isLocalPlayerTurn
+              turnNumber
+              turnState
+              entities {
+                id
+                cardId
+                name
+                description
+                cardType
+                entityType
+                owner
+                manaCost
+                baseManaCost
+                attack
+                baseAttack
+                hp
+                baseHp
+                maxHp
+                armor
+                mana
+                maxMana
+                playable
+                taunt
+                location {
+                  zone
+                  player
+                  index
+                }
+                art {
+                  sprite {
+                    named
+                  }
+                }
+              }
+            }
+            actions {
+              all {
+                action
+                actionType
+                sourceId
+                description
+                choices {
+                  action
+                  actionType
+                  sourceId
+                  description
+                  targetKeyToActions {
+                    action
+                    target
+                    friendlyBattlefieldIndex
+                  }
+                }
+                targetKeyToActions {
+                  action
+                  target
+                  friendlyBattlefieldIndex
+                }
+              }
+            }`;
+
 export class AuthoringGraphQLDataClient {
   public readonly endpoint: string;
   private readonly auth: AuthoringUserAuth;
@@ -2478,6 +2550,14 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async startSharedSnapshotMatch(token: string): Promise<PlayableMatchSnapshot> {
+    const data = await this.executeGraphQL<{ startSharedSnapshotMatch: PlayableMatchSnapshot }>(
+      `mutation PlaySnapshot($token: String!) { startSharedSnapshotMatch(token: $token) { ${PLAYABLE_MATCH_FIELDS} } }`,
+      { token }, true
+    );
+    return data.startSharedSnapshotMatch;
+  }
+
   async startSharedAuthoringMatch(params: {
     projectId?: string | null;
     cardKey: string;
@@ -2488,77 +2568,7 @@ export class AuthoringGraphQLDataClient {
       }>(
         `mutation StartSharedAuthoringMatch($projectId: String, $cardKey: String!) {
           startSharedAuthoringMatch(projectId: $projectId, cardKey: $cardKey) {
-            sessionId
-            gameId
-            playerKey
-            playerSecret
-            activeRevisionId
-            turnNumber
-            activePlayerId
-            gameOver {
-              localPlayerWon
-              winningPlayerId
-            }
-            gameState {
-              isLocalPlayerTurn
-              turnNumber
-              turnState
-              entities {
-                id
-                cardId
-                name
-                description
-                cardType
-                entityType
-                owner
-                manaCost
-                baseManaCost
-                attack
-                baseAttack
-                hp
-                baseHp
-                maxHp
-                armor
-                mana
-                maxMana
-                playable
-                taunt
-                location {
-                  zone
-                  player
-                  index
-                }
-                art {
-                  sprite {
-                    named
-                  }
-                }
-              }
-            }
-            actions {
-              all {
-                action
-                actionType
-                sourceId
-                description
-                choices {
-                  action
-                  actionType
-                  sourceId
-                  description
-                  targetKeyToActions {
-                    action
-                    target
-                    friendlyBattlefieldIndex
-                  }
-                }
-                targetKeyToActions {
-                  action
-                  target
-                  friendlyBattlefieldIndex
-                }
-              }
-            }
+${PLAYABLE_MATCH_FIELDS}
           }
         }`,
         {

@@ -113,7 +113,7 @@ public class EnvironmentTests extends FrameworkTestBase {
 			await(startGateway(vertx));
 			await(Diagnostics.routes(vertx));
 			var client = WebClient.create(vertx);
-			var ready = client.get(8080, "127.0.0.1", "/readiness");
+			var ready = client.get(Environment.getConfiguration().getMetrics().getPort(), "127.0.0.1", "/readiness");
 			assertEquals(503, await(ready.send()).statusCode(), "GraphQL has no listener");
 			var response = new java.util.concurrent.atomic.AtomicReference<>("{\"errors\":[{\"message\":\"resolver failed\"}]}");
 			var server = await(vertx.createHttpServer().requestHandler(req -> {
@@ -122,7 +122,7 @@ public class EnvironmentTests extends FrameworkTestBase {
 			}).listen(GraphQL.defaultPort()));
 			try {
 				assertEquals(503, await(ready.send()).statusCode(), "GraphQL errors can arrive with HTTP 200");
-				assertEquals(200, await(client.get(8080, "127.0.0.1", "/liveness").send()).statusCode());
+				assertEquals(200, await(client.get(Environment.getConfiguration().getMetrics().getPort(), "127.0.0.1", "/liveness").send()).statusCode());
 				response.set(null);
 				assertEquals(503, await(ready.timeout(READINESS_TIMEOUT_MS).send()).statusCode(), "A stalled resolver must fail within the kubelet deadline");
 				response.set("{\"data\":{\"configuration\":{\"__typename\":\"ClientConfiguration\"}}}");
@@ -145,13 +145,13 @@ public class EnvironmentTests extends FrameworkTestBase {
 		application.deploy()
 				.compose(v -> {
 					var webClient = WebClient.create(vertx);
-					return Future.all(webClient.get(8080, Environment.getHostIpAddress(), "/liveness")
+					return Future.all(webClient.get(Environment.getConfiguration().getMetrics().getPort(), Environment.getHostIpAddress(), "/liveness")
 									.timeout(900)
 									.send(),
-							webClient.get(8080, Environment.getHostIpAddress(), "/readiness")
+							webClient.get(Environment.getConfiguration().getMetrics().getPort(), Environment.getHostIpAddress(), "/readiness")
 									.timeout(READINESS_TIMEOUT_MS)
 									.send(),
-							webClient.get(8080, Environment.getHostIpAddress(), "/metrics")
+							webClient.get(Environment.getConfiguration().getMetrics().getPort(), Environment.getHostIpAddress(), "/metrics")
 									.timeout(900)
 									.send())
 						.map(responses -> {

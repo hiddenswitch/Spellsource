@@ -996,6 +996,42 @@ public class AuthoringWorkspaceTests {
 			}
 
 			// Both connections append to the same thread while the first holds its row lock.
+			try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password")) {
+				conn.setAutoCommit(false);
+				var snapshot = UUID.randomUUID();
+				try (var st = conn.prepareStatement("""
+						with cutoff as (update spellsource.content_clock set version=version+1 returning version),
+						release as (insert into spellsource.authoring_playable_content
+						  (version,project_id,revision_id,collection_version,entries)
+						  select version,?,?,version-1,'{}' from cutoff returning version)
+						insert into spellsource.authoring_game_snapshots
+						  (id,project_id,pinned_revision_id,created_by_sub,trace_json)
+						  select ?,?,?,'user-a-uuid-0001',jsonb_build_object('contentVersion',version::text) from release
+						""")) {
+					st.setObject(1, projectAId); st.setObject(2, rev2Id);
+					st.setObject(3, snapshot); st.setObject(4, projectAId); st.setObject(5, rev2Id);
+					st.executeUpdate();
+				}
+				conn.commit();
+				try (var link = conn.prepareStatement("select spellsource.set_snapshot_play_link(?,?) ->> 'token'")) {
+					link.setObject(1, snapshot);
+					link.setBoolean(2, true);
+					enterAuthoringAppTx(conn, tokenB);
+					assertThrows(SQLException.class, link::executeQuery);
+					conn.rollback();
+					enterAuthoringAppTx(conn, tokenA);
+					String original;
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); original = rs.getString(1); }
+					assertNotNull(original);
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); assertEquals(original, rs.getString(1)); }
+					link.setBoolean(2, false);
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); assertNull(rs.getString(1)); }
+					link.setBoolean(2, true);
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); assertNotEquals(original, rs.getString(1)); }
+					conn.rollback();
+				}
+			}
+
 			try (var first = DriverManager.getConnection(jdbcUrl, "admin", "password");
 			     var second = DriverManager.getConnection(jdbcUrl, "admin", "password")) {
 				first.setAutoCommit(false);

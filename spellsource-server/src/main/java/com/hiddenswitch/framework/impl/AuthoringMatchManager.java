@@ -233,6 +233,35 @@ public final class AuthoringMatchManager {
 				});
 	}
 
+	public static Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token) {
+		return runMatchSetup(() -> {
+			var rows = Async.await(Environment.sqlClient().preparedQuery("""
+					select s.* from spellsource.snapshot_play_links l
+					join spellsource.authoring_game_snapshots s on s.id=l.snapshot_id
+					join spellsource.authoring_projects p on p.id=s.project_id
+					where l.token=$1 and not p.is_archived
+					""").execute(Tuple.of(UUID.fromString(token))));
+			if (rows.size() != 1) throw new IllegalArgumentException("Play link unavailable");
+			var row = rows.iterator().next();
+			var snapshot = snapshotFromRow(row, row.getString("created_by_sub"));
+			var version = snapshot.traceJson().getString("contentVersion");
+			var catalogue = restorePlayable(snapshot.projectId(), version);
+			var context = replaySnapshotDeterministic(snapshot, catalogue, null);
+			context.getTrace().setContentVersion(version);
+			String sessionId = UUID.randomUUID().toString();
+			var session = new LiveAuthoringSession(sessionId, Long.toString(SYNTHETIC_GAME_ID_SEQ.incrementAndGet()),
+					snapshot.projectId(), snapshot.pinnedRevisionId(), snapshot.snapshotId(), "ephemeral:" + sessionId,
+					"authoring-guest-" + sessionId, UUID.randomUUID().toString(), AuthoringMatchMode.BOT,
+					AuthoringSnapshotCompatibilityMode.PINNED, null, context, catalogue,
+					Map.of(), snapshot.scenarioSpecJson(), true);
+			SESSIONS_BY_ID.put(sessionId, session);
+			SESSIONS_BY_GAME_ID.put(session.gameId, session);
+			session.start(Vertx.currentContext().owner());
+			session.awaitQuiescent(10_000L);
+			return session.toConnectionPayload();
+		});
+	}
+
 	public static Future<AuthoringMatchConnection> startSharedAuthoringMatch(
 			@Nullable String callerUserId,
 			@Nullable String projectId,
@@ -413,7 +442,7 @@ public final class AuthoringMatchManager {
 							? input.getLabel().trim()
 							: "Turn " + session.getTurnNumber() + " Snapshot"
 			);
-			SNAPSHOTS_CACHE.put(stored.snapshotId(), stored);
+			if (IN_MEMORY_PROJECT_OWNER.containsKey(stored.projectId())) SNAPSHOTS_CACHE.put(stored.snapshotId(), stored);
 			return stored;
 		}).compose(stored -> persistSnapshotAsync(stored).map(v -> new AuthoringGameSnapshotPayload.Builder()
 				.setSnapshotId(stored.snapshotId())
@@ -815,23 +844,26 @@ public final class AuthoringMatchManager {
 						return Future.failedFuture("Snapshot not found or unauthorized");
 					}
 					var r = rows.iterator().next();
-					var snap = new StoredSnapshot(
-							r.getUUID("id").toString(),
-							r.getUUID("project_id").toString(),
-							r.getUUID("parent_snapshot_id") != null ? r.getUUID("parent_snapshot_id").toString() : null,
-							r.getUUID("pinned_revision_id").toString(),
-							userId,
-							r.getString("label"),
-							r.getJsonObject("cards_manifest_json"),
-							r.getJsonObject("trace_json"),
-							r.getJsonObject("game_state_json"),
-							r.getJsonObject("scenario_spec_json"),
-							r.getInteger("turn_number"),
-							r.getInteger("active_player_id")
-					);
-					SNAPSHOTS_CACHE.put(snap.snapshotId(), snap);
+					var snap = snapshotFromRow(r, userId);
 					return Future.succeededFuture(snap);
 				});
+	}
+
+	private static StoredSnapshot snapshotFromRow(io.vertx.sqlclient.Row r, String userId) {
+		return new StoredSnapshot(
+			r.getUUID("id").toString(),
+			r.getUUID("project_id").toString(),
+			r.getUUID("parent_snapshot_id") != null ? r.getUUID("parent_snapshot_id").toString() : null,
+			r.getUUID("pinned_revision_id").toString(),
+			userId,
+			r.getString("label"),
+			r.getJsonObject("cards_manifest_json"),
+			r.getJsonObject("trace_json"),
+			r.getJsonObject("game_state_json"),
+			r.getJsonObject("scenario_spec_json"),
+			r.getInteger("turn_number"),
+			r.getInteger("active_player_id")
+	);
 	}
 
 	// ─── 3-Tier Snapshot Replay & Match Initialization ─────────────────────────
@@ -2256,7 +2288,7 @@ public final class AuthoringMatchManager {
 		}
 	}
 
-	// ─── Best-Effort Database Persistence When Vert.x SQL Pool Is Active ───────
+	// ─── Durable sessions and checkpoints ───────────────────────────────────────
 
 	private static Future<Void> persistLiveSessionAsync(LiveAuthoringSession session) {
 		if (Vertx.currentContext() == null
@@ -2266,7 +2298,7 @@ public final class AuthoringMatchManager {
 		}
 		var client = Environment.sqlClient();
 		if (client == null) {
-			return Future.succeededFuture();
+			return Future.failedFuture("Authoring database unavailable");
 		}
 		try {
 			UUID sessionUuid = UUID.fromString(session.sessionId);
@@ -2292,11 +2324,9 @@ public final class AuthoringMatchManager {
 							sessionUuid, projectUuid, originUuid, revUuid, session.ownerSub,
 							session.mode.name(), tier, session.behavioralDiffSummary, traceJson, stateJson
 					)))
-					.onFailure(err -> LOGGER.debug("Skipping SQL live-session persistence: {}", err.getMessage()))
-					.otherwiseEmpty()
 					.mapEmpty();
-		} catch (Exception ignored) {
-			return Future.succeededFuture();
+		} catch (Exception e) {
+			return Future.failedFuture(e);
 		}
 	}
 
@@ -2306,7 +2336,7 @@ public final class AuthoringMatchManager {
 		}
 		var client = Environment.sqlClient();
 		if (client == null) {
-			return Future.succeededFuture();
+			return Future.failedFuture("Authoring database unavailable");
 		}
 		try {
 			UUID snapUuid = UUID.fromString(snap.snapshotId());
@@ -2326,11 +2356,9 @@ public final class AuthoringMatchManager {
 							snap.cardsManifestJson(), snap.traceJson(), snap.gameStateJson(),
 							snap.scenarioSpecJson(), snap.turnNumber(), snap.activePlayerId(), snap.ownerSub()
 					)))
-					.onFailure(err -> LOGGER.debug("Skipping SQL snapshot persistence: {}", err.getMessage()))
-					.otherwiseEmpty()
 					.mapEmpty();
-		} catch (Exception ignored) {
-			return Future.succeededFuture();
+		} catch (Exception e) {
+			return Future.failedFuture(e);
 		}
 	}
 }

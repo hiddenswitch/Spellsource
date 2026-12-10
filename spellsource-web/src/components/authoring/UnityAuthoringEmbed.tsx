@@ -1,3 +1,4 @@
+import SnapshotPlayLink from "./SnapshotPlayLink";
 import React, {
   forwardRef,
   useCallback,
@@ -1358,6 +1359,7 @@ export const UnityAuthoringEmbed = forwardRef<
                     {snap.pinnedRevisionId.slice(0, 6)})
                   </span>
                   <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
+                    <SnapshotPlayLink snapshotId={snap.id} />
                     {(["PINNED", "FAST_FORWARD", "TRANSPLANT"] as const).map((tier) => (
                       <button
                         key={tier}

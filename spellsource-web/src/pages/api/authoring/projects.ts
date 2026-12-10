@@ -58,6 +58,7 @@ export default async function authoringProjectsHandler(
           | "start_match"
           | "steer_match"
           | "save_snapshot"
+          | "set_snapshot_play_link"
           | "list_threads"
           | "create_thread"
           | "rename_thread"
@@ -104,6 +105,8 @@ export default async function authoringProjectsHandler(
           | "FORCE_ACTION_INDEX";
         steerPayload?: Record<string, unknown>;
         snapshotLabel?: string;
+        snapshotId?: string;
+        enabled?: boolean;
         cardsManifestJson?: CardsMap;
       }>(req);
 
@@ -116,6 +119,20 @@ export default async function authoringProjectsHandler(
           initialCardsMap: body.initialCardsMap,
         });
         res.status(201).json({ project });
+        return;
+      }
+
+      if (op === "set_snapshot_play_link") {
+        if (!body.snapshotId || typeof body.enabled !== "boolean") {
+          res.status(400).json({ error: "Snapshot and sharing state required" });
+          return;
+        }
+        const data = await gqlClient.executeGraphQL<{setSnapshotPlayLink: {json: {token: string | null}}}>(
+          `mutation SnapshotPlayLink($input: SetSnapshotPlayLinkInput!) { setSnapshotPlayLink(input: $input) { json } }`,
+          { input: { snapshot: body.snapshotId, enabled: body.enabled } }
+        );
+        res.setHeader("Cache-Control", "private, no-store");
+        res.status(200).json(data.setSnapshotPlayLink.json);
         return;
       }
 

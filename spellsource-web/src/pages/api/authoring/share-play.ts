@@ -38,7 +38,8 @@ export default async function authoringSharePlayHandler(
 
     if (req.method === "POST") {
       const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
-        operation?: "start_shared_match" | "play_action";
+        operation?: "start_shared_match" | "play_action" | "play_snapshot";
+        token?: string;
         projectId?: string | null;
         cardKey?: string;
         sessionId?: string;
@@ -47,6 +48,17 @@ export default async function authoringSharePlayHandler(
       };
 
       const op = body.operation ?? "start_shared_match";
+
+      if (op === "play_snapshot") {
+        if (!body.token) {
+          res.status(400).json({ error: "Play link required" });
+          return;
+        }
+        const match = await gqlClient.startSharedSnapshotMatch(body.token);
+        res.setHeader("Cache-Control", "private, no-store");
+        res.status(200).json({ match });
+        return;
+      }
 
       if (op === "start_shared_match") {
         if (!body.cardKey) {

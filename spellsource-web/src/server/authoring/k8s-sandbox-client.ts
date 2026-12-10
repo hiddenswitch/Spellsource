@@ -123,7 +123,7 @@ const CONTROLLER_SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/
 const CONTROLLER_CA_CERT_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
 
 export const DEFAULT_AUTHORING_SANDBOX_IMAGE =
-  "harbor.appmana.com/appmana/spellsource-authoring-sandbox:0.10.16-e983519d@sha256:7760058abddfae6d65e30cde36d175659c4d2d95496ca6578d7051340c6b5ac5";
+  "harbor.appmana.com/appmana/spellsource-authoring-sandbox:candidate-ba2590c3f@sha256:18bfbcb5d003b779de2e370de62853987eb866deae7442df2c4da16c65a57de3";
 
 /**
  * Isolated per-(user, project) Kubernetes sandbox client driving
