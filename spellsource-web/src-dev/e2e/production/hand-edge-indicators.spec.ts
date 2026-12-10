@@ -37,7 +37,7 @@ for (const expanded of [false, true]) {
     }
 
     await page.mouse.move(0, 0);
-    type HandLayout = { expanded: boolean; count: number; bottom: number; top: number; height: number };
+    type HandLayout = { expanded: boolean; hovered: number; count: number; bottom: number; top: number; height: number };
     const layout = () => page.evaluate(() =>
       (window as typeof window & { __spellsourceHandLayout?: HandLayout }).__spellsourceHandLayout);
     await expect.poll(async () => {
@@ -53,6 +53,10 @@ for (const expanded of [false, true]) {
     for (const entry of [entries[0], entries[3]]) {
       const entityId = Number(entry.name.match(/id=(\d+)/)![1]);
       const y = expanded ? 1 - (hand.bottom + (hand.top - hand.bottom) * .65) / hand.height : entry.fy;
+      const box = (await canvas.boundingBox())!;
+      await page.mouse.move(box.x + box.width * entry.fx, box.y + box.height * y);
+      // Unity raises the hovered card before the click and updates its native EventSystem raycast.
+      await expect.poll(async () => (await layout())?.hovered).toBeGreaterThan(0);
       await click(entry.fx, y);
       await expect.poll(async () => (await queryUnityGameState(page))?.selectedCommandEntityId).toBe(entityId);
       await click(.51, .98);
