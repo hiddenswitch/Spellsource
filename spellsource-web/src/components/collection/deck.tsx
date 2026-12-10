@@ -1,3 +1,4 @@
+import { DeckCardList, DeckCardRow } from "./deck-card-list";
 import { useMutation } from "@apollo/client/react";
 import React, { FunctionComponent, useContext } from "react";
 import _, { isEqual } from "lodash";
@@ -35,21 +36,17 @@ function DeckCard(props: { cardDefs: CardDef[]; card: CardDef; heroClass: any; m
   });
 
   return (
-    <li className={"d-flex flex-row align-items-baseline"}>
-      <span className={`${props.cardDefs.length + 1 > (props.card.rarity === "LEGENDARY" ? 1 : 2) && "text-danger"}`}>{props.cardDefs.length + 1} x</span>
-      <Button
-        ref={dragRef as any}
-        variant={"light"}
-        className={`ms-2 ${props.card.heroClass !== "ANY" && props.card.heroClass !== props.heroClass && "text-danger"}`}
-        style={{
-          pointerEvents: props.myDeck ? "initial" : "none",
-          ...textDecorationStyle(props.card.heroClass, props.classColors),
-        }}
-        onClick={props.onClick}
-      >
-        ({props.card.baseManaCost ?? 0}) {props.card.name}
-      </Button>
-    </li>
+    <DeckCardRow
+      entry={{cardId:card.id, name:card.name, count:props.cardDefs.length + 1, manaCost:card.baseManaCost ?? 0}}
+      invalidCount={props.cardDefs.length + 1 > (card.rarity === "LEGENDARY" ? 1 : 2)}
+      invalidClass={card.heroClass !== "ANY" && card.heroClass !== props.heroClass}
+      nameStyle={textDecorationStyle(card.heroClass, props.classColors)}
+      buttonRef={node => { dragRef(node); }}
+      buttonProps={myDeck ? {
+        onClick:props.onClick,
+        title:`Remove one ${card.name}`,
+      } : undefined}
+    />
   );
 }
 
@@ -196,7 +193,7 @@ export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds
           </>
         )}
       </div>
-      <ul className={"d-flex flex-column gap-2"}>
+      <DeckCardList>
         {groupedCards.map(([card, ...rest]) => (
           <DeckCard
             key={card.id}
@@ -213,7 +210,7 @@ export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds
             }}
           />
         ))}
-      </ul>
+      </DeckCardList>
     </div>
   );
 };

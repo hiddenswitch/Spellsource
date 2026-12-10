@@ -1,0 +1,24 @@
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+  max-width: 100%;
+}
+
+.cardDetails {
+  max-width: 100%;
+  min-width: 0;
+}
+.cardDetails > summary {
+  --text-dark: #1b1b1b;
+  line-height: 1.2;
+  color: var(--bs-body-color);
+  font-family: var(--bs-body-font-family);
+  width: fit-content;
+  max-width: 100%;
+  list-style: none;
+  cursor: pointer;
+}
+.cardDetails > summary::-webkit-details-marker { display: none; }
+.cardDetails pre { white-space: pre-wrap; overflow-wrap: anywhere; }
