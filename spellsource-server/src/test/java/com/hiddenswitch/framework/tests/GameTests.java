@@ -1273,6 +1273,10 @@ public class GameTests extends FrameworkTestBase {
 					client.legacy().subscribeGame(writer::tryComplete).onSuccess(reader -> {
 						reader.handler(msg -> {
 							var w = writer.future().result();
+							if (msg.getMessageType() == MessageType.ON_GAME_END) {
+								midTurnDone.tryFail("Game ended before a mid-turn action could be checkpointed");
+								return;
+							}
 							if (msg.getMessageType() == MessageType.ON_MULLIGAN) {
 								w.write(ClientToServerMessage.newBuilder()
 										.setMessageType(MessageType.UPDATE_MULLIGAN).setRepliesTo(msg.getId()).build());

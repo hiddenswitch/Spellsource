@@ -9,15 +9,19 @@ import net.demilich.metastone.game.cards.catalogues.ListCardCatalogue;
 import net.demilich.metastone.game.cards.desc.CardDesc;
 
 import java.util.ArrayList;
-import java.util.TreeMap;
+
 
 public final class PackagedCardCatalogue extends ListCardCatalogue {
 	public static JsonObject releasePayload() {
 		var packaged = ClasspathCardCatalogue.INSTANCE;
 		packaged.loadCardsFromPackage();
 		var cards = new JsonArray();
-		new TreeMap<>(packaged.getCards()).forEach((id, card) ->
-				cards.add(JsonObject.mapFrom(card.getDesc()).put("id", id)));
+		packaged.getPackagedSources().forEach((id, source) -> {
+			var definition = new JsonObject(source).put("id", id);
+			var description = packaged.getCards().get(id).getDesc().getDescription();
+			if (description != null) definition.put("description", description);
+			cards.add(definition);
+		});
 		return new JsonObject().put("cards", cards)
 				.put("draftBans", packaged.getBannedDraftCards().stream().sorted().toList())
 				.put("hardRemovals", packaged.getHardRemovalCardIds().stream().sorted().toList());

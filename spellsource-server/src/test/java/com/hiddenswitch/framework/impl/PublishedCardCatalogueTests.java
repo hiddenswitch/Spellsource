@@ -43,6 +43,7 @@ class PublishedCardCatalogueTests {
 		var original = net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue.INSTANCE;
 		assertFalse(original.getCards().isEmpty());
 		assertEquals(original.getCards().keySet(), restored.getCards().keySet());
+		assertEquals(30, restored.getCardById("hero_abraham").hero().getBaseHp());
 		assertEquals(original.getBannedDraftCards(), restored.getBannedDraftCards());
 		assertEquals(original.getHardRemovalCardIds(), restored.getHardRemovalCardIds());
 		assertEquals(original.formats().keySet(), restored.formats().keySet());

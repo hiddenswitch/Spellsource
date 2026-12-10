@@ -606,7 +606,7 @@ public class ListCardCatalogue implements CardCatalogue {
 
 		for (var resourceInputStream : inputStreams) {
 			try {
-				var desc = cardParser.parseCard(resourceInputStream).desc();
+				var desc = cardParser.parseCard(resourceInputStream, this::recordSource).desc();
 				if (cardDescs.containsKey(desc.getId())) {
 					LOGGER.error("loadCards: Card id {} is duplicated!", desc.getId());
 				}
@@ -617,6 +617,9 @@ public class ListCardCatalogue implements CardCatalogue {
 		}
 
 		updatedWith(cardDescs);
+	}
+
+	protected void recordSource(String id, String source) {
 	}
 
 	/**
