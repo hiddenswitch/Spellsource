@@ -102,7 +102,7 @@ const REGISTERED_MULTIMEDIA_TOOL_UIS = AUTHORING_MULTIMEDIA_TOOL_NAMES.map((name
   })
 );
 
-const UniversalMultimediaFallback: React.FC<{
+export const UniversalMultimediaFallback: React.FC<{
   toolName: string;
   toolCallId: string;
   args?: Record<string, unknown>;

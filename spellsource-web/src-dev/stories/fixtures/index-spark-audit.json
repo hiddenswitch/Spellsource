@@ -1,0 +1,81 @@
+{
+  "totalCards": 1,
+  "collectibleCards": 1,
+  "tokenOrUncollectibleCards": 0,
+  "skeleton": {
+    "slots": [
+      {
+        "heroClass": "BLUE",
+        "rarity": "COMMON",
+        "cardType": "SPELL",
+        "manaBucket": "1",
+        "count": 1,
+        "cardKeys": [
+          "spell_index_spark"
+        ]
+      }
+    ],
+    "byClass": {
+      "BLUE": 1
+    },
+    "byRarity": {
+      "COMMON": 1
+    },
+    "byType": {
+      "SPELL": 1
+    },
+    "manaCurve": {
+      "0": 0,
+      "1": 1,
+      "2": 0,
+      "3": 0,
+      "4": 0,
+      "5": 0,
+      "6": 0,
+      "7+": 0
+    }
+  },
+  "asfan": {
+    "packSize": 5,
+    "raritySlotExpectation": {
+      "COMMON": 3.5,
+      "FREE": 3.5,
+      "RARE": 1.1,
+      "EPIC": 0.3,
+      "LEGENDARY": 0.1
+    },
+    "keywordAsfan": {},
+    "tribeAsfan": {},
+    "customThemeAsfan": {}
+  },
+  "nwoCommonComplexity": {
+    "passed": true,
+    "totalCommonsChecked": 1,
+    "flaggedCommons": []
+  },
+  "cycleSymmetry": [],
+  "team5Audit": {
+    "heroClassCompleteness": {
+      "hasClassCard": false,
+      "hasHeroCard": false,
+      "hasTwoManaHeroPower": false,
+      "collectibleSkeletonCount": 1
+    },
+    "synergyPackage": {
+      "enablerCardKeys": [
+        "spell_index_spark"
+      ],
+      "payoffCardKeys": [],
+      "enablerCount": 1,
+      "payoffCount": 0,
+      "enablerToPayoffRatio": 1,
+      "healthyRatio": true
+    },
+    "statBudgetBenchmarks": [],
+    "discoverAndTokenPools": {
+      "allHealthy": true,
+      "discoverAudits": [],
+      "unresolvedTokenRefs": []
+    }
+  }
+}
