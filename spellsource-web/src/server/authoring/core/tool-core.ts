@@ -14,6 +14,7 @@ import {
   writeAsepriteDocument,
 } from "../../../lib/aseprite-codec";
 import { artModelUri, spriteMatte } from "../../../lib/art-prompt";
+import {privateArtBytes, storePrivateArt, prepareAssignedArt} from "../art-proposals";
 import { assignCardArt, latestCardArtProposals } from "../../../lib/assigned-card-art";
 import type {
   ArtVariationBadgeEntry,
@@ -417,6 +418,10 @@ export const buildSpellVfxInputSchema = z.object({
     .describe("Optional RFC 6902 patches applied onto the built or existing ParticleHierarchySpec"),
 });
 
+export const saveGeneratedArtInputSchema = z.object({
+  source: z.string().min(1), filename: z.string().trim().min(1).max(80),
+});
+
 export const authorArtAndVfxInputSchema = z.object({
   mode: z.enum(["procedural_sprite", "aseprite_edit", "vfx_hierarchy"]),
   cardKey: z.string(),
@@ -636,6 +641,12 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
       "Execute isolated sandbox verification: CardValidation + DescBytecodeCompiler JIT, custom Groovy/Java TestBase.runGym test scripts (with optional commitToProject), and custom Spell class compilation experiments.",
     zodSchema: validateAndTestCardsInputSchema,
     jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
+  },
+  {
+    name: "save_generated_art",
+    description: "Save a selected generated image as a named file in the designer’s private workspace. Only call when the user explicitly requests saving. Accept a variation badge or a private generated image URL.",
+    zodSchema: saveGeneratedArtInputSchema,
+    jsonSchema: buildJsonSchema(saveGeneratedArtInputSchema),
   },
   {
     name: "generate_card_art_variations",
@@ -943,7 +954,9 @@ export class SpellsourceToolCore {
       if (item.assignBadgeOrArtHash) {
         requireSpriteCard(updatedEntry);
         const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
-        updatedEntry = assignCardArt(updatedEntry, badge?.sha256 ?? item.assignBadgeOrArtHash);
+        const proposal = badge ?? Object.values(state.generationContext?.badges ?? {}).find(b => b.sha256 === item.assignBadgeOrArtHash);
+        if (proposal?.artUrl) await prepareAssignedArt(this.ctx, proposal.artUrl, proposal.sha256);
+        updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
       }
       nextCardsMap[item.cardKey] = updatedEntry;
       patches.push({
@@ -1269,6 +1282,8 @@ export class SpellsourceToolCore {
         return entry.sha256;
       };
       const referenceArtHash = referenceHash(input.referenceBadge);
+      const proposals = Object.values(generationContext?.badges ?? {});
+      const privateProp = await privateArtBytes(this.ctx, proposals.find(p => p.sha256 === referenceArtHash)?.artUrl);
       let paletteColors: string[] = [];
       if (input.paletteName) {
         const {structured} = await this.authorPalette({operation: "list"});
@@ -1279,6 +1294,7 @@ export class SpellsourceToolCore {
       const uploadedStyle = this.ctx.attachedImageReference
         ? Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64") : undefined;
       const styleSheetArtHash = uploadedStyle ? undefined : referenceHash(this.ctx.styleSheetReference);
+      const style = uploadedStyle ?? await privateArtBytes(this.ctx, proposals.find(p => p.sha256 === styleSheetArtHash)?.artUrl);
 
       const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
         enhancedPrompt: string;
@@ -1319,7 +1335,7 @@ export class SpellsourceToolCore {
           timeoutMs: 30 * 60_000,
         },
         reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined,
-        uploadedStyle
+        style, bytes => storePrivateArt(this.ctx, bytes), privateProp
       );
       if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
       const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map(
@@ -1328,7 +1344,7 @@ export class SpellsourceToolCore {
           sha256: item.sha256,
           artUrl: item.url || `/art/${item.sha256}.png`,
           preview8xUrl: item.preview8xUrl,
-          prompt: promptText,
+          prompt: job.prompt ?? promptText,
           seed: item.seed ?? baseSeed + idx,
           modelUri,
           projection,
@@ -1359,7 +1375,7 @@ export class SpellsourceToolCore {
 
       const media: SpellsourceMediaAttachment[] = [];
       for (const item of allocated) {
-        const pixels = await generatedArtBytes(item.sha256);
+        const pixels = uploadedFile(item.artUrl) ? "" : await generatedArtBytes(item.sha256);
         media.push({
           kind: "pixel_art",
           label: `Badge ${item.badge} (${item.sha256.slice(0, 8)})`,
@@ -1376,7 +1392,7 @@ export class SpellsourceToolCore {
         structured: {
           kind: "data-artGrid" as const,
           seriesPrefix,
-          prompt: promptText,
+          prompt: job.prompt ?? promptText,
           modelUri,
           view,
           backgroundSource: input.backgroundSource,
@@ -1387,6 +1403,25 @@ export class SpellsourceToolCore {
     } finally {
       await lease.release();
     }
+  }
+
+  async saveGeneratedArt(raw: z.input<typeof saveGeneratedArtInputSchema>): Promise<SpellsourceToolOutput> {
+    const {source, filename} = saveGeneratedArtInputSchema.parse(raw);
+    const {generationContext} = await this.ctx.getHeadState();
+    const proposal = generationContext?.badges?.[source.toUpperCase()];
+    let bytes = await privateArtBytes(this.ctx, proposal?.artUrl ?? source);
+    if (!bytes && proposal) bytes = Buffer.from(await generatedArtBytes(proposal.sha256), "base64");
+    if (!bytes?.length) throw new Error("Choose a generated image from this conversation.");
+    const {width, height} = await sharp(bytes).metadata();
+    const {artUrl, sha256} = await storePrivateArt(this.ctx, bytes, filename);
+    const file = uploadedFile(artUrl)!;
+    await this.ctx.gqlClient.registerArtAsset({
+      projectId: this.ctx.projectId, privateUploadName: file.name,
+      entry: {...proposal, sha256, artUrl, width, height, scale: proposal?.scale ?? 1,
+        badge: proposal?.badge ?? "", modelUri: proposal?.modelUri ?? artModelUri,
+        prompt: proposal?.prompt ?? "", seed: proposal?.seed ?? 0, createdAt: new Date().toISOString()},
+    });
+    return {summaryText: "Saved " + filename, structured: {kind: "data-savedArtwork", filename, url: artUrl}};
   }
 
   async generateCardArtVariations(
@@ -1419,13 +1454,13 @@ export class SpellsourceToolCore {
         }, undefined, uploaded ? Buffer.from(uploaded.split(",")[1], "base64") : undefined, async bytes => {
           const {name} = await store.put("effect-concept.png", bytes);
           return {sha256: name.slice(0, 64), artUrl: uploadUrl(this.ctx.userSub, name)};
-        });
+        }, await privateArtBytes(this.ctx, reference?.artUrl));
         if (result.status !== "COMPLETED" || !result.urls.length) throw new Error(result.error || "Effect concept generation did not finish");
         await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, {userSub: this.ctx.userSub, projectId: this.ctx.projectId,
           kind: "ART_GEN", modelOrQueue: artModelUri, gpuImages: result.urls.length, idempotencyKey: result.jobId});
         return {
           summaryText: "Generated private effect concept frames.",
-          structured: {kind: "data-effectConcept", urls: result.urls},
+          structured: {kind: "data-effectConcept", prompt: result.prompt ?? brief, urls: result.urls},
           media: result.urls.map((url, i) => ({kind: "vfx_preview", label: "Effect concept " + (i + 1),
             mimeType: "image/png", url, base64Data: ""})),
         };
@@ -1475,7 +1510,7 @@ export class SpellsourceToolCore {
       const prior = existing.get(cardKey);
       if (!regenerate && prior) {
         items.push(prior);
-        const pixels = await generatedArtBytes(prior.sha256);
+        const pixels = uploadedFile(prior.artUrl) ? "" : await generatedArtBytes(prior.sha256);
         media.push({
           kind: "pixel_art",
           label: `${cardKey} (${prior.badge})`,
@@ -3019,6 +3054,13 @@ export class SpellsourceToolCore {
         zodSchema: validateAndTestCardsInputSchema,
         jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
         execute: (input) => this.validateAndTestCards(input),
+      }),
+      defineToolDescriptor({
+        name: "save_generated_art",
+        description: "Save a selected generated image as a named file in the designer’s private workspace. Only call when the user explicitly requests saving. Accept a variation badge or a private generated image URL.",
+        zodSchema: saveGeneratedArtInputSchema,
+        jsonSchema: buildJsonSchema(saveGeneratedArtInputSchema),
+        execute: input => this.saveGeneratedArt(input),
       }),
       defineToolDescriptor({
         name: "generate_card_art_variations",

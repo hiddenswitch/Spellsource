@@ -31,12 +31,12 @@ Before calling `generate_card_art_variations` or `generate_card_set_art`, struct
 
 ### Stage 2: Generate Badged Variations & Reference Conditioning
 1. **Single Card Exploration**:
-   - Call `generate_card_art_variations` (`count: 2..4`). It dispatches `flux3-workflow.json` (`flux3-image-klein-int8-convrot` + `flux3-pixel-v56` LoRA + `qwen3vl_4b` + `PixelArtFixSprite` at `8x` scale), stores content-addressed PNGs in `spellsource-art-s3` (`/art/<sha256>.png`), and assigns variation badges (`A1..An`, `B1..Bn`).
+   - Call `generate_card_art_variations` (`count: 2..4`). It dispatches `flux3-workflow.json` (`flux3-image-klein-int8-convrot` + `flux3-pixel-v56` LoRA + `qwen3vl_4b` + `PixelArtFixSprite` at `8x` scale), keeps proposals in private conversation history under variation badges (`A1..An`, `B1..Bn`).
    - For iterative pose/palette consistency, pass `referenceBadge` (e.g., `"A2"`) so ComfyUI `ReferenceMultiLatent` conditions on the prior sprite!
 2. **Multi-Card Set Cohesion**:
    - Call `generate_card_set_art` with a shared `styleAnchor` (natural-English 3-step class color ramp + material motifs) so every card in a class or encounter shares visual DNA.
 3. **Bind Chosen Badge to Card**:
-   - Call `upsert_cards` with `artSelections: [{ cardKey, badge: "A2" }]` to commit the selected art hash and preview it inside `<CardAuthoring />`.
+   - Wait for the designer to request assignment and identify the destination. Use `upsert_cards` with `cards: [{ cardKey, assignBadgeOrArtHash: "A2" }]`. For an explicit request to save an image independently, call `save_generated_art` with its badge or private URL and filename.
 
 ### Stage 3: Pixel-Perfect `.aseprite` Layer, Outline & 50-PPU Pivot Edits
 When refining pixels, fixing an outline gap, or setting exact battlefield feet pivots:

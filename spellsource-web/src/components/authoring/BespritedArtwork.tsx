@@ -1,3 +1,4 @@
+import {FiEdit2} from "@react-icons/all-files/fi/FiEdit2";
 import studio from "./Studio.module.css";
 import React, { useEffect, useRef, useState } from "react";
 import { createBlankAsepriteDocument, writeAsepriteDocument } from "../../lib/aseprite-codec";
@@ -111,8 +112,8 @@ export function BespritedFrame({reference, initial, converted = false}: {
   </section>;
 }
 
-export default function BespritedArtwork({src, sha256, card, nativeCard=false, nativeSource}: {
-  src: string; sha256?: string; card?: string; nativeCard?: boolean; nativeSource?: string
+export default function BespritedArtwork({src, sha256, card, nativeCard=false, nativeSource, iconOnly=false}: {
+  src: string; sha256?: string; card?: string; nativeCard?: boolean; nativeSource?: string; iconOnly?: boolean
 }) {
   const [open, setOpen] = useState<{reference: ArtworkRef; initial: ArrayBuffer; converted: boolean} | null>(null);
   const [message, setMessage] = useState("");
@@ -127,7 +128,7 @@ export default function BespritedArtwork({src, sha256, card, nativeCard=false, n
       const hash = sha256 || Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
         new TextEncoder().encode(digestSource))), b => b.toString(16).padStart(2, "0")).join("");
       const reference = {project, asset:hash, card};
-      const image = sha256 && /^[a-f\d]{64}$/i.test(sha256) ? "/art/" + sha256 + ".png" : src;
+      const image = src;
       const copy = await readSource(reference, true);
       const source = copy ?? await readSource(reference, false) ??
         (nativeSource ? Uint8Array.from(atob(nativeSource), c=>c.charCodeAt(0)).buffer : await importImage(image));
@@ -145,7 +146,7 @@ export default function BespritedArtwork({src, sha256, card, nativeCard=false, n
     finally { setPending(false); }
   }
   return open ? <BespritedFrame {...open}/> : <>
-    <button type="button" className={studio.artAction} disabled={pending} onClick={edit}>{pending ? "Opening…" : "Edit in Besprited"}</button>
+    <button type="button" className={studio.artAction} disabled={pending} aria-label="Edit in Besprited" onClick={edit}>{iconOnly ? <FiEdit2 aria-hidden/> : pending ? "Opening…" : "Edit in Besprited"}</button>
     {message && <small className={studio.artError} role="alert">{message}</small>}
   </>;
 }

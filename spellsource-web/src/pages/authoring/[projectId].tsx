@@ -260,6 +260,7 @@ const AuthoringWorkspacePage: React.FC = () => {
         projectId: project.id,
         expectedBaseRevisionId: project.headRevisionId,
         proposedCardsMap: nextMap,
+        ...(assignedArt ? {artAssignments: [{cardKey: targetKey, url: artGallery.find(item => item.sha256 === assignedArt)?.artUrl}]} : {}),
         summary,
       }),
     });
@@ -653,7 +654,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                                   gap: 8,
                                 }}
                               >
-                                <img src={`/art/${item.sha256}.png`} alt={item.prompt} width={64} height={64}
+                                <img src={item.artUrl} alt={item.prompt} width={64} height={64}
                                   loading="lazy" style={{ objectFit: "contain", imageRendering: "pixelated" }} />
                                 <strong style={{ color: "#fab982" }}>{item.badge}</strong>
                                 <span>{item.sha256.slice(0, 8)}</span>

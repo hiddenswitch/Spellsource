@@ -59,7 +59,7 @@ Call `upsert_cards` to author at least **10 collectible class cards** spanning a
 For spells and hero powers, call `build_spell_vfx` with the card key, effect category and colors. Generate sprite proposals for heroes, minions and equipment.
 
 1. Call `generate_card_set_art` across the hero, unit tokens and collectible units using a shared `styleAnchor` (plain natural-English 3-step color ramps, top-left lighting, 1px `#21215c` outline, **zero body hex spam**).
-2. Assign preferred variation badges via `upsert_cards` (`artSelections`) if refining individual cards with `generate_card_art_variations`.
+2. After the designer requests assignment, use `upsert_cards` with the selected badge and destination card.
 
 ### Stage 7: Publish Cards, Build 30-Card Starter Deck & Launch Live Match
 1. Call `manage_collection_decks_and_invites` (`action: "publish_project_cards"`) so the custom class and cards are registered for deckbuilding.

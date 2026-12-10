@@ -1,7 +1,7 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { comfyUrl } from "../../../lib/config";
-import { prepareReference, prepareUploadedStyle } from "../../../lib/art-reference";
+import { prepareReference, prepareReferencePixels, prepareUploadedStyle } from "../../../lib/art-reference";
 import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
 import { createHash, randomUUID } from "crypto";
@@ -23,6 +23,7 @@ export interface ArtJobResult {
   jobId: string;
   status: "QUEUED" | "COMPLETED" | "FAILED";
   urls: string[];
+  prompt?: string;
   items?: {
     sha256: string;
     url: string;
@@ -53,6 +54,7 @@ interface PromptState {
   seed: number;
   count: number;
   result?: ArtJobResult;
+  prompt?: string;
 }
 
 export async function readOwnedArtResult(id: string, owner: string, privateSink?: PrivateArtSink): Promise<ArtJobResult | null> {
@@ -87,7 +89,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
     if (state.result) return state.result;
     if (state.privateConcept && !privateSink) return {jobId: id, status: "QUEUED", urls: []};
     const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, {signal: AbortSignal.timeout(30000)});
-    const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: []};
+    const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: [], prompt:state.prompt};
     if (response.status === 204) return result;
     if (response.status === 500 || response.status === 404) {
       result.status = "FAILED";
@@ -113,18 +115,18 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
   } finally { redis.disconnect(); }
 }
 
-export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, uploadedStyle?: Buffer, privateSink?: PrivateArtSink): Promise<ArtJobResult> {
+export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, uploadedStyle?: Buffer, privateSink?: PrivateArtSink, privateProp?: Buffer): Promise<ArtJobResult> {
   if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
   const seed = resolveArtSeed(args.seed);
   const references = await Promise.all([
-    ...(args.referenceArtHash ? [prepareReference(args.referenceArtHash, "prop")] : []),
+    ...(privateProp ? [prepareReferencePixels(privateProp, "prop")] : args.referenceArtHash ? [prepareReference(args.referenceArtHash, "prop")] : []),
     ...(uploadedStyle ? [prepareUploadedStyle(uploadedStyle)] : args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
   ]);
   const prompt = getPrompt({...args, seed}, references);
   const redis = stateClient();
   const deadline = Date.now() + (args.timeoutMs ?? 90000);
   const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
-    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
+    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
   const reuseKey = `art:card-prompt:${fingerprint}`;
   const reservation = "submitting-" + randomUUID();
   try {
@@ -148,7 +150,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
       if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
       id = (await response.json()).prompt_id;
       if (!id || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid ComfyUI prompt ID");
-      await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
+      await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: prompt.positive.inputs.text, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
       if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
     }
     if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
