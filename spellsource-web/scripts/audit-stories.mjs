@@ -1,3 +1,4 @@
+import {checkHandControls} from "./check-story-controls.mjs";
 import {chromium} from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import {mkdir, readFile, writeFile} from "node:fs/promises";
@@ -95,6 +96,9 @@ try {
       await page.close();
     }
     await context.close();
+  }
+  if (stories.some(story=>story.id==="unity-hand--ten-cards-with-spells-and-minions")) {
+    await checkHandControls(browser,origin,path.join(directory,"hand-device-controls.png"));
   }
 } finally {await browser.close();}
 await writeFile(path.join(directory,"audit.json"),JSON.stringify(reports,null,2));
