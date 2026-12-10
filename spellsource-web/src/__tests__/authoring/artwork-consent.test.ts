@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import {artworkConsentForTurn, type ArtworkChange} from "../../server/authoring/artwork-consent";
 import {SpellsourceToolCore} from "../../server/authoring/core/tool-core";
 
