@@ -55,3 +55,31 @@
 .shareDialog :is(p,h4) {color:inherit;}
 .shareDialog input {width:100%; background:#181818; color:white; border:1px solid #666; border-radius:6px; padding:8px;}
 .shareDialog :global(.modal-footer) button {background:#373737; color:white; border:1px solid #555; border-radius:8px; padding:6px 12px;}
+
+.folder {margin:1px 0;}
+.folderHeader {display:flex;align-items:center;gap:1px;border-radius:9px;min-height:32px;padding:0 3px;}
+.folderHeader:hover,.folderHeader[data-selected=true],.folderHeader:focus-within {background:#303030;}
+.folderHeader h3 {flex:1;min-width:0;margin:0;font:inherit;}
+.folderHeader h3 a {display:block;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 1px;font-size:14px;font-weight:500;}
+.disclosure {width:29px;height:29px;background:transparent;border:0;border-radius:7px;display:grid;place-items:center;}
+.disclosure:hover {background:#414141;}
+.disclosure .folderIcon {width:15px;height:15px;}
+.disclosure .chevron {display:none;width:14px;height:14px;}
+.folderHeader:is(:hover,:focus-within) .folderIcon {display:none;}
+.folderHeader:is(:hover,:focus-within) .chevron {display:block;}
+.disclosure[aria-expanded=true] .chevron {transform:rotate(90deg);}
+.folderHeader:is(:hover,:focus-within) .actions {opacity:1;}
+.folderHeader + div {margin-left:17px;padding-left:4px;border-left:1px solid #303030;}
+.breadcrumb {display:flex;align-items:center;gap:8px;min-width:0;}
+.breadcrumb a,.breadcrumb span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.breadcrumb a {color:#bbb;text-decoration:none;}
+.breadcrumb a:hover {color:#fff;}
+.folderPage {width:min(100%,700px);margin:clamp(32px,9vh,100px) auto;padding:0 22px;overflow:auto;}
+.folderPage h1 {font-size:24px;margin:0 0 20px;}
+.folderPage ul {padding:0;list-style:none;}
+.folderPage li a {display:block;color:inherit;text-decoration:none;padding:10px 8px;border-bottom:1px solid #313131;}
+.folderPage li a:hover {background:#303030;}
+
+.sidebarTools {display:flex;gap:2px;align-items:center;}
+.sidebar[data-expanded=false] .sidebarTools {flex-direction:column;}
+@media (max-width:760px) {.sidebar[data-expanded=false] .sidebarTools {display:none;}}

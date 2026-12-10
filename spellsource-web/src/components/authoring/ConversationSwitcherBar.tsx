@@ -1,9 +1,11 @@
-import React, {useEffect, useRef, useState} from "react";
+import React, {useEffect, useMemo, useRef, useState} from "react";
 import Link from "next/link";
 import Dropdown from "react-bootstrap/Dropdown";
 import {FiSidebar} from "@react-icons/all-files/fi/FiSidebar";
 import {FiEdit2} from "@react-icons/all-files/fi/FiEdit2";
 import {FiArchive} from "@react-icons/all-files/fi/FiArchive";
+import {FiFolder} from "@react-icons/all-files/fi/FiFolder";
+import {FiChevronRight} from "@react-icons/all-files/fi/FiChevronRight";
 import {FiCheck} from "@react-icons/all-files/fi/FiCheck";
 import {FiMoreHorizontal} from "@react-icons/all-files/fi/FiMoreHorizontal";
 import styles from "./AuthoringNavigation.module.css";
@@ -11,6 +13,7 @@ import styles from "./AuthoringNavigation.module.css";
 export interface AuthoringChatThreadSummary {
   id: string;
   projectId?: string;
+  projectTitle?: string;
   title: string;
   isArchived?: boolean;
   createdAt?: string;
@@ -18,6 +21,8 @@ export interface AuthoringChatThreadSummary {
 }
 export const conversationHref = (projectId: string, threadId: string, buildId?: string) =>
   `/authoring/${encodeURIComponent(projectId)}?${new URLSearchParams({threadId, ...(buildId ? {buildId} : {})})}`;
+export const projectFolderHref = (projectId: string, buildId?: string) =>
+  `/authoring/${encodeURIComponent(projectId)}?${new URLSearchParams({folder:"1", ...(buildId ? {buildId} : {})})}`;
 export interface ConversationSwitcherBarProps {
   threads: AuthoringChatThreadSummary[];
   activeThreadId: string;
@@ -27,6 +32,10 @@ export interface ConversationSwitcherBarProps {
   onArchiveThread?: (id: string) => void | Promise<void>;
   onNavigate?: () => void;
   buildId?: string;
+  owner?: string;
+  artifactAction?: React.ReactNode;
+  activeFolder?: string;
+  onNewInFolder?: (projectId: string) => void;
   sidebarOpen?: boolean;
   onToggle?: () => void;
 }
@@ -58,11 +67,36 @@ export function useConversationSidebar() {
 
 export default function ConversationSwitcherBar({
   threads, activeThreadId, onSelectThread, onCreateThread, onRenameThread, onArchiveThread,
-  onNavigate, buildId, sidebarOpen = true, onToggle,
+  onNavigate, buildId, owner, artifactAction, activeFolder, onNewInFolder, sidebarOpen = true, onToggle,
 }: ConversationSwitcherBarProps) {
   const [editing, setEditing] = useState<string>();
   const [title, setTitle] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const folderKey = owner ? "spellsource.conversation-folders." + owner : "";
+  const [closed, setClosed] = useState<Set<string>>(() => {
+    try {
+      const saved = folderKey && typeof window !== "undefined" ? JSON.parse(localStorage.getItem(folderKey) || "[]") : [];
+      return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === "string") : []);
+    } catch { return new Set(); }
+  });
+  const toggleFolder = (id: string) => {
+    const next = new Set(closed);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setClosed(next);
+    try { if (folderKey) localStorage.setItem(folderKey, JSON.stringify(Array.from(next))); } catch { /* Per-tab state still works. */ }
+  };
+  const groups = useMemo(() => {
+    const byId = new Map<string, {id: string; title: string; threads: AuthoringChatThreadSummary[]}>();
+    for (const thread of threads) {
+      const id = thread.projectId ?? "";
+      const group = byId.get(id) ?? {id, title: thread.projectTitle ?? "", threads: []};
+      if (showArchived || !thread.isArchived) group.threads.push(thread);
+      byId.set(id, group);
+    }
+    const result = Array.from(byId.values()).sort((a,b) => a.title.localeCompare(b.title,"en") || a.id.localeCompare(b.id,"en"));
+    for (const group of result) group.threads.sort((a,b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id,"en"));
+    return result;
+  }, [threads, showArchived]);
   const renameInput = useRef<HTMLInputElement>(null);
   const archivedCount = threads.filter(t => t.isArchived).length;
   useEffect(() => {
@@ -78,11 +112,25 @@ export default function ConversationSwitcherBar({
       {onToggle && <button className={styles.iconButton} aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"} title={sidebarOpen ? "Close sidebar" : "Open sidebar"}
         aria-expanded={sidebarOpen} onClick={onToggle}><FiSidebar /></button>}
     </div>
-    {onCreateThread && <button type="button" className={styles.newChat} data-testid="conversation-new-btn" aria-label="New chat" title="New chat"
-      onClick={()=>void onCreateThread("New chat")}><FiEdit2 />{sidebarOpen && "New chat"}</button>}
+    <div className={styles.sidebarTools}>{onCreateThread && <button type="button" className={styles.iconButton} data-testid="conversation-new-btn" aria-label="New chat" title="New chat"
+      onClick={()=>void onCreateThread("New chat")}><FiEdit2 /></button>}{artifactAction}</div>
     {sidebarOpen && <nav aria-label="Chats" className={styles.chatList}>
-      <h2>Chats</h2>
-      {threads.filter(t => showArchived || !t.isArchived).map(thread =>
+      <h2>{groups.some(group=>group.title) ? "Folders" : "Chats"}</h2>
+      {groups.map(group => <section key={group.id} data-project-id={group.id} className={group.title ? styles.folder : undefined}>
+        {group.title && <div className={styles.folderHeader} data-selected={group.id === activeFolder}>
+          <button className={styles.disclosure} type="button" aria-label={`${closed.has(group.id) ? "Expand" : "Collapse"} ${group.title}`}
+            aria-expanded={!closed.has(group.id)} aria-controls={`project-chats-${group.id}`} onClick={() => toggleFolder(group.id)}>
+            <FiFolder className={styles.folderIcon} aria-hidden="true" /><FiChevronRight className={styles.chevron} aria-hidden="true" />
+          </button>
+          <h3><Link href={projectFolderHref(group.id, buildId)} scroll={false} onClick={onNavigate}
+            aria-current={group.id === activeFolder ? "page" : undefined}>{group.title}</Link></h3>
+          {onNewInFolder && <Dropdown align="end" className={styles.actions}>
+            <Dropdown.Toggle variant="link" className={styles.iconButton} aria-label={`Folder actions for ${group.title}`}><FiMoreHorizontal /></Dropdown.Toggle>
+            <Dropdown.Menu variant="dark" className={styles.menu}><Dropdown.Item as="button" onClick={()=>onNewInFolder(group.id)}><FiEdit2 />New chat</Dropdown.Item></Dropdown.Menu>
+          </Dropdown>}
+        </div>}
+        <div id={`project-chats-${group.id}`} hidden={Boolean(group.title) && closed.has(group.id)}>
+        {group.threads.map(thread =>
         <div key={thread.id} className={styles.row} data-selected={thread.id === activeThreadId}>
           {editing === thread.id ?
             <form className={styles.rename} onSubmit={e=>{e.preventDefault();saveName();}}>
@@ -105,6 +153,7 @@ export default function ConversationSwitcherBar({
             </Dropdown>}
           </>}
         </div>)}
+        </div></section>)}
       {archivedCount>0 && <button className={styles.newChat} data-testid="conversation-toggle-archived-btn" onClick={()=>setShowArchived(!showArchived)}><FiArchive />{showArchived?"Hide archived":`Archived (${archivedCount})`}</button>}
     </nav>}
   </aside>;
