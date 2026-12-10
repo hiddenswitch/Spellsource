@@ -108,6 +108,16 @@ for (const loss of [
     const turn = (await queryUnityGameState(page))!.turnNumber;
     expect(breakTransport).toBeDefined();
     const subscriptionsBeforeClose = gameSubscriptions;
+    const canvas = page.locator("canvas").last();
+    const originalCanvas = await canvas.elementHandle();
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await page.waitForTimeout(3500);
+    expect(gameSubscriptions).toBe(subscriptionsBeforeClose);
+    await expect(page.getByTestId("game-recovery")).toHaveCount(0);
     const restored = responseFor("resume_match");
     await breakTransport!();
     await expect(page.getByText(loss.message, { exact: true })).toBeVisible();
@@ -119,6 +129,8 @@ for (const loss of [
     await expect.poll(() => gameSubscriptions, { timeout: 90_000 }).toBeGreaterThan(subscriptionsBeforeClose);
     await expect.poll(async () => (await queryUnityGameState(page))?.sessionPhase, { timeout: 90_000 }).toBe("Live");
     expect((await queryUnityGameState(page))!.turnNumber).toBe(turn);
+    expect(await canvas.evaluate((element, original) => element === original, originalCanvas)).toBe(true);
+    await expect(page.getByTestId("game-recovery")).toHaveCount(0);
     expect(launches).toBe(1);
   });
 }
