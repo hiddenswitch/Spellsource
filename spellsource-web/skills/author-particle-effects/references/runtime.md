@@ -11,7 +11,13 @@ For an attached effect, track one instance per host and effect identity. Reconci
 
 AGY session e6be0db2-311d-4126-b0ca-34a1a95b08f5 approved a character-shaped ice shell and an outline around the creature that leaves the pedestal clear. The archive frame is bundled with this skill; the matching production fixture used a 734×412 CSS-pixel battlefield at device pixel ratio 2. Frozen fits the host's source pixels, uses its pivot plus shell padding, and sits at local zero. Gold Divine Shield and green playable outlines remain independently visible. Enchanted Shield immunity uses the actor’s immune state and its own pixel effect. Preserve the distinction when choosing a reference.
 
-Source revisions and paths:
+### Reviewing cast scale and placement
+
+Use the Unity/Effects battlefield story for the attached spell and the icon story for its small standalone appearance. Cycle legal targets or select a particular actor. The recorded game action supplies the caster and target choices. Check the launch anchor, a mid-flight frame and the impact on arrival. Let all three phases finish before replaying. A repeat preview should leave the recorded hand, mana, target health and board intact.
+
+The six AGY sprites are Floating Eye (15 × 15), Bogling (22 × 23), Cat (21 × 32), Dryad (28 × 40), Dreadnaught (43 × 59) and Tank Demon (54 × 75). Check a short and tall sprite at the same screen size before changing particle size. Check the friendly and opposing rows for Frozen or Taunt. Watch the effect as the host moves between slots and while the opposing hand and adjacent minions overlap it.
+
+### Source revisions and paths
 
 - [Missile event binding](https://github.com/hiddenswitch/Spellsource-Client/blob/14d24d65/Assets/Scripts/Battlefield/MissileFiredHandler.cs) and [MissileView](https://github.com/hiddenswitch/Spellsource-Client/blob/14d24d65/Assets/Scripts/Battlefield/MissileView.cs)
 - [Status registry](https://github.com/hiddenswitch/Spellsource-Client/blob/14d24d65/Assets/Scripts/Battlefield/EnchantmentVisualRegistry.cs), [entity visuals](https://github.com/hiddenswitch/Spellsource-Client/blob/14d24d65/Assets/Scripts/Battlefield/EntityModelView.cs), [Frozen silhouette](https://github.com/hiddenswitch/Spellsource-Client/blob/14d24d65/Assets/Scripts/Battlefield/MinionHorizontalTrayController.cs), [outline](https://github.com/hiddenswitch/Spellsource-Client/blob/14d24d65/Assets/Scripts/Battlefield/EntityOutlineController.cs)
