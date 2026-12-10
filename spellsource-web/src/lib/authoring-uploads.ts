@@ -16,3 +16,16 @@ export function uploadedFile(value: string): {owner: string; name: string} | nul
   const name = url.searchParams.get("name") ?? "";
   return userSubjectPattern.test(owner) && uploadNamePattern.test(name) ? {owner, name} : null;
 }
+
+export async function uploadChatImage(file: File, signal?: AbortSignal) {
+  if (!uploadMediaTypes.includes(file.type)) throw new Error("Choose a PNG, JPEG, GIF or WebP image.");
+  if (file.size > uploadLimit) throw new Error("Choose an image under 8 MB.");
+  const response = await fetch(`${uploadApi}?filename=${encodeURIComponent(file.name)}`, {
+    method: "POST", body: file, signal,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "The image could not be uploaded.");
+  const image = new URL(result.url, location.origin).href;
+  return {type: "image" as const, name: file.name, contentType: file.type,
+    content: [{type: "image" as const, image, contentType: result.mediaType, filename: file.name}]};
+}
