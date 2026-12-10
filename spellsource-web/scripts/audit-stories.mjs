@@ -41,6 +41,16 @@ try {
           document.body.classList.contains("sb-show-errordisplay"),{},{timeout:90000});
         const error=await page.evaluate(()=>window.storyAuditError || document.querySelector("body.sb-show-errordisplay #error-message")?.textContent);
         if (error) throw Error(error);
+        if (story.title.startsWith("Unity/")) {
+          await page.locator('[data-native-ready="true"]').waitFor({timeout:120000});
+        }
+        if (story.id === "workshop--artwork") {
+          const sprite = page.getByRole("img", {name:"Tidepool sentinel"});
+          await sprite.waitFor();
+          await page.waitForFunction(()=>document.querySelector('img[alt="Tidepool sentinel"]')?.naturalWidth===64);
+          const integerScale=await sprite.evaluate(i=>i.naturalHeight===64 && i.clientWidth%64===0 && i.clientHeight===i.clientWidth);
+          if (!integerScale) throw Error("Artwork no longer displays at its native integer pixel scale.");
+        }
         await page.evaluate(()=>document.fonts.ready);
         // Hidden disclosure panels can contain lazy images that the browser never requests.
         await page.waitForFunction(()=>[...document.querySelectorAll("[data-workshop-story] img")].filter(i=>{
