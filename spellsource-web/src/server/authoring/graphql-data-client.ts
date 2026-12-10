@@ -980,7 +980,7 @@ export class AuthoringGraphQLDataClient {
             ? patchedState.encounterSpec
             : headRev.encounterSpec,
         testsMap:
-          input.testsMap ??
+          (input.testsMap ? {...headRev.testsMap, ...input.testsMap} : undefined) ??
           (patchedState ? patchedState.testsMap : headRev.testsMap),
         validationStatus: "PENDING",
         createdAt: now,

@@ -398,7 +398,7 @@ describeLive(
         userSub,
         accessToken,
         email,
-      });
+      }, {endpoint: graphqlUrl});
       const project = await gqlClient.createProject({
         title: "Live Mastra Skill + CNPG RLS + K8s Sandbox Turn",
         scope: "SINGLE_CARD",

@@ -432,6 +432,8 @@ export const manageGameSessionInputSchema = z.object({
     "steer_match",
     "touch_live_game",
     "save_snapshot",
+    "share_snapshot",
+    "revoke_snapshot_link",
     "list_snapshots",
     "start_constructed_bot_match",
     "submit_rogue_treasure",
@@ -1121,26 +1123,7 @@ export class SpellsourceToolCore {
         text: groovyOrJavaTest.source,
       });
 
-      if (groovyOrJavaTest.commitToProject && typeof this.ctx.gqlClient.commitProjectPatch === "function") {
-        const committed = await this.ctx.gqlClient.commitProjectPatch({
-          projectId: this.ctx.projectId,
-          expectedBaseRevisionId: state.headRevisionId,
-          patches: [
-            {
-              op: "add",
-              path: `/tests_map/${escapeJsonPointerSegment(groovyOrJavaTest.testKey)}`,
-              value: testsMap[groovyOrJavaTest.testKey],
-            },
-          ],
-          proposedCardsMap: state.cardsMap,
-          testsMap,
-          source: "CHAT_TOOL",
-          summary: `Saved ${groovyOrJavaTest.language} test ${groovyOrJavaTest.testKey}`,
-        });
-        if (committed.ok) {
-          this.ctx.onRevisionProduced?.(committed.revision.id);
-        }
-      }
+
     }
 
     const report = await this.ctx.sandboxClient.validateAndTestCards({
@@ -1174,9 +1157,20 @@ export class SpellsourceToolCore {
       });
     }
 
+    let testedRevisionId = state.headRevisionId;
+    if (report.status === "PASSED" && groovyOrJavaTest?.commitToProject) {
+      const committed = await this.ctx.gqlClient.commitProjectPatch({
+        projectId: this.ctx.projectId, expectedBaseRevisionId: state.headRevisionId, patches: [],
+        testsMap: { [groovyOrJavaTest.testKey]: testsMap[groovyOrJavaTest.testKey] },
+        source: "CHAT_TOOL", summary: `Saved passing test ${groovyOrJavaTest.testKey}`,
+      });
+      if (!committed.ok) throw new Error("The tests passed, but the project could not save the regression test.");
+      testedRevisionId = committed.revision.id;
+      this.ctx.onRevisionProduced?.(testedRevisionId);
+    }
     const structured = {
       kind: "data-testReport" as const,
-      revisionId: state.headRevisionId,
+      revisionId: testedRevisionId,
       report,
       ...(spellExperimentReport ? { customSpellExperiment: spellExperimentReport } : {}),
     };
@@ -1743,6 +1737,28 @@ export class SpellsourceToolCore {
   ): Promise<SpellsourceToolOutput> {
     const args = manageGameSessionInputSchema.parse(rawInput);
     const state = await this.ctx.getHeadState();
+
+    if (args.operation === "share_snapshot" || args.operation === "revoke_snapshot_link") {
+      let snapshotId = args.fromSnapshotId;
+      const share = args.operation === "share_snapshot";
+      if (share && !snapshotId && args.sessionId) {
+        const snapshot = await this.ctx.gqlClient.saveAuthoringSnapshot({
+          projectId: this.ctx.projectId, pinnedRevisionId: state.headRevisionId, sessionId: args.sessionId,
+          label: args.snapshotLabel || "Shared playtest", cardsManifestJson: state.cardsMap,
+        });
+        snapshotId = snapshot.id;
+      }
+      if (!snapshotId) throw new Error("Supply the saved snapshot ID or a live session to share.");
+      const data = await this.ctx.gqlClient.executeGraphQL<{setSnapshotPlayLink:{json:{token: string | null}}}>(
+        "mutation ShareSnapshot($input: SetSnapshotPlayLinkInput!) {setSnapshotPlayLink(input:$input){json}}",
+        {input:{snapshot:snapshotId, enabled:share}}
+      );
+      const token = data.setSnapshotPlayLink.json.token;
+      return {
+        summaryText: share ? "Guests can play their own copy from this position." : "Snapshot link revoked.",
+        structured: {snapshotId, playUrl: token ? "/playtest/" + encodeURIComponent(token) : null},
+      };
+    }
 
     if (args.operation === "start_match") {
       const session = await this.ctx.gqlClient.startAuthoringMatch({

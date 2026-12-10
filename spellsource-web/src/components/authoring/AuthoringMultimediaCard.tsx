@@ -603,6 +603,10 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     ...manaCurveBuckets.map((b) => b.count)
   );
 
+  const playUrl = result?.playUrl ?? structured?.playUrl;
+  if (typeof playUrl === "string" && /^\/playtest\/[a-zA-Z0-9_-]+$/.test(playUrl)) {
+    return <p><a href={playUrl}>Play from this position</a></p>;
+  }
   if (liveSession?.id) return <MatchReply sessionId={liveSession.id} />;
   const changedKeys = result?.updatedCardKeys ?? structured?.updatedCardKeys;
   if (patchedCardsMap && revisionId) {

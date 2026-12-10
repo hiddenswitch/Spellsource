@@ -106,6 +106,8 @@ jest.mock("@assistant-ui/react", () => {
   } | null>(null);
 
   return {
+    SimpleImageAttachmentAdapter: class {},
+    AttachmentPrimitive: {},
     AssistantRuntimeProvider: ({
       runtime,
       children,
@@ -189,6 +191,7 @@ jest.mock("@assistant-ui/react", () => {
       },
     },
     MessagePrimitive: {
+      Attachments: () => null,
       Root: ({
         children,
         style,
@@ -231,6 +234,9 @@ jest.mock("@assistant-ui/react", () => {
       },
     },
     ComposerPrimitive: {
+      AttachmentDropzone: ({children}: React.PropsWithChildren) => children,
+      Attachments: () => null,
+      AddAttachment: () => null,
       Root: ({
         children,
         style,
