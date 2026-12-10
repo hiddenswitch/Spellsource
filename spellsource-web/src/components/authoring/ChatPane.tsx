@@ -122,7 +122,7 @@ const UniversalMultimediaFallback: React.FC<{
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
   if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
-    return <PaletteReply palettes={typedResult.palettes} />;
+    return <div data-tool-call-id={toolCallId}><PaletteReply palettes={typedResult.palettes} /></div>;
   }
   return (
     <AuthoringMultimediaCard
@@ -450,7 +450,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   );
 
   const conversations = useConversationHistory();
-  const runtime = useChatRuntime({ transport, messages: history, onFinish: () => { void conversations?.refresh(); }, adapters: { attachments: imageAttachments } });
+  const runtime = useChatRuntime({ transport, messages: history, onFinish: () => { void conversations?.refresh(); window.dispatchEvent(new Event("spellsource-artifacts-updated")); }, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(
     () => ({
