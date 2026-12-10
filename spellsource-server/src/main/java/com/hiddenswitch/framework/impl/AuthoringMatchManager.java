@@ -2299,8 +2299,11 @@ public final class AuthoringMatchManager {
 				if (session == null) { msg.reply(false); return; }
 				session.requestConcession();
 				session.gameLoopFinished.whenComplete((v, error) -> {
-					if (error == null) msg.reply(true);
-					else msg.fail(500, "Could not record concession");
+					if (error != null) msg.fail(500, "Could not record concession");
+					else {
+						session.close();
+						msg.reply(true);
+					}
 				});
 			});
 		}
@@ -2352,7 +2355,10 @@ public final class AuthoringMatchManager {
 		if (!session.playerSecret.equals(secret) || !user.equals(session.webglSeat))
 			return Future.failedFuture("Saved match seat is unavailable.");
 		session.requestConcession();
-		return Future.fromCompletionStage(session.gameLoopFinished).map(true);
+		return Future.fromCompletionStage(session.gameLoopFinished).map(v -> {
+			session.close();
+			return true;
+		});
 	}
 
 	private static final class AuthoringPlayer0Behaviour implements Behaviour {
