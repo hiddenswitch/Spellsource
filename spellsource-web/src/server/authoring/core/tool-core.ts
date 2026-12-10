@@ -1,3 +1,7 @@
+import { uploadUrl, uploadedFile } from "../../../lib/authoring-uploads";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { resolveSpellsourceSkillsDir } from "../../mastra/skills-catalog";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { z } from "zod";
@@ -57,6 +61,7 @@ import {
 } from "./types";
 
 export interface SpellsourceToolCoreContext {
+  accessToken?: string;
   dimetricView?: boolean;
   styleSheetReference?: string;
   attachedImageReference?: string;
@@ -151,6 +156,13 @@ function isRealPngBase64(b64?: string | null): boolean {
 
 // ─── Canonical Zod Input Schemas ─────────────────────────────────────────────
 
+const effectSheetNames = ["spell_arcane_missile", "spell_buff_applied", "spell_frost_nova",
+  "status_enchanted_aura", "status_frozen_ice", "status_shroud_veil"] as const;
+
+function effectAsset(file: string) {
+  return readFile(path.join(resolveSpellsourceSkillsDir(), "author-particle-effects", "assets", file));
+}
+
 export const inspectProjectInputSchema = z.object({
   query: z.string().optional().describe("Text filter across card keys, names, descriptions, and tribes"),
   heroClass: z.string().optional().describe("Hero class filter, e.g. BLUE, RED, GOLD, ANY"),
@@ -167,6 +179,7 @@ export const inspectProjectInputSchema = z.object({
   analyticsThemes: z.array(z.string()).optional(),
   cycleCardKeys: z.array(z.string()).optional(),
   includeHistory: z.boolean().default(false).describe("Include revisions, snapshots, and conversation threads"),
+  includeApprovedStatusReference: z.boolean().optional().describe("Return the approved AGY battlefield screenshot for Frozen and Shield comparison."),
   renderCardKeys: z.array(z.string()).optional().describe("Optional project card keys to render as PNG frames"),
 });
 
@@ -331,6 +344,7 @@ function requireSpriteCard(card: AuthoringCardEntry) {
 }
 
 export const artVariationsInputSchema = z.object({
+  purpose: z.enum(["card_sprite", "effect_concept"]).optional().describe("effect_concept generates private reference frames without assigning artwork or creating badges."),
   cardKey: z.string().optional().describe("Target project card when this sprite is for a card."),
   brief: z
     .string()
@@ -361,6 +375,7 @@ export const cardSetArtInputSchema = z.object({
 });
 
 export const editAsepriteInputSchema = z.object({
+  referenceImage: z.string().optional().describe("Private uploaded image URL for the pixel fixer, palette or lint operation."),
   cardKey: z.string(),
   operation: z.enum([
     "art_ase_inspect",
@@ -375,6 +390,7 @@ export const editAsepriteInputSchema = z.object({
 
 export const buildSpellVfxInputSchema = z.object({
   cardKey: z.string(),
+  referenceSheet: z.enum(effectSheetNames).optional().describe("Use a bundled editable Spellsource animation as the emitter texture."),
   animationCardKey: z
     .string()
     .optional()
@@ -841,6 +857,12 @@ export class SpellsourceToolCore {
     }
 
     const media: SpellsourceMediaAttachment[] = [];
+    if (input.includeApprovedStatusReference) {
+      const png = await effectAsset("approved-status-board.png");
+      media.push({kind: "vfx_preview", label: "Approved AGY battlefield · Frozen and Divine Shield",
+        mimeType: "image/png", base64Data: png.toString("base64"), width: png.readUInt32BE(16), height: png.readUInt32BE(20),
+        metadata: {reference: "AGY combat 3v3", session: "e6be0db2-311d-4126-b0ca-34a1a95b08f5"}});
+    }
     for (const key of input.renderCardKeys ?? []) {
       const entry = state.cardsMap[key];
       if (!entry) continue;
@@ -1372,6 +1394,46 @@ export class SpellsourceToolCore {
   ): Promise<SpellsourceToolOutput> {
     const input = artVariationsInputSchema.parse(rawInput);
     const { cardsMap, generationContext } = await this.ctx.getHeadState();
+    if (input.purpose === "effect_concept") {
+      if (input.cardKey && !cardsMap?.[input.cardKey]) throw new Error("Unknown project card: " + input.cardKey);
+      const {userUploadStore} = await import("../user-files");
+      const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken ?? "");
+      const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", input.batchSize, true);
+      try {
+        const uploaded = this.ctx.attachedImageReference;
+        const reference = input.referenceBadge ? generationContext.badges?.[input.referenceBadge.toUpperCase()] : undefined;
+        if (input.referenceBadge && !reference) throw new Error("Unknown concept reference badge: " + input.referenceBadge);
+        let brief = input.brief;
+        if (input.paletteName) {
+          const {structured} = await this.authorPalette({operation: "list"});
+          const palette = structured.palettes.find(p => p.name === input.paletteName!.toLowerCase());
+          if (!palette) throw new Error("Unknown palette: " + input.paletteName);
+          brief += " Palette: " + palette.colors.join(", ");
+        }
+        const result = await submitArtPrompt({
+          positiveText: brief, negativeText: "", seed: "", batchSize: input.batchSize,
+          referenceArtHash: reference?.sha256,
+          backgroundSource: input.backgroundSource, modelUri: artModelUri,
+          projection: input.view === "2:1 dimetric" ? "iso_2to1" : "orthogonal",
+          projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: 30 * 60_000,
+        }, undefined, uploaded ? Buffer.from(uploaded.split(",")[1], "base64") : undefined, async bytes => {
+          const {name} = await store.put("effect-concept.png", bytes);
+          return {sha256: name.slice(0, 64), artUrl: uploadUrl(this.ctx.userSub, name)};
+        });
+        if (result.status !== "COMPLETED" || !result.urls.length) throw new Error(result.error || "Effect concept generation did not finish");
+        await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, {userSub: this.ctx.userSub, projectId: this.ctx.projectId,
+          kind: "ART_GEN", modelOrQueue: artModelUri, gpuImages: result.urls.length, idempotencyKey: result.jobId});
+        return {
+          summaryText: "Generated private effect concept frames.",
+          structured: {kind: "data-effectConcept", urls: result.urls},
+          media: result.urls.map((url, i) => ({kind: "vfx_preview", label: "Effect concept " + (i + 1),
+            mimeType: "image/png", url, base64Data: ""})),
+        };
+      } finally {
+        store.close();
+        await lease.release();
+      }
+    }
     if (input.cardKey) {
       const card = cardsMap?.[input.cardKey];
       if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
@@ -1462,13 +1524,47 @@ export class SpellsourceToolCore {
   async editAsepriteAsset(
     rawInput: z.input<typeof editAsepriteInputSchema>
   ): Promise<SpellsourceToolOutput> {
-    const { cardKey, operation, opArguments } = editAsepriteInputSchema.parse(rawInput);
+    const { cardKey, operation, opArguments, referenceImage } = editAsepriteInputSchema.parse(rawInput);
+    if (referenceImage) {
+      if (!["art_pixel_snap_and_fix", "art_pixel_lint_rules", "art_pixel_palettize"].includes(operation)) {
+        throw new Error("Choose a pixel operation for a reference image.");
+      }
+      const ref = uploadedFile(referenceImage);
+      if (!ref || ref.owner !== this.ctx.userSub) throw new Error("Reference image unavailable.");
+      const {userUploadStore} = await import("../user-files");
+      const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken ?? "");
+      try {
+        const {bytes} = await store.get(ref.name);
+        const result = await this.ctx.sandboxClient.callInPodArtMcpTool<Record<string, unknown>>({
+          toolName: operation, arguments: {...opArguments, base64_png: bytes.toString("base64")},
+        });
+        const {base64Png, ...diagnostics} = result;
+        const preview = typeof base64Png === "string" && isRealPngBase64(base64Png)
+          ? await store.put("effect-study.png", Buffer.from(base64Png, "base64")) : undefined;
+        const urls = preview ? [uploadUrl(this.ctx.userSub, preview.name)] : [];
+        return {
+          summaryText: "Processed private reference image with " + operation + ".",
+          structured: {kind: "data-effectStudy", operation, diagnostics, urls},
+          media: urls.map(url => ({kind: "vfx_preview", label: "Corrected effect study", mimeType: "image/png", url, base64Data: ""})),
+        };
+      } finally { store.close(); }
+    }
     const state = await this.ctx.getHeadState();
     const cardEntry = state.cardsMap?.[cardKey];
     const inlineAseBase64 =
       (typeof opArguments.aseprite_base64 === "string" ? opArguments.aseprite_base64 : undefined) ??
       cardEntry?.asepriteBase64 ??
       undefined;
+
+    if (operation.startsWith("art_pixel_") && !opArguments.base64_png && !opArguments.path) {
+      if (!inlineAseBase64) throw new Error("Choose a saved animation, private reference image, or PNG for pixel processing.");
+      const doc = readAsepriteDocument(Buffer.from(inlineAseBase64, "base64"));
+      const sheet = packFramesToSpriteSheetRgba(doc);
+      const png = await sharp(Buffer.from(sheet.rgba), {
+        raw: {width: sheet.sheetWidth, height: sheet.sheetHeight, channels: 4},
+      }).png().toBuffer();
+      opArguments.base64_png = png.toString("base64");
+    }
 
     const isK8s =
       typeof this.ctx.sandboxClient.isKubernetesMode === "function" &&
@@ -1604,15 +1700,9 @@ export class SpellsourceToolCore {
       },
     });
 
-    let sheetBase64 = typeof result.base64Png === "string" ? result.base64Png : undefined;
-    let width = 64;
-    let height = 64;
-    if (!isRealPngBase64(sheetBase64)) {
-      const fallback = await renderProceduralSpritePng(42, undefined, 64);
-      sheetBase64 = fallback.base64Data;
-      width = fallback.width;
-      height = fallback.height;
-    }
+    const sheetBase64 = typeof result.base64Png === "string" && isRealPngBase64(result.base64Png)
+      ? result.base64Png : undefined;
+    const dimensions = sheetBase64 ? await sharp(Buffer.from(sheetBase64, "base64")).metadata() : undefined;
 
     return {
       summaryText: `Executed ${operation} on ${cardKey}.`,
@@ -1622,17 +1712,11 @@ export class SpellsourceToolCore {
         operation,
         result,
       },
-      media: [
-        {
-          kind: "aseprite_sheet",
-          label: `${cardKey} (${operation})`,
-          mimeType: "image/png",
-          base64Data: sheetBase64!,
-          width,
-          height,
-          metadata: { cardKey, operation },
-        },
-      ],
+      media: sheetBase64 ? [{
+        kind: "aseprite_sheet", label: cardKey + " (" + operation + ")", mimeType: "image/png",
+        base64Data: sheetBase64, width: dimensions?.width, height: dimensions?.height,
+        metadata: {cardKey, operation},
+      }] : [],
     };
   }
 
@@ -1642,6 +1726,7 @@ export class SpellsourceToolCore {
     const {
       cardKey,
       animationCardKey,
+      referenceSheet,
       effectCategory,
       durationSeconds,
       colorStopsHex,
@@ -1652,7 +1737,9 @@ export class SpellsourceToolCore {
     const state = await this.ctx.getHeadState();
     const entry = state.cardsMap?.[cardKey];
     if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
-    const source = animationCardKey ? state.cardsMap?.[animationCardKey]?.asepriteBase64 : undefined;
+    if (referenceSheet && animationCardKey) throw new Error("Choose one animation source.");
+    if (hierarchySpecOverride && (referenceSheet || animationCardKey)) throw new Error("A full hierarchy already supplies its textures.");
+    const source = referenceSheet ? (await effectAsset(referenceSheet + ".aseprite")).toString("base64") : animationCardKey ? state.cardsMap?.[animationCardKey]?.asepriteBase64 : undefined;
     if (animationCardKey && !source) {
       throw new Error(`No saved Aseprite animation on ${animationCardKey}`);
     }
@@ -1672,7 +1759,7 @@ export class SpellsourceToolCore {
           duration_seconds: durationSeconds,
           name: cardKey,
           palette_hexes: colorStopsHex,
-          ...(source ? { sprites: [{ name: animationCardKey, aseprite_base64: source }] } : {}),
+          ...(source ? { sprites: [{ name: referenceSheet ?? animationCardKey, aseprite_base64: source }] } : {}),
         },
       });
 
@@ -1757,7 +1844,10 @@ export class SpellsourceToolCore {
 
     this.ctx.onRevisionProduced?.(commitRes.revision.id);
 
-    const vfxPng = await renderVfxPreviewPng(cardKey, particleHierarchySpec, colorStopsHex);
+    const [vfxPng, nativeFace] = await Promise.all([
+      renderVfxPreviewPng(cardKey, particleHierarchySpec, colorStopsHex),
+      renderCardFramePng(cardKey, nextMap[cardKey]).catch(() => undefined),
+    ]);
     const webglCommands: UnityBridgeCommandPayload[] = [
       {
         action: "set_authoring_mode",
@@ -1791,13 +1881,18 @@ export class SpellsourceToolCore {
       media: [
         {
           kind: "vfx_preview",
-          label: `VFX Preview: ${cardKey} (${effectCategory})`,
+          label: `Emitter storyboard: ${cardKey} (${effectCategory})`,
           mimeType: "image/png",
           base64Data: vfxPng.base64Data,
           width: vfxPng.width,
           height: vfxPng.height,
-          metadata: { cardKey, effectCategory, durationSeconds },
+          metadata: { cardKey, effectCategory, durationSeconds, capture: "diagram" },
         },
+        ...(nativeFace ? [{
+          kind: "card_render" as const, label: "Native hand preview · " + cardKey, mimeType: nativeFace.mimeType,
+          base64Data: nativeFace.base64Data, width: nativeFace.width, height: nativeFace.height,
+          metadata: {cardKey, revisionId: commitRes.revision.id, capture: "native-hand"},
+        }] : []),
       ],
       resources: [
         {

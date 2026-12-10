@@ -81,6 +81,13 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     expect(JSON.stringify(activated)).toContain("New Hero Class End-to-End Authoring");
     expect(JSON.stringify(activated)).toContain("class-triad-template.json");
 
+    const effects = await (skillTools.skill as any).execute({name: "author-particle-effects"});
+    expect(JSON.stringify(effects)).toContain("includeApprovedStatusReference");
+    const bindings = await (skillTools.skill_read as any).execute({
+      skillName: "author-particle-effects", path: "references/runtime.md",
+    });
+    expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
+
     const refContent = await (skillTools.skill_read as any).execute({
       skillName: "new-hero-class",
       path: "references/class-triad-template.json",

@@ -46,13 +46,16 @@ function stateKey(id: string, owner: string) {
   return "art:prompt:" + createHash("sha256").update(JSON.stringify([owner, id])).digest("hex");
 }
 
+type PrivateArtSink = (bytes: Buffer) => Promise<{sha256: string; artUrl: string}>;
+
 interface PromptState {
+  privateConcept?: boolean;
   seed: number;
   count: number;
   result?: ArtJobResult;
 }
 
-export async function readOwnedArtResult(id: string, owner: string): Promise<ArtJobResult | null> {
+export async function readOwnedArtResult(id: string, owner: string, privateSink?: PrivateArtSink): Promise<ArtJobResult | null> {
   const legacy = /^\d+-\d+$/.test(id);
   if (!legacy && !/^[0-9a-f-]{36}$/i.test(id)) return null;
   const redis = stateClient();
@@ -82,6 +85,7 @@ export async function readOwnedArtResult(id: string, owner: string): Promise<Art
     if (!raw) return null;
     const state: PromptState = JSON.parse(raw);
     if (state.result) return state.result;
+    if (state.privateConcept && !privateSink) return {jobId: id, status: "QUEUED", urls: []};
     const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, {signal: AbortSignal.timeout(30000)});
     const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: []};
     if (response.status === 204) return result;
@@ -98,7 +102,7 @@ export async function readOwnedArtResult(id: string, owner: string): Promise<Art
         const image = await fetch(`${comfyUrl}/view?${query}`, {signal: AbortSignal.timeout(30000)});
         if (!image.ok) throw new Error("Failed to retrieve generated sprite");
         const png = Buffer.from(await image.arrayBuffer());
-        const {sha256,artUrl} = await storeContentAddressedArt(png);
+        const {sha256,artUrl} = await (state.privateConcept ? privateSink! : storeContentAddressedArt)(png);
         return {sha256, url: artUrl, seed: state.seed, width: png.readUInt32BE(16), height: png.readUInt32BE(20), scale: 8};
       }));
       result.urls = result.items.map(item => item.url);
@@ -109,7 +113,7 @@ export async function readOwnedArtResult(id: string, owner: string): Promise<Art
   } finally { redis.disconnect(); }
 }
 
-export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, uploadedStyle?: Buffer): Promise<ArtJobResult> {
+export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, uploadedStyle?: Buffer, privateSink?: PrivateArtSink): Promise<ArtJobResult> {
   if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
   const seed = resolveArtSeed(args.seed);
   const references = await Promise.all([
@@ -144,12 +148,12 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
       if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
       id = (await response.json()).prompt_id;
       if (!id || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid ComfyUI prompt ID");
-      await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1}), "EX", ttlSeconds);
+      await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
       if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
     }
     if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
     while (Date.now() < deadline) {
-      const result = await readOwnedArtResult(id, args.userSub);
+      const result = await readOwnedArtResult(id, args.userSub, privateSink);
       if (!result) throw new Error("Art request expired");
       if (result.status !== "QUEUED") return result;
       await new Promise(resolve => setTimeout(resolve, 1500));

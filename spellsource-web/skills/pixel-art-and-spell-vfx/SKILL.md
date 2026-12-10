@@ -44,7 +44,6 @@ When refining pixels, fixing an outline gap, or setting exact battlefield feet p
 2. Call `edit_aseprite_asset` (`action: "apply_ops"`) to apply transactional `.aseprite 1.3` ops (`draw_pixels`, `replace_color`, `outline_1px` `#21215c`, `set_slice_pivot` at bottom-center feet for 50-PPU dimetric shadows, `undo`/`redo`).
 3. Call `edit_aseprite_asset` (`action: "lint"` and `"export_unity_sheet"`) to verify `#21215c` perimeter coverage, zero stray/semi-transparent fringe pixels, and export a 50-PPU `InlineSpriteSheetSpec`.
 
-### Stage 4: Author 10-FPS Stepped `ParticleHierarchySpec v1.0` Spell VFX
-When authoring or upgrading a `SPELL` or `HERO_POWER` visual effect:
-1. Call `build_spell_vfx` (or `author_art_and_vfx`) with `fps: 10`, `includeCastMissileHit: true` (for targeted/projectile spells) or impact burst (for AoEs), and 3-to-5 natural palette colors matching the spell school.
-2. Verify the emitted `webglCommands` (`preview_vfx` / `preview_card`) render at 50 PPU with `Fixed` stepped color gradients in `<VfxAuthoring />` / `<BattlefieldAuthoring />` (matching battlefield `2:1` dimetric scale).
+### Stage 4: Design and review the spell effect
+
+Activate `author-particle-effects` for source, flight, impact and persistent status art. Its build examples use the registered tool schema, the original animation sheets and the approved AGY battlefield capture.
