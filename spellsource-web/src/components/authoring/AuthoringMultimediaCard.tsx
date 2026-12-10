@@ -139,7 +139,7 @@ const TOOL_TITLES: Record<string, string> = {
   inspect_project_and_catalogue: "Project & Catalogue Inspection",
   validate_and_test_cards: "Isolated Sandbox JUnit 6 & JIT Verification",
   execute_sandbox_check: "Sandbox Verification & Design Check",
-  generate_card_art_variations: "Sprite Variations (flux3-pixel)",
+  generate_card_art_variations: "Artwork",
   generate_card_set_art: "Card Set Artwork",
   edit_aseprite_asset: "Aseprite Pixel & 50-PPU Pivot Asset Op",
   build_spell_vfx: "Spell VFX Hierarchy (10 FPS Stepped)",
@@ -465,8 +465,9 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }, [mediaItems, result, structured]);
 
   const nonQrMediaItems = useMemo(
-    () => mediaItems.filter((m) => m.kind !== "qr_invite"),
-    [mediaItems]
+    () => mediaItems.filter(media => media.kind !== "qr_invite" &&
+      !(media.kind === "pixel_art" && media.url && artItems.some(item => item.artUrl === media.url))),
+    [mediaItems, artItems]
   );
 
   // CardDesc JSON resources extraction
@@ -610,11 +611,20 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   if (liveSession?.id) return <MatchReply sessionId={liveSession.id} />;
   const changedKeys = result?.updatedCardKeys ?? structured?.updatedCardKeys;
   if (patchedCardsMap && revisionId) {
-    const keys = Array.isArray(changedKeys) ? changedKeys : Object.keys(patchedCardsMap);
+    const compiledCard = result?.cardKey ?? structured?.cardKey;
+    const keys = Array.isArray(changedKeys) ? changedKeys : typeof compiledCard === "string" ? [compiledCard] : Object.keys(patchedCardsMap);
     const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
-    if (changed.length === 1) return <LargeCardPreview card={patchedCardsMap[changed[0]].cardDesc} />;
+    if (changed.length === 1) return <LargeCardPreview card={patchedCardsMap[changed[0]].cardDesc} entry={patchedCardsMap[changed[0]]} />;
   }
   if (toolName === "inspect_project_and_catalogue") return null;
+  if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
+    const assertions = testReport.testAssertions || [];
+    const passed = assertions.filter(a => a.passed).length;
+    return <details open={testReport.status === "FAILED"} data-testid="multimedia-junit-assertions">
+      <summary>{testReport.status === "PASSED" ? "Tests passed" : "Tests failed"} · {passed}/{assertions.length}</summary>
+      <ul>{assertions.map((a, index) => <li key={index}>{a.name}{a.message && " — " + a.message}</li>)}</ul>
+    </details>;
+  }
 
   return (
     <div
@@ -663,7 +673,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             : testReport
             ? `${testReport.status} (${testReport.durationMs}ms)`
             : artItems.length > 0
-            ? `${artItems.length} Sprites Ready`
+            ? `${artItems.length} ${artItems.length === 1 ? "sprite" : "sprites"}`
             : "Complete"}
         </span>
       </div>
@@ -845,7 +855,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
           data-testid="multimedia-art-variations-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+            gridTemplateColumns: artItems.length === 1 ? "minmax(0,1fr)" : "repeat(2,minmax(0,1fr))",
             gap: 8,
           }}
         >
@@ -882,7 +892,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                   {item.badge}
                   {item.cardKey ? ` ${item.cardKey}` : ""}
                 </span>
-                <span style={{ fontSize: 10, opacity: 0.7 }}>seed {item.seed}</span>
+                {item.width && item.height && <small>{item.width} × {item.height}</small>}
               </div>
               <div
                 style={{
@@ -905,6 +915,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                   style={{ maxHeight: "100%", imageRendering: "pixelated" }}
                 />
               </div>
+              {item.prompt && <details><summary>Show prompt</summary><p>{item.prompt}</p></details>}
               <BespritedArtwork src={item.artUrl} sha256={item.sha256} card={item.cardKey}/>
               <div style={{ display: "flex", gap: 4 }}>
                 <button
