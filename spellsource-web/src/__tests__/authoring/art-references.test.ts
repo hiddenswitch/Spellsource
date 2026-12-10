@@ -75,7 +75,7 @@ test.each([
   const {run, enhance, appendArtSeries} = fixture(enabled);
   await run("A1", view);
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({view: promptView})}));
-  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined);
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined, undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({projection})]);
 });
 
