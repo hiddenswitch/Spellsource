@@ -3,8 +3,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { unzipSync } from "fflate";
 
-const version = "v1.26.12-spellsource.1";
-const checksum = "60488f8c5b4073811ba254dc3906b5c7d37e92957355de3f96b3f36ea245eb9c";
+const version = "v1.26.12-spellsource.2";
+const checksum = "1e765a8f9f33d40589ca7e528146c2c8624d0533aeb4dfd0006d3f3490710622";
 const directory = fileURLToPath(new URL("../public/static/besprited/", import.meta.url));
 const names = ["besprited.html", "besprited.js", "besprited.wasm", "besprited.data", "LICENSE.txt", "README.md"];
 const hash = data => createHash("sha256").update(data).digest("hex");
