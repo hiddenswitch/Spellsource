@@ -358,7 +358,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
           { op: "add", path: "/description", value: "Stepped 10 FPS amber carapace impact" },
         ],
       });
-      expect(vfxOut.media).toHaveLength(1);
+      expect(vfxOut.media?.map(m => m.metadata?.capture)).toEqual(["diagram", "native-hand"]);
       expect(vfxOut.media![0].kind).toBe("vfx_preview");
       const vfxDims = assertValidPngBuffer(vfxOut.media![0].base64Data);
       expect(vfxDims.width).toBe(320);

@@ -60,3 +60,19 @@ test("an impact spell saves a timed burst that plays without a missile event", a
       startLifetime: { constant: 0.8, constantMax: 0.8 } }, emission: { burstCount: 12 } },
   });
 });
+
+test("the editor runs the pixel fixer on saved animation pixels and returns its actual dimensions", async () => {
+  const fs = await import("node:fs");
+  const {KubernetesAuthoringSandboxClient} = await import("../../server/authoring/k8s-sandbox-client");
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const source = fs.readFileSync("skills/author-particle-effects/assets/spell_arcane_missile.aseprite").toString("base64");
+  const sandbox = new KubernetesAuthoringSandboxClient({userSub:"qa", projectId:"effects"});
+  jest.spyOn(sandbox, "isKubernetesMode").mockReturnValue(false);
+  const core = new SpellsourceToolCore({
+    sandboxClient: sandbox, getHeadState: async () => ({cardsMap:{spell:{asepriteBase64:source}}}),
+  } as any);
+  const result = await core.editAsepriteAsset({cardKey:"spell", operation:"art_pixel_snap_and_fix", opArguments:{scale:2}});
+  const diagnostics = result.structured.result as {inputSize:number[]; nativeSize:number[]};
+  expect(diagnostics.nativeSize).toEqual(diagnostics.inputSize.map(value => value / 2));
+  expect(result.media?.map(item => [item.width, item.height])).toEqual([diagnostics.nativeSize]);
+});

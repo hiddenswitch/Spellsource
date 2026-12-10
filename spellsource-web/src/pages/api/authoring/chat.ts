@@ -161,6 +161,7 @@ export default async function authoringChatHandler(
     let producedRevisionId: string | null = null;
 
     const tools = createAuthoringAgentTools({
+      accessToken,
       dimetricView: body.dimetricView === true,
       styleSheetReference: body.styleSheetReference,
       attachedImageReference: attachments.attachedImageReference,
