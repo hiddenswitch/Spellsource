@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { z } from "zod";
 import {
@@ -110,6 +111,29 @@ async function queryEngineSource(operation: "read" | "search", params: Record<st
   const response = await fetch(url, { signal: AbortSignal.timeout(30000), redirect: "error" });
   if (!response.ok) throw new Error(`Engine source ${operation} failed (HTTP ${response.status}) at ${commit}`);
   return { summaryText: `Engine source at ${commit}`, structured: { commit, result: await response.json() } };
+}
+
+async function generatedArtBytes(sha256: string): Promise<string> {
+  if (!/^[a-f0-9]{64}$/i.test(sha256)) return "";
+  try {
+    const {getS3Object} = await import("../../../lib/s3-storage");
+    const {body} = await getS3Object({key: "sha256/" + sha256 + ".png"});
+    if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
+  } catch {
+    // Some workers serve the canonical image over the art route.
+  }
+  if (process.env.NODE_ENV === "test") return "";
+  try {
+    const res = await fetch("http://127.0.0.1:" + (process.env.PORT || "3000") + "/art/" + sha256 + ".png",
+      {signal: AbortSignal.timeout(8000)});
+    if (res.ok) {
+      const body = Buffer.from(await res.arrayBuffer());
+      if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
+    }
+  } catch {
+    // A checked URL remains available to the UI if the server cannot fetch the image.
+  }
+  return "";
 }
 
 function buildJsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -1303,15 +1327,15 @@ export class SpellsourceToolCore {
 
       const media: SpellsourceMediaAttachment[] = [];
       for (const item of allocated) {
-        const sprite = await renderProceduralSpritePng(item.seed || 17);
+        const pixels = await generatedArtBytes(item.sha256);
         media.push({
           kind: "pixel_art",
           label: `Badge ${item.badge} (${item.sha256.slice(0, 8)})`,
           mimeType: "image/png",
-          base64Data: sprite.base64Data,
+          base64Data: pixels,
           url: item.artUrl,
-          width: item.width ?? sprite.width,
-          height: item.height ?? sprite.height,
+          width: item.width,
+          height: item.height,
           metadata: { badge: item.badge, sha256: item.sha256, cardKey: item.cardKey },
         });
       }
@@ -1373,15 +1397,15 @@ export class SpellsourceToolCore {
       const prior = existing.get(cardKey);
       if (!regenerate && prior) {
         items.push(prior);
-        const sprite = await renderProceduralSpritePng(prior.seed || 17);
+        const pixels = await generatedArtBytes(prior.sha256);
         media.push({
           kind: "pixel_art",
           label: `${cardKey} (${prior.badge})`,
           mimeType: "image/png",
-          base64Data: sprite.base64Data,
+          base64Data: pixels,
           url: prior.artUrl,
-          width: prior.width ?? sprite.width,
-          height: prior.height ?? sprite.height,
+          width: prior.width,
+          height: prior.height,
           metadata: { badge: prior.badge, cardKey },
         });
         continue;

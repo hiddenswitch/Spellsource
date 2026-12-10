@@ -321,7 +321,7 @@ export class SpellsourceMcpServer {
           const out = await descriptor.execute(rawArgs);
           const content: Array<Record<string, unknown>> = [
             { type: "text", text: out.summaryText },
-            ...(out.media ?? []).map((m) => ({
+            ...(out.media ?? []).filter(m => m.base64Data).map((m) => ({
               type: "image",
               data: m.base64Data,
               mimeType: m.mimeType,

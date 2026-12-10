@@ -718,7 +718,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   </div></details>;
   const widget = <div className={studio.widget}>
     {Object.keys(cardsMap).length > 1 && <select aria-label="Current card" value={selectedCardKey} onChange={e=>setSelectedCardKey(e.target.value)}>{Object.entries(cardsMap).map(([key,entry])=><option key={key} value={key}>{entry.cardDesc.name || key}</option>)}</select>}
-    {activeTab === "inspector" && activeEntry && <LargeCardPreview card={activeEntry.cardDesc} />}
+    {activeTab === "inspector" && activeEntry && <LargeCardPreview card={activeEntry.cardDesc} entry={activeEntry} />}
     {activeTab === "script" && activeEntry && (<CardScriptEditor key={projectId + "/" + selectedCardKey} projectId={projectId}
                       cardKey={selectedCardKey} entry={activeEntry} revisionId={project.headRevisionId} onSaved={loadProject} />)}
                   {activeTab === "spreadsheet" && (
