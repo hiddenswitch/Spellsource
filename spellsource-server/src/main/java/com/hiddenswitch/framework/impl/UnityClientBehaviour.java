@@ -424,6 +424,23 @@ public class UnityClientBehaviour implements Behaviour {
 				.setMessageType(MessageType.ON_GAME_EVENT)
 				.setChanges(visibleEntities(gameState))
 				.setGameState(getClientGameState(playerId, workingContext));
+		var messageEvent = toClientEvent(workingContext, event, playerId);
+		if (event.isPowerHistory()) {
+			messageEvent.setId(eventCounter.getAndIncrement());
+			var build = messageEvent.build();
+			synchronized (powerHistory) {
+				if (powerHistory.size() >= MAX_POWER_HISTORY_SIZE) {
+					powerHistory.pop();
+				}
+				powerHistory.add(build);
+			}
+		}
+
+		message.setEvent(messageEvent);
+		messageBuffer.offer(message);
+	}
+
+	static GameEvent.Builder toClientEvent(GameContext workingContext, Notification event, int playerId) {
 		var messageEvent = GameEvent.newBuilder();
 		if (event instanceof TriggerFired triggerEvent) {
 			messageEvent = ModelConversions.getClientEvent(workingContext, triggerEvent, playerId);
@@ -472,22 +489,10 @@ public class UnityClientBehaviour implements Behaviour {
 		}
 
 		messageEvent.setIsPowerHistory(event.isPowerHistory());
-		if (event.isPowerHistory()) {
-			messageEvent.setId(eventCounter.getAndIncrement());
-			if (!(event instanceof net.demilich.metastone.game.events.GameEvent)) {
-				messageEvent.setDescription(event.getDescription(workingContext, playerId));
-			}
-			var build = messageEvent.build();
-			synchronized (powerHistory) {
-				if (powerHistory.size() > MAX_POWER_HISTORY_SIZE) {
-					powerHistory.pop();
-				}
-				powerHistory.add(build);
-			}
+		if (event.isPowerHistory() && !(event instanceof net.demilich.metastone.game.events.GameEvent)) {
+			messageEvent.setDescription(event.getDescription(workingContext, playerId));
 		}
-
-		message.setEvent(messageEvent);
-		messageBuffer.offer(message);
+		return messageEvent;
 	}
 
 	public void onConnectionStarted(Player activePlayer) {

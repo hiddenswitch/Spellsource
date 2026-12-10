@@ -253,6 +253,12 @@ public class AuthoringWorkspaceTests {
 		assertNotNull(liveCtxAfterBolt);
 		assertEquals(27, liveCtxAfterBolt.getPlayer2().getHero().getHp(), "R1 Ember Bolt should deal 3 damage (30 -> 27)");
 
+		var history = runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(userA, matchR1.getSessionId(), null))
+				.getGameState().getPowerHistory();
+		assertTrue(history.stream().anyMatch(event -> event.getPerformedGameAction() != null
+				&& event.getSource() != null && "spell_ember_bolt_draft".equals(event.getSource().getCardId())),
+				"Power history must identify the card actually cast");
+
 		// Save Snapshot S1 at rev-1
 		AuthoringGameSnapshotPayload snap1 = runOnVertx(() ->
 				AuthoringMatchManager.saveAuthoringSnapshot(userA, new SaveAuthoringSnapshotInput.Builder()
@@ -351,6 +357,9 @@ public class AuthoringWorkspaceTests {
 						.setCompatibilityMode(AuthoringSnapshotCompatibilityMode.PINNED)
 						.build(), null));
 		assertEquals(AuthoringSnapshotCompatibilityMode.PINNED, pinnedConn.getAppliedCompatibilityTier());
+		var restoredHistory = runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(userA, pinnedConn.getSessionId(), null))
+				.getGameState().getPowerHistory();
+		assertEquals(history.stream().map(GameEvent::getId).toList(), restoredHistory.stream().map(GameEvent::getId).toList());
 		var pinnedCtx = AuthoringMatchManager.inspectLiveContextForTesting(pinnedConn.getSessionId());
 		assertNotNull(pinnedCtx);
 		assertEquals(27, pinnedCtx.getPlayer2().getHero().getHp(), "PINNED tier must preserve frozen R1 3-damage replay");

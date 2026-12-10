@@ -24,6 +24,9 @@ fragment gameState on GameState {
       ...entitySummary
     }
     value
+    performedGameAction {
+      actionType
+    }
     cardEvent {
       card {
         ...entitySummary

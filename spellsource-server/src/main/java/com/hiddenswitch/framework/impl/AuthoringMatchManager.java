@@ -220,6 +220,7 @@ public final class AuthoringMatchManager {
 								resolved.scenarioSpecJson(),
 								resolved.startedMidTurn()
 						);
+						if (snapshot != null) session.restorePowerHistory(snapshot);
 
 						var prior = SESSIONS_BY_OWNER.put(userId, session);
 						if (prior != null && prior != session) {
@@ -256,6 +257,7 @@ public final class AuthoringMatchManager {
 					"authoring-guest-" + sessionId, UUID.randomUUID().toString(), AuthoringMatchMode.BOT,
 					AuthoringSnapshotCompatibilityMode.PINNED, null, context, catalogue,
 					Map.of(), snapshot.scenarioSpecJson(), true);
+			session.restorePowerHistory(snapshot);
 			SESSIONS_BY_ID.put(sessionId, session);
 			SESSIONS_BY_GAME_ID.put(session.gameId, session);
 			session.start(Vertx.currentContext().owner(), callerUserId);
@@ -1601,6 +1603,8 @@ public final class AuthoringMatchManager {
 		final AuthoringPlayer0Behaviour player0Behaviour;
 		final AuthoringSteerableBehaviour opponentBehaviour;
 		final AtomicBoolean closed = new AtomicBoolean(false);
+		final Deque<Spellsource.GameEvent> powerHistory = new ArrayDeque<>();
+		int historyId;
 		final AtomicInteger callbackSeq = new AtomicInteger(1);
 
 		private volatile CompletableFuture<Void> quiescentSignal = new CompletableFuture<>();
@@ -1641,6 +1645,15 @@ public final class AuthoringMatchManager {
 			this.appliedTier = appliedTier;
 			this.behavioralDiffSummary = behavioralDiffSummary;
 			this.context = context;
+			context.setNotificationObserver(event -> {
+				if (event.isClientInterested() && event.isPowerHistory()) {
+					var entry = UnityClientBehaviour.toClientEvent(context, event, 0);
+					synchronized (powerHistory) {
+						if (powerHistory.size() == UnityClientBehaviour.MAX_POWER_HISTORY_SIZE) powerHistory.removeFirst();
+						powerHistory.addLast(entry.setId(++historyId).build());
+					}
+				}
+			});
 			this.activeCatalogue = activeCatalogue;
 			this.activeDraftCards = activeDraftCards;
 			this.scenarioSpecJson = scenarioSpecJson;
@@ -1956,12 +1969,31 @@ public final class AuthoringMatchManager {
 			}
 		}
 
+		void restorePowerHistory(StoredSnapshot snapshot) {
+			var saved = snapshot.gameStateJson().getJsonArray("powerHistory", new JsonArray());
+			for (Object encoded : saved) {
+				try {
+					var event = Spellsource.GameEvent.parseFrom(Base64.getDecoder().decode((String) encoded));
+					if (powerHistory.size() == UnityClientBehaviour.MAX_POWER_HISTORY_SIZE) powerHistory.removeFirst();
+					powerHistory.addLast(event);
+					historyId = Math.max(historyId, event.getId());
+				} catch (com.google.protobuf.InvalidProtocolBufferException invalid) {
+					throw new IllegalArgumentException("Invalid snapshot power history", invalid);
+				}
+			}
+		}
+
 		StoredSnapshot captureSnapshot(@Nullable String parentSnapshotId, String label) {
 			stateLock.lock();
 			try {
 				var snapId = UUID.randomUUID().toString();
 				var traceJson = context.getTrace() != null ? context.getTrace().toJson() : new JsonObject();
 				var gameStateJson = AuthoringGameStateSerializer.serialize(context);
+				synchronized (powerHistory) {
+					var savedHistory = new JsonArray();
+					powerHistory.forEach(event -> savedHistory.add(Base64.getEncoder().encodeToString(event.toByteArray())));
+					gameStateJson.put("powerHistory", savedHistory);
+				}
 				var manifestJson = serializeCardsManifest(activeDraftCards);
 				return new StoredSnapshot(
 						snapId,
@@ -1990,6 +2022,9 @@ public final class AuthoringMatchManager {
 			try {
 				var stateCopy = context.getGameStateCopy();
 				var protoState = UnityClientBehaviour.getClientGameState(0, stateCopy);
+				synchronized (powerHistory) {
+					protoState.setHasPowerHistory(true).addAllPowerHistory(powerHistory);
+				}
 				var msgBuilder = Spellsource.ServerToClientMessage.newBuilder()
 						.setMessageType(MessageType.ON_UPDATE)
 						.setLocalPlayerId(0)
@@ -2088,6 +2123,9 @@ public final class AuthoringMatchManager {
 			try {
 				var stateCopy = context.getGameStateCopy();
 				var protoState = UnityClientBehaviour.getClientGameState(0, stateCopy);
+				synchronized (powerHistory) {
+					protoState.setHasPowerHistory(true).addAllPowerHistory(powerHistory);
+				}
 				var changes = ModelConversions.visibleEntities(stateCopy);
 
 				if (context.updateAndGetGameOver()) {

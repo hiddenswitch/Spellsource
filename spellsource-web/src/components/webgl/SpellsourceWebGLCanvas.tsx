@@ -656,7 +656,7 @@ export const BattlefieldAuthoring = forwardRef<
             ...(state.graphqlUrl === sessionConfig.graphqlUrl ? {} : {
               graphqlUrl: sessionConfig.graphqlUrl, wsUrl: sessionConfig.wsUrl,
             }),
-            accessToken, hideMenuNavigation: true,
+            accessToken, hideMenuNavigation: false,
           });
         }
         return;
@@ -665,7 +665,7 @@ export const BattlefieldAuthoring = forwardRef<
         window.clearInterval(timer);
       } else if (Date.now() - lastConnect >= 8000) {
         lastConnect = Date.now();
-        send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: true });
+        send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: false });
       }
     }, 500);
     return () => window.clearInterval(timer);
