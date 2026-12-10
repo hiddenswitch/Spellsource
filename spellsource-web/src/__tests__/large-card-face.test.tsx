@@ -20,3 +20,10 @@ test("a custom particle sheet retains its frame grid, alpha and authored particl
   expect(markup).toContain('width="2" height="1"');
   expect(markup).not.toContain(SPELL_PORTRAIT);
 });
+
+test("catalogue cards with a missing default mana value show the same gem and zero as an explicit zero", () => {
+  const card = {id: "spell_battlefield", name: "Battlefield", type: "SPELL"};
+  const compact = renderToStaticMarkup(<LargeCardFace card={card}/>);
+  expect(compact).toContain("0 mana");
+  expect(compact).toEqual(renderToStaticMarkup(<LargeCardFace card={{...card, baseManaCost: 0}}/>));
+});

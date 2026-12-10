@@ -152,6 +152,7 @@ function Lettering({ text, x, y, width, height, size, numeric = false, color = "
 // The shared face also renders to a standalone SVG for the PNG image and tool providers.
 export function LargeCardFace({ card, portrait, scale = 2 }: { card: FaceCard; portrait?: string | null; scale?: number }) {
   const stats = cardStats(card as Parameters<typeof cardStats>[0]);
+  const mana = card.baseManaCost ?? 0;
   const name = card.name || card.id || "";
   const rules = (card.description ?? "").replace(/<[^>]+>|[$#\[\]]/g, "");
   const tintId = React.useId();
@@ -160,7 +161,7 @@ export function LargeCardFace({ card, portrait, scale = 2 }: { card: FaceCard; p
   return (
     <svg xmlns="http://www.w3.org/2000/svg" xmlnsXlink="http://www.w3.org/1999/xlink" width={CARD_WIDTH * scale} height={CARD_HEIGHT * scale} viewBox="0 0 102 158" role="img" aria-label={name} data-card-face={card.id || name} style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle" }}>
       <title>{name}</title>
-      <desc>{[card.type, card.baseManaCost != null && `${card.baseManaCost} mana`, rules, stats?.join("/")].filter(Boolean).join(". ")}</desc>
+      <desc>{[card.type, `${mana} mana`, rules, stats?.join("/")].filter(Boolean).join(". ")}</desc>
       <path fill={toRgbaString(card.art?.primary) ?? "#6d627e"} d={art.primary} />
       <path fill={toRgbaString(card.art?.shadow) ?? "#403653"} d={art.shade} />
       <image xlinkHref={art.glass} width="102" height="158" imageRendering="pixelated" />
@@ -183,12 +184,8 @@ export function LargeCardFace({ card, portrait, scale = 2 }: { card: FaceCard; p
         sprite && <image xlinkHref={sprite} x="12" y="26" width="78" height="79" preserveAspectRatio="xMidYMid meet" imageRendering="pixelated" />
       )}
       <Lettering text={name} x={6} y={3.5} width={75} height={15} size={8.5} />
-      {card.baseManaCost != null && (
-        <>
-          <image xlinkHref={art.mana} x="83" y="4" width="14" height="14" imageRendering="pixelated" />
-          <Lettering text={String(card.baseManaCost)} x={83} y={6.5} width={14} height={10} size={9} numeric center color="#b1f8ff" />
-        </>
-      )}
+      <image xlinkHref={art.mana} x="83" y="4" width="14" height="14" imageRendering="pixelated" />
+      <Lettering text={String(mana)} x={83} y={6.5} width={14} height={10} size={9} numeric center color="#b1f8ff" />
       <Lettering color={ruleColor(card.art?.primary)} text={rules} x={8.5} y={118} width={85} height={26} size={7} />
       {stats && (
         <>
