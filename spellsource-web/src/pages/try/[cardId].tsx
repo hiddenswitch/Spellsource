@@ -245,7 +245,7 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
       <Head><meta key="og:image:type" property="og:image:type" content="image/png" /></Head>
       <ContentPanel variant="document">
         <section className={styles.sharedCard}>
-          <CardDisplay {...(cardDesc as Record<string, unknown>)} />
+          <CardDisplay imageUrl={new URL(ogImageUrl).pathname + new URL(ogImageUrl).search} {...(cardDesc as Record<string, unknown>)} />
           <div>
             {projectTitle && <p>{projectTitle} · Revision {revisionNumber}</p>}
             <h1 data-testid="shared-card-title">{cardDesc.name || cardId}</h1>

@@ -30,7 +30,7 @@ export interface RenderCardPngOptions {
 }
 
 /**
- * Rasterizes a crisp Spellsource card frame PNG via `sharp` SVG->PNG pipeline.
+ * Returns an authorized Unity hand capture at the requested output size.
  */
 export async function renderCardFramePng(
   cardKey: string,

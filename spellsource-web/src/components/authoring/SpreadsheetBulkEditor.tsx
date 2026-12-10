@@ -1454,7 +1454,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                         height: 220,
                       }}
                     >
-                      <CardDisplay
+                      <CardDisplay draft
                         {...(proposed as Record<string, unknown>)}
                         baseAttack={proposed.baseAttack ?? proposed.damage}
                         baseHp={proposed.baseHp ?? proposed.durability}

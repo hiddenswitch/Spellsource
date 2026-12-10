@@ -11,7 +11,7 @@ export default function LargeCardPreview({card, entry}: {card: AuthoringCardDesc
   const display = displayCard(card, entry?.artHash);
   return <details className={styles.cardDetails}>
     <summary aria-label={`View details for ${card.name}`}>
-      <CardDisplay {...(display as Record<string, unknown>)} />
+      <CardDisplay draft {...(display as Record<string, unknown>)} />
     </summary>
     {src && <BespritedArtwork src={src} sha256={entry?.artHash ?? undefined} card={entry?.cardKey} nativeCard={Boolean(entry?.asepriteBase64)} nativeSource={entry?.asepriteBase64 ?? undefined} />}
     {entry?.scriptModule && <details><summary>Show {entry.scriptModule.language} source</summary><pre>{entry.scriptModule.source}</pre></details>}

@@ -36,6 +36,12 @@ const mockSessionState: { sub?: string; email?: string; accessToken?: string } =
   accessToken: "",
 };
 
+// The MCP image contract runs against a captured native PNG in unit CI.
+// Supplying the Linux worker URL exercises the complete Unity rendering path.
+jest.mock("../../server/native-hand-worker", () => process.env.HAND_CARD_RENDERER_URL
+  ? jest.requireActual("../../server/native-hand-worker")
+  : {requestHandPng: async () => require("node:fs").readFileSync(require("node:path").join(__dirname,"../fixtures/native-hand-spark.png"))});
+
 jest.mock("../../pages/api/auth/[...nextauth]", () => ({
   getSessionDirect: jest.fn(async () =>
     mockSessionState.sub
