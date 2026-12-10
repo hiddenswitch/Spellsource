@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { formatToolResultForModel } from "../../server/authoring/tools";
 
 it("delivers the same live session to Mastra and to the AI SDK", () => {
