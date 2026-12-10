@@ -22,7 +22,10 @@
     "start": "NODE_ENV=production next start -H 0.0.0.0",
     "codegen": "graphql-codegen",
     "scss": "typed-scss-modules src",
-    "openapi-ts": "openapi-ts"
+    "openapi-ts": "openapi-ts",
+    "storybook": "node scripts/prepare-stories.mjs && storybook dev --port 6006 --no-open",
+    "build:stories": "node scripts/prepare-stories.mjs && storybook build --output-dir build/storybook",
+    "audit:stories": "node scripts/audit-stories.mjs"
   },
   "author": "Benjamin Berman",
   "license": "AGPL-3.0-or-later",
@@ -121,6 +124,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@eslint/js": "9.39.5",
     "@graphql-codegen/cli": "7.4.6",
     "@graphql-codegen/typed-document-node": "7.2.0",
@@ -129,6 +133,7 @@
     "@graphql-codegen/typescript-resolvers": "6.1.1",
     "@hey-api/openapi-ts": "0.99.0",
     "@playwright/test": "1.64.1",
+    "@storybook/nextjs-vite": "10.6.7",
     "@tomysmith/deep-partial": "^1.0.1",
     "@types/cors": "^2.8.14",
     "@types/elasticlunr": "^0.9.5",
@@ -150,13 +155,17 @@
     "identity-obj-proxy": "^3.0.0",
     "jest": "^29.1.0",
     "jest-environment-jsdom": "^29.1.0",
+    "msw": "2.12.14",
     "patch-package": "8.0.1",
+    "playwright-core": "1.64.1",
     "prettier": "^3.4.2",
     "standard": "^16.0.3",
+    "storybook": "10.6.7",
     "ts-jest": "^29.1.0",
     "typed-scss-modules": "8.1.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.72.0",
+    "vite": "8.3.7",
     "ws": "8.22.0"
   },
   "packageManager": "yarn@4.18.1",

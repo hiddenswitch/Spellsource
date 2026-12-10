@@ -1,4 +1,4 @@
-import {messageArtifacts} from "../../lib/authoring-artifacts";
+import {messageArtifacts, messageUploads} from "../../lib/authoring-artifacts";
 
 const artUrl = "/art/" + "a".repeat(64) + ".png";
 const privateUrl = "/api/authoring/uploads?owner=alice&name=concept.png";
@@ -28,4 +28,22 @@ test("returns compact references for historic inline images and never replays un
   expect(items.every(x=>!x.thumbnail)).toBe(true);
   expect(JSON.stringify(items)).not.toContain("private-bytes");
   expect(JSON.stringify(items)).not.toContain("playerSecret");
+});
+test("pins reusable classes and palette saves to their originating message",()=>{
+  const items=messageArtifacts({id:"m",projectId:"p",threadId:"t",role:"assistant",partsJson:[
+    parts("class",{structured:{revisionId:"r",updatedCardKeys:["twilight"],cardsMap:{twilight:{cardDesc:{type:"CLASS",name:"Twilight"}}}}}),
+    {...parts("palette",{palettes:[{name:"dusk",colors:["#aa2233"]}]},"author_palette"),input:{operation:"save"}},
+  ]});
+  expect(items.map(v=>[v.kind,v.title,v.messageId])).toEqual([["Class","Twilight","m"],["Palette","dusk","m"]]);
+});
+
+test("uploads come from user file parts and carry their original message and owner",()=>{
+  const owner="12345678-1234-1234-1234-123456789abc";
+  const url="/api/authoring/uploads?owner="+owner+"&name="+"a".repeat(64)+"-ref.png";
+  const row={id:"m",role:"user",authorSub:owner,projectId:"p",threadId:"t",partsJson:[
+    {type:"text",text:"Use this."},{type:"file",url,filename:"Reference.png"}]};
+  expect(messageUploads(row)).toMatchObject([{kind:"Upload",messageId:"m",toolCallId:"file-1",title:"Reference.png",thumbnail:url}]);
+  expect(messageArtifacts(row)).toEqual([]);
+  expect(messageUploads({...row,role:"assistant"})).toEqual([]);
+  expect(messageUploads({...row,authorSub:"someone-else"})).toEqual([]);
 });

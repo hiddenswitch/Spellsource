@@ -1,6 +1,8 @@
 import {FiCopy} from "@react-icons/all-files/fi/FiCopy";
 import {FiCheck} from "@react-icons/all-files/fi/FiCheck";
 import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
+import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
+import replyStyle from "./ToolReply.module.css";
 import inviteStyle from "./InviteReply.module.css";
 import {ArtworkReply} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
@@ -636,7 +638,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     const compiledCard = result?.cardKey ?? structured?.cardKey;
     const keys = Array.isArray(changedKeys) ? changedKeys : typeof compiledCard === "string" ? [compiledCard] : Object.keys(patchedCardsMap);
     const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
-    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <CardResults entries={Object.fromEntries(changed.map(key => [key, patchedCardsMap[key]]))}/>;
+    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <div data-tool-call-id={toolCallId}><CardResults entries={Object.fromEntries(changed.map(key => [key, patchedCardsMap[key]]))}/></div>;
   }
   if (toolName === "inspect_project_and_catalogue") return null;
   if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
@@ -673,44 +675,21 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     return <div data-tool-call-id={toolCallId}>{inviteReply}{decks.length > 0 && <DeckReplies decks={decks}/>}</div>;
   }
   if (decks.length && !pvpInvite && !testReport && !designAudit && toolName === "manage_collection_decks_and_invites") {
-    return <DeckReplies decks={decks}/>;
+    return <div data-tool-call-id={toolCallId}><DeckReplies decks={decks}/></div>;
   }
   return (
     <div
       data-testid={`multimedia-tool-card-${toolName}`}
       data-tool-call-id={toolCallId}
-      style={{
-        margin: "8px 0",
-        padding: 10,
-        borderRadius: 8,
-        background: "#181d33",
-        border:
-          testReport?.status === "PASSED"
-            ? "1px solid #48a97b"
-            : testReport?.status === "FAILED" || patchStatus === "CONFLICT" || failed
-            ? "1px solid #c95b6b"
-            : "1px solid #353d6b",
-        fontSize: 12,
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-      }}
+      className={replyStyle.reply}
     >
-      {/* Header Row */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 8,
-          flexWrap: "wrap",
-        }}
-      >
+      {(!designAudit || failed || isRunning) && <div className={replyStyle.heading}>
+        {failed && <FiAlertCircle className={replyStyle.errorIcon} aria-hidden="true"/>}
         <strong>
           {headerTitle}
           {summaryText ? `: ${summaryText}` : ""}
         </strong>
-        <span style={{ fontSize: 11, color: "#fab982" }}>
+        <span className={replyStyle.status}>
           {isRunning
             ? "Running…"
             : patchStatus === "COMPILATION_ERROR"
@@ -727,20 +706,13 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             ? `${artItems.length} ${artItems.length === 1 ? "sprite" : "sprites"}`
             : "Complete"}
         </span>
-      </div>
+      </div>}
 
       {/* Error Alert */}
       {typeof error === "string" && (
         <div
           role="alert"
-          style={{
-            padding: "6px 8px",
-            borderRadius: 4,
-            background: "#311822",
-            border: "1px solid #c95b6b",
-            color: "#ffb3c1",
-            fontSize: 11,
-          }}
+          className={replyStyle.errorMessage}
         >
           {(() => {
             try {
@@ -988,59 +960,19 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
 
       {decks.length > 0 && <DeckReplies decks={decks}/>}
 
-      {/* Nuts & Bolts ASFAN / NWO Design Audit Summary */}
-      {designAudit && (
-        <div
-          data-testid="multimedia-design-audit"
-          style={{
-            background: "#171c2d",
-            border: "1px solid #39446e",
-            borderRadius: 6,
-            padding: 8,
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-            fontSize: 11,
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
-            <strong style={{ color: "#9ec4f0" }}>
-              Nuts &amp; Bolts ASFAN / NWO Design Audit
-            </strong>
-            {designAudit.nwoCommonComplexityScore !== undefined && (
-              <span style={{ color: "#fab982" }}>
-                NWO Common Complexity: {designAudit.nwoCommonComplexityScore.toFixed(2)}
-                {designAudit.nwoStatus ? ` (${designAudit.nwoStatus})` : ""}
-              </span>
-            )}
-          </div>
-          {designAudit.summary && <div>{designAudit.summary}</div>}
-          {designAudit.asfan && (
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {Object.entries(designAudit.asfan).map(([metric, val]) => (
-                <span
-                  key={metric}
-                  style={{
-                    padding: "2px 6px",
-                    borderRadius: 4,
-                    background: "#232a47",
-                  }}
-                >
-                  ASFAN {metric}: <strong>{Number(val).toFixed(2)}</strong>
-                </span>
-              ))}
-            </div>
-          )}
-          {Array.isArray(designAudit.recommendations) &&
-            designAudit.recommendations.length > 0 && (
-              <ul style={{ margin: "2px 0 0 16px", padding: 0 }}>
-                {designAudit.recommendations.map((rec, i) => (
-                  <li key={i}>{rec}</li>
-                ))}
-              </ul>
-            )}
-        </div>
-      )}
+      {designAudit && <section className={replyStyle.audit} data-testid="multimedia-design-audit" aria-label="Design audit">
+        <h3>Design audit</h3>
+        {designAudit.summary && <p>{designAudit.summary}</p>}
+        <dl>
+          {designAudit.nwoCommonComplexityScore !== undefined && <div>
+            <dt>Common complexity</dt><dd>{designAudit.nwoCommonComplexityScore.toFixed(2)}{designAudit.nwoStatus && <small>{designAudit.nwoStatus}</small>}</dd>
+          </div>}
+          {Object.entries(designAudit.asfan || {}).map(([metric,value])=><div key={metric}>
+            <dt>ASFAN {metric}<span className="visually-hidden">:</span></dt><dd>{Number(value).toFixed(2)}</dd>
+          </div>)}
+        </dl>
+        {!!designAudit.recommendations?.length && <ul>{designAudit.recommendations.map((rec,i)=><li key={i}>{rec}</li>)}</ul>}
+      </section>}
 
       {snapshotReply}
 

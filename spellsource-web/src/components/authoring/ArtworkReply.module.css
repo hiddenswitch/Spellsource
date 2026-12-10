@@ -1,5 +1,7 @@
 .figure { margin: .5rem 0; max-width: 100%; }
-.image { display: block; width: min(100%, 24rem); height: auto; image-rendering: pixelated; }
+.image { display: block; width: auto; max-width: min(100%, 24rem); height: auto;
+  /* Keep small pixel canvases on an integer grid, including when the chat column narrows. */
+  width: min(100%, max(var(--pixel-width), round(down, min(100%, 24rem, var(--four-times)), var(--pixel-width)))); image-rendering: pixelated; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding-top: 4px; }
 .figure .actions button { display: inline-grid; position: relative; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--chat-muted, #bcbcbc); cursor: pointer; }
 .figure .actions button:is(:hover,:focus-visible) { background: var(--chat-panel, #282828); color: #fff; }

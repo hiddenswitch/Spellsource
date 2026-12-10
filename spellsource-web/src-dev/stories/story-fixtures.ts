@@ -1,0 +1,64 @@
+import {http, HttpResponse} from "msw";
+import {setupWorker} from "msw/browser";
+import definitions from "./card-fixtures.json";
+import type {CardsMap} from "../../src/lib/authoring-types";
+
+export const entries = Object.fromEntries(definitions.map(c => [c.cardKey,c])) as CardsMap;
+export const art = "/story-fixtures/minion_beruel-portrait.png";
+const fixtureCards = new Set(Object.keys(entries));
+const owner = "10000000-0000-4000-8000-000000000001";
+const upload = "/api/authoring/uploads?owner="+owner+"&name="+"a".repeat(64)+"-beruel.png";
+const artifactRows = [
+  {id:"image",kind:"Artwork",title:"Beruel",thumbnail:art},
+  {id:"card",kind:"Card",title:"Index Spark",cardKey:"spell_index_spark"},
+  {id:"effect",kind:"Effect",title:"Frost impact"},
+].map(item=>({...item,projectId:"workshop",threadId:"index-spark",toolCallId:"preview"}));
+
+async function cardImage(id: string | null, portrait: boolean) {
+  if (!id || !fixtureCards.has(id)) return new HttpResponse(null,{status:404});
+  return fetch("/story-fixtures/"+id+(portrait?"-portrait":"")+".png");
+}
+
+let saved: ArrayBuffer | undefined;
+let revision=0;
+let startup: Promise<unknown> | undefined;
+export function startStoryFixtures() {
+  if (startup) return startup;
+  const worker=setupWorker(
+    http.post(/\/graphql$/, async ({request}) => {
+      const {operationName} = await request.json() as {operationName?: string};
+      if (operationName === "GetConfiguration") return HttpResponse.json({data: {configuration: {
+        __typename: "ClientConfiguration", graphQlUrl: location.origin + "/graphql",
+        keycloakResetPasswordUrl: "", keycloakAccountManagementUrl: "",
+      }}});
+      if (operationName === "GetGameCards") return HttpResponse.json({data: {cards: {
+        __typename: "GetCardsResponse", version: "storybook", cachedOk: false, cards: [],
+      }}});
+      return HttpResponse.json({errors: [{message: "Only recorded matches are available in Storybook."}]});
+    }),
+    http.post(/\/graphql\/traces$/, () => new HttpResponse(null, {status:204})),
+    http.get("/api/webgl/build",()=>fetch("/story-fixtures/webgl-build.json")),
+    http.post("/api/authoring/card-image",async ({request})=>{
+      const {id}=await request.json() as {id:string};
+      return cardImage(id,new URL(request.url).searchParams.get("view")==="portrait");
+    }),
+    http.get("/api/try/card-image",({request})=>{
+      const query=new URL(request.url).searchParams;
+      return cardImage(query.get("cardId"),query.get("view")==="portrait");
+    }),
+    http.post("/api/try/deck-cards",()=>HttpResponse.json(Object.fromEntries(definitions.map(c=>[c.cardKey,c.cardDesc])))),
+    http.get("/api/authoring/artifacts",()=>HttpResponse.json({items:artifactRows,after:null})),
+    http.get("/api/authoring/uploads",()=>fetch(art)),
+    http.get("/api/authoring/stream-resume",()=>HttpResponse.json({events:[],messages:[
+      {role:"user",id:"reference",status:"COMPLETE",partsJson:[{type:"file",mediaType:"image/png",filename:"beruel.png",url:new URL(upload,location.origin).href},{type:"text",text:"Use this as the art reference."}]},
+      {role:"assistant",id:"answer",status:"COMPLETE",partsJson:[{type:"text",text:"Which card would you like to use it for?"}]},
+    ]})),
+    http.get("/api/authoring/layered-art",()=>new HttpResponse(saved?.slice(0),{status:saved?200:204})),
+    http.post("/api/authoring/layered-art",async ({request})=>{
+      saved=await request.arrayBuffer();return HttpResponse.json({revision:++revision});
+    }),
+    http.all("/api/*",()=>HttpResponse.json({error:"This action needs a live Workshop session."},{status:404})),
+  );
+  startup=worker.start({onUnhandledRequest:"bypass",quiet:true});
+  return startup;
+}

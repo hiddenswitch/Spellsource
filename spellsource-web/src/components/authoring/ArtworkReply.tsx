@@ -10,6 +10,7 @@ export function ArtworkReply({src, prompt, alt, sha256, nativeSource}: {
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState("");
   const promptId = useId();
+  const [intrinsic, setIntrinsic] = useState<{src:string; width:number}>();
   async function download() {
     setError("");
     try {
@@ -26,7 +27,9 @@ export function ArtworkReply({src, prompt, alt, sha256, nativeSource}: {
     } catch { setError("Download failed. Please try again."); }
   }
   return <figure className={styles.figure}>
-    <img src={src} alt={alt} className={styles.image}/>
+    <img src={src} alt={alt} className={styles.image}
+      style={intrinsic?.src === src ? {"--pixel-width":intrinsic.width+"px","--four-times":intrinsic.width*4+"px"} as React.CSSProperties : undefined}
+      onLoad={e=>setIntrinsic({src,width:e.currentTarget.naturalWidth})}/>
     <div className={styles.actions}>
       {prompt && <button type="button" aria-label={expanded ? "Hide prompt" : "Show prompt"} aria-expanded={expanded}
         aria-controls={promptId} onClick={() => setExpanded(!expanded)}><FiFileText aria-hidden/></button>}

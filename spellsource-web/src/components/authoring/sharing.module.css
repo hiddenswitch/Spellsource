@@ -1,0 +1,27 @@
+.dialog {max-width:440px;}
+.content {color-scheme:dark;color:#f1f1f1;background:#222;border:1px solid #424242;border-radius:18px;padding:22px;gap:20px;font:400 14px/1.5 "Space Grotesk",system-ui,sans-serif;box-shadow:0 16px 60px #0006;}
+.header {display:flex;justify-content:space-between;align-items:center;gap:14px;}
+.header h2 {margin:0;padding:0;color:inherit;font:600 19px/1.3 "Space Grotesk",system-ui,sans-serif;overflow-wrap:anywhere;}
+.content button,.snapshot button {font:inherit;cursor:pointer;}
+.close,.linkField button {display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border:0;color:#ddd;background:transparent;border-radius:9px;}
+.close:hover,.linkField button:hover {color:white;background:#414141;}
+.close svg,.linkField svg,.access>svg,.footer svg,.snapshotActions svg {width:17px;height:17px;flex-shrink:0;}
+.access {display:flex;align-items:flex-start;gap:12px;}
+.access>svg {margin-top:3px;color:#ccc;}
+.access strong {font-size:14px;font-weight:600;}
+.access p {margin:3px 0 0;color:#bdbdbd;font:inherit;font-size:13px;}
+.linkField {display:flex;align-items:center;gap:8px;padding:3px 4px 3px 12px;background:#181818;color:#bbb;border:1px solid #555;border-radius:11px;min-width:0;}
+.linkField input[readonly] {min-width:0;flex:1;border:0;padding:0;background:transparent;color:#eee;font:inherit;text-overflow:ellipsis;}
+.linkField input[readonly]:focus {outline:none;}
+.linkField:focus-within {border-color:#9eacbe;}
+.footer,.snapshotActions {display:flex;align-items:center;justify-content:flex-end;gap:8px;}
+.content .primary,.content .secondary,.snapshot .secondary {display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:7px 11px;border:0;border-radius:9px;font-size:13px;font-weight:500;}
+.content .primary {background:#efefef;color:#171717;}
+.content .secondary,.snapshot .secondary {background:transparent;color:#cacaca;}
+.content .secondary:hover,.snapshot .secondary:hover {background:#343434;color:white;}
+.content button:focus-visible,.snapshot button:focus-visible {outline:2px solid #a8cbff;outline-offset:1px;}
+.content button:disabled,.snapshot button:disabled {opacity:.6;}
+.content output,.snapshot output {color:#ccc;font-size:13px;}
+.snapshot {display:grid;max-width:440px;gap:6px;min-width:0;}
+.snapshotActions {justify-content:flex-start;}
+@media (max-width:480px) {.dialog {margin-inline:14px;}.content {padding:18px;gap:18px;}.header h2 {font-size:18px !important;}}

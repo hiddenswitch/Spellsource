@@ -51,11 +51,6 @@
   .header {padding-inline:46px 8px;}
 }
 @media (hover:none) {.actions {opacity:1;}}
-.shareDialog {color-scheme:dark; background:#242424; color:#f2f2f2; border:1px solid #565656;}
-.shareDialog :is(p,h4) {color:inherit;}
-.shareDialog input {width:100%; background:#181818; color:white; border:1px solid #666; border-radius:6px; padding:8px;}
-.shareDialog :global(.modal-footer) button {background:#373737; color:white; border:1px solid #555; border-radius:8px; padding:6px 12px;}
-
 .folder {margin:1px 0;}
 .folderHeader {display:flex;align-items:center;gap:1px;border-radius:9px;min-height:32px;padding:0 3px;}
 .folderHeader:hover,.folderHeader:focus-within {background:#303030;}

@@ -1,0 +1,73 @@
+import React from "react";
+import type {Meta, StoryObj} from "@storybook/nextjs-vite";
+import {userEvent, within} from "storybook/test";
+import CardPreview from "../../src/components/authoring/LargeCardPreview";
+import DeckReplies, {CardResults} from "../../src/components/authoring/DeckReply";
+import {ArtworkReply} from "../../src/components/authoring/ArtworkReply";
+import {ChatTools, ShareProjectDialog} from "../../src/components/authoring/ChatControls";
+import Sidebar from "../../src/components/authoring/ConversationSwitcherBar";
+import ArtifactSidebar from "../../src/components/authoring/ArtifactSidebar";
+import ChatPane from "../../src/components/authoring/ChatPane";
+import {entries,art} from "./story-fixtures";
+
+const meta = {title:"Workshop",parameters:{layout:"fullscreen"}} satisfies Meta;
+export default meta;
+type Story = StoryObj<typeof meta>;
+const cards=Object.values(entries);
+const deck={name:"Twilight studies",heroClass:"TWILIGHT",cards:cards.map(c=>({cardId:c.cardKey,count:2,cardDesc:c.cardDesc}))};
+const threads=[
+  {id:"index-spark",projectId:"one",projectTitle:"Archivist Workshop",title:"Index Spark playtest"},
+  {id:"frost",projectId:"one",projectTitle:"Archivist Workshop",title:"Frost impact"},
+  {id:"other",projectId:"two",projectTitle:"Twilight studies",title:"Deck adjustments"},
+];
+const card=cards[1];
+export const Minion: Story={render:()=> <CardPreview card={card.cardDesc} entry={card}/>};
+export const Spell: Story={render:()=> <CardPreview card={cards[0].cardDesc} entry={cards[0]}/>};
+export const CardDefinition: Story={...Minion,play:async({canvasElement})=>{
+  await userEvent.click(await within(canvasElement).findByLabelText("View details for Beruel"));
+}};
+export const EightCards: Story={render:()=> <CardResults entries={Object.fromEntries(cards.slice(0,8).map(c=>[c.cardKey,c]))}/>};
+export const NineCards: Story={render:()=> <CardResults entries={entries}/>};
+export const DeckList: Story={render:()=> <DeckReplies decks={[deck]}/>};
+export const DeckGrid: Story={render:()=> <DeckReplies decks={[{...deck,cards:deck.cards.slice(0,3)}]}/>};
+export const MultipleDecks: Story={render:()=> <DeckReplies decks={[deck,{...deck,name:"Opening hand",cards:deck.cards.slice(0,3)}]}/>};
+export const Artwork: Story={render:()=> <ArtworkReply src={art} alt="Beruel" prompt="A tidal creature holding a trident, drawn in dark indigo and sea green."/>};
+export const ArtworkPrompt: Story={...Artwork,play:async({canvasElement})=>{
+  await userEvent.click(await within(canvasElement).findByRole("button",{name:"Show prompt"}));
+}};
+export const Folders: Story={render:()=> <Sidebar threads={threads} activeThreadId="index-spark" onCreateThread={()=>{}} onNewInFolder={()=>{}} onRenameThread={()=>{}} onArchiveThread={()=>{}}/>};
+export const ClosedFolder: Story={...Folders,play:async({canvasElement})=>{
+  await userEvent.click(await within(canvasElement).findByRole("button",{name:"Archivist Workshop"}));
+}};
+export const Artifacts: Story={render:()=> <ArtifactSidebar onClose={()=>{}}/>};
+export const AttachmentAndComposer: Story={parameters:{fullWorkspace:true},render:()=> <ChatPane projectId="workshop" threadId="index-spark" threads={threads} tools={<ChatTools onChoose={()=>{}}/>}/>};
+
+export const ComposerTools: Story={...AttachmentAndComposer,play:async({canvasElement})=>{
+  await userEvent.click(await within(canvasElement).findByRole("button",{name:"Open authoring tools"}));
+}};
+function SharingDemo({shared=true}: {shared?:boolean}) {
+  const [enabled,setEnabled]=React.useState(shared);
+  const [open,setOpen]=React.useState(true);
+  const [copied,setCopied]=React.useState(false);
+  return <><button onClick={()=>setOpen(true)}>Share</button><ShareProjectDialog open={open} onClose={()=>setOpen(false)} name="Archivist Workshop"
+    sharedUrl={enabled ? "https://spellsource.com/try/minion_beruel?projectId=example" : undefined}
+    disabled={false} copied={copied} onCopy={()=>setCopied(true)} onToggle={()=>setEnabled(value=>!value)}/></>;
+}
+export const ShareProject: Story={render:()=> <SharingDemo/>};
+export const PrivateProject: Story={render:()=> <SharingDemo shared={false}/>};
+
+export const DeckRowPreview: Story={...DeckList,play:async({canvasElement})=>{
+  const row=await within(canvasElement).findByText("Beruel");
+  await userEvent.hover(row);
+}};
+export const NineDecks: Story={render:()=> <DeckReplies decks={cards.map(c=>({
+  id:c.cardKey,name:c.cardDesc.name+" deck",cards:[{cardId:c.cardKey,count:2,cardDesc:c.cardDesc}],
+}))}/>};
+export const AttachedDraft: Story={...AttachmentAndComposer,play:async({canvasElement})=>{
+  const chooser=await within(canvasElement).findByRole("button",{name:"Attach reference image"});
+  const blob=await (await fetch(art)).blob();
+  const transfer=new DataTransfer();
+  transfer.items.add(new File([blob],"beruel-reference.png",{type:"image/png"}));
+  chooser.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:transfer}));
+  await within(canvasElement).findByRole("img",{name:"beruel-reference.png"});
+}};
