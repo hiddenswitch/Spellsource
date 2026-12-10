@@ -22,7 +22,8 @@ test("zero-cost spell keeps its particle hierarchy and omits legacy combat data"
   const card = { ...spark, baseManaCost: 0, baseAttack: 0, baseHp: 0, art: { ...spark.art, particleHierarchyJson: "{}" } };
   const entity = handEntity(card);
   expect(entity).toMatchObject({ entityType: "CARD", cardType: "SPELL", manaCost: 0, baseManaCost: 0, rarity: "COMMON", art: { particleHierarchyJson: "{}" } });
-  expect(entity.art.sprite).toBeUndefined();
+  expect(entity.art.sprite?.named).toBe("Selkie");
+  expect(handEntity({...card,description:"Deal $[2] damage.",art:{particleHierarchyJson:"{}"}})).toMatchObject({description:"Deal 2 damage.", art:{particleHierarchyJson:"{}"}});
   expect(entity.attack).toBeUndefined();
   expect(entity.hp).toBeUndefined();
   expect(handEntity({ ...card, baseManaCost: undefined })).toEqual(entity);

@@ -6,7 +6,7 @@ import type { AuthoringCardDesc } from "../authoring-types";
 async function draftBody(payload: string, signal: AbortSignal) {
   const card = JSON.parse(payload) as AuthoringCardDesc;
   const named = card.art?.sprite?.named;
-  if (card.type === "SPELL" || card.type === "HERO_POWER" || !named) return payload;
+  if (!named) return payload;
   const hash = named.match(/^(?:\/art\/|\/api\/art\/(?:generated\/)?)?([a-f0-9]{64})(?:\.png)?$/i)?.[1];
   if (!hash) return payload;
   const result = await fetch("/art/" + hash + ".png", { credentials: "same-origin", signal });

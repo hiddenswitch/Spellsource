@@ -114,7 +114,7 @@ test("set generation keeps completed cards and resumes with the next unsaved car
     projectId: "project", userSub: "artist", threadId: "thread", styleSheetReference: sheet,
     quotaManager: {acquireLease, recordUsage: jest.fn()},
     sandboxClient: {callInPodArtMcpTool: async ({arguments: args}: any) => ({enhancedPrompt: args.brief})},
-    getHeadState: async () => ({cardsMap: {sun: {cardDesc: {name: "Sun"}}, moon: {cardDesc: {name: "Moon"}}},
+    getHeadState: async () => ({cardsMap: {sun: {cardDesc: {type:"SPELL", name: "Sun"}}, moon: {cardDesc: {type:"HERO_POWER", name: "Moon"}}},
       generationContext: {badges}}),
     gqlClient: {appendArtSeries: async (_thread: string, [item]: any[]) => {
       const badge = Object.keys(badges).length ? "B1" : "A1";
@@ -142,17 +142,14 @@ test("set generation keeps completed cards and resumes with the next unsaved car
   expect(release).toHaveBeenCalledTimes(3);
 });
 
-test.each(["SPELL", "HERO_POWER"])("routes %s artwork to the particle builder before any image job", async type => {
-  const tools = createAuthoringAgentTools({getHeadState: async () => ({cardsMap: {
-    spark: {cardKey: "spark", cardDesc: {type, name: "Spark"}}
-  }})} as any);
-  await expect(tools.generate_card_set_art.execute!({cards: [{cardKey:"spark"}], view: "front-facing", regenerate: false}, {} as any))
-    .rejects.toThrow("build_spell_vfx for spark");
-  await expect(tools.generate_card_art_variations.execute!({cardKey: "spark", brief: "A burst", batchSize: 1, view: "front-facing", backgroundSource: "border"}, {} as any))
-    .rejects.toThrow("build_spell_vfx for spark");
-  expect(enqueue).not.toHaveBeenCalled();
+test.each(["SPELL", "HERO_POWER"])("assigning a %s illustration preserves its cast effect", async type => {
+  const {assignCardArt} = await import("../../lib/assigned-card-art");
+  const {handEntity} = await import("../../lib/card-face/hand-entity");
+  const card = {cardKey:"spark", cardDesc:{name:"Spark",type,art:{particleHierarchyJson:"fixture-effect"}}};
+  const assigned=assignCardArt(card,output);
+  expect(handEntity(assigned.cardDesc).art).toMatchObject({sprite:{named:`/art/${output}.png`},particleHierarchyJson:"fixture-effect"});
+  expect(handEntity(card.cardDesc).art.sprite).toBeUndefined();
 });
-
 
 test("supplies private uploaded pixels directly to image generation", async () => {
   enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});

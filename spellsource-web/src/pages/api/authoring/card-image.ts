@@ -10,7 +10,7 @@ export default async function draftImage(req: NextApiRequest, res: NextApiRespon
   if (!session?.token?.sub) return res.status(401).end();
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || typeof req.body.name !== "string" || req.body.name.length > 200 || typeof (req.body.description ?? "") !== "string" || (req.body.description?.length ?? 0) > 6000) return res.status(400).json({ error: "Invalid card for preview." });
   const named = req.body.art?.sprite?.named;
-  if (named && req.body.type !== "SPELL" && req.body.type !== "HERO_POWER" && (typeof named !== "string" || (!named.startsWith("data:image/png;base64,") && (/[:/\\]/.test(named) || /^[a-f0-9]{64}$/i.test(named))))) {
+  if (named && (typeof named !== "string" || (!named.startsWith("data:image/png;base64,") && (/[:/\\]/.test(named) || /^[a-f0-9]{64}$/i.test(named))))) {
     return res.status(422).json({ error: "Supply sprite pixels or a built-in sprite name." });
   }
   try {
