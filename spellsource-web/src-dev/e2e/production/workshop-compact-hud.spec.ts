@@ -1,0 +1,39 @@
+import { expect, test } from "@playwright/test";
+import { queryUnityGameState, queryUnityUiTargets } from "./client";
+
+test.use({ viewport: { width: 1402, height: 1092 }, deviceScaleFactor: 2 });
+
+test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", async ({ page }, info) => {
+  const build = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
+  await page.goto("/try/spell_lightning_strike" + (build ? "?buildId=" + encodeURIComponent(build) : ""));
+  await page.addStyleTag({ content: "div:has(>canvas) {width:734px!important;height:412px!important;} canvas {width:734px!important;height:412px!important;}" });
+  await page.getByRole("button", { name: "Play this card" }).click();
+  await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
+  const canvas = page.locator("canvas").last();
+  await canvas.scrollIntoViewIfNeeded();
+  const bounds = (await canvas.boundingBox())!;
+  await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.clientWidth, c.clientHeight, c.width, c.height])).toEqual([734, 412, 1468, 824]);
+  const click = (x: number, y: number) => page.mouse.click(bounds.x + x * bounds.width, bounds.y + y * bounds.height);
+  const initialTurn = (await queryUnityGameState(page))!.turnNumber;
+  await click(.966, .502);
+  await expect.poll(async () => {
+    const state = await queryUnityGameState(page);
+    return Boolean(state?.turnCommandsEnabled && state.turnNumber > initialTurn);
+  }, { timeout: 20_000 }).toBe(true);
+  await canvas.screenshot({ path: info.outputPath("compact-history.png") });
+  const targets = await queryUnityUiTargets(page);
+  expect((await queryUnityGameState(page))!.powerHistoryCount).toBeGreaterThan(1);
+  const history = targets.filter(t => t.parentName.endsWith("/Power History - Landscape"));
+  expect(history).toHaveLength(2);
+  expect(Math.max(...history.map(t => t.fx))).toBeLessThan(.1);
+  expect(Math.abs(history[0].fy - history[1].fy)).toBeGreaterThan(.025);
+  const menu = targets.find(t => t.name === "Button - Hamburger")!;
+  await click(menu.fx, menu.fy);
+  await expect.poll(async () => (await queryUnityUiTargets(page)).some(t => t.label === "RESUME")).toBe(true);
+  await canvas.screenshot({ path: info.outputPath("compact-menu.png") });
+  const resume = (await queryUnityUiTargets(page)).find(t => t.label === "RESUME")!;
+  expect(resume.xMax - resume.xMin).toBeLessThan(.34);
+  expect(resume.yMin).toBeGreaterThan(.10);
+  await click(resume.fx, resume.fy);
+  await expect.poll(async () => (await queryUnityUiTargets(page)).some(t => t.label === "RESUME")).toBe(false);
+});
