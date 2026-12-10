@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { queryUnityGameState } from "./client";
+import { queryUnityGameState, queryUnityUiTargets } from "./client";
 
 test("a guest opens a shared card, then plays the inline Unity match", async ({ page }, testInfo) => {
   let launches = 0;
@@ -58,4 +58,40 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber ?? 0,
     { timeout: 90_000 }).toBeGreaterThan(0);
   expect(launches).toBe(2);
+});
+
+test("the native battlefield menu opens and a second click in hand cancels the selected spell", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/try/spell_lightning_strike");
+  await page.getByRole("button", { name: "Play this card" }).click();
+  await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled,
+    { timeout: 90_000 }).toBe(true);
+  const canvas = page.getByTestId("spellsource-webgl-embedded-root").locator("canvas");
+  const click = async (fx: number, fy: number) => {
+    const bounds = (await canvas.boundingBox())!;
+    await canvas.click({ position: { x: fx * bounds.width, y: fy * bounds.height } });
+  };
+  const target = async (predicate: (entry: Awaited<ReturnType<typeof queryUnityUiTargets>>[number]) => boolean) => {
+    await expect.poll(async () => (await queryUnityUiTargets(page)).some(predicate)).toBe(true);
+    return (await queryUnityUiTargets(page)).find(predicate)!;
+  };
+  const hamburger = await target(entry => entry.name === "Button - Hamburger");
+  expect((await queryUnityUiTargets(page)).filter(entry => /^Edit (Portrait|Landscape)$/.test(entry.name))).toEqual([]);
+  await click(hamburger.fx, hamburger.fy);
+  const resume = await target(entry => entry.label.toUpperCase() === "RESUME");
+  await click(resume.fx, resume.fy);
+  const spell = await target(entry => entry.parentName.endsWith("/Hand") && entry.name.includes("Lightning Strike"));
+  const before = (await queryUnityGameState(page))!;
+  const id = before.localPlayer.hand.find(card => card.cardId === "spell_lightning_strike")!.id;
+  await click(spell.fx, spell.fy);
+  await expect.poll(async () => (await queryUnityGameState(page))?.selectedCommandEntityId).toBe(id);
+  await click(0.51, 0.98);
+  await expect.poll(async () => (await queryUnityGameState(page))?.selectedCommandEntityId).toBe(-1);
+  const after = (await queryUnityGameState(page))!;
+  expect(after.lastRequestId).toBe(before.lastRequestId);
+  expect(after.localPlayer.hand.some(card => card.id === id)).toBe(true);
+  const end = await target(entry => entry.name === "End Turn");
+  await click(end.fx, end.fy);
+  await expect.poll(async () => (await queryUnityGameState(page))?.powerHistoryCount ?? 0).toBeGreaterThan(0);
+  await canvas.screenshot({ path: testInfo.outputPath("battlefield-menu-history-and-hand.png") });
 });

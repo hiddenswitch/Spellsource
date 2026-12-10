@@ -345,6 +345,8 @@ export interface UnityInternalGameStateSnapshot {
   canSendGameActions: boolean;
   currentRoute: number;
   hasGameController: boolean;
+  powerHistoryCount: number;
+  selectedCommandEntityId: number;
   localPlayerId: number;
   turnNumber: number;
   turnState: string;
