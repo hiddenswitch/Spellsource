@@ -1,3 +1,4 @@
+import {ArtworkReply} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
 import MatchReply, {type MatchSetup} from "./MatchReply";
@@ -359,7 +360,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       result?.result && typeof result.result === "object"
         ? (result.result as Record<string, unknown>)
         : null;
-    if (aseResult && typeof aseResult.previewPngBase64 === "string") {
+    if (aseResult && typeof aseResult.previewPngBase64 === "string" && !list.some(item => item.kind === "aseprite_sheet")) {
       list.push({
         kind: "aseprite_sheet",
         cardKey: typeof result?.cardKey === "string" ? result.cardKey : undefined,
@@ -549,6 +550,40 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       })
     : null;
 
+  const proposed = structured ?? result;
+  if (proposed?.kind === "data-effectProposal" && proposed.cardDesc) return <div data-tool-call-id={toolCallId}>
+    <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/></div>;
+  if (proposed?.kind === "data-artworkConfirmation") return null;
+  if (toolName === "save_generated_art") {
+    const saved = structured ?? result;
+    if (typeof saved?.error === "string") return <p role="alert">{saved.error}</p>;
+    return typeof saved?.filename === "string" ? <p data-tool-call-id={toolCallId}>Saved {saved.filename}</p> : null;
+  }
+  const artReplies = artItems.length > 0 && <div data-testid="multimedia-art-variations-grid">
+    {artItems.map(item => <ArtworkReply key={item.badge} src={item.artUrl} sha256={item.sha256}
+      alt={(typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork"} prompt={item.prompt}/>)}
+  </div>;
+  const content = structured ?? result;
+  if (["generate_card_art_variations", "generate_card_set_art"].includes(toolName) ||
+      content?.kind === "data-proceduralSprite" || content?.kind === "data-effectStudy" || content?.kind === "data-asepriteOp") {
+    const prompt = typeof content?.prompt === "string" ? content.prompt :
+      content?.kind === "data-effectConcept" && typeof args?.brief === "string" && !args.paletteName ? args.brief : undefined;
+    const source = content?.result as {asepriteBase64?: string} | undefined;
+    const urls = Array.isArray(content?.urls) ? content.urls.filter((url): url is string => typeof url === "string") : [];
+    const media = nonQrMediaItems.flatMap(item => {
+      const src = resolveMultimediaImageSrc(item);
+      return src ? [{src, alt: item.title || item.cardKey || "Generated artwork"}] : [];
+    });
+    if (artReplies || urls.length || media.length || typeof content?.error === "string") return <div data-tool-call-id={toolCallId}>
+      {artReplies}
+      {(media.length ? media : urls.map(src => ({src, alt:"Generated artwork"}))).map(({src, alt}, i) =>
+        <ArtworkReply key={src + i} src={src} alt={alt} prompt={prompt} nativeSource={source?.asepriteBase64}/>)}
+      {typeof content?.error === "string" && <p role="alert">{content.error}</p>}
+    </div>;
+    if (!result && ["generate_card_art_variations", "generate_card_set_art"].includes(toolName)) {
+      return isRunning ? <span role="status">Generating artwork…</span> : null;
+    }
+  }
   const playUrl = result?.playUrl ?? structured?.playUrl;
   if (typeof playUrl === "string" && /^\/playtest\/[a-zA-Z0-9_-]+$/.test(playUrl)) {
     return <p><a href={playUrl}>Play from this position</a></p>;
@@ -841,94 +876,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         </div>
       )}
 
-      {/* flux3-pixel Badged Sprite Variations Grid */}
-      {artItems.length > 0 && (
-        <div
-          data-testid="multimedia-art-variations-grid"
-          style={{
-            display: "grid",
-            gridTemplateColumns: artItems.length === 1 ? "minmax(0,1fr)" : "repeat(2,minmax(0,1fr))",
-            gap: 8,
-          }}
-        >
-          {artItems.map((item) => (
-            <div
-              key={item.badge}
-              style={{
-                background: "#111320",
-                borderRadius: 6,
-                padding: 8,
-                border: "1px solid #353b63",
-                display: "flex",
-                flexDirection: "column",
-                gap: 6,
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <span
-                  style={{
-                    background: "#fab982",
-                    color: "#131524",
-                    fontWeight: 700,
-                    padding: "1px 7px",
-                    borderRadius: 4,
-                    fontSize: 11,
-                  }}
-                >
-                  {item.badge}
-                  {item.cardKey ? ` ${item.cardKey}` : ""}
-                </span>
-                {item.width && item.height && <small>{item.width} × {item.height}</small>}
-              </div>
-              <div
-                style={{
-                  height: 84,
-                  background:
-                    "repeating-conic-gradient(#1a1d2e 0% 25%, #23273d 0% 50%) 50% / 12px 12px",
-                  borderRadius: 4,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  overflow: "hidden",
-                }}
-              >
-                <img
-                  src={item.artUrl}
-                  alt={item.badge}
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display = "none";
-                  }}
-                  style={{ maxHeight: "100%", imageRendering: "pixelated" }}
-                />
-              </div>
-              {item.prompt && <details><summary>Show prompt</summary><p>{item.prompt}</p></details>}
-              <BespritedArtwork src={item.artUrl} sha256={item.sha256} card={item.cardKey}/>
-              <div style={{ display: "flex", gap: 4 }}>
-                <button
-                  type="button"
-                  onClick={() => onAssignArtBadge?.(item)}
-                  style={{ fontSize: 11, flex: 1, padding: "2px 6px", cursor: "pointer" }}
-                >
-                  Assign {item.badge}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeriveArtBadge?.(item)}
-                  style={{ fontSize: 11, padding: "2px 6px", cursor: "pointer" }}
-                >
-                  Vary
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      {artReplies}
 
       {/* Scannable PvP Match Invite QR Code Card */}
       {pvpInvite && (

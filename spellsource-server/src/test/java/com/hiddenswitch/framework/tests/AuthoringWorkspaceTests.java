@@ -1111,6 +1111,21 @@ public class AuthoringWorkspaceTests {
 				var badges = secondSeries.getJsonObject("nextContext").getJsonObject("badges");
 				assertEquals("a".repeat(64), badges.getJsonObject("A1").getString("sha256"));
 				assertEquals("b".repeat(64), badges.getJsonObject("B1").getString("sha256"));
+				try (var assets = second.createStatement(); var rows = assets.executeQuery(
+						"select count(*) from spellsource.authoring_art_assets where sha256 in (repeat('a',64),repeat('b',64))")) {
+					assertTrue(rows.next());
+					assertEquals(0, rows.getInt(1), "A generated conversation proposal must not be saved to the library");
+				}
+				var privateName = "b".repeat(64) + "-chosen.png";
+				try (var save = second.prepareStatement("select s3_key_1x,s3_key_preview_8x from spellsource.register_project_art_asset(?,?::jsonb)")) {
+					save.setObject(1, projectAId);
+					save.setString(2, badges.getJsonObject("B1").copy().put("privateUploadName", privateName).encode());
+					try (var asset = save.executeQuery()) {
+						assertTrue(asset.next());
+						assertEquals("users/" + evalCurrentSubject(second) + "/uploads/" + privateName, asset.getString(1));
+						assertNull(asset.getString(2));
+					}
+				}
 				second.commit();
 			}
 

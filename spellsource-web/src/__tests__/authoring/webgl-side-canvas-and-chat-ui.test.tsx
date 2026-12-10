@@ -1942,21 +1942,16 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       ).toContain("ASFAN Guard:");
 
       act(() => {
-        const assignBtn = Array.from(
-          artAndAuditHarness.container.querySelectorAll("button")
-        ).find((b) => b.textContent?.includes("Assign A1"));
-        const varyBtn = Array.from(
-          artAndAuditHarness.container.querySelectorAll("button")
-        ).find((b) => b.textContent === "Vary");
+        const showPrompt = artAndAuditHarness.container.querySelector<HTMLButtonElement>('button[aria-label="Show prompt"]');
+        showPrompt!.click();
         const vfxPreviewBtn = artAndAuditHarness.container.querySelector(
           '[data-testid="multimedia-preview-vfx-btn"]'
         ) as HTMLButtonElement;
-        assignBtn?.click();
-        varyBtn?.click();
         vfxPreviewBtn.click();
       });
-      expect(assignedBadges).toEqual(["A1"]);
-      expect(variedBadges).toEqual(["A1"]);
+      expect(artAndAuditHarness.container.querySelector("figcaption")?.textContent).toBe("beetle knight sprite");
+      expect(assignedBadges).toEqual([]);
+      expect(variedBadges).toEqual([]);
       expect(artAndAuditHarness.container.querySelector('[aria-label="Playtest"] button')?.textContent).toContain("Play from Turn 3 Board");
       artAndAuditHarness.unmount();
 

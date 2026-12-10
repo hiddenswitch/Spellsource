@@ -1,0 +1,15 @@
+.drawer{position:relative;z-index:4;flex:0 0 min(280px,28vw);min-width:0;min-height:0;padding:8px;background:#181818;color:#eee;overflow:auto;border-inline-start:1px solid #343434}
+.drawer header,.drawer li a{display:flex;align-items:center;gap:10px}
+.drawer header{justify-content:space-between;padding:4px 6px}
+.drawer h2{font-weight:600;line-height:1.4;margin:0;font-family:inherit;font-size:15px}
+.drawer button,.drawer li a{border:0;border-radius:8px;background:transparent;color:inherit;padding:7px;cursor:pointer;font:inherit}
+.drawer button:hover,.drawer li a:hover{background:#303030}
+.drawer button:focus-visible,.drawer a:focus-visible{outline:2px solid currentColor}
+.drawer button svg{display:block;width:18px;height:18px}
+.drawer ul{margin:10px 0;padding:0;list-style:none}
+.drawer li a{font-size:14px;text-decoration:none}
+.drawer li img,.drawer li svg{width:32px;height:32px;object-fit:contain;flex-shrink:0}
+.drawer li svg{padding:6px}
+.drawer span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drawer small,.drawer p{display:block;font-size:12px;color:#bfbfc4}
+@media(max-width:760px){.drawer{position:absolute;inset:0 0 0 auto;width:min(310px,88vw);z-index:9;box-shadow:-6px 0 22px #0006}}

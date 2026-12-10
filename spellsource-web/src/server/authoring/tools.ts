@@ -10,6 +10,7 @@ import type {
 } from "../../lib/authoring-types";
 import {
   artVariationsInputSchema,
+  saveGeneratedArtInputSchema,
   authorArtAndVfxInputSchema,
   buildSpellVfxInputSchema,
   cardSetArtInputSchema,
@@ -50,6 +51,7 @@ function chatSessionResult(value: unknown): unknown {
 }
 
 export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art, Deckbuilding & Rogue Encounter Authoring Architect.
+Generate artwork as private proposals. After generating, show the result and wait. Save an image or assign it to a specific card only when the user asks. If the destination is unclear, ask.
 Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, use start_match to prepare a Play button. The player starts the game by pressing it. Use the engine’s default decks unless the designer asks for specific deck contents.
 You design playable, mechanically rigorous, competitively balanced collectible card game (CCG) content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
 
@@ -332,10 +334,10 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
 
   async function formatArtOutput(argument: unknown) {
     const output = argument && typeof argument === "object" && "output" in argument ? argument.output : argument;
-    if (!output || typeof output !== "object" || !("kind" in output) ||
-        !["data-effectConcept", "data-effectStudy"].includes(String(output.kind)) || !("urls" in output) ||
-        !Array.isArray(output.urls) || !ctx.accessToken) return formatToolResultForModel(argument);
-    const refs = output.urls.flatMap(url => {
+    if (!output || typeof output !== "object" || !ctx.accessToken) return formatToolResultForModel(argument);
+    const urls = "urls" in output && Array.isArray(output.urls) ? output.urls :
+      "items" in output && Array.isArray(output.items) ? output.items.map(item => item?.artUrl) : [];
+    const refs = urls.flatMap(url => {
       const file = typeof url === "string" && uploadedFile(url);
       return file && file.owner === ctx.userSub ? [file] : [];
     });
@@ -387,6 +389,11 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
       toModelOutput: formatToolResultForModel,
     }),
+    save_generated_art: tool({
+      description: byName.get("save_generated_art")!,
+      inputSchema: saveGeneratedArtInputSchema,
+      execute: async input => unwrapToolOutput(await core.saveGeneratedArt(input)),
+    }),
     generate_card_art_variations: tool({
       description: byName.get("generate_card_art_variations")!,
       inputSchema: artVariationsInputSchema,
@@ -398,7 +405,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       inputSchema: cardSetArtInputSchema,
       execute: async (input, { abortSignal }) =>
         unwrapToolOutput(await core.generateCardSetArt(input, { abortSignal })),
-      toModelOutput: formatToolResultForModel,
+      toModelOutput: formatArtOutput,
     }),
     inspect_project_and_catalogue: tool({
       description: byName.get("inspect_project_and_catalogue")!,

@@ -1700,9 +1700,10 @@ export class AuthoringGraphQLDataClient {
   async registerArtAsset(params: {
     projectId: string;
     entry: ArtVariationBadgeEntry;
+    privateUploadName?: string;
   }): Promise<void> {
     try {
-      const entry = await this.measureArtAsset(params.entry);
+      const entry = {...await this.measureArtAsset(params.entry), privateUploadName: params.privateUploadName};
       await this.executeGraphQL(
         `mutation RegisterProjectArtAsset($project: UUID!, $entry: JSON!) {
           registerProjectArtAsset(input: {targetProject: $project, entry: $entry}) {

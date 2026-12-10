@@ -1,3 +1,4 @@
+import {prepareAssignedArt} from "../../../server/authoring/art-proposals";
 import { matchCredentials, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type {
@@ -81,6 +82,7 @@ export default async function authoringProjectsHandler(
           | "switch_thread"
           | "archive_thread";
         threadId?: string;
+        artAssignments?: Array<{cardKey: string; url?: string}>;
         activeRevisionId?: string | null;
         activeSessionId?: string | null;
         includeArchived?: boolean;
@@ -166,6 +168,15 @@ export default async function authoringProjectsHandler(
         if (!body.projectId || !body.expectedBaseRevisionId) {
           res.status(400).json({ error: "projectId and expectedBaseRevisionId are required" });
           return;
+        }
+        if (body.artAssignments?.length) {
+          const project = await gqlClient.getSharedCardPreview({projectId: body.projectId, cardKey: body.artAssignments[0].cardKey});
+          if (!project?.canEditProject) return res.status(403).json({error:"This project is unavailable for editing."});
+          if (project.headRevisionId !== body.expectedBaseRevisionId) return res.status(409).json({error:"The project changed. Reload before assigning artwork."});
+          for (const {cardKey, url} of body.artAssignments) {
+            const hash = body.proposedCardsMap?.[cardKey]?.artHash;
+            if (hash && url) await prepareAssignedArt(auth, url, hash);
+          }
         }
         const result = await gqlClient.commitProjectPatch({
           projectId: body.projectId,

@@ -21,8 +21,6 @@ export interface AuthoringChatThreadSummary {
 }
 export const conversationHref = (projectId: string, threadId: string, buildId?: string) =>
   `/authoring/${encodeURIComponent(projectId)}?${new URLSearchParams({threadId, ...(buildId ? {buildId} : {})})}`;
-export const projectFolderHref = (projectId: string, buildId?: string) =>
-  `/authoring/${encodeURIComponent(projectId)}?${new URLSearchParams({folder:"1", ...(buildId ? {buildId} : {})})}`;
 export interface ConversationSwitcherBarProps {
   threads: AuthoringChatThreadSummary[];
   activeThreadId: string;
@@ -34,7 +32,6 @@ export interface ConversationSwitcherBarProps {
   buildId?: string;
   owner?: string;
   artifactAction?: React.ReactNode;
-  activeFolder?: string;
   onNewInFolder?: (projectId: string) => void;
   sidebarOpen?: boolean;
   onToggle?: () => void;
@@ -67,7 +64,7 @@ export function useConversationSidebar() {
 
 export default function ConversationSwitcherBar({
   threads, activeThreadId, onSelectThread, onCreateThread, onRenameThread, onArchiveThread,
-  onNavigate, buildId, owner, artifactAction, activeFolder, onNewInFolder, sidebarOpen = true, onToggle,
+  onNavigate, buildId, owner, artifactAction, onNewInFolder, sidebarOpen = true, onToggle,
 }: ConversationSwitcherBarProps) {
   const [editing, setEditing] = useState<string>();
   const [title, setTitle] = useState("");
@@ -117,13 +114,12 @@ export default function ConversationSwitcherBar({
     {sidebarOpen && <nav aria-label="Chats" className={styles.chatList}>
       <h2>{groups.some(group=>group.title) ? "Folders" : "Chats"}</h2>
       {groups.map(group => <section key={group.id} data-project-id={group.id} className={group.title ? styles.folder : undefined}>
-        {group.title && <div className={styles.folderHeader} data-selected={group.id === activeFolder}>
-          <button className={styles.disclosure} type="button" aria-label={`${closed.has(group.id) ? "Expand" : "Collapse"} ${group.title}`}
+        {group.title && <div className={styles.folderHeader}>
+          <h3><button className={styles.disclosure} type="button"
             aria-expanded={!closed.has(group.id)} aria-controls={`project-chats-${group.id}`} onClick={() => toggleFolder(group.id)}>
-            <FiFolder className={styles.folderIcon} aria-hidden="true" /><FiChevronRight className={styles.chevron} aria-hidden="true" />
-          </button>
-          <h3><Link href={projectFolderHref(group.id, buildId)} scroll={false} onClick={onNavigate}
-            aria-current={group.id === activeFolder ? "page" : undefined}>{group.title}</Link></h3>
+            <span className={styles.folderSymbol}><FiFolder className={styles.folderIcon} aria-hidden="true" /><FiChevronRight className={styles.chevron} aria-hidden="true" /></span>
+            <span className={styles.folderTitle}>{group.title}</span>
+          </button></h3>
           {onNewInFolder && <Dropdown align="end" className={styles.actions}>
             <Dropdown.Toggle variant="link" className={styles.iconButton} aria-label={`Folder actions for ${group.title}`}><FiMoreHorizontal /></Dropdown.Toggle>
             <Dropdown.Menu variant="dark" className={styles.menu}><Dropdown.Item as="button" onClick={()=>onNewInFolder(group.id)}><FiEdit2 />New chat</Dropdown.Item></Dropdown.Menu>

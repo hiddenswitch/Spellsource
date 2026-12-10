@@ -1,0 +1,74 @@
+export interface WorkshopArtifact {
+  id: string;
+  kind: "Artwork" | "Card" | "Effect" | "Deck" | "Palette";
+  title: string;
+  projectId: string;
+  threadId: string;
+  toolCallId: string;
+  thumbnail?: string;
+  cardKey?: string;
+}
+
+type RecordValue = Record<string, unknown>;
+function record(value: unknown): RecordValue {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {};
+}
+function array(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
+function label(value: unknown): string { return typeof value === "string" ? value.trim().slice(0, 120) : ""; }
+function thumbnail(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 2048) return;
+  if (/^\/art\/[a-f0-9]{64}\.png$/i.test(value) || value.startsWith("/api/authoring/uploads?")) return value;
+}
+
+export function messageArtifacts(message: {projectId: string; threadId: string; partsJson: unknown}): WorkshopArtifact[] {
+  const results = new Map<string, WorkshopArtifact>();
+  for (const raw of array(message.partsJson)) {
+    const part = record(raw);
+    if (part.type !== "tool-result" && part.type !== "dynamic-tool" && !String(part.type).startsWith("tool-")) continue;
+    if (typeof part.toolCallId !== "string") continue;
+    const toolCallId = part.toolCallId;
+    const out = record(part.output ?? part.result);
+    const data = {...out, ...record(out.structured)};
+    if (data.status === "CONFLICT" || data.error) continue;
+    const add = (kind: WorkshopArtifact["kind"], key: string, title: string, src?: unknown, cardKey?: string) => {
+      const id = JSON.stringify([message.projectId, kind, key]);
+      if (!results.has(id)) results.set(id, {id, kind, title, projectId: message.projectId,
+        threadId: message.threadId, toolCallId, thumbnail: thumbnail(src), cardKey});
+    };
+    for (const [index, rawItem] of array(data.items).entries()) {
+      const item = record(rawItem);
+      if (typeof item.artUrl !== "string") continue;
+      add("Artwork", thumbnail(item.artUrl) || toolCallId + "/" + index, label(item.title) || label(item.cardKey) || label(item.prompt) || "Artwork", item.artUrl);
+    }
+    if (data.kind === "data-effectConcept" || data.kind === "data-effectStudy") {
+      for (const [index, src] of array(data.urls).entries()) if (typeof src === "string") add("Artwork", thumbnail(src) || toolCallId + "/" + index, label(data.prompt) || "Effect study", src);
+    }
+    if (data.particleHierarchySpec) {
+      const key = label(data.cardKey) || label(record(part.input).cardKey);
+      add("Effect", toolCallId, key || "Particle effect", undefined, key);
+    }
+    for (const key of array(data.updatedCardKeys)) {
+      if (typeof key !== "string") continue;
+      const entry = record(record(data.cardsMap)[key]);
+      if (!Object.keys(entry).length) continue;
+      add("Card", String(data.revisionId || toolCallId) + "/" + key, label(record(entry.cardDesc).name) || key, undefined, key);
+    }
+    if (data.kind === "data-constructedDeck" && data.deck && !String(record(part.input).operation || "").startsWith("list")) {
+      const deck = record(data.deck);
+      add("Deck", String(deck.id || toolCallId), label(deck.name ?? deck.title) || "Deck");
+    }
+    if (part.toolName === "author_palette" && record(part.input).operation === "save") {
+      for (const obj of array(data.palettes)) {
+        const name = label(record(obj).name);
+        if (name) add("Palette", name, name);
+      }
+    }
+    for (const [i, m] of array(out.media ?? data.media).entries()) {
+      const media = record(m);
+      if (!["pixel_art", "aseprite_sheet"].includes(String(media.kind))) continue;
+      const key = thumbnail(media.url) || toolCallId + "/" + i;
+      add("Artwork", key, label(media.label) || "Artwork", media.url);
+    }
+  }
+  return [...results.values()];
+}

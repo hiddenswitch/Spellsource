@@ -43,7 +43,7 @@ test("a variation submits the source image and the locked sheet and registers th
   expect(submitArtPrompt).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
     backgroundSource: "border", backgroundHex: "#ff00ff", modelUri: "models:/flux3-pixel/56"
-  }), undefined, undefined);
+  }), undefined, undefined, expect.any(Function), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
 
@@ -54,7 +54,7 @@ test("a locked style sheet alone keeps text generation on Flux", async () => {
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel"})}));
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: undefined, styleSheetArtHash: sheet, backgroundSource: "border"
-  }), undefined, undefined);
+  }), undefined, undefined, expect.any(Function), undefined);
 });
 
 test.each(["unknown reference", "missing worker", "empty result"])("%s cannot create a gallery asset", async failure => {
@@ -75,7 +75,7 @@ test.each([
   const {run, enhance, appendArtSeries} = fixture(enabled);
   await run("A1", view);
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({view: promptView})}));
-  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined, undefined);
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined, undefined, expect.any(Function), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({projection})]);
 });
 
@@ -159,5 +159,5 @@ test("supplies private uploaded pixels directly to image generation", async () =
   const bytes = Buffer.from("private pixels");
   const {run} = fixture(false, "data:image/png;base64," + bytes.toString("base64"));
   await run("");
-  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({styleSheetArtHash: undefined}), undefined, bytes);
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({styleSheetArtHash: undefined}), undefined, bytes, expect.any(Function), undefined);
 });
