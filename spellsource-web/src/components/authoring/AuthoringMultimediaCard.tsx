@@ -741,6 +741,19 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
           }}
         >
           {nonQrMediaItems.map((media, idx) => {
+            if (media.kind === "card_render" || media.kind === "card_preview") {
+              const key = media.cardKey;
+              const entry = key ? patchedCardsMap?.[key] : undefined;
+              const matches = (structured?.matchingProjectCards ?? result?.matchingProjectCards) as Array<{cardKey: string; cardDesc: AuthoringCardDesc}> | undefined;
+              const resources = (structured?.resources ?? result?.resources) as MultimediaResourceItem[] | undefined;
+              const cardResource = key ? resources?.find(r => r.uri?.endsWith("/cards/" + encodeURIComponent(key) + ".json")) : undefined;
+              let card = entry?.cardDesc ?? matches?.find(m => key === m.cardKey)?.cardDesc;
+              if (!card && cardResource?.text) {
+                try { card = JSON.parse(cardResource.text) as AuthoringCardDesc; } catch {}
+              }
+              if (!card && result?.cardDesc && typeof result.cardDesc === "object") card = result.cardDesc as AuthoringCardDesc;
+              return card ? <LargeCardPreview key={key ?? idx} card={card} entry={entry}/> : <span key={key ?? idx}>{media.title ?? key ?? "Card preview"}</span>;
+            }
             const src = resolveMultimediaImageSrc(media);
             if (!src) return null;
             const isPixelated =

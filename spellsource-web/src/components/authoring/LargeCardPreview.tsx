@@ -1,3 +1,4 @@
+import { displayCard } from "../../lib/card-face/portrait";
 import CardDisplay from "../collection/card-display";
 import BespritedArtwork from "./BespritedArtwork";
 import type { AuthoringCardDesc, AuthoringCardEntry } from "../../lib/authoring-types";
@@ -7,7 +8,7 @@ export default function LargeCardPreview({card, entry}: {card: AuthoringCardDesc
   const sprite = card.art?.sprite?.named;
   const src = entry?.artHash ? `/art/${encodeURIComponent(entry.artHash)}.png` :
     sprite && (/^(?:https?:\/\/|data:|\/)/.test(sprite) ? sprite : "/api/art/" + encodeURIComponent(sprite));
-  const display = src ? {...card, art:{...card.art, sprite:{...card.art?.sprite, named:src}}} : card;
+  const display = displayCard(card, entry?.artHash);
   return <details className={styles.cardDetails}>
     <summary aria-label={`View details for ${card.name}`}>
       <CardDisplay {...(display as Record<string, unknown>)} />

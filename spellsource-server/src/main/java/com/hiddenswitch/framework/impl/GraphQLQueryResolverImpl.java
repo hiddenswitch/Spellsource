@@ -11,6 +11,7 @@ import graphql.kickstart.tools.GraphQLQueryResolver;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
 import net.demilich.metastone.game.cards.Attribute;
+import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 
 import java.util.Collections;
@@ -76,27 +77,38 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 			return Future.failedFuture("card catalogue not initialized");
 		}
 		var cards = cardCatalogue.getAll().stream()
-			.filter(card -> card.hasAttribute(Attribute.PUBLISHED))
-			.filter(card -> !card.hasAttribute(Attribute.ARCHIVED))
-			.filter(card -> !"TEST".equals(card.getDesc().getSet()))
-			.sorted(Comparator.comparing(card -> card.getCardId()))
-			.map(card -> {
-				var script = JsonObject.mapFrom(card.getDesc());
-				var attributes = script.getJsonObject("attributes");
-				if (attributes != null) {
-					attributes.remove("CREATED_BY_USER_ID");
-					attributes.remove("PUBLISHED");
-					attributes.remove("ARCHIVED");
-				}
-				return new CatalogueCard.Builder()
-				.setId(card.getCardId())
-				.setLastModified(cardCatalogue.getCardLastModified(card.getCardId()))
-				.setCreatedBy((String) card.getDesc().getAttributes().get(Attribute.CREATED_BY_USER_ID))
-				.setCardScript(script.getMap())
-				.build();
-			})
+			.filter(this::isPublicCatalogueCard)
+			.sorted(Comparator.comparing(Card::getCardId))
+			.map(this::toCatalogueCard)
 			.toList();
 		return Future.succeededFuture(cards);
+	}
+
+	@Override
+	public Future<CatalogueCard> catalogueCard(String id) {
+		if (cardCatalogue == null) return Future.failedFuture("card catalogue not initialized");
+		var card = cardCatalogue.findCatalogueCard(id);
+		return Future.succeededFuture(card != null && isPublicCatalogueCard(card) ? toCatalogueCard(card) : null);
+	}
+
+	private boolean isPublicCatalogueCard(Card card) {
+		return card.hasAttribute(Attribute.PUBLISHED) && !card.hasAttribute(Attribute.ARCHIVED) && !"TEST".equals(card.getDesc().getSet());
+	}
+
+	private CatalogueCard toCatalogueCard(Card card) {
+		var script = JsonObject.mapFrom(card.getDesc());
+		var attributes = script.getJsonObject("attributes");
+		if (attributes != null) {
+			attributes.remove("CREATED_BY_USER_ID");
+			attributes.remove("PUBLISHED");
+			attributes.remove("ARCHIVED");
+		}
+		return new CatalogueCard.Builder()
+			.setId(card.getCardId())
+			.setLastModified(cardCatalogue.getCardLastModified(card.getCardId()))
+			.setCreatedBy((String) card.getDesc().getAttributes().get(Attribute.CREATED_BY_USER_ID))
+			.setCardScript(script.getMap())
+			.build();
 	}
 
 	@Override

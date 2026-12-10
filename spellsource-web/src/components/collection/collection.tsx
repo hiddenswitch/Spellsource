@@ -4,7 +4,7 @@ import { useSession } from "next-auth/react";
 import React, { FunctionComponent, useEffect, useMemo, useState } from "react";
 import { CardType } from "../../__generated__/spellsource-game";
 import { CollectionCardsOrderBy, GetCatalogueCardsDocument } from "../../__generated__/client";
-import { CardDef } from "./card-display";
+import CardDisplay, { CardDef } from "./card-display";
 import { Dropdown, Form, Table } from "react-bootstrap";
 import { Button } from "../typed-bootstrap";
 import { toTitleCaseCorrected } from "../../lib/blockly-spellsource-utils";
@@ -80,28 +80,17 @@ const CardRow: FunctionComponent<{
 
 const CardTile: FunctionComponent<{ card: CatalogueEntry; collection: CollectionProps }> = ({ card, collection }) => {
   const cardScript = card.cardScript as CardDef;
-  const stats = cardStats(cardScript)?.join("/") ?? "";
-  const namedSprite = cardScript.art?.sprite?.named as unknown;
-  const typeArtwork = cardScript.type === "SPELL" ? "/static/assets/editor/Spell%20UI%20Icon%20Color.png" : cardScript.type === "WEAPON" ? "/static/assets/editor/Attack%20Icon%20Color.png" : cardScript.type === "HERO" || cardScript.type === "HERO_POWER" ? "/static/assets/editor/Supremacy%20Icon%20Color.png" : "/static/card-images/selkie.png";
-  const spriteUrl = typeof namedSprite === "string" ? `/api/art/${encodeURIComponent(namedSprite)}` : namedSprite && typeof namedSprite === "object" && "src" in namedSprite && typeof namedSprite.src === "string" ? namedSprite.src : typeArtwork;
-  const accentColor = cardScript.heroClass ? collection.classColors[cardScript.heroClass] : undefined;
+  const url = `/cards/${encodeURIComponent(card.id)}`;
   return (
-    <article className={publicStyles.collectionTile} style={accentColor ? ({ "--collection-accent": accentColor } as React.CSSProperties) : undefined} onClick={() => collection.addToDeck?.(cardScript.id)}>
-      <div>
-        <span>{cardScript.baseManaCost ?? 0} cost</span>
-        <span>{collection.classes[cardScript.heroClass] ?? "Any"}</span>
-      </div>
-      <div className={publicStyles.collectionTileArtwork} aria-hidden="true">
-        <img src={spriteUrl} alt="" />
-      </div>
-      <h3>{cardScript.name}</h3>
-      <strong>
-        {toTitleCaseCorrected(cardScript.type)} {stats && `- ${stats}`}
-      </strong>
-      <p>{cardScript.description?.replaceAll(new RegExp("[$#\\[\\]]", "g"), "") ?? "No card text."}</p>
-      <Link href={`/card-editor?card=${encodeURIComponent(card.id!)}`} target="_blank">
-        {!collection.user ? "View card" : card.createdBy === collection.user ? "Edit card" : "Edit copy"}
-      </Link>
+    <article className={publicStyles.collectionTile}>
+      {collection.addToDeck ? (
+        <button type="button" onClick={() => collection.addToDeck?.(card.id)} aria-label={`Add ${cardScript.name} to deck`}>
+          <CardDisplay {...cardScript} />
+        </button>
+      ) : <Link href={url}><CardDisplay {...cardScript} /></Link>}
+      {collection.user && <Link href={`/card-editor?card=${encodeURIComponent(card.id)}`}>
+        {card.createdBy === collection.user ? "Edit card" : "Edit copy"}
+      </Link>}
     </article>
   );
 };

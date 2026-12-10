@@ -961,6 +961,7 @@ type Query {
     configuration: ClientConfiguration!
 
     # cards
+    catalogueCard(id: String!): CatalogueCard
     catalogueCards: [CatalogueCard!]!
     cards(ifNoneMatch: String): GetCardsResponse!
     cardsByUser(ifNoneMatch: String): GetCardsResponse!

@@ -787,6 +787,7 @@ public class AuthoringWorkspaceTests {
 			long nowSec = Instant.now().getEpochSecond();
 			String tokenA = mintRs256Jwt(priv, kid, issuer, "user-a-uuid-0001", nowSec - 10, nowSec + 3600);
 			String tokenB = mintRs256Jwt(priv, kid, issuer, "user-b-uuid-0002", nowSec - 10, nowSec + 3600);
+			verifyDeckMembershipVisibility(jdbcUrl, tokenA, tokenB);
 			String expiredTokenA = mintRs256Jwt(priv, kid, issuer, "user-a-uuid-0001", nowSec - 7200, nowSec - 60);
 			String tamperedTokenA = tokenA.substring(0, tokenA.length() - 6) + "XXXXXX";
 
@@ -1478,6 +1479,41 @@ public class AuthoringWorkspaceTests {
 		sig.update(signingInput.getBytes(StandardCharsets.US_ASCII));
 		String sigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(sig.sign());
 		return signingInput + "." + sigB64;
+	}
+
+	private static void verifyDeckMembershipVisibility(String jdbcUrl, String tokenA, String tokenB) throws SQLException {
+		try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password"); var sql = conn.createStatement()) {
+			conn.setAutoCommit(false);
+			sql.execute("""
+				insert into spellsource.decks(id, created_by, last_edited_by, deck_type, is_premade)
+				select id, owner, owner, 1, id='qa_public' from (values
+				  ('qa_public','user-a-uuid-0001'), ('qa_private_a','user-a-uuid-0001'),
+				  ('qa_shared','user-a-uuid-0001'), ('qa_revoked','user-a-uuid-0001'),
+				  ('qa_private_b','user-b-uuid-0002')) fixtures(id, owner);
+				insert into spellsource.cards_in_deck(deck_id, card_id)
+				select id, 'minion_beruel' from spellsource.decks where id like 'qa_%';
+				insert into spellsource.deck_shares(deck_id, share_recipient_id, trashed_by_recipient)
+				values ('qa_shared','user-b-uuid-0002',false),('qa_revoked','user-b-uuid-0002',true)
+				""");
+			for (String role : java.util.List.of("website", "spellsource_authoring_app")) {
+				sql.execute("set local role " + role);
+				for (var scenario : java.util.Map.of("", "qa_public", tokenA, "qa_private_a,qa_public,qa_revoked,qa_shared",
+						tokenB, "qa_private_b,qa_public,qa_shared").entrySet()) {
+					try (var identity = conn.prepareStatement("select set_config('spellsource.jwt', ?, true)")) {
+						identity.setString(1, scenario.getKey());
+						identity.execute();
+					}
+					try (var rows = sql.executeQuery("""
+						select string_agg(deck_id, ',' order by deck_id) from spellsource.cards_in_deck where deck_id like 'qa_%'
+						""")) {
+						assertTrue(rows.next());
+						assertEquals(scenario.getValue(), rows.getString(1), role);
+					}
+				}
+				sql.execute("reset role");
+			}
+			conn.rollback();
+		}
 	}
 
 	private static String evalSubjectAsAuthoringApp(Connection conn, String jwt, String legacyUserId) throws SQLException {

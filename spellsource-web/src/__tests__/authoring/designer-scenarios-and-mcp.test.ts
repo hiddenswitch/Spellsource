@@ -294,8 +294,8 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       for (const img of imageBlocks) {
         expect(img.mimeType).toBe("image/png");
         const dims = assertValidPngBuffer(img.data!);
-        expect(dims.width).toBe(320);
-        expect(dims.height).toBe(448);
+        expect(dims.width).toBe(408);
+        expect(dims.height).toBe(632);
       }
 
       // Verify MCP resources/list and resources/read for both .json and .png

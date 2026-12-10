@@ -2716,6 +2716,7 @@ export type Query = Node & {
   /** Get a single `CardsInDeck`. */
   cardsInDeckById?: Maybe<CardsInDeck>;
   /** cards */
+  catalogueCard?: Maybe<CatalogueCard>;
   catalogueCards: Array<CatalogueCard>;
   chatMessages: Array<ChatMessage>;
   configuration: ClientConfiguration;
@@ -2966,6 +2967,10 @@ export type QueryCardsInDeckByIdArgs = {
 
 
 /** ─── Query ──────────────────────────────────────────────────── */
+export type QueryCatalogueCardArgs = {
+  id: Scalars['String']['input'];
+};
+
 export type QueryChatMessagesArgs = {
   friendId: Scalars['String']['input'];
 };
@@ -5286,6 +5291,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   cardsByUser?: Resolver<ResolversTypes['GetCardsResponse'], ParentType, ContextType, Partial<QueryCardsByUserArgs>>;
   cardsInDeck?: Resolver<Maybe<ResolversTypes['CardsInDeck']>, ParentType, ContextType, RequireFields<QueryCardsInDeckArgs, 'nodeId'>>;
   cardsInDeckById?: Resolver<Maybe<ResolversTypes['CardsInDeck']>, ParentType, ContextType, RequireFields<QueryCardsInDeckByIdArgs, 'id'>>;
+  catalogueCard?: Resolver<Maybe<ResolversTypes['CatalogueCard']>, ParentType, ContextType, RequireFields<QueryCatalogueCardArgs, 'id'>>;
   catalogueCards?: Resolver<Array<ResolversTypes['CatalogueCard']>, ParentType, ContextType>;
   chatMessages?: Resolver<Array<ResolversTypes['ChatMessage']>, ParentType, ContextType, RequireFields<QueryChatMessagesArgs, 'friendId'>>;
   configuration?: Resolver<ResolversTypes['ClientConfiguration'], ParentType, ContextType>;

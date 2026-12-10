@@ -44,6 +44,9 @@ export default function PublicSiteLayout({
   type,
   image,
   imageAlt,
+  canonicalUrl,
+  imageWidth,
+  imageHeight,
   schema,
 }: PropsWithChildren<{
   title?: string;
@@ -52,6 +55,9 @@ export default function PublicSiteLayout({
   type?: SeoProps["type"];
   image?: string;
   imageAlt?: string;
+  canonicalUrl?: string;
+  imageWidth?: number;
+  imageHeight?: number;
   schema?: SeoProps["schema"];
 }>) {
   return (
@@ -63,6 +69,9 @@ export default function PublicSiteLayout({
         type={type}
         image={image}
         imageAlt={imageAlt}
+        canonicalUrl={canonicalUrl}
+        imageWidth={imageWidth}
+        imageHeight={imageHeight}
         schema={schema}
       />
       <Header pages={pages} />

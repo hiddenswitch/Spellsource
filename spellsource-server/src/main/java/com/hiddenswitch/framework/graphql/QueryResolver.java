@@ -16,6 +16,8 @@ public interface QueryResolver {
     /**
      * cards
      */
+    io.vertx.core.Future<CatalogueCard> catalogueCard(String id) throws Exception;
+
     io.vertx.core.Future<java.util.List<CatalogueCard>> catalogueCards() throws Exception;
 
     io.vertx.core.Future<GetCardsResponse> cards(String ifNoneMatch) throws Exception;

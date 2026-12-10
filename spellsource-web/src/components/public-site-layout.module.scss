@@ -528,104 +528,14 @@
 }
 
 .collectionTile {
-  position: relative;
-  isolation: isolate;
   display: flex;
-  min-height: 184px;
   flex-direction: column;
-  overflow: hidden;
-  padding: 14px 16px;
-  border: 6px solid transparent;
-  border-image: url("/static/game-ui/slices/panel-raised.png") 4 4 6 5 / 6px / 0 stretch;
-  border-radius: 0;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--collection-accent, #756c87) 6%, var(--paper)), rgba(255, 252, 247, 0.76));
-  background-clip: padding-box;
-  box-shadow: 0 6px 13px rgba(55, 45, 80, 0.08);
-  cursor: pointer;
-  transition:
-    transform 0.16s ease,
-    box-shadow 0.16s ease;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
-
-.collectionTile:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 9px 18px rgba(55, 45, 80, 0.13);
-}
-.collectionTile::before {
-  position: absolute;
-  z-index: 1;
-  top: 6px;
-  right: 7px;
-  left: 7px;
-  height: 3px;
-  background: var(--collection-accent, #756c87);
-  content: "";
-  opacity: 0.88;
-}
-.collectionTile > div:first-child {
-  padding-right: 76px;
-}
-.collectionTile > div:first-child,
-.collectionTile h3,
-.collectionTile strong,
-.collectionTile p,
-.collectionTile a {
-  position: relative;
-  z-index: 1;
-}
-.collectionTile div {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--ink-muted);
-  font-size: 12px;
-  text-transform: uppercase;
-}
-.collectionTile > div:first-child span:last-child {
-  color: color-mix(in srgb, var(--collection-accent, #625179) 35%, var(--ink));
-  font-weight: 700;
-}
-.collectionTile h3 {
-  margin: 12px 74px 4px 0;
-  font-size: 20px;
-}
-.collectionTile strong {
-  font-size: 13px;
-}
-.collectionTile p {
-  flex: 1;
-  margin: 12px 0;
-  color: #45404a;
-  font-size: 14px;
-}
-.collectionTile a {
-  color: var(--link);
-  font-weight: 700;
-}
-
-.collectionTileArtwork {
-  position: absolute;
-  z-index: 0;
-  top: 11px;
-  right: 10px;
-  display: grid !important;
-  width: 66px;
-  height: 70px;
-  place-items: center;
-  padding: 5px;
-  border: 1px solid rgba(53, 47, 95, 0.52);
-  border-radius: 22px 8px 18px 9px;
-  background: #282a5b url("/static/card-images/large-card-window-background.png") center / cover;
-  box-shadow: 0 4px 9px rgba(47, 40, 86, 0.24);
-}
-
-.collectionTileArtwork img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-  filter: drop-shadow(1px 2px 0 rgba(20, 20, 40, 0.55));
-}
+.collectionTile button { background: transparent; border: 0; padding: 0; }
+.collectionTile a { color: var(--link); }
 
 .collectionLoading {
   margin: 18px 4px 4px;
@@ -797,3 +707,12 @@
     margin-left: 0 !important;
   }
 }
+
+.sharedCard {
+  display: flex;
+  gap: clamp(16px, 4vw, 48px);
+  flex-wrap: wrap;
+  align-items: center;
+  padding-bottom: 24px;
+}
+.sharedCard > div { flex: 1 1 260px; }
