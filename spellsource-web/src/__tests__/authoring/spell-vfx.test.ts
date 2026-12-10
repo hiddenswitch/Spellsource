@@ -22,8 +22,8 @@ function fixture(ok: boolean) {
     }),
     onRevisionProduced: notify,
   } as any).build_spell_vfx.execute!;
-  const run = (animationCardKey = "sparks") => execute({
-    cardKey: "fireball", animationCardKey, effectCategory: "PROJECTILE",
+  const run = (animationCardKey = "sparks", effectCategory: "PROJECTILE" | "IMPACT" = "PROJECTILE") => execute({
+    cardKey: "fireball", animationCardKey, effectCategory,
     durationSeconds: 0.8, colorStopsHex: ["#ffffff"],
   }, {} as any);
   return { compile, commit, notify, run };
@@ -44,4 +44,19 @@ test("a missing source or conflicted project revision cannot produce a success p
   expect(commit).not.toHaveBeenCalled();
   await expect(run()).resolves.toMatchObject({ status: "CONFLICT" });
   expect(notify).not.toHaveBeenCalled();
+});
+
+test("an impact spell saves a timed burst that plays without a missile event", async () => {
+  const { compile, commit, run } = fixture(true);
+  const stages = { ...hierarchy, root: { name: "spell", children: [
+    { name: "Missile" }, { name: "Hit", missileView: { enabled: true },
+      particleSystem: { main: { startLifetime: { mode: "Constant" } }, emission: { burstCount: 12 } } },
+  ] } };
+  compile.mockResolvedValue({ embeddedAsepriteCount: 1, particleHierarchySpec: stages, particleHierarchyJson: JSON.stringify(stages) });
+  await run("sparks", "IMPACT");
+  const art = commit.mock.calls[0][0].patches[0].value.cardDesc.art;
+  expect(JSON.parse(art.particleHierarchyJson).root).toMatchObject({
+    name: "fireball", missileView: null, particleSystem: { main: { duration: 0.8, loop: false,
+      startLifetime: { constant: 0.8, constantMax: 0.8 } }, emission: { burstCount: 12 } },
+  });
 });
