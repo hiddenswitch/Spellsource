@@ -20,6 +20,7 @@ public final class CardScriptRegistry {
 	private final ConcurrentHashMap<String, CompiledCardModule> modulesBySha256 = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, CompiledCardModule> modulesById = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, java.util.function.Supplier<CompiledScriptArtifact>> storedArtifacts = new ConcurrentHashMap<>();
+	private final Map<String, Map<String, String>> moduleAliases = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, LongAdder> callCountersByModule = new ConcurrentHashMap<>();
 
 	public CardScriptRegistry() {
@@ -72,6 +73,18 @@ public final class CardScriptRegistry {
 			throw new IllegalArgumentException("Duplicate published module " + id);
 		}
 		callCountersByModule.putIfAbsent(id, new LongAdder());
+	}
+
+	/** Resolve a callback in the namespace of the module that installed it. */
+	public void bindModuleAliases(String id, Map<String, String> aliases) {
+		moduleAliases.put(id, Map.copyOf(aliases));
+	}
+
+	public String resolveCallback(String owner, String uri) {
+		int slash = uri.lastIndexOf('/');
+		if (slash < 0) return owner + "/" + uri;
+		String logicalId = uri.substring(0, slash);
+		return moduleAliases.getOrDefault(owner, Map.of()).getOrDefault(logicalId, logicalId) + uri.substring(slash);
 	}
 
 	public CompiledCardModule requireModule(String moduleId) {

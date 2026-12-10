@@ -553,15 +553,18 @@ public final class AuthoringMatchManager {
 		var catalogue = SqlCachedCardCatalogue.atContentVersion(version);
 		var bound = entries.copy();
 		var ids = new JsonObject();
+		var modules = new JsonObject();
 		for (var key : bound.fieldNames()) {
 			var entry = bound.getJsonObject(key);
 			var desc = entry.getJsonObject("cardDesc", entry);
 			ids.put(key, desc.getString("id", key));
+			var module = entry.getJsonObject("scriptModule");
+			if (module != null) modules.put(module.getString("moduleId"), "draft/" + ids.getString(key));
 		}
 		for (var key : bound.fieldNames()) {
 			var entry = bound.getJsonObject(key);
 			var desc = entry.getJsonObject("cardDesc", entry);
-			catalogue.bind("draft/" + ids.getString(key), desc, entry.getJsonObject("scriptModule"), ids);
+			catalogue.bind("draft/" + ids.getString(key), desc, entry.getJsonObject("scriptModule"), ids, modules);
 		}
 		var cards = parseCardsMap(bound);
 		catalogue.loadCards(prepareDraftCards(cards));
@@ -1460,9 +1463,9 @@ public final class AuthoringMatchManager {
 		p1Deck.setFormat(format);
 
 		var ctx = new GameContext(catalogue, format);
-		var p0 = Player.forUser(userId, 0, p0Deck);
+		var p0 = Player.forUser(userId, 0, p0Deck, catalogue);
 		p0.setName("Author");
-		var p1 = Player.forUser("rogue-boss", 1, p1Deck);
+		var p1 = Player.forUser("rogue-boss", 1, p1Deck, catalogue);
 		p1.setName("Rogue Boss");
 
 		var bossHeroCardId = rogueJson.getString("bossHeroCardId");
@@ -1520,9 +1523,9 @@ public final class AuthoringMatchManager {
 		d1.setFormat(format);
 
 		var ctx = new GameContext(catalogue, format);
-		var p0 = Player.forUser(userId, 0, d0);
+		var p0 = Player.forUser(userId, 0, d0, catalogue);
 		p0.setName("Author");
-		var p1 = Player.forUser("authoring-bot", 1, d1);
+		var p1 = Player.forUser("authoring-bot", 1, d1, catalogue);
 		p1.setName("Authoring Bot");
 		ctx.setPlayer(0, p0);
 		ctx.setPlayer(1, p1);

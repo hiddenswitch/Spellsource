@@ -2907,7 +2907,7 @@ ${PLAYABLE_MATCH_FIELDS}
       }
     }
     const now = new Date().toISOString();
-    const publishedCards = keys.map((key) => {
+    const publishedCards = (receipt ? Object.keys(receipt.cardIds) : keys).map((key) => {
       const cardId = receipt?.cardIds[key] ?? (cards[key].cardDesc.id || key);
       const record: SavedCardRecord = {
         cardId, editableCardId: key, ownerSub: project.ownerSub, published: true,

@@ -23,29 +23,38 @@ public final class PublishedCardCatalogue extends ListCardCatalogue {
 	}
 
 	void bind(String cardId, JsonObject desc, JsonObject module, JsonObject cardIds) {
+		bind(cardId, desc, module, cardIds, new JsonObject());
+	}
+
+	void bind(String cardId, JsonObject desc, JsonObject module, JsonObject cardIds, JsonObject modules) {
 		String logicalModule = module == null ? null : module.getString("moduleId");
 		if (module != null) {
 			scripts.bindStoredArtifact(cardId, () -> CompiledScriptArtifact.fromEnvelope(cardId, module));
+			var aliases = new java.util.HashMap<String, String>();
+			for (String name : modules.fieldNames()) aliases.put(name, modules.getString(name));
+			if (logicalModule != null) aliases.put(logicalModule, cardId);
+			scripts.bindModuleAliases(cardId, aliases);
 		}
-		bindObject(desc, logicalModule, cardId, cardIds);
+		bindObject(desc, logicalModule, cardId, cardIds, modules);
 	}
 
-	private static void bindObject(JsonObject node, String module, String cardId, JsonObject cardIds) {
-		if ("ScriptSpell".equals(node.getValue("class")) && module != null) {
-			var uri = node.getString("description", "");
-			if (!uri.startsWith(module + "/")) {
-				throw new IllegalArgumentException("Unknown script binding on " + cardId + ": " + uri);
+	private static void bindObject(JsonObject node, String module, String cardId, JsonObject cardIds, JsonObject modules) {
+		if ("ScriptSpell".equals(node.getValue("class")) && node.getValue("description") instanceof String uri) {
+			int slash = uri.lastIndexOf('/');
+			if (slash > 0) {
+				String logical = uri.substring(0, slash);
+				String resolved = logical.equals(module) ? cardId : modules.getString(logical);
+				if (resolved != null) node.put("description", resolved + uri.substring(slash));
 			}
-			node.put("description", cardId + uri.substring(module.length()));
 		}
 		for (String key : node.fieldNames()) {
 			Object value = node.getValue(key);
 			if (value instanceof JsonObject child) {
-				bindObject(child, module, cardId, cardIds);
+				bindObject(child, module, cardId, cardIds, modules);
 			} else if (value instanceof JsonArray array) {
 				for (int i = 0; i < array.size(); i++) {
 					Object item = array.getValue(i);
-					if (item instanceof JsonObject child) bindObject(child, module, cardId, cardIds);
+					if (item instanceof JsonObject child) bindObject(child, module, cardId, cardIds, modules);
 					else if (item instanceof String name && CARD_FIELDS.contains(key) && cardIds.containsKey(name)) {
 						array.set(i, cardIds.getString(name));
 					}

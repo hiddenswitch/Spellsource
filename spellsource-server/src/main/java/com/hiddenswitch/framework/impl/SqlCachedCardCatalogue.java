@@ -191,7 +191,7 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 				select h.card_id, h.created_by, h.card_script,
 				       case when jsonb_typeof(p.entries -> c.card_key -> 'scriptModule') = 'object'
 				            then (p.entries -> c.card_key -> 'scriptModule') - 'source' end as module,
-				       p.result -> 'cardIds' as local_ids
+				       p.result -> 'cardIds' as local_ids, coalesce(p.result -> 'moduleIds','{}'::jsonb) as module_ids
 				from latest h left join spellsource.publication_cards c using(card_id, version)
 				left join spellsource.authoring_publications p on p.request_id = c.publication_id
 				where h.card_script is not null order by h.card_id collate "C"
@@ -201,7 +201,7 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 			String id = row.getString("card_id");
 			var json = row.getJsonObject("card_script").put("id", id);
 			var localIds = row.getJsonObject("local_ids");
-			if (localIds != null) catalogue.bind(id, json, row.getJsonObject("module"), localIds);
+			if (localIds != null) catalogue.bind(id, json, row.getJsonObject("module"), localIds, row.getJsonObject("module_ids"));
 			var desc = json.mapTo(CardDesc.class);
 			if (desc.getAttributes() == null) desc.setAttributes(new AttributeMap());
 			desc.getAttributes().put(Attribute.CREATED_BY_USER_ID, row.getString("created_by"));

@@ -121,7 +121,7 @@ public class ServerGameContext extends GameContext implements Deployable {
 		for (var configuration : getPlayerConfigurations()) {
 			var userId = configuration.getUserId();
 			var deck = (GameDeck) configuration.getDeck().clone();
-			var player = Player.forUser(userId, configuration.getPlayerId(), deck);
+			var player = Player.forUser(userId, configuration.getPlayerId(), deck, getCardCatalogue());
 			setPlayer(configuration.getPlayerId(), player);
 			for (var kv : configuration.getPlayerAttributes().entrySet()) {
 				player.getAttributes().put(kv.getKey(), kv.getValue());

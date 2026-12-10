@@ -420,10 +420,10 @@ public final class ScopedSpellHost implements SpellHost {
 	}
 
 	private String qualifyScriptUri(String uri) {
-		if (uri.contains("/") || defaultModuleId == null || defaultModuleId.isEmpty()) {
+		if (defaultModuleId == null || defaultModuleId.isEmpty()) {
 			return uri;
 		}
-		return defaultModuleId + "/" + uri;
+		return context.getCardCatalogue().scriptRegistry().resolveCallback(defaultModuleId, uri);
 	}
 
 	@Override

@@ -846,6 +846,28 @@ public class AuthoringWorkspaceTests {
 				}
 
 
+				var beforeDependencies = conn.setSavepoint();
+				var references = new JsonObject().put("source", new JsonObject().put("cardDesc", new JsonObject()
+						.put("spell", new JsonObject().put("cards", new JsonArray().add("token")))))
+						.put("token", new JsonObject().put("cardDesc", new JsonObject().put("card", "source")
+								.put("spell", new JsonObject().put("class", "ScriptSpell").put("description", "effects.fire/onCast"))))
+						.put("implementation", new JsonObject().put("cardDesc", new JsonObject())
+								.put("scriptModule", new JsonObject().put("moduleId","effects.fire")));
+				var dependencyRevision = callCommitPatch(conn, projectAId, rev2Id, references);
+				try (var publish = conn.prepareStatement("select spellsource.publish_authoring_revision(?,?,array['source'],?)")) {
+					publish.setObject(1, projectAId);
+					publish.setObject(2, UUID.fromString(dependencyRevision.getString("new_revision_id")));
+					publish.setObject(3, UUID.randomUUID());
+					try (var rs = publish.executeQuery()) {
+						assertTrue(rs.next());
+						var receipt = new JsonObject(rs.getString(1));
+						assertEquals(Set.of("source","token","implementation"), receipt.getJsonObject("cardIds").fieldNames());
+						assertEquals(receipt.getJsonObject("cardIds").getString("implementation"),
+								receipt.getJsonObject("moduleIds").getString("effects.fire"));
+					}
+				}
+				conn.rollback(beforeDependencies);
+
 				// First concurrent edit off rev2: changes baseAttack -> 5 (advances HEAD to rev3)
 				JsonObject commit3 = callCommitPatch(conn, projectAId, rev2Id, new JsonObject()
 						.put("minion_pyro_adept", new JsonObject()
