@@ -479,7 +479,9 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 				.setFirstMessage(firstMessageBuilder)
 				.build();
 		return GraphQLGameBridge.awaitGameMessagesSubscriber(userId, connectionId)
-				.compose(ignored -> GraphQLGameBridge.sendClientMessage(userId, firstMessage))
+				.compose(ignored -> playerKey != null && playerKey.startsWith("authoring-")
+						? AuthoringMatchManager.connectSeat(userId, playerKey, playerSecret)
+						: GraphQLGameBridge.sendClientMessage(userId, firstMessage))
 				.map(true);
 	}
 
@@ -718,18 +720,28 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		if (userId == null) {
 			return Future.failedFuture("must be authenticated");
 		}
-		return AuthoringMatchManager.startAuthoringMatch(userId, input, cardCatalogue);
+		return AuthoringMatchManager.requireAvailableWorkshopTransport(userId)
+				.compose(v -> AuthoringMatchManager.startAuthoringMatch(userId, input, cardCatalogue));
 	}
 
 	@Override
 	public Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token) {
-		return AuthoringMatchManager.startSharedSnapshotMatch(token, Accounts.userId());
+		var user = Accounts.userId();
+		return AuthoringMatchManager.requireAvailableWorkshopTransport(user)
+				.compose(v -> AuthoringMatchManager.startSharedSnapshotMatch(token, user));
 	}
 
 	@Override
 	public Future<AuthoringMatchConnection> startSharedAuthoringMatch(String projectId, String cardKey) throws Exception {
 		var userId = Accounts.userId();
-		return AuthoringMatchManager.startSharedAuthoringMatch(userId, projectId, cardKey, cardCatalogue);
+		return AuthoringMatchManager.requireAvailableWorkshopTransport(userId)
+				.compose(v -> AuthoringMatchManager.startSharedAuthoringMatch(userId, projectId, cardKey, cardCatalogue));
+	}
+
+	@Override
+	public Future<Boolean> retireAuthoringMatch(String sessionId, String playerSecret) {
+		var user = Accounts.userId();
+		return user == null ? Future.failedFuture("must be authenticated") : AuthoringMatchManager.retireSeat(user, sessionId, playerSecret);
 	}
 
 	@Override

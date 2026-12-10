@@ -1254,16 +1254,9 @@ export class SpellsourceToolCore {
         if (!palette) throw new Error("Unknown palette: " + input.paletteName);
         paletteColors = palette.colors;
       }
-      let styleSheetArtHash = referenceHash(this.ctx.styleSheetReference);
-      if (this.ctx.attachedImageReference) {
-        const image = Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64");
-        const png = await sharp(image, {limitInputPixels: 16000000}).png().toBuffer();
-        const data = await this.ctx.gqlClient.executeGraphQL<{registerAuthoringArt: {sha256: string}}>(
-          "mutation RegisterReference($project: String!, $png: String!) { registerAuthoringArt(projectId: $project, pngBase64: $png) { sha256 } }",
-          { project: this.ctx.projectId, png: png.toString("base64") }
-        );
-        styleSheetArtHash = data.registerAuthoringArt.sha256;
-      }
+      const uploadedStyle = this.ctx.attachedImageReference
+        ? Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64") : undefined;
+      const styleSheetArtHash = uploadedStyle ? undefined : referenceHash(this.ctx.styleSheetReference);
 
       const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
         enhancedPrompt: string;
@@ -1303,7 +1296,8 @@ export class SpellsourceToolCore {
           userSub: this.ctx.userSub,
           timeoutMs: 30 * 60_000,
         },
-        reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined
+        reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined,
+        uploadedStyle
       );
       if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
       const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map(

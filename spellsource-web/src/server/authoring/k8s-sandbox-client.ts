@@ -1,4 +1,5 @@
 import fs from "fs";
+import { userSubjectPattern } from "../../lib/authoring-uploads";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import path from "node:path";
@@ -52,6 +53,18 @@ export function sandboxOwnerHash(userSub: string): string {
   return createHash("sha256").update(userSub).digest("hex").slice(0, 32);
 }
 
+export function sandboxUploadLabels(userSub: string) {
+  const hash = sandboxOwnerHash(userSub);
+  // Local test identities cannot collide with a real Keycloak subject's directory.
+  return {"spellsource.appmana.com/owner-hash": hash,
+    "spellsource.appmana.com/upload-owner": userSubjectPattern.test(userSub) ? userSub : `local-${hash}`};
+}
+
+export function authoringSandboxTemplate() {
+  const configured = process.env.AUTHORING_SANDBOX_TEMPLATE;
+  return configured && configured !== "spellsource-authoring-sandbox" ? configured : "spellsource-authoring-sandbox-files";
+}
+
 export function projectWorkspaceId(userSub: string, projectId: string): string {
   if (!userSub) {
     throw new Error("Sandbox subject is required.");
@@ -60,7 +73,7 @@ export function projectWorkspaceId(userSub: string, projectId: string): string {
     throw new Error("Sandbox projectId is required.");
   }
   const digest = createHash("sha256")
-    .update(JSON.stringify([userSub, projectId]))
+    .update(JSON.stringify(["user-files-v1", userSub, projectId]))
     .digest("hex")
     .slice(0, 24);
   const hint = projectId
@@ -163,8 +176,7 @@ export class KubernetesAuthoringSandboxClient {
     this.projectId = params.projectId;
     this.templateName =
       params.templateName ??
-      process.env.AUTHORING_SANDBOX_TEMPLATE ??
-      "spellsource-authoring-sandbox";
+      authoringSandboxTemplate();
     this.idleShutdownSeconds = params.idleShutdownSeconds ?? 900;
   }
 
@@ -271,13 +283,14 @@ export class KubernetesAuthoringSandboxClient {
               namespace,
               labels: {
                 "app.kubernetes.io/part-of": "spellsource-authoring-sandbox",
-                "spellsource.appmana.com/owner-hash": expectedOwnerHash,
+                ...sandboxUploadLabels(this.userSub),
               },
               annotations: {
                 "spellsource.appmana.com/project-id": this.projectId,
               },
             },
-            spec: { sandboxTemplateRef: { name: this.templateName }, lifecycle },
+            spec: { sandboxTemplateRef: { name: this.templateName },
+              additionalPodMetadata: {labels: sandboxUploadLabels(this.userSub)}, lifecycle },
           },
         });
       } catch (createError) {

@@ -627,6 +627,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
+  matchId?: string;
   resumeAttempt?: number;
   onResumeMatch?: () => void;
   live?: boolean;
@@ -646,7 +647,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0 },
+  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -658,6 +659,9 @@ export const BattlefieldAuthoring = forwardRef<
   const [connectionError, setConnectionError] = useState("");
   const [connectAttempt, setConnectAttempt] = useState(0);
   const receiptRecovery = Boolean(onResumeMatch);
+  const [displayedMatch, setDisplayedMatch] = useState<string>();
+  const firstMatch = useRef(matchId);
+  const playerCanvas = useRef<HTMLCanvasElement>(null);
   const sessionConfig = useMemo<UnitySessionConfiguration>(() => {
     const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
     return {
@@ -677,6 +681,14 @@ export const BattlefieldAuthoring = forwardRef<
     setConnectionError("");
     let lastLogin = 0;
     let lastConnect = 0;
+    let synchronized = false;
+    const watchSeat = (event: Event) => {
+      const detail = (event as CustomEvent<{canvas?: HTMLCanvasElement; phase?: string}>).detail;
+      if (!lastConnect || detail?.canvas !== playerCanvas.current) return;
+      if (detail.phase === "synchronizing") synchronized = true;
+      if (synchronized && detail.phase === "live") setDisplayedMatch(matchId);
+    };
+    window.addEventListener("spellsource-session", watchSeat);
     const deadline = Date.now() + 60_000;
     const send = (command: Record<string, unknown>) =>
       instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson", JSON.stringify(command));
@@ -709,12 +721,13 @@ export const BattlefieldAuthoring = forwardRef<
         if (!lastLogin && !lastConnect) {
           send({ action: "configure_session", embeddedMatch: true, receiptRecovery, hideMenuNavigation: false });
         }
+        synchronized = state.sessionPhase === "Synchronizing";
         lastConnect = Date.now();
         send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: false });
       }
     }, 500);
-    return () => window.clearInterval(timer);
-  }, [accessToken, bridge, connectAttempt, resumeAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
+    return () => { window.clearInterval(timer); window.removeEventListener("spellsource-session", watchSeat); };
+  }, [accessToken, bridge, matchId, connectAttempt, resumeAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
 
   useEffect(() => {
     if (cardsMap && Object.keys(cardsMap).length > 0) {
@@ -747,9 +760,10 @@ export const BattlefieldAuthoring = forwardRef<
   }, [accessToken, bridge, cardsMap, isLive, playerKey, playerSecret, serverGameMessage]);
 
   return (
-    <>
+    <div style={{position:"relative"}}>
     <SpellsourceWebGLCanvas
       ref={ref}
+      canvasRefOut={playerCanvas}
       layout="embedded"
       controller={bridge}
       sessionConfig={isLive && accessToken ? undefined : sessionConfig}
@@ -761,8 +775,12 @@ export const BattlefieldAuthoring = forwardRef<
       containerStyle={{ height: height ?? "auto", minHeight: 0, aspectRatio: height ? undefined : "16 / 9" }}
       canvasStyle={{ position: "absolute", inset: 0 }}
     />
+    {matchId && (displayedMatch ?? firstMatch.current) !== matchId && !connectionError &&
+      <div role="status" data-testid="switching-match" style={{position:"absolute",inset:0,display:"grid",placeItems:"center",background:"#211d32",color:"white"}}>
+        Connecting to match…
+      </div>}
     {connectionError && <p role="alert">{connectionError} <button onClick={onResumeMatch ?? (() => setConnectAttempt(n => n + 1))}>Reconnect</button></p>}
-    </>
+    </div>
   );
 });
 
