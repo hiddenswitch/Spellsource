@@ -849,7 +849,8 @@ export class AuthoringGraphQLDataClient {
     try {
       const cardsPatch =
         input.patches && input.patches.length > 0
-          ? input.patches
+          ? input.patches.filter(patch => !/^\/(tests_map|testsMap|encounter_spec|encounterSpec)(\/|$)/.test(patch.path))
+              .map(patch => ({...patch, path: patch.path.replace(/^\/cardsMap\//, "/cards_map/")}))
           : input.proposedCardsMap ?? [];
       const data = await this.executeGraphQL<{
         commitProjectPatch: {

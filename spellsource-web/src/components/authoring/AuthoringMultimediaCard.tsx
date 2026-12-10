@@ -1,3 +1,4 @@
+import BespritedArtwork from "./BespritedArtwork";
 import MatchReply from "./MatchReply";
 import LargeCardPreview from "./LargeCardPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -371,7 +372,9 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     if (Array.isArray(rawMedia)) {
       for (const m of rawMedia) {
         if (m && typeof m === "object") {
-          list.push(m as MultimediaImageItem);
+          const item = m as MultimediaImageItem & {base64Data?: string; label?: string; metadata?: {cardKey?: string}};
+          list.push({...item, base64: item.base64 ?? item.base64Data, title: item.title ?? item.label,
+            cardKey: item.cardKey ?? item.metadata?.cardKey});
         }
       }
     }
@@ -601,9 +604,13 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   );
 
   if (liveSession?.id) return <MatchReply sessionId={liveSession.id} />;
-  if (patchedCardsMap && revisionId && Object.keys(patchedCardsMap).length === 1) {
-    return <LargeCardPreview card={Object.values(patchedCardsMap)[0].cardDesc} />;
+  const changedKeys = result?.updatedCardKeys ?? structured?.updatedCardKeys;
+  if (patchedCardsMap && revisionId) {
+    const keys = Array.isArray(changedKeys) ? changedKeys : Object.keys(patchedCardsMap);
+    const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
+    if (changed.length === 1) return <LargeCardPreview card={patchedCardsMap[changed[0]].cardDesc} />;
   }
+  if (toolName === "inspect_project_and_catalogue") return null;
 
   return (
     <div
@@ -728,6 +735,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         </div>
       )}
 
+      <style>{`[data-testid="multimedia-inline-images"] > div:has(iframe), [data-testid="multimedia-art-variations-grid"] > div:has(iframe) { grid-column: 1 / -1; }`}</style>
       {/* Inline Media Images (Card Preview PNGs, Aseprite Sheets, VFX Frames) */}
       {nonQrMediaItems.length > 0 && (
         <div
@@ -793,7 +801,11 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                     }}
                   />
                 </div>
-                {media.cardKey && (
+                {isPixelated && !artItems.some(item => item.artUrl === src) &&
+                  <BespritedArtwork src={src} card={media.cardKey} nativeCard={media.kind === "aseprite_sheet"}
+                    nativeSource={typeof (structured?.result as {asepriteBase64?: string})?.asepriteBase64 === "string"
+                      ? (structured!.result as {asepriteBase64: string}).asepriteBase64 : undefined}/>}
+                {media.cardKey && !isPixelated && (
                   <button
                     type="button"
                     data-testid={`multimedia-stage-card-${media.cardKey}`}
@@ -889,6 +901,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                   style={{ maxHeight: "100%", imageRendering: "pixelated" }}
                 />
               </div>
+              <BespritedArtwork src={item.artUrl} sha256={item.sha256} card={item.cardKey}/>
               <div style={{ display: "flex", gap: 4 }}>
                 <button
                   type="button"

@@ -12,6 +12,9 @@ import {
   authorArtAndVfxInputSchema,
   buildSpellVfxInputSchema,
   cardSetArtInputSchema,
+  authorPaletteInputSchema,
+  searchSourceInputSchema,
+  readSourceInputSchema,
   compileCardScriptInputSchema,
   editAsepriteInputSchema,
   inspectProjectInputSchema,
@@ -331,6 +334,12 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       execute: async (input) => unwrapToolOutput(await core.authorArtAndVfx(input)),
       toModelOutput: formatToolResultForModel,
     }),
+    author_palette: tool({
+      description: byName.get("author_palette")!,
+      inputSchema: authorPaletteInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.authorPalette(input)),
+      toModelOutput: formatToolResultForModel,
+    }),
     build_spell_vfx: tool({
       description: byName.get("build_spell_vfx")!,
       inputSchema: buildSpellVfxInputSchema,
@@ -390,6 +399,18 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("patch_project_state")!,
       inputSchema: patchProjectStateInputSchema,
       execute: async (input) => unwrapToolOutput(await core.patchProjectState(input)),
+      toModelOutput: formatToolResultForModel,
+    }),
+    read_spellsource_source: tool({
+      description: byName.get("read_spellsource_source")!,
+      inputSchema: readSourceInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.readSource(input)),
+      toModelOutput: formatToolResultForModel,
+    }),
+    search_spellsource: tool({
+      description: byName.get("search_spellsource")!,
+      inputSchema: searchSourceInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.searchSource(input)),
       toModelOutput: formatToolResultForModel,
     }),
     upsert_cards: tool({

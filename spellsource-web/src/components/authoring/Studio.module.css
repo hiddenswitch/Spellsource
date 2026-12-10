@@ -23,3 +23,7 @@
 .battle{padding:18px;background:#202823;border:1px solid #465048;border-radius:16px}.battle>div{padding:12px 0;border-bottom:1px solid #435046}.battle small{display:block;color:#bbb}.battle span,.battle button{display:inline-block;border-radius:8px;padding:6px 10px;margin:5px 4px 0 0;background:#303b35;color:#fff}.battle button{border:1px solid #637368}
 .workspace .welcome{width:100%;justify-self:stretch}.workspace .thread,.layout>div:last-child{min-width:0;width:100%}
 .battle span img{width:42px;height:42px;object-fit:contain;image-rendering:pixelated;margin-right:5px}.battle button:disabled{opacity:.65}.battle button:hover:enabled{background:#425649}
+
+.attachment{display:inline-flex;align-items:center;gap:.5rem}.attachment img{width:42px;height:42px;object-fit:cover}.swatches{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}.swatches span{width:32px;height:32px;border-radius:4px;border:1px solid #8888}
+
+.viewport :global(.conversation-markdown){line-height:1.55;overflow-wrap:anywhere}.viewport :global(.conversation-markdown pre){overflow:auto;background:#171717;border-radius:8px;padding:12px}.viewport :global(.conversation-markdown p:first-child){margin-top:0}.viewport :global(.conversation-markdown p:last-child){margin-bottom:0}

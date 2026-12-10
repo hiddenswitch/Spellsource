@@ -64,6 +64,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [project, setProject] = useState<AuthoringProject | null>(null);
   const [snapshots, setSnapshots] = useState<AuthoringGameSnapshot[]>([]);
   const [previewMode, setPreviewMode] = useState<UnityAuthoringMode>("card_preview");
+  const [widgetOpen, setWidgetOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<RightWorkspaceTab>("inspector");
   const [sideCanvasPreference, setSideCanvasPreference] = useState<"docked" | "collapsed">(
     "docked"
@@ -712,7 +713,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     {([["inspector","Card preview"],["script","Card code"],["spreadsheet","Spreadsheet"],["play_webgl","Playtest"],["tests_revisions","Tests & history"]] as const).map(([id,label]) =>
       <button type="button" key={id} onClick={event => {if (id === "play_webgl" || id === "tests_revisions") {
         setChatPrefill(id === "play_webgl" ? "Start a private playtest with this card." : "Write and run a test for this card.");
-      } else { setActiveTab(id); }
+      } else { setActiveTab(id); setWidgetOpen(true); }
       event.currentTarget.closest("details")?.removeAttribute("open");}}>{label}</button>)}
   </div></details>;
   const widget = <div className={studio.widget}>
@@ -1357,13 +1358,13 @@ const AuthoringWorkspacePage: React.FC = () => {
                   }
                 }}
                 tools={tools}
-                widget={widget}
+                widget={widgetOpen ? <><button aria-label="Close tool" onClick={()=>setWidgetOpen(false)}>Close</button>{widget}</> : null}
                 dimetricView={dimetric2to1View}
                 styleSheetReference={lockedStyleSheetHash.trim()}
                 prefillPrompt={chatPrefill}
                 onPrefillConsumed={() => setChatPrefill(null)}
                 onWebglCommands={(cmds) => {
-                  if (cmds.some(c => c.action === "connect_authoring_match")) setActiveTab("play_webgl");
+
                   setSideCanvasPreference("docked");
                   for (const cmd of cmds) {
                     if (

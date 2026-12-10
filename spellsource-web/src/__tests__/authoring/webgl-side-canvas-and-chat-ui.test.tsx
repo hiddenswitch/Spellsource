@@ -1853,45 +1853,12 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
 
       expect(bridge.getQueuedCommands()).toHaveLength(1);
       expect(patchedRevs).toEqual(["rev-2"]);
-      expect(
-        cardPatchHarness.container.querySelector(
-          '[data-testid="multimedia-image-card_preview"]'
-        )
-      ).not.toBeNull();
-
-      // Expand & Copy CardDesc JSON, Stage Card in Canvas, Restore Revision
-      act(() => {
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-toggle-json-btn"]'
-          ) as HTMLButtonElement
-        ).click();
-      });
-      expect(
-        cardPatchHarness.container.querySelector(
-          '[data-testid="multimedia-card-json-code"]'
-        )?.textContent
-      ).toContain('"Beetle Knight"');
-
-      await act(async () => {
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-copy-json-btn"]'
-          ) as HTMLButtonElement
-        ).click();
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-stage-card-minion_beetle_knight"]'
-          ) as HTMLButtonElement
-        ).click();
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-restore-revision-btn"]'
-          ) as HTMLButtonElement
-        ).click();
-      });
-      expect(restoredRevs).toEqual(["rev-2"]);
-      expect(bridge.getQueuedCommands()).toHaveLength(2);
+      const cardDetails = cardPatchHarness.container.querySelector("details");
+      expect(cardDetails?.querySelector("summary")?.textContent).toContain("Beetle Knight");
+      act(() => cardDetails!.querySelector("summary")!.click());
+      expect(cardDetails?.open).toBe(true);
+      expect(cardDetails?.querySelector("pre")?.textContent).toContain('"Beetle Knight"');
+      expect(restoredRevs).toEqual([]);
       cardPatchHarness.unmount();
 
       // 5b. Pixel Art Variations Grid + Aseprite Sheet + VFX Hierarchy + JUnit + ASFAN/NWO Audit

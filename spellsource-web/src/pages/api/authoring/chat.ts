@@ -160,6 +160,9 @@ export default async function authoringChatHandler(
     const tools = createAuthoringAgentTools({
       dimetricView: body.dimetricView === true,
       styleSheetReference: body.styleSheetReference,
+      attachedImageReference: uiMessages.filter(message => message.role === "user").flatMap(message => message.parts)
+        .filter(part => part.type === "file").map(part => part.url)
+        .filter(url => /^data:image\/(png|jpeg|webp);base64,/.test(url)).at(-1),
       userSub,
       projectId,
       threadId: thread.id,
@@ -342,3 +345,5 @@ export default async function authoringChatHandler(
     res.status(500).json({ error: message });
   }
 }
+
+export const config = { api: { bodyParser: { sizeLimit: "14mb" } } };

@@ -58,6 +58,7 @@ import {
 export interface SpellsourceToolCoreContext {
   dimetricView?: boolean;
   styleSheetReference?: string;
+  attachedImageReference?: string;
   userSub: string;
   projectId: string;
   threadId: string;
@@ -99,6 +100,16 @@ function defineToolDescriptor<TInput, TStructured extends Record<string, unknown
         SpellsourceToolOutput<Record<string, unknown>>
       >,
   };
+}
+
+async function queryEngineSource(operation: "read" | "search", params: Record<string, string>) {
+  const commit = process.env.AUTHORING_ENGINE_COMMIT || "0bd14c289fe5b64a8fe603376645d786f5b15c1e";
+  const origin = process.env.AUTHORING_SOURCE_URL || "http://spellsource-authoring-source.appmana.svc.cluster.local:8080";
+  const url = new URL("/api/authoring/source/" + operation, origin);
+  url.search = new URLSearchParams({ ...params, commit }).toString();
+  const response = await fetch(url, { signal: AbortSignal.timeout(30000), redirect: "error" });
+  if (!response.ok) throw new Error(`Engine source ${operation} failed (HTTP ${response.status}) at ${commit}`);
+  return { summaryText: `Engine source at ${commit}`, structured: { commit, result: await response.json() } };
 }
 
 function buildJsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -196,6 +207,17 @@ export const patchProjectStateInputSchema = z.object({
     })
     .optional(),
 });
+
+export const authorPaletteInputSchema = z.object({
+  operation: z.enum(["list", "save"]),
+  name: z.string().trim().min(1).max(80).optional(),
+  colors: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).min(1).max(256).optional(),
+  preferred: z.boolean().optional(),
+});
+
+export const searchSourceInputSchema = z.object({ query: z.string().trim().min(1).max(1000) });
+
+export const readSourceInputSchema = z.object({ path: z.string().min(1).max(500), start: z.number().int().positive().default(1) });
 
 export const compileCardScriptInputSchema = z.object({
   moduleId: z
@@ -525,6 +547,24 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
       "Build or patch a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0), attach it to CardDesc.art.particleHierarchyJson, render a VFX preview PNG, and emit Unity WebGL preview commands.",
     zodSchema: buildSpellVfxInputSchema,
     jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
+  },
+  {
+    name: "author_palette",
+    description: "Save a named palette, change its colors or preferred status, or list the signed-in designer’s palettes. Read the palette first to keep existing swatches across edits. Return palettes as a swatch widget.",
+    zodSchema: authorPaletteInputSchema,
+    jsonSchema: buildJsonSchema(authorPaletteInputSchema),
+  },
+  {
+    name: "search_spellsource",
+    description: "Search the pinned game engine, card catalogue, tests and documentation by symbol or mechanic. Returns excerpts and line numbers.",
+    zodSchema: searchSourceInputSchema,
+    jsonSchema: buildJsonSchema(searchSourceInputSchema),
+  },
+  {
+    name: "read_spellsource_source",
+    description: "Read up to 80 lines from an indexed source path at the pinned game revision.",
+    zodSchema: readSourceInputSchema,
+    jsonSchema: buildJsonSchema(readSourceInputSchema),
   },
   {
     name: "compile_card_script",
@@ -1177,7 +1217,16 @@ export class SpellsourceToolCore {
         return entry.sha256;
       };
       const referenceArtHash = referenceHash(input.referenceBadge);
-      const styleSheetArtHash = referenceHash(this.ctx.styleSheetReference);
+      let styleSheetArtHash = referenceHash(this.ctx.styleSheetReference);
+      if (this.ctx.attachedImageReference) {
+        const image = Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64");
+        const png = await sharp(image, {limitInputPixels: 16000000}).png().toBuffer();
+        const data = await this.ctx.gqlClient.executeGraphQL<{registerAuthoringArt: {sha256: string}}>(
+          "mutation RegisterReference($project: String!, $png: String!) { registerAuthoringArt(projectId: $project, pngBase64: $png) { sha256 } }",
+          { project: this.ctx.projectId, png: png.toString("base64") }
+        );
+        styleSheetArtHash = data.registerAuthoringArt.sha256;
+      }
 
       const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
         enhancedPrompt: string;
@@ -2401,6 +2450,31 @@ export class SpellsourceToolCore {
     }
   }
 
+  async authorPalette(raw: z.input<typeof authorPaletteInputSchema>) {
+    const input = authorPaletteInputSchema.parse(raw);
+    type Palette = { name: string; preferred: boolean; colors: string[]; revision: number };
+    if (input.operation === "list") {
+      const data = await this.ctx.gqlClient.executeGraphQL<{myAuthorPalettes: Palette[]}>("query { myAuthorPalettes }");
+      return { summaryText: "Your palettes", structured: { palettes: data.myAuthorPalettes } };
+    }
+    if (!input.name || !input.colors) throw new Error("Saving a palette requires its name and colors.");
+    const data = await this.ctx.gqlClient.executeGraphQL<{saveAuthorPalette:{json: Palette}}>(
+      "mutation SavePalette($input: SaveAuthorPaletteInput!) { saveAuthorPalette(input: $input) { json } }",
+      {input: {paletteName: input.name, hexColors: input.colors, isPreferred: input.preferred}}
+    );
+    return { summaryText: "Saved palette " + input.name, structured: {palettes: [data.saveAuthorPalette.json]} };
+  }
+
+  async searchSource(raw: z.input<typeof searchSourceInputSchema>) {
+    const input = searchSourceInputSchema.parse(raw);
+    return queryEngineSource("search", {q: input.query});
+  }
+
+  async readSource(raw: z.input<typeof readSourceInputSchema>) {
+    const input = readSourceInputSchema.parse(raw);
+    return queryEngineSource("read", {path: input.path, start: String(input.start)});
+  }
+
   async compileCardScript(
     rawInput: z.input<typeof compileCardScriptInputSchema>
   ): Promise<SpellsourceToolOutput> {
@@ -2707,6 +2781,27 @@ export class SpellsourceToolCore {
         zodSchema: buildSpellVfxInputSchema,
         jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
         execute: (input) => this.buildSpellVfx(input),
+      }),
+      defineToolDescriptor({
+        name: "author_palette",
+        description: "Save a named palette, change its colors or preferred status, or list the signed-in designer’s palettes. Read the palette first to keep existing swatches across edits. Return palettes as a swatch widget.",
+        zodSchema: authorPaletteInputSchema,
+        jsonSchema: buildJsonSchema(authorPaletteInputSchema),
+        execute: (input) => this.authorPalette(input),
+      }),
+      defineToolDescriptor({
+        name: "search_spellsource",
+        description: "Search the pinned game engine, card catalogue, tests and documentation by symbol or mechanic. Returns excerpts and line numbers.",
+        zodSchema: searchSourceInputSchema,
+        jsonSchema: buildJsonSchema(searchSourceInputSchema),
+        execute: (input) => this.searchSource(input),
+      }),
+      defineToolDescriptor({
+        name: "read_spellsource_source",
+        description: "Read up to 80 lines from an indexed source path at the pinned game revision.",
+        zodSchema: readSourceInputSchema,
+        jsonSchema: buildJsonSchema(readSourceInputSchema),
+        execute: (input) => this.readSource(input),
       }),
       defineToolDescriptor({
         name: "compile_card_script",

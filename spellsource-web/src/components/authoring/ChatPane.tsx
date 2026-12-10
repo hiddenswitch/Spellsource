@@ -1,3 +1,4 @@
+import dynamic from "next/dynamic";
 import studio from "./Studio.module.css";
 import React, {
   createContext,
@@ -11,6 +12,8 @@ import React, {
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
+  AttachmentPrimitive,
+  SimpleImageAttachmentAdapter,
   MessagePrimitive,
   ThreadPrimitive,
   makeAssistantToolUI,
@@ -31,6 +34,24 @@ import ConversationSwitcherBar, {
 export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 
 const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
+
+const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
+const imageAttachments = new SimpleImageAttachmentAdapter();
+
+function AttachmentChip() {
+  return <AttachmentPrimitive.Root className={studio.attachment}>
+    <AttachmentPrimitive.unstable_Thumb /><AttachmentPrimitive.Name />
+    <AttachmentPrimitive.Remove aria-label="Remove image">×</AttachmentPrimitive.Remove>
+  </AttachmentPrimitive.Root>;
+}
+
+function PaletteReply({palettes}: {palettes: {name: string; preferred: boolean; colors: string[]}[]}) {
+  return <section aria-label="Palettes">{palettes.map(palette => <figure key={palette.name}>
+    <figcaption>{palette.name}{palette.preferred && " ★"}</figcaption>
+    <div className={studio.swatches}>{palette.colors.map((color, index) =>
+      <span key={index} style={{backgroundColor: color}} title={color} aria-label={color} />)}</div>
+  </figure>)}</section>;
+}
 
 const REGISTERED_MULTIMEDIA_TOOL_UIS = AUTHORING_MULTIMEDIA_TOOL_NAMES.map((name) =>
   makeAssistantToolUI<Record<string, unknown>, Record<string, unknown>>({
@@ -59,9 +80,12 @@ const UniversalMultimediaFallback: React.FC<{
   status?: { type: string };
 }> = ({ toolName, toolCallId, args, result, status }) => {
   const callbacks = useContext(ChatToolCallbacksContext);
-  if (["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source"].includes(toolName)) return null;
+  if (toolName.startsWith("mastra_workspace_") || ["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source"].includes(toolName)) return null;
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
+  if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
+    return <PaletteReply palettes={typedResult.palettes} />;
+  }
   return (
     <AuthoringMultimediaCard
       toolName={toolName}
@@ -392,7 +416,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
     [projectId, threadId]
   );
 
-  const runtime = useChatRuntime({ transport, messages: history });
+  const runtime = useChatRuntime({ transport, messages: history, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(
     () => ({
@@ -450,6 +474,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
                       fontSize: 15,
                     }}
                   >
+                    <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
                     <MessagePrimitive.Parts />
                   </MessagePrimitive.Root>
                 ),
@@ -467,6 +492,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
                   >
                     <MessagePrimitive.Parts
                       components={{
+                        Text: ({text}) => <ConversationMarkdown text={text} />,
                         tools: {
                           Fallback: UniversalMultimediaFallback as never,
                         },
@@ -479,10 +505,11 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
             {widget}
           </ThreadPrimitive.Viewport>
 
-          <ComposerPrimitive.Root className={studio.composer}>
+          <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}>
+            <ComposerPrimitive.Attachments components={{Attachment: AttachmentChip}} />
             <ComposerPrimitive.Input placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
-            <div>{tools}<ComposerPrimitive.Send aria-label="Send message">Send ↑</ComposerPrimitive.Send></div>
-          </ComposerPrimitive.Root>
+            <div>{tools}<ComposerPrimitive.AddAttachment aria-label="Attach reference image">Attach image</ComposerPrimitive.AddAttachment><ComposerPrimitive.Send aria-label="Send message">Send ↑</ComposerPrimitive.Send></div>
+          </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
     </ChatToolCallbacksContext.Provider>
