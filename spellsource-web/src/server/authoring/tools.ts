@@ -12,6 +12,10 @@ import {
   authorArtAndVfxInputSchema,
   buildSpellVfxInputSchema,
   cardSetArtInputSchema,
+  authorPaletteInputSchema,
+  searchSourceInputSchema,
+  readSourceInputSchema,
+  compileCardScriptInputSchema,
   editAsepriteInputSchema,
   inspectProjectInputSchema,
   manageCollectionDecksInvitesInputSchema,
@@ -35,7 +39,17 @@ import type { AuthoringQuotaManager } from "./quotas";
  * 100% static, byte-identical system prompt (>= 1,450 tokens) for OpenAI & vLLM automatic
  * prefix-cache hits. Contains ZERO dynamic timestamps, project IDs, revision IDs, or volatile state.
  */
+/** Chat history can be shared. The signed-in reply uses session ownership to play. */
+function chatSessionResult(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(chatSessionResult);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !["playerSecret", "playerKey", "webglCommand", "webglCommands"].includes(key))
+    .map(([key, item]) => [key, chatSessionResult(item)]));
+}
+
 export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art, Deckbuilding & Rogue Encounter Authoring Architect.
+Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, use start_match and let the returned session render in the reply.
 You design playable, mechanically rigorous, competitively balanced collectible card game (CCG) content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
 
 ================================================================================
@@ -154,6 +168,7 @@ SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 - Use inspect_project_and_catalogue to inspect project cards, encounter specs, history, catalogue cards, and run CCG Design Skeleton / ASFAN / NWO / Team 5 / Discover audits.
 - Use upsert_cards to create or update CardDesc entries or assign badged pixel-art variations (A1..An, B1..Bn) and inspect rendered card frame PNGs.
 - Use patch_project_state for surgical RFC 6902 JSON Patches (add, replace, remove, copy, move), batch stat/field transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap.
+- Use compile_card_script to author, closed-world verify, Soroban fuel-meter, and persist custom card scripts in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API (binding ScriptSpell and dynamic ScriptEnchantment counters without adding engine Attribute enum values).
 - Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.
 - Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, edit .aseprite layers and 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
 - Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
@@ -253,7 +268,10 @@ export function computePromptPrefixSha256(core?: SpellsourceToolCore): string {
   return createHash("sha256").update(serializeCanonicalPromptPrefix(core), "utf8").digest("hex");
 }
 
-function formatToolResultForModel(output: unknown) {
+export function formatToolResultForModel(argument: unknown) {
+  // The AI SDK passes a tool-call envelope. Mastra also invokes this hook with the raw result.
+  const output = argument && typeof argument === "object" && "output" in argument
+    ? argument.output : argument;
   if (!output || typeof output !== "object") {
     return { type: "text" as const, value: String(output ?? "") };
   }
@@ -314,74 +332,98 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("author_art_and_vfx")!,
       inputSchema: authorArtAndVfxInputSchema,
       execute: async (input) => unwrapToolOutput(await core.authorArtAndVfx(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
+    }),
+    author_palette: tool({
+      description: byName.get("author_palette")!,
+      inputSchema: authorPaletteInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.authorPalette(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     build_spell_vfx: tool({
       description: byName.get("build_spell_vfx")!,
       inputSchema: buildSpellVfxInputSchema,
       execute: async (input) => unwrapToolOutput(await core.buildSpellVfx(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
+    }),
+    compile_card_script: tool({
+      description: byName.get("compile_card_script")!,
+      inputSchema: compileCardScriptInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.compileCardScript(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     edit_aseprite_asset: tool({
       description: byName.get("edit_aseprite_asset")!,
       inputSchema: editAsepriteInputSchema,
       execute: async (input) => unwrapToolOutput(await core.editAsepriteAsset(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     execute_sandbox_check: tool({
       description: byName.get("execute_sandbox_check")!,
       inputSchema: validateAndTestCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     generate_card_art_variations: tool({
       description: byName.get("generate_card_art_variations")!,
       inputSchema: artVariationsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.generateCardArtVariations(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     generate_card_set_art: tool({
       description: byName.get("generate_card_set_art")!,
       inputSchema: cardSetArtInputSchema,
       execute: async (input, { abortSignal }) =>
         unwrapToolOutput(await core.generateCardSetArt(input, { abortSignal })),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     inspect_project_and_catalogue: tool({
       description: byName.get("inspect_project_and_catalogue")!,
       inputSchema: inspectProjectInputSchema,
       execute: async (input) => unwrapToolOutput(await core.inspectProjectAndCatalogue(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     manage_collection_decks_and_invites: tool({
       description: byName.get("manage_collection_decks_and_invites")!,
       inputSchema: manageCollectionDecksInvitesInputSchema,
       execute: async (input) => unwrapToolOutput(await core.manageCollectionDecksAndInvites(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     manage_game_session: tool({
       description: byName.get("manage_game_session")!,
       inputSchema: manageGameSessionInputSchema,
-      execute: async (input) => unwrapToolOutput(await core.manageGameSession(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      execute: async (input) => chatSessionResult(unwrapToolOutput(await core.manageGameSession(input))),
+      toModelOutput: formatToolResultForModel,
     }),
     patch_project_state: tool({
       description: byName.get("patch_project_state")!,
       inputSchema: patchProjectStateInputSchema,
       execute: async (input) => unwrapToolOutput(await core.patchProjectState(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
+    }),
+    read_spellsource_source: tool({
+      description: byName.get("read_spellsource_source")!,
+      inputSchema: readSourceInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.readSource(input)),
+      toModelOutput: formatToolResultForModel,
+    }),
+    search_spellsource: tool({
+      description: byName.get("search_spellsource")!,
+      inputSchema: searchSourceInputSchema,
+      execute: async (input) => unwrapToolOutput(await core.searchSource(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     upsert_cards: tool({
       description: byName.get("upsert_cards")!,
       inputSchema: upsertCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.upsertCards(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     validate_and_test_cards: tool({
       description: byName.get("validate_and_test_cards")!,
       inputSchema: validateAndTestCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
   };
 }

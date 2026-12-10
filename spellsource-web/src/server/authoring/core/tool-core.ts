@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { z } from "zod";
 import {
@@ -14,9 +15,11 @@ import type {
   ArtVariationBadgeEntry,
   AuthoringCardDesc,
   AuthoringCardEntry,
+  AuthoringCardScriptModule,
   CardsMap,
   GenerationContextJson,
   ParticleHierarchySpec,
+  ProjectScope,
   Rfc6902PatchOp,
   RogueEncounterSpec,
   TestsMap,
@@ -56,6 +59,7 @@ import {
 export interface SpellsourceToolCoreContext {
   dimetricView?: boolean;
   styleSheetReference?: string;
+  attachedImageReference?: string;
   userSub: string;
   projectId: string;
   threadId: string;
@@ -97,6 +101,39 @@ function defineToolDescriptor<TInput, TStructured extends Record<string, unknown
         SpellsourceToolOutput<Record<string, unknown>>
       >,
   };
+}
+
+async function queryEngineSource(operation: "read" | "search", params: Record<string, string>) {
+  const commit = process.env.AUTHORING_ENGINE_COMMIT || "0bd14c289fe5b64a8fe603376645d786f5b15c1e";
+  const origin = process.env.AUTHORING_SOURCE_URL || "http://spellsource-authoring-source.appmana.svc.cluster.local:8080";
+  const url = new URL("/api/authoring/source/" + operation, origin);
+  url.search = new URLSearchParams({ ...params, commit }).toString();
+  const response = await fetch(url, { signal: AbortSignal.timeout(30000), redirect: "error" });
+  if (!response.ok) throw new Error(`Engine source ${operation} failed (HTTP ${response.status}) at ${commit}`);
+  return { summaryText: `Engine source at ${commit}`, structured: { commit, result: await response.json() } };
+}
+
+async function generatedArtBytes(sha256: string): Promise<string> {
+  if (!/^[a-f0-9]{64}$/i.test(sha256)) return "";
+  try {
+    const {getS3Object} = await import("../../../lib/s3-storage");
+    const {body} = await getS3Object({key: "sha256/" + sha256 + ".png"});
+    if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
+  } catch {
+    // Some workers serve the canonical image over the art route.
+  }
+  if (process.env.NODE_ENV === "test") return "";
+  try {
+    const res = await fetch("http://127.0.0.1:" + (process.env.PORT || "3000") + "/art/" + sha256 + ".png",
+      {signal: AbortSignal.timeout(8000)});
+    if (res.ok) {
+      const body = Buffer.from(await res.arrayBuffer());
+      if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
+    }
+  } catch {
+    // A checked URL remains available to the UI if the server cannot fetch the image.
+  }
+  return "";
 }
 
 function buildJsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -195,6 +232,77 @@ export const patchProjectStateInputSchema = z.object({
     .optional(),
 });
 
+export const authorPaletteInputSchema = z.object({
+  operation: z.enum(["list", "save"]),
+  name: z.string().trim().min(1).max(80).optional(),
+  colors: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).min(1).max(256).optional(),
+  preferred: z.boolean().optional(),
+});
+
+export const searchSourceInputSchema = z.object({ query: z.string().trim().min(1).max(1000) });
+
+export const readSourceInputSchema = z.object({ path: z.string().min(1).max(500), start: z.number().int().positive().default(1) });
+
+export const compileCardScriptInputSchema = z.object({
+  moduleId: z
+    .string()
+    .min(1)
+    .describe(
+      "Logical script module identifier, e.g. custom.ember_bolt or legendaries.flik_skyshiv"
+    ),
+  language: z
+    .enum(["groovy", "java", "assemblyscript"])
+    .default("groovy")
+    .describe(
+      "Coherent SpellHost authoring language: groovy or java (Path 1 closed-world verified JVM bytecode) or assemblyscript (Path 2 Soroban-metered Chicory WebAssembly AOT)"
+    ),
+  source: z
+    .string()
+    .min(1)
+    .describe(
+      "Card script source declaring one or more SpellHost handlers, e.g. static void onCast(SpellHost api, int playerId, int sourceId, int targetId, int value)"
+    ),
+  cardKey: z
+    .string()
+    .optional()
+    .describe(
+      "Optional project cardKey to persist scriptModule onto and bind ScriptSpell"
+    ),
+  bindSlot: z
+    .enum(["auto", "spell", "battlecry", "deathrattle", "none"])
+    .default("auto")
+    .describe(
+      "CardDesc slot to wire { class: 'ScriptSpell', description: 'moduleId/entryPoint' } onto when cardKey is provided"
+    ),
+  entryPoint: z
+    .string()
+    .optional()
+    .describe(
+      "Handler function/method name to bind on ScriptSpell; defaults to first exported SpellHost entry point"
+    ),
+  spellValue: z
+    .number()
+    .int()
+    .optional()
+    .describe("Optional integer SpellArg.VALUE forwarded to the SpellHost handler's value parameter"),
+  targetSelection: z
+    .string()
+    .optional()
+    .describe(
+      "Optional TargetSelection (NONE, ANY, MINIONS, ENEMY_MINIONS, FRIENDLY_MINIONS, HEROES, ENEMY_CHARACTERS)"
+    ),
+  persistToProject: z
+    .boolean()
+    .default(true)
+    .describe(
+      "Persist compiled scriptModule (source + SHA-256 + compiled bytecode/wasm) onto cardsMap[cardKey] as a new revision"
+    ),
+  summary: z
+    .string()
+    .optional()
+    .describe("Optional revision commit summary when persisting onto cardKey"),
+});
+
 export const validateAndTestCardsInputSchema = z.object({
   fuzzGames: z.number().int().min(1).max(25).optional(),
   groovyOrJavaTest: z
@@ -223,6 +331,7 @@ export const artVariationsInputSchema = z.object({
     .describe(
       "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
     ),
+  paletteName: z.string().trim().max(80).optional().describe("Name of a saved palette to apply to the artwork"),
   batchSize: z.number().int().min(1).max(8).default(4),
   view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
   backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
@@ -320,6 +429,26 @@ export const authorArtAndVfxInputSchema = z.object({
     .optional(),
 });
 
+const scenarioPlayer = z.object({
+  heroClass: z.string().optional(),
+  heroCardId: z.string().optional(),
+  heroPowerCardId: z.string().optional(),
+  hp: z.number().int().optional(),
+  maxHp: z.number().int().optional(),
+  armor: z.number().int().optional(),
+  mana: z.number().int().optional(),
+  maxMana: z.number().int().optional(),
+  handCardIds: z.array(z.string()).optional(),
+  deckCardIds: z.array(z.string()).optional(),
+  equipmentCardIds: z.array(z.string()).optional(),
+  graveyardCardIds: z.array(z.string()).optional(),
+  boardCardIds: z.array(z.string()).optional().describe("Starting minion IDs without stat overrides"),
+  boardMinions: z.array(z.object({
+    cardId: z.string(), attack: z.number().int().optional(), hp: z.number().int().optional(),
+    attributes: z.record(z.string(), z.unknown()).optional(),
+  }).strict()).optional(),
+}).strict();
+
 export const manageGameSessionInputSchema = z.object({
   operation: z.enum([
     "start_match",
@@ -328,6 +457,8 @@ export const manageGameSessionInputSchema = z.object({
     "steer_match",
     "touch_live_game",
     "save_snapshot",
+    "share_snapshot",
+    "revoke_snapshot_link",
     "list_snapshots",
     "start_constructed_bot_match",
     "submit_rogue_treasure",
@@ -336,7 +467,7 @@ export const manageGameSessionInputSchema = z.object({
   mode: z.enum(["BOT", "HOTSEAT_STEERED", "ROGUE_ENCOUNTER"]).optional(),
   fromSnapshotId: z.string().optional(),
   compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
-  scenario: z.record(z.string(), z.unknown()).optional(),
+  scenario: z.object({player0: scenarioPlayer.optional(), player1: scenarioPlayer.optional(), seed: z.number().int().safe().optional()}).strict().optional().describe("Use the default draft decks when omitted. For custom decks, use actual card IDs from the project or catalogue."),
   sessionId: z.string().optional(),
   gameId: z.string().optional(),
   playerSecret: z.string().optional(),
@@ -377,6 +508,9 @@ export const manageGameSessionInputSchema = z.object({
 export const manageCollectionDecksInvitesInputSchema = z.object({
   operation: z.enum([
     "list_saved_content",
+    "create_project",
+    "update_project_metadata",
+    "revert_to_revision",
     "publish_project_cards",
     "create_deck",
     "update_deck",
@@ -389,6 +523,15 @@ export const manageCollectionDecksInvitesInputSchema = z.object({
     "fork_shared_project",
     "query_graphql",
   ]),
+  projectTitle: z.string().optional(),
+  projectScope: z.enum(["SINGLE_CARD", "HERO_CLASS_OR_SET", "ROGUE_ENCOUNTER"]).optional(),
+  defaultStyleSheetArtHash: z.string().nullable().optional(),
+  defaultPaletteHexes: z.array(z.string()).optional(),
+  isArchived: z.boolean().optional(),
+  targetRevisionId: z
+    .string()
+    .optional()
+    .describe("Revision UUID or integer revisionNumber to restore via revert_to_revision"),
   cardKeys: z.array(z.string()).optional(),
   deckId: z.string().optional(),
   deckName: z.string().optional(),
@@ -431,6 +574,31 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
       "Build or patch a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0), attach it to CardDesc.art.particleHierarchyJson, render a VFX preview PNG, and emit Unity WebGL preview commands.",
     zodSchema: buildSpellVfxInputSchema,
     jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
+  },
+  {
+    name: "author_palette",
+    description: "Save a named palette, change its colors or preferred status, or list the signed-in designer’s palettes. Read the palette first to keep existing swatches across edits. Return palettes as a swatch widget.",
+    zodSchema: authorPaletteInputSchema,
+    jsonSchema: buildJsonSchema(authorPaletteInputSchema),
+  },
+  {
+    name: "search_spellsource",
+    description: "Search the pinned game engine, card catalogue, tests and documentation by symbol or mechanic. Returns excerpts and line numbers.",
+    zodSchema: searchSourceInputSchema,
+    jsonSchema: buildJsonSchema(searchSourceInputSchema),
+  },
+  {
+    name: "read_spellsource_source",
+    description: "Read up to 80 lines from an indexed source path at the pinned game revision.",
+    zodSchema: readSourceInputSchema,
+    jsonSchema: buildJsonSchema(readSourceInputSchema),
+  },
+  {
+    name: "compile_card_script",
+    description:
+      "Compile, closed-world verify, Soroban fuel-instrument, and durably persist a custom card script written in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API, optionally binding ScriptSpell onto a project card and rendering a card frame PNG.",
+    zodSchema: compileCardScriptInputSchema,
+    jsonSchema: buildJsonSchema(compileCardScriptInputSchema),
   },
   {
     name: "edit_aseprite_asset",
@@ -980,26 +1148,7 @@ export class SpellsourceToolCore {
         text: groovyOrJavaTest.source,
       });
 
-      if (groovyOrJavaTest.commitToProject && typeof this.ctx.gqlClient.commitProjectPatch === "function") {
-        const committed = await this.ctx.gqlClient.commitProjectPatch({
-          projectId: this.ctx.projectId,
-          expectedBaseRevisionId: state.headRevisionId,
-          patches: [
-            {
-              op: "add",
-              path: `/tests_map/${escapeJsonPointerSegment(groovyOrJavaTest.testKey)}`,
-              value: testsMap[groovyOrJavaTest.testKey],
-            },
-          ],
-          proposedCardsMap: state.cardsMap,
-          testsMap,
-          source: "CHAT_TOOL",
-          summary: `Saved ${groovyOrJavaTest.language} test ${groovyOrJavaTest.testKey}`,
-        });
-        if (committed.ok) {
-          this.ctx.onRevisionProduced?.(committed.revision.id);
-        }
-      }
+
     }
 
     const report = await this.ctx.sandboxClient.validateAndTestCards({
@@ -1033,9 +1182,20 @@ export class SpellsourceToolCore {
       });
     }
 
+    let testedRevisionId = state.headRevisionId;
+    if (report.status === "PASSED" && groovyOrJavaTest?.commitToProject) {
+      const committed = await this.ctx.gqlClient.commitProjectPatch({
+        projectId: this.ctx.projectId, expectedBaseRevisionId: state.headRevisionId, patches: [],
+        testsMap: { [groovyOrJavaTest.testKey]: testsMap[groovyOrJavaTest.testKey] },
+        source: "CHAT_TOOL", summary: `Saved passing test ${groovyOrJavaTest.testKey}`,
+      });
+      if (!committed.ok) throw new Error("The tests passed, but the project could not save the regression test.");
+      testedRevisionId = committed.revision.id;
+      this.ctx.onRevisionProduced?.(testedRevisionId);
+    }
     const structured = {
       kind: "data-testReport" as const,
-      revisionId: state.headRevisionId,
+      revisionId: testedRevisionId,
       report,
       ...(spellExperimentReport ? { customSpellExperiment: spellExperimentReport } : {}),
     };
@@ -1076,7 +1236,23 @@ export class SpellsourceToolCore {
         return entry.sha256;
       };
       const referenceArtHash = referenceHash(input.referenceBadge);
-      const styleSheetArtHash = referenceHash(this.ctx.styleSheetReference);
+      let paletteColors: string[] = [];
+      if (input.paletteName) {
+        const {structured} = await this.authorPalette({operation: "list"});
+        const palette = structured.palettes.find(p => p.name === input.paletteName!.toLowerCase());
+        if (!palette) throw new Error("Unknown palette: " + input.paletteName);
+        paletteColors = palette.colors;
+      }
+      let styleSheetArtHash = referenceHash(this.ctx.styleSheetReference);
+      if (this.ctx.attachedImageReference) {
+        const image = Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64");
+        const png = await sharp(image, {limitInputPixels: 16000000}).png().toBuffer();
+        const data = await this.ctx.gqlClient.executeGraphQL<{registerAuthoringArt: {sha256: string}}>(
+          "mutation RegisterReference($project: String!, $png: String!) { registerAuthoringArt(projectId: $project, pngBase64: $png) { sha256 } }",
+          { project: this.ctx.projectId, png: png.toString("base64") }
+        );
+        styleSheetArtHash = data.registerAuthoringArt.sha256;
+      }
 
       const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
         enhancedPrompt: string;
@@ -1098,7 +1274,7 @@ export class SpellsourceToolCore {
       const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
       const job = await submitArtPrompt(
         {
-          positiveText: enhanced.enhancedPrompt,
+          positiveText: paletteColors.length ? enhanced.enhancedPrompt + "\nPalette: " + paletteColors.join(", ") : enhanced.enhancedPrompt,
           negativeText: "",
           seed: String(baseSeed),
           batchSize: input.batchSize,
@@ -1151,15 +1327,15 @@ export class SpellsourceToolCore {
 
       const media: SpellsourceMediaAttachment[] = [];
       for (const item of allocated) {
-        const sprite = await renderProceduralSpritePng(item.seed || 17);
+        const pixels = await generatedArtBytes(item.sha256);
         media.push({
           kind: "pixel_art",
           label: `Badge ${item.badge} (${item.sha256.slice(0, 8)})`,
           mimeType: "image/png",
-          base64Data: sprite.base64Data,
+          base64Data: pixels,
           url: item.artUrl,
-          width: item.width ?? sprite.width,
-          height: item.height ?? sprite.height,
+          width: item.width,
+          height: item.height,
           metadata: { badge: item.badge, sha256: item.sha256, cardKey: item.cardKey },
         });
       }
@@ -1221,15 +1397,15 @@ export class SpellsourceToolCore {
       const prior = existing.get(cardKey);
       if (!regenerate && prior) {
         items.push(prior);
-        const sprite = await renderProceduralSpritePng(prior.seed || 17);
+        const pixels = await generatedArtBytes(prior.sha256);
         media.push({
           kind: "pixel_art",
           label: `${cardKey} (${prior.badge})`,
           mimeType: "image/png",
-          base64Data: sprite.base64Data,
+          base64Data: pixels,
           url: prior.artUrl,
-          width: prior.width ?? sprite.width,
-          height: prior.height ?? sprite.height,
+          width: prior.width,
+          height: prior.height,
           metadata: { badge: prior.badge, cardKey },
         });
         continue;
@@ -1594,6 +1770,28 @@ export class SpellsourceToolCore {
     const args = manageGameSessionInputSchema.parse(rawInput);
     const state = await this.ctx.getHeadState();
 
+    if (args.operation === "share_snapshot" || args.operation === "revoke_snapshot_link") {
+      let snapshotId = args.fromSnapshotId;
+      const share = args.operation === "share_snapshot";
+      if (share && !snapshotId && args.sessionId) {
+        const snapshot = await this.ctx.gqlClient.saveAuthoringSnapshot({
+          projectId: this.ctx.projectId, pinnedRevisionId: state.headRevisionId, sessionId: args.sessionId,
+          label: args.snapshotLabel || "Shared playtest", cardsManifestJson: state.cardsMap,
+        });
+        snapshotId = snapshot.id;
+      }
+      if (!snapshotId) throw new Error("Supply the saved snapshot ID or a live session to share.");
+      const data = await this.ctx.gqlClient.executeGraphQL<{setSnapshotPlayLink:{json:{token: string | null}}}>(
+        "mutation ShareSnapshot($input: SetSnapshotPlayLinkInput!) {setSnapshotPlayLink(input:$input){json}}",
+        {input:{snapshot:snapshotId, enabled:share}}
+      );
+      const token = data.setSnapshotPlayLink.json.token;
+      return {
+        summaryText: share ? "Guests can play their own copy from this position." : "Snapshot link revoked.",
+        structured: {snapshotId, playUrl: token ? "/playtest/" + encodeURIComponent(token) : null},
+      };
+    }
+
     if (args.operation === "start_match") {
       const session = await this.ctx.gqlClient.startAuthoringMatch({
         projectId: this.ctx.projectId,
@@ -1933,10 +2131,127 @@ export class SpellsourceToolCore {
         };
       }
 
+      case "create_project": {
+        const title = (args.projectTitle ?? args.deckName ?? "New Spellsource Project").trim();
+        const scope: ProjectScope = args.projectScope ?? "SINGLE_CARD";
+        const project = await this.ctx.gqlClient.createProject({
+          title,
+          scope,
+        });
+        return {
+          summaryText: `Created persistent authoring project '${project.title}' (${project.id}, scope=${project.scope}, headRevisionId=${project.headRevisionId ?? "init"}).`,
+          structured: {
+            kind: "data-projectCreated" as const,
+            operation: args.operation,
+            project,
+          },
+        };
+      }
+
+      case "update_project_metadata": {
+        const project = await this.ctx.gqlClient.setProjectStyleConfig({
+          projectId: this.ctx.projectId,
+          ...(args.projectTitle !== undefined ? { title: args.projectTitle } : {}),
+          ...(args.isArchived !== undefined ? { isArchived: args.isArchived } : {}),
+          ...(args.defaultStyleSheetArtHash !== undefined
+            ? { defaultStyleSheetArtHash: args.defaultStyleSheetArtHash }
+            : {}),
+          ...(args.defaultPaletteHexes !== undefined
+            ? { defaultPaletteHexes: args.defaultPaletteHexes }
+            : {}),
+        });
+        return {
+          summaryText: `Updated persistent project metadata for '${project.title}' (${project.id}).`,
+          structured: {
+            kind: "data-projectMetadata" as const,
+            operation: args.operation,
+            project,
+          },
+        };
+      }
+
+      case "revert_to_revision": {
+        if (!args.targetRevisionId) {
+          throw new Error("targetRevisionId is required for revert_to_revision");
+        }
+        const project = await this.ctx.gqlClient.getProject(this.ctx.projectId);
+        const revisions = project?.revisions ?? [];
+        const targetRevision = revisions.find(
+          (r) =>
+            r.id === args.targetRevisionId ||
+            String(r.revisionNumber) === String(args.targetRevisionId)
+        );
+        if (!targetRevision) {
+          throw new Error(
+            `Target revision '${args.targetRevisionId}' was not found on project ${this.ctx.projectId}.`
+          );
+        }
+        const head = await this.ctx.getHeadState();
+        const restoredCardsMap: CardsMap = JSON.parse(
+          JSON.stringify(targetRevision.cardsMap ?? {})
+        );
+        const patches: Rfc6902PatchOp[] = [
+          {
+            op: "replace",
+            path: "/cards_map",
+            value: restoredCardsMap,
+          },
+        ];
+        const summary =
+          args.message?.trim() ||
+          `Revert to revision #${targetRevision.revisionNumber} (${targetRevision.summary})`;
+        const commitRes = await this.ctx.gqlClient.commitProjectPatch({
+          projectId: this.ctx.projectId,
+          expectedBaseRevisionId: head.headRevisionId,
+          patches,
+          proposedCardsMap: restoredCardsMap,
+          encounterSpec: targetRevision.encounterSpec ?? null,
+          testsMap: targetRevision.testsMap ?? {},
+          source: "REVERT",
+          summary,
+        });
+        if (!commitRes.ok) {
+          return {
+            summaryText: `Conflict while reverting project ${this.ctx.projectId} to revision #${targetRevision.revisionNumber}.`,
+            structured: {
+              kind: "data-projectReverted" as const,
+              operation: args.operation,
+              status: "CONFLICT" as const,
+              conflict: commitRes.conflict,
+            },
+          };
+        }
+        this.ctx.onRevisionProduced?.(commitRes.revision.id);
+        const cardKeys = Object.keys(commitRes.revision.cardsMap ?? {});
+        const { media, resources, webglCommands } = await this.buildCardArtifacts(
+          commitRes.revision.cardsMap ?? {},
+          cardKeys.slice(0, 4),
+          commitRes.revision.id
+        );
+        return {
+          summaryText: `Reverted project to revision #${targetRevision.revisionNumber} -> committed revision #${commitRes.revision.revisionNumber} (${commitRes.revision.id}).`,
+          structured: {
+            kind: "data-projectReverted" as const,
+            operation: args.operation,
+            status: "COMMITTED" as const,
+            restoredFromRevisionId: targetRevision.id,
+            restoredFromRevisionNumber: targetRevision.revisionNumber,
+            revisionId: commitRes.revision.id,
+            revisionNumber: commitRes.revision.revisionNumber,
+            cardsMap: commitRes.revision.cardsMap,
+            webglCommands,
+          },
+          media,
+          resources,
+          webglCommands,
+        };
+      }
+
       case "publish_project_cards": {
         const res = await this.ctx.gqlClient.publishProjectCards({
           projectId: this.ctx.projectId,
           cardKeys: args.cardKeys,
+          revisionId: args.targetRevisionId,
         });
         return {
           summaryText: `Published ${res.publishedCards.length} project card(s) to collection (${
@@ -2183,6 +2498,267 @@ export class SpellsourceToolCore {
     }
   }
 
+  async authorPalette(raw: z.input<typeof authorPaletteInputSchema>) {
+    const input = authorPaletteInputSchema.parse(raw);
+    type Palette = { name: string; preferred: boolean; colors: string[]; revision: number };
+    if (input.operation === "list") {
+      const data = await this.ctx.gqlClient.executeGraphQL<{myAuthorPalettes: Palette[]}>("query { myAuthorPalettes }");
+      return { summaryText: "Your palettes", structured: { palettes: data.myAuthorPalettes } };
+    }
+    if (!input.name || !input.colors) throw new Error("Saving a palette requires its name and colors.");
+    const data = await this.ctx.gqlClient.executeGraphQL<{saveAuthorPalette:{json: Palette}}>(
+      "mutation SavePalette($input: SaveAuthorPaletteInput!) { saveAuthorPalette(input: $input) { json } }",
+      {input: {paletteName: input.name, hexColors: input.colors, isPreferred: input.preferred}}
+    );
+    return { summaryText: "Saved palette " + input.name, structured: {palettes: [data.saveAuthorPalette.json]} };
+  }
+
+  async searchSource(raw: z.input<typeof searchSourceInputSchema>) {
+    const input = searchSourceInputSchema.parse(raw);
+    return queryEngineSource("search", {q: input.query});
+  }
+
+  async readSource(raw: z.input<typeof readSourceInputSchema>) {
+    const input = readSourceInputSchema.parse(raw);
+    return queryEngineSource("read", {path: input.path, start: String(input.start)});
+  }
+
+  async compileCardScript(
+    rawInput: z.input<typeof compileCardScriptInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const input = compileCardScriptInputSchema.parse(rawInput);
+    const compiled = await this.ctx.sandboxClient.compileCardScript({
+      moduleId: input.moduleId,
+      language: input.language,
+      source: input.source,
+    });
+
+    const scriptMime: SpellsourceResourceAttachment["mimeType"] =
+      input.language === "assemblyscript"
+        ? "text/typescript"
+        : input.language === "java"
+        ? "text/x-java"
+        : "text/x-groovy";
+    const ext =
+      input.language === "assemblyscript"
+        ? "ts"
+        : input.language === "java"
+        ? "java"
+        : "groovy";
+    const scriptResource: SpellsourceResourceAttachment = {
+      uri: `spellsource://projects/${this.ctx.projectId}/scripts/${input.moduleId}.${ext}`,
+      mimeType: scriptMime,
+      text: input.source,
+    };
+
+    const chosenEntryPoint = input.entryPoint?.trim() || compiled.exportedEntryPoints[0];
+    const diagnostics = [...compiled.diagnostics];
+    const hasEntryPoint = compiled.exportedEntryPoints.includes(chosenEntryPoint);
+    if (compiled.ok && !hasEntryPoint) {
+      diagnostics.push(chosenEntryPoint
+        ? `The module does not export the requested entry point '${chosenEntryPoint}'.`
+        : "The module has no exported card handlers.");
+    }
+    if (!compiled.ok || !hasEntryPoint || !compiled.artifactKind || !compiled.base64Payload || !compiled.sha256) {
+      return {
+        summaryText: `Card script '${input.moduleId}' (${input.language}) failed verification/compilation: ${
+          diagnostics.join("; ") || "Unknown compiler error"
+        }`,
+        structured: {
+          kind: "data-compiledCardScript" as const,
+          ok: false,
+          status: "COMPILATION_ERROR" as const,
+          moduleId: input.moduleId,
+          language: input.language,
+          diagnostics,
+          compileTimeMs: compiled.compileTimeMs,
+          sandboxBackend: compiled.sandboxBackend,
+        },
+        resources: [scriptResource],
+      };
+    }
+
+    const scriptUri = `${input.moduleId}/${chosenEntryPoint}`;
+    const scriptModule: AuthoringCardScriptModule = {
+      moduleId: input.moduleId,
+      language: input.language,
+      source: input.source,
+      artifactKind: compiled.artifactKind,
+      primaryClassName: compiled.primaryClassName ?? null,
+      sha256: compiled.sha256,
+      payloadBytesLength: compiled.payloadBytesLength ?? 0,
+      base64Payload: compiled.base64Payload,
+      auxiliaryClassesBase64: compiled.auxiliaryClassesBase64 ?? {},
+      exportedEntryPoints: compiled.exportedEntryPoints,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (!input.persistToProject || !input.cardKey) {
+      return {
+        summaryText: `Compiled & verified ${input.language} card script '${input.moduleId}' -> ${
+          scriptModule.artifactKind
+        } (${scriptModule.payloadBytesLength} bytes, sha256=${scriptModule.sha256.slice(
+          0,
+          12
+        )}, entryPoints=[${scriptModule.exportedEntryPoints.join(", ")}]) in ${
+          compiled.compileTimeMs
+        } ms.`,
+        structured: {
+          kind: "data-compiledCardScript" as const,
+          ok: true,
+          status: "COMPILED" as const,
+          persisted: false,
+          moduleId: input.moduleId,
+          language: input.language,
+          scriptUri,
+          scriptModule,
+          compileTimeMs: compiled.compileTimeMs,
+          diagnostics: compiled.diagnostics,
+          sandboxBackend: compiled.sandboxBackend,
+        },
+        resources: [scriptResource],
+      };
+    }
+
+    const state = await this.ctx.getHeadState();
+    const nextCardsMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap ?? {}));
+    const existingEntry = nextCardsMap[input.cardKey];
+    const baseDesc: AuthoringCardDesc = existingEntry
+      ? { ...existingEntry.cardDesc }
+      : {
+          name: input.cardKey
+            .replace(/^(?:spell|minion|weapon|hero_power)_/i, "")
+            .replace(/_/g, " ")
+            .replace(/\b\w/g, (ch) => ch.toUpperCase()),
+          type: input.cardKey.startsWith("minion_") ? "MINION" : "SPELL",
+          heroClass: "ANY",
+          rarity: "EPIC",
+          baseManaCost: 3,
+          ...(input.cardKey.startsWith("minion_") ? { baseAttack: 3, baseHp: 3 } : {}),
+          description: `Scripted effect (${scriptUri}).`,
+          collectible: true,
+          fileFormatVersion: 1,
+        };
+
+    const cardType = (baseDesc.type || "SPELL").toUpperCase();
+    const effectiveSlot =
+      input.bindSlot === "auto"
+        ? cardType === "MINION" || cardType === "WEAPON"
+          ? "battlecry"
+          : cardType === "SPELL" || cardType === "HERO_POWER"
+          ? "spell"
+          : "none"
+        : input.bindSlot;
+
+    const scriptSpellDesc: Record<string, unknown> = {
+      class: "ScriptSpell",
+      description: scriptUri,
+      ...(input.spellValue !== undefined ? { value: input.spellValue } : {}),
+    };
+
+    if (effectiveSlot === "spell") {
+      baseDesc.spell = scriptSpellDesc;
+      baseDesc.targetSelection = input.targetSelection ?? baseDesc.targetSelection ?? "NONE";
+    } else if (effectiveSlot === "battlecry") {
+      const prevTargetSelection =
+        typeof baseDesc.battlecry?.targetSelection === "string"
+          ? baseDesc.battlecry.targetSelection
+          : "NONE";
+      baseDesc.battlecry = {
+        targetSelection: input.targetSelection ?? prevTargetSelection,
+        spell: scriptSpellDesc,
+      };
+      baseDesc.attributes = { ...(baseDesc.attributes ?? {}), BATTLECRY: true };
+    } else if (effectiveSlot === "deathrattle") {
+      baseDesc.deathrattle = scriptSpellDesc;
+      baseDesc.attributes = { ...(baseDesc.attributes ?? {}), DEATHRATTLES: true };
+    }
+
+    const norm = validateAndNormalizeCardDesc(input.cardKey, baseDesc);
+    const updatedEntry: AuthoringCardEntry = {
+      ...(existingEntry ?? { cardKey: input.cardKey }),
+      cardKey: input.cardKey,
+      cardDesc: norm.normalizedCardDesc,
+      scriptModule,
+      dirtyDescriptionOnly: false,
+    };
+    nextCardsMap[input.cardKey] = updatedEntry;
+
+    const patches: Rfc6902PatchOp[] = [
+      {
+        op: existingEntry ? "replace" : "add",
+        path: `/cards_map/${escapeJsonPointerSegment(input.cardKey)}`,
+        value: updatedEntry,
+      },
+    ];
+    const commitSummary =
+      input.summary?.trim() ||
+      `Compile & bind ${input.language} script ${scriptUri} onto ${input.cardKey}`;
+    const commitRes = await this.ctx.gqlClient.commitProjectPatch({
+      projectId: this.ctx.projectId,
+      expectedBaseRevisionId: state.headRevisionId,
+      patches,
+      proposedCardsMap: nextCardsMap,
+      source: "CHAT_TOOL",
+      summary: commitSummary,
+    });
+
+    if (!commitRes.ok) {
+      return {
+        summaryText: `Compiled '${input.moduleId}' cleanly, but encountered a revision conflict while persisting onto '${input.cardKey}'.`,
+        structured: {
+          kind: "data-compiledCardScript" as const,
+          ok: false,
+          status: "CONFLICT" as const,
+          moduleId: input.moduleId,
+          language: input.language,
+          scriptUri,
+          scriptModule,
+          conflict: commitRes.conflict,
+        },
+        resources: [scriptResource],
+      };
+    }
+
+    this.ctx.onRevisionProduced?.(commitRes.revision.id);
+    const committedMap = commitRes.revision.cardsMap ?? nextCardsMap;
+    const { media, resources, webglCommands } = await this.buildCardArtifacts(
+      committedMap,
+      [input.cardKey],
+      commitRes.revision.id
+    );
+
+    return {
+      summaryText: `Compiled ${input.language} script '${scriptUri}' (${scriptModule.artifactKind}, ${
+        scriptModule.payloadBytesLength
+      } bytes, sha256=${scriptModule.sha256.slice(0, 12)}) and persisted onto '${
+        input.cardKey
+      }' in revision #${commitRes.revision.revisionNumber}.`,
+      structured: {
+        kind: "data-compiledCardScript" as const,
+        ok: true,
+        status: "COMPILED" as const,
+        persisted: true,
+        cardKey: input.cardKey,
+        boundSlot: effectiveSlot,
+        revisionId: commitRes.revision.id,
+        revisionNumber: commitRes.revision.revisionNumber,
+        moduleId: input.moduleId,
+        language: input.language,
+        scriptUri,
+        scriptModule,
+        cardsMap: committedMap,
+        compileTimeMs: compiled.compileTimeMs,
+        diagnostics: compiled.diagnostics,
+        sandboxBackend: compiled.sandboxBackend,
+        webglCommands,
+      },
+      media,
+      resources: [scriptResource, ...resources],
+      webglCommands,
+    };
+  }
+
   async authorArtAndVfx(
     rawInput: z.input<typeof authorArtAndVfxInputSchema>
   ): Promise<SpellsourceToolOutput> {
@@ -2255,6 +2831,35 @@ export class SpellsourceToolCore {
         execute: (input) => this.buildSpellVfx(input),
       }),
       defineToolDescriptor({
+        name: "author_palette",
+        description: "Save a named palette, change its colors or preferred status, or list the signed-in designer’s palettes. Read the palette first to keep existing swatches across edits. Return palettes as a swatch widget.",
+        zodSchema: authorPaletteInputSchema,
+        jsonSchema: buildJsonSchema(authorPaletteInputSchema),
+        execute: (input) => this.authorPalette(input),
+      }),
+      defineToolDescriptor({
+        name: "search_spellsource",
+        description: "Search the pinned game engine, card catalogue, tests and documentation by symbol or mechanic. Returns excerpts and line numbers.",
+        zodSchema: searchSourceInputSchema,
+        jsonSchema: buildJsonSchema(searchSourceInputSchema),
+        execute: (input) => this.searchSource(input),
+      }),
+      defineToolDescriptor({
+        name: "read_spellsource_source",
+        description: "Read up to 80 lines from an indexed source path at the pinned game revision.",
+        zodSchema: readSourceInputSchema,
+        jsonSchema: buildJsonSchema(readSourceInputSchema),
+        execute: (input) => this.readSource(input),
+      }),
+      defineToolDescriptor({
+        name: "compile_card_script",
+        description:
+          "Compile, closed-world verify, Soroban fuel-instrument, and durably persist a custom card script written in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API, optionally binding ScriptSpell onto a project card and rendering a card frame PNG.",
+        zodSchema: compileCardScriptInputSchema,
+        jsonSchema: buildJsonSchema(compileCardScriptInputSchema),
+        execute: (input) => this.compileCardScript(input),
+      }),
+      defineToolDescriptor({
         name: "edit_aseprite_asset",
         description:
           "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview.",
@@ -2297,7 +2902,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "manage_collection_decks_and_invites",
         description:
-          "List saved projects/cards/decks, publish custom cards to collection, create/import/edit 30-card constructed decks, generate scannable PvP match invite QR code PNGs, inspect/accept invites, share/fork projects, or run authenticated GraphQL queries.",
+          "List saved projects/cards/decks, create or update authoring projects, revert to prior revisions, publish custom cards to collection, create/import/edit 30-card constructed decks, generate scannable PvP match invite QR code PNGs, inspect/accept invites, share/fork projects, or run authenticated GraphQL queries.",
         zodSchema: manageCollectionDecksInvitesInputSchema,
         jsonSchema: buildJsonSchema(manageCollectionDecksInvitesInputSchema),
         execute: (input) => this.manageCollectionDecksAndInvites(input),

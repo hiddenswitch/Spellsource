@@ -345,7 +345,8 @@ public class Environment {
 
 
 			var flyway = Flyway.configure()
-					.group(true)
+					// Historical Java migrations require autocommit. Keep each SQL migration transactional.
+					.group(false)
 					.mixed(true)
 					.schemas("hiddenswitch")
 					.locations("classpath:db/migration", "classpath:com/hiddenswitch/framework/migrations")
@@ -357,7 +358,14 @@ public class Environment {
 					.dataSource(url, username, password)
 					.load();
 			flyway.repair();
-			return flyway.migrate();
+			var result = flyway.migrate();
+			var packaged = com.hiddenswitch.framework.impl.PackagedCardCatalogue.releasePayload();
+			try (var conn = DriverManager.getConnection(url, username, password);
+			     var install = conn.prepareStatement("select spellsource.install_packaged_catalogue(?::jsonb)")) {
+				install.setString(1, packaged.encode());
+				install.execute();
+			}
+			return result;
 		});
 	}
 

@@ -169,6 +169,37 @@ async function createDesignerWorkspace(userSub: string, title: string, scope: "S
   return { gqlClient, project, thread, sandboxClient, quotaManager, core, mcpServer };
 }
 
+test("compile_card_script persists executable Wasm and its spell binding in the project revision", async () => {
+  const { mcpServer, project, gqlClient, sandboxClient } = await createDesignerWorkspace("script-designer", "Script Workshop");
+  const client = createInMemoryMcpStdioClient(mcpServer);
+  const source = "export function onCast(api: SpellHost, p: i32, s: i32, t: i32, v: i32): i32 { return v; }";
+  try {
+    const result = await client.request<{ structuredContent: { persisted: boolean } }>("tools/call", {
+      name: "compile_card_script",
+      arguments: { moduleId: "example.fire", cardKey: "spell_fire", language: "assemblyscript", source },
+    });
+    expect(result.structuredContent.persisted).toBe(true);
+    const reopened = await gqlClient.getProject(project.id);
+    const entry = reopened?.headRevision?.cardsMap.spell_fire;
+    expect(entry?.cardDesc.spell).toMatchObject({ class: "ScriptSpell", description: "example.fire/onCast" });
+    expect(entry?.scriptModule).toMatchObject({ source, artifactKind: "WASM_BINARY", exportedEntryPoints: ["onCast"] });
+    jest.spyOn(sandboxClient, "isKubernetesMode").mockReturnValue(false);
+    const validation = await sandboxClient.validateAndTestCards({ cardsMap: reopened!.headRevision!.cardsMap });
+    expect(validation.cardResults.spell_fire).toMatchObject({ jitCompiled: false, fuzzGamesPlayed: 0 });
+    expect(validation.status).toBe("FAILED");
+    const invalid = await client.request<{ structuredContent: { ok: boolean; diagnostics: string[] } }>("tools/call", {
+      name: "compile_card_script",
+      arguments: { moduleId: "example.fire", cardKey: "spell_fire", language: "assemblyscript", source, entryPoint: "absent" },
+    });
+    expect(invalid.structuredContent.ok).toBe(false);
+    expect(invalid.structuredContent.diagnostics.join(" ")).toContain("absent");
+    expect((await gqlClient.getProject(project.id))?.headRevisionId).toBe(reopened?.headRevisionId);
+    expect(WebAssembly.validate(Uint8Array.from(Buffer.from(entry!.scriptModule!.base64Payload, "base64")))).toBe(true);
+  } finally {
+    await client.close();
+  }
+});
+
 describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool Core & MCP JSON-RPC", () => {
   test("Scenario 1: Collectible minion + companion token + .aseprite edit + ParticleHierarchySpec VFX + custom Spell sandbox experiment + rendered PNG verification", async () => {
     const { core, mcpServer, project } = await createDesignerWorkspace(

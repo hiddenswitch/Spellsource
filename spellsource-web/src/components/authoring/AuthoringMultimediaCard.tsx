@@ -1,3 +1,6 @@
+import BespritedArtwork from "./BespritedArtwork";
+import MatchReply from "./MatchReply";
+import LargeCardPreview from "./LargeCardPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   ArtVariationBadgeEntry,
@@ -19,6 +22,7 @@ import {
 export const AUTHORING_MULTIMEDIA_TOOL_NAMES = [
   "upsert_cards",
   "patch_project_state",
+  "compile_card_script",
   "inspect_project_and_catalogue",
   "validate_and_test_cards",
   "execute_sandbox_check",
@@ -130,11 +134,12 @@ export interface AuthoringMultimediaCardProps extends AuthoringMultimediaCallbac
 
 const TOOL_TITLES: Record<string, string> = {
   upsert_cards: "Card Patch",
+  compile_card_script: "Card script",
   patch_project_state: "Project State Patch",
   inspect_project_and_catalogue: "Project & Catalogue Inspection",
   validate_and_test_cards: "Isolated Sandbox JUnit 6 & JIT Verification",
   execute_sandbox_check: "Sandbox Verification & Design Check",
-  generate_card_art_variations: "Sprite Variations (flux3-pixel)",
+  generate_card_art_variations: "Artwork",
   generate_card_set_art: "Card Set Artwork",
   edit_aseprite_asset: "Aseprite Pixel & 50-PPU Pivot Asset Op",
   build_spell_vfx: "Spell VFX Hierarchy (10 FPS Stepped)",
@@ -320,7 +325,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   useEffect(() => {
     if (
       !restoredToolIds?.has(toolCallId) &&
-      patchStatus === "COMMITTED" &&
+      (patchStatus === "COMMITTED" || (toolName === "compile_card_script" && patchStatus === "COMPILED")) &&
       revisionId &&
       patchedCardsMap &&
       notifiedPatchRef.current !== revisionId
@@ -328,7 +333,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       notifiedPatchRef.current = revisionId;
       onCardsPatched?.(revisionId, patchedCardsMap);
     }
-  }, [onCardsPatched, patchStatus, patchedCardsMap, restoredToolIds, revisionId, toolCallId]);
+  }, [onCardsPatched, patchStatus, patchedCardsMap, restoredToolIds, revisionId, toolCallId, toolName]);
 
   // Art variations items callback
   const artItems = useMemo<ArtVariationBadgeEntry[]>(() => {
@@ -367,7 +372,9 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     if (Array.isArray(rawMedia)) {
       for (const m of rawMedia) {
         if (m && typeof m === "object") {
-          list.push(m as MultimediaImageItem);
+          const item = m as MultimediaImageItem & {base64Data?: string; label?: string; metadata?: {cardKey?: string}};
+          list.push({...item, base64: item.base64 ?? item.base64Data, title: item.title ?? item.label,
+            cardKey: item.cardKey ?? item.metadata?.cardKey});
         }
       }
     }
@@ -458,8 +465,9 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }, [mediaItems, result, structured]);
 
   const nonQrMediaItems = useMemo(
-    () => mediaItems.filter((m) => m.kind !== "qr_invite"),
-    [mediaItems]
+    () => mediaItems.filter(media => media.kind !== "qr_invite" &&
+      !(media.kind === "pixel_art" && media.url && artItems.some(item => item.artUrl === media.url))),
+    [mediaItems, artItems]
   );
 
   // CardDesc JSON resources extraction
@@ -572,7 +580,9 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   const headerTitle =
     TOOL_TITLES[toolName] ?? `Authoring Tool (${toolName})`;
   const summaryText =
-    typeof result?.summary === "string"
+    toolName === "compile_card_script" && typeof result?.summaryText === "string"
+      ? result.summaryText
+      : typeof result?.summary === "string"
       ? result.summary
       : typeof args?.summary === "string"
       ? args.summary
@@ -593,6 +603,28 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     1,
     ...manaCurveBuckets.map((b) => b.count)
   );
+
+  const playUrl = result?.playUrl ?? structured?.playUrl;
+  if (typeof playUrl === "string" && /^\/playtest\/[a-zA-Z0-9_-]+$/.test(playUrl)) {
+    return <p><a href={playUrl}>Play from this position</a></p>;
+  }
+  if (liveSession?.id) return <MatchReply sessionId={liveSession.id} />;
+  const changedKeys = result?.updatedCardKeys ?? structured?.updatedCardKeys;
+  if (patchedCardsMap && revisionId) {
+    const compiledCard = result?.cardKey ?? structured?.cardKey;
+    const keys = Array.isArray(changedKeys) ? changedKeys : typeof compiledCard === "string" ? [compiledCard] : Object.keys(patchedCardsMap);
+    const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
+    if (changed.length === 1) return <LargeCardPreview card={patchedCardsMap[changed[0]].cardDesc} entry={patchedCardsMap[changed[0]]} />;
+  }
+  if (toolName === "inspect_project_and_catalogue") return null;
+  if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
+    const assertions = testReport.testAssertions || [];
+    const passed = assertions.filter(a => a.passed).length;
+    return <details open={testReport.status === "FAILED"} data-testid="multimedia-junit-assertions">
+      <summary>{testReport.status === "PASSED" ? "Tests passed" : "Tests failed"} · {passed}/{assertions.length}</summary>
+      <ul>{assertions.map((a, index) => <li key={index}>{a.name}{a.message && " — " + a.message}</li>)}</ul>
+    </details>;
+  }
 
   return (
     <div
@@ -632,6 +664,8 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         <span style={{ fontSize: 11, color: "#fab982" }}>
           {isRunning
             ? "Running…"
+            : patchStatus === "COMPILATION_ERROR"
+            ? "Compilation failed"
             : patchStatus === "CONFLICT"
             ? "3-Way Conflict"
             : revisionNumber !== undefined
@@ -639,7 +673,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             : testReport
             ? `${testReport.status} (${testReport.durationMs}ms)`
             : artItems.length > 0
-            ? `${artItems.length} Sprites Ready`
+            ? `${artItems.length} ${artItems.length === 1 ? "sprite" : "sprites"}`
             : "Complete"}
         </span>
       </div>
@@ -657,7 +691,12 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             fontSize: 11,
           }}
         >
-          {result.error}
+          {(() => {
+            try {
+              const issue = JSON.parse(result.error);
+              return typeof issue.message === "string" ? issue.message.split("\n")[0].slice(0,240) : "The tool could not finish.";
+            } catch { return result.error.split("\n")[0].slice(0,240); }
+          })()}
           {Array.isArray(result.remainingCardKeys) &&
             result.remainingCardKeys.length > 0 &&
             ` · ${result.remainingCardKeys.length} cards remaining`}
@@ -710,6 +749,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         </div>
       )}
 
+      <style>{`[data-testid="multimedia-inline-images"] > div:has(iframe), [data-testid="multimedia-art-variations-grid"] > div:has(iframe) { grid-column: 1 / -1; }`}</style>
       {/* Inline Media Images (Card Preview PNGs, Aseprite Sheets, VFX Frames) */}
       {nonQrMediaItems.length > 0 && (
         <div
@@ -775,7 +815,11 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                     }}
                   />
                 </div>
-                {media.cardKey && (
+                {isPixelated && !artItems.some(item => item.artUrl === src) &&
+                  <BespritedArtwork src={src} card={media.cardKey} nativeCard={media.kind === "aseprite_sheet"}
+                    nativeSource={typeof (structured?.result as {asepriteBase64?: string})?.asepriteBase64 === "string"
+                      ? (structured!.result as {asepriteBase64: string}).asepriteBase64 : undefined}/>}
+                {media.cardKey && !isPixelated && (
                   <button
                     type="button"
                     data-testid={`multimedia-stage-card-${media.cardKey}`}
@@ -811,7 +855,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
           data-testid="multimedia-art-variations-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+            gridTemplateColumns: artItems.length === 1 ? "minmax(0,1fr)" : "repeat(2,minmax(0,1fr))",
             gap: 8,
           }}
         >
@@ -848,7 +892,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                   {item.badge}
                   {item.cardKey ? ` ${item.cardKey}` : ""}
                 </span>
-                <span style={{ fontSize: 10, opacity: 0.7 }}>seed {item.seed}</span>
+                {item.width && item.height && <small>{item.width} × {item.height}</small>}
               </div>
               <div
                 style={{
@@ -871,6 +915,8 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                   style={{ maxHeight: "100%", imageRendering: "pixelated" }}
                 />
               </div>
+              {item.prompt && <details><summary>Show prompt</summary><p>{item.prompt}</p></details>}
+              <BespritedArtwork src={item.artUrl} sha256={item.sha256} card={item.cardKey}/>
               <div style={{ display: "flex", gap: 4 }}>
                 <button
                   type="button"

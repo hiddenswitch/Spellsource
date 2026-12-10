@@ -22,6 +22,8 @@ import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.decks.GameDeck;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.logic.GameLogic;
+import net.demilich.metastone.game.scripting.CardScriptRegistry;
+import net.demilich.metastone.game.scripting.CompiledScriptArtifact;
 import net.demilich.metastone.game.spells.Spell;
 import net.demilich.metastone.game.spells.SpellUtils;
 import net.demilich.metastone.game.spells.desc.SpellArg;
@@ -207,6 +209,7 @@ public final class SandboxRunnerDaemon {
 				case "validate_and_jit_cards" -> handleValidateAndJitCards(request);
 				case "run_junit_or_groovy_tests" -> handleRunJunitOrGroovyTests(request);
 				case "compile_custom_spell_experiment" -> handleCompileCustomSpellExperiment(request);
+				case "compile_and_verify_card_script" -> handleCompileAndVerifyCardScript(request);
 				default -> new JsonObject()
 						.put("ok", false)
 						.put("error", "Unknown command: " + command);
@@ -232,6 +235,7 @@ public final class SandboxRunnerDaemon {
 
 	private JsonObject handleValidateAndJitCards(JsonObject request) throws IOException {
 		var rawCards = extractRawCardJsonEntries(request.getValue("cards"));
+		var scriptRegistry = buildScriptRegistryFromRequest(request.getValue("scriptModules"));
 		int smokeGames = request.getInteger("smokeGames", 5);
 		long timeoutMs = request.getLong("timeoutMs", 3000L);
 
@@ -239,6 +243,7 @@ public final class SandboxRunnerDaemon {
 		var cardReports = new LinkedHashMap<String, JsonObject>();
 		var tempDir = Files.createTempDirectory("spellsource-sandbox-validate-");
 
+		CardScriptRegistry.setThreadOverride(scriptRegistry);
 		try {
 			// Pass 1: JSON schema parse + CardValidation.validateCard
 			for (var entry : rawCards.entrySet()) {
@@ -335,7 +340,14 @@ public final class SandboxRunnerDaemon {
 				try {
 					gamesCompleted = TestBase.assertTimeoutPreemptively(
 							Duration.ofMillis(Math.max(500L, timeoutMs)),
-							() -> runSmokeFuzzGames(parsedCards, overlayCatalogue, smokeGames),
+							() -> {
+								CardScriptRegistry.setThreadOverride(scriptRegistry);
+								try {
+									return runSmokeFuzzGames(parsedCards, overlayCatalogue, smokeGames);
+								} finally {
+									CardScriptRegistry.setThreadOverride(null);
+								}
+							},
 							"Smoke fuzz games timed out"
 					);
 				} catch (Throwable fuzzErr) {
@@ -355,6 +367,7 @@ public final class SandboxRunnerDaemon {
 					.put("smokeGamesCompleted", gamesCompleted)
 					.put("smokeErrors", new JsonArray(smokeErrors));
 		} finally {
+			CardScriptRegistry.setThreadOverride(null);
 			deleteDirectoryQuietly(tempDir);
 		}
 	}
@@ -548,9 +561,10 @@ public final class SandboxRunnerDaemon {
 
 	private JsonObject handleRunJunitOrGroovyTests(JsonObject request) throws Exception {
 		var overlayCatalogue = buildOverlayCatalogueFromRequest(request.getValue("cards"), null);
+		var scriptRegistry = buildScriptRegistryFromRequest(request.getValue("scriptModules"));
 		long timeoutMs = request.getLong("timeoutMs", 5000L);
 		var testSpecs = extractTestSpecs(request);
-		return executeTestSuite(testSpecs, overlayCatalogue, null, timeoutMs);
+		return executeTestSuite(testSpecs, overlayCatalogue, scriptRegistry, null, timeoutMs);
 	}
 
 	private record TestSpec(String name, String language, String source) {
@@ -581,6 +595,7 @@ public final class SandboxRunnerDaemon {
 	private JsonObject executeTestSuite(
 			List<TestSpec> testSpecs,
 			CardCatalogue overlayCatalogue,
+			@Nullable CardScriptRegistry scriptRegistry,
 			@Nullable ClassLoader customParentLoader,
 			long timeoutMs
 	) throws Exception {
@@ -612,18 +627,21 @@ public final class SandboxRunnerDaemon {
 				Class<?> testClass = compiled.primaryClass();
 				var capturedOut = new ByteArrayOutputStream();
 
-				List<JsonObject> methodOutcomes = SandboxExecutionScope.callWithCatalogue(overlayCatalogue, () -> {
-					ClassLoader prevCtxLoader = Thread.currentThread().getContextClassLoader();
-					Thread.currentThread().setContextClassLoader(isolatedLoader);
-					try {
-						if (compiled.isGroovyScript() && !hasJUnitTestMethods(testClass)) {
-							return List.of(runGroovyScriptTest(spec.name(), testClass, timeoutMs, capturedOut));
-						}
-						return runJUnitPlatformClass(spec.name(), testClass, timeoutMs, capturedOut);
-					} finally {
-						Thread.currentThread().setContextClassLoader(prevCtxLoader);
-					}
-				});
+				List<JsonObject> methodOutcomes = SandboxExecutionScope.callWithCatalogueAndScripts(
+						overlayCatalogue,
+						scriptRegistry,
+						() -> {
+							ClassLoader prevCtxLoader = Thread.currentThread().getContextClassLoader();
+							Thread.currentThread().setContextClassLoader(isolatedLoader);
+							try {
+								if (compiled.isGroovyScript() && !hasJUnitTestMethods(testClass)) {
+									return List.of(runGroovyScriptTest(spec.name(), testClass, timeoutMs, capturedOut));
+								}
+								return runJUnitPlatformClass(spec.name(), testClass, timeoutMs, capturedOut);
+							} finally {
+								Thread.currentThread().setContextClassLoader(prevCtxLoader);
+							}
+						});
 
 				String stdoutStr = capturedOut.toString(StandardCharsets.UTF_8);
 				for (var outcome : methodOutcomes) {
@@ -869,9 +887,11 @@ public final class SandboxRunnerDaemon {
 			var overlayCatalogue = buildOverlayCatalogueFromRequest(request.getValue("cards"), spellLoader);
 
 			if (testSource != null && !testSource.isBlank()) {
+				var scriptRegistry = buildScriptRegistryFromRequest(request.getValue("scriptModules"));
 				var suiteRes = executeTestSuite(
 						List.of(new TestSpec("CustomSpellTest", testLanguage, testSource)),
 						overlayCatalogue,
+						scriptRegistry,
 						spellLoader,
 						timeoutMs
 				);
@@ -1045,6 +1065,93 @@ public final class SandboxRunnerDaemon {
 			outer.add(new JsonArray(t));
 		}
 		return outer;
+	}
+
+	private static @Nullable CardScriptRegistry buildScriptRegistryFromRequest(@Nullable Object rawScripts) {
+		if (rawScripts == null) {
+			return null;
+		}
+		List<JsonObject> items = new ArrayList<>();
+		if (rawScripts instanceof JsonArray arr) {
+			for (int i = 0; i < arr.size(); i++) {
+				Object v = arr.getValue(i);
+				if (v instanceof JsonObject obj) {
+					items.add(obj);
+				} else if (v instanceof Map<?, ?> map) {
+					@SuppressWarnings("unchecked")
+					var typed = (Map<String, Object>) map;
+					items.add(new JsonObject(typed));
+				}
+			}
+		} else if (rawScripts instanceof JsonObject obj) {
+			for (String key : obj.fieldNames()) {
+				Object v = obj.getValue(key);
+				if (v instanceof JsonObject entry) {
+					if (!entry.containsKey("moduleId")) {
+						entry = entry.copy().put("moduleId", key);
+					}
+					items.add(entry);
+				}
+			}
+		}
+		if (items.isEmpty()) {
+			return null;
+		}
+
+		CardScriptRegistry registry = CardScriptRegistry.createWithStandardBackends();
+		for (JsonObject entry : items) {
+			String moduleId = entry.getString("moduleId", "");
+			if (moduleId.isBlank()) {
+				continue;
+			}
+			String base64Payload = entry.getString("base64Payload");
+			String artifactKindRaw = entry.getString("artifactKind");
+			if (base64Payload != null && !base64Payload.isBlank() && artifactKindRaw != null && !artifactKindRaw.isBlank()) {
+				registry.registerArtifact(CompiledScriptArtifact.fromEnvelope(moduleId, entry));
+			} else if (entry.getString("source") != null && !entry.getString("source").isBlank()) {
+				var lang = AuthoringScriptCompiler.AuthoringLanguage.fromString(entry.getString("language", "groovy"));
+				var compiled = AuthoringScriptCompiler.compile(
+						new AuthoringScriptCompiler.ScriptCompilationRequest(moduleId, lang, entry.getString("source")));
+				if (!compiled.success() || compiled.artifact() == null) {
+					throw new IllegalArgumentException(
+							"Failed to compile scriptModule '" + moduleId + "': " + String.join("; ", compiled.diagnostics()));
+				}
+				registry.registerArtifact(compiled.artifact());
+			}
+		}
+		return registry;
+	}
+
+	private JsonObject handleCompileAndVerifyCardScript(JsonObject request) {
+		String moduleId = request.getString("moduleId", "custom.module");
+		String languageRaw = request.getString("language", "groovy");
+		String sourceCode = request.getString("source", "");
+		AuthoringScriptCompiler.AuthoringLanguage lang = AuthoringScriptCompiler.AuthoringLanguage.fromString(languageRaw);
+
+		AuthoringScriptCompiler.ScriptCompilationResult result = AuthoringScriptCompiler.compile(
+				new AuthoringScriptCompiler.ScriptCompilationRequest(moduleId, lang, sourceCode));
+
+		var out = new JsonObject()
+				.put("ok", result.success())
+				.put("moduleId", moduleId)
+				.put("language", lang.name().toLowerCase(Locale.ROOT))
+				.put("compileTimeMicros", result.compileTimeMicros())
+				.put("diagnostics", new JsonArray(result.diagnostics()));
+
+		if (result.success() && result.artifact() != null) {
+			var artifact = result.artifact();
+			var auxJson = new JsonObject();
+			for (var e : artifact.auxiliaryClasses().entrySet()) {
+				auxJson.put(e.getKey(), Base64.getEncoder().encodeToString(e.getValue()));
+			}
+			out.put("artifactKind", artifact.kind().name())
+					.put("primaryClassName", artifact.primaryClassName())
+					.put("sha256", artifact.sha256())
+					.put("payloadBytesLength", artifact.primaryBytes().length)
+					.put("base64Payload", Base64.getEncoder().encodeToString(artifact.primaryBytes()))
+					.put("auxiliaryClassesBase64", auxJson);
+		}
+		return out;
 	}
 
 	private static String sanitizeFileName(String name) {

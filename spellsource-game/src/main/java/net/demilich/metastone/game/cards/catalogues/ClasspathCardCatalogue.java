@@ -19,6 +19,22 @@ public class ClasspathCardCatalogue extends ListCardCatalogue {
 	 * Gets the card catalogue corresponding to the classpath.
 	 */
 	public static final ClasspathCardCatalogue INSTANCE = new ClasspathCardCatalogue();
+	private final Map<String, String> sources = new TreeMap<>();
+
+	@Override
+	protected void recordSource(String id, String source) {
+		sources.put(id, source);
+	}
+
+	public Map<String, String> getPackagedSources() {
+		lock.readLock().lock();
+		try {
+			return new TreeMap<>(sources);
+		} finally {
+			lock.readLock().unlock();
+		}
+	}
+
 	private AtomicBoolean loaded = new AtomicBoolean();
 	private static final Logger LOGGER = LoggerFactory.getLogger(ClasspathCardCatalogue.class);
 

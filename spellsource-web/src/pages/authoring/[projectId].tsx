@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { Group, Panel, Separator } from "react-resizable-panels";
+import studio from "../../components/authoring/Studio.module.css";
+import LargeCardPreview from "../../components/authoring/LargeCardPreview";
 import ChatPane from "../../components/authoring/ChatPane";
 import type {
   AuthoringChatThreadSummary,
   AuthoringSavedProjectOption,
 } from "../../components/authoring/ConversationSwitcherBar";
+import CardScriptEditor from "../../components/authoring/CardScriptEditor";
 import CodeMirrorEditor, { SideBySideCardDiff } from "../../components/authoring/CodeMirrorEditor";
 import { Buffer } from "buffer";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
@@ -46,6 +48,7 @@ import type {
 import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
 
 type RightWorkspaceTab =
+  | "script"
   | "inspector"
   | "spreadsheet"
   | "pixel_vfx"
@@ -61,6 +64,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [project, setProject] = useState<AuthoringProject | null>(null);
   const [snapshots, setSnapshots] = useState<AuthoringGameSnapshot[]>([]);
   const [previewMode, setPreviewMode] = useState<UnityAuthoringMode>("card_preview");
+  const [widgetOpen, setWidgetOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<RightWorkspaceTab>("inspector");
   const [sideCanvasPreference, setSideCanvasPreference] = useState<"docked" | "collapsed">(
     "docked"
@@ -72,10 +76,6 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [selectedCardKey, setSelectedCardKey] = useState<string>("");
   const [jsonDraft, setJsonDraft] = useState<string>("");
   const [jsonError, setJsonError] = useState<string | null>(null);
-  const [availableModels, setAvailableModels] = useState<
-    { id: string; label: string; selfHosted: boolean }[]
-  >([]);
-  const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [chatPrefill, setChatPrefill] = useState<string | null>(null);
 
   // Pixel Art & VFX Studio State
@@ -205,18 +205,6 @@ const AuthoringWorkspacePage: React.FC = () => {
       cancelled = true;
     };
   }, [projectId]);
-
-  useEffect(() => {
-    fetch("/api/authoring/chat")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.models?.length) {
-          setAvailableModels(d.models);
-          setSelectedModelId(d.models[0].id);
-        }
-      })
-      .catch(() => undefined);
-  }, []);
 
   const cardsMap: CardsMap = useMemo(
     () => project?.headRevision?.cardsMap ?? {},
@@ -721,760 +709,18 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
-  return (
-    <>
-      <Seo title={`${project.title} | Spellsource Authoring`} noindex />
-
-      <div
-        style={{
-          height: "100vh",
-          width: "100vw",
-          display: "flex",
-          flexDirection: "column",
-          background: "#0e101c",
-          color: "#e9ecf8",
-          overflow: "hidden",
-          fontFamily: "system-ui, -apple-system, sans-serif",
-        }}
-      >
-        {/* Workspace Chrome Bar */}
-        <header
-          style={{
-            height: 48,
-            padding: "0 14px",
-            borderBottom: "1px solid #262b47",
-            background: "#141729",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            flexShrink: 0,
-          }}
-        >
-          <Link
-            href="/authoring"
-            style={{
-              color: "#fab982",
-              textDecoration: "none",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            ← Projects
-          </Link>
-          <strong style={{ fontSize: 14 }}>{project.title}</strong>
-          <span
-            style={{
-              fontSize: 10,
-              padding: "2px 7px",
-              borderRadius: 10,
-              background: "#262d52",
-              color: "#9ec4f0",
-            }}
-          >
-            {project.scope}
-          </span>
-          <span style={{ fontSize: 11, opacity: 0.7 }}>
-            Rev #{project.headRevision?.revisionNumber ?? 1} ({project.headRevisionId.slice(0, 8)})
-          </span>
-
-          {statusBanner && (
-            <span style={{ fontSize: 11, color: "#81b29a" }}>{statusBanner}</span>
-          )}
-
-          <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
-            {availableModels.length > 0 && (
-              <select
-                value={selectedModelId}
-                onChange={(e) => setSelectedModelId(e.target.value)}
-                title="Active Server-Side AI SDK Model"
-                style={{
-                  background: "#0f111d",
-                  color: "#fff",
-                  border: "1px solid #323861",
-                  borderRadius: 4,
-                  padding: "3px 8px",
-                  fontSize: 12,
-                }}
-              >
-                {availableModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label} {m.selfHosted ? "[vLLM]" : "[OpenAI]"}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {selectedCardKey && (
-              <>
-                <button
-                  type="button"
-                  data-testid="toggle-share-project-btn"
-                  disabled={togglingShare}
-                  onClick={() => void handleToggleProjectSharing()}
-                  style={{
-                    fontSize: 12,
-                    padding: "4px 10px",
-                    borderRadius: 5,
-                    background: project.isShared ? "#2a6f4e" : "#2b2f4c",
-                    border: project.isShared ? "1px solid #48a97b" : "1px solid #474e7a",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontWeight: 600,
-                  }}
-                >
-                  {togglingShare
-                    ? "Updating…"
-                    : project.isShared
-                    ? "Shared ✓ (Make Private)"
-                    : "Share Card"}
-                </button>
-
-                <Link
-                  href={`/try/${encodeURIComponent(selectedCardKey)}?projectId=${encodeURIComponent(
-                    project.id
-                  )}`}
-                  data-testid="open-shared-preview-link"
-                  style={{
-                    fontSize: 12,
-                    padding: "4px 10px",
-                    borderRadius: 5,
-                    background: "#243b55",
-                    border: "1px solid #4a78a8",
-                    color: "#fff",
-                    textDecoration: "none",
-                  }}
-                >
-                  Open Shared Preview
-                </Link>
-
-                {session?.token?.sub === project.ownerSub && (
-                  <button
-                    type="button"
-                    disabled={submittingTreasure}
-                    onClick={() => void submitTreasure()}
-                    title="Submit this saved card for review as a community Rogue Run treasure"
-                  >
-                    {submittingTreasure ? "Submitting…" : "Submit treasure for review"}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  data-testid="add-to-rogue-run-btn"
-                  disabled={addingToRogueRun}
-                  onClick={() => void handleAddCardToRogueRun()}
-                  style={{
-                    fontSize: 12,
-                    padding: "4px 10px",
-                    borderRadius: 5,
-                    background: "#3d2b56",
-                    border: "1px solid #7c5cd6",
-                    color: "#fff",
-                    cursor: "pointer",
-                    fontWeight: 600,
-                  }}
-                >
-                  {addingToRogueRun ? "Adding to Run…" : "Add to Rogue Run"}
-                </button>
-              </>
-            )}
-
-            <span
-              data-testid="authoring-sync-badge"
-              style={{
-                fontSize: 11,
-                padding: "3px 8px",
-                borderRadius: 12,
-                background: syncState.wsConnected ? "#17332a" : "#1e223d",
-                border: `1px solid ${syncState.wsConnected ? "#48a97b" : "#3c4473"}`,
-                color: syncState.wsConnected ? "#a8f0c6" : "#cfd5f0",
-              }}
-              title={`Real-time project sync (${syncState.transport})`}
-            >
-              {syncState.wsConnected ? "Live WS Sync" : "Multi-Tab Sync"}
-            </span>
-
-            <Link
-              href={blocklyHref}
-              style={{
-                fontSize: 12,
-                padding: "4px 10px",
-                borderRadius: 5,
-                background: "#1e223d",
-                border: "1px solid #3c4473",
-                color: "#e9ecf8",
-                textDecoration: "none",
-              }}
-            >
-              Open in Blockly
-            </Link>
-          </div>
-        </header>
-
-        {/* Resizable Split-Pane Body */}
-        <div style={{ flex: 1, minHeight: 0 }}>
-          <Group orientation="horizontal" id="spellsource-authoring-split">
-            {/* LEFT PANE: Conversational Thread */}
-            <Panel defaultSize="38%" minSize="22%">
-              <ChatPane
-                projectId={project.id}
-                threadId={resolvedThreadId || project.id}
-                threads={threads}
-                activeThreadId={resolvedThreadId || project.id}
-                onSelectThread={handleSelectThread}
-                onCreateThread={handleCreateThread}
-                onRenameThread={handleRenameThread}
-                onArchiveThread={handleArchiveThread}
-                savedProjects={savedProjects}
-                activeProjectId={project.id}
-                onSelectProject={(nextProjId) => {
-                  if (nextProjId && nextProjId !== project.id) {
-                    void router.push(`/authoring/${encodeURIComponent(nextProjId)}`);
-                  }
-                }}
-                selectedModelId={selectedModelId}
-                dimetricView={dimetric2to1View}
-                styleSheetReference={lockedStyleSheetHash.trim()}
-                prefillPrompt={chatPrefill}
-                onPrefillConsumed={() => setChatPrefill(null)}
-                onWebglCommands={(cmds) => {
-                  setSideCanvasPreference("docked");
-                  for (const cmd of cmds) {
-                    if (
-                      typeof cmd.mode === "string" &&
-                      (cmd.mode === "card_preview" ||
-                        cmd.mode === "board_preview" ||
-                        cmd.mode === "vfx_preview" ||
-                        cmd.mode === "live_match")
-                    ) {
-                      setPreviewMode(cmd.mode);
-                    }
-                    if (cmd.action === "connect_authoring_match") {
-                      setPreviewMode("live_match");
-                    }
-                  }
-                  if (webglCanvasRef.current) {
-                    webglCanvasRef.current.dispatchBatch(cmds);
-                  } else {
-                    for (const cmd of cmds) {
-                      dispatchUnityBridgeCommand(cmd);
-                    }
-                  }
-                }}
-                onCardsPatched={() => {
-                  void loadProject();
-                }}
-                onAssignArtBadge={(badge) => {
-                  void handleAssignArtBadge(badge);
-                }}
-                onDeriveArtBadge={(badge) => {
-                  setChatPrefill(
-                    `Generate 4 variations of ${badge.badge}${
-                      dimetric2to1View ? " in 2:1 dimetric view" : ""
-                    }`
-                  );
-                }}
-                onArtGridReceived={(items) => {
-                  setArtGallery((prev) => {
-                    const existing = new Set(prev.map((p) => p.badge));
-                    return [...items.filter((i) => !existing.has(i.badge)), ...prev];
-                  });
-                }}
-                onRestoreRevision={async (revId) => {
-                  const target = project.revisions?.find((r) => r.id === revId);
-                  if (!target) return;
-                  const res = await fetch("/api/authoring/projects", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      operation: "commit_patch",
-                      projectId: project.id,
-                      expectedBaseRevisionId: project.headRevisionId,
-                      proposedCardsMap: target.cardsMap,
-                      summary: `Restored cards from Rev #${target.revisionNumber}`,
-                    }),
-                  });
-                  const json = await res.json();
-                  if (res.ok && json.revision) applyNewRevision(json.revision);
-                }}
-                onOpenSnapshot={() => {
-                  setSideCanvasPreference("docked");
-                  setPreviewMode("live_match");
-                }}
-                onLiveSessionStarted={() => {
-                  setSideCanvasPreference("docked");
-                  setPreviewMode("live_match");
-                }}
-              />
-            </Panel>
-
-            <Separator
-              style={{
-                width: 6,
-                background: "#1c2038",
-                cursor: "col-resize",
-                borderLeft: "1px solid #2b3154",
-                borderRight: "1px solid #2b3154",
-              }}
-            />
-
-            {/* RIGHT PANE: 5 Synchronized Workspace Tabs */}
-            <Panel defaultSize="62%" minSize="32%">
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  height: "100%",
-                  background: "#0f111d",
-                }}
-              >
-                {/* Synchronized Tab Bar + Active Card Selector */}
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    padding: "6px 12px",
-                    background: "#15182b",
-                    borderBottom: "1px solid #262b47",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  {(
-                    [
-                      ["inspector", "1. Inspector"],
-                      ["spreadsheet", "2. Spreadsheet Bulk Editor"],
-                      ["pixel_vfx", "3. Pixel Art & VFX Studio"],
-                      ["play_webgl", "4. Play & Preview (Unity WebGL)"],
-                      ["tests_revisions", "5. Tests & Revisions"],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setActiveTab(id)}
-                      style={{
-                        padding: "6px 12px",
-                        borderRadius: 5,
-                        border:
-                          activeTab === id ? "1px solid #fab982" : "1px solid transparent",
-                        background: activeTab === id ? "#27213d" : "transparent",
-                        color: activeTab === id ? "#fab982" : "#cfd5f0",
-                        fontSize: 12,
-                        fontWeight: activeTab === id ? 600 : 400,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-
-                  <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
-                    <button
-                      type="button"
-                      data-testid="workspace-toggle-side-canvas-btn"
-                      onClick={() => {
-                        if (activeTab === "play_webgl") {
-                          setActiveTab("inspector");
-                          setSideCanvasPreference("docked");
-                        } else {
-                          setSideCanvasPreference((prev) =>
-                            prev === "docked" ? "collapsed" : "docked"
-                          );
-                        }
-                      }}
-                      style={{
-                        fontSize: 11,
-                        padding: "4px 8px",
-                        borderRadius: 4,
-                        background:
-                          effectiveDockMode === "collapsed" ? "#1c2038" : "#27213d",
-                        border:
-                          effectiveDockMode === "collapsed"
-                            ? "1px solid #3c4473"
-                            : "1px solid #fab982",
-                        color: effectiveDockMode === "collapsed" ? "#cfd5f0" : "#fab982",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {effectiveDockMode === "maximized"
-                        ? "Dock Side-Canvas"
-                        : effectiveDockMode === "docked"
-                        ? "Hide Side-Canvas"
-                        : "Show Side-Canvas"}
-                    </button>
-                    <span style={{ fontSize: 11, opacity: 0.75 }}>Card:</span>
-                    <select
-                      value={selectedCardKey}
-                      onChange={(e) => setSelectedCardKey(e.target.value)}
-                      style={{
-                        background: "#0f111d",
-                        color: "#fff",
-                        border: "1px solid #323861",
-                        borderRadius: 4,
-                        padding: "3px 8px",
-                        fontSize: 12,
-                      }}
-                    >
-                      {Object.keys(cardsMap).map((k) => (
-                        <option key={k} value={k}>
-                          {k} ({cardsMap[k]?.cardDesc.name || k})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Workspace Split Body: Editor Tabs + Persistent Dockable Battlefield Side-Canvas */}
-                <div
-                  style={{
-                    flex: 1,
-                    minHeight: 0,
-                    display: "flex",
-                    flexDirection: effectiveDockMode === "collapsed" ? "column" : "row",
-                    overflow: "hidden",
-                  }}
-                >
-                  <div
-                    data-testid="workspace-editor-pane"
-                    style={{
-                      display: activeTab === "play_webgl" ? "none" : "block",
-                      flex: "1 1 58%",
-                      minWidth: 0,
-                      minHeight: 0,
-                      overflowY: "auto",
-                      padding: 14,
-                    }}
-                  >
-                  {/* TAB 1: INSPECTOR */}
-                  {activeTab === "inspector" && activeEntry && (
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "minmax(260px, 1fr) 260px",
-                        gap: 18,
-                        alignItems: "start",
-                      }}
-                    >
-                      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                        {/* Visual Form */}
-                        <div
-                          style={{
-                            background: "#15182b",
-                            padding: 12,
-                            borderRadius: 8,
-                            border: "1px solid #2b3154",
-                            display: "grid",
-                            gridTemplateColumns: "1fr 1fr",
-                            gap: 10,
-                            fontSize: 12,
-                          }}
-                        >
-                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                            Name
-                            <input
-                              type="text"
-                              value={activeEntry.cardDesc.name ?? ""}
-                              onChange={(e) =>
-                                void commitActiveCardUpdate(
-                                  { ...activeEntry.cardDesc, name: e.target.value },
-                                  `Renamed ${selectedCardKey}`
-                                )
-                              }
-                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
-                            />
-                          </label>
-
-                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                            Type
-                            <select
-                              value={(activeEntry.cardDesc.type ?? "MINION").toUpperCase()}
-                              onChange={(e) =>
-                                void commitActiveCardUpdate(
-                                  { ...activeEntry.cardDesc, type: e.target.value },
-                                  `Changed ${selectedCardKey} type`
-                                )
-                              }
-                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
-                            >
-                              {[
-                                "MINION",
-                                "SPELL",
-                                "WEAPON",
-                                "HERO",
-                                "HERO_POWER",
-                                "CLASS",
-                                "ENCHANTMENT",
-                                "ROGUE_CHOICE",
-                              ].map((t) => (
-                                <option key={t} value={t}>
-                                  {t}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                            Hero Class
-                            <input
-                              type="text"
-                              value={activeEntry.cardDesc.heroClass ?? "ANY"}
-                              onChange={(e) =>
-                                void commitActiveCardUpdate(
-                                  {
-                                    ...activeEntry.cardDesc,
-                                    heroClass: e.target.value.toUpperCase(),
-                                  },
-                                  `Updated ${selectedCardKey} heroClass`
-                                )
-                              }
-                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
-                            />
-                          </label>
-
-                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                            Mana Cost
-                            <input
-                              type="number"
-                              value={activeEntry.cardDesc.baseManaCost ?? 0}
-                              onChange={(e) =>
-                                void commitActiveCardUpdate(
-                                  {
-                                    ...activeEntry.cardDesc,
-                                    baseManaCost: Number(e.target.value),
-                                  },
-                                  `Updated ${selectedCardKey} baseManaCost`
-                                )
-                              }
-                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
-                            />
-                          </label>
-
-                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                            {isWeapon ? "Weapon Damage" : "Base Attack"}
-                            <input
-                              type="number"
-                              value={
-                                isWeapon
-                                  ? activeEntry.cardDesc.damage ?? 1
-                                  : activeEntry.cardDesc.baseAttack ?? 0
-                              }
-                              onChange={(e) =>
-                                void commitActiveCardUpdate(
-                                  {
-                                    ...activeEntry.cardDesc,
-                                    ...(isWeapon
-                                      ? { damage: Number(e.target.value) }
-                                      : { baseAttack: Number(e.target.value) }),
-                                  },
-                                  `Updated ${selectedCardKey} attack/damage`
-                                )
-                              }
-                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
-                            />
-                          </label>
-
-                          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                            {isWeapon ? "Weapon Durability" : "Base HP"}
-                            <input
-                              type="number"
-                              value={
-                                isWeapon
-                                  ? activeEntry.cardDesc.durability ?? 2
-                                  : activeEntry.cardDesc.baseHp ?? 1
-                              }
-                              onChange={(e) =>
-                                void commitActiveCardUpdate(
-                                  {
-                                    ...activeEntry.cardDesc,
-                                    ...(isWeapon
-                                      ? { durability: Number(e.target.value) }
-                                      : { baseHp: Number(e.target.value) }),
-                                  },
-                                  `Updated ${selectedCardKey} hp/durability`
-                                )
-                              }
-                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "5px 8px" }}
-                            />
-                          </label>
-
-                          <label
-                            style={{
-                              gridColumn: "1 / -1",
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 4,
-                            }}
-                          >
-                            Card Text (`description`)
-                            <textarea
-                              rows={2}
-                              value={activeEntry.cardDesc.description ?? ""}
-                              onChange={(e) =>
-                                void commitActiveCardUpdate(
-                                  { ...activeEntry.cardDesc, description: e.target.value },
-                                  `Updated ${selectedCardKey} description`
-                                )
-                              }
-                              style={{ background: "#0e101d", color: "#fff", border: "1px solid #323861", padding: "6px 8px" }}
-                            />
-                          </label>
-                        </div>
-
-                        {/* Scope-specific Interactive Rogue Encounter Builder */}
-                        {project.scope === "ROGUE_ENCOUNTER" && (
-                          <RogueEncounterBuilder
-                            projectId={project.id}
-                            headRevisionId={project.headRevisionId}
-                            cardsMap={cardsMap}
-                            encounterSpec={project.headRevision?.encounterSpec}
-                            onCommitEncounter={async ({
-                              cardsMap: nextCards,
-                              encounterSpec: nextEncounter,
-                              summary,
-                            }) => {
-                              const res = await fetch("/api/authoring/projects", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  operation: "commit_patch",
-                                  projectId: project.id,
-                                  expectedBaseRevisionId: project.headRevisionId,
-                                  proposedCardsMap: nextCards,
-                                  encounterSpec: nextEncounter,
-                                  summary,
-                                }),
-                              });
-                              const json = await res.json();
-                              if (res.status === 409 && json.conflict) {
-                                setActiveConflict(json.conflict);
-                                setActiveTab("tests_revisions");
-                                return;
-                              }
-                              if (res.ok && json.revision) {
-                                applyNewRevision(json.revision);
-                                setStatusBanner(
-                                  `Saved Rogue Encounter (Rev #${json.revision.revisionNumber})`
-                                );
-                              }
-                            }}
-                            onLaunchSeededEncounter={async (seed) => {
-                              setPreviewMode("live_match");
-                              setActiveTab("play_webgl");
-                              await fetch("/api/authoring/projects", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  operation: "start_match",
-                                  projectId: project.id,
-                                  expectedBaseRevisionId: project.headRevisionId,
-                                  mode: "ROGUE_ENCOUNTER",
-                                  scenario: { seed },
-                                }),
-                              });
-                            }}
-                          />
-                        )}
-
-                        {/* Canonical CardDesc JSON Editor (CodeMirror 6) */}
-                        <div
-                          style={{
-                            background: "#15182b",
-                            padding: 12,
-                            borderRadius: 8,
-                            border: "1px solid #2b3154",
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 8,
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                            }}
-                          >
-                            <strong style={{ fontSize: 12 }}>
-                              Canonical `CardDesc` JSON (`net.demilich.metastone.game.cards.desc.CardDesc`)
-                            </strong>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                try {
-                                  const parsed = JSON.parse(jsonDraft);
-                                  setJsonError(null);
-                                  void commitActiveCardUpdate(
-                                    parsed,
-                                    `Edited ${selectedCardKey} CardDesc JSON`
-                                  );
-                                } catch (e) {
-                                  setJsonError(e instanceof Error ? e.message : String(e));
-                                }
-                              }}
-                              style={{
-                                fontSize: 12,
-                                padding: "3px 10px",
-                                background: "#2a6f4e",
-                                color: "#fff",
-                                border: "1px solid #48a97b",
-                                borderRadius: 4,
-                              }}
-                            >
-                              Validate & Commit JSON
-                            </button>
-                          </div>
-                          {jsonError && (
-                            <div style={{ fontSize: 11, color: "#ff8a8a" }}>{jsonError}</div>
-                          )}
-                          <CodeMirrorEditor
-                            value={jsonDraft}
-                            onChange={setJsonDraft}
-                            language="json"
-                            height="310px"
-                            ariaLabel="Canonical CardDesc JSON editor"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Live CardDisplay Preview */}
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "center",
-                          gap: 10,
-                          background: "#15182b",
-                          padding: 14,
-                          borderRadius: 8,
-                          border: "1px solid #2b3154",
-                        }}
-                      >
-                        <strong style={{ fontSize: 12 }}>Live Card Preview</strong>
-                        <CardDisplay
-                          {...(activeEntry.cardDesc as Record<string, unknown>)}
-                          baseAttack={
-                            activeEntry.cardDesc.baseAttack ?? activeEntry.cardDesc.damage
-                          }
-                          baseHp={
-                            activeEntry.cardDesc.baseHp ?? activeEntry.cardDesc.durability
-                          }
-                        />
-                        <Link
-                          href={blocklyHref}
-                          style={{
-                            fontSize: 12,
-                            color: "#fab982",
-                            textDecoration: "underline",
-                          }}
-                        >
-                          Round-Trip in Blockly `/card-editor` →
-                        </Link>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB 2: SPREADSHEET BULK EDITOR */}
+  const tools = <details className={studio.tools}><summary aria-label="Open authoring tools">＋ Tools</summary><div>
+    {([["inspector","Card preview"],["script","Card code"],["spreadsheet","Spreadsheet"],["play_webgl","Playtest"],["tests_revisions","Tests & history"]] as const).map(([id,label]) =>
+      <button type="button" key={id} onClick={event => {if (id === "play_webgl" || id === "tests_revisions") {
+        setChatPrefill(id === "play_webgl" ? "Start a private playtest with this card." : "Write and run a test for this card.");
+      } else { setActiveTab(id); setWidgetOpen(true); }
+      event.currentTarget.closest("details")?.removeAttribute("open");}}>{label}</button>)}
+  </div></details>;
+  const widget = <div className={studio.widget}>
+    {Object.keys(cardsMap).length > 1 && <select aria-label="Current card" value={selectedCardKey} onChange={e=>setSelectedCardKey(e.target.value)}>{Object.entries(cardsMap).map(([key,entry])=><option key={key} value={key}>{entry.cardDesc.name || key}</option>)}</select>}
+    {activeTab === "inspector" && activeEntry && <LargeCardPreview card={activeEntry.cardDesc} entry={activeEntry} />}
+    {activeTab === "script" && activeEntry && (<CardScriptEditor key={projectId + "/" + selectedCardKey} projectId={projectId}
+                      cardKey={selectedCardKey} entry={activeEntry} revisionId={project.headRevisionId} onSaved={loadProject} />)}
                   {activeTab === "spreadsheet" && (
                     <SpreadsheetBulkEditor
                       projectId={project.id}
@@ -2021,40 +1267,8 @@ const AuthoringWorkspacePage: React.FC = () => {
                       </div>
                     </div>
                   )}
-                  </div>
 
-                  {/* PERSISTENT BATTLEFIELD SIDE-CANVAS (Never unmounts on tab switches!) */}
-                  <aside
-                    data-testid="persistent-battlefield-side-canvas"
-                    style={
-                      effectiveDockMode === "maximized"
-                        ? {
-                            flex: "1 1 100%",
-                            width: "100%",
-                            minHeight: 0,
-                            overflowY: "auto",
-                            padding: 14,
-                          }
-                        : effectiveDockMode === "docked"
-                        ? {
-                            flex: "0 0 42%",
-                            minWidth: 320,
-                            maxWidth: 540,
-                            minHeight: 0,
-                            borderLeft: "1px solid #262b47",
-                            background: "#0c0e19",
-                            overflowY: "auto",
-                            padding: 10,
-                          }
-                        : {
-                            order: -1,
-                            flexShrink: 0,
-                            padding: "8px 14px 0",
-                            background: "#0c0e19",
-                          }
-                    }
-                  >
-                    <UnityAuthoringEmbed
+    {activeTab === "play_webgl" && (<UnityAuthoringEmbed
                       ref={webglCanvasRef}
                       dockMode={effectiveDockMode}
                       onDockModeChange={handleDockModeChange}
@@ -2116,16 +1330,109 @@ const AuthoringWorkspacePage: React.FC = () => {
                           setSnapshots((prev) => [json.snapshot, ...prev]);
                         }
                       }}
-                    />
-                  </aside>
-                </div>
-              </div>
-            </Panel>
-          </Group>
-        </div>
-      </div>
-    </>
-  );
+                    />)}
+  </div>;
+  return <main className={studio.workspace}>
+    <Seo title={project.title + " | Spellsource Authoring"} />
+    <header className={studio.header}><Link href="/authoring">Spellsource</Link><span>{project.title}</span>
+      <details className={studio.projectMenu}><summary>Project options</summary><div>
+        <button disabled={togglingShare} onClick={()=>void handleToggleProjectSharing()}>{project.isShared ? "Stop sharing project source" : "Share project source and allow forks"}</button>
+        <button onClick={()=>void handleAddCardToRogueRun()}>Add to Rogue Run</button>
+      </div></details>
+    </header>
+    {statusBanner && <output className={studio.status}>{statusBanner}</output>}
+              <ChatPane
+                projectId={project.id}
+                threadId={resolvedThreadId || project.id}
+                threads={threads}
+                activeThreadId={resolvedThreadId || project.id}
+                onSelectThread={handleSelectThread}
+                onCreateThread={handleCreateThread}
+                onRenameThread={handleRenameThread}
+                onArchiveThread={handleArchiveThread}
+                savedProjects={savedProjects}
+                activeProjectId={project.id}
+                onSelectProject={(nextProjId) => {
+                  if (nextProjId && nextProjId !== project.id) {
+                    void router.push(`/authoring/${encodeURIComponent(nextProjId)}`);
+                  }
+                }}
+                tools={tools}
+                widget={widgetOpen ? <><button aria-label="Close tool" onClick={()=>setWidgetOpen(false)}>Close</button>{widget}</> : null}
+                dimetricView={dimetric2to1View}
+                styleSheetReference={lockedStyleSheetHash.trim()}
+                prefillPrompt={chatPrefill}
+                onPrefillConsumed={() => setChatPrefill(null)}
+                onWebglCommands={(cmds) => {
+
+                  setSideCanvasPreference("docked");
+                  for (const cmd of cmds) {
+                    if (
+                      typeof cmd.mode === "string" &&
+                      (cmd.mode === "card_preview" ||
+                        cmd.mode === "board_preview" ||
+                        cmd.mode === "vfx_preview" ||
+                        cmd.mode === "live_match")
+                    ) {
+                      setPreviewMode(cmd.mode);
+                    }
+                    if (cmd.action === "connect_authoring_match") {
+                      setPreviewMode("live_match");
+                    }
+                  }
+                  if (webglCanvasRef.current) {
+                    webglCanvasRef.current.dispatchBatch(cmds);
+                  } else {
+                    for (const cmd of cmds) {
+                      dispatchUnityBridgeCommand(cmd);
+                    }
+                  }
+                }}
+                onCardsPatched={() => {
+                  void loadProject();
+                }}
+                onAssignArtBadge={(badge) => {
+                  void handleAssignArtBadge(badge);
+                }}
+                onDeriveArtBadge={(badge) => {
+                  setChatPrefill(
+                    `Generate 4 variations of ${badge.badge}${
+                      dimetric2to1View ? " in 2:1 dimetric view" : ""
+                    }`
+                  );
+                }}
+                onArtGridReceived={(items) => {
+                  setArtGallery((prev) => {
+                    const existing = new Set(prev.map((p) => p.badge));
+                    const additions = items.filter(item => !existing.has(item.badge));
+                    return additions.length ? [...additions, ...prev] : prev;
+                  });
+                }}
+                onRestoreRevision={async (revId) => {
+                  const target = project.revisions?.find((r) => r.id === revId);
+                  if (!target) return;
+                  const res = await fetch("/api/authoring/projects", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      operation: "commit_patch",
+                      projectId: project.id,
+                      expectedBaseRevisionId: project.headRevisionId,
+                      proposedCardsMap: target.cardsMap,
+                      summary: `Restored cards from Rev #${target.revisionNumber}`,
+                    }),
+                  });
+                  const json = await res.json();
+                  if (res.ok && json.revision) applyNewRevision(json.revision);
+                }}
+                onOpenSnapshot={() => {
+                  setSideCanvasPreference("docked");
+                  setPreviewMode("live_match");
+                  setActiveTab("play_webgl");
+                }}
+
+              />
+  </main>;
 };
 
 export default function ProjectPage() {

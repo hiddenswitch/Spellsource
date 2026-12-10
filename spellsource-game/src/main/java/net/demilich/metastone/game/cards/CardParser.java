@@ -19,6 +19,10 @@ public class CardParser {
 
 	@SuppressWarnings("unchecked")
 	public CardCatalogueRecordImpl parseCard(ResourceInputStream resourceInputStream) throws IOException {
+		return parseCard(resourceInputStream, (id, source) -> {});
+	}
+
+	public CardCatalogueRecordImpl parseCard(ResourceInputStream resourceInputStream, java.util.function.BiConsumer<String, String> onParsed) throws IOException {
 		var inputStream = resourceInputStream.getInputStream();
 		ByteArrayOutputStream result = new ByteArrayOutputStream();
 		byte[] buffer = new byte[1024];
@@ -42,6 +46,7 @@ public class CardParser {
 			desc.setDescription(desc.getDescription().replaceAll("(</?[bi]>)|\\[x\\]", ""));
 		}
 
+		onParsed.accept(desc.getId(), input);
 		return new CardCatalogueRecordImpl(id, desc);
 	}
 }

@@ -641,6 +641,60 @@ public class AuthoringWorkspaceTests {
 			var migrateRes = flyway.migrate();
 			assertTrue(migrateRes.migrationsExecuted > 0, "Expected Flyway SQL migrations including V19 to execute");
 
+			try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password"); var st = conn.createStatement()) {
+				conn.setAutoCommit(false);
+				st.execute("""
+						insert into spellsource.cards(id, created_by, card_script, is_published)
+						values ('history_a','user-a-uuid-0001','{"baseManaCost":2}',true),
+						       ('history_b','user-a-uuid-0001','{"baseManaCost":3}',true)
+						""");
+				conn.commit();
+				try (var rs = st.executeQuery("select version from spellsource.content_clock")) {
+					assertTrue(rs.next());
+					assertEquals(2, rs.getInt(1));
+				}
+				st.execute("delete from spellsource.published_cards where id='history_a'");
+				st.execute("set constraints all immediate");
+				conn.rollback();
+				st.execute("delete from spellsource.published_cards where id='history_b'");
+				conn.commit();
+				try (var rs = st.executeQuery("""
+						select (select count(*) from spellsource.published_cards_at(2) where card_id like 'history_%'),
+						       (select count(*) from spellsource.published_cards_at(3) where card_id like 'history_%'),
+						       version from spellsource.content_clock
+						""")) {
+					assertTrue(rs.next());
+					assertEquals(2, rs.getInt(1));
+					assertEquals(1, rs.getInt(2));
+					assertEquals(3, rs.getInt(3));
+				}
+			}
+
+			try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password");
+			     var install = conn.prepareStatement("select spellsource.install_packaged_catalogue(?::jsonb)::text");
+			     var st = conn.createStatement()) {
+				conn.setAutoCommit(false);
+				install.setString(1, "{\"cards\":[{\"id\":\"old\"}]}");
+				try (var rs = install.executeQuery()) { assertTrue(rs.next()); assertEquals("1", rs.getString(1)); }
+				st.executeUpdate("update spellsource.content_clock set version=18446744073709551616");
+				install.setString(1, "{\"cards\":[{\"id\":\"new\"}]}");
+				for (int repeat = 0; repeat < 2; repeat++) {
+					try (var rs = install.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals("18446744073709551617", rs.getString(1));
+					}
+				}
+				try (var rs = st.executeQuery("""
+						select catalogue #>> '{cards,0,id}' from spellsource.packaged_catalogues
+						join spellsource.packaged_catalogue_versions using (digest)
+						where version <= 18446744073709551616 order by version desc limit 1
+						""")) {
+					assertTrue(rs.next());
+					assertEquals("old", rs.getString(1));
+				}
+				conn.rollback();
+			}
+
 			// Verify all 11 authoring_* tables have BOTH relrowsecurity AND relforcerowsecurity enabled!
 			try (Connection conn = DriverManager.getConnection(jdbcUrl, "admin", "password");
 			     PreparedStatement ps = conn.prepareStatement("""
@@ -658,7 +712,7 @@ public class AuthoringWorkspaceTests {
 					assertTrue(rs.getBoolean(2), "ENABLE ROW LEVEL SECURITY missing on " + tbl);
 					assertTrue(rs.getBoolean(3), "FORCE ROW LEVEL SECURITY missing on " + tbl);
 				}
-				assertEquals(11, tableCount, "Expected all 11 spellsource.authoring_* tables");
+				assertEquals(13, tableCount, "Expected all authoring tables including private playable content");
 			}
 
 			// Generate real 2048-bit RSA keypair and sync JWKS into auth.jwt_key
@@ -775,6 +829,44 @@ public class AuthoringWorkspaceTests {
 				assertTrue(commit2.getBoolean("applied"));
 				assertFalse(commit2.getBoolean("auto_merged"));
 				rev2Id = UUID.fromString(commit2.getString("new_revision_id"));
+				try (var publish = conn.prepareStatement("select spellsource.publish_authoring_revision(?,?,array['minion_pyro_adept'],?)")) {
+					publish.setObject(1, projectAId);
+					publish.setObject(2, rev2Id);
+					publish.setObject(3, UUID.randomUUID());
+					String first;
+					try (var rs = publish.executeQuery()) {
+						assertTrue(rs.next());
+						first = rs.getString(1);
+						assertNotNull(new JsonObject(first).getString("contentVersion"));
+					}
+					try (var rs = publish.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(first, rs.getString(1));
+					}
+				}
+
+
+				var beforeDependencies = conn.setSavepoint();
+				var references = new JsonObject().put("source", new JsonObject().put("cardDesc", new JsonObject()
+						.put("spell", new JsonObject().put("cards", new JsonArray().add("token")))))
+						.put("token", new JsonObject().put("cardDesc", new JsonObject().put("card", "source")
+								.put("spell", new JsonObject().put("class", "ScriptSpell").put("description", "effects.fire/onCast"))))
+						.put("implementation", new JsonObject().put("cardDesc", new JsonObject())
+								.put("scriptModule", new JsonObject().put("moduleId","effects.fire")));
+				var dependencyRevision = callCommitPatch(conn, projectAId, rev2Id, references);
+				try (var publish = conn.prepareStatement("select spellsource.publish_authoring_revision(?,?,array['source'],?)")) {
+					publish.setObject(1, projectAId);
+					publish.setObject(2, UUID.fromString(dependencyRevision.getString("new_revision_id")));
+					publish.setObject(3, UUID.randomUUID());
+					try (var rs = publish.executeQuery()) {
+						assertTrue(rs.next());
+						var receipt = new JsonObject(rs.getString(1));
+						assertEquals(Set.of("source","token","implementation"), receipt.getJsonObject("cardIds").fieldNames());
+						assertEquals(receipt.getJsonObject("cardIds").getString("implementation"),
+								receipt.getJsonObject("moduleIds").getString("effects.fire"));
+					}
+				}
+				conn.rollback(beforeDependencies);
 
 				// First concurrent edit off rev2: changes baseAttack -> 5 (advances HEAD to rev3)
 				JsonObject commit3 = callCommitPatch(conn, projectAId, rev2Id, new JsonObject()
@@ -814,8 +906,8 @@ public class AuthoringWorkspaceTests {
 					}
 				}
 
-				// Third edit referencing stale base rev2 and colliding on `baseAttack` -> MUST return structured CONFLICT!
-				JsonObject conflictRes = callCommitPatch(conn, projectAId, rev2Id, new JsonObject()
+				// A later write to baseAttack wins, preserving the independently edited description.
+				JsonObject lastWrite = callCommitPatch(conn, projectAId, rev2Id, new JsonObject()
 						.put("minion_pyro_adept", new JsonObject()
 								.put("cardDesc", new JsonObject()
 										.put("name", "Pyro Adept")
@@ -824,9 +916,17 @@ public class AuthoringWorkspaceTests {
 										.put("baseAttack", 9)
 										.put("baseHp", 4)
 										.put("description", "Vanilla."))));
-				assertFalse(conflictRes.getBoolean("applied"));
-				assertTrue(conflictRes.getJsonArray("conflicts_json").encode().contains("baseAttack"),
-						"Expected structured conflict on baseAttack: " + conflictRes.encode());
+				assertTrue(lastWrite.getBoolean("applied"));
+				rev4Id = UUID.fromString(lastWrite.getString("new_revision_id"));
+				try (var ps = conn.prepareStatement("select cards_map->'minion_pyro_adept'->'cardDesc' from spellsource.authoring_revisions where id=?")) {
+					ps.setObject(1, rev4Id);
+					try (var rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						var card = new JsonObject(rs.getString(1));
+						assertEquals(9, card.getInteger("baseAttack"));
+						assertEquals("Opener: Deal 2 damage.", card.getString("description"));
+					}
+				}
 
 				// Bulk Recode Batch: create -> apply -> revert (bit-exact restoration!)
 				UUID batchId;
@@ -918,6 +1018,42 @@ public class AuthoringWorkspaceTests {
 			}
 
 			// Both connections append to the same thread while the first holds its row lock.
+			try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password")) {
+				conn.setAutoCommit(false);
+				var snapshot = UUID.randomUUID();
+				try (var st = conn.prepareStatement("""
+						with cutoff as (update spellsource.content_clock set version=version+1 returning version),
+						release as (insert into spellsource.authoring_playable_content
+						  (version,project_id,revision_id,collection_version,entries)
+						  select version,?,?,version-1,'{}' from cutoff returning version)
+						insert into spellsource.authoring_game_snapshots
+						  (id,project_id,pinned_revision_id,created_by_sub,trace_json)
+						  select ?,?,?,'user-a-uuid-0001',jsonb_build_object('contentVersion',version::text) from release
+						""")) {
+					st.setObject(1, projectAId); st.setObject(2, rev2Id);
+					st.setObject(3, snapshot); st.setObject(4, projectAId); st.setObject(5, rev2Id);
+					st.executeUpdate();
+				}
+				conn.commit();
+				try (var link = conn.prepareStatement("select spellsource.set_snapshot_play_link(?,?) ->> 'token'")) {
+					link.setObject(1, snapshot);
+					link.setBoolean(2, true);
+					enterAuthoringAppTx(conn, tokenB);
+					assertThrows(SQLException.class, link::executeQuery);
+					conn.rollback();
+					enterAuthoringAppTx(conn, tokenA);
+					String original;
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); original = rs.getString(1); }
+					assertNotNull(original);
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); assertEquals(original, rs.getString(1)); }
+					link.setBoolean(2, false);
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); assertNull(rs.getString(1)); }
+					link.setBoolean(2, true);
+					try (var rs = link.executeQuery()) { assertTrue(rs.next()); assertNotEquals(original, rs.getString(1)); }
+					conn.rollback();
+				}
+			}
+
 			try (var first = DriverManager.getConnection(jdbcUrl, "admin", "password");
 			     var second = DriverManager.getConnection(jdbcUrl, "admin", "password")) {
 				first.setAutoCommit(false);

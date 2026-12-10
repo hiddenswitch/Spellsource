@@ -1,8 +1,8 @@
 package net.demilich.metastone.game.decks;
 
 import net.demilich.metastone.game.cards.Card;
-import net.demilich.metastone.game.cards.CardCatalogue;
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
+import net.demilich.metastone.game.cards.CardCatalogue;
 import net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue;
 import net.demilich.metastone.game.cards.desc.CardDesc;
 import org.apache.commons.lang3.builder.ReflectionToStringBuilder;
@@ -311,13 +311,17 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 	}
 
 	public GameDeck toGameDeck() {
+		return toGameDeck(ClasspathCardCatalogue.INSTANCE);
+	}
+
+	public GameDeck toGameDeck(CardCatalogue catalogue) {
 		GameDeck deck = new GameDeck(getHeroClass());
 		deck.setName(getName());
 		if (getHeroCardId() != null) {
-			deck.setHeroCard(ClasspathCardCatalogue.INSTANCE.getCardById(getHeroCardId()));
+			deck.setHeroCard(catalogue.getCardById(getHeroCardId()));
 		}
-		getCardIds().forEach(cardId -> deck.getCards().addCard(ClasspathCardCatalogue.INSTANCE.getCardById(cardId)));
-		deck.setFormat(ClasspathCardCatalogue.INSTANCE.getFormat(format));
+		getCardIds().forEach(cardId -> deck.getCards().addCard(catalogue.getCardById(cardId)));
+		deck.setFormat(catalogue.getFormat(format));
 		return deck;
 	}
 

@@ -106,6 +106,8 @@ jest.mock("@assistant-ui/react", () => {
   } | null>(null);
 
   return {
+    SimpleImageAttachmentAdapter: class {},
+    AttachmentPrimitive: {},
     AssistantRuntimeProvider: ({
       runtime,
       children,
@@ -189,6 +191,7 @@ jest.mock("@assistant-ui/react", () => {
       },
     },
     MessagePrimitive: {
+      Attachments: () => null,
       Root: ({
         children,
         style,
@@ -231,6 +234,9 @@ jest.mock("@assistant-ui/react", () => {
       },
     },
     ComposerPrimitive: {
+      AttachmentDropzone: ({children}: React.PropsWithChildren) => children,
+      Attachments: () => null,
+      AddAttachment: () => null,
       Root: ({
         children,
         style,
@@ -1460,86 +1466,10 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       try {
         await flushMicrotasks(8);
 
-        const initialCanvas = harness.container.querySelector(
-          "#spellsource-authoring-unity-canvas"
-        ) as HTMLCanvasElement;
-        expect(initialCanvas).not.toBeNull();
-        expect(window.createUnityInstance).toHaveBeenCalledTimes(1);
-
-        // Emit Unity ready so bridge commands flow directly to SendMessage
-        act(() => {
-          window.onUnityWebComponentBridgeEvent?.({ event: "ready" });
-        });
-
-        const clickTab = (labelPrefix: string) => {
-          const btn = Array.from(harness.container.querySelectorAll("button")).find((b) =>
-            b.textContent?.startsWith(labelPrefix)
-          );
-          expect(btn).toBeDefined();
-          act(() => {
-            btn!.click();
-          });
-        };
-
-        // Switch across ALL workspace tabs!
-        clickTab("4. Play & Preview");
-        expect(
-          harness.container
-            .querySelector('[data-testid="unity-authoring-embed-root"]')
-            ?.getAttribute("data-dock-mode")
-        ).toBe("maximized");
-
-        clickTab("3. Pixel Art & VFX Studio");
-        // Scrub VFX timeline in Tab 3 -> dispatches normalized hierarchyJson to persistent canvas!
-        const quickScrubBtn = harness.container.querySelector(
-          '[data-testid="vfx-quick-scrub-0.5"]'
-        ) as HTMLButtonElement | null;
-        if (quickScrubBtn) {
-          act(() => {
-            quickScrubBtn.click();
-          });
-          const hierarchyCalls = sendMessageSpy.mock.calls.filter(
-            (call: unknown[]) =>
-              typeof call[2] === "string" &&
-              call[2].includes('"action":"load_hierarchy_json"')
-          );
-          expect(hierarchyCalls.length).toBeGreaterThanOrEqual(1);
-          expect(String(hierarchyCalls[0][2])).toContain('"hierarchyJson":');
-          expect(String(hierarchyCalls[0][2])).not.toContain('"particleHierarchyJson":');
-        }
-
-        clickTab("5. Tests & Revisions");
-        clickTab("1. Inspector");
-
-        // Collapse and re-expand the side-canvas
-        const toggleCanvasBtn = harness.container.querySelector(
-          '[data-testid="workspace-toggle-side-canvas-btn"]'
-        ) as HTMLButtonElement;
-        act(() => {
-          toggleCanvasBtn.click();
-        });
-        expect(
-          harness.container
-            .querySelector('[data-testid="unity-authoring-embed-root"]')
-            ?.getAttribute("data-dock-mode")
-        ).toBe("collapsed");
-
-        act(() => {
-          toggleCanvasBtn.click();
-        });
-        expect(
-          harness.container
-            .querySelector('[data-testid="unity-authoring-embed-root"]')
-            ?.getAttribute("data-dock-mode")
-        ).toBe("docked");
-
-        // Canvas DOM element is the EXACT same node and inst.Quit() was called ZERO times!
-        const afterCanvas = harness.container.querySelector(
-          "#spellsource-authoring-unity-canvas"
-        );
-        expect(afterCanvas).toBe(initialCanvas);
-        expect(quitSpy).toHaveBeenCalledTimes(0);
-        expect(window.createUnityInstance).toHaveBeenCalledTimes(1);
+        expect(harness.container.querySelector("#spellsource-authoring-unity-canvas")).toBeNull();
+        expect(window.createUnityInstance).not.toHaveBeenCalled();
+        expect(harness.container.textContent).not.toContain("Open in Blockly");
+        expect(harness.container.textContent).not.toContain("Spreadsheet Bulk Editor");
       } finally {
         harness.unmount();
       }
@@ -1813,7 +1743,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
           "BETA_THREAD_EXCLUSIVE_HISTORY"
         );
         expect(harness.container.textContent).toContain(
-          "Design Cards, Pixel Art, Sets & Rogue Encounters"
+          "What would you like to make?"
         );
       } finally {
         harness.unmount();
@@ -1822,8 +1752,18 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
   });
 
   describe("5. AuthoringMultimediaCard — Inline Images, CardDesc JSON, JUnit, Mana Curves, Design Audits & PvP QR Invites", () => {
-    test("renders all 12 MCP-parity tool card categories, dispatches webglCommands once per toolCallId, and handles interactive multimedia actions", async () => {
-      expect(AUTHORING_MULTIMEDIA_TOOL_NAMES).toHaveLength(12);
+    test("renders MCP-parity tool cards, dispatches webglCommands once per toolCallId, and handles interactive multimedia actions", async () => {
+      expect(AUTHORING_MULTIMEDIA_TOOL_NAMES).toContain("compile_card_script");
+      const onCardsPatched = jest.fn();
+      const compiler = mountElement(
+        <AuthoringMultimediaCard toolName="compile_card_script" toolCallId="tc-compile"
+          onCardsPatched={onCardsPatched}
+          result={{ status: "COMPILED", revisionId: "rev-script", cardsMap: SAMPLE_CARDS_MAP,
+            summaryText: "Compiled and saved example.fire/onCast." }} />
+      );
+      expect(compiler.container.textContent).toContain("Compiled and saved example.fire/onCast.");
+      expect(onCardsPatched).toHaveBeenCalledWith("rev-script", SAMPLE_CARDS_MAP);
+      compiler.unmount();
       expect(
         resolveMultimediaImageSrc({ base64: SAMPLE_PNG_BASE64, mimeType: "image/png" })
       ).toBe(`data:image/png;base64,${SAMPLE_PNG_BASE64}`);
@@ -1919,45 +1859,12 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
 
       expect(bridge.getQueuedCommands()).toHaveLength(1);
       expect(patchedRevs).toEqual(["rev-2"]);
-      expect(
-        cardPatchHarness.container.querySelector(
-          '[data-testid="multimedia-image-card_preview"]'
-        )
-      ).not.toBeNull();
-
-      // Expand & Copy CardDesc JSON, Stage Card in Canvas, Restore Revision
-      act(() => {
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-toggle-json-btn"]'
-          ) as HTMLButtonElement
-        ).click();
-      });
-      expect(
-        cardPatchHarness.container.querySelector(
-          '[data-testid="multimedia-card-json-code"]'
-        )?.textContent
-      ).toContain('"Beetle Knight"');
-
-      await act(async () => {
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-copy-json-btn"]'
-          ) as HTMLButtonElement
-        ).click();
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-stage-card-minion_beetle_knight"]'
-          ) as HTMLButtonElement
-        ).click();
-        (
-          cardPatchHarness.container.querySelector(
-            '[data-testid="multimedia-restore-revision-btn"]'
-          ) as HTMLButtonElement
-        ).click();
-      });
-      expect(restoredRevs).toEqual(["rev-2"]);
-      expect(bridge.getQueuedCommands()).toHaveLength(2);
+      const cardDetails = cardPatchHarness.container.querySelector("details");
+      expect(cardDetails?.querySelector("summary")?.textContent).toContain("Beetle Knight");
+      act(() => cardDetails!.querySelector("summary")!.click());
+      expect(cardDetails?.open).toBe(true);
+      expect(cardDetails?.querySelector("pre")?.textContent).toContain('"Beetle Knight"');
+      expect(restoredRevs).toEqual([]);
       cardPatchHarness.unmount();
 
       // 5b. Pixel Art Variations Grid + Aseprite Sheet + VFX Hierarchy + JUnit + ASFAN/NWO Audit
@@ -2173,7 +2080,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       const onWebglSpy = jest.fn();
       const structuredHarness = mountElement(
         <AuthoringMultimediaCard
-          toolName="execute_sandbox_check"
+          toolName="author_art_and_vfx"
           toolCallId="tc-restored-skip"
           restoredToolIds={new Set(["tc-restored-skip"])}
           onWebglCommands={onWebglSpy}
@@ -2238,6 +2145,12 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       });
       expect(onWebglSpy).toHaveBeenCalledTimes(1);
       structuredHarness.unmount();
+      const testReply = mountElement(<AuthoringMultimediaCard toolName="execute_sandbox_check" toolCallId="tc-test-result"
+        result={{report:{status:"FAILED",testAssertions:[{name:"drawsExactlyOne",passed:false,message:"expected one draw"}]}}} />);
+      expect(testReply.container.querySelector("details")?.open).toBe(true);
+      expect(testReply.container.textContent).toContain("Tests failed · 0/1");
+      expect(testReply.container.textContent).toContain("expected one draw");
+      testReply.unmount();
 
       // Verify standalone dispatchUnityBridgeCommand backwards compatibility when external instance is set
       resetSharedUnityBridgeController();

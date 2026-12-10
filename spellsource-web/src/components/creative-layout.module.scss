@@ -323,11 +323,36 @@ h6:before { content: "######";  margin-right: 9px; }*/
  */
 .heroSpellsourceLogo {
   position: relative;
-  overflow-y: visible;
-  height: calc(100vh - 76px);
-  background-image: url("/static/assets/gradient-section-4.png");
-  background-size: 100% 100%;
+  overflow: hidden;
+  width: 100%;
+  height: clamp(320px, 46.31vw, calc(100vh - 76px));
+  background-color: #384560;
+  border-bottom: 3px solid #292536;
   padding: 0;
+}
+
+.heroWorldMap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  image-rendering: pixelated;
+  z-index: 1;
+}
+
+.heroWorldMapVignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 46% 42% at 50% 50%,
+    rgba(22, 20, 40, 0.42) 0%,
+    rgba(22, 20, 40, 0.14) 58%,
+    rgba(22, 20, 40, 0) 100%
+  );
 }
 
 .spellsourceLogo {
@@ -335,9 +360,12 @@ h6:before { content: "######";  margin-right: 9px; }*/
   left: 50%;
   transform: translate(-50%, -50%);
   position: absolute;
-  max-width: 90%;
+  z-index: 3;
+  max-width: min(84%, 600px);
   width: auto;
-  /*height: auto;*/
+  height: auto;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 10px 24px rgba(17, 15, 34, 0.72));
 }
 
 /**

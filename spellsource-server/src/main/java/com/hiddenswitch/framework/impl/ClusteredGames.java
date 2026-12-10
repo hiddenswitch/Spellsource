@@ -94,6 +94,8 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 		LOGGER.trace("createGameSession: creating game session for request {}", request);
 		Objects.requireNonNull(request.getGameId(), "Cannot create a game session without specifying a gameId.");
 
+		var contentVersion = SqlCachedCardCatalogue.currentContentVersion();
+		var matchCatalogue = SqlCachedCardCatalogue.atContentVersion(contentVersion);
 		var resumable = request.getConfigurations().stream().filter(Configuration::isBot).count() == 1;
 		var gameIdLong = Long.parseLong(request.getGameId());
 		try (var scope = openScope(vertx)) {
@@ -109,8 +111,8 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 				configuration.setPlayerAttributes(playerAttributes);
 
 				scope.fork(() -> {
-					var deckCollection = await(Legacy.getDeck(cardCatalogue, deckId, userId));
-					configuration.setDeck(ModelConversions.getGameDeck(userId, deckCollection, cardCatalogue));
+					var deckCollection = await(Legacy.getDeck(matchCatalogue, deckId, userId));
+					configuration.setDeck(ModelConversions.getGameDeck(userId, deckCollection, matchCatalogue));
 					deckCollection.getCollection().getPlayerEntityAttributesList().forEach(t -> playerAttributes.put(Attribute.valueOf(t.getAttribute().name()), t.getStringValue()));
 					return null;
 				});
@@ -134,8 +136,9 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 		var serverGameContext = new ServerGameContext(
 				request.getGameId(),
 				request.getConfigurations(),
-				cardCatalogue,
+				matchCatalogue,
 				this);
+		serverGameContext.getTrace().setContentVersion(contentVersion);
 		await(vertx.deployVerticle(serverGameContext, new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)));
 		GAMES_CREATED.increment();
 		return CreateGameSessionResponse.session(deploymentID(), serverGameContext);
@@ -182,16 +185,19 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 	}
 
 	private CreateGameSessionResponse createResumedSession(String gameId, String userId, short humanIndex, String humanDeckId, Trace trace) {
+		var matchCatalogue = trace.getContentVersion() == null ? cardCatalogue
+				: SqlCachedCardCatalogue.atContentVersion(trace.getContentVersion());
 		var configurations = new ArrayList<Configuration>();
 		for (var index = 0; index < 2; index++) {
-			var deck = new GameDeck(cardCatalogue, trace.getHeroClasses().get(index), trace.getDeckCardIds().get(index).getCardIds());
+			var deck = new GameDeck(matchCatalogue, trace.getHeroClasses().get(index), trace.getDeckCardIds().get(index).getCardIds());
 			if (index == humanIndex) deck.setDeckId(humanDeckId);
 			configurations.add(new Configuration().setPlayerId(index)
 					.setUserId(index == humanIndex ? userId : "resumed-bot-" + gameId)
 					.setBot(index != humanIndex).setNoActivityTimeout(index == humanIndex ? 0L : Games.getDefaultNoActivityTimeout())
 					.setDeck(deck));
 		}
-		var serverGameContext = new ServerGameContext(gameId, configurations, cardCatalogue, this);
+		var serverGameContext = new ServerGameContext(gameId, configurations, matchCatalogue, this);
+		serverGameContext.getTrace().setContentVersion(trace.getContentVersion());
 		if (trace.getMulligans() == null) {
 			if (!trace.getActions().isEmpty()) {
 				throw new IllegalStateException("trace has actions before its mulligan");

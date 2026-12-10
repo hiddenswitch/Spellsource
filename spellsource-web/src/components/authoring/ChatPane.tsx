@@ -1,3 +1,5 @@
+import dynamic from "next/dynamic";
+import studio from "./Studio.module.css";
 import React, {
   createContext,
   useCallback,
@@ -10,6 +12,8 @@ import React, {
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
+  AttachmentPrimitive,
+  SimpleImageAttachmentAdapter,
   MessagePrimitive,
   ThreadPrimitive,
   makeAssistantToolUI,
@@ -30,6 +34,24 @@ import ConversationSwitcherBar, {
 export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 
 const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
+
+const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
+const imageAttachments = new SimpleImageAttachmentAdapter();
+
+function AttachmentChip() {
+  return <AttachmentPrimitive.Root className={studio.attachment}>
+    <AttachmentPrimitive.unstable_Thumb /><AttachmentPrimitive.Name />
+    <AttachmentPrimitive.Remove aria-label="Remove image">×</AttachmentPrimitive.Remove>
+  </AttachmentPrimitive.Root>;
+}
+
+function PaletteReply({palettes}: {palettes: {name: string; preferred: boolean; colors: string[]}[]}) {
+  return <section aria-label="Palettes">{palettes.map(palette => <figure key={palette.name}>
+    <figcaption>{palette.name}{palette.preferred && " ★"}</figcaption>
+    <div className={studio.swatches}>{palette.colors.map((color, index) =>
+      <span key={index} style={{backgroundColor: color}} title={color} aria-label={color} />)}</div>
+  </figure>)}</section>;
+}
 
 const REGISTERED_MULTIMEDIA_TOOL_UIS = AUTHORING_MULTIMEDIA_TOOL_NAMES.map((name) =>
   makeAssistantToolUI<Record<string, unknown>, Record<string, unknown>>({
@@ -58,8 +80,12 @@ const UniversalMultimediaFallback: React.FC<{
   status?: { type: string };
 }> = ({ toolName, toolCallId, args, result, status }) => {
   const callbacks = useContext(ChatToolCallbacksContext);
+  if (toolName.startsWith("mastra_workspace_") || ["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source"].includes(toolName)) return null;
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
+  if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
+    return <PaletteReply palettes={typedResult.palettes} />;
+  }
   return (
     <AuthoringMultimediaCard
       toolName={toolName}
@@ -71,6 +97,19 @@ const UniversalMultimediaFallback: React.FC<{
     />
   );
 };
+
+function FirstMessage({projectId}: {projectId: string}) {
+  const aui = useAui();
+  useEffect(() => {
+    const key = "authoring-first-message:" + projectId;
+    const message = sessionStorage.getItem(key);
+    if (!message) return;
+    aui.composer().setText(message);
+    sessionStorage.removeItem(key);
+    aui.composer().send();
+  }, [aui, projectId]);
+  return null;
+}
 
 const ExternalPrefillInjector: React.FC<{
   prefillPrompt?: string | null;
@@ -102,7 +141,8 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   savedProjects?: AuthoringSavedProjectOption[];
   activeProjectId?: string;
   onSelectProject?: (projectId: string) => void | Promise<void>;
-  selectedModelId?: string;
+  tools?: React.ReactNode;
+  widget?: React.ReactNode;
   dimetricView?: boolean;
   styleSheetReference?: string;
   prefillPrompt?: string | null;
@@ -122,6 +162,16 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
     activeProjectId,
     onSelectProject,
   } = props;
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEffect(() => {
+    const preference = localStorage.getItem("spellsource-conversations-open");
+    setSidebarOpen(preference === null ? window.innerWidth >= 900 : preference === "true");
+  }, []);
+  const toggleConversations = () => {
+    localStorage.setItem("spellsource-conversations-open", String(!sidebarOpen));
+    setSidebarOpen(!sidebarOpen);
+  };
 
   // Fallback client-side multi-thread state when parent doesn't supply controlled handlers
   const [fallbackThreads, setFallbackThreads] = useState<AuthoringChatThreadSummary[]>(() =>
@@ -232,14 +282,9 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
     <div
       data-testid="authoring-chat-pane"
       data-active-thread-id={effectiveThreadId}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        background: "#111320",
-        color: "#e9ecf8",
-      }}
+      className={studio.layout} data-sidebar-open={sidebarOpen}
     >
+      <button className={studio.toggle} aria-label="Toggle conversations" aria-expanded={sidebarOpen} onClick={toggleConversations}>☰</button>
       <ConversationSwitcherBar
         threads={effectiveThreads}
         activeThreadId={effectiveThreadId}
@@ -324,7 +369,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   history,
   projectId,
   threadId,
-  selectedModelId,
+  tools, widget,
   dimetricView,
   styleSheetReference,
   prefillPrompt,
@@ -354,12 +399,12 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   );
 
   const requestOptions = useRef({
-    selectedModelId,
+
     dimetricView,
     styleSheetReference,
   });
   requestOptions.current = {
-    selectedModelId,
+
     dimetricView,
     styleSheetReference,
   };
@@ -371,7 +416,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
         body: () => ({
           projectId,
           threadId,
-          modelId: requestOptions.current.selectedModelId,
+
           dimetricView: requestOptions.current.dimetricView,
           styleSheetReference: requestOptions.current.styleSheetReference,
         }),
@@ -379,7 +424,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
     [projectId, threadId]
   );
 
-  const runtime = useChatRuntime({ transport, messages: history });
+  const runtime = useChatRuntime({ transport, messages: history, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(
     () => ({
@@ -411,6 +456,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   return (
     <ChatToolCallbacksContext.Provider value={callbacksValue}>
       <AssistantRuntimeProvider runtime={runtime}>
+        <FirstMessage projectId={projectId} />
         <ExternalPrefillInjector
           prefillPrompt={prefillPrompt}
           onConsumed={onPrefillConsumed}
@@ -419,140 +465,63 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
           <ToolUIComponent key={AUTHORING_MULTIMEDIA_TOOL_NAMES[idx]} />
         ))}
 
-        <ThreadPrimitive.Root
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            height: "100%",
-            background: "#111320",
-            color: "#e9ecf8",
-          }}
-        >
-          <ThreadPrimitive.Viewport
-            style={{
-              flex: 1,
-              overflowY: "auto",
-              padding: 14,
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-            }}
-          >
-            <ThreadPrimitive.Empty>
-              <div
-                style={{
-                  padding: 16,
-                  borderRadius: 8,
-                  background: "#171a2d",
-                  border: "1px solid #2b3052",
-                  fontSize: 13,
-                  lineHeight: 1.5,
-                }}
-              >
-                <div style={{ fontWeight: 600, marginBottom: 6, color: "#fab982" }}>
-                  Design Cards, Pixel Art, Sets &amp; Rogue Encounters
-                </div>
-                <div style={{ opacity: 0.85, fontSize: 12 }}>
-                  Try prompts like:
-                  <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
-                    <li>
-                      &ldquo;Design a 3-mana 3/4 Beetle Knight with Guard and Opener: Gain 3 Armor,
-                      verify it in the sandbox, and generate 4 pixel-art variations.&rdquo;
-                    </li>
-                    <li>
-                      &ldquo;Assign A2 to Beetle Knight and build an ember projectile VFX.&rdquo;
-                    </li>
-                    <li>
-                      &ldquo;Start a live match with Beetle Knight in my opening hand.&rdquo;
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </ThreadPrimitive.Empty>
+        <ThreadPrimitive.Root className={studio.thread}>
+          <ThreadPrimitive.Viewport className={studio.viewport}>
+            <ThreadPrimitive.Empty><h1>What would you like to make?</h1></ThreadPrimitive.Empty>
 
-            <ThreadPrimitive.Messages
-              components={{
-                UserMessage: () => (
-                  <MessagePrimitive.Root
-                    style={{
-                      alignSelf: "flex-end",
-                      maxWidth: "88%",
-                      background: "#283056",
-                      padding: "8px 12px",
-                      borderRadius: "10px 10px 2px 10px",
-                      fontSize: 13,
-                    }}
-                  >
-                    <MessagePrimitive.Parts />
-                  </MessagePrimitive.Root>
-                ),
-                AssistantMessage: () => (
-                  <MessagePrimitive.Root
-                    style={{
-                      alignSelf: "flex-start",
-                      maxWidth: "94%",
-                      background: "#171a2d",
-                      border: "1px solid #282e4f",
-                      padding: "10px 12px",
-                      borderRadius: "10px 10px 10px 2px",
-                      fontSize: 13,
-                    }}
-                  >
-                    <MessagePrimitive.Parts
-                      components={{
-                        tools: {
-                          Fallback: UniversalMultimediaFallback as never,
-                        },
-                      }}
-                    />
-                  </MessagePrimitive.Root>
-                ),
-              }}
-            />
+            <ThreadPrimitive.Messages components={conversationMessageComponents} />
+            {widget}
           </ThreadPrimitive.Viewport>
 
-          <ComposerPrimitive.Root
-            style={{
-              display: "flex",
-              gap: 8,
-              padding: 12,
-              borderTop: "1px solid #262b47",
-              background: "#151829",
-            }}
-          >
-            <ComposerPrimitive.Input
-              placeholder="Describe a card mechanic, assign A2, request 2:1 dimetric art, or steer a live match…"
-              rows={2}
-              style={{
-                flex: 1,
-                background: "#0f111d",
-                color: "#fff",
-                border: "1px solid #323861",
-                borderRadius: 6,
-                padding: "8px 10px",
-                fontSize: 13,
-                resize: "none",
-              }}
-            />
-            <ComposerPrimitive.Send
-              style={{
-                padding: "0 16px",
-                borderRadius: 6,
-                background: "#fab982",
-                color: "#131524",
-                border: "none",
-                fontWeight: 700,
-                fontSize: 13,
-                cursor: "pointer",
-              }}
-            >
-              Send
-            </ComposerPrimitive.Send>
-          </ComposerPrimitive.Root>
+          <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}>
+            <ComposerPrimitive.Attachments components={{Attachment: AttachmentChip}} />
+            <ComposerPrimitive.Input placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
+            <div>{tools}<ComposerPrimitive.AddAttachment aria-label="Attach reference image">Attach image</ComposerPrimitive.AddAttachment><ComposerPrimitive.Send aria-label="Send message">Send ↑</ComposerPrimitive.Send></div>
+          </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
     </ChatToolCallbacksContext.Provider>
   );
+};
+
+const conversationMessageComponents = {
+  UserMessage: () => (
+    <MessagePrimitive.Root
+      style={{
+        alignSelf: "flex-end",
+        maxWidth: "88%",
+        background: "#36383b",
+        padding: "8px 12px",
+        borderRadius: "10px 10px 2px 10px",
+        fontSize: 15,
+      }}
+    >
+      <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
+      <MessagePrimitive.Parts />
+    </MessagePrimitive.Root>
+  ),
+  AssistantMessage: () => (
+    <MessagePrimitive.Root
+      style={{
+        alignSelf: "flex-start",
+        maxWidth: "94%",
+        background: "transparent",
+        border: "none",
+        padding: "10px 12px",
+        borderRadius: "10px 10px 10px 2px",
+        fontSize: 15,
+      }}
+    >
+      <MessagePrimitive.Parts
+        components={{
+          Text: ({text}) => <ConversationMarkdown text={text} />,
+          tools: {
+            Fallback: UniversalMultimediaFallback as never,
+          },
+        }}
+      />
+    </MessagePrimitive.Root>
+  ),
 };
 
 export default ChatPane;

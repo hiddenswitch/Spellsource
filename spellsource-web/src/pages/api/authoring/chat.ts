@@ -149,7 +149,7 @@ export default async function authoringChatHandler(
     });
 
     const registry = getAuthoringModelRegistry();
-    const { choice, model } = registry.resolveModel(body.modelId);
+    const { choice, model } = registry.resolveModel();
     const sandboxClient = new KubernetesAuthoringSandboxClient({
       userSub,
       projectId,
@@ -160,6 +160,9 @@ export default async function authoringChatHandler(
     const tools = createAuthoringAgentTools({
       dimetricView: body.dimetricView === true,
       styleSheetReference: body.styleSheetReference,
+      attachedImageReference: uiMessages.filter(message => message.role === "user").flatMap(message => message.parts)
+        .filter(part => part.type === "file").map(part => part.url)
+        .filter(url => /^data:image\/(png|jpeg|webp);base64,/.test(url)).at(-1),
       userSub,
       projectId,
       threadId: thread.id,
@@ -221,7 +224,7 @@ export default async function authoringChatHandler(
       {
         requestContext,
         maxSteps: 16,
-        providerOptions,
+        providerOptions: { openai: { ...providerOptions.openai, reasoningEffort: "medium" } },
         onChunk: (chunk) => {
           replayBuffer.appendChunk(chunk as unknown as Record<string, unknown>);
         },
@@ -342,3 +345,5 @@ export default async function authoringChatHandler(
     res.status(500).json({ error: message });
   }
 }
+
+export const config = { api: { bodyParser: { sizeLimit: "14mb" } } };

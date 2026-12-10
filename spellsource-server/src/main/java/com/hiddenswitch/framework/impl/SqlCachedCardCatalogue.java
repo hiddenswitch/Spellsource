@@ -157,6 +157,62 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 		});
 	}
 
+	public static String currentContentVersion() {
+		return await(Environment.sqlClient().query(
+				"select version::text from spellsource.content_clock where singleton").execute())
+				.iterator().next().getString(0);
+	}
+
+	private static final com.github.benmanes.caffeine.cache.Cache<String, ListCardCatalogue> HISTORICAL_BASES =
+			com.github.benmanes.caffeine.cache.Caffeine.newBuilder().maximumSize(3).build();
+
+	public static PublishedCardCatalogue atContentVersion(String version) {
+		var client = Environment.sqlClient();
+		var digestRows = await(client.preparedQuery("""
+				select encode(digest, 'hex') from spellsource.packaged_catalogue_versions
+				where version <= $1::text::numeric order by version desc limit 1
+				""").execute(io.vertx.sqlclient.Tuple.of(version)));
+		if (digestRows.size() == 0) throw new IllegalStateException("Missing packaged catalogue at version " + version);
+		String digest = digestRows.iterator().next().getString(0);
+		String owner = Environment.getSpellsourceUserId();
+		var base = HISTORICAL_BASES.get(owner + ":" + digest, ignored -> {
+			var rows = await(client.preparedQuery("""
+					select catalogue from spellsource.packaged_catalogues where digest = decode($1,'hex')
+					""").execute(io.vertx.sqlclient.Tuple.of(digest)));
+			return new PackagedCardCatalogue(rows.iterator().next().getJsonObject(0), owner);
+		});
+		var catalogue = new PublishedCardCatalogue(base);
+		var rows = await(Environment.sqlClient().preparedQuery("""
+				with latest as (
+					select distinct on (card_id) card_id, version, created_by, card_script
+					from spellsource.published_card_history where version <= $1::text::numeric
+					order by card_id, version desc
+				)
+				select h.card_id, h.created_by, h.card_script,
+				       case when jsonb_typeof(p.entries -> c.card_key -> 'scriptModule') = 'object'
+				            then (p.entries -> c.card_key -> 'scriptModule') - 'source' end as module,
+				       p.result -> 'cardIds' as local_ids, coalesce(p.result -> 'moduleIds','{}'::jsonb) as module_ids
+				from latest h left join spellsource.publication_cards c using(card_id, version)
+				left join spellsource.authoring_publications p on p.request_id = c.publication_id
+				where h.card_script is not null order by h.card_id collate "C"
+				""").execute(io.vertx.sqlclient.Tuple.of(version)));
+		var descriptions = new ArrayList<CardDesc>();
+		for (var row : rows) {
+			String id = row.getString("card_id");
+			var json = row.getJsonObject("card_script").put("id", id);
+			var localIds = row.getJsonObject("local_ids");
+			if (localIds != null) catalogue.bind(id, json, row.getJsonObject("module"), localIds, row.getJsonObject("module_ids"));
+			var desc = json.mapTo(CardDesc.class);
+			if (desc.getAttributes() == null) desc.setAttributes(new AttributeMap());
+			desc.getAttributes().put(Attribute.CREATED_BY_USER_ID, row.getString("created_by"));
+			desc.getAttributes().put(Attribute.PUBLISHED, true);
+			desc.getAttributes().put(Attribute.ARCHIVED, false);
+			descriptions.add(desc);
+		}
+		catalogue.loadCards(descriptions);
+		return catalogue;
+	}
+
 	public void invalidateAllAndRefresh() {
 		if (!Thread.currentThread().isVirtual()) {
 			throw new IllegalStateException("must run in virtual");

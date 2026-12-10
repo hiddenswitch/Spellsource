@@ -3,6 +3,7 @@ import path from "node:path";
 import matter from "gray-matter";
 
 export const SPELLSOURCE_SKILL_NAMES = [
+  "author-card-code",
   "custom-mechanic-and-card",
   "live-playtest-and-rebalance",
   "new-hero-class",

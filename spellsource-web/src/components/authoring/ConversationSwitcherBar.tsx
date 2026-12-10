@@ -124,7 +124,7 @@ export const ConversationSwitcherBar: React.FC<ConversationSwitcherBarProps> = (
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 13 }}>Conversational Card & Art Architect</strong>
+          <strong style={{ fontSize: 13 }}>Conversations</strong>
           {savedProjects && savedProjects.length > 0 && onSelectProject && (
             <select
               aria-label="Switch saved authoring project"

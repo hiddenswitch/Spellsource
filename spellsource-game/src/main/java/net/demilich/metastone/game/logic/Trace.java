@@ -41,11 +41,46 @@ public class Trace implements Serializable, Cloneable {
 	private static final long serialVersionUID = 4L;
 	private long seed;
 	private int catalogueVersion;
+	private String contentVersion;
+
+	public String getContentVersion() {
+		return contentVersion;
+	}
+
+	private CardCatalogue catalogueForReplay() {
+		if (cardCatalogue != null) return cardCatalogue;
+		if (contentVersion != null) {
+			throw new IllegalStateException("Load the catalogue for content version " + contentVersion + " before replay");
+		}
+		return ClasspathCardCatalogue.INSTANCE;
+	}
+
+	public void setContentVersion(String contentVersion) {
+		this.contentVersion = contentVersion;
+	}
 	private List<String> heroClasses;
+	private List<String> startingHeroCardIds;
+
+	public List<String> getStartingHeroCardIds() {
+		return startingHeroCardIds;
+	}
+
+	public void setStartingHeroCardIds(List<String> ids) {
+		startingHeroCardIds = ids;
+	}
 	private List<DeckTrace> deckCardIds;
 	private String deckFormatName;
 	private List<String> deckFormatSets;
 	private List<String> secondPlayerBonusCards;
+	private List<String> ruleCards;
+
+	public List<String> getRuleCards() {
+		return ruleCards;
+	}
+
+	public void setRuleCards(List<String> ruleCards) {
+		this.ruleCards = ruleCards;
+	}
 	private List<MulliganTrace> mulligans;
 	private List<Integer> actions = new ArrayList<>();
 	private String id;
@@ -68,10 +103,13 @@ public class Trace implements Serializable, Cloneable {
 		deckFormatSets = deckFormat.getSetsList();
 		deckFormatName = deckFormat.getName();
 		secondPlayerBonusCards = deckFormat.getSecondPlayerBonusCardsList();
+		ruleCards = deckFormat.getRuleCardsList();
 		setHeroClasses(Arrays.asList(null, null));
+		startingHeroCardIds = new ArrayList<>(2);
 		setDeckCardIds(Arrays.asList(new DeckTrace().setPlayerId(0), new DeckTrace().setPlayerId(1)));
 		for (int i = 0; i < 2; i++) {
 			getHeroClasses().set(i, players[i].getHero().getHeroClass());
+			startingHeroCardIds.add(players[i].getHero().getSourceCard().getCardId());
 			var deck = players[i].getDeck();
 			int n = deck.size();
 			List<String> cardIds = new ArrayList<>(n);
@@ -133,7 +171,7 @@ public class Trace implements Serializable, Cloneable {
 	 */
 	@JsonIgnore
 	public GameContext replayContext(boolean skipLastAction, @Nullable Consumer<GameContext> beforeRequestActionHandler) {
-		return replayContext(skipLastAction, beforeRequestActionHandler, this.cardCatalogue == null ? ClasspathCardCatalogue.INSTANCE : this.cardCatalogue);
+		return replayContext(skipLastAction, beforeRequestActionHandler, catalogueForReplay());
 	}
 
 	/**
@@ -151,6 +189,7 @@ public class Trace implements Serializable, Cloneable {
 		AtomicInteger nextAction = new AtomicInteger();
 		GameContext gameContext = new GameContext();
 		restoreStartingStateTo(gameContext);
+		gameContext.getTrace().setContentVersion(contentVersion);
 
 		List<Integer> behaviourActions = actions;
 		if (skipLastAction) {
@@ -189,6 +228,8 @@ public class Trace implements Serializable, Cloneable {
 				deckFormat = context.getCardCatalogue().getFormat(deckFormatName);
 			} else {
 				deckFormat.setName(deckFormatName);
+				var pinnedFormat = context.getCardCatalogue().getFormat(deckFormatName);
+				if (pinnedFormat != null) deckFormat.setRuleCards(pinnedFormat.getRuleCards());
 			}
 		}
 
@@ -196,11 +237,18 @@ public class Trace implements Serializable, Cloneable {
 		if (getCatalogueVersion() == 1 && secondPlayerBonusCards == null) {
 			deckFormat.setSecondPlayerBonusCards(new String[]{"spell_the_coin"});
 		}
+		if (ruleCards != null) {
+			deckFormat = deckFormat.clone().setRuleCards(ruleCards.toArray(String[]::new));
+		}
 		context.setDeckFormat(deckFormat);
 
 		if (heroClasses != null && deckCardIds != null) {
-			context.setPlayer(0, new Player(DeckCreateRequest.fromCardIds(heroClasses.get(0), deckCardIds.get(0).getCardIds()).withFormat(deckFormatName).toGameDeck(), "Player 0", context.getCardCatalogue()));
-			context.setPlayer(1, new Player(DeckCreateRequest.fromCardIds(heroClasses.get(1), deckCardIds.get(1).getCardIds()).withFormat(deckFormatName).toGameDeck(), "Player 1", context.getCardCatalogue()));
+			for (int i = 0; i < 2; i++) {
+				var deck = DeckCreateRequest.fromCardIds(heroClasses.get(i), deckCardIds.get(i).getCardIds())
+						.withFormat(deckFormatName);
+				if (startingHeroCardIds != null) deck.withHeroCardId(startingHeroCardIds.get(i));
+				context.setPlayer(i, new Player(deck.toGameDeck(context.getCardCatalogue()), "Player " + i, context.getCardCatalogue()));
+			}
 		} else if (heroClasses != null) {
 			context.setPlayer(0, new Player(heroClasses.get(0), context.getCardCatalogue()));
 			context.setPlayer(1, new Player(heroClasses.get(1), context.getCardCatalogue()));
@@ -355,7 +403,7 @@ public class Trace implements Serializable, Cloneable {
 	 */
 	@JsonIgnore
 	public List<String> replayWithLogs() {
-		return replayWithLogs(this.cardCatalogue == null ? ClasspathCardCatalogue.INSTANCE : this.cardCatalogue);
+		return replayWithLogs(catalogueForReplay());
 	}
 
 	/**

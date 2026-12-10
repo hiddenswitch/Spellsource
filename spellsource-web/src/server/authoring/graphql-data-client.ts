@@ -27,7 +27,7 @@ import type {
   SnapshotCompatibilityMode,
   TestsMap,
 } from "../../lib/authoring-types";
-import { threeWayMergeCardsMap } from "../../lib/card-consistency";
+import { mergeCardEdits } from "../../lib/card-consistency";
 import { getBuiltInCatalogueCards } from "./core/catalogue-loader";
 import { applyProjectStatePatches } from "./core/rfc6902-patch";
 import type { UsageLedgerEvent } from "./quotas";
@@ -36,6 +36,16 @@ export interface AuthoringUserAuth {
   userSub: string;
   accessToken: string;
   email?: string;
+}
+
+function normalizeLegacyTestEntries(revision: AuthoringRevision): AuthoringRevision {
+  const stray = revision.cardsMap?.tests_map;
+  if (!stray || stray.cardDesc || typeof stray !== "object") return revision;
+  const tests = Object.entries(stray);
+  if (!tests.every(([key, item]) => item && item.testKey === key && typeof item.source === "string")) return revision;
+  const cardsMap = {...revision.cardsMap};
+  delete cardsMap.tests_map;
+  return {...revision, cardsMap, testsMap: {...Object.fromEntries(tests), ...revision.testsMap}};
 }
 
 export interface CommitProjectPatchInput {
@@ -157,13 +167,21 @@ interface LocalTenantStore {
   liveMatches: Map<string, PlayableMatchSnapshot>;
 }
 
-const localStoresByTenant = new Map<string, LocalTenantStore>();
-const localPublishedCatalogue = new Map<string, AuthoringCardDesc>();
-const localInvitesById = new Map<string, MatchInviteRecord>();
-const localMatchesBySessionId = new Map<
-  string,
-  { ownerSub: string; snapshot: PlayableMatchSnapshot; discoverPool?: string[] }
->();
+// Next builds a separate module graph for each API route. All routes served by
+// this development process must see the same tenant stores.
+function createLocalAuthoringStore() {
+  return {
+    localStoresByTenant: new Map<string, LocalTenantStore>(),
+    localPublishedCatalogue: new Map<string, AuthoringCardDesc>(),
+    localInvitesById: new Map<string, MatchInviteRecord>(),
+    localMatchesBySessionId: new Map<string, { ownerSub: string; snapshot: PlayableMatchSnapshot; discoverPool?: string[] }>(),
+  };
+}
+const processState = globalThis as typeof globalThis & {
+  spellsourceLocalAuthoring?: ReturnType<typeof createLocalAuthoringStore>;
+};
+const { localStoresByTenant, localPublishedCatalogue, localInvitesById, localMatchesBySessionId } =
+  processState.spellsourceLocalAuthoring ??= createLocalAuthoringStore();
 
 export function getLocalPublishedCardsOverlay(): Record<string, AuthoringCardDesc> {
   return Object.fromEntries(localPublishedCatalogue.entries());
@@ -427,6 +445,78 @@ export function createStarterCardsForScope(
  * `Bearer ${accessToken}` so PostgreSQL `FORCE ROW LEVEL SECURITY` (`auth.verify_jwt`)
  * is enforced on every transaction.
  */
+const PLAYABLE_MATCH_FIELDS = `sessionId
+            gameId
+            playerKey
+            playerSecret
+            activeRevisionId
+            turnNumber
+            activePlayerId
+            gameOver {
+              localPlayerWon
+              winningPlayerId
+            }
+            gameState {
+              isLocalPlayerTurn
+              turnNumber
+              turnState
+              entities {
+                id
+                cardId
+                name
+                description
+                cardType
+                entityType
+                owner
+                manaCost
+                baseManaCost
+                attack
+                baseAttack
+                hp
+                baseHp
+                maxHp
+                armor
+                mana
+                maxMana
+                playable
+                taunt
+                location {
+                  zone
+                  player
+                  index
+                }
+                art {
+                  sprite {
+                    named
+                  }
+                }
+              }
+            }
+            actions {
+              all {
+                action
+                actionType
+                sourceId
+                description
+                choices {
+                  action
+                  actionType
+                  sourceId
+                  description
+                  targetKeyToActions {
+                    action
+                    target
+                    friendlyBattlefieldIndex
+                  }
+                }
+                targetKeyToActions {
+                  action
+                  target
+                  friendlyBattlefieldIndex
+                }
+              }
+            }`;
+
 export class AuthoringGraphQLDataClient {
   public readonly endpoint: string;
   private readonly auth: AuthoringUserAuth;
@@ -737,11 +827,11 @@ export class AuthoringGraphQLDataClient {
       const activeThreads = (threads?.nodes ?? []).filter((t) => !t.isArchived);
       return {
         ...rest,
+        headRevision: rest.headRevision ? normalizeLegacyTestEntries(rest.headRevision) : rest.headRevision,
         threads: activeThreads,
         chatThread: activeThreads[0],
         revisions:
-          revisionsConn?.nodes ??
-          (rest.headRevision ? [rest.headRevision] : []),
+          (revisionsConn?.nodes ?? (rest.headRevision ? [rest.headRevision] : [])).map(normalizeLegacyTestEntries),
       };
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
@@ -769,7 +859,8 @@ export class AuthoringGraphQLDataClient {
     try {
       const cardsPatch =
         input.patches && input.patches.length > 0
-          ? input.patches
+          ? input.patches.filter(patch => !/^\/(tests_map|testsMap|encounter_spec|encounterSpec)(\/|$)/.test(patch.path))
+              .map(patch => ({...patch, path: patch.path.replace(/^\/cardsMap\//, "/cards_map/")}))
           : input.proposedCardsMap ?? [];
       const data = await this.executeGraphQL<{
         commitProjectPatch: {
@@ -853,7 +944,7 @@ export class AuthoringGraphQLDataClient {
       if (!revData.authoringRevisionById) {
         throw new Error(`Committed revision ${res.newRevisionId} not found`);
       }
-      return { ok: true, revision: revData.authoringRevisionById };
+      return { ok: true, revision: normalizeLegacyTestEntries(revData.authoringRevisionById) };
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
@@ -862,45 +953,24 @@ export class AuthoringGraphQLDataClient {
         throw new Error(`Project ${input.projectId} not found for current user.`);
       }
       const headRev = store.revisions.get(project.headRevisionId)!;
-      const baseRev =
-        store.revisions.get(input.expectedBaseRevisionId) ?? headRev;
-
-      const patchedState =
-        input.patches && input.patches.length > 0 && !input.proposedCardsMap
-          ? applyProjectStatePatches(
-              {
-                cardsMap: baseRev.cardsMap,
-                encounterSpec: baseRev.encounterSpec ?? null,
-                testsMap: baseRev.testsMap ?? {},
-              },
-              input.patches
-            )
-          : null;
-
-      const proposedCardsMap: CardsMap = input.proposedCardsMap
-        ? JSON.parse(JSON.stringify(input.proposedCardsMap))
-        : patchedState
-        ? patchedState.cardsMap
-        : JSON.parse(JSON.stringify(baseRev.cardsMap));
-
-      let finalCardsMap = proposedCardsMap;
-      let mergeParentRevisionId: string | null = null;
-
-      if (project.headRevisionId !== input.expectedBaseRevisionId) {
-        const merged = threeWayMergeCardsMap({
-          projectId: project.id,
-          expectedBaseRevisionId: input.expectedBaseRevisionId,
-          actualHeadRevisionId: project.headRevisionId,
-          baseCardsMap: baseRev.cardsMap,
-          headCardsMap: headRev.cardsMap,
-          proposedCardsMap,
-        });
-        if (!merged.ok) {
-          return { ok: false, conflict: merged.conflict };
-        }
-        finalCardsMap = merged.mergedCardsMap;
-        mergeParentRevisionId = input.expectedBaseRevisionId;
+      const baseRev = store.revisions.get(input.expectedBaseRevisionId);
+      if (!baseRev || baseRev.projectId !== project.id) {
+        throw new Error("Expected base revision not found in project");
       }
+      const patchedState = input.patches?.length
+        ? applyProjectStatePatches(
+            {
+              cardsMap: headRev.cardsMap,
+              encounterSpec: headRev.encounterSpec ?? null,
+              testsMap: headRev.testsMap ?? {},
+            },
+            input.patches
+          )
+        : null;
+      const finalCardsMap = patchedState?.cardsMap ?? (input.proposedCardsMap
+        ? mergeCardEdits(baseRev.cardsMap, { ...baseRev.cardsMap, ...input.proposedCardsMap }, headRev.cardsMap)
+        : headRev.cardsMap);
+      const mergeParentRevisionId = headRev.id === baseRev.id ? null : baseRev.id;
 
       const now = new Date().toISOString();
       const newRev: AuthoringRevision = {
@@ -920,7 +990,7 @@ export class AuthoringGraphQLDataClient {
             ? patchedState.encounterSpec
             : headRev.encounterSpec,
         testsMap:
-          input.testsMap ??
+          (input.testsMap ? {...headRev.testsMap, ...input.testsMap} : undefined) ??
           (patchedState ? patchedState.testsMap : headRev.testsMap),
         validationStatus: "PENDING",
         createdAt: now,
@@ -1575,6 +1645,16 @@ export class AuthoringGraphQLDataClient {
     compatibilityMode?: SnapshotCompatibilityMode;
   }): Promise<AuthoringLiveSession> {
     try {
+      const scenario = params.scenario ? { ...params.scenario } : undefined;
+      if (scenario) {
+        for (const seat of ["player0","player1"]) {
+          const player = scenario[seat] as Record<string, unknown> | undefined;
+          if (Array.isArray(player?.boardCardIds)) {
+            const {boardCardIds, ...spec} = player;
+            scenario[seat] = {...spec, boardMinions: spec.boardMinions ?? boardCardIds.map(cardId => ({cardId}))};
+          }
+        }
+      }
       const data = await this.executeGraphQL<{
         startAuthoringMatch: {
           sessionId: string;
@@ -1602,7 +1682,7 @@ export class AuthoringGraphQLDataClient {
             projectId: params.projectId,
             revisionId: params.revisionId,
             mode: params.mode,
-            ...(params.scenario ? { scenario: params.scenario } : {}),
+            ...(scenario ? { scenario } : {}),
             ...(params.fromSnapshotId ? { fromSnapshotId: params.fromSnapshotId } : {}),
             ...(params.compatibilityMode ? { compatibilityMode: params.compatibilityMode } : {}),
           },
@@ -2276,6 +2356,8 @@ export class AuthoringGraphQLDataClient {
 
   async setProjectStyleConfig(params: {
     projectId: string;
+    title?: string;
+    isArchived?: boolean;
     defaultStyleSheetArtHash?: string | null;
     defaultPaletteHexes?: string[];
   }): Promise<AuthoringProject> {
@@ -2309,7 +2391,11 @@ export class AuthoringGraphQLDataClient {
           input: {
             id: params.projectId,
             authoringProjectPatch: {
-              defaultStyleSheetArtHash: params.defaultStyleSheetArtHash ?? null,
+              ...(params.title !== undefined ? { title: params.title } : {}),
+              ...(params.isArchived !== undefined ? { isArchived: params.isArchived } : {}),
+              ...(params.defaultStyleSheetArtHash !== undefined
+                ? { defaultStyleSheetArtHash: params.defaultStyleSheetArtHash }
+                : {}),
               ...(params.defaultPaletteHexes
                 ? { defaultPaletteHexes: params.defaultPaletteHexes }
                 : {}),
@@ -2325,7 +2411,15 @@ export class AuthoringGraphQLDataClient {
       if (!proj) {
         throw new Error("Project not found");
       }
-      proj.defaultStyleSheetArtHash = params.defaultStyleSheetArtHash ?? undefined;
+      if (params.title !== undefined && params.title.trim()) {
+        proj.title = params.title.trim();
+      }
+      if (params.isArchived !== undefined) {
+        proj.isArchived = params.isArchived;
+      }
+      if (params.defaultStyleSheetArtHash !== undefined) {
+        proj.defaultStyleSheetArtHash = params.defaultStyleSheetArtHash ?? undefined;
+      }
       if (params.defaultPaletteHexes) {
         proj.defaultPaletteHexes = params.defaultPaletteHexes;
       }
@@ -2477,6 +2571,14 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async startSharedSnapshotMatch(token: string): Promise<PlayableMatchSnapshot> {
+    const data = await this.executeGraphQL<{ startSharedSnapshotMatch: PlayableMatchSnapshot }>(
+      `mutation PlaySnapshot($token: String!) { startSharedSnapshotMatch(token: $token) { ${PLAYABLE_MATCH_FIELDS} } }`,
+      { token }, true
+    );
+    return data.startSharedSnapshotMatch;
+  }
+
   async startSharedAuthoringMatch(params: {
     projectId?: string | null;
     cardKey: string;
@@ -2487,77 +2589,7 @@ export class AuthoringGraphQLDataClient {
       }>(
         `mutation StartSharedAuthoringMatch($projectId: String, $cardKey: String!) {
           startSharedAuthoringMatch(projectId: $projectId, cardKey: $cardKey) {
-            sessionId
-            gameId
-            playerKey
-            playerSecret
-            activeRevisionId
-            turnNumber
-            activePlayerId
-            gameOver {
-              localPlayerWon
-              winningPlayerId
-            }
-            gameState {
-              isLocalPlayerTurn
-              turnNumber
-              turnState
-              entities {
-                id
-                cardId
-                name
-                description
-                cardType
-                entityType
-                owner
-                manaCost
-                baseManaCost
-                attack
-                baseAttack
-                hp
-                baseHp
-                maxHp
-                armor
-                mana
-                maxMana
-                playable
-                taunt
-                location {
-                  zone
-                  player
-                  index
-                }
-                art {
-                  sprite {
-                    named
-                  }
-                }
-              }
-            }
-            actions {
-              all {
-                action
-                actionType
-                sourceId
-                description
-                choices {
-                  action
-                  actionType
-                  sourceId
-                  description
-                  targetKeyToActions {
-                    action
-                    target
-                    friendlyBattlefieldIndex
-                  }
-                }
-                targetKeyToActions {
-                  action
-                  target
-                  friendlyBattlefieldIndex
-                }
-              }
-            }
+${PLAYABLE_MATCH_FIELDS}
           }
         }`,
         {
@@ -2865,96 +2897,56 @@ export class AuthoringGraphQLDataClient {
   async publishProjectCards(params: {
     projectId: string;
     cardKeys?: string[];
-  }): Promise<{ publishedCards: SavedCardRecord[]; errors: Record<string, string[]> }> {
+    requestId?: string;
+    revisionId?: string;
+  }): Promise<{ publishedCards: SavedCardRecord[]; errors: Record<string, string[]>; contentVersion?: string }> {
     const project = await this.getProject(params.projectId);
-    if (!project || !project.headRevision) {
-      throw new Error(`Project ${params.projectId} not found`);
-    }
-    const cardsMap = project.headRevision.cardsMap;
-    const targetKeys =
-      params.cardKeys && params.cardKeys.length > 0
-        ? params.cardKeys
-        : Object.keys(cardsMap);
-
-    const publishedCards: SavedCardRecord[] = [];
+    if (!project?.headRevision) throw new Error(`Project ${params.projectId} not found`);
+    const revision = !params.revisionId || params.revisionId === project.headRevision.id
+      ? project.headRevision : project.revisions?.find(rev => rev.id === params.revisionId);
+    if (!revision) throw new Error("The selected project revision is unavailable. Reload the editor before publishing.");
+    const cards = revision.cardsMap;
+    const keys = [...new Set(params.cardKeys?.length ? params.cardKeys : Object.keys(cards))];
     const errors: Record<string, string[]> = {};
+    for (const key of keys) {
+      if (!Object.hasOwn(cards, key)) errors[key] = [`Card '${key}' does not exist in project.`];
+    }
+    if (!keys.length || Object.keys(errors).length) return { publishedCards: [], errors };
 
-    for (const cardKey of targetKeys) {
-      const entry = cardsMap[cardKey];
-      if (!entry) {
-        errors[cardKey] = [`Card '${cardKey}' does not exist in project.`];
-        continue;
+    let receipt: { contentVersion: string; cardIds: Record<string, string> } | undefined;
+    try {
+      const data = await this.executeGraphQL<{ publishAuthoringRevision: { json: NonNullable<typeof receipt> } }>(
+        `mutation PublishAuthoringRevision($input: PublishAuthoringRevisionInput!) {
+          publishAuthoringRevision(input: $input) { json }
+        }`,
+        { input: { projectId: project.id, revisionId: revision.id, cardKeys: keys,
+          requestId: params.requestId ?? randomUUID() } }
+      );
+      receipt = data.publishAuthoringRevision.json;
+      if (!receipt?.contentVersion || keys.some((key) => !receipt?.cardIds[key])) {
+        throw new Error("Missing publication receipt");
       }
-      const descWithId: AuthoringCardDesc = {
-        ...entry.cardDesc,
-        id: entry.cardDesc.id || cardKey,
-      };
-
-      try {
-        const putRes = await this.executeGraphQL<{
-          putCard: { cardId: string; editableCardId: string; cardScriptErrors: string[] };
-        }>(
-          `mutation PutAuthoringCard($input: PutCardInput!) {
-            putCard(input: $input) {
-              cardId
-              editableCardId
-              cardScriptErrors
-            }
-          }`,
-          {
-            input: {
-              editableCardId: cardKey,
-              source: JSON.stringify(descWithId),
-            },
-          }
-        );
-        if ((putRes.putCard.cardScriptErrors ?? []).length > 0) {
-          errors[cardKey] = putRes.putCard.cardScriptErrors;
-          continue;
-        }
-        await this.executeGraphQL(
-          `mutation PublishAuthoringCard($cardId: String!) {
-            publishCard(input: { cardId: $cardId }) {
-              clientMutationId
-            }
-          }`,
-          { cardId: putRes.putCard.cardId }
-        );
-        const rec: SavedCardRecord = {
-          cardId: putRes.putCard.cardId,
-          editableCardId: putRes.putCard.editableCardId,
-          ownerSub: this.auth.userSub,
-          published: true,
-          cardDesc: descWithId,
-          updatedAt: new Date().toISOString(),
-        };
-        publishedCards.push(rec);
-        localPublishedCatalogue.set(rec.cardId, descWithId);
-      } catch (error) {
-        if (!this.canFallbackOffline(error)) throw error;
-        const store = getLocalTenantStore(this.auth.userSub);
-        const now = new Date().toISOString();
-        const cardId = descWithId.id || cardKey;
-        const editableRec: SavedCardRecord = {
-          cardId,
-          editableCardId: cardKey,
-          ownerSub: this.auth.userSub,
-          published: false,
-          cardDesc: descWithId,
-          updatedAt: now,
-        };
-        const pubRec: SavedCardRecord = {
-          ...editableRec,
-          published: true,
-        };
-        store.editableCards.set(cardId, editableRec);
-        store.publishedCards.set(cardId, pubRec);
-        localPublishedCatalogue.set(cardId, descWithId);
-        publishedCards.push(pubRec);
+    } catch (error) {
+      if (!this.canFallbackOffline(error) || !getLocalTenantStore(this.auth.userSub).projects.has(project.id)) {
+        throw error;
       }
     }
-
-    return { publishedCards, errors };
+    const now = new Date().toISOString();
+    const publishedCards = (receipt ? Object.keys(receipt.cardIds) : keys).map((key) => {
+      const cardId = receipt?.cardIds[key] ?? (cards[key].cardDesc.id || key);
+      const record: SavedCardRecord = {
+        cardId, editableCardId: key, ownerSub: project.ownerSub, published: true,
+        cardDesc: { ...cards[key].cardDesc, id: cardId }, updatedAt: now,
+      };
+      if (!receipt) {
+        const store = getLocalTenantStore(this.auth.userSub);
+        store.editableCards.set(cardId, { ...record, published: false });
+        store.publishedCards.set(cardId, record);
+        localPublishedCatalogue.set(cardId, record.cardDesc);
+      }
+      return record;
+    });
+    return { publishedCards, errors, contentVersion: receipt?.contentVersion };
   }
 
   async createConstructedDeck(params: {

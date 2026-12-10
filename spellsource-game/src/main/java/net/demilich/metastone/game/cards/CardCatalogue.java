@@ -22,6 +22,10 @@ import java.util.stream.Stream;
  * A place that stores {@link CardCatalogueRecordImpl} records that were generated from the "cards" Java package.
  */
 public interface CardCatalogue {
+	default net.demilich.metastone.game.scripting.CardScriptRegistry scriptRegistry() {
+		return net.demilich.metastone.game.scripting.CardScriptRegistry.active();
+	}
+
 	String[] DEFAULT_RULE_CARDS = new String[]{
 			"enchantment_constructed_rules",
 			"enchantment_rule_mana",

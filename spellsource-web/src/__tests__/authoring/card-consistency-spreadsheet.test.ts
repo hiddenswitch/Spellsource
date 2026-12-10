@@ -7,7 +7,7 @@ import {
   buildBatchRevertPatches,
   countRowsNeedingLlmRecode,
   stageSpreadsheetRowEdit,
-  threeWayMergeCardsMap,
+  mergeCardEdits,
   validateAndNormalizeCardDesc,
   type StagedSpreadsheetEditMap,
 } from "../../lib/card-consistency";
@@ -207,60 +207,24 @@ describe("Keyword-to-CardDesc consistency & spreadsheet dirty-row staging", () =
       expect(revertedCardsMap.minion_gamma).toBeUndefined();
       expect(revertedCardsMap.minion_untouched.cardDesc.baseHp).toBe(7);
 
-      // Verify 3-way CAS merge: disjoint fields auto-merge; overlapping field returns RevisionConflictPayload
-      const cleanMerge = threeWayMergeCardsMap({
-        projectId: "proj-1",
-        expectedBaseRevisionId: "rev-1",
-        actualHeadRevisionId: "rev-2",
-        baseCardsMap,
-        headCardsMap: {
-          ...baseCardsMap,
-          minion_alpha: {
-            ...baseCardsMap.minion_alpha,
-            cardDesc: { ...baseCardsMap.minion_alpha.cardDesc, baseManaCost: 3 },
-          },
+      const head = {
+        ...baseCardsMap,
+        minion_alpha: {
+          ...baseCardsMap.minion_alpha,
+          cardDesc: { ...baseCardsMap.minion_alpha.cardDesc, baseManaCost: 3 },
         },
-        proposedCardsMap: {
-          ...baseCardsMap,
-          minion_alpha: {
-            ...baseCardsMap.minion_alpha,
-            cardDesc: { ...baseCardsMap.minion_alpha.cardDesc, baseHp: 4 },
-          },
+      };
+      const propose = (fields: { baseHp?: number; baseManaCost?: number }) => ({
+        ...baseCardsMap,
+        minion_alpha: {
+          ...baseCardsMap.minion_alpha,
+          cardDesc: { ...baseCardsMap.minion_alpha.cardDesc, ...fields },
         },
       });
-      expect(cleanMerge.ok).toBe(true);
-      if (cleanMerge.ok) {
-        expect(cleanMerge.mergedCardsMap.minion_alpha.cardDesc.baseManaCost).toBe(3);
-        expect(cleanMerge.mergedCardsMap.minion_alpha.cardDesc.baseHp).toBe(4);
-      }
-
-      const conflictingMerge = threeWayMergeCardsMap({
-        projectId: "proj-1",
-        expectedBaseRevisionId: "rev-1",
-        actualHeadRevisionId: "rev-2",
-        baseCardsMap,
-        headCardsMap: {
-          ...baseCardsMap,
-          minion_alpha: {
-            ...baseCardsMap.minion_alpha,
-            cardDesc: { ...baseCardsMap.minion_alpha.cardDesc, baseManaCost: 3 },
-          },
-        },
-        proposedCardsMap: {
-          ...baseCardsMap,
-          minion_alpha: {
-            ...baseCardsMap.minion_alpha,
-            cardDesc: { ...baseCardsMap.minion_alpha.cardDesc, baseManaCost: 1 },
-          },
-        },
-      });
-      expect(conflictingMerge.ok).toBe(false);
-      if (!conflictingMerge.ok) {
-        expect(conflictingMerge.conflict.conflicts[0]).toMatchObject({
-          cardKey: "minion_alpha",
-          conflictingFields: ["baseManaCost"],
-        });
-      }
+      expect(mergeCardEdits(baseCardsMap, propose({ baseHp: 4 }), head).minion_alpha.cardDesc)
+        .toMatchObject({ baseHp: 4, baseManaCost: 3 });
+      expect(mergeCardEdits(baseCardsMap, propose({ baseManaCost: 1 }), head).minion_alpha.cardDesc.baseManaCost)
+        .toBe(1);
     } finally {
       global.fetch = originalFetch;
     }

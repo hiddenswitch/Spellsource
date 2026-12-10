@@ -103,7 +103,11 @@ public class Player extends Entity implements Serializable {
 	 * @return A new player instance with the specified settings and a {@link ChooseLastBehaviour}.
 	 */
 	public static Player forUser(String userId, int id, GameDeck deck) {
-		Player player = new Player(deck, "Player " + userId, ClasspathCardCatalogue.INSTANCE);
+		return forUser(userId, id, deck, ClasspathCardCatalogue.INSTANCE);
+	}
+
+	public static Player forUser(String userId, int id, GameDeck deck, CardCatalogue catalogue) {
+		Player player = new Player(deck, "Player " + userId, catalogue);
 		player.setId(id);
 		player.setUserId(userId);
 		return player;

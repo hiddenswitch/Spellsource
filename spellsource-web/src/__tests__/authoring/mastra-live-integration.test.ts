@@ -398,7 +398,7 @@ describeLive(
         userSub,
         accessToken,
         email,
-      });
+      }, {endpoint: graphqlUrl});
       const project = await gqlClient.createProject({
         title: "Live Mastra Skill + CNPG RLS + K8s Sandbox Turn",
         scope: "SINGLE_CARD",
@@ -439,7 +439,7 @@ describeLive(
         });
 
         const openai = createOpenAI({ apiKey: liveCreds.openAiApiKey });
-        const liveModel = openai("gpt-4.1") as unknown as MastraLanguageModel;
+        const liveModel = openai("gpt-6.2-sol") as unknown as MastraLanguageModel;
 
         const bundle = createSpellsourceMastraBundle({ forceKubernetes: true });
         await bundle.workspace.init();
@@ -466,6 +466,7 @@ describeLive(
           {
             requestContext,
             maxSteps: 10,
+            providerOptions: {openai: {reasoningEffort: "medium"}},
             onStepFinish: (step) => {
               for (const tc of step.toolCalls ?? []) {
                 observedToolCalls.push(tc.payload.toolName);
@@ -510,7 +511,7 @@ describeLive(
         expect(savedCard?.attributes?.DEATHRATTLES).toBe(true);
 
         // Verify validate_and_test_cards actually executed inside the real spellsource-users K8s pod!
-        const validateResult = observedToolResults.find(
+        const validateResult = [...observedToolResults].reverse().find(
           (r) => r.toolName === "validate_and_test_cards"
         )?.result as
           | {
