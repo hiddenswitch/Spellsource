@@ -93,7 +93,7 @@ for (const loss of [
     await page.goto(pathFor("/try/spell_lightning_strike"));
     const first = responseFor("start_shared_match");
     await page.getByRole("button", { name: "Play this card" }).click();
-    const original = (await (await first).json()).session;
+    const original = (await (await first).json()).match;
     await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
     const turn = (await queryUnityGameState(page))!.turnNumber;
     expect(breakTransport).toBeDefined();
