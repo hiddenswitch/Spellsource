@@ -275,9 +275,7 @@ public class ListCardCatalogue implements CardCatalogue {
 					}
 					case CLASS -> {
 						classCards.remove(res.getDesc().getHeroClass());
-						for (var format : classCardsForFormat.keySet()) {
-							classCardsForFormat.get(format).removeIf(c -> c.getDesc().getId().equals(res.getCardId()));
-						}
+						classCardsForFormat.values().removeIf(c -> c.getDesc().getId().equals(res.getCardId()));
 					}
 					case HERO -> heroCards.remove(res.getCardId());
 				}
@@ -653,9 +651,7 @@ public class ListCardCatalogue implements CardCatalogue {
 						}
 						case CLASS -> {
 							classCards.remove(existing.getDesc().getHeroClass());
-							for (var format : classCardsForFormat.keySet()) {
-								classCardsForFormat.get(format).removeIf(c -> c.getDesc().getId().equals(existing.getCardId()));
-							}
+							classCardsForFormat.values().removeIf(c -> c.getDesc().getId().equals(existing.getCardId()));
 						}
 						case HERO -> heroCards.remove(existing.getCardId());
 					}

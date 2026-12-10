@@ -50,6 +50,18 @@ class PublishedCardCatalogueTests {
 	}
 
 	@Test
+	void publishedClassesCanReplaceEveryPackagedClassInOneRelease() {
+		var payload = PackagedCardCatalogue.releasePayload();
+		var base = new PackagedCardCatalogue(payload, "cards-owner");
+		var overlay = new PublishedCardCatalogue(base);
+		var classes = base.getCards().values().stream()
+				.filter(card -> card.getCardType().name().equals("CLASS"))
+				.map(card -> card.getDesc().clone()).toList();
+		assertFalse(classes.isEmpty());
+		assertDoesNotThrow(() -> overlay.loadCards(classes));
+	}
+
+	@Test
 	void simultaneousVersionsResolveTheirOwnExecutableAndCardReferences() throws Exception {
 		var first = new PublishedCardCatalogue(new ListCardCatalogue());
 		var second = new PublishedCardCatalogue(new ListCardCatalogue());
