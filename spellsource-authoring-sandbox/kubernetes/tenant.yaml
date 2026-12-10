@@ -72,7 +72,7 @@ spec:
 apiVersion: extensions.agents.x-k8s.io/v1alpha1
 kind: SandboxTemplate
 metadata:
-  name: spellsource-authoring-sandbox-files
+  name: spellsource-authoring-sandbox-workspace
   namespace: spellsource-users
   labels:
     app.kubernetes.io/part-of: spellsource-authoring-sandbox
@@ -119,6 +119,9 @@ spec:
               mountPath: /workspace/uploads
               subPathExpr: users/$(UPLOAD_OWNER)/uploads
               readOnly: true
+            - name: user-files
+              mountPath: /workspace/artifacts
+              subPathExpr: users/$(UPLOAD_OWNER)/artifacts
             - {name: workspace, mountPath: /workspace}
             - {name: tmp, mountPath: /tmp}
             - {name: art, mountPath: /workspace/art}
@@ -130,7 +133,6 @@ spec:
         - name: user-files
           persistentVolumeClaim:
             claimName: spellsource-authoring-files
-            readOnly: true
         - name: workspace
           emptyDir: {sizeLimit: 256Mi}
         - name: tmp

@@ -52,3 +52,16 @@ it("checks the selected artifact before persisting and restores the canonical ty
   expect(model[0].parts).toEqual([{type:"text",text:expect.stringContaining(JSON.stringify(locator))}]);
   await expect(prepareChatAttachments([selected], owner, "token", async()=>null)).rejects.toMatchObject({status:404});
 });
+
+it("keeps a design document as a mounted input without replacing the image reference", async () => {
+  const designName = "b".repeat(64) + "-design.md";
+  const file = {...part(owner), filename:"design.md", mediaType:"text/markdown", url:uploadUrl(owner, designName)};
+  const get = jest.fn(async (key: string) => key === name
+    ? {bytes:Buffer.from("image"), mediaType:"image/png"}
+    : {bytes:Buffer.from("design notes"), mediaType:"text/markdown"});
+  (userUploadStore as jest.Mock).mockReturnValue({get, close:jest.fn()});
+  const result = await prepareChatAttachments([{...msg(owner), parts:[part(owner), file]}], owner, "token");
+  expect(result.saved[0].parts[1]).toEqual(file);
+  expect(result.model[0].parts.at(-1)).toEqual({type:"text",text:"Attached document in the coding workspace: /workspace/uploads/" + designName});
+  expect(result.attachedImageReference).toBe("data:image/png;base64,aW1hZ2U=");
+});

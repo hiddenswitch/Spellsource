@@ -2,7 +2,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3
 import { AssumeRoleWithWebIdentityCommand, STSClient } from "@aws-sdk/nested-clients/sts";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
-import { uploadLimit, uploadNamePattern, userSubjectPattern } from "../../lib/authoring-uploads";
+import { uploadDocumentTypes, uploadLimit, uploadNamePattern, userSubjectPattern } from "../../lib/authoring-uploads";
 
 export class UserFilesError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
@@ -13,7 +13,7 @@ export function userUploadStore(userSub: string, accessToken: string) {
   const bucket = process.env.AUTHORING_FILES_BUCKET || "spellsource-authoring-files";
   const endpoint = process.env.AUTHORING_FILES_ENDPOINT || process.env.S3_ENDPOINT_URL;
   if (!endpoint) throw new UserFilesError(503, "Attachment storage is unavailable.");
-  const prefix = `users/${userSub}/uploads/`;
+  const home = `users/${userSub}/`;
   const region = "us-east-1";
   const client = new S3Client({
     endpoint, region, forcePathStyle: true, maxAttempts: 2,
@@ -25,7 +25,7 @@ export function userUploadStore(userSub: string, accessToken: string) {
           RoleSessionName: "authoring-attachments", DurationSeconds: 900,
           WebIdentityToken: accessToken,
           Policy: JSON.stringify({Version: "2012-10-17", Statement: [{
-            Effect: "Allow", Action: ["s3:GetObject", "s3:PutObject"], Resource: `arn:aws:s3:::${bucket}/${prefix}*`,
+            Effect: "Allow", Action: ["s3:GetObject", "s3:PutObject"], Resource: ["uploads", "artifacts"].map(dir => `arn:aws:s3:::${bucket}/${home}${dir}/*`),
           }]}),
         }));
         const c = result.Credentials;
@@ -36,22 +36,50 @@ export function userUploadStore(userSub: string, accessToken: string) {
   });
   return {
     async put(fileName: string, content: Buffer) {
-      if (!content.length || content.length > uploadLimit) throw new UserFilesError(413, "Choose an image under 8 MB.");
-      let format: string | undefined;
-      try { format = (await sharp(content, {limitInputPixels: 16_777_216}).metadata()).format; } catch { /* rejected below */ }
-      if (!format || !["png","jpeg","webp","gif"].includes(format)) throw new UserFilesError(415, "Choose a PNG, JPEG, WebP or GIF image.");
-      const stem = fileName.normalize("NFKC").replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "image";
-      const name = `${createHash("sha256").update(content).digest("hex")}-${stem}.${format === "jpeg" ? "jpg" : format}`;
-      const mediaType = `image/${format}`;
-      await client.send(new PutObjectCommand({Bucket: bucket, Key: prefix + name, Body: content, ContentType: mediaType}));
+      if (!content.length || content.length > uploadLimit) throw new UserFilesError(413, "Choose a nonempty file under 8 MB.");
+      const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
+      const documentType = Object.hasOwn(uploadDocumentTypes, extension)
+        ? uploadDocumentTypes[extension as keyof typeof uploadDocumentTypes] : undefined;
+      let mediaType: string;
+      let suffix: string;
+      if (documentType) {
+        try {
+          const text = new TextDecoder("utf-8", {fatal: true}).decode(content);
+          if (text.includes("\0")) throw new Error();
+          if (extension === "json") JSON.parse(text);
+        } catch { throw new UserFilesError(415, "Check the document encoding and format."); }
+        mediaType = documentType;
+        suffix = extension;
+      } else {
+        let format: string | undefined;
+        try { format = (await sharp(content, {limitInputPixels: 16_777_216}).metadata()).format; } catch { /* rejected below */ }
+        if (!format || !["png","jpeg","webp","gif"].includes(format)) throw new UserFilesError(415, "Unsupported file format.");
+        mediaType = `image/${format}`;
+        suffix = format === "jpeg" ? "jpg" : format;
+      }
+      const name = objectName(fileName, content, suffix);
+      await client.send(new PutObjectCommand({Bucket: bucket, Key: home + "uploads/" + name, Body: content, ContentType: mediaType}));
       return {name, mediaType};
+    },
+    async putArtifact(fileName: string, bytes: Buffer, mediaType: string) {
+      if (!bytes.length || bytes.length > 32 * 1024 * 1024) throw new UserFilesError(413, "Artifact must be between 1 byte and 32 MB.");
+      const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
+      if (!/^[a-z0-9]{1,12}$/.test(extension)) throw new UserFilesError(400, "Invalid artifact filename.");
+      const name = objectName(fileName, bytes, extension);
+      await client.send(new PutObjectCommand({Bucket: bucket, Key: home + "artifacts/" + name, Body: bytes, ContentType: mediaType}));
+      return {name, workspacePath: "/workspace/artifacts/" + name};
     },
     async get(name: string) {
       if (!uploadNamePattern.test(name)) throw new UserFilesError(404, "Attachment unavailable.");
-      const result = await client.send(new GetObjectCommand({Bucket: bucket, Key: prefix + name}));
+      const result = await client.send(new GetObjectCommand({Bucket: bucket, Key: home + "uploads/" + name}));
       if (!result.Body || (result.ContentLength ?? 0) > uploadLimit) throw new UserFilesError(404, "Attachment unavailable.");
       return {bytes: Buffer.from(await result.Body.transformToByteArray()), mediaType: result.ContentType || "application/octet-stream"};
     },
     close() { client.destroy(); },
   };
+}
+
+function objectName(fileName: string, bytes: Buffer, extension: string) {
+  const stem = fileName.normalize("NFKC").replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "file";
+  return `${createHash("sha256").update(bytes).digest("hex")}-${stem}.${extension}`;
 }

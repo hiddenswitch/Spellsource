@@ -46,6 +46,12 @@ export async function prepareChatAttachments(messages: UIMessage[], userSub: str
           persisted.push(part); continue;
         }
 
+        if (stored && /\.(txt|md|csv|json)$/.test(stored.name)) {
+          const {mediaType} = await files().get(stored.name);
+          persisted.push({...part, mediaType, url: uploadUrl(userSub, stored.name)});
+          resolved.push({type: "text", text: `Attached document in the coding workspace: /workspace/uploads/${stored.name}`});
+          continue;
+        }
         let name: string | undefined = stored?.name;
         let dataUrl: string;
         let mediaType: string;
