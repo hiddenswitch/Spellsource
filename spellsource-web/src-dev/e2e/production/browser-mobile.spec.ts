@@ -34,11 +34,13 @@ async function keepOpeningHand(page: Page, touch = false) {
   const bounds = (await canvas.boundingBox())!;
 
   await expect.poll(async () => {
+    const targets = await queryUnityUiTargets(page);
+    // The native touch tray exposes its card targets directly; the fine-pointer reporter is absent on phones.
+    if (touch && targets.some(t => /Hand/i.test(t.parentName) && /^\d+ id=/.test(t.name))) return 1;
     const count = (await handLayout(page))?.count ?? 0;
     if (count === 0) {
       // Unity processes input on rendered frames. Keep the pointer over the button
       // until the hand appears; moving it away immediately can lose the click.
-      const targets = await queryUnityUiTargets(page);
       const confirmBtn = targets.find(t => /^(mulligan|confirm|done|keep)$/i.test(t.label) || /mulligan button|confirm/i.test(t.name));
       if (!confirmBtn) return 0;
       const clickX = bounds.x + bounds.width * confirmBtn.fx;
@@ -63,8 +65,8 @@ test("a touch session recovers offline and after closing the tab", async ({ page
 
   await keepOpeningHand(page, true);
   await expect.poll(async () => {
-    const value = await handLayout(page);
-    return !!value && !value.expanded && value.bottom < 0;
+    const cards = (await queryUnityUiTargets(page)).filter(t => /Hand/i.test(t.parentName) && /^\d+ id=/.test(t.name));
+    return cards.length > 0 && cards.every(t => t.fy > .75 && t.yMax > .99);
   }).toBe(true);
 
   await context.setOffline(true);
