@@ -43,6 +43,31 @@ export function NativeViewport(props: Props) {
   const cast = "message" in props ? props.cast : undefined;
   const hierarchy = "hierarchy" in props ? props.hierarchy : undefined;
   useLayoutEffect(() => {
+    // Scale the manager's iframe so Unity still measures the full emulated device.
+    const frame = window.frameElement as HTMLElement | null;
+    const pane = frame?.parentElement;
+    if (!preset || frame?.id !== "storybook-preview-iframe" || !pane) return;
+    const {width, height} = preset;
+    const previous = {width: frame.style.width, height: frame.style.height,
+      transform: frame.style.transform, transformOrigin: frame.style.transformOrigin};
+    const fit = () => {
+      const scale = Math.min(1, pane.clientWidth / width, pane.clientHeight / height);
+      const left = Math.max(0, (pane.clientWidth - width * scale) / 2);
+      Object.assign(frame.style, {width: `${width}px`, height: `${height}px`,
+        transformOrigin: "top left", transform: `translateX(${left}px) scale(${scale})`});
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(pane);
+    const restore = () => {
+      observer.disconnect();
+      Object.assign(frame.style, previous);
+      window.removeEventListener("pagehide", restore);
+    };
+    window.addEventListener("pagehide", restore);
+    return restore;
+  }, [preset]);
+  useLayoutEffect(() => {
     const target = container.current!;
     const measure = () => setHeight(Math.round(target.getBoundingClientRect().height));
     measure();
@@ -111,6 +136,7 @@ export function NativeViewport(props: Props) {
     return () => window.clearInterval(timer);
   }, [message, hierarchy, height, panel, pointerMode, screenSize, cast?.source, cast?.target]);
   return <div style={{height:"100dvh",width:"100%",overflow:"auto"}}><div ref={container} data-native-ready={ready} data-pointer-mode={pointerMode} data-screen-size={screenSize} style={{width: preset?.width ?? "100%", height: preset?.height ?? "100dvh"}}>
+    <style>{'[data-native-ready] [data-testid="spellsource-webgl-embedded-root"] { border: 0 !important; border-radius: 0 !important; }'}</style>
     {height > 0 && (message ? <BattlefieldAuthoring previewPointerMode={pointerMode} ref={player} height={height} serverGameMessage={message} /> :
       <VfxAuthoring ref={player} height={height} hierarchyJson={hierarchy!} simulationTime={0.4} />)}
   </div></div>;
