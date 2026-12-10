@@ -161,6 +161,7 @@ export interface UnityInternalGameState {
   winningPlayerId: number | null;
   totalEntityCount: number;
   powerHistoryCount?: number;
+  powerHistoryHoverSummary?: string | null;
   completedRecordedCasts?: number;
   recordedCastVisible?: boolean;
   localPlayer: UnityInternalPlayerSnapshot;

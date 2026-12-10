@@ -109,9 +109,12 @@ export function NativeViewport(props: Props) {
       if (panel) {
         const targets = uiTargets(handle);
         const layout = (window as NativeWindow).__spellsourceHandLayout;
+        const hasHistoryCell = targets.some(target => target.parentName.includes("Power History") &&
+          /^\d+ sourceLocal=(true|false) /i.test(target.name) &&
+          target.fx >= 0 && target.fx <= 1 && target.fy >= 0 && target.fy <= 1);
         const open = panel === "menu" ? targets.some(t => t.label === "RESUME") :
           panel === "graveyard" ? targets.some(t => t.name.includes("Back") && t.parentName.includes("Dialog")) :
-          panel === "edgeTooltip" ? (touch ? touchHand.some(t => t.fy < .55) : Boolean(layout?.hovered)) : (state.powerHistoryCount ?? 0) > 0;
+          panel === "edgeTooltip" ? (touch ? touchHand.some(t => t.fy < .55) : Boolean(layout?.hovered)) : hasHistoryCell;
         if (!open) {
           if (performance.now() - lastInput < 1600) return;
           lastInput = performance.now();
