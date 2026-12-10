@@ -20,4 +20,12 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   expect(launches).toBe(1);
   const canvas = page.getByTestId("spellsource-webgl-embedded-root").locator("canvas");
   await canvas.screenshot({ path: testInfo.outputPath("shared-card-battlefield.png") });
+  const firstTurn = (await queryUnityGameState(page))!.turnNumber;
+  await expect(async () => {
+    // Unity anchors End Turn at the right-center of its 16:9 battlefield.
+    const bounds = (await canvas.boundingBox())!;
+    await canvas.click({ position: { x: bounds.width * 0.966, y: bounds.height * 0.502 } });
+    await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber,
+      { timeout: 3500, intervals: [300] }).toBeGreaterThan(firstTurn);
+  }).toPass({ timeout: 15_000 });
 });
