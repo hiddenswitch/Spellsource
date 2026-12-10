@@ -68,9 +68,9 @@ const spellsourceDarkChrome = EditorView.theme(
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
       lineHeight: "1.45",
     },
-    ".cm-gutters": {
+    "&.cm-editor .cm-gutters": {
       backgroundColor: "#14172b",
-      color: "#737ca8",
+      color: "#b0badb",
       borderRight: "1px solid #242947",
     },
     ".cm-activeLineGutter": {
@@ -503,7 +503,7 @@ export const SideBySideCardDiff: React.FC<SideBySideCardDiffProps> = ({
                 style={{
                   width: 24,
                   flexShrink: 0,
-                  opacity: 0.45,
+                  color: "#b6c1da",
                   userSelect: "none",
                   textAlign: "right",
                   marginRight: 6,

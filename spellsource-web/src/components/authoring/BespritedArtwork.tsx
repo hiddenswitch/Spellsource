@@ -1,3 +1,4 @@
+import studio from "./Studio.module.css";
 import React, { useEffect, useRef, useState } from "react";
 import { createBlankAsepriteDocument, writeAsepriteDocument } from "../../lib/aseprite-codec";
 
@@ -144,8 +145,8 @@ export default function BespritedArtwork({src, sha256, card, nativeCard=false, n
     finally { setPending(false); }
   }
   return open ? <BespritedFrame {...open}/> : <>
-    <button type="button" disabled={pending} onClick={edit}>{pending ? "Opening…" : "Edit in Besprited"}</button>
-    {message && <small role="alert">{message}</small>}
+    <button type="button" className={studio.artAction} disabled={pending} onClick={edit}>{pending ? "Opening…" : "Edit in Besprited"}</button>
+    {message && <small className={studio.artError} role="alert">{message}</small>}
   </>;
 }
 

@@ -56,6 +56,25 @@
 .composer textarea:focus-visible { outline: none; }
 .composer:focus-within { box-shadow: 0 0 0 1px #737373; }
 .widget { min-width: 0; max-width: 100%; overflow: auto; }
+.widget :where(select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="file"])),
+.widget button, .artAction {
+  color: #f4f4f4;
+  background-color: #282828;
+  border: 1px solid #777;
+  border-radius: 6px;
+  padding: .25rem .5rem;
+}
+.widget :where(select, textarea, input)::placeholder { color: #c2c2c2; opacity: 1; }
+.widget button:enabled:hover, .artAction:enabled:hover { background-color: #383838; }
+.widget button:disabled, .artAction:disabled {
+  color: #bcbcbc;
+  background-color: #292929;
+  border-color: #656565;
+  opacity: 1;
+  cursor: default;
+}
+.widget code { color: #edc8e0; }
+.widget [role="alert"], .artError { color: #ffbcc5; }
 .widget:empty { display: none; }
 .status { padding: 4px 16px; }
 .cardDetails > summary { cursor: pointer; list-style: none; }
