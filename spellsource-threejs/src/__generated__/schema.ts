@@ -2713,6 +2713,7 @@ export type Query = Node & {
   /** Get a single `CardsInDeck`. */
   cardsInDeckById?: Maybe<CardsInDeck>;
   /** cards */
+  catalogueCard?: Maybe<CatalogueCard>;
   catalogueCards: Array<CatalogueCard>;
   chatMessages: Array<ChatMessage>;
   configuration: ClientConfiguration;
@@ -2960,6 +2961,12 @@ export type QueryCardsInDeckArgs = {
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryCardsInDeckByIdArgs = {
   id: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryCatalogueCardArgs = {
+  id: Scalars['String']['input'];
 };
 
 
