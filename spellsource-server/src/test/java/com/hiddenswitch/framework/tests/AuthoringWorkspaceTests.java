@@ -4,6 +4,7 @@ import com.google.common.hash.Hashing;
 import com.hiddenswitch.containers.PostgresContainer;
 import com.hiddenswitch.framework.Environment;
 import com.hiddenswitch.framework.Games;
+import com.hiddenswitch.framework.impl.GraphQLGameBridge;
 import com.hiddenswitch.framework.impl.CodecRegistration;
 import com.hiddenswitch.spellsource.rpc.Spellsource;
 import com.hiddenswitch.framework.graphql.*;
@@ -1355,8 +1356,7 @@ public class AuthoringWorkspaceTests {
 		assertNotNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(viewerB, viewerConnection.getSessionId(), null)));
 		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(ownerA, viewerConnection.getSessionId(), null)));
 
-		// Simultaneous Play clicks from separate tabs share one authenticated
-		// transport. Every subsequent lookup must reach the same surviving game.
+		// Starting more replies must leave the selected game and its transport undisturbed.
 		var launches = runOnVertx(() -> {
 			var requests = java.util.stream.IntStream.range(0, 8)
 					.mapToObj(i -> AuthoringMatchManager.startSharedAuthoringMatch(
@@ -1367,13 +1367,46 @@ public class AuthoringWorkspaceTests {
 		});
 		var address = com.hiddenswitch.framework.Games.ADDRESS_IS_IN_GAME + viewerB;
 		String currentGame = runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body();
-		assertTrue(launches.contains(currentGame));
+		assertEquals(viewerConnection.getGameId(), currentGame);
+		assertEquals(8, new java.util.HashSet<>(launches).size());
 		for (int i = 0; i < launches.size() * 2; i++) {
 			assertEquals(currentGame, runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body());
 		}
 
 		var conceded = runOnVertx(() -> AuthoringMatchManager.startSharedAuthoringMatch(
 				viewerB, projectId, "spell_shared_meteor_1960", null));
+		var requests = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
+		var streams = runOnVertx(() -> {
+			CodecRegistration.register(Spellsource.ClientToServerMessage.getDefaultInstance());
+			CodecRegistration.register(Spellsource.ServerToClientMessage.getDefaultInstance());
+			var c = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(Games.getMessagesFromServerAddress(viewerB),
+					msg -> { if (msg.body().hasActions()) requests.add(msg.body()); });
+			return c.completion().map(c);
+		});
+		try {
+			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, viewerConnection.getPlayerKey(), viewerConnection.getPlayerSecret()));
+			var first = requests.poll(5, TimeUnit.SECONDS);
+			assertNotNull(first);
+			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, conceded.getPlayerKey(), conceded.getPlayerSecret()));
+			var second = requests.poll(5, TimeUnit.SECONDS);
+			assertNotNull(second);
+			assertNotEquals(first.getId(), second.getId());
+			ExecutionErrorGuard.expectFailure(() -> runOnVertx(() -> AuthoringMatchManager.connectSeat(
+					ownerA, conceded.getPlayerKey(), conceded.getPlayerSecret())), "unavailable");
+			ExecutionErrorGuard.expectFailure(() -> runOnVertx(() -> AuthoringMatchManager.connectSeat(
+					viewerB, conceded.getPlayerKey(), viewerConnection.getPlayerSecret())), "unavailable");
+			// A deferred click originating on A cannot operate B even when the action index exists on both.
+			runOnVertx(() -> GraphQLGameBridge.sendClientMessage(viewerB, Spellsource.ClientToServerMessage.newBuilder()
+					.setMessageType(Spellsource.MessageTypeMessage.MessageType.UPDATE_ACTION)
+					.setActionIndex(0).setRepliesTo(first.getId()).build()));
+			assertNull(requests.poll(250, TimeUnit.MILLISECONDS));
+			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, viewerConnection.getPlayerKey(), viewerConnection.getPlayerSecret()));
+			var restored = requests.poll(5, TimeUnit.SECONDS);
+			assertNotNull(restored);
+			assertEquals(first.getGameState(), restored.getGameState());
+			assertEquals(viewerConnection.getGameId(), runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body());
+			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, conceded.getPlayerKey(), conceded.getPlayerSecret()));
+		} finally { runOnVertx(streams::unregister); }
 		var concededContext = AuthoringMatchManager.inspectLiveContextForTesting(conceded.getSessionId());
 		var finalMessage = new java.util.concurrent.CompletableFuture<Spellsource.ServerToClientMessage>();
 		var updates = runOnVertx(() -> {

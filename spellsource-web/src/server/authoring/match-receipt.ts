@@ -56,18 +56,34 @@ export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToke
     res.status(403).json({error: "This saved seat is unavailable for the current player."});
     return;
   }
-  const state = await client.executeGraphQL<{isInMatch?: string | null}>("query { isInMatch }");
-  // The engine's numeric game IDs can repeat after a game-server restart.
-  let active = state.isInMatch === session.serverGameId;
-  if (active && session.sessionId) {
+  // An authoring seat stays parked while another reply is open. Its UUID disambiguates
+  // numeric game IDs after a server restart. Constructed games still use the active seat.
+  let active: boolean;
+  if (session.sessionId) {
     const {authoringMatchState} = await client.executeGraphQL<{
       authoringMatchState?: { gameId: string; gameOver?: unknown } | null;
-    }>("query ResumeSeat($id:String!) { authoringMatchState(sessionId:$id) { gameId gameOver { winningPlayerId } } }", {id:session.sessionId});
+    }>("query ResumeSeat($id:String!, $game:String!) { authoringMatchState(sessionId:$id, gameId:$game) { gameId gameOver { winningPlayerId } } }",
+      {id:session.sessionId, game:session.serverGameId});
     active = authoringMatchState?.gameId === session.serverGameId && !authoringMatchState.gameOver;
+  } else {
+    const state = await client.executeGraphQL<{isInMatch?: string | null}>("query { isInMatch }");
+    active = state.isInMatch === session.serverGameId;
   }
   if (!active) {
     res.status(410).json({error: "This match has ended. You can restart it with the original setup."});
     return;
   }
   res.status(200).json({session, webglAccessToken: accessToken, resumeToken: token});
+}
+
+
+// Retire only the signed seat the user explicitly restarted, after its replacement is ready.
+export async function retirePreviousMatch(client: AuthoringGraphQLDataClient, accessToken: string, previousToken: unknown, nextId?: string) {
+  if (!previousToken) return;
+  const prior = await readMatchReceipt(accessToken, previousToken);
+  if (!prior?.sessionId || !prior.playerSecret || prior.sessionId === nextId) return;
+  await client.executeGraphQL(
+    "mutation RetirePreviousSeat($id:String!, $secret:String!) { retireAuthoringMatch(sessionId:$id, playerSecret:$secret) }",
+    {id: prior.sessionId, secret: prior.playerSecret}
+  );
 }

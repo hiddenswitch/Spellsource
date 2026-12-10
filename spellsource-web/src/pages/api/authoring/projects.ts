@@ -1,4 +1,4 @@
-import { matchCredentials, resumeMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
+import { matchCredentials, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type {
   CardsMap,
@@ -300,6 +300,7 @@ export default async function authoringProjectsHandler(
           compatibilityMode: body.compatibilityMode,
         });
         res.setHeader("Cache-Control", "private, no-store");
+        await retirePreviousMatch(gqlClient, accessToken, body.previousResumeToken, matchSession.id);
         res.status(200).json({ session: matchSession, ...(body.webgl === true ? await matchCredentials(accessToken, matchSession) : {}) });
         return;
       }

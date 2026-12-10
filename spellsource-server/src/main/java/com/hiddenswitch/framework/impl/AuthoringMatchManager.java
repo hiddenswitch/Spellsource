@@ -67,7 +67,7 @@ public final class AuthoringMatchManager {
 
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_ID = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_GAME_ID = new ConcurrentHashMap<>();
-	private static final ConcurrentHashMap<String, LiveAuthoringSession> WEBGL_SEATS = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, WebglSeat> WEBGL_SEATS = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_OWNER = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredSnapshot> SNAPSHOTS_CACHE = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredRevision> IN_MEMORY_REVISIONS = new ConcurrentHashMap<>();
@@ -225,10 +225,7 @@ public final class AuthoringMatchManager {
 						);
 						if (snapshot != null) session.restorePowerHistory(snapshot);
 
-						var prior = SESSIONS_BY_OWNER.put(userId, session);
-						if (prior != null && prior != session) {
-							prior.close();
-						}
+						SESSIONS_BY_OWNER.putIfAbsent(userId, session);
 						SESSIONS_BY_ID.put(sessionId, session);
 						SESSIONS_BY_GAME_ID.put(gameId, session);
 						session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null, userId);
@@ -426,12 +423,12 @@ public final class AuthoringMatchManager {
 	) {
 		var session = findAuthorizedSession(userId, sessionId, gameId);
 		// A guest owns this transport, even though the draft belongs to its author.
-		// Grant read access only to the guest's current seat for the exact session.
+		// The transport subject may inspect its exact parked seat without gaining project access.
 		if (session == null && sessionId != null) {
-			var current = WEBGL_SEATS.get(userId);
-			if (current != null && sessionId.equals(current.sessionId) && !current.closed.get()) session = current;
+			var assigned = SESSIONS_BY_ID.get(sessionId);
+			if (assigned != null && userId.equals(assigned.webglSeat)) session = assigned;
 		}
-		if (session == null) {
+		if (session == null || session.closed.get() || (gameId != null && !gameId.equals(session.gameId))) {
 			return Future.succeededFuture(null);
 		}
 		return Future.succeededFuture(session.toSteerResult(true, "Active authoring session state"));
@@ -1642,10 +1639,8 @@ public final class AuthoringMatchManager {
 		private volatile CompletableFuture<Void> quiescentSignal = new CompletableFuture<>();
 		private Thread gameThread;
 		private @Nullable Vertx vertx;
-		private @Nullable MessageConsumer<Spellsource.ClientToServerMessage> clientConsumer;
-		private @Nullable MessageConsumer<String> inGameConsumer;
-		private @Nullable MessageConsumer<String> concedeConsumer;
-		private @Nullable MessageProducer<Spellsource.ServerToClientMessage> clientWriter;
+		private volatile String pendingReply;
+		private long parkedExpiry = -1;
 		private final AuthoringSpellAnimations spellAnimations = new AuthoringSpellAnimations();
 
 		LiveAuthoringSession(
@@ -1679,8 +1674,7 @@ public final class AuthoringMatchManager {
 			this.behavioralDiffSummary = behavioralDiffSummary;
 			this.context = context;
 			context.setNotificationObserver(event -> {
-				var writer = clientWriter;
-				if (writer != null) {
+				if (isSelected()) {
 					spellAnimations.observe(context, event, 0, animation -> {
 						var state = context.getGameStateCopy();
 						return Spellsource.ServerToClientMessage.newBuilder()
@@ -1689,7 +1683,7 @@ public final class AuthoringMatchManager {
 								.setEvent(animation)
 								.setGameState(UnityClientBehaviour.getClientGameState(0, state))
 								.setChanges(ModelConversions.visibleEntities(state)).build();
-					}, writer::write);
+					}, this::publish);
 				}
 				if (event.isClientInterested() && event.isPowerHistory()) {
 					var entry = UnityClientBehaviour.toClientEvent(context, event, 0);
@@ -1713,34 +1707,17 @@ public final class AuthoringMatchManager {
 			this.context.setBehaviour(1, this.opponentBehaviour);
 		}
 
-		private @Nullable String webglSeat;
+		private volatile @Nullable String webglSeat;
 
-		synchronized void start(@Nullable Vertx vertx, @Nullable String authenticatedSeat) {
-			// A second tab can replace this session between owner selection and
-			// transport registration. Pair start and close on the same session lock.
-			if (closed.get()) {
-				SESSIONS_BY_ID.remove(sessionId, this);
-				SESSIONS_BY_GAME_ID.remove(gameId, this);
-				throw new IllegalStateException("Another playtest replaced this match before it started");
-			}
+		void start(@Nullable Vertx vertx, @Nullable String authenticatedSeat) {
 			this.vertx = vertx;
 			if (vertx != null && authenticatedSeat != null) {
-				// Unity subscribes with its authenticated subject; a shared snapshot keeps a
-				// separate ephemeral owner so that play never grants project access.
-				this.webglSeat = authenticatedSeat;
-				var previous = WEBGL_SEATS.put(authenticatedSeat, this);
-				if (previous != null && previous != this) previous.close();
-				var bus = vertx.eventBus();
-				this.clientWriter = bus.publisher(Games.getMessagesFromServerAddress(authenticatedSeat));
-				this.clientConsumer = bus.consumer(Games.getMessagesFromClientAddress(authenticatedSeat), msg -> handleClientMessage(msg.body()));
-				this.inGameConsumer = bus.consumer(Games.ADDRESS_IS_IN_GAME + authenticatedSeat, msg -> msg.reply(gameId));
-				this.concedeConsumer = bus.consumer(Games.ADDRESS_CONCEDE_GAME + authenticatedSeat, msg -> {
-					requestConcession();
-					gameLoopFinished.whenComplete((ignored, error) -> {
-						if (error == null) msg.reply(true);
-						else msg.fail(500, "Could not record concession");
-					});
-				});
+				webglSeat = authenticatedSeat;
+				synchronized (WEBGL_SEATS) {
+					var seat = WEBGL_SEATS.computeIfAbsent(authenticatedSeat, user -> new WebglSeat(vertx, user));
+					if (seat.active == null) seat.active = this;
+					else scheduleParkedExpiry();
+				}
 			}
 
 			this.gameThread = Thread.ofVirtual()
@@ -1795,8 +1772,7 @@ public final class AuthoringMatchManager {
 		}
 
 		private void onParkedAtActionBoundary() {
-			var writer = clientWriter;
-			if (writer != null) spellAnimations.finishAction(0, writer::write);
+			spellAnimations.finishAction(0, this::publish);
 			pushClientStateAndActionsIfParked();
 			quiescentSignal.complete(null);
 		}
@@ -1809,9 +1785,11 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		private synchronized void resetQuiescent() {
-			if (quiescentSignal.isDone()) {
-				quiescentSignal = new CompletableFuture<>();
+		private final Object quiescenceLock = new Object();
+
+		private void resetQuiescent() {
+			synchronized (quiescenceLock) {
+				if (quiescentSignal.isDone()) quiescentSignal = new CompletableFuture<>();
 			}
 		}
 
@@ -2160,24 +2138,62 @@ public final class AuthoringMatchManager {
 					.build();
 		}
 
+		private boolean isSelected() {
+			var seat = webglSeat == null ? null : WEBGL_SEATS.get(webglSeat);
+			return seat != null && seat.active == this;
+		}
+
+		// Recheck selection when the simulation actually emits, including effects that finished after a switch.
+		private void publish(Spellsource.ServerToClientMessage frame) {
+			var seat = webglSeat == null ? null : WEBGL_SEATS.get(webglSeat);
+			if (seat == null) return;
+			synchronized (seat) {
+				if (!closed.get() && seat.active == this) {
+					if (frame.getMessageType() == MessageType.ON_REQUEST_ACTION) pendingReply = frame.getId();
+					seat.writer.write(frame);
+				}
+			}
+		}
+
+		private void scheduleParkedExpiry() {
+			// Signed Workshop receipts expire after seven days. A parked simulation has no live player.
+			if (vertx != null && parkedExpiry < 0) parkedExpiry = vertx.setTimer(TimeUnit.DAYS.toMillis(7), id -> {
+				synchronized (WEBGL_SEATS) {
+					if (parkedExpiry == id && !isSelected()) close();
+				}
+			});
+		}
+
+		private void cancelParkedExpiry() {
+			if (parkedExpiry >= 0) vertx.cancelTimer(parkedExpiry);
+			parkedExpiry = -1;
+		}
+
 		private void handleClientMessage(Spellsource.ClientToServerMessage message) {
 			if (closed.get()) {
 				return;
 			}
 			switch (message.getMessageType()) {
 				case PINGPONG -> {
-					if (clientWriter != null) {
-						clientWriter.write(Spellsource.ServerToClientMessage.newBuilder()
+					if (isSelected()) {
+						publish(Spellsource.ServerToClientMessage.newBuilder()
 								.setMessageType(MessageType.PINGPONG)
 								.setLocalPlayerId(0)
 								.setId(message.getRepliesTo())
 								.build());
 					}
 				}
-				case FIRST_MESSAGE -> pushClientStateAndActionsIfParked();
+				case FIRST_MESSAGE -> { /* Authoring connects are routed by the credentialed GraphQL handshake. */ }
 				case UPDATE_ACTION -> {
-					resetQuiescent();
-					player0Behaviour.deliverAction(message.getActionIndex());
+					var seat = WEBGL_SEATS.get(webglSeat);
+					if (seat == null) return;
+					synchronized (seat) {
+						if (closed.get() || seat.active != this || !message.getRepliesTo().equals(pendingReply)
+								|| message.getActionIndex() < 0 || message.getActionIndex() >= player0Behaviour.getPendingActions().size()) return;
+						pendingReply = null;
+						resetQuiescent();
+						player0Behaviour.deliverAction(message.getActionIndex());
+					}
 				}
 				case CONCEDE -> requestConcession();
 				default -> {
@@ -2186,8 +2202,7 @@ public final class AuthoringMatchManager {
 		}
 
 		private void pushClientStateAndActionsIfParked() {
-			var writer = this.clientWriter;
-			if (writer == null) {
+			if (!isSelected()) {
 				return;
 			}
 			stateLock.lock();
@@ -2205,7 +2220,7 @@ public final class AuthoringMatchManager {
 					if (context.getWinner() != null) {
 						go.setWinningPlayerId(context.getWinner().getId());
 					}
-					writer.write(Spellsource.ServerToClientMessage.newBuilder()
+					publish(Spellsource.ServerToClientMessage.newBuilder()
 							.setMessageType(MessageType.ON_GAME_END)
 							.setLocalPlayerId(0)
 							.setChanges(changes)
@@ -2215,7 +2230,7 @@ public final class AuthoringMatchManager {
 					return;
 				}
 
-				writer.write(Spellsource.ServerToClientMessage.newBuilder()
+				publish(Spellsource.ServerToClientMessage.newBuilder()
 						.setMessageType(MessageType.ON_UPDATE)
 						.setLocalPlayerId(0)
 						.setChanges(changes)
@@ -2228,8 +2243,8 @@ public final class AuthoringMatchManager {
 						valid.get(i).setId(i);
 					}
 					var working = GameContext.fromState(stateCopy);
-					writer.write(Spellsource.ServerToClientMessage.newBuilder()
-							.setId(Integer.toString(callbackSeq.getAndIncrement()))
+					publish(Spellsource.ServerToClientMessage.newBuilder()
+							.setId(sessionId + ":" + callbackSeq.getAndIncrement())
 							.setMessageType(MessageType.ON_REQUEST_ACTION)
 							.setLocalPlayerId(0)
 							.setChanges(changes)
@@ -2244,30 +2259,100 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		synchronized void close() {
-			if (!closed.compareAndSet(false, true)) {
-				return;
+		void close() {
+			synchronized (WEBGL_SEATS) {
+				if (!closed.compareAndSet(false, true)) return;
+				SESSIONS_BY_OWNER.remove(ownerSub, this);
+				SESSIONS_BY_GAME_ID.remove(gameId, this);
+				SESSIONS_BY_ID.remove(sessionId, this);
+				if (isSelected()) WEBGL_SEATS.remove(webglSeat).close();
+				cancelParkedExpiry();
 			}
-			SESSIONS_BY_OWNER.remove(ownerSub, this);
-			if (webglSeat != null) WEBGL_SEATS.remove(webglSeat, this);
 			player0Behaviour.close();
 			opponentBehaviour.close();
-			if (gameThread != null) {
-				gameThread.interrupt();
-			}
-			if (clientConsumer != null) {
-				clientConsumer.unregister();
-			}
-			if (inGameConsumer != null) {
-				inGameConsumer.unregister();
-			}
-			if (concedeConsumer != null) {
-				concedeConsumer.unregister();
-			}
-			if (clientWriter != null) {
-				clientWriter.close();
-			}
+			if (gameThread != null) gameThread.interrupt();
 		}
+
+	}
+
+	/** One event-bus subscriber per subject regardless of how many parked replies it owns. */
+	private static final class WebglSeat {
+		private volatile LiveAuthoringSession active;
+		private final MessageProducer<Spellsource.ServerToClientMessage> writer;
+		private final MessageConsumer<Spellsource.ClientToServerMessage> client;
+		private final MessageConsumer<String> inGame;
+		private final MessageConsumer<String> concede;
+
+		WebglSeat(Vertx vertx, String user) {
+			var bus = vertx.eventBus();
+			writer = bus.publisher(Games.getMessagesFromServerAddress(user));
+			client = bus.consumer(Games.getMessagesFromClientAddress(user), msg -> {
+				var session = active;
+				if (session != null) session.handleClientMessage(msg.body());
+			});
+			inGame = bus.consumer(Games.ADDRESS_IS_IN_GAME + user, msg -> {
+				var session = active;
+				msg.reply(session == null ? null : session.gameId);
+			});
+			concede = bus.consumer(Games.ADDRESS_CONCEDE_GAME + user, msg -> {
+				var session = active;
+				if (session == null) { msg.reply(false); return; }
+				session.requestConcession();
+				session.gameLoopFinished.whenComplete((v, error) -> {
+					if (error == null) msg.reply(true);
+					else msg.fail(500, "Could not record concession");
+				});
+			});
+		}
+
+		synchronized void close() {
+			active = null;
+			client.unregister();
+			inGame.unregister();
+			concede.unregister();
+			writer.close();
+		}
+	}
+
+	public static Future<Void> requireAvailableWorkshopTransport(@Nullable String user) {
+		if (user == null || WEBGL_SEATS.containsKey(user)) return Future.succeededFuture();
+		return Games.getGameId(user).compose(current -> current == null ? Future.succeededFuture()
+				: Future.failedFuture("Finish the current constructed match before opening a Workshop match."));
+	}
+
+	public static Future<Void> connectSeat(String user, String key, String secret) {
+		var id = key.length() >= 36 ? key.substring(key.length() - 36) : "";
+		var session = SESSIONS_BY_ID.get(id);
+		if (session == null || !user.equals(session.webglSeat) || !session.playerKey.equals(key)
+				|| !session.playerSecret.equals(secret)) return Future.failedFuture("Saved match seat is unavailable.");
+		return requireAvailableWorkshopTransport(user).compose(ignored -> {
+			synchronized (WEBGL_SEATS) {
+				if (session.closed.get() || session.concessionRequested || session.gameLoopFinished.isDone()) return Future.failedFuture("Saved match has ended.");
+				var seat = WEBGL_SEATS.computeIfAbsent(user, u -> new WebglSeat(session.vertx, u));
+				LiveAuthoringSession previous;
+				synchronized (seat) {
+					previous = seat.active;
+					seat.active = session;
+				}
+				if (previous != null && previous != session) {
+					previous.pendingReply = null;
+					previous.scheduleParkedExpiry();
+				}
+				session.cancelParkedExpiry();
+				if (user.equals(session.ownerSub)) SESSIONS_BY_OWNER.put(user, session);
+			}
+			session.pushClientStateAndActionsIfParked();
+			return Future.succeededFuture();
+		});
+	}
+
+	public static Future<Boolean> retireSeat(String user, String sessionId, String secret) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		if (session == null) return Future.succeededFuture(true);
+		if (!session.playerSecret.equals(secret) || !user.equals(session.webglSeat))
+			return Future.failedFuture("Saved match seat is unavailable.");
+		session.requestConcession();
+		return Future.fromCompletionStage(session.gameLoopFinished).map(true);
 	}
 
 	private static final class AuthoringPlayer0Behaviour implements Behaviour {
