@@ -92,6 +92,7 @@ test("the native battlefield menu opens and a second click in hand cancels the s
   expect(after.localPlayer.hand.some(card => card.id === id)).toBe(true);
   const end = await target(entry => entry.name === "End Turn");
   await click(end.fx, end.fy);
-  await expect.poll(async () => (await queryUnityGameState(page))?.powerHistoryCount ?? 0).toBeGreaterThan(0);
+  await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber ?? 0).toBeGreaterThan(before.turnNumber);
+  await expect.poll(async () => (await queryUnityGameState(page))?.powerHistoryCount ?? 0).toBeGreaterThan(before.powerHistoryCount);
   await canvas.screenshot({ path: testInfo.outputPath("battlefield-menu-history-and-hand.png") });
 });
