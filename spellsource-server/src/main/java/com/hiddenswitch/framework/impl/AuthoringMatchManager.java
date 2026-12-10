@@ -422,6 +422,12 @@ public final class AuthoringMatchManager {
 			@Nullable String gameId
 	) {
 		var session = findAuthorizedSession(userId, sessionId, gameId);
+		// A guest owns this transport, even though the draft belongs to its author.
+		// Grant read access only to the guest's current seat for the exact session.
+		if (session == null && sessionId != null) {
+			var current = WEBGL_SEATS.get(userId);
+			if (current != null && sessionId.equals(current.sessionId) && !current.closed.get()) session = current;
+		}
 		if (session == null) {
 			return Future.succeededFuture(null);
 		}

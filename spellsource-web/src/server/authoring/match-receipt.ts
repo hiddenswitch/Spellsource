@@ -3,6 +3,8 @@ import type { NextApiResponse } from "next";
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 
 type Seat = {
+  id?: string;
+  sessionId?: string;
   serverGameId?: number | string | null;
   gameId?: string;
   playerKey?: string;
@@ -28,7 +30,7 @@ export async function matchCredentials(accessToken: string, seat: Seat) {
   const gameId = seat.serverGameId ?? seat.gameId;
   if (!sub || !gameId) throw new Error("The game server did not supply a resumable seat.");
   const resumeToken = await encode({ secret: secret(), maxAge: 7 * 86400, token: {
-    purpose: "authoring-match", sub, serverGameId: String(gameId),
+    purpose: "authoring-match", sub, serverGameId: String(gameId), sessionId: seat.sessionId ?? seat.id,
     playerKey: seat.playerKey, playerSecret: seat.playerSecret,
   } });
   return { webglAccessToken: accessToken, resumeToken };
@@ -41,6 +43,7 @@ export async function readMatchReceipt(accessToken: string, token: unknown) {
       || typeof receipt.serverGameId !== "string") return null;
   return {
     serverGameId: receipt.serverGameId,
+    sessionId: typeof receipt.sessionId === "string" ? receipt.sessionId : undefined,
     playerKey: typeof receipt.playerKey === "string" ? receipt.playerKey : undefined,
     playerSecret: typeof receipt.playerSecret === "string" ? receipt.playerSecret : undefined,
   };
@@ -54,7 +57,15 @@ export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToke
     return;
   }
   const state = await client.executeGraphQL<{isInMatch?: string | null}>("query { isInMatch }");
-  if (state.isInMatch !== session.serverGameId) {
+  // The engine's numeric game IDs can repeat after a game-server restart.
+  let active = state.isInMatch === session.serverGameId;
+  if (active && session.sessionId) {
+    const {authoringMatchState} = await client.executeGraphQL<{
+      authoringMatchState?: { gameId: string; gameOver?: unknown } | null;
+    }>("query ResumeSeat($id:String!) { authoringMatchState(sessionId:$id) { gameId gameOver { winningPlayerId } } }", {id:session.sessionId});
+    active = authoringMatchState?.gameId === session.serverGameId && !authoringMatchState.gameOver;
+  }
+  if (!active) {
     res.status(410).json({error: "This match has ended. You can restart it with the original setup."});
     return;
   }

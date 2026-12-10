@@ -1348,6 +1348,8 @@ public class AuthoringWorkspaceTests {
 		var activeGame = runOnVertx(() -> vertx.eventBus().<String>request(
 				com.hiddenswitch.framework.Games.ADDRESS_IS_IN_GAME + viewerB, ""));
 		assertEquals(viewerConnection.getGameId(), activeGame.body());
+		assertNotNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(viewerB, viewerConnection.getSessionId(), null)));
+		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(ownerA, viewerConnection.getSessionId(), null)));
 
 		// Simultaneous Play clicks from separate tabs share one authenticated
 		// transport. Every subsequent lookup must reach the same surviving game.
