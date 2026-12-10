@@ -10,6 +10,7 @@ import type {
   AuthoringChatThreadSummary,
   AuthoringSavedProjectOption,
 } from "../../components/authoring/ConversationSwitcherBar";
+import CardScriptEditor from "../../components/authoring/CardScriptEditor";
 import CodeMirrorEditor, { SideBySideCardDiff } from "../../components/authoring/CodeMirrorEditor";
 import { Buffer } from "buffer";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
@@ -46,6 +47,7 @@ import type {
 import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
 
 type RightWorkspaceTab =
+  | "script"
   | "inspector"
   | "spreadsheet"
   | "pixel_vfx"
@@ -1043,6 +1045,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                   {(
                     [
                       ["inspector", "1. Inspector"],
+                      ["script", "Card code"],
                       ["spreadsheet", "2. Spreadsheet Bulk Editor"],
                       ["pixel_vfx", "3. Pixel Art & VFX Studio"],
                       ["play_webgl", "4. Play & Preview (Unity WebGL)"],
@@ -1147,6 +1150,10 @@ const AuthoringWorkspacePage: React.FC = () => {
                     }}
                   >
                   {/* TAB 1: INSPECTOR */}
+                  {activeEntry && <div hidden={activeTab !== "script"}>
+                    <CardScriptEditor key={projectId + "/" + selectedCardKey} projectId={projectId}
+                      cardKey={selectedCardKey} entry={activeEntry} onSaved={loadProject} />
+                  </div>}
                   {activeTab === "inspector" && activeEntry && (
                     <div
                       style={{

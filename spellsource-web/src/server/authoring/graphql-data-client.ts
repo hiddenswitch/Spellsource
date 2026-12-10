@@ -877,7 +877,7 @@ export class AuthoringGraphQLDataClient {
           )
         : null;
       const finalCardsMap = patchedState?.cardsMap ?? (input.proposedCardsMap
-        ? mergeCardEdits(baseRev.cardsMap, input.proposedCardsMap, headRev.cardsMap)
+        ? mergeCardEdits(baseRev.cardsMap, { ...baseRev.cardsMap, ...input.proposedCardsMap }, headRev.cardsMap)
         : headRev.cardsMap);
       const mergeParentRevisionId = headRev.id === baseRev.id ? null : baseRev.id;
 

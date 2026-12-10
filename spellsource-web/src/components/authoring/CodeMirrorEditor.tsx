@@ -5,7 +5,7 @@ import { java as javaLang } from "@codemirror/lang-java";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView } from "@codemirror/view";
 
-export type AuthoringCodeLanguage = "json" | "java" | "groovy";
+export type AuthoringCodeLanguage = "json" | "java" | "groovy" | "assemblyscript";
 
 export interface CodeMirrorEditorProps {
   value: string;
@@ -128,7 +128,7 @@ export const CodeMirrorEditor: React.FC<CodeMirrorEditorProps> = ({
   }, []);
 
   const extensions = useMemo(() => {
-    const langExt = language === "json" ? jsonLang() : javaLang();
+    const langExt = language === "json" ? jsonLang() : language === "assemblyscript" ? [] : javaLang();
     return [langExt, spellsourceDarkChrome, EditorView.lineWrapping];
   }, [language]);
 
