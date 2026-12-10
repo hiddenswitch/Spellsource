@@ -69,6 +69,25 @@ public record CompiledScriptArtifact(
 				null);
 	}
 
+	/** Decode a stored module and authenticate its contents against the recorded digest. */
+	public static CompiledScriptArtifact fromEnvelope(String moduleId, io.vertx.core.json.JsonObject envelope) {
+		var decoder = java.util.Base64.getDecoder();
+		byte[] payload = decoder.decode(envelope.getString("base64Payload"));
+		var auxiliaries = new java.util.TreeMap<String, byte[]>();
+		var classes = envelope.getJsonObject("auxiliaryClassesBase64");
+		if (classes != null) {
+			for (String name : classes.fieldNames()) {
+				auxiliaries.put(name, decoder.decode(classes.getString(name)));
+			}
+		}
+		var artifact = new CompiledScriptArtifact(moduleId, ArtifactKind.valueOf(envelope.getString("artifactKind")),
+				envelope.getString("primaryClassName"), payload, auxiliaries, envelope.getString("language"), null);
+		if (!artifact.sha256().equals(envelope.getString("sha256"))) {
+			throw new IllegalArgumentException("Compiled artifact digest mismatch for " + moduleId);
+		}
+		return artifact;
+	}
+
 	private static String computeSha256(
 			ArtifactKind kind,
 			String primaryClassName,

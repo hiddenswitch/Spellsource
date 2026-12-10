@@ -165,14 +165,28 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 
 	public static ListCardCatalogue atContentVersion(String version) {
 		var base = getBaseGitCatalogue(Environment.getSpellsourceUserId());
-		var catalogue = new ListCardCatalogue();
-		catalogue.copyFrom(base);
-		var rows = await(Environment.sqlClient().preparedQuery(
-				"select card_id, card_script, created_by from spellsource.published_cards_at($1::text::numeric) order by card_id collate \"C\"")
-				.execute(io.vertx.sqlclient.Tuple.of(version)));
+		var catalogue = new PublishedCardCatalogue(base);
+		var rows = await(Environment.sqlClient().preparedQuery("""
+				with latest as (
+					select distinct on (card_id) card_id, version, created_by, card_script
+					from spellsource.published_card_history where version <= $1::text::numeric
+					order by card_id, version desc
+				)
+				select h.card_id, h.created_by, h.card_script,
+				       case when jsonb_typeof(p.entries -> c.card_key -> 'scriptModule') = 'object'
+				            then (p.entries -> c.card_key -> 'scriptModule') - 'source' end as module,
+				       p.result -> 'cardIds' as local_ids
+				from latest h left join spellsource.publication_cards c using(card_id, version)
+				left join spellsource.authoring_publications p on p.request_id = c.publication_id
+				where h.card_script is not null order by h.card_id collate "C"
+				""").execute(io.vertx.sqlclient.Tuple.of(version)));
 		var descriptions = new ArrayList<CardDesc>();
 		for (var row : rows) {
-			var desc = row.getJsonObject("card_script").put("id", row.getString("card_id")).mapTo(CardDesc.class);
+			String id = row.getString("card_id");
+			var json = row.getJsonObject("card_script").put("id", id);
+			var localIds = row.getJsonObject("local_ids");
+			if (localIds != null) catalogue.bind(id, json, row.getJsonObject("module"), localIds);
+			var desc = json.mapTo(CardDesc.class);
 			if (desc.getAttributes() == null) desc.setAttributes(new AttributeMap());
 			desc.getAttributes().put(Attribute.CREATED_BY_USER_ID, row.getString("created_by"));
 			desc.getAttributes().put(Attribute.PUBLISHED, true);

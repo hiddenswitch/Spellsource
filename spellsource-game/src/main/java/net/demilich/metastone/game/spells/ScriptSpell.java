@@ -68,7 +68,7 @@ public class ScriptSpell extends Spell {
 			}
 		}
 
-		CardScriptRegistry registry = CardScriptRegistry.active();
+		CardScriptRegistry registry = context.getCardCatalogue().scriptRegistry();
 		CompiledCardModule module = registry.requireModule(parsed.moduleId());
 
 		// Reuse active SpellBudget across synchronous re-entrant trigger cascades so nested

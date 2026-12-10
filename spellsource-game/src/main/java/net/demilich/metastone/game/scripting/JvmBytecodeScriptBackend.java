@@ -89,7 +89,7 @@ public final class JvmBytecodeScriptBackend implements CardScriptBackend {
 
 		final Class<?> primaryClass;
 		try {
-			primaryClass = Class.forName(primaryBinaryName, true, loader);
+			primaryClass = Class.forName(primaryBinaryName, false, loader);
 		} catch (ClassNotFoundException | LinkageError e) {
 			throw new SpellTrapError(SpellTrapError.Kind.SECURITY_VIOLATION, "Failed to link verified script class: " + e.getMessage(), e);
 		}

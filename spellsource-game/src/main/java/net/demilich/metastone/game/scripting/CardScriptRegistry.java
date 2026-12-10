@@ -19,6 +19,7 @@ public final class CardScriptRegistry {
 			new EnumMap<>(CompiledScriptArtifact.ArtifactKind.class);
 	private final ConcurrentHashMap<String, CompiledCardModule> modulesBySha256 = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, CompiledCardModule> modulesById = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<String, java.util.function.Supplier<CompiledScriptArtifact>> storedArtifacts = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, LongAdder> callCountersByModule = new ConcurrentHashMap<>();
 
 	public CardScriptRegistry() {
@@ -65,8 +66,21 @@ public final class CardScriptRegistry {
 		return compiled;
 	}
 
+	/** Install a pinned binding. Verify and link its code only if a match uses it. */
+	public void bindStoredArtifact(String id, java.util.function.Supplier<CompiledScriptArtifact> artifact) {
+		if (storedArtifacts.putIfAbsent(id, artifact) != null) {
+			throw new IllegalArgumentException("Duplicate published module " + id);
+		}
+		callCountersByModule.putIfAbsent(id, new LongAdder());
+	}
+
 	public CompiledCardModule requireModule(String moduleId) {
-		CompiledCardModule module = modulesById.get(moduleId);
+		CompiledCardModule module = modulesById.computeIfAbsent(moduleId, id -> {
+			var stored = storedArtifacts.get(id);
+			if (stored == null) return null;
+			var artifact = stored.get();
+			return backends.get(artifact.kind()).loadModule(artifact);
+		});
 		if (module == null) {
 			throw new IllegalStateException("Unregistered card script module: " + moduleId);
 		}

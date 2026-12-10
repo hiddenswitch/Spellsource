@@ -1107,23 +1107,7 @@ public final class SandboxRunnerDaemon {
 			String base64Payload = entry.getString("base64Payload");
 			String artifactKindRaw = entry.getString("artifactKind");
 			if (base64Payload != null && !base64Payload.isBlank() && artifactKindRaw != null && !artifactKindRaw.isBlank()) {
-				CompiledScriptArtifact.ArtifactKind kind = CompiledScriptArtifact.ArtifactKind.valueOf(artifactKindRaw);
-				byte[] primaryBytes = Base64.getDecoder().decode(base64Payload);
-				String primaryClassName = entry.getString("primaryClassName");
-				Map<String, byte[]> aux = new LinkedHashMap<>();
-				JsonObject auxObj = entry.getJsonObject("auxiliaryClassesBase64");
-				if (auxObj != null) {
-					for (String className : auxObj.fieldNames()) {
-						String b64 = auxObj.getString(className);
-						if (b64 != null && !b64.isBlank()) {
-							aux.put(className, Base64.getDecoder().decode(b64));
-						}
-					}
-				}
-				CompiledScriptArtifact artifact = kind == CompiledScriptArtifact.ArtifactKind.WASM_BINARY
-						? CompiledScriptArtifact.ofWasm(moduleId, primaryBytes, entry.getString("language"))
-						: CompiledScriptArtifact.ofJvmBytecode(moduleId, primaryClassName, primaryBytes, aux, entry.getString("language"));
-				registry.registerArtifact(artifact);
+				registry.registerArtifact(CompiledScriptArtifact.fromEnvelope(moduleId, entry));
 			} else if (entry.getString("source") != null && !entry.getString("source").isBlank()) {
 				var lang = AuthoringScriptCompiler.AuthoringLanguage.fromString(entry.getString("language", "groovy"));
 				var compiled = AuthoringScriptCompiler.compile(
