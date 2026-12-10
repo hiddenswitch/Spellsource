@@ -1,7 +1,7 @@
 import DeckReply, {type ReplyDeck} from "./DeckReply";
 import preview from "./card-preview.module.scss";
 import BespritedArtwork from "./BespritedArtwork";
-import MatchReply from "./MatchReply";
+import MatchReply, {type MatchSetup} from "./MatchReply";
 import LargeCardPreview from "./LargeCardPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -548,16 +548,20 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       })
     : null;
 
-  const maxManaBucketCount = Math.max(
-    1,
-    ...manaCurveBuckets.map((b) => b.count)
-  );
-
   const playUrl = result?.playUrl ?? structured?.playUrl;
   if (typeof playUrl === "string" && /^\/playtest\/[a-zA-Z0-9_-]+$/.test(playUrl)) {
     return <p><a href={playUrl}>Play from this position</a></p>;
   }
-  if (liveSession?.id) return <MatchReply sessionId={liveSession.id} />;
+  const setup = result?.matchSetup ?? structured?.matchSetup;
+  if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) return <MatchReply setup={setup as MatchSetup} />;
+  if (savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId) return <MatchReply setup={{
+    projectId: savedSnapshot.projectId, expectedBaseRevisionId: savedSnapshot.pinnedRevisionId,
+    mode: "BOT", fromSnapshotId: savedSnapshot.id, compatibilityMode: "PINNED",
+  }} label={`Play from ${savedSnapshot.label || "snapshot"}`} />;
+  if (liveSession?.projectId && liveSession.activeRevisionId) return <MatchReply setup={{
+    projectId:liveSession.projectId, expectedBaseRevisionId:liveSession.activeRevisionId, mode:liveSession.mode,
+    fromSnapshotId:liveSession.originSnapshotId ?? undefined, scenario:args?.scenario,
+  }} />;
   const changedKeys = result?.updatedCardKeys ?? structured?.updatedCardKeys;
   if (patchedCardsMap && revisionId && ["patch_project_state", "upsert_cards", "compile_card_script"].includes(toolName)) {
     const compiledCard = result?.cardKey ?? structured?.cardKey;
@@ -1153,30 +1157,6 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
                 ))}
               </ul>
             )}
-        </div>
-      )}
-
-      {/* Durable Game Snapshot Fork Controls */}
-      {savedSnapshot && (
-        <div
-          style={{
-            display: "flex",
-            gap: 6,
-            alignItems: "center",
-            flexWrap: "wrap",
-          }}
-        >
-          <span>Saved Snapshot: {savedSnapshot.label}</span>
-          {(["PINNED", "FAST_FORWARD", "TRANSPLANT"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => onOpenSnapshot?.(savedSnapshot.id, m)}
-              style={{ fontSize: 10, padding: "2px 6px", cursor: "pointer" }}
-            >
-              Open ({m})
-            </button>
-          ))}
         </div>
       )}
 

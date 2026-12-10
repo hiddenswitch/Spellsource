@@ -1,18 +1,15 @@
-import { flattenPlayableActions } from "../../lib/playable-action-buttons";
 import type { GetServerSideProps, NextApiRequest } from "next";
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import React, { useMemo, useState } from "react";
-import UnityAuthoringEmbed from "../../components/authoring/UnityAuthoringEmbed";
+import React, { useState } from "react";
+import MatchReply from "../../components/authoring/MatchReply";
 import CardDisplay from "../../components/collection/card-display";
 import Seo from "../../components/seo";
 import { SPELLSOURCE_ORIGIN } from "../../lib/seo";
 import type {
   AuthoringCardEntry,
-  AuthoringLiveSession,
   CardsMap,
-  PlayableMatchSnapshot,
 } from "../../lib/authoring-types";
 import { baseUrl, graphqlHost } from "../../lib/config";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
@@ -204,22 +201,8 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
   canonicalUrl,
 }) => {
   const router = useRouter();
-  const [matchSnapshot, setMatchSnapshot] = useState<PlayableMatchSnapshot | null>(null);
-  const [startingMatch, setStartingMatch] = useState(false);
-  const [executingAction, setExecutingAction] = useState(false);
-  const [showWebGlCanvas, setShowWebGlCanvas] = useState(false);
   const [editingBusy, setEditingBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const entities = useMemo(
-    () => matchSnapshot?.gameState?.entities ?? [],
-    [matchSnapshot?.gameState?.entities]
-  );
-
-  const actionButtons = useMemo(
-    () => flattenPlayableActions(matchSnapshot?.actions?.all, entities, cardId),
-    [matchSnapshot?.actions?.all, entities, cardId]
-  );
 
   if (accessDenied || !cardDesc) {
     return (
@@ -273,60 +256,6 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
     );
   }
 
-  const handleTryCard = async () => {
-    setStartingMatch(true);
-    setActionError(null);
-    try {
-      const res = await fetch("/api/authoring/share-play", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operation: "start_shared_match",
-          projectId,
-          cardKey: cardId,
-        }),
-      });
-      const json = (await res.json()) as { match?: PlayableMatchSnapshot; error?: string };
-      if (!res.ok || !json.match) {
-        setActionError(json.error || "Unable to launch playable draft match.");
-        return;
-      }
-      setMatchSnapshot(json.match);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setStartingMatch(false);
-    }
-  };
-
-  const handlePerformMatchAction = async (actionIndex: number) => {
-    if (!matchSnapshot || executingAction) return;
-    setExecutingAction(true);
-    setActionError(null);
-    try {
-      const res = await fetch("/api/authoring/share-play", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operation: "play_action",
-          sessionId: matchSnapshot.sessionId,
-          playerSecret: matchSnapshot.playerSecret,
-          actionIndex,
-        }),
-      });
-      const json = (await res.json()) as { match?: PlayableMatchSnapshot; error?: string };
-      if (!res.ok || !json.match) {
-        setActionError(json.error || "Action failed.");
-        return;
-      }
-      setMatchSnapshot(json.match);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setExecutingAction(false);
-    }
-  };
-
   const handleEditCard = async () => {
     setActionError(null);
     // 1. Authorized project owner or editor opens their editable project directly
@@ -379,39 +308,6 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
     }
   };
 
-  const handleStartUnityEmbedMatch = async (): Promise<AuthoringLiveSession | null> => {
-    let snap = matchSnapshot;
-    if (!snap) {
-      const res = await fetch("/api/authoring/share-play", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operation: "start_shared_match",
-          projectId,
-          cardKey: cardId,
-        }),
-      });
-      const json = (await res.json()) as { match?: PlayableMatchSnapshot };
-      if (res.ok && json.match) {
-        snap = json.match;
-        setMatchSnapshot(snap);
-      }
-    }
-    if (!snap) return null;
-    return {
-      id: snap.sessionId,
-      projectId: projectId || `catalog-${cardId}`,
-      activeRevisionId: snap.activeRevisionId || `rev-${revisionNumber}`,
-      serverGameId: snap.gameId,
-      playerKey: snap.playerKey,
-      playerSecret: snap.playerSecret,
-      mode: "BOT",
-      controlledPlayerMask: 1,
-      status: "ACTIVE",
-      updatedAt: new Date().toISOString(),
-    };
-  };
-
   const titleText = `${cardDesc.name || cardId} (${cardDesc.baseManaCost ?? 0} Mana ${
     cardDesc.type ?? "Card"
   }) — Try on Spellsource`;
@@ -426,26 +322,6 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
     : viewerAuthenticated
     ? "Edit This Card (Fork Copy)"
     : "Sign In to Edit This Card";
-
-  const localPlayerEntity = entities.find((e) => e.entityType === "PLAYER" && e.owner === 0);
-  const localHero = entities.find(
-    (e) => (e.entityType === "HERO" || e.cardType === "HERO") && e.owner === 0 && e.location?.zone === "HERO"
-  );
-  const enemyHero = entities.find(
-    (e) => (e.entityType === "HERO" || e.cardType === "HERO") && e.owner === 1 && e.location?.zone === "HERO"
-  );
-  const playerHand = entities
-    .filter((e) => e.owner === 0 && e.location?.zone === "HAND")
-    .sort((a, b) => (a.location?.index ?? 0) - (b.location?.index ?? 0));
-  const playerBoard = entities
-    .filter((e) => e.owner === 0 && e.location?.zone === "BATTLEFIELD")
-    .sort((a, b) => (a.location?.index ?? 0) - (b.location?.index ?? 0));
-  const enemyBoard = entities
-    .filter((e) => e.owner === 1 && e.location?.zone === "BATTLEFIELD")
-    .sort((a, b) => (a.location?.index ?? 0) - (b.location?.index ?? 0));
-
-  const currentMana = localPlayerEntity?.mana ?? localHero?.mana ?? 1;
-  const currentMaxMana = localPlayerEntity?.maxMana ?? localHero?.maxMana ?? 1;
 
   return (
     <>
@@ -572,29 +448,6 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 18 }}>
                 <button
                   type="button"
-                  data-testid="try-shared-card-btn"
-                  disabled={startingMatch}
-                  onClick={() => void handleTryCard()}
-                  style={{
-                    padding: "10px 20px",
-                    borderRadius: 6,
-                    background: "#2a6f4e",
-                    border: "1px solid #48a97b",
-                    color: "#fff",
-                    fontWeight: 700,
-                    fontSize: 14,
-                    cursor: "pointer",
-                  }}
-                >
-                  {startingMatch
-                    ? "Starting Match…"
-                    : matchSnapshot
-                    ? "Restart Try Match"
-                    : "Try This Card"}
-                </button>
-
-                <button
-                  type="button"
                   data-testid="edit-shared-card-btn"
                   disabled={editingBusy}
                   onClick={() => void handleEditCard()}
@@ -612,306 +465,11 @@ const TrySharedCardPage: React.FC<TryCardPageProps> = ({
                   {editButtonLabel}
                 </button>
 
-                <Link
-                  href={`/card-editor?card=${encodeURIComponent(
-                    JSON.stringify({ id: cardId, ...cardDesc })
-                  )}`}
-                  style={{
-                    padding: "10px 16px",
-                    borderRadius: 6,
-                    background: "#1c2038",
-                    border: "1px solid #3c4473",
-                    color: "#e9ecf8",
-                    textDecoration: "none",
-                    fontSize: 14,
-                  }}
-                >
-                  Open in Blockly
-                </Link>
               </div>
             </div>
           </div>
 
-          {/* Live Playable Draft Match Arena */}
-          {matchSnapshot && (
-            <div
-              data-testid="shared-playable-match-arena"
-              style={{
-                marginTop: 24,
-                background: "#131628",
-                border: "1px solid #303864",
-                borderRadius: 12,
-                padding: 22,
-                display: "flex",
-                flexDirection: "column",
-                gap: 16,
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 12,
-                  borderBottom: "1px solid #252b4d",
-                  paddingBottom: 12,
-                }}
-              >
-                <div>
-                  <strong style={{ fontSize: 16 }}>
-                    Live Draft Playtest • Turn {matchSnapshot.turnNumber}
-                  </strong>
-                  <div style={{ fontSize: 12, opacity: 0.78 }}>
-                    Game #{matchSnapshot.gameId} •{" "}
-                    {matchSnapshot.gameOver
-                      ? matchSnapshot.gameOver.localPlayerWon
-                        ? "Victory!"
-                        : "Defeat"
-                      : matchSnapshot.summary || "Your turn — play your shared card or end turn"}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowWebGlCanvas((v) => !v)}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 6,
-                    background: "#1e2442",
-                    border: "1px solid #3d477a",
-                    color: "#d9e2ff",
-                    fontSize: 12,
-                    cursor: "pointer",
-                  }}
-                >
-                  {showWebGlCanvas ? "Hide Unity 3D Canvas" : "Open Unity 3D Canvas"}
-                </button>
-              </div>
-
-              {/* Heroes & Mana */}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                  gap: 12,
-                }}
-              >
-                <div
-                  data-testid="playable-enemy-hero"
-                  style={{
-                    background: "#1c1729",
-                    border: "1px solid #4d2e46",
-                    borderRadius: 8,
-                    padding: 12,
-                  }}
-                >
-                  <div style={{ fontSize: 11, color: "#f39bb2", fontWeight: 700 }}>
-                    OPPONENT HERO
-                  </div>
-                  <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
-                    {enemyHero?.name || "Opponent"}
-                  </div>
-                  <div style={{ fontSize: 13, marginTop: 4 }}>
-                    HP: <strong>{enemyHero?.hp ?? 30}</strong>
-                    {(enemyHero?.armor ?? 0) > 0 ? ` (+${enemyHero?.armor} Armor)` : ""}
-                  </div>
-                </div>
-
-                <div
-                  data-testid="playable-local-hero"
-                  style={{
-                    background: "#16242c",
-                    border: "1px solid #2f6b5a",
-                    borderRadius: 8,
-                    padding: 12,
-                  }}
-                >
-                  <div style={{ fontSize: 11, color: "#8ef0c0", fontWeight: 700 }}>YOUR HERO</div>
-                  <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
-                    {localHero?.name || "Player"}
-                  </div>
-                  <div style={{ fontSize: 13, marginTop: 4 }}>
-                    HP: <strong>{localHero?.hp ?? 30}</strong>
-                    {(localHero?.armor ?? 0) > 0 ? ` (+${localHero?.armor} Armor)` : ""} • Mana:{" "}
-                    <strong>
-                      {currentMana}/{currentMaxMana}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Battlefield Minions */}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr",
-                  gap: 10,
-                  background: "#0e101f",
-                  border: "1px solid #252b4d",
-                  borderRadius: 8,
-                  padding: 12,
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 11, opacity: 0.7, marginBottom: 6 }}>
-                    Opponent Battlefield ({enemyBoard.length})
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                    {enemyBoard.length === 0 ? (
-                      <span style={{ fontSize: 12, opacity: 0.5 }}>Empty</span>
-                    ) : (
-                      enemyBoard.map((m) => (
-                        <div
-                          key={m.id}
-                          data-testid={`enemy-minion-${m.cardId}`}
-                          style={{
-                            padding: "6px 10px",
-                            borderRadius: 6,
-                            background: "#261a2c",
-                            border: "1px solid #59365c",
-                            fontSize: 12,
-                          }}
-                        >
-                          <strong>{m.name}</strong> ({m.attack ?? 0}/{m.hp ?? 0})
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-
-                <div style={{ borderTop: "1px solid #1e2340", paddingTop: 8 }}>
-                  <div style={{ fontSize: 11, opacity: 0.7, marginBottom: 6 }}>
-                    Your Battlefield ({playerBoard.length})
-                  </div>
-                  <div
-                    data-testid="playable-local-board"
-                    style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
-                  >
-                    {playerBoard.length === 0 ? (
-                      <span style={{ fontSize: 12, opacity: 0.5 }}>No minions on board yet</span>
-                    ) : (
-                      playerBoard.map((m) => (
-                        <div
-                          key={m.id}
-                          data-testid={`local-minion-${m.cardId}`}
-                          style={{
-                            padding: "6px 10px",
-                            borderRadius: 6,
-                            background: m.cardId === cardId ? "#1e3d33" : "#1a223b",
-                            border:
-                              m.cardId === cardId
-                                ? "1px solid #57c994"
-                                : "1px solid #384475",
-                            fontSize: 12,
-                          }}
-                        >
-                          <strong>{m.name}</strong> ({m.attack ?? 0}/{m.hp ?? 0})
-                          {m.taunt ? " • Guard" : ""}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Player Hand */}
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-                  Your Hand ({playerHand.length})
-                </div>
-                <div
-                  data-testid="playable-local-hand"
-                  style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
-                >
-                  {playerHand.map((c) => (
-                    <div
-                      key={c.id}
-                      data-testid={`hand-card-${c.cardId}`}
-                      style={{
-                        padding: "8px 12px",
-                        borderRadius: 7,
-                        background: c.cardId === cardId ? "#233b32" : "#1a1e36",
-                        border:
-                          c.cardId === cardId ? "2px solid #fab982" : "1px solid #313863",
-                        fontSize: 12,
-                        maxWidth: 220,
-                      }}
-                    >
-                      <div style={{ fontWeight: 700 }}>
-                        [{c.manaCost ?? c.baseManaCost ?? 0}] {c.name}
-                      </div>
-                      {c.description && (
-                        <div style={{ fontSize: 11, opacity: 0.8, marginTop: 2 }}>
-                          {c.description}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* One-Click/Tap Legal Engine Actions */}
-              {!matchSnapshot.gameOver && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-                    Legal Actions
-                  </div>
-                  <div
-                    data-testid="playable-legal-actions"
-                    style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
-                  >
-                    {actionButtons.map((btn) => (
-                      <button
-                        key={btn.actionIndex}
-                        type="button"
-                        disabled={executingAction}
-                        data-testid={
-                          btn.isSharedCardAction
-                            ? "play-shared-card-action-btn"
-                            : btn.isEndTurn
-                            ? "end-turn-action-btn"
-                            : `match-action-btn-${btn.actionIndex}`
-                        }
-                        onClick={() => void handlePerformMatchAction(btn.actionIndex)}
-                        style={{
-                          padding: "8px 14px",
-                          borderRadius: 6,
-                          background: btn.isSharedCardAction
-                            ? "#2a6f4e"
-                            : btn.isEndTurn
-                            ? "#3b2c4e"
-                            : "#222846",
-                          border: btn.isSharedCardAction
-                            ? "1px solid #5ee0a4"
-                            : "1px solid #454f85",
-                          color: "#fff",
-                          fontWeight: btn.isSharedCardAction ? 700 : 600,
-                          fontSize: 13,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {btn.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {showWebGlCanvas && (
-                <div style={{ height: 560, marginTop: 8 }}>
-                  <UnityAuthoringEmbed
-                    projectId={projectId || `try-${cardId}`}
-                    revisionId={`share-${cardId}-r${revisionNumber}`}
-                    cardsMap={cardsMap}
-                    selectedCardKey={cardId}
-                    initialMode="live_match"
-                    onStartMatch={handleStartUnityEmbedMatch}
-                  />
-                </div>
-              )}
-            </div>
-          )}
+          <MatchReply key={cardId + projectId} setup={{ kind: "shared-card", projectId, cardKey: cardId }} label="Play this card" />
 
           <footer
             style={{

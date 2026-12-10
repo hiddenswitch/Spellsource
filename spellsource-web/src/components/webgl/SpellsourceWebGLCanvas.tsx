@@ -549,7 +549,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
       const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
       return {
         graphqlUrl: gqlUrl,
-        wsUrl: gqlUrl.replace(/^http/, "ws"),
+        wsUrl: gqlUrl.replace(/^http/, "ws").replace(/\/graphql$/, "/subscriptions"),
         accessToken: accessToken ?? "",
         hideMenuNavigation: true,
       };
@@ -591,6 +591,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
+  live?: boolean;
   cardsMap?: CardsMap;
   serverGameMessage?: Record<string, unknown>;
   playerKey?: string;
@@ -607,10 +608,10 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height = 480 },
+  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height = 480 },
   ref
 ) {
-  const isLive = Boolean(playerKey);
+  const isLive = live ?? Boolean(playerKey);
   const bridge = useMemo(
     () => controller ?? new UnityBridgeController(isLive ? "live_match" : "board_preview"),
     [controller, isLive]
@@ -619,7 +620,7 @@ export const BattlefieldAuthoring = forwardRef<
     const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
     return {
       graphqlUrl: gqlUrl,
-      wsUrl: gqlUrl.replace(/^http/, "ws"),
+      wsUrl: gqlUrl.replace(/^http/, "ws").replace(/\/graphql$/, "/subscriptions"),
       accessToken: accessToken ?? "",
       hideMenuNavigation: !isLive,
     };
@@ -635,7 +636,7 @@ export const BattlefieldAuthoring = forwardRef<
         })),
       });
     }
-    if (playerKey) {
+    if (isLive) {
       bridge.dispatchCommand({
         action: "connect_authoring_match",
         playerKey,
@@ -652,7 +653,7 @@ export const BattlefieldAuthoring = forwardRef<
         mode: "board_preview",
       });
     }
-  }, [bridge, cardsMap, playerKey, playerSecret, serverGameMessage]);
+  }, [bridge, cardsMap, isLive, playerKey, playerSecret, serverGameMessage]);
 
   return (
     <SpellsourceWebGLCanvas
@@ -661,6 +662,8 @@ export const BattlefieldAuthoring = forwardRef<
       controller={bridge}
       sessionConfig={sessionConfig}
       initialMode={isLive ? "live_match" : "board_preview"}
+      showDefaultLoadingOverlay
+      showSessionRecoveryOverlay
       containerStyle={{ minHeight: height }}
     />
   );

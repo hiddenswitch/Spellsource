@@ -49,7 +49,7 @@ function chatSessionResult(value: unknown): unknown {
 }
 
 export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art, Deckbuilding & Rogue Encounter Authoring Architect.
-Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, use start_match and let the returned session render in the reply.
+Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, use start_match to prepare a Play button. The player starts the game by pressing it. Use the engine’s default decks unless the designer asks for specific deck contents.
 You design playable, mechanically rigorous, competitively balanced collectible card game (CCG) content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
 
 ================================================================================
@@ -392,7 +392,31 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     manage_game_session: tool({
       description: byName.get("manage_game_session")!,
       inputSchema: manageGameSessionInputSchema,
-      execute: async (input) => chatSessionResult(unwrapToolOutput(await core.manageGameSession(input))),
+      execute: async (input) => {
+        if (input.operation === "start_match") {
+          const {headRevisionId} = await ctx.getHeadState();
+          return {summaryText:"Playtest ready. Press Play to begin.", matchSetup:{
+            projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode ?? "BOT",
+            scenario:input.scenario, fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
+          }};
+        }
+        if (input.operation === "start_shared_match") {
+          if (!input.cardKey) throw new Error("Choose a card for the shared playtest.");
+          return { summaryText: "Ready to play.", matchSetup: {
+            kind: "shared-card", projectId: ctx.projectId, cardKey: input.cardKey,
+          }};
+        }
+        if (input.operation === "start_constructed_bot_match") {
+          if (!input.deckId) throw new Error("Choose a constructed deck.");
+          return { summaryText: "Ready to play.", matchSetup: {
+            kind: "constructed", deckId: input.deckId, queueId: input.queueId, botDeckId: input.botDeckId,
+          }};
+        }
+        if ((input.operation === "save_snapshot" || input.operation === "share_snapshot") && !input.fromSnapshotId && !input.sessionId) {
+          input = { ...input, sessionId: "active" };
+        }
+        return chatSessionResult(unwrapToolOutput(await core.manageGameSession(input)));
+      },
       toModelOutput: formatToolResultForModel,
     }),
     patch_project_state: tool({
