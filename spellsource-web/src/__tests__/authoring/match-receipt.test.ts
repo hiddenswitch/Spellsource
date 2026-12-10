@@ -13,14 +13,18 @@ test("a match receipt restores only its authenticated viewer and original live g
   const res = reply as unknown as NextApiResponse;
   try {
     const owner = token("player-a");
-    const {resumeToken} = await matchCredentials(owner,{gameId:"game-a",playerKey:"seat",playerSecret:"secret"});
+    const {resumeToken} = await matchCredentials(owner,{sessionId:"uuid-a",gameId:"game-a",playerKey:"seat",playerSecret:"secret"});
     expect(resumeToken).not.toContain("secret");
     await resumeMatch(client,token("player-b"),resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(403);
     expect(query).not.toHaveBeenCalled();
+    query.mockResolvedValueOnce({isInMatch:"game-a"}).mockResolvedValueOnce({authoringMatchState:{gameId:"game-a"}});
     await resumeMatch(client,owner,resumeToken,res);
     expect(reply.json).toHaveBeenLastCalledWith({resumeToken,webglAccessToken:owner,
-      session:{serverGameId:"game-a",playerKey:"seat",playerSecret:"secret"}});
+      session:{sessionId:"uuid-a",serverGameId:"game-a",playerKey:"seat",playerSecret:"secret"}});
+    query.mockResolvedValueOnce({isInMatch:"game-a"}).mockResolvedValueOnce({authoringMatchState:null});
+    await resumeMatch(client,owner,resumeToken,res);
+    expect(reply.status).toHaveBeenLastCalledWith(410);
     query.mockResolvedValue({isInMatch:"another-game"});
     await resumeMatch(client,owner,resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(410);
