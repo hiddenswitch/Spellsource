@@ -1,6 +1,8 @@
 package com.hiddenswitch.framework.tests;
 
 import com.hiddenswitch.framework.impl.ModelConversions;
+import com.hiddenswitch.spellsource.rpc.Spellsource.Art;
+import com.hiddenswitch.spellsource.rpc.Spellsource.Sprite;
 import com.hiddenswitch.spellsource.rpc.Spellsource.Entity;
 import com.hiddenswitch.spellsource.rpc.Spellsource.EntityTypeMessage.EntityType;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones;
@@ -32,6 +34,25 @@ public class RuleCardsAndModelConversionsTest extends TestBase {
 			"enchantment_rule_hero_power",
 			"enchantment_rule_deck_size"
 	);
+
+	@Test
+	public void battlefieldArtUsesTheSourceCardFromThisMatch() {
+		runGym((context, player, opponent) -> {
+			var original = context.getCardCatalogue().getCardById("minion_neutral_test").getDesc();
+			var first = original.clone().setArt(Art.newBuilder().setSprite(Sprite.newBuilder().setNamed("/art/first.png")).build());
+			var second = original.clone().setArt(Art.newBuilder().setSprite(Sprite.newBuilder().setNamed("/art/second.png")).build());
+			first.freeze();
+			second.freeze();
+			assertEquals(first.getArt(), ModelConversions.toArt(first.create()));
+			assertEquals(second.getArt(), ModelConversions.toArt(second.create()));
+			var unit = playMinionCard(context, player, first.create());
+			for (var viewer : List.of(player, opponent)) {
+				var snapshot = ModelConversions.getGameState(context, viewer, context.getOpponent(viewer));
+				var actor = snapshot.getEntitiesList().stream().filter(e -> e.getId() == unit.getId()).findFirst().orElseThrow();
+				assertEquals(first.getArt(), actor.getArt());
+			}
+		});
+	}
 
 	@Test
 	public void graveyardCardsAreVisibleFromEitherSeatExceptForUnrevealedSecrets() {

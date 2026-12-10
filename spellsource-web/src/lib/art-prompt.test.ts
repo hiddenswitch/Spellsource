@@ -24,3 +24,11 @@ test("the composition prompt and the two latent inputs preserve prop and style o
   expect(graph.references.inputs).toMatchObject({resolution:"keep resolution", "images.image0":["ref0",0], "images.image1":["ref1",0]});
   expect(graph.sampler.inputs).toMatchObject({positive:["references",0],negative:["references",1]});
 });
+
+test("the native Trainer finish keys the requested matte on the measured sprite grid", () => {
+  const graph = getPrompt({...args, backgroundSource: "border", backgroundHex: "#ff00ff"});
+  expect(graph.native.inputs).toMatchObject({
+    image: ["decoded", 0], scale: 8, grid_method: "measured-ppa", palette: "drawn:0.02",
+    background_source: "border", background_hex: "#ff00ff", reject_degenerate: true
+  });
+});

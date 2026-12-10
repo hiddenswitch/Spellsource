@@ -503,8 +503,8 @@ const conversationMessageComponents = {
   AssistantMessage: () => (
     <MessagePrimitive.Root
       style={{
-        alignSelf: "flex-start",
-        maxWidth: "94%",
+        alignSelf: "stretch",
+        minWidth: 0,
         background: "transparent",
         border: "none",
         padding: "10px 12px",

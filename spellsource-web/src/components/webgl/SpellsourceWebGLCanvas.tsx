@@ -608,7 +608,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height = 480 },
+  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -656,7 +656,7 @@ export const BattlefieldAuthoring = forwardRef<
             ...(state.graphqlUrl === sessionConfig.graphqlUrl ? {} : {
               graphqlUrl: sessionConfig.graphqlUrl, wsUrl: sessionConfig.wsUrl,
             }),
-            accessToken, hideMenuNavigation: true,
+            accessToken, hideMenuNavigation: false,
           });
         }
         return;
@@ -665,7 +665,7 @@ export const BattlefieldAuthoring = forwardRef<
         window.clearInterval(timer);
       } else if (Date.now() - lastConnect >= 8000) {
         lastConnect = Date.now();
-        send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: true });
+        send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: false });
       }
     }, 500);
     return () => window.clearInterval(timer);
@@ -712,7 +712,8 @@ export const BattlefieldAuthoring = forwardRef<
       initialMode={isLive ? "live_match" : "board_preview"}
       showDefaultLoadingOverlay
       showSessionRecoveryOverlay
-      containerStyle={{ minHeight: height }}
+      containerStyle={{ height: height ?? "auto", minHeight: 0, aspectRatio: height ? undefined : "16 / 9" }}
+      canvasStyle={{ position: "absolute", inset: 0 }}
     />
     {connectionError && <p role="alert">{connectionError} <button onClick={() => setConnectAttempt(n => n + 1)}>Reconnect</button></p>}
     </>

@@ -1,3 +1,4 @@
+import { matchCredentials, resumeMatch } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { decode, encode } from "next-auth/jwt";
 import { getSessionDirect } from "../auth/[...nextauth]";
@@ -5,7 +6,7 @@ import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-da
 
 // Reuse a guest seat across explicit plays, including reloads. The browser
 // sends the encrypted cookie only to this endpoint.
-async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: AuthoringGraphQLDataClient) {
+async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: AuthoringGraphQLDataClient, allowCreate = true) {
   const secret = process.env.NEXTAUTH_SECRET;
   const cookie = "spellsource-play-guest";
   if (secret && req.cookies[cookie]) {
@@ -14,6 +15,7 @@ async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: Auth
       return saved.accessToken;
     }
   }
+  if (!allowCreate) return "";
   const data = await client.executeGraphQL<{ createAccount: { accessToken: { token: string } } }>(
     `mutation CreatePlayGuest {
       createAccount(input: {guest: true, decks: false, email: "", username: "", password: ""}) {
@@ -67,7 +69,8 @@ export default async function authoringSharePlayHandler(
 
     if (req.method === "POST") {
       const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
-        operation?: "start_shared_match" | "play_action" | "play_snapshot";
+        resumeToken?: string;
+        operation?: "resume_match" | "start_shared_match" | "play_action" | "play_snapshot";
         token?: string;
         projectId?: string | null;
         cardKey?: string;
@@ -79,6 +82,14 @@ export default async function authoringSharePlayHandler(
 
       const op = body.operation ?? "start_shared_match";
 
+      if (op === "resume_match") {
+        if (!accessToken) {
+          accessToken = await guestSeat(req, res, gqlClient, false);
+          gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken }, { allowAnonymous: true });
+        }
+        await resumeMatch(gqlClient, accessToken, body.resumeToken, res);
+        return;
+      }
       const wantsWebGL = body.webgl === true && (
         (op === "play_snapshot" && body.token) || (op === "start_shared_match" && body.cardKey)
       );
@@ -87,7 +98,7 @@ export default async function authoringSharePlayHandler(
         gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken }, { allowAnonymous: true });
       }
       res.setHeader("Cache-Control", "private, no-store");
-      const webgl = wantsWebGL ? { webglAccessToken: accessToken } : {};
+
 
       if (op === "play_snapshot") {
         if (!body.token) {
@@ -96,7 +107,7 @@ export default async function authoringSharePlayHandler(
         }
         const match = await gqlClient.startSharedSnapshotMatch(body.token);
         res.setHeader("Cache-Control", "private, no-store");
-        res.status(200).json({ match, ...webgl });
+        res.status(200).json({ match, ...(wantsWebGL ? await matchCredentials(accessToken, match) : {}) });
         return;
       }
 
@@ -110,7 +121,7 @@ export default async function authoringSharePlayHandler(
             projectId: body.projectId ?? null,
             cardKey: body.cardKey,
           });
-          res.status(200).json({ match, ...webgl });
+          res.status(200).json({ match, ...(wantsWebGL ? await matchCredentials(accessToken, match) : {}) });
           return;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -135,7 +146,7 @@ export default async function authoringSharePlayHandler(
             playerSecret: body.playerSecret,
             actionIndex: body.actionIndex,
           });
-          res.status(200).json({ match, ...webgl });
+          res.status(200).json({ match, ...(wantsWebGL ? await matchCredentials(accessToken, match) : {}) });
           return;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);

@@ -64,3 +64,35 @@ test("restored match inspection renders one turn summary and each distinct setup
     await act(async () => root.unmount());
   }
 });
+
+test("refresh resumes only the existing reply and Restart explicitly replaces its seat", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const previousFetch = global.fetch;
+  const fetcher = jest.fn(async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(String(options.body));
+    const next = body.previousResumeToken ? "two" : "one";
+    return { ok: true, json: async () => ({ session: { playerKey: next }, webglAccessToken: "token", resumeToken: next }) };
+  });
+  global.fetch = fetcher as unknown as typeof fetch;
+  const node = document.createElement("div");
+  const setup = setups[0][0];
+  let root = createRoot(node);
+  try {
+    await act(async () => root.render(<MatchReply setup={setup} replyId="original" />));
+    await act(async () => node.querySelector("button")!.click());
+    await act(async () => root.unmount());
+    root = createRoot(node);
+    await act(async () => root.render(<MatchReply setup={setup} replyId="other" />));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<MatchReply setup={setup} replyId="original" />));
+    expect(JSON.parse(String(fetcher.mock.calls[1][1].body))).toEqual({operation:"resume_match",resumeToken:"one"});
+    expect(node.querySelector('canvas[aria-label="one"]')).not.toBeNull();
+    await act(async () => node.querySelector<HTMLButtonElement>('[aria-label="Restart match"]')!.click());
+    expect(JSON.parse(String(fetcher.mock.calls[2][1].body))).toMatchObject({operation:"start_match",previousResumeToken:"one"});
+    expect(node.querySelector('canvas[aria-label="two"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    localStorage.clear();
+    global.fetch = previousFetch;
+  }
+});

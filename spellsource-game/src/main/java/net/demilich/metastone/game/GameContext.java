@@ -1360,7 +1360,15 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 				getPlayer2().getLookup().stream());
 	}
 
+	private transient Consumer<Notification> notificationObserver;
+
+	/** Observes this live context only. Simulation copies do not inherit the observer. */
+	public void setNotificationObserver(@Nullable Consumer<Notification> observer) {
+		this.notificationObserver = observer;
+	}
+
 	public void onWillPerformGameAction(int playerId, GameAction action) {
+		if (notificationObserver != null) notificationObserver.accept(action);
 	}
 
 	public void onDidPerformGameAction(int playerId, GameAction action) {
@@ -2143,6 +2151,7 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 	}
 
 	public void onNotificationWillFire(Notification event) {
+		if (notificationObserver != null) notificationObserver.accept(event);
 	}
 
 	public void onNotificationDidFire(Notification event) {

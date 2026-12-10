@@ -10,6 +10,7 @@ import Redis from "ioredis";
 export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
   backgroundSource?: "border" | "rect" | "none";
   projection?: "orthogonal" | "iso_2to1";
+  backgroundHex?: string;
   modelUri?: string;
   projectId?: string;
   styleSheetArtHash?: string;
@@ -119,7 +120,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
   const redis = stateClient();
   const deadline = Date.now() + (args.timeoutMs ?? 90000);
   const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
-    args.positiveText, args.projection, args.backgroundSource, args.referenceArtHash, args.styleSheetArtHash, args.batchSize])).digest("hex");
+    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, args.referenceArtHash, args.styleSheetArtHash, args.batchSize])).digest("hex");
   const reuseKey = `art:card-prompt:${fingerprint}`;
   const reservation = "submitting-" + randomUUID();
   try {

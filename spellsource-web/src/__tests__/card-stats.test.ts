@@ -9,5 +9,7 @@ describe("card preview stats", () => {
     expect(cardStats({ type: "WEAPON", baseAttack: 2, baseHp: 5 })).toEqual([2, 5]);
     expect(cardStats({ type: "MINION", baseAttack: 0, baseHp: 3 })).toEqual([0, 3]);
     expect(cardStats({ type: "SPELL" })).toBeUndefined();
+    expect(cardStats({ type: "SPELL", baseAttack: 0, baseHp: 0 })).toBeUndefined();
+    expect(cardStats({ type: "HERO_POWER", baseAttack: 0 })).toBeUndefined();
   });
 });

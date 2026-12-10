@@ -9,7 +9,7 @@ import {
   setDocumentFootPivot,
   writeAsepriteDocument,
 } from "../../../lib/aseprite-codec";
-import { artModelUri } from "../../../lib/art-prompt";
+import { artModelUri, spriteMatte } from "../../../lib/art-prompt";
 import { assignCardArt, latestCardArtProposals } from "../../../lib/assigned-card-art";
 import type {
   ArtVariationBadgeEntry,
@@ -325,7 +325,13 @@ export const validateAndTestCardsInputSchema = z.object({
     .optional(),
 });
 
+function requireSpriteCard(card: AuthoringCardEntry) {
+  if (["SPELL", "HERO_POWER"].includes(String(card.cardDesc.type).toUpperCase()))
+    throw new Error(`Use build_spell_vfx for ${card.cardKey}; spell and hero power artwork is a particle effect.`);
+}
+
 export const artVariationsInputSchema = z.object({
+  cardKey: z.string().optional().describe("Target project card when this sprite is for a card."),
   brief: z
     .string()
     .describe(
@@ -909,6 +915,7 @@ export class SpellsourceToolCore {
       };
 
       if (item.assignBadgeOrArtHash) {
+        requireSpriteCard(updatedEntry);
         const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
         updatedEntry = assignCardArt(updatedEntry, badge?.sha256 ?? item.assignBadgeOrArtHash);
       }
@@ -1269,12 +1276,17 @@ export class SpellsourceToolCore {
         },
       });
 
+      const matte = input.backgroundSource === "border" && !enhanced.verbatim
+        ? spriteMatte(input.brief, paletteColors) : undefined;
+      const promptText = [enhanced.enhancedPrompt, matte && `The sprite stands alone on a flat ${matte.name} background with empty space on every side.`,
+        paletteColors.length ? "Palette: " + paletteColors.join(", ") : undefined].filter(Boolean).join(" ");
       const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
       const modelUri = artModelUri;
       const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
       const job = await submitArtPrompt(
         {
-          positiveText: paletteColors.length ? enhanced.enhancedPrompt + "\nPalette: " + paletteColors.join(", ") : enhanced.enhancedPrompt,
+          positiveText: promptText,
+          backgroundHex: matte?.hex,
           negativeText: "",
           seed: String(baseSeed),
           batchSize: input.batchSize,
@@ -1296,7 +1308,7 @@ export class SpellsourceToolCore {
           sha256: item.sha256,
           artUrl: item.url || `/art/${item.sha256}.png`,
           preview8xUrl: item.preview8xUrl,
-          prompt: enhanced.enhancedPrompt,
+          prompt: promptText,
           seed: item.seed ?? baseSeed + idx,
           modelUri,
           projection,
@@ -1344,7 +1356,7 @@ export class SpellsourceToolCore {
         structured: {
           kind: "data-artGrid" as const,
           seriesPrefix,
-          prompt: enhanced.enhancedPrompt,
+          prompt: promptText,
           modelUri,
           view,
           backgroundSource: input.backgroundSource,
@@ -1361,7 +1373,12 @@ export class SpellsourceToolCore {
     rawInput: z.input<typeof artVariationsInputSchema>
   ): Promise<SpellsourceToolOutput> {
     const input = artVariationsInputSchema.parse(rawInput);
-    const { generationContext } = await this.ctx.getHeadState();
+    const { cardsMap, generationContext } = await this.ctx.getHeadState();
+    if (input.cardKey) {
+      const card = cardsMap?.[input.cardKey];
+      if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
+      requireSpriteCard(card);
+    }
     const { structured, media } = await this.runArtSeriesInternal(input, generationContext);
     return {
       summaryText: `Generated ${structured.items.length} pixel-art variation(s): ${structured.items
@@ -1383,6 +1400,7 @@ export class SpellsourceToolCore {
       if (!Object.prototype.hasOwnProperty.call(cardsMap, cardKey)) {
         throw new Error(`Unknown project card: ${cardKey}`);
       }
+      requireSpriteCard(cardsMap[cardKey]);
       if (keys.has(cardKey)) {
         throw new Error(`Duplicate card: ${cardKey}`);
       }
@@ -2769,6 +2787,10 @@ export class SpellsourceToolCore {
         operation: input.asepriteOperation ?? "art_ase_apply_ops",
         opArguments: input.opArguments ?? {},
       });
+    }
+    if (input.mode === "procedural_sprite") {
+      const card = (await this.ctx.getHeadState()).cardsMap?.[input.cardKey];
+      if (card) requireSpriteCard(card);
     }
     if (input.mode === "vfx_hierarchy") {
       return this.buildSpellVfx({

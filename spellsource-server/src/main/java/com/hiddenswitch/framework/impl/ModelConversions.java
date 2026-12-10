@@ -651,6 +651,11 @@ public class ModelConversions {
 			.setEntityType(actor.getEntityType())
 			.setCardId(card.getCardId());
 
+		var actorArt = toArt(card);
+		if (actorArt != null) {
+			entity.setArt(actorArt);
+		}
+
 		// TODO: Why are we computing extra attack?
 		var extraAttack = 0;
 		if (actor instanceof Minion) {
@@ -958,7 +963,7 @@ public class ModelConversions {
 		return entity;
 	}
 
-	private record ResolvedArt(long revision, @Nullable Art art) {}
+	private record ResolvedArt(long revision, CardDesc source, @Nullable Art art) {}
 
 	private static final java.util.concurrent.ConcurrentHashMap<String, ResolvedArt> RESOLVED_ART_CACHE = new java.util.concurrent.ConcurrentHashMap<>(2048);
 
@@ -970,11 +975,11 @@ public class ModelConversions {
 		if (cardId != null && card.getDesc().isReadOnly()) {
 			var revision = Environment.getArtRevision();
 			var cached = RESOLVED_ART_CACHE.get(cardId);
-			if (cached != null && cached.revision() == revision) {
+			if (cached != null && cached.revision() == revision && cached.source() == card.getDesc()) {
 				return cached.art();
 			}
 			var resolved = resolveArtUncached(card);
-			RESOLVED_ART_CACHE.put(cardId, new ResolvedArt(revision, resolved));
+			RESOLVED_ART_CACHE.put(cardId, new ResolvedArt(revision, card.getDesc(), resolved));
 			return resolved;
 		}
 		return resolveArtUncached(card);

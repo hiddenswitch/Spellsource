@@ -43,7 +43,9 @@ Call `patch_project_state` (`mode: "json_patch"`) to add or replace `/encounterS
 1. Call `validate_and_test_cards` (`fuzzGames: 5`) to confirm the boss hero, hero power, enchantments, passive `equipment_*` cards, and boss deck cards all pass `CardValidation` and `DescBytecodeCompiler` (`status: "PASSED"`).
 
 ### Stage 4: Generate Boss & Treasure `-cv3` Pixel Art
-1. Call `generate_card_set_art` with an imposing boss palette anchor so the boss portrait, hero power icon, and passive equipment relics share cohesive pixel-art styling.
+For spells and hero powers, call `build_spell_vfx` with the card key, effect category and colors. Generate sprite proposals for heroes, minions and equipment.
+
+1. Call `generate_card_set_art` with an imposing boss palette anchor so the boss portrait and passive equipment relics share cohesive pixel-art styling.
 
 ### Stage 5: Launch Live `ROGUE_ENCOUNTER` Playtest & Test Treasure Draft
 1. Call `manage_game_session` (`action: "start"`, `mode: "ROGUE_ENCOUNTER"`) to spawn the boss encounter with its active `onInitialized` enchantments.

@@ -96,6 +96,8 @@
 .matchReply { width: 100%; min-width: 0; }
 .matchReply button { color: var(--text-light); background: #303030; border: 1px solid #757575; border-radius: 8px; padding: 8px 16px; }
 .matchReply button:hover:enabled { background: #414141; }
+.matchActions { display: flex; gap: 4px; margin-top: 4px; }
+.matchActions button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; padding: 6px; }
 .matchReply [role="alert"] { color: #ffbcc5; }
 @media (max-width: 760px) {
   .viewport { padding: 16px; }
