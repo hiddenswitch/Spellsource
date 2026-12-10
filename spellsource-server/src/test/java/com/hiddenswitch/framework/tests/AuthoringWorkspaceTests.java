@@ -670,6 +670,33 @@ public class AuthoringWorkspaceTests {
 				}
 			}
 
+			// Both publishers have finished their edits before either transaction commits.
+			try (var first = DriverManager.getConnection(jdbcUrl, "admin", "password");
+			     var second = DriverManager.getConnection(jdbcUrl, "admin", "password");
+			     var a = first.createStatement(); var b = second.createStatement()) {
+				first.setAutoCommit(false);
+				second.setAutoCommit(false);
+				a.execute("insert into spellsource.cards(id,created_by,card_script,is_published) values ('concurrent_a','user-a-uuid-0001','{}',true)");
+				b.execute("insert into spellsource.cards(id,created_by,card_script,is_published) values ('concurrent_b','user-b-uuid-0002','{}',true)");
+				var otherCommit = new java.util.concurrent.FutureTask<Void>(() -> { second.commit(); return null; });
+				new Thread(otherCommit, "second-publisher").start();
+				first.commit();
+				otherCommit.get(10, TimeUnit.SECONDS);
+				try (var versions = a.executeQuery("""
+						select version, (select count(*) from spellsource.published_cards_at(h.version)
+						    where card_id in ('concurrent_a','concurrent_b'))
+						from spellsource.published_card_history h
+						where card_id in ('concurrent_a','concurrent_b') order by version
+						""")) {
+					for (int count = 1; count <= 2; count++) {
+						assertTrue(versions.next());
+						assertEquals(3 + count, versions.getInt(1));
+						assertEquals(count, versions.getInt(2));
+					}
+					assertFalse(versions.next());
+				}
+			}
+
 			try (var conn = DriverManager.getConnection(jdbcUrl, "admin", "password");
 			     var install = conn.prepareStatement("select spellsource.install_packaged_catalogue(?::jsonb)::text");
 			     var st = conn.createStatement()) {
