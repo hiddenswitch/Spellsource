@@ -50,6 +50,17 @@ import static io.micrometer.core.instrument.Metrics.globalRegistry;
 import static io.vertx.await.Async.await;
 
 public class SqlCachedCardCatalogue extends ListCardCatalogue {
+	/** Returns a snapshot of a catalogue entry without synthesizing cards for missing identifiers. */
+	public Card findCatalogueCard(String id) {
+		lock.readLock().lock();
+		try {
+			var card = cards.get(id);
+			return card == null ? null : card.getCopy();
+		} finally {
+			lock.readLock().unlock();
+		}
+	}
+
 	private static final Logger LOGGER = LoggerFactory.getLogger(SqlCachedCardCatalogue.class);
 	private static final String CARD_CACHE_FORMAT_VERSION = "2";
 	public static final RedissonProtobufCodec GET_CARDS_RESPONSE_CODEC = new RedissonProtobufCodec(Hiddenswitch.GetCardsResponse.parser());

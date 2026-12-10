@@ -36,7 +36,15 @@ class CatalogueVisibilityTests {
 			card("draft", false, false, "CUSTOM"),
 			card("archived", true, true, "CUSTOM"),
 			card("test", true, false, "TEST"))));
-		var result = new GraphQLQueryResolverImpl(catalogue).catalogueCards();
+		var resolver = new GraphQLQueryResolverImpl(catalogue);
+		var result = resolver.catalogueCards();
+		for (var entry : catalogue.getAll()) {
+			when(catalogue.findCatalogueCard(entry.getCardId())).thenReturn(entry);
+			var found = resolver.catalogueCard(entry.getCardId()).result();
+			if (entry.getCardId().equals("published")) assertEquals(result.result().getFirst().getCardScript(), found.getCardScript());
+			else assertNull(found);
+		}
+		assertNull(resolver.catalogueCard("missing").result());
 		assertTrue(result.succeeded());
 		assertEquals(List.of("published"), result.result().stream().map(c -> c.getId()).toList());
 		assertEquals("author", result.result().getFirst().getCreatedBy());
