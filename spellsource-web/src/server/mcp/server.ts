@@ -58,6 +58,7 @@ export interface SpellsourceMcpServerOptions {
 
 export class SpellsourceMcpServer {
   private readonly userSub: string;
+  private readonly accessToken?: string;
   private readonly gqlClient: AuthoringGraphQLDataClient;
   private readonly quotaManager: AuthoringQuotaManager;
   private readonly sandboxClientFactory: (
@@ -73,6 +74,7 @@ export class SpellsourceMcpServer {
       throw new Error("SpellsourceMcpServer requires an authenticated userSub.");
     }
     this.userSub = options.userSub;
+    this.accessToken = options.accessToken;
     this.activeProjectId = options.defaultProjectId;
     this.activeThreadId = options.defaultThreadId;
     this.gqlClient =
@@ -126,6 +128,7 @@ export class SpellsourceMcpServer {
     };
 
     const core = new SpellsourceToolCore({
+      accessToken: this.accessToken,
       userSub: this.userSub,
       projectId,
       threadId: thread.id,

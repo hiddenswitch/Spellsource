@@ -1174,6 +1174,38 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async listConversationHistory() {
+    type Summary = Pick<AuthoringChatThreadRecord, "id" | "projectId" | "title" | "isArchived" | "updatedAt" | "createdAt">;
+    type Row = Summary & { project: {title: string; isArchived: boolean} | null };
+    type Page = {nodes: Row[]; pageInfo: {hasNextPage: boolean; endCursor: string}};
+    const flatten = (rows: Row[]): Array<Summary & {projectTitle: string}> => rows.filter(row => row.project && !row.project.isArchived)
+      .map(({project, ...thread}) => ({...thread, projectTitle: project!.title}));
+    try {
+      let cursor: string | null = null;
+      const threads = new Map<string, Summary & {projectTitle: string}>();
+      do {
+        const data: {allAuthoringChatThreads: Page} = await this.executeGraphQL(
+          `query AuthoringConversationHistory($owner: String!, $after: Cursor) {
+            allAuthoringChatThreads(first: 100, after: $after, condition: {createdBySub: $owner}, orderBy: [UPDATED_AT_DESC, ID_ASC]) {
+              nodes { id projectId title isArchived createdAt updatedAt project: authoringProjectByProjectId { title isArchived } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }`, {owner: this.auth.userSub, after: cursor});
+        const page = data.allAuthoringChatThreads;
+        for (const thread of flatten(page.nodes)) threads.set(thread.id, thread);
+        cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+      } while (cursor);
+      return Array.from(threads.values());
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      const store = getLocalTenantStore(this.auth.userSub);
+      return flatten(Array.from(store.threads.values()).filter(t => t.createdBySub === this.auth.userSub)
+        .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+        .map(({id, projectId, title, createdAt, updatedAt, isArchived}) => ({id, projectId, title, createdAt, updatedAt, isArchived,
+          project: store.projects.get(projectId) ?? null})));
+    }
+  }
+
   async listChatThreads(
     projectId: string,
     includeArchived = false
@@ -1344,14 +1376,9 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
-  async ensureChatThread(
-    projectId: string,
-    threadId?: string,
-    title = "Card Design Thread"
-  ): Promise<AuthoringChatThreadRecord> {
+  async getChatThread(threadId: string): Promise<AuthoringChatThreadRecord | null> {
     try {
-      if (threadId) {
-        const byId = await this.executeGraphQL<{
+      const byId = await this.executeGraphQL<{
           authoringChatThreadById?: AuthoringChatThreadRecord | null;
         }>(
           `query GetAuthoringChatThread($id: UUID!) {
@@ -1370,9 +1397,24 @@ export class AuthoringGraphQLDataClient {
           }`,
           { id: threadId }
         );
-        if (byId.authoringChatThreadById) {
-          if (byId.authoringChatThreadById.projectId !== projectId) throw new Error("Thread belongs to a different project");
-          return byId.authoringChatThreadById;
+      return byId.authoringChatThreadById ?? null;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      return getLocalTenantStore(this.auth.userSub).threads.get(threadId) ?? null;
+    }
+  }
+
+  async ensureChatThread(
+    projectId: string,
+    threadId?: string,
+    title = "Card Design Thread"
+  ): Promise<AuthoringChatThreadRecord> {
+    try {
+      if (threadId) {
+        const thread = await this.getChatThread(threadId);
+        if (thread) {
+          if (thread.projectId !== projectId) throw new Error("Thread belongs to a different project");
+          return thread;
         }
       } else {
         const existing = await this.executeGraphQL<{

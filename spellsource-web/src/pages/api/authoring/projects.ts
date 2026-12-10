@@ -29,6 +29,11 @@ export default async function authoringProjectsHandler(
 
   try {
     if (req.method === "GET") {
+      if (req.query?.view === "conversations") {
+        res.setHeader("Cache-Control", "private, no-store");
+        res.status(200).json({threads: await gqlClient.listConversationHistory()});
+        return;
+      }
       const projectId = Array.isArray(req.query.projectId)
         ? req.query.projectId[0]
         : req.query.projectId;
@@ -370,12 +375,10 @@ export default async function authoringProjectsHandler(
           res.status(400).json({ error: "threadId is required" });
           return;
         }
-        const thread = await gqlClient.updateChatThread({
-          threadId: body.threadId,
-          ...(body.activeRevisionId !== undefined ? { activeRevisionId: body.activeRevisionId } : {}),
-          ...(body.activeSessionId !== undefined ? { activeSessionId: body.activeSessionId } : {}),
-          touchUpdatedAt: true,
-        });
+        const thread = body.activeRevisionId !== undefined || body.activeSessionId !== undefined
+          ? await gqlClient.updateChatThread({threadId: body.threadId, activeRevisionId: body.activeRevisionId, activeSessionId: body.activeSessionId})
+          : await gqlClient.getChatThread(body.threadId);
+        if (!thread) return res.status(404).json({error: "Conversation not found"});
         const messages = await gqlClient.getThreadMessages(body.threadId);
         res.status(200).json({ thread, messages });
         return;

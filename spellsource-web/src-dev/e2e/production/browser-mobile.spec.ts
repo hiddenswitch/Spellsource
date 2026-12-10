@@ -101,7 +101,7 @@ test("desktop hand expands when it fits and tucks away after resizing", async ({
     await expect.poll(async () => {
       const value = await layout();
       return !!value && value.width === viewport.width && value.height === viewport.height &&
-        value.largeFaces === (expanded ? value.count : 0) && value.expanded === expanded && (expanded
+        value.largeFaces === 0 && value.expanded === expanded && (expanded
           ? value.descriptions === value.count && value.bottom >= 0 && value.top <= value.height && value.left >= 0 && value.right <= value.width
           : value.bottom < 0);
     }, { timeout: 20_000 }).toBe(true);

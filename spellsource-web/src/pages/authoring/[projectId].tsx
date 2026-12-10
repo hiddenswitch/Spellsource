@@ -15,8 +15,9 @@ import LargeCardPreview from "../../components/authoring/LargeCardPreview";
 import ChatPane from "../../components/authoring/ChatPane";
 import type {
   AuthoringChatThreadSummary,
-  AuthoringSavedProjectOption,
 } from "../../components/authoring/ConversationSwitcherBar";
+import {conversationHref, projectFolderHref} from "../../components/authoring/ConversationSwitcherBar";
+import {useConversationHistory} from "../../components/authoring/ConversationWorkspace";
 import CardScriptEditor from "../../components/authoring/CardScriptEditor";
 import CodeMirrorEditor, { SideBySideCardDiff } from "../../components/authoring/CodeMirrorEditor";
 import { Buffer } from "buffer";
@@ -76,9 +77,11 @@ const AuthoringWorkspacePage: React.FC = () => {
     "docked"
   );
   const webglCanvasRef = useRef<UnityAuthoringCanvasHandle>(null);
-  const [threads, setThreads] = useState<AuthoringChatThreadSummary[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string>("");
-  const [savedProjects, setSavedProjects] = useState<AuthoringSavedProjectOption[]>([]);
+  const conversations = useConversationHistory();
+  const folderOpen = router.query.folder === "1";
+  const buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
+  const requestedThread = typeof router.query.threadId === "string" ? router.query.threadId : "";
+  const projectRequest = useRef(0);
   const [selectedCardKey, setSelectedCardKey] = useState<string>("");
   const [jsonDraft, setJsonDraft] = useState<string>("");
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -111,7 +114,9 @@ const AuthoringWorkspacePage: React.FC = () => {
 
   const loadProject = useCallback(async () => {
     if (!projectId) return;
+    const request = ++projectRequest.current;
     const res = await fetch(`/api/authoring/projects?projectId=${encodeURIComponent(projectId)}`);
+    if (request !== projectRequest.current) return;
     if (!res.ok) {
       setLoadError(
         res.status === 401
@@ -126,20 +131,8 @@ const AuthoringWorkspacePage: React.FC = () => {
       snapshots: AuthoringGameSnapshot[];
       threads?: AuthoringChatThreadSummary[];
     };
+    if (request !== projectRequest.current) return;
     setProject(json.project);
-    const defaultThreadId = json.project.chatThread?.id ?? json.project.id;
-    const initialThreads =
-      json.threads ??
-      json.project.threads ?? [
-        {
-          id: defaultThreadId,
-          projectId: json.project.id,
-          title: "Main Conversation",
-          isArchived: false,
-        },
-      ];
-    setThreads((prev) => (prev.length > 0 && prev[0]?.projectId === json.project.id ? prev : initialThreads));
-    setActiveThreadId((prev) => prev || defaultThreadId);
     const savedBadges = json.project.chatThread?.generationContextJson?.badges ?? {};
     setArtGallery(live => [
       ...live.filter(item => !savedBadges[item.badge]),
@@ -161,57 +154,9 @@ const AuthoringWorkspacePage: React.FC = () => {
   }, [projectId, requestedCardQuery]);
 
   useEffect(() => {
-    void loadProject();
+    void loadProject().catch(() => setLoadError("Could not load this project."));
+    return () => { projectRequest.current++; };
   }, [loadProject]);
-
-  useEffect(() => {
-    if (!projectId) return;
-    let cancelled = false;
-
-    // Fetch saved projects for project switcher
-    fetch("/api/authoring/projects")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { projects?: AuthoringProject[] } | null) => {
-        if (!cancelled && Array.isArray(d?.projects)) {
-          setSavedProjects(
-            d!.projects.map((p) => ({ id: p.id, title: p.title, scope: p.scope }))
-          );
-        }
-      })
-      .catch(() => undefined);
-
-    // Fetch multi-conversation threads via list_threads action (gracefully falls back to client state)
-    fetch("/api/authoring/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        operation: "list_threads",
-        action: "list_threads",
-        projectId,
-      }),
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          d: {
-            threads?: AuthoringChatThreadSummary[];
-            activeThreadId?: string;
-          } | null
-        ) => {
-          if (!cancelled && Array.isArray(d?.threads) && d!.threads.length > 0) {
-            setThreads(d!.threads);
-            if (d!.activeThreadId) {
-              setActiveThreadId(d!.activeThreadId);
-            }
-          }
-        }
-      )
-      .catch(() => undefined);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
 
   const cardsMap: CardsMap = useMemo(
     () => project?.headRevision?.cardsMap ?? {},
@@ -269,168 +214,23 @@ const AuthoringWorkspacePage: React.FC = () => {
     [projectId]
   );
 
-  const resolvedThreadId = activeThreadId || project?.chatThread?.id || project?.id || "";
+  const requestedBelongs = project?.chatThread?.id === requestedThread ||
+    project?.threads?.some(thread => thread.id === requestedThread) ||
+    conversations?.threads.some(thread => thread.id === requestedThread && thread.projectId === projectId);
+  const resolvedThreadId = requestedThread ? (requestedBelongs ? requestedThread : "") : project?.chatThread?.id ?? "";
 
-  const handleSelectThread = useCallback(
-    async (nextThreadId: string) => {
-      setActiveThreadId(nextThreadId);
-      if (!project) return;
-      try {
-        const res = await fetch("/api/authoring/projects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            operation: "switch_thread",
-            action: "switch_thread",
-            projectId: project.id,
-            threadId: nextThreadId,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            threads?: AuthoringChatThreadSummary[];
-            activeThreadId?: string;
-          };
-          if (Array.isArray(data.threads) && data.threads.length > 0) {
-            setThreads(data.threads);
-          }
-        }
-      } catch {
-        // Client-state fallback already updated activeThreadId
-      }
-    },
-    [project]
-  );
-
-  const handleCreateThread = useCallback(
-    async (requestedTitle?: string) => {
-      if (!project) return;
-      const fallbackTitle =
-        requestedTitle?.trim() || `Conversation ${threads.length + 1}`;
-      try {
-        const res = await fetch("/api/authoring/projects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            operation: "create_thread",
-            action: "create_thread",
-            projectId: project.id,
-            title: fallbackTitle,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            thread?: AuthoringChatThreadSummary;
-            threads?: AuthoringChatThreadSummary[];
-          };
-          if (Array.isArray(data.threads) && data.threads.length > 0) {
-            setThreads(data.threads);
-            if (data.thread?.id) {
-              setActiveThreadId(data.thread.id);
-              return;
-            }
-          } else if (data.thread?.id) {
-            setThreads((prev) => [...prev, data.thread!]);
-            setActiveThreadId(data.thread.id);
-            return;
-          }
-        }
-      } catch {
-        // Fall through to client-state creation
-      }
-
-      const clientThread: AuthoringChatThreadSummary = {
-        id: `thread-${project.id}-${Date.now()}`,
-        projectId: project.id,
-        title: fallbackTitle,
-        isArchived: false,
-        createdAt: new Date().toISOString(),
-      };
-      setThreads((prev) => [...prev, clientThread]);
-      setActiveThreadId(clientThread.id);
-    },
-    [project, threads.length]
-  );
-
-  const handleRenameThread = useCallback(
-    async (targetThreadId: string, nextTitle: string) => {
-      setThreads((prev) =>
-        prev.map((t) => (t.id === targetThreadId ? { ...t, title: nextTitle } : t))
-      );
-      if (!project) return;
-      try {
-        const res = await fetch("/api/authoring/projects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            operation: "rename_thread",
-            action: "rename_thread",
-            projectId: project.id,
-            threadId: targetThreadId,
-            title: nextTitle,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { threads?: AuthoringChatThreadSummary[] };
-          if (Array.isArray(data.threads) && data.threads.length > 0) {
-            setThreads(data.threads);
-          }
-        }
-      } catch {
-        // Optimistic client rename retained
-      }
-    },
-    [project]
-  );
-
-  const handleArchiveThread = useCallback(
-    async (targetThreadId: string) => {
-      setThreads((prev) => {
-        const updated = prev.map((t) =>
-          t.id === targetThreadId ? { ...t, isArchived: true } : t
-        );
-        const remaining = updated.filter((t) => !t.isArchived);
-        if (remaining.length === 0) {
-          const fresh: AuthoringChatThreadSummary = {
-            id: `thread-${project?.id ?? "proj"}-${Date.now()}`,
-            projectId: project?.id,
-            title: "New Conversation",
-            isArchived: false,
-          };
-          setActiveThreadId(fresh.id);
-          return [...updated, fresh];
-        }
-        if (targetThreadId === resolvedThreadId) {
-          setActiveThreadId(remaining[0].id);
-        }
-        return updated;
-      });
-
-      if (!project) return;
-      try {
-        await fetch("/api/authoring/projects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            operation: "archive_thread",
-            action: "archive_thread",
-            projectId: project.id,
-            threadId: targetThreadId,
-          }),
-        });
-      } catch {
-        // Optimistic client archive retained
-      }
-    },
-    [project, resolvedThreadId]
-  );
+  useEffect(() => {
+    if (!router.isReady || folderOpen || requestedThread || !project?.chatThread?.id || project.id !== projectId) return;
+    void router.replace({pathname: router.pathname, query: {...router.query, threadId: project.chatThread.id}},
+      undefined, {shallow:true, scroll:false}).catch(cause => {if (!cause?.cancelled) setLoadError("Could not open the conversation.");});
+  }, [router, folderOpen, requestedThread, project?.chatThread?.id, projectId]);
 
   const syncState = useAuthoringProjectSync({
     projectId,
     threadId: resolvedThreadId || null,
     headRevisionId: project?.headRevisionId ?? null,
     accessToken,
-    enabled: Boolean(projectId && project),
+    enabled: Boolean(projectId && project && !folderOpen),
     onRemoteRevisionDetected: () => {
       void loadProject();
     },
@@ -591,7 +391,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
-  if (loadError) {
+  if (loadError || (project && requestedThread && !requestedBelongs && conversations?.ready)) {
     return (
       <div
         data-testid="authoring-project-access-denied"
@@ -616,7 +416,7 @@ const AuthoringWorkspacePage: React.FC = () => {
           }}
         >
           <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Access Restricted</h2>
-          <p style={{ margin: "0 0 16px", fontSize: 14, opacity: 0.85 }}>{loadError}</p>
+          <p style={{ margin: "0 0 16px", fontSize: 14, opacity: 0.85 }}>{loadError || "This conversation is unavailable in this project."}</p>
           <Link
             href="/authoring"
             style={{
@@ -637,7 +437,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     );
   }
 
-  if (!projectId || !project) {
+  if (!projectId || !project || (requestedThread && !resolvedThreadId)) {
     return (
       <div
         style={{
@@ -653,6 +453,17 @@ const AuthoringWorkspacePage: React.FC = () => {
       </div>
     );
   }
+
+  if (folderOpen) {
+    const chats = (conversations?.threads ?? []).filter(t=>t.projectId===project.id && !t.isArchived)
+      .sort((a,b)=>(b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id,"en"));
+    return <main className={navigation.folderPage}><Seo title={project.title + " | Spellsource"} /><h1>{project.title}</h1>
+      {chats.length ? <ul>{chats.map(t=><li key={t.id}><Link href={conversationHref(t.projectId,t.id,buildId)}>{t.title}</Link></li>)}</ul>
+        : <p>{conversations?.ready ? "No chats in this folder yet." : "Loading chats…"}</p>}</main>;
+  }
+  const chatTitle = conversations?.threads.find(t=>t.id===resolvedThreadId)?.title ??
+    project.threads?.find(t=>t.id===resolvedThreadId)?.title ?? project.chatThread?.title;
+  if (!resolvedThreadId) return <p role="status">Start a new chat to continue authoring.</p>;
 
   const isWeapon = (activeEntry?.cardDesc.type ?? "MINION").toUpperCase() === "WEAPON";
   const effectiveDockMode: SideCanvasDockMode =
@@ -1302,7 +1113,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                       }}
                     />)}
   </div>;
-  return <main className={studio.workspace}>
+  return <main className={navigation.column}>
     <Seo title={project.title + " | Spellsource Authoring"} />
     <Modal show={shareOpen} onHide={()=>setShareOpen(false)} centered contentClassName={navigation.shareDialog}>
       <Modal.Header closeButton closeVariant="white"><Modal.Title>Share {project.title}</Modal.Title></Modal.Header>
@@ -1321,19 +1132,12 @@ const AuthoringWorkspacePage: React.FC = () => {
       </Modal.Footer>
     </Modal>
               <ChatPane
-                header={<><header className={navigation.header}><strong>{project.title}</strong>
+                header={<><header className={navigation.header}><div className={navigation.breadcrumb}><Link href={projectFolderHref(project.id,buildId)}>{project.title}</Link>
+                  {chatTitle && <><span aria-hidden="true">/</span><strong>{chatTitle}</strong></>}</div>
                   <button className={navigation.share} onClick={()=>{setShareCopied(false);setShareOpen(true);}}><FiShare />Share</button>
                 </header>{statusBanner && !shareOpen && <output className={studio.status}>{statusBanner}</output>}</>}
                 projectId={project.id}
                 threadId={resolvedThreadId || project.id}
-                threads={threads}
-                activeThreadId={resolvedThreadId || project.id}
-                onSelectThread={handleSelectThread}
-                onCreateThread={handleCreateThread}
-                onRenameThread={handleRenameThread}
-                onArchiveThread={handleArchiveThread}
-                savedProjects={savedProjects}
-                activeProjectId={project.id}
                 tools={tools}
                 widget={widgetOpen ? <><button className={navigation.iconButton} aria-label="Close tool" onClick={()=>setWidgetOpen(false)}><FiX /></button>{widget}</> : null}
                 dimetricView={dimetric2to1View}

@@ -1,3 +1,4 @@
+import { uploadedFile } from "../../lib/authoring-uploads";
 import { createHash } from "node:crypto";
 import { tool } from "ai";
 import type {
@@ -183,6 +184,7 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - custom-mechanic-and-card: Authoring custom triggers, auras, ValueProviders, safe DiscoverSpell pools, or custom Java/Groovy Spell classes with RED-to-GREEN TestBase.runGym verification.
 - live-playtest-and-rebalance: Launching playtests, mutating live Unity WebGL or server matches via touch_live_game / steer, and saving/forking PINNED, FAST_FORWARD, or TRANSPLANT snapshots across card rebalances.
 - rogue-boss-and-treasures: Designing single-player Rogue dungeon bosses, scaling onInitialized enchantments, passive equipment_* treasures, and /encounterSpec playtests.
+- author-particle-effects: Concept frames, Shuriken source/flight/impact, attached enchantments, AGY Frozen and Shield anchors, animation sheets and native screenshot critique.
 - pixel-art-and-spell-vfx: Crafting zero-body-hex -cv3 pixel-art prompts, referenceBadge/style-sheet conditioning, .aseprite 50-PPU feet pivots, and 10-FPS stepped ParticleHierarchySpec v1.0 VFX.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
@@ -328,6 +330,26 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
   const core = new SpellsourceToolCore(ctx);
   const byName = new Map(core.getCanonicalToolDescriptors().map((d) => [d.name, d.description]));
 
+  async function formatArtOutput(argument: unknown) {
+    const output = argument && typeof argument === "object" && "output" in argument ? argument.output : argument;
+    if (!output || typeof output !== "object" || !("kind" in output) ||
+        !["data-effectConcept", "data-effectStudy"].includes(String(output.kind)) || !("urls" in output) ||
+        !Array.isArray(output.urls) || !ctx.accessToken) return formatToolResultForModel(argument);
+    const refs = output.urls.flatMap(url => {
+      const file = typeof url === "string" && uploadedFile(url);
+      return file && file.owner === ctx.userSub ? [file] : [];
+    });
+    if (!refs.length) return formatToolResultForModel(output);
+    const {userUploadStore} = await import("./user-files");
+    const store = userUploadStore(ctx.userSub, ctx.accessToken);
+    try {
+      const media = await Promise.all(refs.map(async ref => ({
+        mimeType: "image/png", base64Data: (await store.get(ref.name)).bytes.toString("base64"),
+      })));
+      return formatToolResultForModel({...output, media});
+    } finally { store.close(); }
+  }
+
   return {
     author_art_and_vfx: tool({
       description: byName.get("author_art_and_vfx")!,
@@ -357,7 +379,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("edit_aseprite_asset")!,
       inputSchema: editAsepriteInputSchema,
       execute: async (input) => unwrapToolOutput(await core.editAsepriteAsset(input)),
-      toModelOutput: formatToolResultForModel,
+      toModelOutput: formatArtOutput,
     }),
     execute_sandbox_check: tool({
       description: byName.get("execute_sandbox_check")!,
@@ -369,7 +391,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("generate_card_art_variations")!,
       inputSchema: artVariationsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.generateCardArtVariations(input)),
-      toModelOutput: formatToolResultForModel,
+      toModelOutput: formatArtOutput,
     }),
     generate_card_set_art: tool({
       description: byName.get("generate_card_set_art")!,
