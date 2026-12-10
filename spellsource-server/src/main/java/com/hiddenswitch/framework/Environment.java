@@ -345,7 +345,8 @@ public class Environment {
 
 
 			var flyway = Flyway.configure()
-					.group(true)
+					// Historical Java migrations require autocommit. Keep each SQL migration transactional.
+					.group(false)
 					.mixed(true)
 					.schemas("hiddenswitch")
 					.locations("classpath:db/migration", "classpath:com/hiddenswitch/framework/migrations")

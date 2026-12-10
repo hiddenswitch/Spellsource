@@ -157,13 +157,21 @@ interface LocalTenantStore {
   liveMatches: Map<string, PlayableMatchSnapshot>;
 }
 
-const localStoresByTenant = new Map<string, LocalTenantStore>();
-const localPublishedCatalogue = new Map<string, AuthoringCardDesc>();
-const localInvitesById = new Map<string, MatchInviteRecord>();
-const localMatchesBySessionId = new Map<
-  string,
-  { ownerSub: string; snapshot: PlayableMatchSnapshot; discoverPool?: string[] }
->();
+// Next builds a separate module graph for each API route. All routes served by
+// this development process must see the same tenant stores.
+function createLocalAuthoringStore() {
+  return {
+    localStoresByTenant: new Map<string, LocalTenantStore>(),
+    localPublishedCatalogue: new Map<string, AuthoringCardDesc>(),
+    localInvitesById: new Map<string, MatchInviteRecord>(),
+    localMatchesBySessionId: new Map<string, { ownerSub: string; snapshot: PlayableMatchSnapshot; discoverPool?: string[] }>(),
+  };
+}
+const processState = globalThis as typeof globalThis & {
+  spellsourceLocalAuthoring?: ReturnType<typeof createLocalAuthoringStore>;
+};
+const { localStoresByTenant, localPublishedCatalogue, localInvitesById, localMatchesBySessionId } =
+  processState.spellsourceLocalAuthoring ??= createLocalAuthoringStore();
 
 export function getLocalPublishedCardsOverlay(): Record<string, AuthoringCardDesc> {
   return Object.fromEntries(localPublishedCatalogue.entries());
