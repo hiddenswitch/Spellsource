@@ -12,7 +12,7 @@ if (!index.ok) throw Error("Could not load the Storybook index.");
 const pattern=process.env.STORY_FILTER && new RegExp(process.env.STORY_FILTER);
 const stories=Object.values((await index.json()).entries).filter(item=>item.type==="story" && (!pattern || pattern.test(item.id)));
 if (!stories.length) throw Error("The Storybook index is empty.");
-const browser=await chromium.launch({executablePath:process.env.CHROME_BIN || undefined});
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN || undefined,args:["--enable-unsafe-swiftshader"]});
 const reports=[];
 const sizes=JSON.parse(await readFile(new URL("../src-dev/stories/viewports.json",import.meta.url),"utf8"));
 try {
@@ -40,7 +40,7 @@ try {
       if (!primary && !story.title.startsWith("Unity/Hand")) continue;
       const page=await context.newPage();
       const problems=[];
-      page.on("pageerror",e=>problems.push(e.message));
+      page.on("pageerror",e=>problems.push(e.stack || e.message));
       try {
         const url=new URL("/iframe.html",origin);
         url.search=new URLSearchParams({id:story.id,viewMode:"story"});
