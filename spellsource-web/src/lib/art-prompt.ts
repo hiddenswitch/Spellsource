@@ -20,6 +20,14 @@ export function artBatchSize(value = 1) {
 
 export const artModelUri = "models:/flux3-pixel/56";
 
+// Use the same named matte for the RGB prompt and Trainer's background key.
+export function spriteMatte(brief: string, palette: string[]) {
+  const hasPink = /pink|magenta|fuchsia|purple|violet|plum/i.test(brief) || palette.some(hex =>
+    /^#[0-9a-f]{6}$/i.test(hex) && parseInt(hex.slice(1, 3), 16) > 150 &&
+      parseInt(hex.slice(3, 5), 16) < 115 && parseInt(hex.slice(5, 7), 16) > 120);
+  return hasPink ? {name: "highlighter green", hex: "#aaff00"} : {name: "fuchsia", hex: "#ff00ff"};
+}
+
 export interface ArtReference {
   role: "prop" | "style";
   url: string;
@@ -28,6 +36,7 @@ export interface ArtReference {
 export function getPrompt(args: MutationGenerateArtArgs & {
   backgroundSource?: "border" | "rect" | "none";
   projection?: "orthogonal" | "iso_2to1";
+  backgroundHex?: string;
 }, references: ArtReference[] = []) {
   const graph: Record<string, PromptNode> = JSON.parse(JSON.stringify(workflow));
   graph.positive.inputs.text = [args.positiveText.trim(), ...references.map(({role}, index) =>
@@ -36,6 +45,7 @@ export function getPrompt(args: MutationGenerateArtArgs & {
   graph.sampler.inputs.seed = resolveArtSeed(args.seed);
   graph.latent.inputs.batch_size = artBatchSize(args.batchSize);
   graph.native.inputs.background_source = args.backgroundSource ?? "border";
+  graph.native.inputs.background_hex = args.backgroundHex ?? "";
   graph.native.inputs.projection = args.projection ?? "orthogonal";
   for (let i = 0; i < 2; i++) {
     if (references[i]) graph[`ref${i}`].inputs.value = references[i].url;

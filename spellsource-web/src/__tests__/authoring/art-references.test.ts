@@ -42,7 +42,7 @@ test("a variation submits the source image and the locked sheet and registers th
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel", art_width: 64, art_height: 64})}));
   expect(submitArtPrompt).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
-    backgroundSource: "border", modelUri: "models:/flux3-pixel/56"
+    backgroundSource: "border", backgroundHex: "#ff00ff", modelUri: "models:/flux3-pixel/56"
   }), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
@@ -136,8 +136,19 @@ test("set generation keeps completed cards and resumes with the next unsaved car
     .mockResolvedValueOnce(complete(output));
   await expect(run()).resolves.toMatchObject({items: [{cardKey: "sun", badge: "A1"}], remainingCardKeys: ["moon"], error: "worker stopped"});
   await expect(run()).resolves.toMatchObject({items: [{cardKey: "sun", badge: "A1"}, {cardKey: "moon", badge: "B1"}], remainingCardKeys: []});
-  expect(enqueue.mock.calls.map(([args]) => args.positiveText)).toEqual(["Sun medallion", "Moon pendant", "Moon pendant"]);
+  expect(enqueue.mock.calls.map(([args]) => args.positiveText)).toEqual(["Sun medallion", "Moon pendant", "Moon pendant"].map(subject => expect.stringContaining(subject)));
   expect(enqueue.mock.calls.map(([, card]) => card)).toEqual(["sun", "moon", "moon"].map(cardKey => ({threadId: "thread", cardKey})));
   for (const [args] of enqueue.mock.calls) expect(args).toMatchObject({batchSize: 1, styleSheetArtHash: sheet, projection: "iso_2to1"});
   expect(release).toHaveBeenCalledTimes(3);
+});
+
+test.each(["SPELL", "HERO_POWER"])("routes %s artwork to the particle builder before any image job", async type => {
+  const tools = createAuthoringAgentTools({getHeadState: async () => ({cardsMap: {
+    spark: {cardKey: "spark", cardDesc: {type, name: "Spark"}}
+  }})} as any);
+  await expect(tools.generate_card_set_art.execute!({cards: [{cardKey:"spark"}]}, {} as any))
+    .rejects.toThrow("build_spell_vfx for spark");
+  await expect(tools.generate_card_art_variations.execute!({cardKey: "spark", brief: "A burst"}, {} as any))
+    .rejects.toThrow("build_spell_vfx for spark");
+  expect(enqueue).not.toHaveBeenCalled();
 });

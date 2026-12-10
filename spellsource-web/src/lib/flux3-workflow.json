@@ -148,6 +148,8 @@
       "palette": "drawn:0.02",
       "background_source": "border",
       "background_hex": "",
+      "grid_method": "measured-ppa",
+      "reject_degenerate": true,
       "upscale_factor": 8,
       "spec": "spellsource",
       "projection": "orthogonal"

@@ -53,4 +53,6 @@ When a mechanic genuinely requires multi-zone iteration, custom targeting math, 
 4. Run `validate_and_test_cards` (which automatically hydrates all persisted `scriptModule` artifacts into the sandbox `CardScriptRegistry`) and verify `TestBase.runGym` assertions pass (`status: "PASSED"`).
 
 ### Stage 5: Visual Card Frame & Art Verification
+For spells and hero powers, call `build_spell_vfx` with the card key, effect category and colors. Generate sprite proposals for heroes, minions and equipment.
+
 1. Call `generate_card_art_variations` with a natural-English `-cv3` sprite brief (`count: 2..4`), then bind the chosen badge via `upsert_cards` (`artSelections`) so `<CardAuthoring />` renders the finished card frame immediately.
