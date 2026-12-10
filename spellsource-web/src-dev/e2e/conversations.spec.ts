@@ -47,6 +47,18 @@ test("the same conversation list survives switching projects, slow responses, Ba
   await expect(beta.getByRole("heading",{name:"Workshop"})).toHaveCount(1);
   const alphaToggle = alpha.getByRole("button",{name:"Workshop",exact:true});
   const betaToggle = beta.getByRole("button",{name:"Workshop",exact:true});
+  const rowAlignment = await alphaToggle.evaluate(button => {
+    const center = (el: Element) => { const box = el.getBoundingClientRect(); return box.y + box.height / 2; };
+    const row = button.closest("section")!;
+    const title = button.lastElementChild!;
+    const chat = row.querySelector("a[data-testid]")!;
+    return {iconOffset: Math.abs(center(button.querySelector("svg")!) - center(title)),
+      menuOffset: Math.abs(center(row.querySelector("[aria-label^='Folder actions']")!) - center(title)),
+      indent: chat.getBoundingClientRect().x + parseFloat(getComputedStyle(chat).paddingLeft) - title.getBoundingClientRect().x};
+  });
+  expect(rowAlignment.iconOffset).toBeLessThanOrEqual(1);
+  expect(rowAlignment.menuOffset).toBeLessThanOrEqual(1);
+  expect(rowAlignment.indent).toBeGreaterThanOrEqual(10);
   await betaToggle.click();
   await expect(thread("b1")).toBeHidden();
   await expect(thread("a2")).toBeVisible();
