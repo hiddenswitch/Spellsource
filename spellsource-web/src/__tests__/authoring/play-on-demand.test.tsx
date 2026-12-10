@@ -36,3 +36,31 @@ test.each(setups)("visiting a saved %j reply starts one authenticated battlefiel
     global.fetch = previousFetch;
   }
 });
+
+test("restored match inspection renders one turn summary and each distinct setup retains a Play button", async () => {
+  const { default: MultimediaCard } = await import("../../components/authoring/AuthoringMultimediaCard");
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const start = {
+    kind: "data-liveSession", operation: "start_match", session: { projectId: "p", activeRevisionId: "revision", mode: "BOT" },
+    matchState: { turnNumber: 2 }, media: [{ kind: "board_diagram", mimeType: "image/png", label: "Match State Turn 2", base64Data: "AA==" }],
+  };
+  try {
+    await act(async () => root.render(<>
+      <MultimediaCard toolName="manage_game_session" toolCallId="with-hand" result={start}
+        args={{ scenario: { player0: { handCardIds: ["spell"] } } }} />
+      <MultimediaCard toolName="manage_game_session" toolCallId="with-decks" result={start}
+        args={{ scenario: { player0: { handCardIds: ["spell"], deckCardIds: ["spell"] } } }} />
+      <MultimediaCard toolName="manage_game_session" toolCallId="inspect" result={{
+        kind: "data-liveSession", operation: "inspect_state",
+        matchState: { turnNumber: 2, gameState: { isLocalPlayerTurn: true } }, media: start.media,
+      }} />
+    </>));
+    expect([...container.querySelectorAll("button")].map(b => b.textContent?.trim())).toEqual(["Play with opening hand", "Play with custom decks"]);
+    expect(container.querySelector("p")?.textContent).toBe("Turn 2 · Your turn");
+    expect(container.querySelector("img, canvas, [data-testid=multimedia-tool-card-manage_game_session]")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

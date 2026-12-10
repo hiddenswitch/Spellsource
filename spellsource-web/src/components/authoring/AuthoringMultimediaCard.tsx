@@ -12,6 +12,7 @@ import type {
   AuthoringLiveSession,
   CardsMap,
   ParticleHierarchySpec,
+  PlayableMatchSnapshot,
   SandboxValidationReport,
   SnapshotCompatibilityMode,
 } from "../../lib/authoring-types";
@@ -564,6 +565,30 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     projectId:liveSession.projectId, expectedBaseRevisionId:liveSession.activeRevisionId, mode:liveSession.mode,
     fromSnapshotId:liveSession.originSnapshotId ?? undefined, scenario:args?.scenario,
   }} />;
+  if (toolName === "manage_game_session") {
+    const game = structured ?? result;
+    const operation = game?.operation ?? args?.operation;
+    if (!game) return null;
+    if (typeof game.error === "string") return <p role="alert">{game.error}</p>;
+    if (operation === "list_snapshots" && Array.isArray(game.snapshots)) {
+      const snapshots = game.snapshots as AuthoringGameSnapshot[];
+      return snapshots.length ? <>{snapshots.map(snapshot => <MatchReply key={snapshot.id} setup={{
+        projectId: snapshot.projectId, expectedBaseRevisionId: snapshot.pinnedRevisionId, mode: "BOT",
+        fromSnapshotId: snapshot.id, compatibilityMode: "PINNED",
+      }} label={`Play from ${snapshot.label || "snapshot"}`} />)}</> : <p>No saved positions.</p>;
+    }
+    const outcome = game.outcome as { state?: PlayableMatchSnapshot; summary?: string } | undefined;
+    const state = (game.matchState ?? outcome?.state) as PlayableMatchSnapshot | undefined;
+    if (typeof state?.turnNumber === "number") {
+      const active = state.gameState?.isLocalPlayerTurn;
+      const position = state.gameOver ? (state.gameOver.localPlayerWon ? "Victory" : "Defeat")
+        : active === true ? "Your turn" : active === false ? "Opponent’s turn" : undefined;
+      return <p>Turn {state.turnNumber}{position && ` · ${position}`}</p>;
+    }
+    if (operation === "inspect_state") return <p>No active playtest.</p>;
+    const summary = outcome?.summary ?? game.summaryText ?? result?.summaryText;
+    return typeof summary === "string" ? <p>{summary}</p> : null;
+  }
   const changedKeys = result?.updatedCardKeys ?? structured?.updatedCardKeys;
   if (patchedCardsMap && revisionId && ["patch_project_state", "upsert_cards", "compile_card_script"].includes(toolName)) {
     const compiledCard = result?.cardKey ?? structured?.cardKey;

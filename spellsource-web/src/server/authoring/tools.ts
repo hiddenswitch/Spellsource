@@ -415,7 +415,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         if ((input.operation === "save_snapshot" || input.operation === "share_snapshot") && !input.fromSnapshotId && !input.sessionId) {
           input = { ...input, sessionId: "active" };
         }
-        return chatSessionResult(unwrapToolOutput(await core.manageGameSession(input)));
+        return chatSessionResult(unwrapToolOutput(await core.manageGameSession({ ...input, includeBoardDiagram: false })));
       },
       toModelOutput: formatToolResultForModel,
     }),

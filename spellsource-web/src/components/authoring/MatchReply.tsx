@@ -17,7 +17,16 @@ interface Connection {
   accessToken: string;
 }
 
-export default function MatchReply({ setup, label = "Play" }: { setup: MatchSetup; label?: string }) {
+function playLabel(setup: MatchSetup) {
+  if (setup.kind && setup.kind !== "draft") return "Play";
+  const scenario = setup.scenario as { player0?: { deckCardIds?: unknown[]; handCardIds?: unknown[] };
+    player1?: { deckCardIds?: unknown[] } } | undefined;
+  if (scenario?.player0?.deckCardIds?.length || scenario?.player1?.deckCardIds?.length) return "Play with custom decks";
+  if (scenario?.player0?.handCardIds?.length) return "Play with opening hand";
+  return "Play";
+}
+
+export default function MatchReply({ setup, label = playLabel(setup) }: { setup: MatchSetup; label?: string }) {
   const [connection, setConnection] = useState<Connection>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
