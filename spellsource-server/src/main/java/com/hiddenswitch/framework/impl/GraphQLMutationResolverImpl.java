@@ -723,7 +723,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 
 	@Override
 	public Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token) {
-		return AuthoringMatchManager.startSharedSnapshotMatch(token);
+		return AuthoringMatchManager.startSharedSnapshotMatch(token, Accounts.userId());
 	}
 
 	@Override

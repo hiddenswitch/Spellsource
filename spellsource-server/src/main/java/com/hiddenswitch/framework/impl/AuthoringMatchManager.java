@@ -64,6 +64,7 @@ public final class AuthoringMatchManager {
 
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_ID = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_GAME_ID = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<String, LiveAuthoringSession> WEBGL_SEATS = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_OWNER = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredSnapshot> SNAPSHOTS_CACHE = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredRevision> IN_MEMORY_REVISIONS = new ConcurrentHashMap<>();
@@ -161,6 +162,7 @@ public final class AuthoringMatchManager {
 		SESSIONS_BY_ID.clear();
 		SESSIONS_BY_GAME_ID.clear();
 		SESSIONS_BY_OWNER.clear();
+		WEBGL_SEATS.clear();
 		SNAPSHOTS_CACHE.clear();
 		IN_MEMORY_REVISIONS.clear();
 		IN_MEMORY_PROJECT_HEAD.clear();
@@ -225,7 +227,7 @@ public final class AuthoringMatchManager {
 						}
 						SESSIONS_BY_ID.put(sessionId, session);
 						SESSIONS_BY_GAME_ID.put(gameId, session);
-						session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null);
+						session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null, userId);
 						session.awaitQuiescent(10_000L);
 						return session;
 					})).compose(session -> persistLiveSessionAsync(session)
@@ -233,7 +235,7 @@ public final class AuthoringMatchManager {
 				});
 	}
 
-	public static Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token) {
+	public static Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token, @Nullable String callerUserId) {
 		return runMatchSetup(() -> {
 			var rows = Async.await(Environment.sqlClient().preparedQuery("""
 					select s.* from spellsource.snapshot_play_links l
@@ -256,7 +258,7 @@ public final class AuthoringMatchManager {
 					Map.of(), snapshot.scenarioSpecJson(), true);
 			SESSIONS_BY_ID.put(sessionId, session);
 			SESSIONS_BY_GAME_ID.put(session.gameId, session);
-			session.start(Vertx.currentContext().owner());
+			session.start(Vertx.currentContext().owner(), callerUserId);
 			session.awaitQuiescent(10_000L);
 			return session.toConnectionPayload();
 		});
@@ -370,7 +372,7 @@ public final class AuthoringMatchManager {
 
 					SESSIONS_BY_ID.put(sessionId, session);
 					SESSIONS_BY_GAME_ID.put(gameId, session);
-					session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null);
+					session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null, callerUserId);
 					session.awaitQuiescent(10_000L);
 					return session;
 				})).compose(session -> persistLiveSessionAsync(session)
@@ -1653,14 +1655,21 @@ public final class AuthoringMatchManager {
 			this.context.setBehaviour(1, this.opponentBehaviour);
 		}
 
-		void start(@Nullable Vertx vertx) {
+		private @Nullable String webglSeat;
+
+		void start(@Nullable Vertx vertx, @Nullable String authenticatedSeat) {
 			this.vertx = vertx;
-			if (vertx != null) {
+			if (vertx != null && authenticatedSeat != null) {
+				// Unity subscribes with its authenticated subject; a shared snapshot keeps a
+				// separate ephemeral owner so that play never grants project access.
+				this.webglSeat = authenticatedSeat;
+				var previous = WEBGL_SEATS.put(authenticatedSeat, this);
+				if (previous != null && previous != this) previous.close();
 				var bus = vertx.eventBus();
-				this.clientWriter = bus.publisher(Games.getMessagesFromServerAddress(ownerSub));
-				this.clientConsumer = bus.consumer(Games.getMessagesFromClientAddress(ownerSub), msg -> handleClientMessage(msg.body()));
-				this.inGameConsumer = bus.consumer(Games.ADDRESS_IS_IN_GAME + ownerSub, msg -> msg.reply(gameId));
-				this.concedeConsumer = bus.consumer(Games.ADDRESS_CONCEDE_GAME + ownerSub, msg -> {
+				this.clientWriter = bus.publisher(Games.getMessagesFromServerAddress(authenticatedSeat));
+				this.clientConsumer = bus.consumer(Games.getMessagesFromClientAddress(authenticatedSeat), msg -> handleClientMessage(msg.body()));
+				this.inGameConsumer = bus.consumer(Games.ADDRESS_IS_IN_GAME + authenticatedSeat, msg -> msg.reply(gameId));
+				this.concedeConsumer = bus.consumer(Games.ADDRESS_CONCEDE_GAME + authenticatedSeat, msg -> {
 					close();
 					msg.reply(true);
 				});
@@ -2124,6 +2133,7 @@ public final class AuthoringMatchManager {
 				return;
 			}
 			SESSIONS_BY_OWNER.remove(ownerSub, this);
+			if (webglSeat != null) WEBGL_SEATS.remove(webglSeat, this);
 			player0Behaviour.close();
 			opponentBehaviour.close();
 			if (gameThread != null) {

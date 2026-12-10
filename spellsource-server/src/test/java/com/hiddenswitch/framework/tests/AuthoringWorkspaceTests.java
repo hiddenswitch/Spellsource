@@ -1306,6 +1306,13 @@ public class AuthoringWorkspaceTests {
 		assertTrue(liveCtx.getPlayer1().getHand().stream().anyMatch(c -> "spell_shared_meteor_1960".equals(c.getCardId())),
 				"Shared custom card must be equipped in Player 0's starting hand");
 
+		// The Unity viewer receives the shared game on its own transport.
+		var viewerConnection = runOnVertx(() -> AuthoringMatchManager.startSharedAuthoringMatch(
+				viewerB, projectId, "spell_shared_meteor_1960", null));
+		var activeGame = runOnVertx(() -> vertx.eventBus().<String>request(
+				com.hiddenswitch.framework.Games.ADDRESS_IS_IN_GAME + viewerB, ""));
+		assertEquals(viewerConnection.getGameId(), activeGame.body());
+
 		// Wrong secret is rejected
 		ExecutionErrorGuard.expectFailure(
 				() -> runOnVertx(() -> AuthoringMatchManager.playAuthoringMatchAction(null, guestConn.getSessionId(), "wrong-secret", 0)),
