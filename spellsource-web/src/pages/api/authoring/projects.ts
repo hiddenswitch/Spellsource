@@ -1,3 +1,4 @@
+import { matchCredentials, resumeMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type {
   CardsMap,
@@ -57,6 +58,7 @@ export default async function authoringProjectsHandler(
           | "fork_shared_project"
           | "match_state"
           | "match_action"
+          | "resume_match"
           | "start_constructed_bot_match"
           | "start_match"
           | "steer_match"
@@ -84,6 +86,8 @@ export default async function authoringProjectsHandler(
         initialCardsMap?: CardsMap;
         projectId?: string;
         webgl?: boolean;
+        resumeToken?: string;
+        previousResumeToken?: string;
         deckId?: string;
         queueId?: string;
         botDeckId?: string;
@@ -245,13 +249,23 @@ export default async function authoringProjectsHandler(
         }
       }
 
+      if (op === "resume_match") {
+        await resumeMatch(gqlClient, accessToken, body.resumeToken, res);
+        return;
+      }
+
       if (op === "start_constructed_bot_match") {
         if (!body.deckId) {
           res.status(400).json({ error: "A deck is required to play a constructed match." });
           return;
         }
         const currentGame = () => gqlClient.executeGraphQL<{ isInMatch?: string }>("query { isInMatch }");
-        if ((await currentGame()).isInMatch) {
+        const activeGame = (await currentGame()).isInMatch;
+        const prior = await readMatchReceipt(accessToken, body.previousResumeToken);
+        if (activeGame && prior?.serverGameId === activeGame) {
+          const result = await gqlClient.executeGraphQL<{concedeGame: boolean}>("mutation { concedeGame }");
+          if (!result.concedeGame) throw new Error("Could not finish the previous match.");
+        } else if (activeGame) {
           res.status(409).json({ error: "Finish your current match before starting another constructed match." });
           return;
         }
@@ -265,14 +279,14 @@ export default async function authoringProjectsHandler(
           const { isInMatch } = await currentGame();
           if (isInMatch) {
             res.setHeader("Cache-Control", "private, no-store");
-            res.status(200).json({ session: { serverGameId: isInMatch }, webglAccessToken: accessToken });
+            res.status(200).json({ session: { serverGameId: isInMatch }, ...await matchCredentials(accessToken, {serverGameId: isInMatch}) });
             return;
           }
           await new Promise(done => setTimeout(done, 1000));
         }
         if (!match) throw new Error("The matchmaking queue did not supply a game in time.");
         res.setHeader("Cache-Control", "private, no-store");
-        res.status(200).json({ session: match, webglAccessToken: accessToken });
+        res.status(200).json({ session: match, ...await matchCredentials(accessToken, match) });
         return;
       }
 
@@ -286,7 +300,7 @@ export default async function authoringProjectsHandler(
           compatibilityMode: body.compatibilityMode,
         });
         res.setHeader("Cache-Control", "private, no-store");
-        res.status(200).json({ session: matchSession, ...(body.webgl === true ? { webglAccessToken: accessToken } : {}) });
+        res.status(200).json({ session: matchSession, ...(body.webgl === true ? await matchCredentials(accessToken, matchSession) : {}) });
         return;
       }
 
