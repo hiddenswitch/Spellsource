@@ -2,6 +2,7 @@ import DeckReply, {type ReplyDeck} from "./DeckReply";
 import preview from "./card-preview.module.scss";
 import BespritedArtwork from "./BespritedArtwork";
 import MatchReply, {type MatchSetup} from "./MatchReply";
+import TestReply from "./TestReply";
 import LargeCardPreview from "./LargeCardPreview";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -574,12 +575,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }
   if (toolName === "inspect_project_and_catalogue") return null;
   if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
-    const assertions = testReport.testAssertions || [];
-    const passed = assertions.filter(a => a.passed).length;
-    return <details open={testReport.status === "FAILED"} data-testid="multimedia-junit-assertions">
-      <summary>{testReport.status === "PASSED" ? "Tests passed" : "Tests failed"} · {passed}/{assertions.length}</summary>
-      <ul>{assertions.map((a, index) => <li key={index}>{a.name}{a.message && " — " + a.message}</li>)}</ul>
-    </details>;
+    return <TestReply report={testReport} />;
   }
 
   if (decks.length && !pvpInvite && !testReport && !designAudit && toolName === "manage_collection_decks_and_invites") {

@@ -2111,7 +2111,9 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       expect(onWebglSpy).toHaveBeenCalledTimes(1);
       structuredHarness.unmount();
       const testReply = mountElement(<AuthoringMultimediaCard toolName="execute_sandbox_check" toolCallId="tc-test-result"
-        result={{report:{status:"FAILED",testAssertions:[{name:"drawsExactlyOne",passed:false,message:"expected one draw"}]}}} />);
+        result={{report:{status:"FAILED",cardResults:{spark:{errors:["Missing handler"]}},testAssertions:[{name:"drawsExactlyOne",passed:false,message:"expected one draw"}]}}} />);
+      expect(testReply.container.textContent).toContain("Failed · drawsExactlyOne");
+      expect(testReply.container.textContent).toContain("spark · Missing handler");
       expect(testReply.container.querySelector("details")?.open).toBe(true);
       expect(testReply.container.textContent).toContain("Tests failed · 0/1");
       expect(testReply.container.textContent).toContain("expected one draw");
