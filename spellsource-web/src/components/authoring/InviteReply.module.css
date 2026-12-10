@@ -1,0 +1,8 @@
+.invitation { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-block: 8px; }
+.invitation img { width: 132px; max-width: 100%; height: auto; image-rendering: pixelated; }
+.details { display: grid; gap: 4px; min-width: 0; max-width: 100%; }
+.details small { color: var(--chat-muted, #bcbcbc); }
+.linkRow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.linkRow a { overflow-wrap: anywhere; }
+.invitation .linkRow button { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; background: transparent; color: var(--chat-muted, #bcbcbc); border-radius: 8px; cursor: pointer; }
+.invitation .linkRow button:is(:hover,:focus-visible) { background: #303030; color: #fff; }

@@ -2093,14 +2093,10 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       expect(structuredHarness.container.textContent).toContain("✗ failingCheck");
       expect(structuredHarness.container.textContent).toContain("Expires 23:59 UTC");
       expect(structuredHarness.container.textContent).toContain("ASFAN Draw:");
-      act(() => {
-        (
-          structuredHarness.container.querySelector(
-            '[data-testid="pvp-invite-launch-canvas-btn"]'
-          ) as HTMLButtonElement
-        ).click();
-      });
-      expect(onWebglSpy).toHaveBeenCalledTimes(1);
+      expect(structuredHarness.container.querySelector('[data-testid="pvp-invite-launch-canvas-btn"]')).toBeNull();
+      expect(structuredHarness.container.querySelector('[data-testid="pvp-invite-join-link"]')?.getAttribute("href"))
+        .toBe("https://spellsource.com/game?room=ROOM99");
+      expect(onWebglSpy).not.toHaveBeenCalled();
       structuredHarness.unmount();
       const testReply = mountElement(<AuthoringMultimediaCard toolName="execute_sandbox_check" toolCallId="tc-test-result"
         result={{report:{status:"FAILED",cardResults:{spark:{errors:["Missing handler"]}},testAssertions:[{name:"drawsExactlyOne",passed:false,message:"expected one draw"}]}}} />);

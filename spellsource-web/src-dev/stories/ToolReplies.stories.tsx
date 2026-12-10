@@ -75,7 +75,9 @@ export const PvpInvite: Story = {
       metadata:{joinUrl,matrixSize:33,qrVersion:4}}],
   }},
   play:async({canvasElement})=>{
-    await expect(within(canvasElement).getByRole("img",{name:"PvP Match Invite QR"})).toBeVisible();
+    await expect(within(canvasElement).getAllByRole("img")).toHaveLength(1);
+    await expect(within(canvasElement).getByRole("img",{name:"Match invitation QR code"})).toBeVisible();
+    await expect(within(canvasElement).queryByText("Complete")).not.toBeInTheDocument();
     await expect(within(canvasElement).getByText(joinUrl)).toBeVisible();
   },
 };
@@ -118,7 +120,14 @@ export const RevisionConflict: Story = {
     summary:"The target card changed in another conversation.",conflict:{expectedBaseRevisionId:revisionId}}},
 };
 export const ToolError: Story = {args:{toolName:"compile_card_script",result:{status:"FAILED",
-  error:"Unknown spell class on line 12. Choose an implementation from the engine catalogue."}}};
+  error:"Unknown spell class on line 12. Choose an implementation from the engine catalogue."}},
+  play:async({canvasElement})=>{
+    const view=within(canvasElement);
+    await expect(view.getByText("Failed")).toBeVisible();
+    await expect(view.queryByText("Complete")).not.toBeInTheDocument();
+    await expect(view.getByRole("alert")).toBeVisible();
+  },
+};
 export const GeneratingArtwork: Story = {args:{toolName:"generate_card_art_variations",status:{type:"running"},result:null}};
 export const SavedArtwork: Story = {args:{toolName:"save_generated_art",result:{kind:"data-savedArtwork",filename:"copper-snail.png"}}};
 export const CollectionToolFallback: Story = {
