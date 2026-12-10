@@ -121,12 +121,12 @@ function MatchPlayer({ setup, label, identity }: MatchReplyProps & { identity: s
   }
 
   return <div className={studio.matchReply} aria-label="Playtest">
-    {connection ? <BattlefieldAuthoring key={`${resumeToken || connection.playerKey}.${reconnectCount}`} live {...connection} onResumeMatch={resumeToken ? reconnect : undefined} /> :
+    {connection ? <BattlefieldAuthoring key={connection.playerKey || identity} resumeAttempt={reconnectCount} live {...connection} onResumeMatch={resumeToken ? reconnect : undefined} /> :
       resumeToken ? pending && <small role="status">Connecting…</small> :
       <button type="button" disabled={pending} onClick={() => void play()}>
         <FiPlay aria-hidden /> {pending ? "Starting…" : label}
       </button>}
-    {error && <p role="alert">{error} {!connection && resumeToken &&
+    {error && <p role="alert">{error} {resumeToken &&
       <button type="button" disabled={pending} onClick={() => void reconnect()}>Reconnect to match</button>}</p>}
     {(connection || resumeToken) && <div className={studio.matchActions} role="group" aria-label="Match actions">
       <button type="button" title="Restart match" aria-label="Restart match" disabled={pending} onClick={() => void play()}>

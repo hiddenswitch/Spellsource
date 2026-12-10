@@ -707,9 +707,12 @@ export class SpellsourceToolCore {
     for (const key of updatedKeys.slice(0, 8)) {
       const entry = cardsMap[key];
       if (!entry) continue;
+      // The revision has already committed. A temporarily unavailable hand
+      // renderer must not turn that success into a failed write or a duplicate retry.
       const png = await renderCardFramePng(key, entry, {
         embeddedArtBase64Png: isRealPngBase64(entry.asepriteBase64) ? entry.asepriteBase64 : undefined,
-      });
+      }).catch(() => undefined);
+      if (!png) continue;
       media.push({
         kind: "card_render",
         label: `${entry.cardDesc.name || key} (${key})`,

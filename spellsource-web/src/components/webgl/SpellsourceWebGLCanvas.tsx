@@ -191,18 +191,23 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const [sessionStatus, setSessionStatus] = useState<string>();
   const [canReconnect, setCanReconnect] = useState(false);
   const recoveryReason = useRef<string | undefined>(undefined);
+  const resumeRequested = useRef(false);
   const resumeMatchRef = useRef(onResumeMatch);
   resumeMatchRef.current = onResumeMatch;
   useEffect(() => {
     if (!canReconnect || !resumeMatchRef.current) return;
     const resumeWhenOnline = () => {
-      if (navigator.onLine && !document.hidden) resumeMatchRef.current?.();
+      if (resumeRequested.current || !navigator.onLine || document.hidden) return;
+      resumeRequested.current = true;
+      resumeMatchRef.current?.();
     };
     const timer = window.setTimeout(resumeWhenOnline, 3000);
     window.addEventListener("online", resumeWhenOnline);
+    document.addEventListener("visibilitychange", resumeWhenOnline);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("online", resumeWhenOnline);
+      document.removeEventListener("visibilitychange", resumeWhenOnline);
     };
   }, [canReconnect]);
 
@@ -298,14 +303,15 @@ export const SpellsourceWebGLCanvas = forwardRef<
     const onSession = (event: Event) => {
       const state = (event as CustomEvent<{ phase: string; message?: string; canvas?: HTMLCanvasElement }>).detail;
       if (!state || (state.canvas && state.canvas !== canvas)) return;
-      if (state.phase === "live" || state.phase === "idle" || state.phase === "ended") recoveryReason.current = undefined;
-      if (state.phase === "reconnecting" && state.message) recoveryReason.current = state.message;
+      const settled = ["live", "idle", "ended", "authenticationRequired"].includes(state.phase);
+      if (settled) {
+        recoveryReason.current = undefined;
+        resumeRequested.current = false;
+      } else if (state.phase === "reconnecting") {
+        recoveryReason.current = state.message ?? recoveryReason.current ?? "Reconnecting…";
+      }
       setCanReconnect(state.phase === "reconnecting");
-      setSessionStatus(
-        ["live", "idle", "ended", "authenticationRequired"].includes(state.phase)
-          ? undefined
-          : recoveryReason.current ?? state.message ?? "Reconnecting…"
-      );
+      setSessionStatus(recoveryReason.current);
       document.documentElement.dataset.gameSession = state.phase;
       if (state.phase === "live" || state.phase === "ended") {
         trackSpellsourceEvent("game_session_phase", { phase: state.phase });
@@ -533,7 +539,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
           style={{
             position: "absolute",
             inset: 0,
-            background: "rgba(0,0,0,0.75)",
+            background: "#211d32",
             color: "white",
             display: "grid",
             placeItems: "center",
@@ -543,7 +549,12 @@ export const SpellsourceWebGLCanvas = forwardRef<
         >
           <div style={{ textAlign: "center" }}>
             <p>{sessionStatus}</p>
-            {canReconnect && onResumeMatch && <button type="button" onClick={onResumeMatch}>Reconnect to match</button>}
+            {canReconnect && onResumeMatch && <button type="button" onClick={() => {
+              if (!resumeRequested.current) {
+                resumeRequested.current = true;
+                onResumeMatch();
+              }
+            }}>Reconnect to match</button>}
           </div>
         </div>
       )}
@@ -616,6 +627,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
+  resumeAttempt?: number;
   onResumeMatch?: () => void;
   live?: boolean;
   cardsMap?: CardsMap;
@@ -634,7 +646,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch },
+  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0 },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -702,7 +714,7 @@ export const BattlefieldAuthoring = forwardRef<
       }
     }, 500);
     return () => window.clearInterval(timer);
-  }, [accessToken, bridge, connectAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
+  }, [accessToken, bridge, connectAttempt, resumeAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
 
   useEffect(() => {
     if (cardsMap && Object.keys(cardsMap).length > 0) {

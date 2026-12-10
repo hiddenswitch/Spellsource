@@ -1,8 +1,9 @@
 import React from "react";
 import { CardDesc } from "../../__generated__/spellsource-game";
 import { DeepPartial } from "../../lib/deep-partial";
-import { LargeCardFace, type FaceCard } from "../../lib/card-face/large-card";
-export { toRgbaString } from "../../lib/card-face/large-card";
+import { HandCardImage } from "../../lib/card-face/hand-card-image";
+import type { AuthoringCardDesc } from "../../lib/authoring-types";
+export { toRgbaString } from "../../lib/card-face/hand-entity";
 
 type FixCardDesc<T> = T extends object
   ? {
@@ -12,6 +13,6 @@ type FixCardDesc<T> = T extends object
 
 export type CardDef = FixCardDesc<CardDesc>;
 
-export default function CardDisplay(props: DeepPartial<CardDef>) {
-  return <LargeCardFace card={props as FaceCard} />;
+export default function CardDisplay({ draft, imageUrl, ...card }: DeepPartial<CardDef> & {draft?:boolean;imageUrl?:string}) {
+  return <HandCardImage card={card as AuthoringCardDesc} draft={draft} imageUrl={imageUrl} />;
 }
