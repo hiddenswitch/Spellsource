@@ -1,3 +1,4 @@
+import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
@@ -294,11 +295,11 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
 
       <div className={navigation.column}>
         {header}
-        <SavedConversation
+        <MatchPlayerProvider scope={effectiveThreadId}><SavedConversation
           key={effectiveThreadId}
           {...props}
           threadId={effectiveThreadId}
-        />
+        /></MatchPlayerProvider>
       </div>
     </div>
   );
