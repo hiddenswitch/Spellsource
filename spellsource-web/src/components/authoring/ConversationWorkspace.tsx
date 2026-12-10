@@ -78,7 +78,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
       <ConversationSwitcherBar owner={owner} threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
         artifactAction={owner && <button ref={artifactToggle} type="button" className={navigation.iconButton} aria-label="Artifacts"
           aria-expanded={showArtifacts} title="Artifacts" onClick={()=>{setShowArtifacts(open=>!open); sidebar.dismissMobile();}}><FiLayers /></button>}
-        onNavigate={sidebar.dismissMobile} buildId={buildId} activeFolder={router.query.folder === "1" ? projectId : undefined}
+        onNavigate={sidebar.dismissMobile} buildId={buildId}
         onNewInFolder={id=>{ sidebar.dismissMobile(); void mutate("create_thread", id, undefined, "New chat"); }}
         onCreateThread={async () => {
           sidebar.dismissMobile();
