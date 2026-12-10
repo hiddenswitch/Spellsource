@@ -1,3 +1,5 @@
+import { prepareChatAttachments } from "../../../server/authoring/chat-attachments";
+import { UserFilesError } from "../../../server/authoring/user-files";
 import { toAISdkStream } from "@mastra/ai-sdk";
 import type { MastraLanguageModel, ToolsInput } from "@mastra/core/agent";
 import {
@@ -115,7 +117,8 @@ export default async function authoringChatHandler(
       badges: {},
     };
 
-    const lastUserMessage = uiMessages[uiMessages.length - 1];
+    const attachments = await prepareChatAttachments(uiMessages, userSub, accessToken);
+    const lastUserMessage = attachments.saved.at(-1);
     if (lastUserMessage && lastUserMessage.role === "user") {
       await gqlClient.upsertChatMessage({
         id: authoringMessageId(thread.id, lastUserMessage.id),
@@ -160,9 +163,7 @@ export default async function authoringChatHandler(
     const tools = createAuthoringAgentTools({
       dimetricView: body.dimetricView === true,
       styleSheetReference: body.styleSheetReference,
-      attachedImageReference: uiMessages.filter(message => message.role === "user").flatMap(message => message.parts)
-        .filter(part => part.type === "file").map(part => part.url)
-        .filter(url => /^data:image\/(png|jpeg|webp);base64,/.test(url)).at(-1),
+      attachedImageReference: attachments.attachedImageReference,
       userSub,
       projectId,
       threadId: thread.id,
@@ -193,7 +194,7 @@ export default async function authoringChatHandler(
     const providerOptions = buildPromptCacheProviderOptions("spellsource-authoring", project.id);
     const promptCacheKey = providerOptions.openai.promptCacheKey;
 
-    const modelMessages = await convertToModelMessages(uiMessages, { tools });
+    const modelMessages = await convertToModelMessages(attachments.model, { tools });
     for (let idx = modelMessages.length - 1; idx >= 0; idx--) {
       const msg = modelMessages[idx];
       if (msg.role === "user") {
@@ -341,6 +342,7 @@ export default async function authoringChatHandler(
     });
   } catch (error) {
     await lease.release();
+    if (error instanceof UserFilesError) { res.status(error.status).json({error: error.message}); return; }
     const message = error instanceof Error ? error.message : String(error);
     res.status(500).json({ error: message });
   }
