@@ -65,6 +65,7 @@ export interface SpellsourceWebGLCanvasProps {
   initialCommands?: Record<string, unknown>[];
   showDefaultLoadingOverlay?: boolean;
   showSessionRecoveryOverlay?: boolean;
+  onResumeMatch?: () => void;
   unavailableErrorMessage?: string;
   containerStyle?: CSSProperties;
   canvasStyle?: CSSProperties;
@@ -151,6 +152,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     initialCommands,
     showDefaultLoadingOverlay,
     showSessionRecoveryOverlay,
+    onResumeMatch,
     unavailableErrorMessage,
     containerStyle,
     canvasStyle,
@@ -187,6 +189,22 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const [error, setError] = useState<string>();
   const [ready, setReady] = useState(false);
   const [sessionStatus, setSessionStatus] = useState<string>();
+  const [canReconnect, setCanReconnect] = useState(false);
+  const recoveryReason = useRef<string | undefined>(undefined);
+  const resumeMatchRef = useRef(onResumeMatch);
+  resumeMatchRef.current = onResumeMatch;
+  useEffect(() => {
+    if (!canReconnect || !resumeMatchRef.current) return;
+    const resumeWhenOnline = () => {
+      if (navigator.onLine && !document.hidden) resumeMatchRef.current?.();
+    };
+    const timer = window.setTimeout(resumeWhenOnline, 3000);
+    window.addEventListener("online", resumeWhenOnline);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", resumeWhenOnline);
+    };
+  }, [canReconnect]);
 
   const setCanvasElement = useCallback(
     (node: HTMLCanvasElement | null) => {
@@ -278,11 +296,15 @@ export const SpellsourceWebGLCanvas = forwardRef<
     };
 
     const onSession = (event: Event) => {
-      const state = (event as CustomEvent<{ phase: string; message?: string }>).detail;
+      const state = (event as CustomEvent<{ phase: string; message?: string; canvas?: HTMLCanvasElement }>).detail;
+      if (!state || (state.canvas && state.canvas !== canvas)) return;
+      if (state.phase === "live" || state.phase === "idle" || state.phase === "ended") recoveryReason.current = undefined;
+      if (state.phase === "reconnecting" && state.message) recoveryReason.current = state.message;
+      setCanReconnect(state.phase === "reconnecting");
       setSessionStatus(
         ["live", "idle", "ended", "authenticationRequired"].includes(state.phase)
           ? undefined
-          : state.message ?? "Reconnecting…"
+          : recoveryReason.current ?? state.message ?? "Reconnecting…"
       );
       document.documentElement.dataset.gameSession = state.phase;
       if (state.phase === "live" || state.phase === "ended") {
@@ -519,7 +541,10 @@ export const SpellsourceWebGLCanvas = forwardRef<
             touchAction: "none",
           }}
         >
-          {sessionStatus}
+          <div style={{ textAlign: "center" }}>
+            <p>{sessionStatus}</p>
+            {canReconnect && onResumeMatch && <button type="button" onClick={onResumeMatch}>Reconnect to match</button>}
+          </div>
         </div>
       )}
     </div>
@@ -591,6 +616,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
+  onResumeMatch?: () => void;
   live?: boolean;
   cardsMap?: CardsMap;
   serverGameMessage?: Record<string, unknown>;
@@ -608,7 +634,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height },
+  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -619,6 +645,7 @@ export const BattlefieldAuthoring = forwardRef<
   const [instance, setInstance] = useState<SpellsourceUnityInstance>();
   const [connectionError, setConnectionError] = useState("");
   const [connectAttempt, setConnectAttempt] = useState(0);
+  const receiptRecovery = Boolean(onResumeMatch);
   const sessionConfig = useMemo<UnitySessionConfiguration>(() => {
     const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
     return {
@@ -626,8 +653,10 @@ export const BattlefieldAuthoring = forwardRef<
       wsUrl: gqlUrl.replace(/^http/, "ws").replace(/\/graphql$/, "/subscriptions"),
       accessToken: accessToken ?? "",
       hideMenuNavigation: !isLive,
+      embeddedMatch: isLive,
+      receiptRecovery,
     };
-  }, [accessToken, isLive]);
+  }, [accessToken, isLive, receiptRecovery]);
 
   // Unity signals bridge availability before its GraphQL client has finished
   // restoring the previous account. Wait for this seat's login before connecting.
@@ -656,7 +685,7 @@ export const BattlefieldAuthoring = forwardRef<
             ...(state.graphqlUrl === sessionConfig.graphqlUrl ? {} : {
               graphqlUrl: sessionConfig.graphqlUrl, wsUrl: sessionConfig.wsUrl,
             }),
-            accessToken, hideMenuNavigation: false,
+            accessToken, hideMenuNavigation: false, embeddedMatch: true, receiptRecovery,
           });
         }
         return;
@@ -664,6 +693,10 @@ export const BattlefieldAuthoring = forwardRef<
       if (lastConnect && state.sessionPhase === "Live" && state.totalEntityCount > 0) {
         window.clearInterval(timer);
       } else if (Date.now() - lastConnect >= 8000) {
+        // A cached, matching Unity login bypasses the authentication branch above.
+        if (!lastLogin && !lastConnect) {
+          send({ action: "configure_session", embeddedMatch: true, receiptRecovery, hideMenuNavigation: false });
+        }
         lastConnect = Date.now();
         send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: false });
       }
@@ -712,10 +745,11 @@ export const BattlefieldAuthoring = forwardRef<
       initialMode={isLive ? "live_match" : "board_preview"}
       showDefaultLoadingOverlay
       showSessionRecoveryOverlay
+      onResumeMatch={onResumeMatch}
       containerStyle={{ height: height ?? "auto", minHeight: 0, aspectRatio: height ? undefined : "16 / 9" }}
       canvasStyle={{ position: "absolute", inset: 0 }}
     />
-    {connectionError && <p role="alert">{connectionError} <button onClick={() => setConnectAttempt(n => n + 1)}>Reconnect</button></p>}
+    {connectionError && <p role="alert">{connectionError} <button onClick={onResumeMatch ?? (() => setConnectAttempt(n => n + 1))}>Reconnect</button></p>}
     </>
   );
 });

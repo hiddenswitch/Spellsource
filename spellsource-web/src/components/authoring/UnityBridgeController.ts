@@ -246,6 +246,8 @@ export interface UnityStageMirrorState {
 }
 
 export interface UnitySessionConfiguration {
+  embeddedMatch?: boolean;
+  receiptRecovery?: boolean;
   graphqlUrl: string;
   wsUrl: string;
   accessToken: string;
@@ -1098,6 +1100,7 @@ export class UnityBridgeController {
       wsUrl: config.wsUrl,
       accessToken: config.accessToken,
       hideMenuNavigation: config.hideMenuNavigation,
+      ...(config.embeddedMatch ? { embeddedMatch: true, receiptRecovery: config.receiptRecovery === true } : {}),
     });
     this.invokeUnitySendMessage(target, cmd);
   }

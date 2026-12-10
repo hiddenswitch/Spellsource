@@ -1201,7 +1201,7 @@ public final class AuthoringMatchManager {
 
 	// ─── Scenario, Rogue Encounter & Standard Context Builders ─────────────────
 
-	private static GameContext buildScenarioContext(
+	static GameContext buildScenarioContext(
 			String userId,
 			JsonObject scenarioJson,
 			CardCatalogue catalogue
@@ -1350,6 +1350,8 @@ public final class AuthoringMatchManager {
 				}
 				var card = catalogue.getCardById(cid);
 				if (card.getCardType() == CardType.MINION) {
+					card.setOwner(pid);
+					card.setId(logic.generateId());
 					Minion minion = card.minion();
 					if (logic.summon(pid, minion, card, -1, false)) {
 						minion.getAttributes().remove(Attribute.SUMMONING_SICKNESS);
@@ -1609,6 +1611,8 @@ public final class AuthoringMatchManager {
 		final AuthoringPlayer0Behaviour player0Behaviour;
 		final AuthoringSteerableBehaviour opponentBehaviour;
 		final AtomicBoolean closed = new AtomicBoolean(false);
+		private volatile boolean concessionRequested;
+		private final CompletableFuture<Void> gameLoopFinished = new CompletableFuture<>();
 		final Deque<Spellsource.GameEvent> powerHistory = new ArrayDeque<>();
 		int historyId;
 		final AtomicInteger callbackSeq = new AtomicInteger(1);
@@ -1696,8 +1700,11 @@ public final class AuthoringMatchManager {
 				this.clientConsumer = bus.consumer(Games.getMessagesFromClientAddress(authenticatedSeat), msg -> handleClientMessage(msg.body()));
 				this.inGameConsumer = bus.consumer(Games.ADDRESS_IS_IN_GAME + authenticatedSeat, msg -> msg.reply(gameId));
 				this.concedeConsumer = bus.consumer(Games.ADDRESS_CONCEDE_GAME + authenticatedSeat, msg -> {
-					close();
-					msg.reply(true);
+					requestConcession();
+					gameLoopFinished.whenComplete((ignored, error) -> {
+						if (error == null) msg.reply(true);
+						else msg.fail(500, "Could not record concession");
+					});
 				});
 			}
 
@@ -1712,14 +1719,14 @@ public final class AuthoringMatchManager {
 					context.init();
 				}
 				var resumeMidTurn = startedMidTurn && context.getTurnState() == TurnState.TURN_IN_PROGRESS;
-				while (!closed.get() && !context.updateAndGetGameOver() && context.getTurn() <= GameLogic.TURN_LIMIT) {
+				while (!closed.get() && !concessionRequested && !context.updateAndGetGameOver() && context.getTurn() <= GameLogic.TURN_LIMIT) {
 					if (resumeMidTurn) {
 						resumeMidTurn = false;
 					} else {
 						context.startTurn(context.getActivePlayerId());
 					}
 					pushClientStateAndActionsIfParked();
-					while (!closed.get() && context.takeActionInTurn()) {
+					while (!closed.get() && !concessionRequested && context.takeActionInTurn()) {
 						// Loop through actions in current turn
 					}
 				}
@@ -1727,8 +1734,29 @@ public final class AuthoringMatchManager {
 			} catch (Throwable t) {
 				LOGGER.warn("Authoring match {} terminated with error", sessionId, t);
 			} finally {
-				onParkedAtActionBoundary();
+				try {
+					if (concessionRequested && !closed.get() && !context.updateAndGetGameOver()) {
+						context.concede(0);
+					}
+					onParkedAtActionBoundary();
+					gameLoopFinished.complete(null);
+				} catch (RuntimeException failure) {
+					gameLoopFinished.completeExceptionally(failure);
+					throw failure;
+				} finally {
+					if (concessionRequested) close();
+				}
 			}
+		}
+
+		private synchronized void requestConcession() {
+			if (closed.get() || concessionRequested) return;
+			concessionRequested = true;
+			// Release a parked action. The game thread records and publishes the outcome
+			// before retiring its transport, including when the bot was taking its turn.
+			player0Behaviour.close();
+			opponentBehaviour.close();
+			if (gameLoopFinished.isDone()) close();
 		}
 
 		private void onParkedAtActionBoundary() {
@@ -2114,7 +2142,7 @@ public final class AuthoringMatchManager {
 					resetQuiescent();
 					player0Behaviour.deliverAction(message.getActionIndex());
 				}
-				case CONCEDE -> close();
+				case CONCEDE -> requestConcession();
 				default -> {
 				}
 			}

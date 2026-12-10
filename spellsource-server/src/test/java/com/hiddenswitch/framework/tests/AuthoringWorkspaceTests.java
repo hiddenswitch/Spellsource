@@ -3,6 +3,9 @@ package com.hiddenswitch.framework.tests;
 import com.google.common.hash.Hashing;
 import com.hiddenswitch.containers.PostgresContainer;
 import com.hiddenswitch.framework.Environment;
+import com.hiddenswitch.framework.Games;
+import com.hiddenswitch.framework.impl.CodecRegistration;
+import com.hiddenswitch.spellsource.rpc.Spellsource;
 import com.hiddenswitch.framework.graphql.*;
 import com.hiddenswitch.framework.impl.ArtBrokerService;
 import com.hiddenswitch.framework.impl.AuthoringMatchManager;
@@ -1368,6 +1371,31 @@ public class AuthoringWorkspaceTests {
 		for (int i = 0; i < launches.size() * 2; i++) {
 			assertEquals(currentGame, runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body());
 		}
+
+		var conceded = runOnVertx(() -> AuthoringMatchManager.startSharedAuthoringMatch(
+				viewerB, projectId, "spell_shared_meteor_1960", null));
+		var concededContext = AuthoringMatchManager.inspectLiveContextForTesting(conceded.getSessionId());
+		var finalMessage = new java.util.concurrent.CompletableFuture<Spellsource.ServerToClientMessage>();
+		var updates = runOnVertx(() -> {
+			CodecRegistration.register(Spellsource.ServerToClientMessage.getDefaultInstance());
+			var consumer = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(Games.getMessagesFromServerAddress(viewerB));
+			consumer.handler(message -> {
+				if (message.body().hasGameOver()) finalMessage.complete(message.body());
+			});
+			return consumer.completion().map(consumer);
+		});
+		try {
+			runOnVertx(() -> vertx.eventBus().request(Games.ADDRESS_CONCEDE_GAME + viewerB, ""));
+			var gameOver = finalMessage.get(5, TimeUnit.SECONDS);
+			assertTrue(gameOver.hasGameState());
+			assertFalse(gameOver.getGameOver().getLocalPlayerWon());
+			assertEquals(1, gameOver.getGameOver().getWinningPlayerId());
+		} finally {
+			runOnVertx(updates::unregister);
+		}
+		assertTrue(concededContext.getPlayer(0).hasAttribute(Attribute.CONCEDED));
+		assertTrue(concededContext.updateAndGetGameOver());
+		assertEquals(1, concededContext.getWinner().getId());
 
 		// Wrong secret is rejected
 		ExecutionErrorGuard.expectFailure(

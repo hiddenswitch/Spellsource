@@ -1,4 +1,5 @@
 fragment art on Art {
+    particleHierarchyJson
     body {
         vertex {
             r

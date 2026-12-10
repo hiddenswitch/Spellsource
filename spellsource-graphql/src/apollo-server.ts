@@ -100,6 +100,10 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
         async serverWillStart() {
           return {
             async drainServer() {
+              const reason = process.env.SPELLSOURCE_MAINTENANCE === "true" ? "maintenance" : "service restart";
+              for (const server of [graphqlWsServer, legacyWsServer]) {
+                for (const client of server.clients) client.close(1012, reason);
+              }
               await serverCleanup.dispose();
             },
           };
