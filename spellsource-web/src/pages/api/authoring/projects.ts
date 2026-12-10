@@ -262,7 +262,7 @@ export default async function authoringProjectsHandler(
         const currentGame = () => gqlClient.executeGraphQL<{ isInMatch?: string }>("query { isInMatch }");
         const activeGame = (await currentGame()).isInMatch;
         const prior = await readMatchReceipt(accessToken, body.previousResumeToken);
-        if (activeGame && prior?.serverGameId === activeGame) {
+        if (activeGame && !prior?.sessionId && prior?.serverGameId === activeGame) {
           const result = await gqlClient.executeGraphQL<{concedeGame: boolean}>("mutation { concedeGame }");
           if (!result.concedeGame) throw new Error("Could not finish the previous match.");
         } else if (activeGame) {

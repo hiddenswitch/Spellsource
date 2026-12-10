@@ -1400,13 +1400,36 @@ public class AuthoringWorkspaceTests {
 					.setMessageType(Spellsource.MessageTypeMessage.MessageType.UPDATE_ACTION)
 					.setActionIndex(0).setRepliesTo(first.getId()).build()));
 			assertNull(requests.poll(250, TimeUnit.MILLISECONDS));
+			var endTurn = second.getActions().getAllList().stream().filter(action -> action.getActionType() == ActionType.END_TURN)
+					.findFirst().orElseThrow();
+			runOnVertx(() -> GraphQLGameBridge.sendClientMessage(viewerB, Spellsource.ClientToServerMessage.newBuilder()
+					.setMessageType(Spellsource.MessageTypeMessage.MessageType.UPDATE_ACTION)
+					.setActionIndex(endTurn.getAction()).setRepliesTo(second.getId()).build()));
+			var progressed = requests.poll(5, TimeUnit.SECONDS);
+			assertNotNull(progressed);
+			assertTrue(progressed.getGameState().getTurnNumber() > second.getGameState().getTurnNumber());
 			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, viewerConnection.getPlayerKey(), viewerConnection.getPlayerSecret()));
 			var restored = requests.poll(5, TimeUnit.SECONDS);
 			assertNotNull(restored);
-			assertEquals(first.getGameState(), restored.getGameState());
+			assertEquals(first.getGameState().toBuilder().clearTimestamp().build(),
+					restored.getGameState().toBuilder().clearTimestamp().build());
 			assertEquals(viewerConnection.getGameId(), runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body());
 			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, conceded.getPlayerKey(), conceded.getPlayerSecret()));
+			var restoredSecond = requests.poll(5, TimeUnit.SECONDS);
+			assertNotNull(restoredSecond);
+			assertEquals(progressed.getGameState().toBuilder().clearTimestamp().build(),
+					restoredSecond.getGameState().toBuilder().clearTimestamp().build());
 		} finally { runOnVertx(streams::unregister); }
+		assertNotNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(viewerB,
+				viewerConnection.getSessionId(), viewerConnection.getGameId())));
+		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(viewerB,
+				viewerConnection.getSessionId(), conceded.getGameId())));
+		ExecutionErrorGuard.expectFailure(() -> runOnVertx(() -> AuthoringMatchManager.retireSeat(
+				ownerA, viewerConnection.getSessionId(), viewerConnection.getPlayerSecret())), "unavailable");
+		assertTrue(runOnVertx(() -> AuthoringMatchManager.retireSeat(
+				viewerB, viewerConnection.getSessionId(), viewerConnection.getPlayerSecret())));
+		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(viewerB, viewerConnection.getSessionId(), null)));
+		assertEquals(conceded.getGameId(), runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body());
 		var concededContext = AuthoringMatchManager.inspectLiveContextForTesting(conceded.getSessionId());
 		var finalMessage = new java.util.concurrent.CompletableFuture<Spellsource.ServerToClientMessage>();
 		var updates = runOnVertx(() -> {
