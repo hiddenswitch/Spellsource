@@ -1685,6 +1685,36 @@ export class SpellsourceToolCore {
         throw new Error("The art sandbox did not compile the selected animation.");
       }
       particleHierarchySpec = vfxOut.particleHierarchySpec;
+      if (effectCategory === "IMPACT" || effectCategory === "AOE_NOVA") {
+        // The worker returns Cast/Missile/Hit stages. An impact-only spell has no flight event.
+        const hitNode = particleHierarchySpec.root.children?.find(
+          node => node && typeof node === "object" && "name" in node && node.name === "Hit"
+        );
+        const hit = z.object({
+          name: z.string(),
+          particleSystem: z.object({
+            main: z.object({ startLifetime: z.record(z.string(), z.unknown()) }).passthrough(),
+          }).passthrough(),
+        }).passthrough().parse(hitNode);
+        const main = hit.particleSystem.main;
+        particleHierarchySpec = {
+          ...particleHierarchySpec,
+          root: {
+            ...hit,
+            name: cardKey,
+            missileView: null,
+            particleSystem: {
+              ...hit.particleSystem,
+              main: {
+                ...main,
+                duration: durationSeconds,
+                loop: false,
+                startLifetime: { ...main.startLifetime, constant: durationSeconds, constantMax: durationSeconds },
+              },
+            },
+          },
+        };
+      }
     }
 
     if (hierarchyPatches && hierarchyPatches.length > 0) {

@@ -33,6 +33,9 @@ import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.decks.GameDeck;
 import net.demilich.metastone.game.entities.Actor;
 import net.demilich.metastone.game.entities.Entity;
+import net.demilich.metastone.game.events.MissileFired;
+import net.demilich.metastone.game.events.Notification;
+import net.demilich.metastone.game.events.SpellCastedEvent;
 import net.demilich.metastone.game.entities.HasCard;
 import net.demilich.metastone.game.entities.heroes.Hero;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
@@ -609,6 +612,25 @@ public final class AuthoringMatchManager {
 			prepared.add(desc);
 		}
 		return prepared;
+	}
+
+	/** Transient spell animations for this seat. Reconnect restores history and state separately. */
+	static @Nullable Spellsource.GameEvent spellAnimationEvent(GameContext context, Notification event, int viewer) {
+		if (!(event instanceof SpellCastedEvent) && !(event instanceof MissileFired)) return null;
+		var effect = (net.demilich.metastone.game.events.GameEvent) event;
+		var source = effect.getSource(context);
+		if (source == null || hiddenSpellEntity(source, viewer)
+				|| effect.getTargets(context, viewer).stream().anyMatch(target -> hiddenSpellEntity(target, viewer))) return null;
+		return UnityClientBehaviour.toClientEvent(context, event, viewer).build();
+	}
+
+	private static boolean hiddenSpellEntity(Entity entity, int viewer) {
+		if (entity.getOwner() == viewer) return false;
+		var card = entity.getSourceCard();
+		return (card != null && card.isSecret()) || switch (entity.getZone()) {
+			case HAND, DECK, HIDDEN, DISCOVER, SECRET -> true;
+			default -> false;
+		};
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1656,6 +1678,19 @@ public final class AuthoringMatchManager {
 			this.behavioralDiffSummary = behavioralDiffSummary;
 			this.context = context;
 			context.setNotificationObserver(event -> {
+				var writer = clientWriter;
+				if (writer != null) {
+					var animation = spellAnimationEvent(context, event, 0);
+					if (animation != null) {
+						var state = context.getGameStateCopy();
+						writer.write(Spellsource.ServerToClientMessage.newBuilder()
+								.setMessageType(MessageType.ON_GAME_EVENT)
+								.setLocalPlayerId(0)
+								.setEvent(animation)
+								.setGameState(UnityClientBehaviour.getClientGameState(0, state))
+								.setChanges(ModelConversions.visibleEntities(state)).build());
+					}
+				}
 				if (event.isClientInterested() && event.isPowerHistory()) {
 					var entry = UnityClientBehaviour.toClientEvent(context, event, 0);
 					synchronized (powerHistory) {
