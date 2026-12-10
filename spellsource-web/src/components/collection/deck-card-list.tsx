@@ -32,6 +32,12 @@ function gem(file: string, label: string) {
   return <img key={label} className={styles.gem} src={"/static/assets/editor/" + encodeURIComponent(file) + ".png"} alt={label} title={label} />;
 }
 
+function stat(kind: "attack" | "health", value: number, label: string) {
+  return <span className={styles.stat} data-stat={kind} data-digits={String(value).length} role="img" aria-label={`${label} ${value}`} title={`${label} ${value}`}>
+    <span aria-hidden="true">{value}</span>
+  </span>;
+}
+
 interface DeckCardRowProps {
   entry: DeckListEntry;
   buttonProps?: ButtonHTMLAttributes<HTMLButtonElement>;
@@ -47,13 +53,13 @@ export function DeckCardRow({entry, buttonProps, buttonRef, invalidCount, invali
   const entity = card && handEntity(card);
   const show = () => setPreview((row.current?.getBoundingClientRect().top ?? 0) > 330 ? "above" : "below");
   const content = <>
-    <span className={styles.cost} aria-label={entry.manaCost == null ? "Unknown mana cost" : `${entry.manaCost} mana`}>{entry.manaCost ?? "–"}</span>
+    <span className={styles.cost} aria-label={entry.manaCost == null ? "Unknown mana cost" : `${entry.manaCost} mana`}><span>{entry.manaCost ?? "–"}</span></span>
     {card && <DeckPortrait card={card} draft={entry.draft} />}
     <span className={styles.name} data-invalid={invalidClass || undefined}>{entry.name}</span>
     <span className={styles.gems}>
       {entity && effects.filter(([key]) => Boolean((entity as Record<string, unknown>)[key])).map(([, label, file]) => gem(file, label))}
-      {entity?.attack != null && <span>{gem("Attack Icon Color", "Attack")}{entity.attack}</span>}
-      {entity?.hp != null && <span>{gem("Health Icon Color", card?.type === "WEAPON" ? "Durability" : "Health")}{entity.hp}</span>}
+      {entity?.attack != null && stat("attack", entity.attack, "Attack")}
+      {entity?.hp != null && stat("health", entity.hp, card?.type === "WEAPON" ? "Durability" : "Health")}
     </span>
     <span className={styles.count} data-invalid={invalidCount || undefined} aria-label={`${entry.count} copies`}>×{entry.count}</span>
   </>;
