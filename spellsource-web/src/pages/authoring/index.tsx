@@ -1,4 +1,7 @@
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
+import {FiImage} from "@react-icons/all-files/fi/FiImage";
+import {FiX} from "@react-icons/all-files/fi/FiX";
+import {uploadChatImage, uploadLimit, uploadMediaTypes} from "../../lib/authoring-uploads";
 import navigation from "../../components/authoring/AuthoringNavigation.module.css";
 import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
@@ -12,25 +15,42 @@ const AuthoringHubPage: React.FC = () => {
   const history = useConversationHistory();
   const [title, setTitle] = useState("");
   const composer = React.useRef<HTMLTextAreaElement>(null);
+  const picker = React.useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
+  useEffect(() => {
+    const urls = files.map(file => URL.createObjectURL(file));
+    setPreviews(urls);
+    return () => urls.forEach(url => URL.revokeObjectURL(url));
+  }, [files]);
+  function addImages(selected: File[]) {
+    if (selected.some(file => !uploadMediaTypes.includes(file.type) || file.size > uploadLimit)) {
+      setErrorMsg("Choose PNG, JPEG, GIF or WebP images under 8 MB.");
+      return;
+    }
+    setErrorMsg(null);
+    setFiles(current => [...current, ...selected]);
+  }
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (history?.newChatRequest) { setTitle(""); composer.current?.focus(); }
+    if (history?.newChatRequest) { setTitle(""); setFiles([]); setErrorMsg(null); composer.current?.focus(); }
   }, [history?.newChatRequest]);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if ((!title.trim() && !files.length) || creating) return;
     setCreating(true);
     setErrorMsg(null);
     try {
+      const images = await Promise.all(files.map(file => uploadChatImage(file)));
       const res = await fetch("/api/authoring/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           operation: "create_project",
-          title: title.trim().slice(0, 80),
+          title: (title.trim() || files[0]?.name || "New chat").slice(0, 80),
           scope: "SINGLE_CARD",
         }),
       });
@@ -39,7 +59,9 @@ const AuthoringHubPage: React.FC = () => {
         setErrorMsg(json.error || "Failed to create project");
         return;
       }
-      sessionStorage.setItem("authoring-first-message:" + json.project.id, title.trim());
+      const key = "authoring-first-message:" + json.project.id;
+      sessionStorage.setItem(key, title.trim());
+      if (images.length) sessionStorage.setItem(key + ":images", JSON.stringify(images));
       await history?.refresh();
       await router.push(`/authoring/${json.project.id}`);
     } catch (err) {
@@ -52,9 +74,23 @@ const AuthoringHubPage: React.FC = () => {
   return <main className={navigation.column}>
     <Seo title="Spellsource" />
       <section className={studio.welcome+" "+navigation.welcome}><h1 className={navigation.greeting}>What shall we make?</h1>
-        <form className={studio.composer} onSubmit={handleCreateProject}>
+        <form className={studio.composer} onSubmit={handleCreateProject}
+          onDragOver={e=>{if (e.dataTransfer.types.includes("Files")) e.preventDefault();}}
+          onDrop={e=>{e.preventDefault(); if (!creating && status==="authenticated") addImages(Array.from(e.dataTransfer.files));}}>
+          {files.map((file,index)=><span className={studio.attachment} key={index}>
+            {previews[index] && <img src={previews[index]} alt={file.name}/>}
+            <button type="button" className={navigation.iconButton} aria-label={"Remove "+file.name} title="Remove image" disabled={creating}
+              onClick={()=>setFiles(current=>current.filter((_,i)=>i!==index))}><FiX /></button>
+          </span>)}
           <textarea ref={composer} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
-          <div className={navigation.hubActions}>{status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || !title.trim()} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
+          <div className={navigation.composerActions}>
+            {status==="authenticated" && <>
+              <input hidden type="file" multiple ref={picker} accept={uploadMediaTypes.join(",")} onChange={e=>{
+                addImages(Array.from(e.target.files || [])); e.target.value="";
+              }}/>
+              <button type="button" aria-label="Attach reference image" title="Attach image" disabled={creating} onClick={()=>picker.current?.click()}><FiImage /></button>
+            </>}
+            {status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
         </form>
         <div className={studio.examples}><small>Suggested</small>{["Make a two-mana spell that discovers a card.", "Play my card against an aggressive deck.", "Design a dusk palette for my set."].map(t=><button key={t} onClick={()=>setTitle(t)}>{t}</button>)}</div>
         {errorMsg && <p role="alert">{errorMsg}</p>}
