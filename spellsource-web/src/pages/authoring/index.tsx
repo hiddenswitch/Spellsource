@@ -35,6 +35,14 @@ const AuthoringHubPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
   const [sidebarOpen,setSidebarOpen] = useState(false);
+  useEffect(() => {
+    const preference = localStorage.getItem("spellsource-conversations-open");
+    setSidebarOpen(preference === null ? window.innerWidth >= 900 : preference === "true");
+  }, []);
+  const toggleConversations = () => {
+    localStorage.setItem("spellsource-conversations-open", String(!sidebarOpen));
+    setSidebarOpen(!sidebarOpen);
+  };
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -107,7 +115,7 @@ const AuthoringHubPage: React.FC = () => {
   return <main className={studio.workspace}>
     <Seo title="Spellsource" />
     <div className={studio.layout} data-sidebar-open={sidebarOpen}>
-      <button className={studio.toggle} aria-label="Toggle conversations" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(!sidebarOpen)}>☰</button>
+      <button className={studio.toggle} aria-label="Toggle conversations" aria-expanded={sidebarOpen} onClick={toggleConversations}>☰</button>
       <nav className={studio.rail}><strong>Spellsource</strong><h2>Conversations</h2>
         {projects.filter(p=>!p.isArchived).map(p=><Link key={p.id} href={`/authoring/${p.id}`}>{p.title}</Link>)}
       </nav>

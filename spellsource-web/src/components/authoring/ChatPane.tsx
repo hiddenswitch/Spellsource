@@ -164,6 +164,14 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
   } = props;
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  useEffect(() => {
+    const preference = localStorage.getItem("spellsource-conversations-open");
+    setSidebarOpen(preference === null ? window.innerWidth >= 900 : preference === "true");
+  }, []);
+  const toggleConversations = () => {
+    localStorage.setItem("spellsource-conversations-open", String(!sidebarOpen));
+    setSidebarOpen(!sidebarOpen);
+  };
 
   // Fallback client-side multi-thread state when parent doesn't supply controlled handlers
   const [fallbackThreads, setFallbackThreads] = useState<AuthoringChatThreadSummary[]>(() =>
@@ -276,7 +284,7 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
       data-active-thread-id={effectiveThreadId}
       className={studio.layout} data-sidebar-open={sidebarOpen}
     >
-      <button className={studio.toggle} aria-label="Toggle conversations" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(!sidebarOpen)}>☰</button>
+      <button className={studio.toggle} aria-label="Toggle conversations" aria-expanded={sidebarOpen} onClick={toggleConversations}>☰</button>
       <ConversationSwitcherBar
         threads={effectiveThreads}
         activeThreadId={effectiveThreadId}

@@ -38,6 +38,16 @@ export interface AuthoringUserAuth {
   email?: string;
 }
 
+function normalizeLegacyTestEntries(revision: AuthoringRevision): AuthoringRevision {
+  const stray = revision.cardsMap?.tests_map;
+  if (!stray || stray.cardDesc || typeof stray !== "object") return revision;
+  const tests = Object.entries(stray);
+  if (!tests.every(([key, item]) => item && item.testKey === key && typeof item.source === "string")) return revision;
+  const cardsMap = {...revision.cardsMap};
+  delete cardsMap.tests_map;
+  return {...revision, cardsMap, testsMap: {...Object.fromEntries(tests), ...revision.testsMap}};
+}
+
 export interface CommitProjectPatchInput {
   projectId: string;
   expectedBaseRevisionId: string;
@@ -817,11 +827,11 @@ export class AuthoringGraphQLDataClient {
       const activeThreads = (threads?.nodes ?? []).filter((t) => !t.isArchived);
       return {
         ...rest,
+        headRevision: rest.headRevision ? normalizeLegacyTestEntries(rest.headRevision) : rest.headRevision,
         threads: activeThreads,
         chatThread: activeThreads[0],
         revisions:
-          revisionsConn?.nodes ??
-          (rest.headRevision ? [rest.headRevision] : []),
+          (revisionsConn?.nodes ?? (rest.headRevision ? [rest.headRevision] : [])).map(normalizeLegacyTestEntries),
       };
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
@@ -934,7 +944,7 @@ export class AuthoringGraphQLDataClient {
       if (!revData.authoringRevisionById) {
         throw new Error(`Committed revision ${res.newRevisionId} not found`);
       }
-      return { ok: true, revision: revData.authoringRevisionById };
+      return { ok: true, revision: normalizeLegacyTestEntries(revData.authoringRevisionById) };
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);

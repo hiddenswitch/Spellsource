@@ -27,3 +27,13 @@
 .attachment{display:inline-flex;align-items:center;gap:.5rem}.attachment img{width:42px;height:42px;object-fit:cover}.swatches{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}.swatches span{width:32px;height:32px;border-radius:4px;border:1px solid #8888}
 
 .viewport :global(.conversation-markdown){line-height:1.55;overflow-wrap:anywhere}.viewport :global(.conversation-markdown pre){overflow:auto;background:#171717;border-radius:8px;padding:12px}.viewport :global(.conversation-markdown p:first-child){margin-top:0}.viewport :global(.conversation-markdown p:last-child){margin-bottom:0}
+
+/* The site's article typography assigns dark colors directly to these elements. */
+.workspace .viewport :where(p, li, blockquote, h1, h2, h3, h4, h5, h6, code, pre, td, th) {
+  color: inherit;
+}
+.workspace .viewport :where(a) { color: #a9ceff; }
+.workspace .viewport :global(.conversation-markdown) :where(code, pre) { color: #f0f0f0; }
+.workspace .viewport :global(.conversation-markdown) code { background: #313131; }
+.workspace .viewport :global(.conversation-markdown) pre code { background: transparent; }
+.workspace .viewport :global(.conversation-markdown) blockquote { border-left: 3px solid #777; padding-left: 12px; }

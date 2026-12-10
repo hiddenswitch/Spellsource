@@ -307,6 +307,7 @@ export const artVariationsInputSchema = z.object({
     .describe(
       "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
     ),
+  paletteName: z.string().trim().max(80).optional().describe("Name of a saved palette to apply to the artwork"),
   batchSize: z.number().int().min(1).max(8).default(4),
   view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
   backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
@@ -1211,6 +1212,13 @@ export class SpellsourceToolCore {
         return entry.sha256;
       };
       const referenceArtHash = referenceHash(input.referenceBadge);
+      let paletteColors: string[] = [];
+      if (input.paletteName) {
+        const {structured} = await this.authorPalette({operation: "list"});
+        const palette = structured.palettes.find(p => p.name === input.paletteName!.toLowerCase());
+        if (!palette) throw new Error("Unknown palette: " + input.paletteName);
+        paletteColors = palette.colors;
+      }
       let styleSheetArtHash = referenceHash(this.ctx.styleSheetReference);
       if (this.ctx.attachedImageReference) {
         const image = Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64");
@@ -1242,7 +1250,7 @@ export class SpellsourceToolCore {
       const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
       const job = await submitArtPrompt(
         {
-          positiveText: enhanced.enhancedPrompt,
+          positiveText: paletteColors.length ? enhanced.enhancedPrompt + "\nPalette: " + paletteColors.join(", ") : enhanced.enhancedPrompt,
           negativeText: "",
           seed: String(baseSeed),
           batchSize: input.batchSize,

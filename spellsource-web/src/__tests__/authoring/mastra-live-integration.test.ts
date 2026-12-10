@@ -510,7 +510,7 @@ describeLive(
         expect(savedCard?.attributes?.DEATHRATTLES).toBe(true);
 
         // Verify validate_and_test_cards actually executed inside the real spellsource-users K8s pod!
-        const validateResult = observedToolResults.find(
+        const validateResult = [...observedToolResults].reverse().find(
           (r) => r.toolName === "validate_and_test_cards"
         )?.result as
           | {
