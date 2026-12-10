@@ -181,7 +181,7 @@
   color: #fff;
 }
 
-.documentPanel :global(img) {
+.documentPanel :global(img:not([data-renderer="unity-hand"])) {
   border: 4px solid transparent;
   border-image: url("/static/game-ui/slices/panel-dark-opaque.png") 4 / 4px / 0 stretch;
   background: #4c3e4d;

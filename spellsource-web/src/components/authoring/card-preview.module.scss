@@ -20,5 +20,20 @@
   list-style: none;
   cursor: pointer;
 }
+.cardDetails > summary:hover {
+  background: transparent;
+  color: inherit;
+}
+.cardDetails > summary img {
+  display: block;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .cardDetails > summary img {
+    transition: transform 140ms ease-out;
+  }
+  .cardDetails > summary:hover img {
+    transform: translateY(-4px);
+  }
+}
 .cardDetails > summary::-webkit-details-marker { display: none; }
 .cardDetails pre { white-space: pre-wrap; overflow-wrap: anywhere; }

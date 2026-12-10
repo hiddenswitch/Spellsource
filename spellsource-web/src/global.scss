@@ -429,6 +429,10 @@ summary {
   margin-bottom: 10px;
 }
 
+img[data-renderer="unity-hand"] {
+  filter: drop-shadow(0 4px 2px rgba(12, 7, 26, 0.72));
+}
+
 .hover-zoom,
 .hover-zoom img {
   transition: transform 0.3s ease-in-out;
