@@ -26,7 +26,7 @@ export function renderConversationText(text: string, displayedImages: string[] =
       return child.type !== "paragraph" || !!child.children?.length;
     });
   }
-  const processor = markdown().use(() => tree => {if (images.size) prune(tree);}).use(html,{sanitize:true});
+  const processor = markdown().use(() => (tree: Node) => {if (images.size) prune(tree);}).use(html,{sanitize:true});
   return String(processor.processSync(text));
 }
 
