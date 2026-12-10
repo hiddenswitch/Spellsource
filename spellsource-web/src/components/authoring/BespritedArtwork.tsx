@@ -126,9 +126,10 @@ export default function BespritedArtwork({src, sha256, card, nativeCard=false, n
       const hash = sha256 || Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
         new TextEncoder().encode(digestSource))), b => b.toString(16).padStart(2, "0")).join("");
       const reference = {project, asset:hash, card};
+      const image = sha256 && /^[a-f\d]{64}$/i.test(sha256) ? "/art/" + sha256 + ".png" : src;
       const copy = await readSource(reference, true);
       const source = copy ?? await readSource(reference, false) ??
-        (nativeSource ? Uint8Array.from(atob(nativeSource), c=>c.charCodeAt(0)).buffer : await importImage(src));
+        (nativeSource ? Uint8Array.from(atob(nativeSource), c=>c.charCodeAt(0)).buffer : await importImage(image));
       if (!window.crossOriginIsolated) {
         const key = crypto.randomUUID();
         await transferFile(key, "put", source);
