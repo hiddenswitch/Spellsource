@@ -7,7 +7,9 @@ import "bootstrap/dist/css/bootstrap.min.css";
 import Head from "next/head";
 import { GoogleAnalytics } from "../components/GoogleAnalytics";
 
-export default ({ Component, pageProps }: AppProps) => {
+import ConversationWorkspace from "../components/authoring/ConversationWorkspace";
+
+export default ({ Component, pageProps, router }: AppProps) => {
   return (
     <SessionProvider refetchInterval={5 * 60} session={pageProps?.session}>
       <ApolloClientProvider>
@@ -15,7 +17,9 @@ export default ({ Component, pageProps }: AppProps) => {
           <link rel="shortcut icon" href="/static/assets/icon.png" />
         </Head>
         <GoogleAnalytics />
-        <Component {...pageProps} />
+        {router.pathname === "/authoring" || router.pathname === "/authoring/[projectId]"
+          ? <ConversationWorkspace><Component key={String(router.query.projectId ?? "")} {...pageProps} /></ConversationWorkspace>
+          : <Component {...pageProps} />}
       </ApolloClientProvider>
     </SessionProvider>
   );

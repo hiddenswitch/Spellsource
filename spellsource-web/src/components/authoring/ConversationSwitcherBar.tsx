@@ -16,7 +16,8 @@ export interface AuthoringChatThreadSummary {
   createdAt?: string;
   updatedAt?: string;
 }
-export interface AuthoringSavedProjectOption { id: string; title: string; scope?: string; }
+export const conversationHref = (projectId: string, threadId: string, buildId?: string) =>
+  `/authoring/${encodeURIComponent(projectId)}?${new URLSearchParams({threadId, ...(buildId ? {buildId} : {})})}`;
 export interface ConversationSwitcherBarProps {
   threads: AuthoringChatThreadSummary[];
   activeThreadId: string;
@@ -24,8 +25,8 @@ export interface ConversationSwitcherBarProps {
   onCreateThread?: (title?: string) => void | Promise<void>;
   onRenameThread?: (id: string, title: string) => void | Promise<void>;
   onArchiveThread?: (id: string) => void | Promise<void>;
-  savedProjects?: AuthoringSavedProjectOption[];
-  activeProjectId?: string;
+  onNavigate?: () => void;
+  buildId?: string;
   sidebarOpen?: boolean;
   onToggle?: () => void;
 }
@@ -57,7 +58,7 @@ export function useConversationSidebar() {
 
 export default function ConversationSwitcherBar({
   threads, activeThreadId, onSelectThread, onCreateThread, onRenameThread, onArchiveThread,
-  savedProjects = [], activeProjectId, sidebarOpen = true, onToggle,
+  onNavigate, buildId, sidebarOpen = true, onToggle,
 }: ConversationSwitcherBarProps) {
   const [editing, setEditing] = useState<string>();
   const [title, setTitle] = useState("");
@@ -89,8 +90,12 @@ export default function ConversationSwitcherBar({
                 onKeyDown={e=>{if(e.key==="Escape")setEditing(undefined);}} />
               <button className={styles.iconButton} aria-label="Save name" type="submit" data-testid="conversation-rename-save-btn"><FiCheck /></button>
             </form> : <>
-            <button type="button" className={styles.chatLink} aria-current={thread.id === activeThreadId ? "page" : undefined}
-              data-testid={`conversation-tab-${thread.id}`} onClick={()=>void onSelectThread?.(thread.id)}>{thread.title}{thread.isArchived && " (Archived)"}</button>
+            {thread.projectId && !onSelectThread
+              ? <Link className={styles.chatLink} href={conversationHref(thread.projectId, thread.id, buildId)} scroll={false}
+                  aria-current={thread.id === activeThreadId ? "page" : undefined} data-testid={`conversation-tab-${thread.id}`}
+                  onClick={onNavigate}>{thread.title}{thread.isArchived && " (Archived)"}</Link>
+              : <button type="button" className={styles.chatLink} aria-current={thread.id === activeThreadId ? "page" : undefined}
+                  data-testid={`conversation-tab-${thread.id}`} onClick={()=>void onSelectThread?.(thread.id)}>{thread.title}{thread.isArchived && " (Archived)"}</button>}
             {(onRenameThread || (onArchiveThread && !thread.isArchived)) && <Dropdown align="end" className={styles.actions}>
               <Dropdown.Toggle variant="link" className={styles.iconButton} aria-label={`Actions for ${thread.title}`}><FiMoreHorizontal /></Dropdown.Toggle>
               <Dropdown.Menu variant="dark" className={styles.menu}>
@@ -100,7 +105,6 @@ export default function ConversationSwitcherBar({
             </Dropdown>}
           </>}
         </div>)}
-      {savedProjects.filter(p=>p.id!==activeProjectId).map(p=><Link className={styles.projectLink} key={p.id} href={`/authoring/${encodeURIComponent(p.id)}`}>{p.title}</Link>)}
       {archivedCount>0 && <button className={styles.newChat} data-testid="conversation-toggle-archived-btn" onClick={()=>setShowArchived(!showArchived)}><FiArchive />{showArchived?"Hide archived":`Archived (${archivedCount})`}</button>}
     </nav>}
   </aside>;
