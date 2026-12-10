@@ -2879,96 +2879,52 @@ export class AuthoringGraphQLDataClient {
   async publishProjectCards(params: {
     projectId: string;
     cardKeys?: string[];
-  }): Promise<{ publishedCards: SavedCardRecord[]; errors: Record<string, string[]> }> {
+    requestId?: string;
+  }): Promise<{ publishedCards: SavedCardRecord[]; errors: Record<string, string[]>; contentVersion?: string }> {
     const project = await this.getProject(params.projectId);
-    if (!project || !project.headRevision) {
-      throw new Error(`Project ${params.projectId} not found`);
-    }
-    const cardsMap = project.headRevision.cardsMap;
-    const targetKeys =
-      params.cardKeys && params.cardKeys.length > 0
-        ? params.cardKeys
-        : Object.keys(cardsMap);
-
-    const publishedCards: SavedCardRecord[] = [];
+    if (!project?.headRevision) throw new Error(`Project ${params.projectId} not found`);
+    const cards = project.headRevision.cardsMap;
+    const keys = [...new Set(params.cardKeys?.length ? params.cardKeys : Object.keys(cards))];
     const errors: Record<string, string[]> = {};
+    for (const key of keys) {
+      if (!Object.hasOwn(cards, key)) errors[key] = [`Card '${key}' does not exist in project.`];
+    }
+    if (!keys.length || Object.keys(errors).length) return { publishedCards: [], errors };
 
-    for (const cardKey of targetKeys) {
-      const entry = cardsMap[cardKey];
-      if (!entry) {
-        errors[cardKey] = [`Card '${cardKey}' does not exist in project.`];
-        continue;
+    let receipt: { contentVersion: string; cardIds: Record<string, string> } | undefined;
+    try {
+      const data = await this.executeGraphQL<{ publishAuthoringRevision: { json: NonNullable<typeof receipt> } }>(
+        `mutation PublishAuthoringRevision($input: PublishAuthoringRevisionInput!) {
+          publishAuthoringRevision(input: $input) { json }
+        }`,
+        { input: { projectId: project.id, revisionId: project.headRevision.id, cardKeys: keys,
+          requestId: params.requestId ?? randomUUID() } }
+      );
+      receipt = data.publishAuthoringRevision.json;
+      if (!receipt?.contentVersion || keys.some((key) => !receipt?.cardIds[key])) {
+        throw new Error("Missing publication receipt");
       }
-      const descWithId: AuthoringCardDesc = {
-        ...entry.cardDesc,
-        id: entry.cardDesc.id || cardKey,
-      };
-
-      try {
-        const putRes = await this.executeGraphQL<{
-          putCard: { cardId: string; editableCardId: string; cardScriptErrors: string[] };
-        }>(
-          `mutation PutAuthoringCard($input: PutCardInput!) {
-            putCard(input: $input) {
-              cardId
-              editableCardId
-              cardScriptErrors
-            }
-          }`,
-          {
-            input: {
-              editableCardId: cardKey,
-              source: JSON.stringify(descWithId),
-            },
-          }
-        );
-        if ((putRes.putCard.cardScriptErrors ?? []).length > 0) {
-          errors[cardKey] = putRes.putCard.cardScriptErrors;
-          continue;
-        }
-        await this.executeGraphQL(
-          `mutation PublishAuthoringCard($cardId: String!) {
-            publishCard(input: { cardId: $cardId }) {
-              clientMutationId
-            }
-          }`,
-          { cardId: putRes.putCard.cardId }
-        );
-        const rec: SavedCardRecord = {
-          cardId: putRes.putCard.cardId,
-          editableCardId: putRes.putCard.editableCardId,
-          ownerSub: this.auth.userSub,
-          published: true,
-          cardDesc: descWithId,
-          updatedAt: new Date().toISOString(),
-        };
-        publishedCards.push(rec);
-        localPublishedCatalogue.set(rec.cardId, descWithId);
-      } catch (error) {
-        if (!this.canFallbackOffline(error)) throw error;
-        const store = getLocalTenantStore(this.auth.userSub);
-        const now = new Date().toISOString();
-        const cardId = descWithId.id || cardKey;
-        const editableRec: SavedCardRecord = {
-          cardId,
-          editableCardId: cardKey,
-          ownerSub: this.auth.userSub,
-          published: false,
-          cardDesc: descWithId,
-          updatedAt: now,
-        };
-        const pubRec: SavedCardRecord = {
-          ...editableRec,
-          published: true,
-        };
-        store.editableCards.set(cardId, editableRec);
-        store.publishedCards.set(cardId, pubRec);
-        localPublishedCatalogue.set(cardId, descWithId);
-        publishedCards.push(pubRec);
+    } catch (error) {
+      if (!this.canFallbackOffline(error) || !getLocalTenantStore(this.auth.userSub).projects.has(project.id)) {
+        throw error;
       }
     }
-
-    return { publishedCards, errors };
+    const now = new Date().toISOString();
+    const publishedCards = keys.map((key) => {
+      const cardId = receipt?.cardIds[key] ?? (cards[key].cardDesc.id || key);
+      const record: SavedCardRecord = {
+        cardId, editableCardId: key, ownerSub: project.ownerSub, published: true,
+        cardDesc: { ...cards[key].cardDesc, id: cardId }, updatedAt: now,
+      };
+      if (!receipt) {
+        const store = getLocalTenantStore(this.auth.userSub);
+        store.editableCards.set(cardId, { ...record, published: false });
+        store.publishedCards.set(cardId, record);
+        localPublishedCatalogue.set(cardId, record.cardDesc);
+      }
+      return record;
+    });
+    return { publishedCards, errors, contentVersion: receipt?.contentVersion };
   }
 
   async createConstructedDeck(params: {

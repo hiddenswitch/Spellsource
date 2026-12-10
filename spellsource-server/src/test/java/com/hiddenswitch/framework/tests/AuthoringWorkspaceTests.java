@@ -687,7 +687,7 @@ public class AuthoringWorkspaceTests {
 					assertTrue(rs.getBoolean(2), "ENABLE ROW LEVEL SECURITY missing on " + tbl);
 					assertTrue(rs.getBoolean(3), "FORCE ROW LEVEL SECURITY missing on " + tbl);
 				}
-				assertEquals(11, tableCount, "Expected all 11 spellsource.authoring_* tables");
+				assertEquals(12, tableCount, "Expected all authoring tables including protected publication receipts");
 			}
 
 			// Generate real 2048-bit RSA keypair and sync JWKS into auth.jwt_key
@@ -804,6 +804,22 @@ public class AuthoringWorkspaceTests {
 				assertTrue(commit2.getBoolean("applied"));
 				assertFalse(commit2.getBoolean("auto_merged"));
 				rev2Id = UUID.fromString(commit2.getString("new_revision_id"));
+				try (var publish = conn.prepareStatement("select spellsource.publish_authoring_revision(?,?,array['minion_pyro_adept'],?)")) {
+					publish.setObject(1, projectAId);
+					publish.setObject(2, rev2Id);
+					publish.setObject(3, UUID.randomUUID());
+					String first;
+					try (var rs = publish.executeQuery()) {
+						assertTrue(rs.next());
+						first = rs.getString(1);
+						assertNotNull(new JsonObject(first).getString("contentVersion"));
+					}
+					try (var rs = publish.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(first, rs.getString(1));
+					}
+				}
+
 
 				// First concurrent edit off rev2: changes baseAttack -> 5 (advances HEAD to rev3)
 				JsonObject commit3 = callCommitPatch(conn, projectAId, rev2Id, new JsonObject()
