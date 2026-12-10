@@ -1175,19 +1175,19 @@ export class AuthoringGraphQLDataClient {
   }
 
   async listConversationHistory() {
-    type Summary = Pick<AuthoringChatThreadRecord, "id" | "projectId" | "title" | "isArchived" | "updatedAt">;
+    type Summary = Pick<AuthoringChatThreadRecord, "id" | "projectId" | "title" | "isArchived" | "updatedAt" | "createdAt">;
     type Row = Summary & { project: {title: string; isArchived: boolean} | null };
     type Page = {nodes: Row[]; pageInfo: {hasNextPage: boolean; endCursor: string}};
-    const flatten = (rows: Row[]): Summary[] => rows.filter(row => row.project && !row.project.isArchived)
-      .map(({project, ...thread}) => ({...thread, title: thread.title === "Main Thread" ? project!.title : thread.title}));
+    const flatten = (rows: Row[]): Array<Summary & {projectTitle: string}> => rows.filter(row => row.project && !row.project.isArchived)
+      .map(({project, ...thread}) => ({...thread, projectTitle: project!.title}));
     try {
       let cursor: string | null = null;
-      const threads = new Map<string, Summary>();
+      const threads = new Map<string, Summary & {projectTitle: string}>();
       do {
         const data: {allAuthoringChatThreads: Page} = await this.executeGraphQL(
           `query AuthoringConversationHistory($owner: String!, $after: Cursor) {
             allAuthoringChatThreads(first: 100, after: $after, condition: {createdBySub: $owner}, orderBy: [UPDATED_AT_DESC, ID_ASC]) {
-              nodes { id projectId title isArchived updatedAt project: authoringProjectByProjectId { title isArchived } }
+              nodes { id projectId title isArchived createdAt updatedAt project: authoringProjectByProjectId { title isArchived } }
               pageInfo { hasNextPage endCursor }
             }
           }`, {owner: this.auth.userSub, after: cursor});
@@ -1201,7 +1201,7 @@ export class AuthoringGraphQLDataClient {
       const store = getLocalTenantStore(this.auth.userSub);
       return flatten(Array.from(store.threads.values()).filter(t => t.createdBySub === this.auth.userSub)
         .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-        .map(({id, projectId, title, updatedAt, isArchived}) => ({id, projectId, title, updatedAt, isArchived,
+        .map(({id, projectId, title, createdAt, updatedAt, isArchived}) => ({id, projectId, title, createdAt, updatedAt, isArchived,
           project: store.projects.get(projectId) ?? null})));
     }
   }

@@ -3,6 +3,8 @@ import {useRouter} from "next/router";
 import {useSession} from "next-auth/react";
 import ConversationSwitcherBar, {type AuthoringChatThreadSummary, conversationHref, useConversationSidebar} from "./ConversationSwitcherBar";
 import navigation from "./AuthoringNavigation.module.css";
+import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
+import ArtifactSidebar, {useArtifactNavigation} from "./ArtifactSidebar";
 import studio from "./Studio.module.css";
 
 type Conversation = AuthoringChatThreadSummary & {projectId: string};
@@ -18,6 +20,13 @@ export default function ConversationWorkspace({children}: React.PropsWithChildre
 function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: string}>) {
   const router = useRouter();
   const sidebar = useConversationSidebar();
+  const [showArtifacts, setShowArtifacts] = useState(false);
+  const artifactToggle = useRef<HTMLButtonElement>(null);
+  useArtifactNavigation();
+  const closeArtifacts = () => {
+    setShowArtifacts(false);
+    artifactToggle.current?.focus();
+  };
   const [threads, setThreads] = useState<Conversation[]>([]);
   const [ready, setReady] = useState(false);
   const [newChatRequest, setNewChatRequest] = useState(0);
@@ -66,8 +75,11 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   return <Context.Provider value={{threads, ready, newChatRequest, refresh}}>
     <div className={studio.workspace}><div className={navigation.frame}>
       {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
-      <ConversationSwitcherBar threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
-        onNavigate={sidebar.dismissMobile} buildId={buildId}
+      <ConversationSwitcherBar owner={owner} threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
+        artifactAction={owner && <button ref={artifactToggle} type="button" className={navigation.iconButton} aria-label="Artifacts"
+          aria-expanded={showArtifacts} title="Artifacts" onClick={()=>{setShowArtifacts(open=>!open); sidebar.dismissMobile();}}><FiLayers /></button>}
+        onNavigate={sidebar.dismissMobile} buildId={buildId} activeFolder={router.query.folder === "1" ? projectId : undefined}
+        onNewInFolder={id=>{ sidebar.dismissMobile(); void mutate("create_thread", id, undefined, "New chat"); }}
         onCreateThread={async () => {
           sidebar.dismissMobile();
           if (projectId) await mutate("create_thread", projectId, undefined, "New chat");
@@ -79,6 +91,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
         {error && <div role="alert">{error} <button onClick={()=>void refresh()}>Retry</button></div>}
         {children}
       </section>
+      {showArtifacts && <ArtifactSidebar onClose={closeArtifacts} buildId={buildId}/>}
     </div></div>
   </Context.Provider>;
 }

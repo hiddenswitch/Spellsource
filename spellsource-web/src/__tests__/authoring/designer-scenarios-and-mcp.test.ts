@@ -141,7 +141,7 @@ test("conversation history uses the signed-in owner and paginates across project
     return new Response(JSON.stringify({data:{allAuthoringChatThreads:{nodes,pageInfo:{
       hasNextPage:!variables.after, endCursor:variables.after ? null : "next"}}}}), {status:200});
   }});
-  expect((await client.listConversationHistory()).map(t => [t.id,t.title])).toEqual([["a","Project a"],["b","Second conversation"]]);
+  expect((await client.listConversationHistory()).map(t => [t.id,t.projectTitle,t.title])).toEqual([["a","Project a","Main Thread"],["b","Project b","Second conversation"]]);
   expect(cursors).toEqual([null,"next"]);
 });
 
