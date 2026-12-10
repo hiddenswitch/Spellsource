@@ -1340,6 +1340,23 @@ public class AuthoringWorkspaceTests {
 				com.hiddenswitch.framework.Games.ADDRESS_IS_IN_GAME + viewerB, ""));
 		assertEquals(viewerConnection.getGameId(), activeGame.body());
 
+		// Simultaneous Play clicks from separate tabs share one authenticated
+		// transport. Every subsequent lookup must reach the same surviving game.
+		var launches = runOnVertx(() -> {
+			var requests = java.util.stream.IntStream.range(0, 8)
+					.mapToObj(i -> AuthoringMatchManager.startSharedAuthoringMatch(
+							viewerB, projectId, "spell_shared_meteor_1960", null))
+					.toList();
+			return io.vertx.core.Future.all(requests).map(result -> requests.stream()
+					.map(request -> request.result().getGameId()).toList());
+		});
+		var address = com.hiddenswitch.framework.Games.ADDRESS_IS_IN_GAME + viewerB;
+		String currentGame = runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body();
+		assertTrue(launches.contains(currentGame));
+		for (int i = 0; i < launches.size() * 2; i++) {
+			assertEquals(currentGame, runOnVertx(() -> vertx.eventBus().<String>request(address, "")).body());
+		}
+
 		// Wrong secret is rejected
 		ExecutionErrorGuard.expectFailure(
 				() -> runOnVertx(() -> AuthoringMatchManager.playAuthoringMatchAction(null, guestConn.getSessionId(), "wrong-secret", 0)),

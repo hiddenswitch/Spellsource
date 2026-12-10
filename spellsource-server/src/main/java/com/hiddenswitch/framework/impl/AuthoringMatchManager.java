@@ -1657,7 +1657,14 @@ public final class AuthoringMatchManager {
 
 		private @Nullable String webglSeat;
 
-		void start(@Nullable Vertx vertx, @Nullable String authenticatedSeat) {
+		synchronized void start(@Nullable Vertx vertx, @Nullable String authenticatedSeat) {
+			// A second tab can replace this session between owner selection and
+			// transport registration. Pair start and close on the same session lock.
+			if (closed.get()) {
+				SESSIONS_BY_ID.remove(sessionId, this);
+				SESSIONS_BY_GAME_ID.remove(gameId, this);
+				throw new IllegalStateException("Another playtest replaced this match before it started");
+			}
 			this.vertx = vertx;
 			if (vertx != null && authenticatedSeat != null) {
 				// Unity subscribes with its authenticated subject; a shared snapshot keeps a
@@ -2128,7 +2135,7 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		void close() {
+		synchronized void close() {
 			if (!closed.compareAndSet(false, true)) {
 				return;
 			}
