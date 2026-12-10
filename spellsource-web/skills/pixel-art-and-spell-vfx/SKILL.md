@@ -47,3 +47,5 @@ When refining pixels, fixing an outline gap, or setting exact battlefield feet p
 ### Stage 4: Design and review the spell effect
 
 Activate `author-particle-effects` for source, flight, impact and persistent status art. Its build examples use the registered tool schema, the original animation sheets and the approved AGY battlefield capture.
+
+For previous artwork or a reference attachment, use `search_workshop_artifacts` followed by `read_workshop_artifact` with the pinned message, tool call and artifact IDs. Use includeImage to inspect original protected pixels or materialize to get the mounted workspace path. Original uploads live under /workspace/uploads and exported art under /workspace/artifacts.

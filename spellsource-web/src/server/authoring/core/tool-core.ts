@@ -1,3 +1,8 @@
+import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
+import {
+  readArtifactDescription, searchArtifactDescription, readWorkshopArtifact, searchWorkshopArtifacts, materializeWorkshopArtifact,
+  readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema,
+} from "../workshop-artifact-tools";
 import { uploadUrl, uploadedFile } from "../../../lib/authoring-uploads";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -341,11 +346,6 @@ export const validateAndTestCardsInputSchema = z.object({
     .optional(),
 });
 
-function requireSpriteCard(card: AuthoringCardEntry) {
-  if (["SPELL", "HERO_POWER"].includes(String(card.cardDesc.type).toUpperCase()))
-    throw new Error(`Use build_spell_vfx for ${card.cardKey}; spell and hero power artwork is a particle effect.`);
-}
-
 export const artVariationsInputSchema = z.object({
   purpose: z.enum(["card_sprite", "effect_concept"]).optional().describe("effect_concept generates private reference frames without assigning artwork or creating badges."),
   cardKey: z.string().optional().describe("Target project card when this sprite is for a card."),
@@ -610,6 +610,18 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
     description: "Save a named palette, change its colors or preferred status, or list the signed-in designer’s palettes. Read the palette first to keep existing swatches across edits. Return palettes as a swatch widget.",
     zodSchema: authorPaletteInputSchema,
     jsonSchema: buildJsonSchema(authorPaletteInputSchema),
+  },
+  {
+    name: "run_workspace_python", description: workspacePythonDescription,
+    zodSchema: workspacePythonInput, jsonSchema: buildJsonSchema(workspacePythonInput),
+  },
+  {
+    name: "search_workshop_artifacts", description: searchArtifactDescription,
+    zodSchema: searchWorkshopArtifactsInputSchema, jsonSchema: buildJsonSchema(searchWorkshopArtifactsInputSchema),
+  },
+  {
+    name: "read_workshop_artifact", description: readArtifactDescription,
+    zodSchema: readWorkshopArtifactInputSchema, jsonSchema: buildJsonSchema(readWorkshopArtifactInputSchema),
   },
   {
     name: "search_spellsource",
@@ -984,7 +996,6 @@ export class SpellsourceToolCore {
       };
 
       if (item.assignBadgeOrArtHash) {
-        requireSpriteCard(updatedEntry);
         const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
         const proposal = badge ?? Object.values(state.generationContext?.badges ?? {}).find(b => b.sha256 === item.assignBadgeOrArtHash);
         updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
@@ -1509,7 +1520,6 @@ export class SpellsourceToolCore {
     if (input.cardKey) {
       const card = cardsMap?.[input.cardKey];
       if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
-      requireSpriteCard(card);
     }
     const { structured, media } = await this.runArtSeriesInternal(input, generationContext);
     return {
@@ -1532,7 +1542,6 @@ export class SpellsourceToolCore {
       if (!Object.prototype.hasOwnProperty.call(cardsMap, cardKey)) {
         throw new Error(`Unknown project card: ${cardKey}`);
       }
-      requireSpriteCard(cardsMap[cardKey]);
       if (keys.has(cardKey)) {
         throw new Error(`Duplicate card: ${cardKey}`);
       }
@@ -2733,6 +2742,25 @@ export class SpellsourceToolCore {
     return { summaryText: "Saved palette " + input.name, structured: {palettes: [data.saveAuthorPalette.json]} };
   }
 
+  async runWorkspacePython(input: z.input<typeof workspacePythonInput>) {
+    const result = await this.ctx.sandboxClient.runWorkspacePython(input);
+    return {summaryText: result.exitCode === 0 ? "Workspace code completed." : "Workspace code failed.", structured: result};
+  }
+
+  async searchWorkshop(raw: z.input<typeof searchWorkshopArtifactsInputSchema>) {
+    const result = await searchWorkshopArtifacts(this.ctx.gqlClient, this.ctx.userSub, this.ctx.projectId, raw);
+    return { summaryText: `Found ${result.items.length} matching Workshop artifacts on this page.`, structured: result };
+  }
+
+  async readWorkshop(raw: z.input<typeof readWorkshopArtifactInputSchema>) {
+    const result = await readWorkshopArtifact(this.ctx.gqlClient, this.ctx.userSub, raw);
+    if (result && raw.materialize) {
+      if (!this.ctx.accessToken) throw new Error("Sign in to open the artifact in your workspace.");
+      Object.assign(result.detail, await materializeWorkshopArtifact(this.ctx.gqlClient,this.ctx.userSub,this.ctx.accessToken,result));
+    }
+    return { summaryText: result ? result.artifact.title : "Artifact unavailable.", structured: { result, ...(raw.includeImage && result ? { includeImage: true } : {}) } };
+  }
+
   async searchSource(raw: z.input<typeof searchSourceInputSchema>) {
     const input = searchSourceInputSchema.parse(raw);
     return queryEngineSource("search", {q: input.query});
@@ -2990,10 +3018,6 @@ export class SpellsourceToolCore {
         opArguments: input.opArguments ?? {},
       });
     }
-    if (input.mode === "procedural_sprite") {
-      const card = (await this.ctx.getHeadState()).cardsMap?.[input.cardKey];
-      if (card) requireSpriteCard(card);
-    }
     if (input.mode === "vfx_hierarchy") {
       return this.buildSpellVfx({
         cardKey: input.cardKey,
@@ -3060,6 +3084,21 @@ export class SpellsourceToolCore {
         zodSchema: authorPaletteInputSchema,
         jsonSchema: buildJsonSchema(authorPaletteInputSchema),
         execute: (input) => this.authorPalette(input),
+      }),
+      defineToolDescriptor({
+        name: "run_workspace_python", description: workspacePythonDescription,
+        zodSchema: workspacePythonInput, jsonSchema: buildJsonSchema(workspacePythonInput),
+        execute: input => this.runWorkspacePython(input),
+      }),
+      defineToolDescriptor({
+        name: "search_workshop_artifacts", description: searchArtifactDescription,
+        zodSchema: searchWorkshopArtifactsInputSchema, jsonSchema: buildJsonSchema(searchWorkshopArtifactsInputSchema),
+        execute: input => this.searchWorkshop(input),
+      }),
+      defineToolDescriptor({
+        name: "read_workshop_artifact", description: readArtifactDescription,
+        zodSchema: readWorkshopArtifactInputSchema, jsonSchema: buildJsonSchema(readWorkshopArtifactInputSchema),
+        execute: input => this.readWorkshop(input),
       }),
       defineToolDescriptor({
         name: "search_spellsource",

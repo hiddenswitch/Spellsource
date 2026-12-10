@@ -6,12 +6,13 @@ export interface WorkshopSourceMessage {
 export interface WorkshopArtifact {
   messageId: string;
   id: string;
-  kind: "Artwork" | "Card" | "Effect" | "Deck" | "Palette" | "Class" | "Script" | "Snapshot" | "Upload";
+  kind: "Artwork" | "Card" | "Effect" | "Deck" | "Palette" | "Class" | "Script" | "Snapshot" | "Upload" | "Match";
   title: string;
   projectId: string;
   threadId: string;
   toolCallId: string;
   thumbnail?: string;
+  fileUrl?: string;
   cardKey?: string;
 }
 
@@ -42,7 +43,7 @@ export function messageUploads(message: WorkshopSourceMessage): WorkshopArtifact
     const url = uploadUrl(file.owner,file.name);
     return [{messageId:message.id || "", id:JSON.stringify([file.owner,"Upload",file.name]), kind:"Upload",
       projectId:message.projectId, threadId:message.threadId, toolCallId:"file-"+index,
-      title:label(part.filename) || file.name.slice(65), thumbnail:url}];
+      title:label(part.filename) || file.name.slice(65), fileUrl:url, ...(/\.(png|jpg|jpeg|gif|webp)$/i.test(file.name) ? {thumbnail:url} : {})}];
   });
 }
 export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifact[] {
@@ -63,6 +64,13 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
     };
     if (data.kind === "data-savedArtwork" && typeof data.url === "string" && thumbnail(data.url)) {
       add("Artwork",data.url,label(data.filename) || "Saved artwork",data.url);
+    }
+    const sessionIds = [...array(part.workshopMatchSessionIds)];
+    if (data.kind === "data-liveSession" && data.operation === "start_match") sessionIds.push(record(data.session).id);
+    for (const id of sessionIds) {
+      if (typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+        add("Match", id, "Match " + id.slice(0, 8));
+      }
     }
     if (data.kind === "data-snapshotSaved") {
       const snapshot = record(data.snapshot);

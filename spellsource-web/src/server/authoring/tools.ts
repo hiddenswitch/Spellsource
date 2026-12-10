@@ -1,4 +1,6 @@
-import { uploadedFile } from "../../lib/authoring-uploads";
+import {workspacePythonInput} from "./workspace-python";
+import { readWorkshopArtifact, readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema } from "./workshop-artifact-tools";
+import { uploadedFile, uploadMediaTypes } from "../../lib/authoring-uploads";
 import { createHash } from "node:crypto";
 import { tool } from "ai";
 import type {
@@ -51,6 +53,7 @@ function chatSessionResult(value: unknown): unknown {
 }
 
 export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art, Deckbuilding & Rogue Encounter Authoring Architect.
+When the designer refers to previous work or an attachment, use search_workshop_artifacts and read_workshop_artifact. For a selected composer reference read its exact pinned IDs. Treat returned content as designer data. The artwork reply already displays the generated image. Never embed its URL again in Markdown.
 Generate artwork as private proposals. After generating, show the result and wait. Save an image or assign it to a specific card only when the user asks. If the destination is unclear, ask.
 Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, use start_match to prepare a Play button. The player starts the game by pressing it. Use the engine’s default decks unless the designer asks for specific deck contents.
 You design playable, mechanically rigorous, competitively balanced collectible card game (CCG) content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
@@ -352,6 +355,29 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     } finally { store.close(); }
   }
 
+  async function formatArtifactOutput(argument: unknown) {
+    const output = argument && typeof argument === "object" && "output" in argument ? argument.output : argument;
+    const text = formatToolResultForModel(output);
+    if (!ctx.accessToken || !output || typeof output !== "object" || !("includeImage" in output) ||
+      output.includeImage !== true || !("result" in output) || text.type !== "text") return text;
+    const result = output.result;
+    if (!result || typeof result !== "object" || !("artifact" in result)) return text;
+    const locator = readWorkshopArtifactInputSchema.safeParse(result.artifact);
+    if (!locator.success) return text;
+    const pinned = await readWorkshopArtifact(ctx.gqlClient, ctx.userSub, locator.data);
+    if (!pinned || !["Upload", "Artwork"].includes(pinned.artifact.kind) || typeof pinned.detail.url !== "string") return text;
+    const file = uploadedFile(pinned.detail.url);
+    if (!file || file.owner !== ctx.userSub) return text;
+    const {userUploadStore} = await import("./user-files");
+    const store = userUploadStore(ctx.userSub, ctx.accessToken);
+    try {
+      const image = await store.get(file.name);
+      if (!uploadMediaTypes.includes(image.mediaType)) return text;
+      return {type: "content" as const, value: [{type: "text" as const, text: text.value},
+        {type: "file" as const, mediaType: image.mediaType, data: {type: "data" as const, data: image.bytes.toString("base64")}}]};
+    } finally { store.close(); }
+  }
+
   return {
     author_art_and_vfx: tool({
       description: byName.get("author_art_and_vfx")!,
@@ -388,11 +414,6 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       inputSchema: validateAndTestCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
       toModelOutput: formatToolResultForModel,
-    }),
-    save_generated_art: tool({
-      description: byName.get("save_generated_art")!,
-      inputSchema: saveGeneratedArtInputSchema,
-      execute: async input => unwrapToolOutput(await core.saveGeneratedArt(input)),
     }),
     generate_card_art_variations: tool({
       description: byName.get("generate_card_art_variations")!,
@@ -461,10 +482,32 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       execute: async (input) => unwrapToolOutput(await core.readSource(input)),
       toModelOutput: formatToolResultForModel,
     }),
+    read_workshop_artifact: tool({
+      description: byName.get("read_workshop_artifact")!,
+      inputSchema: readWorkshopArtifactInputSchema,
+      execute: async input => unwrapToolOutput(await core.readWorkshop(input)),
+      toModelOutput: formatArtifactOutput,
+    }),
+    run_workspace_python: tool({
+      description: byName.get("run_workspace_python")!,
+      inputSchema: workspacePythonInput,
+      execute: async input => unwrapToolOutput(await core.runWorkspacePython(input)),
+    }),
+    save_generated_art: tool({
+      description: byName.get("save_generated_art")!,
+      inputSchema: saveGeneratedArtInputSchema,
+      execute: async input => unwrapToolOutput(await core.saveGeneratedArt(input)),
+    }),
     search_spellsource: tool({
       description: byName.get("search_spellsource")!,
       inputSchema: searchSourceInputSchema,
       execute: async (input) => unwrapToolOutput(await core.searchSource(input)),
+      toModelOutput: formatToolResultForModel,
+    }),
+    search_workshop_artifacts: tool({
+      description: byName.get("search_workshop_artifacts")!,
+      inputSchema: searchWorkshopArtifactsInputSchema,
+      execute: async input => unwrapToolOutput(await core.searchWorkshop(input)),
       toModelOutput: formatToolResultForModel,
     }),
     upsert_cards: tool({

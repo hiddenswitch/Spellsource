@@ -49,7 +49,20 @@ export async function readMatchReceipt(accessToken: string, token: unknown) {
   };
 }
 
-export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToken: string, token: unknown, res: NextApiResponse) {
+type MatchOrigin = {threadId?: string; toolCallId?: string};
+
+export async function recordMatchOrigin(client: AuthoringGraphQLDataClient, sessionId: string, origin?: MatchOrigin) {
+  if (!origin?.threadId || !origin.toolCallId || origin.toolCallId.length > 256) return;
+  // Resuming retries this idempotent write if the game started before the reply was persisted.
+  try {
+    await client.executeGraphQL(
+      "mutation RecordWorkshopMatch($input:RecordWorkshopMatchInput!){recordWorkshopMatch(input:$input){boolean}}",
+      {input:{targetThread:origin.threadId,toolCall:origin.toolCallId,matchSession:sessionId}}
+    );
+  } catch { console.warn("Could not record Workshop match history."); }
+}
+
+export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToken: string, token: unknown, res: NextApiResponse, origin?: MatchOrigin) {
   res.setHeader("Cache-Control", "private, no-store");
   const session = await readMatchReceipt(accessToken, token);
   if (!session) {
@@ -58,6 +71,7 @@ export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToke
   }
   // An authoring seat stays parked while another reply is open. Its UUID disambiguates
   // numeric game IDs after a server restart. Constructed games still use the active seat.
+  if (session.sessionId) await recordMatchOrigin(client,session.sessionId,origin);
   let active: boolean;
   if (session.sessionId) {
     const {authoringMatchState} = await client.executeGraphQL<{

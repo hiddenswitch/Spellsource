@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import Link from "next/link";
 import {useRouter} from "next/router";
+import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiCode} from "@react-icons/all-files/fi/FiCode";
 import {FiCamera} from "@react-icons/all-files/fi/FiCamera";
@@ -16,7 +17,7 @@ import type {WorkshopArtifact} from "../../lib/authoring-artifacts";
 import {conversationHref} from "./ConversationSwitcherBar";
 import styles from "./artifact-sidebar.module.css";
 
-const icons = {Class: FiShield, Script: FiCode, Snapshot: FiCamera, Upload: FiImage, Artwork: FiImage, Card: FiSquare, Effect: FiZap, Deck: FiLayers, Palette: FiDroplet};
+const icons = {Match: FiLayers, Class: FiShield, Script: FiCode, Snapshot: FiCamera, Upload: FiImage, Artwork: FiImage, Card: FiSquare, Effect: FiZap, Deck: FiLayers, Palette: FiDroplet};
 
 function revealArtifact(call: string, item?: string, message?:string) {
   const result = document.querySelector<HTMLElement>(`[data-tool-call-id="${CSS.escape(call)}"]`) ||
@@ -101,7 +102,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
     </div>
     <div role="tabpanel" id="workshop-files-panel" aria-labelledby={`workshop-${tab}-tab`}>
     <ul>{items.map(item => {
-      const Icon = icons[item.kind];
+      const Icon = item.kind === "Upload" && !item.thumbnail ? FiFileText : icons[item.kind];
       const params = new URLSearchParams({artifact:item.toolCallId,message:item.messageId});
       if (item.cardKey || item.thumbnail) params.set("item",item.cardKey || item.thumbnail!);
       const href = conversationHref(item.projectId,item.threadId,buildId)+"&"+params;
@@ -119,8 +120,8 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
         messageId:item.messageId, toolCallId:item.toolCallId, artifactId:item.id, title:item.title, kind:item.kind
       })}><FiPlus /></button>}</li>;
     })}</ul>
-    {busy && <p role="status">Loading artifacts…</p>}
-    {error && <p role="alert">Could not load artifacts. <button onClick={()=>void load(after)}>Retry</button></p>}
+    {busy && <p role="status">Loading {tab}…</p>}
+    {error && <p role="alert">Could not load {tab}. <button onClick={()=>void load(after)}>Retry</button></p>}
     {!busy && !error && !items.length && <p>{tab==="uploads"?"No uploaded files yet.":"No generated artifacts yet."}</p>}
     {after && !error && !busy && <button onClick={()=>void load(after)}>Show more</button>}
     </div>

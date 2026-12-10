@@ -1,3 +1,4 @@
+import { recordWorkshopMatchSpan } from "./workshop-match-trace";
 import { allocateArtVariationBadges } from "./stream-buffer";
 import { pngDimensions } from "../../lib/png-dimensions";
 import { randomUUID } from "crypto";
@@ -1739,6 +1740,7 @@ export class AuthoringGraphQLDataClient {
           }
         }
       }
+      const callStarted = Date.now();
       const data = await this.executeGraphQL<{
         startAuthoringMatch: {
           sessionId: string;
@@ -1773,6 +1775,7 @@ export class AuthoringGraphQLDataClient {
         }
       );
       const res = data.startAuthoringMatch;
+      void recordWorkshopMatchSpan(res.sessionId, "workshop.match.start", callStarted);
       return {
         id: res.sessionId ?? randomUUID(),
         projectId: params.projectId,
@@ -1959,6 +1962,7 @@ export class AuthoringGraphQLDataClient {
           : {}),
         ...params.payload,
       };
+      const callStarted = Date.now();
       const data = await this.executeGraphQL<{
         steerAuthoringMatch: PlayableMatchSnapshot & { applied: boolean; summary: string };
       }>(
@@ -2023,6 +2027,7 @@ export class AuthoringGraphQLDataClient {
         }`,
         { input: steerInput }
       );
+      void recordWorkshopMatchSpan(data.steerAuthoringMatch.sessionId, "workshop.match.steer", callStarted);
       return {
         ok: data.steerAuthoringMatch.applied,
         summary: data.steerAuthoringMatch.summary,
@@ -2177,6 +2182,7 @@ export class AuthoringGraphQLDataClient {
   }): Promise<AuthoringGameSnapshot> {
     try {
       if (params.sessionId) {
+        const callStarted = Date.now();
         const data = await this.executeGraphQL<{
           saveAuthoringSnapshot: {
             snapshotId: string;
@@ -2212,7 +2218,9 @@ export class AuthoringGraphQLDataClient {
           }
         );
         const s = data.saveAuthoringSnapshot;
+        void recordWorkshopMatchSpan(params.sessionId, "workshop.match.snapshot", callStarted);
         return {
+          sourceSessionId: params.sessionId,
           id: s.snapshotId,
           projectId: s.projectId,
           pinnedRevisionId: s.pinnedRevisionId,
@@ -2727,6 +2735,7 @@ ${PLAYABLE_MATCH_FIELDS}
     actionIndex: number;
   }): Promise<PlayableMatchSnapshot> {
     try {
+      const callStarted = Date.now();
       const data = await this.executeGraphQL<{
         playAuthoringMatchAction: PlayableMatchSnapshot;
       }>(
@@ -2814,6 +2823,7 @@ ${PLAYABLE_MATCH_FIELDS}
         },
         true
       );
+      void recordWorkshopMatchSpan(data.playAuthoringMatchAction.sessionId, "workshop.match.action", callStarted);
       return {
         ...data.playAuthoringMatchAction,
         playerSecret: params.playerSecret,

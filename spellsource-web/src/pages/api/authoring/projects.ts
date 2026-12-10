@@ -1,5 +1,5 @@
 import {prepareAssignedArt} from "../../../server/authoring/art-proposals";
-import { matchCredentials, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
+import { matchCredentials, recordMatchOrigin, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type {
   CardsMap,
@@ -82,6 +82,7 @@ export default async function authoringProjectsHandler(
           | "switch_thread"
           | "archive_thread";
         threadId?: string;
+        toolCallId?: string;
         artAssignments?: Array<{cardKey: string; url?: string}>;
         activeRevisionId?: string | null;
         activeSessionId?: string | null;
@@ -266,7 +267,7 @@ export default async function authoringProjectsHandler(
       }
 
       if (op === "resume_match") {
-        await resumeMatch(gqlClient, accessToken, body.resumeToken, res);
+        await resumeMatch(gqlClient, accessToken, body.resumeToken, res, body);
         return;
       }
 
@@ -315,6 +316,7 @@ export default async function authoringProjectsHandler(
           fromSnapshotId: body.fromSnapshotId,
           compatibilityMode: body.compatibilityMode,
         });
+        await recordMatchOrigin(gqlClient,matchSession.id,body);
         res.setHeader("Cache-Control", "private, no-store");
         await retirePreviousMatch(gqlClient, accessToken, body.previousResumeToken, matchSession.id);
         res.status(200).json({ session: matchSession, ...(body.webgl === true ? await matchCredentials(accessToken, matchSession) : {}) });
