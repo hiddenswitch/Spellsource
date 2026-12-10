@@ -616,6 +616,9 @@ export const BattlefieldAuthoring = forwardRef<
     () => controller ?? new UnityBridgeController(isLive ? "live_match" : "board_preview"),
     [controller, isLive]
   );
+  const [instance, setInstance] = useState<SpellsourceUnityInstance>();
+  const [connectionError, setConnectionError] = useState("");
+  const [connectAttempt, setConnectAttempt] = useState(0);
   const sessionConfig = useMemo<UnitySessionConfiguration>(() => {
     const gqlUrl = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
     return {
@@ -625,6 +628,48 @@ export const BattlefieldAuthoring = forwardRef<
       hideMenuNavigation: !isLive,
     };
   }, [accessToken, isLive]);
+
+  // Unity signals bridge availability before its GraphQL client has finished
+  // restoring the previous account. Wait for this seat's login before connecting.
+  useEffect(() => {
+    if (!isLive || !accessToken || !instance) return;
+    setConnectionError("");
+    let lastLogin = 0;
+    let lastConnect = 0;
+    const deadline = Date.now() + 60_000;
+    const send = (command: Record<string, unknown>) =>
+      instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson", JSON.stringify(command));
+    const timer = window.setInterval(() => {
+      if (Date.now() >= deadline) {
+        window.clearInterval(timer);
+        setConnectionError("The game did not connect. Reconnect to this match to try again.");
+        return;
+      }
+      const state = bridge.inspectUnityGameState();
+      if (!state?.ok) return;
+      const seat = bridge.inspectUnitySessionAuth();
+      if (!state.authenticated || seat?.token !== accessToken || !state.isClientReady) {
+        if (Date.now() - lastLogin >= 5000) {
+          lastLogin = Date.now();
+          send({
+            action: "configure_session",
+            ...(state.graphqlUrl === sessionConfig.graphqlUrl ? {} : {
+              graphqlUrl: sessionConfig.graphqlUrl, wsUrl: sessionConfig.wsUrl,
+            }),
+            accessToken, hideMenuNavigation: true,
+          });
+        }
+        return;
+      }
+      if (lastConnect && state.sessionPhase === "Live" && state.totalEntityCount > 0) {
+        window.clearInterval(timer);
+      } else if (Date.now() - lastConnect >= 8000) {
+        lastConnect = Date.now();
+        send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: true });
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [accessToken, bridge, connectAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
 
   useEffect(() => {
     if (cardsMap && Object.keys(cardsMap).length > 0) {
@@ -636,6 +681,7 @@ export const BattlefieldAuthoring = forwardRef<
         })),
       });
     }
+    if (isLive && accessToken) return;
     if (isLive) {
       bridge.dispatchCommand({
         action: "connect_authoring_match",
@@ -653,19 +699,23 @@ export const BattlefieldAuthoring = forwardRef<
         mode: "board_preview",
       });
     }
-  }, [bridge, cardsMap, isLive, playerKey, playerSecret, serverGameMessage]);
+  }, [accessToken, bridge, cardsMap, isLive, playerKey, playerSecret, serverGameMessage]);
 
   return (
+    <>
     <SpellsourceWebGLCanvas
       ref={ref}
       layout="embedded"
       controller={bridge}
-      sessionConfig={sessionConfig}
+      sessionConfig={isLive && accessToken ? undefined : sessionConfig}
+      onReady={(_, unity) => setInstance(unity)}
       initialMode={isLive ? "live_match" : "board_preview"}
       showDefaultLoadingOverlay
       showSessionRecoveryOverlay
       containerStyle={{ minHeight: height }}
     />
+    {connectionError && <p role="alert">{connectionError} <button onClick={() => setConnectAttempt(n => n + 1)}>Reconnect</button></p>}
+    </>
   );
 });
 
