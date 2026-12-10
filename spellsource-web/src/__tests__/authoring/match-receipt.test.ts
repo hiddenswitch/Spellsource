@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import type { NextApiResponse } from "next";
-import { matchCredentials, resumeMatch } from "../../server/authoring/match-receipt";
+import { matchCredentials, resumeMatch, retirePreviousMatch } from "../../server/authoring/match-receipt";
 import type { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
 
 test("a match receipt restores only its authenticated viewer and original live game", async () => {
@@ -18,15 +18,23 @@ test("a match receipt restores only its authenticated viewer and original live g
     await resumeMatch(client,token("player-b"),resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(403);
     expect(query).not.toHaveBeenCalled();
-    query.mockResolvedValueOnce({isInMatch:"game-a"}).mockResolvedValueOnce({authoringMatchState:{gameId:"game-a"}});
+    query.mockResolvedValueOnce({authoringMatchState:{gameId:"game-a"}});
     await resumeMatch(client,owner,resumeToken,res);
     expect(reply.json).toHaveBeenLastCalledWith({resumeToken,webglAccessToken:owner,
       session:{sessionId:"uuid-a",serverGameId:"game-a",playerKey:"seat",playerSecret:"secret"}});
-    query.mockResolvedValueOnce({isInMatch:"game-a"}).mockResolvedValueOnce({authoringMatchState:null});
+    query.mockResolvedValueOnce({authoringMatchState:null});
     await resumeMatch(client,owner,resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(410);
-    query.mockResolvedValue({isInMatch:"another-game"});
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("authoringMatchState"), {id:"uuid-a",game:"game-a"});
+    query.mockResolvedValue({authoringMatchState:{gameId:"another-game"}});
     await resumeMatch(client,owner,resumeToken,res);
+    expect(reply.status).toHaveBeenLastCalledWith(410);
+    await retirePreviousMatch(client,owner,resumeToken,"uuid-a");
+    await retirePreviousMatch(client,owner,resumeToken,"uuid-b");
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("retireAuthoringMatch"),{id:"uuid-a",secret:"secret"});
+    const constructed = await matchCredentials(owner,{gameId:"game-z"});
+    query.mockResolvedValue({isInMatch:"another-game"});
+    await resumeMatch(client,owner,constructed.resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(410);
   } finally {
     if (savedSecret === undefined) delete process.env.NEXTAUTH_SECRET;

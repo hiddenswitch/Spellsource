@@ -1,4 +1,4 @@
-import { matchCredentials, resumeMatch } from "../../../server/authoring/match-receipt";
+import { matchCredentials, resumeMatch, retirePreviousMatch } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { decode, encode } from "next-auth/jwt";
 import { getSessionDirect } from "../auth/[...nextauth]";
@@ -70,6 +70,7 @@ export default async function authoringSharePlayHandler(
     if (req.method === "POST") {
       const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
         resumeToken?: string;
+        previousResumeToken?: string;
         operation?: "resume_match" | "start_shared_match" | "play_action" | "play_snapshot";
         token?: string;
         projectId?: string | null;
@@ -106,6 +107,7 @@ export default async function authoringSharePlayHandler(
           return;
         }
         const match = await gqlClient.startSharedSnapshotMatch(body.token);
+        if (wantsWebGL) await retirePreviousMatch(gqlClient, accessToken, body.previousResumeToken, match.sessionId);
         res.setHeader("Cache-Control", "private, no-store");
         res.status(200).json({ match, ...(wantsWebGL ? await matchCredentials(accessToken, match) : {}) });
         return;
@@ -121,6 +123,7 @@ export default async function authoringSharePlayHandler(
             projectId: body.projectId ?? null,
             cardKey: body.cardKey,
           });
+          if (wantsWebGL) await retirePreviousMatch(gqlClient, accessToken, body.previousResumeToken, match.sessionId);
           res.status(200).json({ match, ...(wantsWebGL ? await matchCredentials(accessToken, match) : {}) });
           return;
         } catch (err) {

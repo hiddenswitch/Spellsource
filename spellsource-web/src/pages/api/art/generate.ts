@@ -1,7 +1,7 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { comfyUrl } from "../../../lib/config";
-import { prepareReference } from "../../../lib/art-reference";
+import { prepareReference, prepareUploadedStyle } from "../../../lib/art-reference";
 import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
 import { createHash, randomUUID } from "crypto";
@@ -109,18 +109,18 @@ export async function readOwnedArtResult(id: string, owner: string): Promise<Art
   } finally { redis.disconnect(); }
 }
 
-export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}): Promise<ArtJobResult> {
+export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, uploadedStyle?: Buffer): Promise<ArtJobResult> {
   if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
   const seed = resolveArtSeed(args.seed);
   const references = await Promise.all([
     ...(args.referenceArtHash ? [prepareReference(args.referenceArtHash, "prop")] : []),
-    ...(args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
+    ...(uploadedStyle ? [prepareUploadedStyle(uploadedStyle)] : args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
   ]);
   const prompt = getPrompt({...args, seed}, references);
   const redis = stateClient();
   const deadline = Date.now() + (args.timeoutMs ?? 90000);
   const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
-    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, args.referenceArtHash, args.styleSheetArtHash, args.batchSize])).digest("hex");
+    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
   const reuseKey = `art:card-prompt:${fingerprint}`;
   const reservation = "submitting-" + randomUUID();
   try {

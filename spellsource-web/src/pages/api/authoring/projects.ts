@@ -1,4 +1,4 @@
-import { matchCredentials, resumeMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
+import { matchCredentials, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type {
   CardsMap,
@@ -262,7 +262,7 @@ export default async function authoringProjectsHandler(
         const currentGame = () => gqlClient.executeGraphQL<{ isInMatch?: string }>("query { isInMatch }");
         const activeGame = (await currentGame()).isInMatch;
         const prior = await readMatchReceipt(accessToken, body.previousResumeToken);
-        if (activeGame && prior?.serverGameId === activeGame) {
+        if (activeGame && !prior?.sessionId && prior?.serverGameId === activeGame) {
           const result = await gqlClient.executeGraphQL<{concedeGame: boolean}>("mutation { concedeGame }");
           if (!result.concedeGame) throw new Error("Could not finish the previous match.");
         } else if (activeGame) {
@@ -300,6 +300,7 @@ export default async function authoringProjectsHandler(
           compatibilityMode: body.compatibilityMode,
         });
         res.setHeader("Cache-Control", "private, no-store");
+        await retirePreviousMatch(gqlClient, accessToken, body.previousResumeToken, matchSession.id);
         res.status(200).json({ session: matchSession, ...(body.webgl === true ? await matchCredentials(accessToken, matchSession) : {}) });
         return;
       }

@@ -72,7 +72,7 @@ spec:
 apiVersion: extensions.agents.x-k8s.io/v1alpha1
 kind: SandboxTemplate
 metadata:
-  name: spellsource-authoring-sandbox
+  name: spellsource-authoring-sandbox-files
   namespace: spellsource-users
   labels:
     app.kubernetes.io/part-of: spellsource-authoring-sandbox
@@ -109,7 +109,17 @@ spec:
           resources:
             requests: {cpu: 250m, memory: 512Mi}
             limits: {cpu: "2", memory: 2Gi}
+          env:
+            - name: UPLOAD_OWNER
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['spellsource.appmana.com/upload-owner']
           volumeMounts:
+            - name: user-files
+              mountPath: /workspace/uploads
+              subPathExpr: users/$(UPLOAD_OWNER)/uploads
+              readOnly: true
+            - {name: workspace, mountPath: /workspace}
             - {name: tmp, mountPath: /tmp}
             - {name: art, mountPath: /workspace/art}
           readinessProbe:
@@ -117,7 +127,46 @@ spec:
               command: [test, -S, /tmp/spellsource-sandbox.sock]
             periodSeconds: 2
       volumes:
+        - name: user-files
+          persistentVolumeClaim:
+            claimName: spellsource-authoring-files
+            readOnly: true
+        - name: workspace
+          emptyDir: {sizeLimit: 256Mi}
         - name: tmp
           emptyDir: {sizeLimit: 128Mi}
         - name: art
           emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: spellsource-authoring-files
+spec:
+  storageClassName: seaweedfs-storage
+  capacity:
+    storage: 64Gi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    namespace: spellsource-users
+    name: spellsource-authoring-files
+  csi:
+    driver: seaweedfs-csi-driver
+    volumeHandle: /buckets/spellsource-authoring-files
+    volumeAttributes:
+      parentDir: /buckets
+      volumeName: spellsource-authoring-files
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: spellsource-users
+  name: spellsource-authoring-files
+spec:
+  storageClassName: seaweedfs-storage
+  volumeName: spellsource-authoring-files
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 64Gi

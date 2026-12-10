@@ -23706,6 +23706,7 @@ __metadata:
     "@assistant-ui/react": "npm:^0.15.38"
     "@assistant-ui/react-ai-sdk": "npm:^1.4.25"
     "@aws-sdk/client-s3": "npm:3.1156.0"
+    "@aws-sdk/nested-clients": "npm:^3.997.50"
     "@codemirror/lang-java": "npm:^6.0.2"
     "@codemirror/lang-json": "npm:^6.0.2"
     "@codemirror/theme-one-dark": "npm:^6.1.3"

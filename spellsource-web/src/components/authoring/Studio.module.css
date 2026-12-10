@@ -107,3 +107,6 @@
   .welcome { padding: 20px; }
   .welcome .composer { width: 100%; }
 }
+
+.sentAttachment { display: grid; gap: .3rem; margin-bottom: .35rem; overflow-wrap: anywhere; }
+.sentAttachment img { display: block; max-width: min(100%, 20rem); max-height: 16rem; object-fit: contain; border-radius: .5rem; }

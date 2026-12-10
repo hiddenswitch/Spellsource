@@ -1076,6 +1076,7 @@ type Mutation {
     startAuthoringMatch(input: StartAuthoringMatchInput!): AuthoringMatchConnection!
     startSharedSnapshotMatch(token: String!): AuthoringMatchConnection!
     startSharedAuthoringMatch(projectId: String, cardKey: String!): AuthoringMatchConnection!
+    retireAuthoringMatch(sessionId: String!, playerSecret: String!): Boolean!
     playAuthoringMatchAction(sessionId: String!, playerSecret: String!, actionIndex: Int!): AuthoringMatchSteerResult!
     steerAuthoringMatch(input: SteerAuthoringMatchInput!): AuthoringMatchSteerResult!
     saveAuthoringSnapshot(input: SaveAuthoringSnapshotInput!): AuthoringGameSnapshotPayload!

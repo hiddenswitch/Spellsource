@@ -22,9 +22,12 @@ import {
   ThreadPrimitive,
   makeAssistantToolUI,
   useAui,
+  useAuiState,
+  type PendingAttachment,
 } from "@assistant-ui/react";
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
+import { uploadApi, uploadLimit, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
@@ -41,14 +44,43 @@ export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
 
 const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
-const imageAttachments = new SimpleImageAttachmentAdapter();
+class UserImageAttachments extends SimpleImageAttachmentAdapter {
+  override accept = uploadMediaTypes.join(",");
+  override async send(attachment: PendingAttachment, options?: {signal?: AbortSignal}) {
+    if (attachment.file.size > uploadLimit) throw new Error("Choose an image under 8 MB.");
+    const response = await fetch(`${uploadApi}?filename=${encodeURIComponent(attachment.name)}`, {
+      method: "POST", body: attachment.file, signal: options?.signal,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "The image could not be uploaded.");
+    return {...attachment, status: {type: "complete" as const}, content: [{
+      type: "image" as const, image: new URL(result.url, location.origin).href,
+      contentType: result.mediaType, filename: attachment.name,
+    }]};
+  }
+}
+const imageAttachments = new UserImageAttachments();
 
-function AttachmentChip() {
-  return <AttachmentPrimitive.Root className={studio.attachment}>
-    <AttachmentPrimitive.unstable_Thumb /><AttachmentPrimitive.Name />
-    <AttachmentPrimitive.Remove aria-label="Remove image">×</AttachmentPrimitive.Remove>
+function AttachmentChip({editable = false}: {editable?: boolean}) {
+  const attachment = useAuiState(s => s.attachment);
+  const [local, setLocal] = useState<string>();
+  useEffect(() => {
+    if (!attachment.file) { setLocal(undefined); return; }
+    const objectUrl = URL.createObjectURL(attachment.file);
+    setLocal(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [attachment.file]);
+  const image = attachment.content?.find(p => p.type === "image")?.image;
+  const stored = typeof image === "string" && uploadedFile(image);
+  const src = local || (stored ? uploadUrl(stored.owner, stored.name) :
+    typeof image === "string" && /^data:image\/(png|jpeg|webp|gif);base64,/.test(image) ? image : undefined);
+  return <AttachmentPrimitive.Root className={editable ? studio.attachment : studio.sentAttachment}>
+    {src && <img src={src} alt={attachment.name} />}
+    <AttachmentPrimitive.Name />
+    {editable && <AttachmentPrimitive.Remove aria-label="Remove image">×</AttachmentPrimitive.Remove>}
   </AttachmentPrimitive.Root>;
 }
+function ComposerAttachment() { return <AttachmentChip editable />; }
 
 function PaletteReply({palettes}: {palettes: {name: string; preferred: boolean; colors: string[]}[]}) {
   return <section aria-label="Palettes">{palettes.map(palette => <figure key={palette.name}>
@@ -471,7 +503,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
           </ThreadPrimitive.Viewport>
 
           <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}>
-            <ComposerPrimitive.Attachments components={{Attachment: AttachmentChip}} />
+            <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />
             <ComposerPrimitive.Input placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
             <div className={navigation.composerActions}>
               {tools}
