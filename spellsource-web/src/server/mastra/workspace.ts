@@ -14,7 +14,8 @@ import {
 import {
   authoringSandboxNamespace,
   projectWorkspaceId,
-  sandboxOwnerHash,
+  sandboxUploadLabels,
+  authoringSandboxTemplate,
 } from "../authoring/k8s-sandbox-client";
 import { resolveSpellsourceWebRoot } from "./skills-catalog";
 
@@ -48,8 +49,7 @@ export function buildSpellsourceKubernetesSandbox(params: {
     namespace: authoringSandboxNamespace(),
     sandboxTemplateName:
       params.templateName ??
-      process.env.AUTHORING_SANDBOX_TEMPLATE ??
-      "spellsource-authoring-sandbox",
+      authoringSandboxTemplate(),
     workingDir: "/workspace",
     idleTimeoutSeconds: params.idleTimeoutSeconds ?? 900,
     timeout: 60_000,
@@ -59,9 +59,7 @@ export function buildSpellsourceKubernetesSandbox(params: {
       "python3.13",
       "sandbox-runner-cli",
     ],
-    labels: {
-      "spellsource.appmana.com/owner-hash": sandboxOwnerHash(params.userSub),
-    },
+    labels: sandboxUploadLabels(params.userSub),
     annotations: {
       "spellsource.appmana.com/project-id": params.projectId,
     },

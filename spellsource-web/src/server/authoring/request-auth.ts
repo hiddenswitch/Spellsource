@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from "next";
+import { issuer } from "../../lib/config";
 import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
 
 export interface ResolvedAuthoringAuth {
@@ -31,13 +32,21 @@ export async function resolveAuthoringCallerAuth(
     if (typeof authHeader === "string" && authHeader.toLowerCase().startsWith("bearer ")) {
       const accessToken = authHeader.slice(7).trim();
       if (accessToken) {
-        const claims = decodeJwtClaimsUnverified(accessToken);
-        const allowDevBearer =
-          process.env.NODE_ENV !== "production" && !process.env.KUBERNETES_SERVICE_HOST;
-        const userSub = claims.sub || (allowDevBearer ? `bearer:${accessToken.slice(0, 24)}` : "");
-        if (userSub) {
-          return { userSub, accessToken, email: claims.email };
+        if (process.env.NODE_ENV !== "production" && !process.env.KUBERNETES_SERVICE_HOST && process.env.AUTHORING_REQUIRE_GRAPHQL !== "true") {
+          const claims = decodeJwtClaimsUnverified(accessToken);
+          return {userSub: claims.sub || `bearer:${accessToken.slice(0, 24)}`, accessToken, email: claims.email};
         }
+        // A sandbox mount derives from this subject. Validate externally supplied bearer
+        // tokens with the configured issuer before using any claims to select a workspace.
+        try {
+          const response = await fetch(`${issuer}/protocol/openid-connect/userinfo`, {
+            headers: {Authorization: `Bearer ${accessToken}`}, signal: AbortSignal.timeout(5000),
+          });
+          if (!response.ok) return null;
+          const user = await response.json();
+          if (typeof user.sub !== "string" || !user.sub) return null;
+          return {userSub: user.sub, accessToken, email: typeof user.email === "string" ? user.email : undefined};
+        } catch { return null; }
       }
     }
   }
