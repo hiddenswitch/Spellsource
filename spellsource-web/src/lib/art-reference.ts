@@ -14,7 +14,7 @@ export async function prepareUploadedStyle(body: Buffer): Promise<ArtReference> 
   return prepareReferencePixels(png, "style");
 }
 
-async function prepareReferencePixels(body: Buffer, role: ArtReference["role"]): Promise<ArtReference> {
+export async function prepareReferencePixels(body: Buffer, role: ArtReference["role"]): Promise<ArtReference> {
   const sprite = sharp(body, { limitInputPixels: 512 * 512 });
   const { width, height } = await sprite.metadata();
   if (!width || !height || width > 512 || height > 512) throw new Error("Invalid sprite dimensions");

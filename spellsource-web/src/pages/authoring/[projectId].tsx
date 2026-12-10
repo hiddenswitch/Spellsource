@@ -16,7 +16,6 @@ import ChatPane from "../../components/authoring/ChatPane";
 import type {
   AuthoringChatThreadSummary,
 } from "../../components/authoring/ConversationSwitcherBar";
-import {conversationHref, projectFolderHref} from "../../components/authoring/ConversationSwitcherBar";
 import {useConversationHistory} from "../../components/authoring/ConversationWorkspace";
 import CardScriptEditor from "../../components/authoring/CardScriptEditor";
 import CodeMirrorEditor, { SideBySideCardDiff } from "../../components/authoring/CodeMirrorEditor";
@@ -78,7 +77,6 @@ const AuthoringWorkspacePage: React.FC = () => {
   );
   const webglCanvasRef = useRef<UnityAuthoringCanvasHandle>(null);
   const conversations = useConversationHistory();
-  const folderOpen = router.query.folder === "1";
   const buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
   const requestedThread = typeof router.query.threadId === "string" ? router.query.threadId : "";
   const projectRequest = useRef(0);
@@ -220,17 +218,19 @@ const AuthoringWorkspacePage: React.FC = () => {
   const resolvedThreadId = requestedThread ? (requestedBelongs ? requestedThread : "") : project?.chatThread?.id ?? "";
 
   useEffect(() => {
-    if (!router.isReady || folderOpen || requestedThread || !project?.chatThread?.id || project.id !== projectId) return;
-    void router.replace({pathname: router.pathname, query: {...router.query, threadId: project.chatThread.id}},
+    if (!router.isReady || requestedThread || !project?.chatThread?.id || project.id !== projectId) return;
+    const query = {...router.query};
+    delete query.folder;
+    void router.replace({pathname: router.pathname, query: {...query, threadId: project.chatThread.id}},
       undefined, {shallow:true, scroll:false}).catch(cause => {if (!cause?.cancelled) setLoadError("Could not open the conversation.");});
-  }, [router, folderOpen, requestedThread, project?.chatThread?.id, projectId]);
+  }, [router, requestedThread, project?.chatThread?.id, projectId]);
 
   const syncState = useAuthoringProjectSync({
     projectId,
     threadId: resolvedThreadId || null,
     headRevisionId: project?.headRevisionId ?? null,
     accessToken,
-    enabled: Boolean(projectId && project && !folderOpen),
+    enabled: Boolean(projectId && project),
     onRemoteRevisionDetected: () => {
       void loadProject();
     },
@@ -263,6 +263,7 @@ const AuthoringWorkspacePage: React.FC = () => {
         projectId: project.id,
         expectedBaseRevisionId: project.headRevisionId,
         proposedCardsMap: nextMap,
+        ...(assignedArt ? {artAssignments: [{cardKey: targetKey, url: artGallery.find(item => item.sha256 === assignedArt)?.artUrl}]} : {}),
         summary,
       }),
     });
@@ -454,13 +455,6 @@ const AuthoringWorkspacePage: React.FC = () => {
     );
   }
 
-  if (folderOpen) {
-    const chats = (conversations?.threads ?? []).filter(t=>t.projectId===project.id && !t.isArchived)
-      .sort((a,b)=>(b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id,"en"));
-    return <main className={navigation.folderPage}><Seo title={project.title + " | Spellsource"} /><h1>{project.title}</h1>
-      {chats.length ? <ul>{chats.map(t=><li key={t.id}><Link href={conversationHref(t.projectId,t.id,buildId)}>{t.title}</Link></li>)}</ul>
-        : <p>{conversations?.ready ? "No chats in this folder yet." : "Loading chats…"}</p>}</main>;
-  }
   const chatTitle = conversations?.threads.find(t=>t.id===resolvedThreadId)?.title ??
     project.threads?.find(t=>t.id===resolvedThreadId)?.title ?? project.chatThread?.title;
   if (!resolvedThreadId) return <p role="status">Start a new chat to continue authoring.</p>;
@@ -665,7 +659,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                                   gap: 8,
                                 }}
                               >
-                                <img src={`/art/${item.sha256}.png`} alt={item.prompt} width={64} height={64}
+                                <img src={item.artUrl} alt={item.prompt} width={64} height={64}
                                   loading="lazy" style={{ objectFit: "contain", imageRendering: "pixelated" }} />
                                 <strong style={{ color: "#fab982" }}>{item.badge}</strong>
                                 <span>{item.sha256.slice(0, 8)}</span>
@@ -1132,8 +1126,7 @@ const AuthoringWorkspacePage: React.FC = () => {
       </Modal.Footer>
     </Modal>
               <ChatPane
-                header={<><header className={navigation.header}><div className={navigation.breadcrumb}><Link href={projectFolderHref(project.id,buildId)}>{project.title}</Link>
-                  {chatTitle && <><span aria-hidden="true">/</span><strong>{chatTitle}</strong></>}</div>
+                header={<><header className={navigation.header}><strong>{chatTitle || project.title}</strong>
                   <button className={navigation.share} onClick={()=>{setShareCopied(false);setShareOpen(true);}}><FiShare />Share</button>
                 </header>{statusBanner && !shareOpen && <output className={studio.status}>{statusBanner}</output>}</>}
                 projectId={project.id}

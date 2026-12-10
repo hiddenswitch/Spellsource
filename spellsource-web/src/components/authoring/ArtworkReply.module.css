@@ -1,0 +1,8 @@
+.figure { margin: .5rem 0; max-width: 100%; }
+.image { display: block; width: min(100%, 24rem); height: auto; image-rendering: pixelated; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding-top: 4px; }
+.figure .actions button { display: inline-grid; position: relative; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--chat-muted, #bcbcbc); cursor: pointer; }
+.figure .actions button:is(:hover,:focus-visible) { background: var(--chat-panel, #282828); color: #fff; }
+.actions button svg { width: 16px; height: 16px; }
+.actions button:is(:hover,:focus-visible)::after { z-index: 1; position: absolute; bottom: 100%; left: 0; content: attr(aria-label); white-space: nowrap; border-radius: 6px; padding: 3px 7px; background: #181818; color: #fff; font-size: 12px; pointer-events: none; }
+.figure figcaption { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }

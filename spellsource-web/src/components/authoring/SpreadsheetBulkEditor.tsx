@@ -347,6 +347,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
           projectId,
           expectedBaseRevisionId: baseRevisionId,
           proposedCardsMap: next,
+          artAssignments: artChanges.map(([cardKey, hash]) => ({cardKey, url: gallery.find(item => item.sha256 === hash)?.artUrl})),
           summary: `Assigned artwork to ${artChanges.length} cards`,
         }),
       });
@@ -613,7 +614,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
             <>
               {previewHash && (
                 <img
-                  src={`/art/${previewHash}.png`}
+                  src={meta.gallery.find(item => item.sha256 === previewHash)?.artUrl ?? `/art/${previewHash}.png`}
                   alt=""
                   width={48}
                   height={48}

@@ -27,7 +27,7 @@ import {
 } from "@assistant-ui/react";
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
-import { uploadApi, uploadLimit, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
+import { uploadChatImage, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
@@ -48,16 +48,8 @@ const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
 class UserImageAttachments extends SimpleImageAttachmentAdapter {
   override accept = uploadMediaTypes.join(",");
   override async send(attachment: PendingAttachment, options?: {signal?: AbortSignal}) {
-    if (attachment.file.size > uploadLimit) throw new Error("Choose an image under 8 MB.");
-    const response = await fetch(`${uploadApi}?filename=${encodeURIComponent(attachment.name)}`, {
-      method: "POST", body: attachment.file, signal: options?.signal,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "The image could not be uploaded.");
-    return {...attachment, status: {type: "complete" as const}, content: [{
-      type: "image" as const, image: new URL(result.url, location.origin).href,
-      contentType: result.mediaType, filename: attachment.name,
-    }]};
+    const uploaded = await uploadChatImage(attachment.file, options?.signal);
+    return {...attachment, ...uploaded, status: {type: "complete" as const}};
   }
 }
 const imageAttachments = new UserImageAttachments();
@@ -122,7 +114,7 @@ const UniversalMultimediaFallback: React.FC<{
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
   if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
-    return <PaletteReply palettes={typedResult.palettes} />;
+    return <div data-tool-call-id={toolCallId}><PaletteReply palettes={typedResult.palettes} /></div>;
   }
   return (
     <AuthoringMultimediaCard
@@ -141,10 +133,17 @@ function FirstMessage({projectId}: {projectId: string}) {
   useEffect(() => {
     const key = "authoring-first-message:" + projectId;
     const message = sessionStorage.getItem(key);
-    if (!message) return;
-    aui.composer().setText(message);
+    if (message === null) return;
     sessionStorage.removeItem(key);
-    aui.composer().send();
+    const imagesKey = key + ":images";
+    const images = JSON.parse(sessionStorage.getItem(imagesKey) || "[]") as Awaited<ReturnType<typeof uploadChatImage>>[];
+    sessionStorage.removeItem(imagesKey);
+    const composer = aui.composer();
+    composer.setText(message);
+    void (async () => {
+      for (const image of images) await composer.addAttachment(image);
+      composer.send();
+    })();
   }, [aui, projectId]);
   return null;
 }
@@ -450,7 +449,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   );
 
   const conversations = useConversationHistory();
-  const runtime = useChatRuntime({ transport, messages: history, onFinish: () => { void conversations?.refresh(); }, adapters: { attachments: imageAttachments } });
+  const runtime = useChatRuntime({ transport, messages: history, onFinish: () => { void conversations?.refresh(); window.dispatchEvent(new Event("spellsource-artifacts-updated")); }, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(
     () => ({

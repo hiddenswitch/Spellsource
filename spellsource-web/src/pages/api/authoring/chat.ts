@@ -1,3 +1,4 @@
+import {artworkConsentForTurn, reviewArtworkRequest} from "../../../server/authoring/artwork-consent";
 import { prepareChatAttachments } from "../../../server/authoring/chat-attachments";
 import { UserFilesError } from "../../../server/authoring/user-files";
 import { toAISdkStream } from "@mastra/ai-sdk";
@@ -160,7 +161,19 @@ export default async function authoringChatHandler(
 
     let producedRevisionId: string | null = null;
 
+    const authorizeArtwork = artworkConsentForTurn(lastUserMessage, async () => {
+      const history = await gqlClient.getThreadMessages(thread.id);
+      const current = history.findIndex(m => m.id === authoringMessageId(thread.id, lastUserMessage!.id));
+      const prior = current > 0 ? history[current - 1] : undefined;
+      return prior?.role === "assistant" && prior.status === "COMPLETE" ? prior : undefined;
+    }, async input => {
+      const {object, usage} = await reviewArtworkRequest(model, input);
+      await quotaManager.recordUsage(gqlClient, {userSub, projectId, kind:"LLM_TURN", modelOrQueue:choice.modelId,
+        promptTokens:usage.inputTokens ?? 0, completionTokens:usage.outputTokens ?? 0, cachedTokens:extractCacheReadTokens(usage)});
+      return object;
+    });
     const tools = createAuthoringAgentTools({
+      authorizeArtwork,
       accessToken,
       dimetricView: body.dimetricView === true,
       styleSheetReference: body.styleSheetReference,
