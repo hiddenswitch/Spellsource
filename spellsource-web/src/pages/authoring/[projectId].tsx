@@ -710,7 +710,10 @@ const AuthoringWorkspacePage: React.FC = () => {
 
   const tools = <details className={studio.tools}><summary aria-label="Open authoring tools">＋ Tools</summary><div>
     {([["inspector","Card preview"],["script","Card code"],["spreadsheet","Spreadsheet"],["play_webgl","Playtest"],["tests_revisions","Tests & history"]] as const).map(([id,label]) =>
-      <button type="button" key={id} onClick={event => {setActiveTab(id);event.currentTarget.closest("details")?.removeAttribute("open");}}>{label}</button>)}
+      <button type="button" key={id} onClick={event => {if (id === "play_webgl" || id === "tests_revisions") {
+        setChatPrefill(id === "play_webgl" ? "Start a private playtest with this card." : "Write and run a test for this card.");
+      } else { setActiveTab(id); }
+      event.currentTarget.closest("details")?.removeAttribute("open");}}>{label}</button>)}
   </div></details>;
   const widget = <div className={studio.widget}>
     {Object.keys(cardsMap).length > 1 && <select aria-label="Current card" value={selectedCardKey} onChange={e=>setSelectedCardKey(e.target.value)}>{Object.entries(cardsMap).map(([key,entry])=><option key={key} value={key}>{entry.cardDesc.name || key}</option>)}</select>}

@@ -1634,6 +1634,16 @@ export class AuthoringGraphQLDataClient {
     compatibilityMode?: SnapshotCompatibilityMode;
   }): Promise<AuthoringLiveSession> {
     try {
+      const scenario = params.scenario ? { ...params.scenario } : undefined;
+      if (scenario) {
+        for (const seat of ["player0","player1"]) {
+          const player = scenario[seat] as Record<string, unknown> | undefined;
+          if (Array.isArray(player?.boardCardIds)) {
+            const {boardCardIds, ...spec} = player;
+            scenario[seat] = {...spec, boardMinions: spec.boardMinions ?? boardCardIds.map(cardId => ({cardId}))};
+          }
+        }
+      }
       const data = await this.executeGraphQL<{
         startAuthoringMatch: {
           sessionId: string;
@@ -1661,7 +1671,7 @@ export class AuthoringGraphQLDataClient {
             projectId: params.projectId,
             revisionId: params.revisionId,
             mode: params.mode,
-            ...(params.scenario ? { scenario: params.scenario } : {}),
+            ...(scenario ? { scenario } : {}),
             ...(params.fromSnapshotId ? { fromSnapshotId: params.fromSnapshotId } : {}),
             ...(params.compatibilityMode ? { compatibilityMode: params.compatibilityMode } : {}),
           },

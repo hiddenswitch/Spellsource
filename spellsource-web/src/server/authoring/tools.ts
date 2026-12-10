@@ -265,7 +265,10 @@ export function computePromptPrefixSha256(core?: SpellsourceToolCore): string {
   return createHash("sha256").update(serializeCanonicalPromptPrefix(core), "utf8").digest("hex");
 }
 
-function formatToolResultForModel(output: unknown) {
+export function formatToolResultForModel(argument: unknown) {
+  // The AI SDK passes a tool-call envelope. Mastra also invokes this hook with the raw result.
+  const output = argument && typeof argument === "object" && "output" in argument
+    ? argument.output : argument;
   if (!output || typeof output !== "object") {
     return { type: "text" as const, value: String(output ?? "") };
   }
@@ -326,80 +329,80 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("author_art_and_vfx")!,
       inputSchema: authorArtAndVfxInputSchema,
       execute: async (input) => unwrapToolOutput(await core.authorArtAndVfx(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     build_spell_vfx: tool({
       description: byName.get("build_spell_vfx")!,
       inputSchema: buildSpellVfxInputSchema,
       execute: async (input) => unwrapToolOutput(await core.buildSpellVfx(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     compile_card_script: tool({
       description: byName.get("compile_card_script")!,
       inputSchema: compileCardScriptInputSchema,
       execute: async (input) => unwrapToolOutput(await core.compileCardScript(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     edit_aseprite_asset: tool({
       description: byName.get("edit_aseprite_asset")!,
       inputSchema: editAsepriteInputSchema,
       execute: async (input) => unwrapToolOutput(await core.editAsepriteAsset(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     execute_sandbox_check: tool({
       description: byName.get("execute_sandbox_check")!,
       inputSchema: validateAndTestCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     generate_card_art_variations: tool({
       description: byName.get("generate_card_art_variations")!,
       inputSchema: artVariationsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.generateCardArtVariations(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     generate_card_set_art: tool({
       description: byName.get("generate_card_set_art")!,
       inputSchema: cardSetArtInputSchema,
       execute: async (input, { abortSignal }) =>
         unwrapToolOutput(await core.generateCardSetArt(input, { abortSignal })),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     inspect_project_and_catalogue: tool({
       description: byName.get("inspect_project_and_catalogue")!,
       inputSchema: inspectProjectInputSchema,
       execute: async (input) => unwrapToolOutput(await core.inspectProjectAndCatalogue(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     manage_collection_decks_and_invites: tool({
       description: byName.get("manage_collection_decks_and_invites")!,
       inputSchema: manageCollectionDecksInvitesInputSchema,
       execute: async (input) => unwrapToolOutput(await core.manageCollectionDecksAndInvites(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     manage_game_session: tool({
       description: byName.get("manage_game_session")!,
       inputSchema: manageGameSessionInputSchema,
       execute: async (input) => chatSessionResult(unwrapToolOutput(await core.manageGameSession(input))),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     patch_project_state: tool({
       description: byName.get("patch_project_state")!,
       inputSchema: patchProjectStateInputSchema,
       execute: async (input) => unwrapToolOutput(await core.patchProjectState(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     upsert_cards: tool({
       description: byName.get("upsert_cards")!,
       inputSchema: upsertCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.upsertCards(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
     validate_and_test_cards: tool({
       description: byName.get("validate_and_test_cards")!,
       inputSchema: validateAndTestCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
-      toModelOutput: ({ output }) => formatToolResultForModel(output),
+      toModelOutput: formatToolResultForModel,
     }),
   };
 }

@@ -382,6 +382,26 @@ export const authorArtAndVfxInputSchema = z.object({
     .optional(),
 });
 
+const scenarioPlayer = z.object({
+  heroClass: z.string().optional(),
+  heroCardId: z.string().optional(),
+  heroPowerCardId: z.string().optional(),
+  hp: z.number().int().optional(),
+  maxHp: z.number().int().optional(),
+  armor: z.number().int().optional(),
+  mana: z.number().int().optional(),
+  maxMana: z.number().int().optional(),
+  handCardIds: z.array(z.string()).optional(),
+  deckCardIds: z.array(z.string()).optional(),
+  equipmentCardIds: z.array(z.string()).optional(),
+  graveyardCardIds: z.array(z.string()).optional(),
+  boardCardIds: z.array(z.string()).optional().describe("Starting minion IDs without stat overrides"),
+  boardMinions: z.array(z.object({
+    cardId: z.string(), attack: z.number().int().optional(), hp: z.number().int().optional(),
+    attributes: z.record(z.string(), z.unknown()).optional(),
+  }).strict()).optional(),
+}).strict();
+
 export const manageGameSessionInputSchema = z.object({
   operation: z.enum([
     "start_match",
@@ -398,7 +418,7 @@ export const manageGameSessionInputSchema = z.object({
   mode: z.enum(["BOT", "HOTSEAT_STEERED", "ROGUE_ENCOUNTER"]).optional(),
   fromSnapshotId: z.string().optional(),
   compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
-  scenario: z.record(z.string(), z.unknown()).optional(),
+  scenario: z.object({player0: scenarioPlayer.optional(), player1: scenarioPlayer.optional(), seed: z.number().int().safe().optional()}).strict().optional().describe("Use the default draft decks when omitted. For custom decks, use actual card IDs from the project or catalogue."),
   sessionId: z.string().optional(),
   gameId: z.string().optional(),
   playerSecret: z.string().optional(),

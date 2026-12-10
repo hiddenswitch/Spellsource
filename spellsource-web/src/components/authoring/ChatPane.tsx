@@ -59,6 +59,7 @@ const UniversalMultimediaFallback: React.FC<{
   status?: { type: string };
 }> = ({ toolName, toolCallId, args, result, status }) => {
   const callbacks = useContext(ChatToolCallbacksContext);
+  if (["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source"].includes(toolName)) return null;
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
   return (

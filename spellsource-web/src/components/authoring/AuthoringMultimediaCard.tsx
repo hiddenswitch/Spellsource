@@ -670,7 +670,12 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             fontSize: 11,
           }}
         >
-          {result.error}
+          {(() => {
+            try {
+              const issue = JSON.parse(result.error);
+              return typeof issue.message === "string" ? issue.message.split("\n")[0].slice(0,240) : "The tool could not finish.";
+            } catch { return result.error.split("\n")[0].slice(0,240); }
+          })()}
           {Array.isArray(result.remainingCardKeys) &&
             result.remainingCardKeys.length > 0 &&
             ` · ${result.remainingCardKeys.length} cards remaining`}
