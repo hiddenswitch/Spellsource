@@ -27,6 +27,13 @@ const nextConfig = {
 
     return config
   },
+  headers: async () => ["/authoring/:path*", "/artwork-editor", "/static/besprited/:path*"].map(source => ({
+    source,
+    headers: [
+      { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+      { key: "Cross-Origin-Embedder-Policy", value: "credentialless" },
+    ],
+  })),
   redirects: () => [
     {
       source: "/:path*",

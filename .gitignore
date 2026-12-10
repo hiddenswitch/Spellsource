@@ -45,3 +45,5 @@ hs_err_pid*
 
 .yarn/install-state.gz
 *.tsbuildinfo
+
+/spellsource-web/public/static/besprited/
