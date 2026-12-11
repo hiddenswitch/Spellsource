@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import fs from "node:fs";
 import sharp from "sharp";
+import type { ArtProgress } from "../../lib/authoring-chat-stream";
 import type { ComfyGraph, ComfyOutput } from "../../lib/comfy-graph";
 import { comfyCatalogue } from "../../server/comfy-client";
 import { comfyReference, inspectComfy, prepareComfyRun, runComfyGraph } from "../../server/authoring/comfy-tools";
@@ -11,7 +12,11 @@ const live = out ? it : it.skip;
 
 async function run(name: string, workflow: ComfyGraph, outputs: ComfyOutput[], images: Record<string, string> = {}) {
   const { graph } = prepareComfyRun({ brief: name, workflow, outputs, images }, await comfyCatalogue());
-  const result = await runComfyGraph(graph, images, outputs);
+  const progress: ArtProgress[] = [];
+  const result = await runComfyGraph(graph, images, outputs, { onProgress: update => progress.push(update) });
+  fs.writeFileSync(`${out}/${name}-progress.json`, JSON.stringify(progress));
+  const stages = progress.map(update => update.stage).filter((stage, index, all) => stage !== all[index - 1]);
+  expect(stages).toEqual(expect.arrayContaining(["waiting", "loading", "drawing", "saving"]));
   result.pictures.forEach((picture, index) => fs.writeFileSync(`${out}/${name}-${index}.png`, picture.bytes));
   return result;
 }
