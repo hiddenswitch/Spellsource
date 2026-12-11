@@ -170,7 +170,18 @@ export async function readWorkshopArtifact(client: Client, owner: string, raw: z
   if (!selected) return null;
   const detail = selectedDetail(selected, row);
   if (selected.kind === "Upload" && !detail.workspacePath) return null;
-  if (selected.kind === "Match" && !await authorizedSession(client,owner,row.projectId,detail.sessionId)) return null;
+  if (selected.kind === "Match") {
+    if (detail.matchKind === "constructed") {
+      const {workshopConstructedMatchById: archive} = await client.executeGraphQL<{
+        workshopConstructedMatchById?: {projectId:string; messageId:string; ownerSub:string; toolCall:string} | null;
+      }>("query ArtifactQueueMatchAccess($id:UUID!){workshopConstructedMatchById(id:$id){projectId messageId ownerSub toolCall}}",
+        {id: detail.sessionId});
+      if (archive?.projectId !== row.projectId || archive.ownerSub !== owner
+          || archive.messageId !== row.id || archive.toolCall !== selected.toolCallId) return null;
+    } else if (!await authorizedSession(client, owner, row.projectId, detail.sessionId)) {
+      return null;
+    }
+  }
   return { artifact: metadata(selected, row.id), detail };
 }
 

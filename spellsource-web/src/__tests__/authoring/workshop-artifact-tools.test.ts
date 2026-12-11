@@ -77,3 +77,23 @@ test("legacy absolute own-domain file URLs resolve to the owner's canonical work
     {messageId:id,artifactId:upload.id,toolCallId:"file-0"});
   expect(selected?.detail.workspacePath).toBe("/workspace/uploads/"+filename);
 });
+
+test("constructed artifacts resolve their queue archive and verify its original assistant tool", async () => {
+  const sessionId = "44444444-4444-4444-8444-444444444444";
+  const message = {...base, partsJson:[{type:"tool-result", toolCallId:"play", workshopMatchSessionIds:[sessionId],
+    output:{matchSetup:{kind:"constructed"}}}]};
+  const [match] = messageArtifacts(message);
+  const pin = {messageId:id, toolCallId:match.toolCallId, artifactId:match.id};
+  const archive = {ownerSub:owner, projectId:base.projectId, messageId:id, toolCall:"play"};
+  function read(saved: typeof archive | null) {
+    const client = {executeGraphQL: jest.fn().mockResolvedValueOnce({allAuthoringChatMessages:{nodes:[message]}})
+      .mockResolvedValueOnce({workshopConstructedMatchById:saved})};
+    return readWorkshopArtifact(client, owner, pin);
+  }
+  expect((await read(archive))?.detail).toEqual({sessionId, matchKind:"constructed"});
+  expect(await read(null)).toBeNull();
+  expect(await read({...archive, ownerSub:other})).toBeNull();
+  expect(await read({...archive, projectId:"elsewhere"})).toBeNull();
+  expect(await read({...archive, messageId:other})).toBeNull();
+  expect(await read({...archive, toolCall:"different"})).toBeNull();
+});
