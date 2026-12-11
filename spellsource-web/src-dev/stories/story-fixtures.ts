@@ -48,12 +48,19 @@ export function startStoryFixtures() {
       return cardImage(query.get("cardId"),query.get("view")==="portrait");
     }),
     http.post("/api/try/deck-cards",()=>HttpResponse.json(Object.fromEntries(definitions.map(c=>[c.cardKey,c.cardDesc])))),
-    http.get("/api/authoring/artifacts",({request})=>HttpResponse.json({items:new URL(request.url).searchParams.get("tab")==="uploads" ? [{
+    http.get("/api/authoring/artifacts",({request})=>{
+      const params = new URL(request.url).searchParams;
+      if (params.get("tab") === "uploads") return HttpResponse.json({items:[{
       id:"upload",kind:"Upload",title:"beruel.png",thumbnail:upload,projectId:"workshop",threadId:"index-spark",messageId:"reference",toolCallId:"file-0"
     }, {
       id:"document", kind:"Upload", title:"design.md", fileUrl:"/api/authoring/uploads?owner="+owner+"&name="+"b".repeat(64)+"-design.md",
       projectId:"workshop", threadId:"index-spark", messageId:"design",toolCallId:"file-0"
-    }] : artifactRows,after:null})),
+    }], after:null});
+      const older = params.has("after");
+      const page = older ? [{...artifactRows[0], id:"deck",kind:"Deck",title:"Archivist starter",thumbnail:undefined}] : artifactRows;
+      const kinds = params.getAll("kind");
+      return HttpResponse.json({items:page.filter(item=>!kinds.length || kinds.includes(item.kind)), after:older ? null : "older"});
+    }),
     http.post("/api/authoring/projects",async({request})=>{
       const body = await request.json() as {operation?:string};
       return body.operation === "create_project" ? HttpResponse.json({project:{id:"workshop"}}) : new HttpResponse(null,{status:400});

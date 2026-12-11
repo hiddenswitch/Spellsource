@@ -1,5 +1,5 @@
 import type {NextApiRequest, NextApiResponse} from "next";
-import {messageArtifacts, messageUploads} from "../../../lib/authoring-artifacts";
+import {artifactKinds, messageArtifacts, messageUploads} from "../../../lib/authoring-artifacts";
 import {AuthoringGraphQLDataClient} from "../../../server/authoring/graphql-data-client";
 import {requireAuthoringApiAuth} from "../../../server/authoring/request-auth";
 
@@ -12,6 +12,11 @@ export default async function artifacts(req: NextApiRequest, res: NextApiRespons
   if (!auth) return;
   const tab = req.query.tab ?? "artifacts";
   if (tab !== "artifacts" && tab !== "uploads") return res.status(400).end();
+  const rawKinds = req.query.kind;
+  const kinds = new Set(rawKinds === undefined ? [] : Array.isArray(rawKinds) ? rawKinds : [rawKinds]);
+  if (kinds.size && (tab === "uploads" || [...kinds].some(kind => !artifactKinds.some(value => value === kind)))) {
+    return res.status(400).json({error:"Unknown artifact type."});
+  }
   const after = req.query.after;
   if (after !== undefined && (typeof after !== "string" || after.length > 2048)) return res.status(400).end();
   try {
@@ -24,7 +29,8 @@ export default async function artifacts(req: NextApiRequest, res: NextApiRespons
           pageInfo {hasNextPage endCursor}
         }
       }`, {owner: auth.userSub, after: after ?? null, role:tab === "uploads" ? "user" : "assistant"});
-    return res.json({items:page.nodes.flatMap(tab === "uploads" ? messageUploads : messageArtifacts), after:page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null});
+    const items = page.nodes.flatMap(tab === "uploads" ? messageUploads : messageArtifacts);
+    return res.json({items:kinds.size ? items.filter(item => kinds.has(item.kind)) : items, after:page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null});
   } catch {
     return res.status(502).json({error:"Could not load artifacts."});
   }
