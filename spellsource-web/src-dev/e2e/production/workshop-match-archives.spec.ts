@@ -89,6 +89,17 @@ test("constructed and multi-position replies archive the exact game's private re
   for(const label of ["First saved position","Second saved position"]) {
     const {snapshot}=await project(request,owner.token,{...setup,operation:"save_snapshot",sessionId:session.id,snapshotLabel:label});
     snapshots.push(snapshot);
+    if (snapshots.length===1) {
+      const state=()=>project(request,owner.token,{operation:"match_state",sessionId:session.id});
+      await expect.poll(async()=>((await state()).match.actions?.all ?? []).length,{timeout:20_000}).toBeGreaterThan(0);
+      const actions=(await state()).match.actions.all as {action:number;actionType:string}[];
+      const chosen=actions.find(a=>a.actionType==="END_TURN") ?? actions[0];
+      await project(request,owner.token,{operation:"match_action",sessionId:session.id,actionIndex:chosen.action});
+      const snapshotReplay=await query(request,owner.token,
+        "query($p:UUID!,$s:UUID!){text:workshopReplayText(matchProject:$p,savedSnapshot:$s)}",{p:p.id,s:snapshot.id});
+      const count=JSON.parse(snapshotReplay.text).actions?.length ?? 0;
+      await expect.poll(async()=>JSON.parse((await replay(session.id,"draft"))!).actions?.length ?? 0,{timeout:20_000}).toBeGreaterThan(count);
+    }
   }
   await append(listMsg,[{type:"tool-result",toolName:"manage_game_session",toolCallId:listTool,
     output:{structured:{kind:"data-snapshotsList",operation:"list_snapshots",snapshots:[...snapshots,snapshots[0]]}}}]);
