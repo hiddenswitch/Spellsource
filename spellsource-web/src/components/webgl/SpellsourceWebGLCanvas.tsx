@@ -644,6 +644,25 @@ export interface BattlefieldAuthoringProps {
 /**
  * Simple, non-configured board/match wrapper around `<SpellsourceWebGLCanvas />`.
  */
+function snapshotHandMounted(bridge: UnityBridgeController, expectedCount: number) {
+  if (!expectedCount) return true;
+  const hand = (window as Window & {__spellsourceHandLayout?: {count: number; right: number; width: number}}).__spellsourceHandLayout;
+  if (hand?.count === expectedCount && hand.right > hand.width / 2) return true;
+  // The tucked touch hand has hit regions even when it has no desktop layout report.
+  bridge.dispatchCommand({action: "get_ui_targets"});
+  const raw = window.__lastUnityWebComponentBridgeEvent;
+  let result;
+  try {
+    result = typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(result?.uiTargets)) return false;
+  const cards = result.uiTargets.filter((target: {parentName: string; fx: number; fy: number}) =>
+    target.parentName.endsWith("/Hand") && target.fx > 0 && target.fx < 1 && target.fy > 0 && target.fy < 1);
+  return cards.length === expectedCount;
+}
+
 export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
@@ -779,9 +798,7 @@ export const BattlefieldAuthoring = forwardRef<
         bridge.attachUnityInstance(instance, {markReadyImmediately: true});
       }
       if (state.currentRoute !== battlefieldRoute) return;
-      const hand = (window as Window & {__spellsourceHandLayout?: {count: number; left: number; right: number; width: number}}).__spellsourceHandLayout;
-      const projected = hand?.count === state.localPlayer.handCount && hand.right > hand.width / 2;
-      if (projected) {
+      if (snapshotHandMounted(bridge, state.localPlayer.handCount)) {
         stableSince ||= Date.now();
         if (Date.now() - stableSince > 2200) window.clearInterval(timer);
         return;
