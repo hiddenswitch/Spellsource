@@ -31,7 +31,11 @@ DECLARE
 BEGIN
   SELECT m.* INTO STRICT msg FROM spellsource.authoring_chat_messages m
     WHERE m.id=target_message AND m.thread_id=target_thread AND m.author_sub=actor
-      AND m.role='assistant' AND m.status='COMPLETE' FOR UPDATE;
+      AND m.role='assistant' AND m.status='COMPLETE'
+      AND EXISTS (SELECT FROM spellsource.authoring_projects p WHERE p.id=m.project_id AND
+        (p.owner_sub=actor OR EXISTS (SELECT FROM spellsource.authoring_project_members member
+          WHERE member.project_id=p.id AND member.user_sub=actor AND member.role IN ('OWNER','EDITOR'))))
+    FOR UPDATE;
   SELECT coalesce(part#>'{output,structured,matchSetup}',part#>'{output,matchSetup}') INTO STRICT setup
     FROM jsonb_array_elements(msg.parts_json) part WHERE part->>'toolCallId'=tool_call;
   IF setup->>'kind' IS DISTINCT FROM 'constructed' OR coalesce(setup->>'queueId',selected_queue) IS DISTINCT FROM selected_queue
@@ -142,6 +146,8 @@ WITH previous AS (
     CROSS JOIN LATERAL jsonb_array_elements(m.parts_json) part
     CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(part->'workshopMatchSessionIds')='array'
       THEN part->'workshopMatchSessionIds' ELSE '[]' END) sessions(session_id)
+  JOIN spellsource.authoring_live_sessions game ON game.id::text=sessions.session_id
+    AND game.project_id=m.project_id AND game.owner_sub=m.author_sub
   WHERE m.role='assistant' AND part ? 'toolCallId'
   ORDER BY session_id,m.created_at,m.id
 )
