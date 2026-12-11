@@ -1,12 +1,15 @@
 import {uploadedFile, uploadUrl} from "./authoring-uploads";
 
+export const artifactKinds = ["Artwork", "Card", "Class", "Deck", "Effect", "Match", "Palette", "Script", "Snapshot"] as const;
+export type ArtifactKind = typeof artifactKinds[number];
+
 export interface WorkshopSourceMessage {
   id?:string; projectId:string; threadId:string; authorSub?:string; role?:string; partsJson:unknown;
 }
 export interface WorkshopArtifact {
   messageId: string;
   id: string;
-  kind: "Artwork" | "Card" | "Effect" | "Deck" | "Palette" | "Class" | "Script" | "Snapshot" | "Upload" | "Match";
+  kind: ArtifactKind | "Upload";
   title: string;
   projectId: string;
   threadId: string;

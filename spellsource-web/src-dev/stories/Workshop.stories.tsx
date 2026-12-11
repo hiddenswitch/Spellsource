@@ -1,6 +1,6 @@
 import React from "react";
 import type {Meta, StoryObj} from "@storybook/nextjs-vite";
-import {userEvent, within} from "storybook/test";
+import {expect, userEvent, within} from "storybook/test";
 import CardPreview from "../../src/components/authoring/LargeCardPreview";
 import DeckReplies, {CardResults} from "../../src/components/authoring/DeckReply";
 import {ArtworkReply} from "../../src/components/authoring/ArtworkReply";
@@ -44,7 +44,23 @@ export const Folders: Story={render:()=> <Sidebar threads={threads} activeThread
 export const ClosedFolder: Story={...Folders,play:async({canvasElement})=>{
   await userEvent.click(await within(canvasElement).findByRole("button",{name:"Archivist Workshop"}));
 }};
-export const Artifacts: Story={render:()=> <ArtifactSidebar onReference={()=>{}} onClose={()=>{}}/>};
+export const Artifacts: Story={render:()=> <div style={{position:"relative",display:"flex",width:"min(280px,100%)",height:"min(600px,90dvh)"}}>
+  <ArtifactSidebar onReference={()=>{}} onClose={()=>{}}/>
+</div>};
+export const FilteredArtifacts: Story={...Artifacts,play:async({canvasElement})=>{
+  const canvas = within(canvasElement);
+  const filter = canvas.getByRole("button",{name:"Filter by artifact type"});
+  await userEvent.click(filter);
+  await userEvent.click(canvas.getByRole("checkbox",{name:"Decks"}));
+  await canvas.findByRole("button",{name:"Reference Archivist starter in chat"});
+  await expect(canvas.queryByRole("button",{name:"Reference Beruel in chat"})).toBeNull();
+  await userEvent.click(canvas.getByRole("checkbox",{name:"Cards"}));
+  await canvas.findByRole("button",{name:"Reference Index Spark in chat"});
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(canvas.getByRole("button",{name:"Show more"}));
+  await canvas.findByRole("button",{name:"Reference Archivist starter in chat"});
+  await userEvent.click(filter);
+}};
 export const Uploads: Story={...Artifacts,play:async({canvasElement})=>{
   const canvas=within(canvasElement);
   await userEvent.click(await canvas.findByRole("tab",{name:"Uploads"}));
