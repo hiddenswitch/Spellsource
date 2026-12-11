@@ -79,6 +79,14 @@ class PublishedDiscoverIntegrationTests extends FrameworkTestBase {
 					""").execute(Tuple.of(IMPACT, initialVersion, project))).iterator().next().getJsonObject(0);
 			assertFalse(playableModule.containsKey("source"));
 			assertFalse(playableModule.getString("base64Payload").isEmpty());
+			var anonymous = await(Environment.transactionPool().withTransaction(conn ->
+					conn.query("set local role spellsource_authoring_app").execute().compose(ignored ->
+							conn.preparedQuery("""
+									select (spellsource.get_shared_authoring_card($1,$2)).project_id,
+									       has_table_privilege(current_user,'spellsource.authoring_playable_content','SELECT')
+									""").execute(Tuple.of(project, IMPACT))))).iterator().next();
+			assertNull(anonymous.getUUID(0), "The play-only project does not expose its draft or author source");
+			assertFalse(anonymous.getBoolean(1), "The authoring app role cannot read archived executable payloads");
 
 			// The live game is parked at its first action while another publisher commits.
 			publishMinion(owner, second);
