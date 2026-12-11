@@ -90,7 +90,9 @@ function PixelGridPreview({size}: {size:number}) {
   },[player,size]);
   return <div style={{position:"relative"}}>
     <NativeViewport message={study} onReady={setPlayer}/>
-    <output data-source-size={size} style={{maxWidth:"100%",position:"absolute",top:4,right:4,pointerEvents:"none",background:"#19172a",color:"#fff",padding:"3px 6px",fontSize:12}}>
+    <output data-source-size={size} style={{position:"absolute",top:4,left:"50%",transform:"translateX(-50%)",width:"max-content",
+      maxWidth:"calc(100% - 100px)",boxSizing:"border-box",pointerEvents:"none",background:"#19172a",color:"#fff",
+      padding:"3px 6px",font:"12px/1.3 system-ui, sans-serif",textAlign:"center"}}>
       {size} × {size} source px · 2 × 2 source-pixel center · {measurement}
     </output>
   </div>;
