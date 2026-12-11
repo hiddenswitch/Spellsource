@@ -22,8 +22,10 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
 
     try {
       const graphql = await watchGraphQL(page);
-      await page.goto("/game");
+      const candidate = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
+      await page.goto(candidate ? "/game?buildId=" + encodeURIComponent(candidate) : "/game");
       await waitForClient(page);
+      if (candidate) await expect(page.locator("html")).toHaveAttribute("data-webgl-build", candidate);
       // Wait for Unity's initial configuration + card catalogue sync so we do not tear down an in-flight GetCards request
       await graphql.waitFor("configuration", 45_000);
       await graphql.waitFor("cards", 90_000);
