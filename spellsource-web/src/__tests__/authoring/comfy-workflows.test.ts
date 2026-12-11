@@ -26,7 +26,7 @@ it("lists the models and describes the choices of a node", () => {
 });
 
 it.each(["EvalPython_1_1", "LoadImageFromURL", "SaveImagesResponse", "SaveImage", "LoadImageOutput", "UriFormat", "OpenAILanguageModelLoader",
-  "OpenModelState", "Painter", "StringFormat", "constructor"])("refuses %s", name => {
+  "OpenModelState", "Painter", "StringFormat", "StartLoop", "EndLoop", "LoopIteration", "Regex", "RegexReplace", "PixelArtPaletteDecode", "constructor"])("refuses %s", name => {
   const info = Object.hasOwn(catalogue, name) ? catalogue[name] : {};
   if (name !== "constructor") expect(nodeAllowed(name, info)).toBe(false);
   const { workflow, outputs } = starter("ideogram-4");

@@ -30,8 +30,11 @@ const MODEL_LOADERS = new Set(["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoa
 // Code execution, network and language-model endpoints, unbounded loops, and downloads.
 const DENIED_MODULES = /\.nodes_(eval|open_api|openai|api|language|remote_language|ideogram|loop|webcam|cosmos_upsampling|wan_prompt_expander)$/;
 // Reading or writing files, and anything that keeps state on the worker.
-const DENIED_NAMES = /load|save|train|dataset|ur[il]|webcam|preview|upload|download|record|modelstate|evalpython/i;
-const DENIED_NODES = new Set(["Painter", "GLSLShader", "StringFormat"]);
+// Loops and regular expressions can also occupy a worker without end. Many nodes report no module, so names decide too.
+const DENIED_NAMES = /load|save|train|dataset|ur[il]|webcam|preview|upload|download|record|modelstate|evalpython|loop|regex/i;
+// A text input that names a file or address, whatever the node calls itself.
+const LOCATION_INPUT = /(^|_)(path|file|filename|folder|dir|directory|url|uri|decoder|checkpoint)s?$/i;
+const DENIED_NODES = new Set(["Painter", "GLSLShader", "StringFormat", "TorchCompileModel", "QuantizeModel", "MultiGPU_WorkUnits"]);
 
 const PIXEL_FIXERS = new Set(["PixelArtFixSprite", "PixelArtSnapAndKeySprite"]);
 const PIXEL_MODEL = /flux3-pixel/i;
@@ -41,7 +44,8 @@ const MAX_NODES = 100;
 export function nodeAllowed(name: string, info: ComfyNodeInfo): boolean {
   if (MODEL_LOADERS.has(name)) return true;
   return !(info.api_node || info.output_node || DENIED_NODES.has(name) || DENIED_NAMES.test(name) ||
-    DENIED_MODULES.test(info.python_module ?? ""));
+    DENIED_MODULES.test(info.python_module ?? "") ||
+    Object.entries({ ...info.input?.required, ...info.input?.optional }).some(([input, spec]) => spec[0] === "STRING" && LOCATION_INPUT.test(input)));
 }
 
 const isLink = (value: unknown): value is [string, number] =>
