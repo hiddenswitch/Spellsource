@@ -1,3 +1,4 @@
+import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
 import sandboxRuntime from "../sandbox-runtime.json";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
@@ -2749,6 +2750,11 @@ export class SpellsourceToolCore {
     return { summaryText: "Saved palette " + input.name, structured: {palettes: [data.saveAuthorPalette.json]} };
   }
 
+  async runWorkspaceGradle(input: z.input<typeof workspaceGradleInput>) {
+    const result = await this.ctx.sandboxClient.runWorkspaceGradle(input);
+    return {summaryText: result.exitCode === 0 ? "Gradle build completed." : "Gradle build failed.", structured: result};
+  }
+
   async runWorkspacePython(input: z.input<typeof workspacePythonInput>) {
     const result = await this.ctx.sandboxClient.runWorkspacePython(input);
     return {summaryText: result.exitCode === 0 ? "Workspace code completed." : "Workspace code failed.", structured: result};
@@ -3091,6 +3097,11 @@ export class SpellsourceToolCore {
         zodSchema: authorPaletteInputSchema,
         jsonSchema: buildJsonSchema(authorPaletteInputSchema),
         execute: (input) => this.authorPalette(input),
+      }),
+      defineToolDescriptor({
+        name: "run_workspace_gradle", description: workspaceGradleDescription,
+        zodSchema: workspaceGradleInput, jsonSchema: buildJsonSchema(workspaceGradleInput),
+        execute: input => this.runWorkspaceGradle(input),
       }),
       defineToolDescriptor({
         name: "run_workspace_python", description: workspacePythonDescription,

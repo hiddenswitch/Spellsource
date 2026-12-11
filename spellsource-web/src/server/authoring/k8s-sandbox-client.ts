@@ -1,3 +1,4 @@
+import {workspaceGradleInput, workspaceGradleRunner} from "./workspace-gradle";
 import sandboxRuntime from "./sandbox-runtime.json";
 import {workspacePythonRunner, workspacePythonInput} from "./workspace-python";
 import fs from "fs";
@@ -329,7 +330,8 @@ export class KubernetesAuthoringSandboxClient {
     podName: string,
     tenantToken: string,
     cmd: string[],
-    stdinLine: string
+    stdinLine: string,
+    timeoutMs = 30_000
   ): Promise<string> {
     const origin = this.getApiServerOrigin().replace(/^http/, "ws");
     const query = new URLSearchParams();
@@ -359,8 +361,8 @@ export class KubernetesAuthoringSandboxClient {
 
       const timeout = setTimeout(() => {
         ws.terminate();
-        reject(new Error("Sandbox pods/exec timed out after 30s"));
-      }, 30_000);
+        reject(new Error(`Sandbox pods/exec timed out after ${timeoutMs / 1000}s`));
+      }, timeoutMs);
 
       ws.on("open", () => {
         // Channel 0 = stdin in Kubernetes v4.channel.k8s.io exec protocol
@@ -937,15 +939,26 @@ export class KubernetesAuthoringSandboxClient {
     };
   }
 
-  async runWorkspacePython(input: {code: string}) {
-    const {code} = workspacePythonInput.parse(input);
-    if (!this.isKubernetesMode()) throw new Error("A tenant coding workspace is required to run Python.");
+  private async runWorkspaceCommand(runner: string, input: object, timeoutMs?: number) {
+    if (!this.isKubernetesMode()) throw new Error("A tenant coding workspace is required.");
     const namespace = authoringSandboxNamespace();
     const token = this.getSandboxClientBearerToken();
     const pod = await this.ensureSandboxReady(namespace, projectSandboxName(this.userSub, this.projectId), token);
     const line = await this.execInSandboxPod(namespace, pod, token,
-      ["python3", "-I", "-c", workspacePythonRunner], JSON.stringify({code}));
-    return JSON.parse(line) as {exitCode: number; timedOut: boolean; output: string; truncated: boolean};
+      ["python3", "-I", "-c", runner], JSON.stringify(input), timeoutMs);
+    return JSON.parse(line);
+  }
+
+  async runWorkspacePython(input: {code: string}) {
+    return this.runWorkspaceCommand(workspacePythonRunner, workspacePythonInput.parse(input)) as Promise<{
+      exitCode: number; timedOut: boolean; output: string; truncated: boolean;
+    }>;
+  }
+
+  async runWorkspaceGradle(input: {tasks: string[]; testFilter?: string}) {
+    return this.runWorkspaceCommand(workspaceGradleRunner, workspaceGradleInput.parse(input), 260_000) as Promise<{
+      exitCode: number; timedOut: boolean; output: string; truncated: boolean; logPath: string;
+    }>;
   }
 
   async callInPodArtMcpTool<T = Record<string, unknown>>(

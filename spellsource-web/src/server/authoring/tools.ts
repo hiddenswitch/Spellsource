@@ -1,3 +1,4 @@
+import {workspaceGradleInput} from "./workspace-gradle";
 import {workspacePythonInput} from "./workspace-python";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema } from "./workshop-artifact-tools";
 import { uploadedFile, uploadMediaTypes } from "../../lib/authoring-uploads";
@@ -487,6 +488,12 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       inputSchema: readWorkshopArtifactInputSchema,
       execute: async input => unwrapToolOutput(await core.readWorkshop(input)),
       toModelOutput: formatArtifactOutput,
+    }),
+    run_workspace_gradle: tool({
+      description: byName.get("run_workspace_gradle")!,
+      inputSchema: workspaceGradleInput,
+      execute: async input => unwrapToolOutput(await core.runWorkspaceGradle(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     run_workspace_python: tool({
       description: byName.get("run_workspace_python")!,

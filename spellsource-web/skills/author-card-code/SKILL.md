@@ -12,3 +12,5 @@ Use compile_card_script to compile and bind the exported handler on the target c
 Report the actual result and saved revision. When the designer asks to play, call manage_game_session with operation start_match and the requested scenario. The session result renders as a playable reply. Leave publication to the designer.
 
 Use `run_workspace_python` for design briefs, CSVs and JSON. Read the upload paths supplied with the turn. Save reusable derived files in `/workspace/artifacts`, using distinct filenames for independent work, and return their paths for subsequent tool calls. These are private working files. Publishing a card or sharing a project is a separate operation.
+
+The workspace mounts the public compiler checkout at `/workspace/spellsource`. Read source files there directly. To edit and run Java, first call `run_workspace_gradle` with `tasks: ["help"]` to prepare the private copy at `/workspace/java-project`. Edit that copy, run the appropriate project task and optional test filter, and keep the returned build-log path. Gradle runs offline against the shared dependency cache. Save work you want to reuse in `/workspace/artifacts`.

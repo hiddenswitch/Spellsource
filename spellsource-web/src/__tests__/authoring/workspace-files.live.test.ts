@@ -1,11 +1,59 @@
 /** @jest-environment node */
 import {randomUUID} from "node:crypto";
+import sandboxRuntime from "../../server/authoring/sandbox-runtime.json";
 import {KubernetesAuthoringSandboxClient} from "../../server/authoring/k8s-sandbox-client";
 import {userUploadStore} from "../../server/authoring/user-files";
 
 const live = process.env.TEST_WORKSPACE_FILES_LIVE === "1" ? describe : describe.skip;
 
 live("SeaweedFS STS objects and tenant coding workspaces", () => {
+  const gradleTest = process.env.TEST_WORKSPACE_GRADLE_LIVE === "1" ? it : it.skip;
+  gradleTest("reads the mounted compiler source and builds an edited copy offline with the shared Gradle cache", async () => {
+    const token = process.env.WORKSPACE_TEST_TOKEN_A;
+    if (!token) throw new Error("Supply a signed test-account token.");
+    const {sub} = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+    const projectId = "java-" + randomUUID();
+    const {createAuthoringAgentTools} = await import("../../server/authoring/tools");
+    const sandboxClient = new KubernetesAuthoringSandboxClient({userSub: sub, projectId, idleShutdownSeconds: 600});
+    const tools = createAuthoringAgentTools({userSub: sub, projectId, sandboxClient} as Parameters<typeof createAuthoringAgentTools>[0]);
+    const ctx = {toolCallId:"java-proof", messages:[], context:{}};
+    const python = (code: string) => tools.run_workspace_python.execute!({code}, ctx);
+    const gradle = (tasks: string[]) => tools.run_workspace_gradle.execute!({tasks}, ctx);
+    const source = await python([
+      "import os",
+      "from pathlib import Path",
+      "root = Path('/workspace/spellsource')",
+      "assert os.statvfs(root).f_flag & os.ST_RDONLY",
+      "assert (root / '.git/HEAD').is_file()",
+      "print((root / 'spellsource-game/src/main/java/net/demilich/metastone/game/spells/DiscoverDrawSpell.java').read_text().count('class DiscoverDrawSpell'))",
+    ].join("\n"));
+    expect(source).toMatchObject({exitCode:0, output:"1\n"});
+    expect(await gradle(["help"])).toMatchObject({exitCode:0, timedOut:false});
+    const revisions = await python([
+      "import subprocess",
+      "for root in ['/workspace/spellsource','/workspace/java-project']:",
+      "    print(subprocess.check_output(['git','-C',root,'rev-parse','HEAD'],text=True).strip())",
+    ].join("\n"));
+    expect(revisions).toMatchObject({exitCode:0, output:(sandboxRuntime.sourceRevision + "\n").repeat(2)});
+    const sample = "spellsource-game/src/main/java/workshop/WorkshopCompileProof.java";
+    expect(await python([
+      "from pathlib import Path",
+      "p = Path('/workspace/java-project') / " + JSON.stringify(sample),
+      "p.parent.mkdir(parents=True, exist_ok=True)",
+      "p.write_text('package workshop; public class WorkshopCompileProof {}')",
+      "print((Path('/workspace/spellsource') / " + JSON.stringify(sample) + ").exists())",
+    ].join("\n"))).toMatchObject({exitCode:0, output:"False\n"});
+    const compiled = await gradle([":spellsource-game:compileJava"]) as {exitCode:number; timedOut:boolean; logPath:string; output:string};
+    if (compiled.exitCode !== 0) throw new Error(compiled.output);
+    expect(compiled).toMatchObject({exitCode:0, timedOut:false, logPath:expect.stringMatching(/^\/workspace\/artifacts\/gradle\//)});
+    expect(await python([
+      "from pathlib import Path",
+      "root = Path('/workspace/java-project')",
+      "assert next(root.rglob('WorkshopCompileProof.class')).read_bytes()[:4] == bytes.fromhex('cafebabe')",
+      "print('BUILD SUCCESSFUL' in Path(" + JSON.stringify(compiled.logPath) + ").read_text())",
+    ].join("\n"))).toMatchObject({exitCode:0, output:"True\n"});
+  }, 650_000);
+
   it("organizes uploads, reopens the results and image from a new pod, and excludes another designer", async () => {
     const [owner, other] = ["A", "B"].map(suffix => {
       const token = process.env["WORKSPACE_TEST_TOKEN_" + suffix];
