@@ -124,7 +124,9 @@ async function queryEngineSource(operation: "read" | "search", params: Record<st
   url.search = new URLSearchParams({ ...params, commit }).toString();
   const response = await fetch(url, { signal: AbortSignal.timeout(30000), redirect: "error" });
   if (!response.ok) throw new Error(`Engine source ${operation} failed (HTTP ${response.status}) at ${commit}`);
-  return { summaryText: `Engine source at ${commit}`, structured: { commit, result: await response.json() } };
+  const result = await response.json();
+  const exactCommit = commit === "develop" ? result[0]?.commit : commit;
+  return { summaryText: exactCommit ? `Engine source at ${exactCommit}` : "No matching source", structured: { commit: exactCommit ?? null, result } };
 }
 
 async function generatedArtBytes(sha256: string): Promise<string> {
@@ -261,7 +263,10 @@ export const authorPaletteInputSchema = z.object({
   preferred: z.boolean().optional(),
 });
 
-export const searchSourceInputSchema = z.object({ query: z.string().trim().min(1).max(1000) });
+export const searchSourceInputSchema = z.object({
+  query: z.string().trim().min(1).max(1000),
+  revision: z.enum(["compiler", "develop"]).default("compiler").describe("Use compiler for executable mechanics, or develop for the latest indexed documentation and examples."),
+});
 
 export const readSourceInputSchema = z.object({ path: z.string().min(1).max(500), start: z.number().int().positive().default(1),
   commit: z.string().regex(/^[0-9a-f]{40}$/).optional().describe("The exact commit returned by search_spellsource.") });
@@ -2765,7 +2770,7 @@ export class SpellsourceToolCore {
 
   async searchSource(raw: z.input<typeof searchSourceInputSchema>) {
     const input = searchSourceInputSchema.parse(raw);
-    return queryEngineSource("search", {q: input.query});
+    return queryEngineSource("search", {q: input.query}, input.revision === "develop" ? "develop" : undefined);
   }
 
   async readSource(raw: z.input<typeof readSourceInputSchema>) {
