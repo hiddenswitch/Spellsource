@@ -114,7 +114,7 @@ CREATE TRIGGER workshop_queue_checkpoint AFTER UPDATE OF trace ON spellsource.ga
 
 CREATE FUNCTION spellsource.workshop_queue_game(archive uuid) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path=pg_catalog AS $$
-  SELECT game_id::text FROM spellsource.workshop_constructed_matches WHERE id=archive AND owner_sub=auth.subject()
+  SELECT game_id::text FROM spellsource.workshop_constructed_matches WHERE id=archive AND owner_sub=auth.subject() AND latest_trace ? 'seed'
 $$;
 REVOKE ALL ON FUNCTION spellsource.workshop_queue_game(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION spellsource.workshop_queue_game(uuid) TO website,spellsource_authoring_app,admin;
@@ -205,7 +205,7 @@ GRANT EXECUTE ON FUNCTION spellsource.record_workshop_position(uuid,uuid,text,uu
 CREATE FUNCTION spellsource.recover_workshop_queue_seat(target_message uuid, tool_call text, active_game text)
 RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   SELECT a.id FROM spellsource.workshop_constructed_matches a
-    WHERE a.owner_sub=auth.subject() AND a.message_id=target_message AND a.tool_call=$2 AND a.game_id::text=active_game
+    WHERE a.owner_sub=auth.subject() AND a.message_id=target_message AND a.tool_call=$2 AND a.game_id::text=active_game AND a.latest_trace ? 'seed'
 $$;
 REVOKE ALL ON FUNCTION spellsource.recover_workshop_queue_seat(uuid,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION spellsource.recover_workshop_queue_seat(uuid,text,text) TO website,spellsource_authoring_app,admin;
