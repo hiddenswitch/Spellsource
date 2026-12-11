@@ -62,3 +62,22 @@ test("Play waits for the exact owner-scoped setup to finish saving and rejects a
   await expect(awaitMatchSetup(client,"owner",{...origin,toolCallId:"another-call"})).rejects.toThrow("saved reply");
   await expect(recordMatchOrigin(client,"game",origin)).rejects.toThrow("could not be saved");
 });
+
+test("match sources resolve a selected saved position against the owned assistant message", async () => {
+  const {awaitMatchSetup}=await import("../../server/authoring/match-receipt");
+  const scope={projectId:"project",threadId:"thread",toolCallId:"play"};
+  const session={originSnapshotId:"first",projectId:"project"};
+  const sources=[
+    {kind:"data-snapshotsList",operation:"list_snapshots",snapshots:[{id:"first"},{id:"second"},{id:"first"}]},
+    {kind:"data-snapshotSaved",snapshot:{id:"first"}},
+    {kind:"data-liveSession",session},
+  ];
+  for (const output of sources) {
+    const message={id:"exact-message",projectId:"project",threadId:"thread",role:"assistant",status:"COMPLETE",authorSub:"owner",
+      partsJson:[{toolCallId:"play",output:{structured:output}}]};
+    const client={getThreadMessages:async()=>[message]} as unknown as AuthoringGraphQLDataClient;
+    expect(await awaitMatchSetup(client,"owner",{...scope,fromSnapshotId:"first"})).toBe(message.id);
+    await expect(awaitMatchSetup(client,"owner",{...scope,fromSnapshotId:"absent"})).rejects.toThrow("saved reply");
+    await expect(awaitMatchSetup(client,"other",{...scope,fromSnapshotId:"first"})).rejects.toThrow("saved reply");
+  }
+});

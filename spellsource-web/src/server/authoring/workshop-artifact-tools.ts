@@ -140,7 +140,12 @@ function selectedDetail(item: WorkshopArtifact, row: Row): Dict {
     return { ...primitives(script, ["moduleId", "language", "artifactKind", "sha256"]),
       ...primitives(script, ["source"], 10000), exportedEntryPoints: strings(script.exportedEntryPoints, 24) };
   }
-  if (item.kind === "Match") return { sessionId: JSON.parse(item.id)[2] };
+  if (item.kind === "Match") {
+    const sessionId = JSON.parse(item.id)[2];
+    const fromSnapshotId = dict(part.workshopMatchPositions)[sessionId];
+    return {sessionId, ...(typeof fromSnapshotId === "string" ? {fromSnapshotId} : {}),
+      ...(dict(data.matchSetup).kind === "constructed" ? {matchKind:"constructed"} : {})};
+  }
   if (item.kind === "Snapshot") {
     const snapshot = dict(data.snapshot);
     return primitives(snapshot, ["id", "label", "pinnedRevisionId", "sourceSessionId", "contentVersion", "turnNumber", "createdAt"]);
@@ -210,13 +215,17 @@ export async function materializeWorkshopArtifact(client: Client, owner: string,
     let json = JSON.stringify(detail, null, 2);
     if (artifact.kind === "Match" || artifact.kind === "Snapshot") {
       const projectId = artifact.projectId;
-      const session = await authorizedSession(client,owner,projectId,detail.sessionId ?? detail.sourceSessionId);
-      if (artifact.kind === "Match" && !session) throw new Error("Match unavailable.");
-      const {workshopReplayText} = await client.executeGraphQL<{workshopReplayText:string|null}>(
+      const constructed = artifact.kind === "Match" && detail.matchKind === "constructed";
+      const session = constructed ? null : await authorizedSession(client,owner,projectId,detail.sessionId ?? detail.sourceSessionId);
+      if (artifact.kind === "Match" && !session && !constructed) throw new Error("Match unavailable.");
+      const {workshopReplayText} = constructed ? await client.executeGraphQL<{workshopReplayText:string|null}>(
+        "query ConstructedReplay($project:UUID!,$archive:UUID!){workshopReplayText:workshopConstructedReplay(matchProject:$project,archive:$archive)}",
+        {project:projectId,archive:detail.sessionId}) : await client.executeGraphQL<{workshopReplayText:string|null}>(
         "query ArtifactReplay($project:UUID!,$session:UUID,$snapshot:UUID){workshopReplayText(matchProject:$project,matchSession:$session,savedSnapshot:$snapshot)}",
         {project:projectId,session:session?.id ?? null,snapshot:artifact.kind === "Snapshot" ? detail.id : null});
       if (!workshopReplayText) throw new Error("A saved replay is unavailable for this match.");
-      const spans = session ? await readWorkshopMatchSpans(session.id,accessToken) : [];
+      const traceSession = constructed ? String(detail.sessionId) : session?.id;
+      const spans = traceSession ? await readWorkshopMatchSpans(traceSession,accessToken) : [];
       // PostgreSQL returns an authorized JSON object as text; re-serializing it would round a 64-bit replay seed.
       json = '{"artifact":'+JSON.stringify(detail)+',"replay":'+workshopReplayText+
         ',"telemetry":'+JSON.stringify({service:"spellsource-workshop",spans})+'}';

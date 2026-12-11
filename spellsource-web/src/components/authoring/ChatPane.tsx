@@ -349,7 +349,7 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
 
       <div className={navigation.column}>
         {header}
-        <MatchPlayerProvider scope={effectiveThreadId}><SavedConversation
+        <MatchPlayerProvider scope={effectiveThreadId} projectId={props.projectId}><SavedConversation
           key={effectiveThreadId}
           {...props}
           threadId={effectiveThreadId}
