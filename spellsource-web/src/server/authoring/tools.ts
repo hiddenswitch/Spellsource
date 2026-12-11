@@ -466,7 +466,9 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         if ((input.operation === "save_snapshot" || input.operation === "share_snapshot") && !input.fromSnapshotId && !input.sessionId) {
           input = { ...input, sessionId: "active" };
         }
-        return chatSessionResult(unwrapToolOutput(await core.manageGameSession({ ...input, includeBoardDiagram: false })));
+        const output = chatSessionResult(unwrapToolOutput(await core.manageGameSession({ ...input, includeBoardDiagram: false })));
+        return output && typeof output === "object" && !Array.isArray(output)
+          ? {...output,sourceMessageId:ctx.assistantMessageId} : output;
       },
       toModelOutput: formatToolResultForModel,
     }),

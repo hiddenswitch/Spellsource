@@ -84,8 +84,9 @@ export async function awaitMatchSetup(client: AuthoringGraphQLDataClient, userSu
   if (!id) {
     // Previously saved tool results predate sourceMessageId.
     const rows = (await client.getThreadMessages(origin.threadId)).filter(owned);
-    const saved = rows.find(row => row.status === "COMPLETE" && hasMatchSetup(row,origin));
-    if (saved) return saved.id;
+    const saved = rows.filter(row => row.status === "COMPLETE" && hasMatchSetup(row,origin));
+    if (saved.length === 1) return saved[0].id;
+    if (saved.length > 1) throw new MatchOriginError("Open the original message to start this match.");
     id = rows.reverse().find(row => row.status === "STREAMING")?.id;
   }
   const expires = Date.now() + 20_000;

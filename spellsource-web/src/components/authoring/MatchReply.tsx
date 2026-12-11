@@ -110,7 +110,13 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     const operation = setup.kind === "shared-card" ? "start_shared_match"
       : setup.kind === "shared-snapshot" ? "play_snapshot"
       : setup.kind === "constructed" ? "start_constructed_bot_match" : "start_match";
-    const origin = !shared && reply.toolCallId && scope ? {threadId:scope, toolCallId:reply.toolCallId, projectId:setup.projectId ?? projectId, sourceMessageId:setup.sourceMessageId, fromSnapshotId:setup.kind === "constructed" ? undefined : setup.fromSnapshotId} : {};
+    const messageId = slots.current.get(key)?.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
+    const persistedMessageId = messageId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(messageId) ? messageId : undefined;
+    const origin = !shared && reply.toolCallId && scope ? {
+      threadId:scope, toolCallId:reply.toolCallId, projectId:setup.projectId ?? projectId,
+      sourceMessageId:setup.sourceMessageId ?? persistedMessageId,
+      fromSnapshotId:setup.kind === "constructed" ? undefined : setup.fromSnapshotId,
+    } : {};
     try {
       const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
         method: "POST", headers: {"Content-Type":"application/json"}, signal: controller.signal,
