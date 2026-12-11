@@ -53,7 +53,7 @@ function handWithGrid(size: number) {
 function PixelGridPreview({size}: {size:number}) {
   const study = React.useMemo(()=>handWithGrid(size), [size]);
   const [player, setPlayer] = React.useState<SpellsourceWebGLCanvasHandle>();
-  const [measurement, setMeasurement] = React.useState("");
+  const [measurement, setMeasurement] = React.useState<{size:number; caption:string}>();
   React.useEffect(()=>{
     const canvas = player?.getCanvas();
     if (!canvas || !player) return;
@@ -80,8 +80,8 @@ function PixelGridPreview({size}: {size:number}) {
         const center = measureGridCenter(canvas, context, target.xMin, target.xMax);
         if (center) readings.set(label, label+" "+center.w+" × "+center.h+" px");
       }
-      setMeasurement(width+" × "+height+" framebuffer px · "+
-        (readings.size ? [...readings.values()].sort().join(" · ") : "Reveal a grid card to measure its center."));
+      setMeasurement({size,caption:width+" × "+height+" framebuffer px · "+
+        (readings.size ? [...readings.values()].sort().join(" · ") : "Reveal a grid card to measure its center.")});
       if (readings.size<2) timer=window.setTimeout(schedule,1000);
     };
     const schedule = () => {
@@ -99,7 +99,7 @@ function PixelGridPreview({size}: {size:number}) {
     <output data-source-size={size} style={{position:"absolute",top:4,left:"50%",transform:"translateX(-50%)",width:"max-content",
       maxWidth:"calc(100% - 100px)",boxSizing:"border-box",pointerEvents:"none",background:"#19172a",color:"#fff",
       padding:"3px 6px",font:"12px/1.3 system-ui, sans-serif",textAlign:"center"}}>
-      {size} × {size} source px · 2 × 2 source-pixel center · {measurement}
+      {size} × {size} source px · 2 × 2 source-pixel center · {measurement?.size===size ? measurement.caption : ""}
     </output>
   </div>;
 }

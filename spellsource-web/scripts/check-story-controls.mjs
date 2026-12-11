@@ -68,6 +68,19 @@ async function checkOversizedGridClipping(page) {
   });
   assert.equal(targets.length,2);
   const {default:sharp} = await import("sharp");
+  // Unity loads assigned textures asynchronously. A previous frame can still
+  // be visible for a moment after the state reply acknowledges a size change.
+  const deadline = Date.now()+8000;
+  let missing;
+  do {
+    missing = await findUnpaintedGridCard(page,targets,sharp);
+    if (!missing) return;
+    await page.waitForTimeout(200);
+  } while (Date.now()<deadline);
+  assert.fail(missing);
+}
+
+async function findUnpaintedGridCard(page, targets, sharp) {
   const {data,info:{width,height,channels}} = await sharp(await page.locator("canvas").screenshot()).raw().toBuffer({resolveWithObject:true});
   const top = Math.floor(height - await page.evaluate(()=>window.__spellsourceHandLayout.top));
   for (const card of targets) {
@@ -87,6 +100,7 @@ async function checkOversizedGridClipping(page) {
       if (art) artRows++;
       if (ink) glyphRows++;
     }
-    assert.ok(artRows>20 && glyphRows>10,card.label+" contains both its art and text");
+    if (artRows<=20 || glyphRows<=10) return card.label+" has "+artRows+" artwork rows and "+glyphRows+" text rows";
   }
+  return undefined;
 }
