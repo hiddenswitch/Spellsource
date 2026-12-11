@@ -42,8 +42,7 @@ export async function renderCardFramePng(
   const image = await renderCardImage({ ...card, id: card.id ?? cardKey }, options.embeddedArtBase64Png ?? undefined);
   const width = options.width ?? CARD_IMAGE_WIDTH;
   const height = options.height ?? CARD_IMAGE_HEIGHT;
-  const resized = width === CARD_IMAGE_WIDTH && height === CARD_IMAGE_HEIGHT ? image :
-    await sharp(image).resize(width, height, {fit: "contain", background: "transparent"}).png().toBuffer();
+  const resized = await sharp(image).resize(width, height, {fit: "contain", kernel: "nearest", background: "transparent"}).png().toBuffer();
   return {base64Data: resized.toString("base64"), width, height, mimeType: "image/png"};
 }
 
