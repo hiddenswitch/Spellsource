@@ -5,11 +5,11 @@ import {useNativeControls} from "./native-controls";
 import screens from "./viewports.json";
 
 type NativePanel = "menu" | "graveyard" | "edgeTooltip" | "history";
-type NativeTarget = {name: string; label: string; parentName: string; fx: number; fy: number; yMax: number};
+type NativeTarget = {name: string; label: string; parentName: string; fx: number; fy: number; xMin:number; xMax:number; yMax: number};
 type NativeWindow = Window & {__lastUnityWebComponentBridgeEvent?: string | {uiTargets?: NativeTarget[]};
   __spellsourceHandLayout?: {width: number; height: number; count: number; right: number; hovered: number;
     bottom: number; top: number; expanded: boolean}};
-function uiTargets(handle: SpellsourceWebGLCanvasHandle) {
+export function uiTargets(handle: SpellsourceWebGLCanvasHandle) {
   handle.dispatchCommand({action: "get_ui_targets"});
   const raw = (window as NativeWindow).__lastUnityWebComponentBridgeEvent;
   return ((typeof raw === "string" ? JSON.parse(raw) : raw)?.uiTargets ?? []) as NativeTarget[];
@@ -33,7 +33,7 @@ function point(canvas: HTMLCanvasElement, fx: number, fy: number, click: boolean
 }
 type Props = {message: {gameState: {entities: unknown[]}}; panel?: NativePanel; cast?: {source: number; target?: number}} | {hierarchy: string};
 
-export function NativeViewport(props: Props) {
+export function NativeViewport(props: Props & {onReady?: (player: SpellsourceWebGLCanvasHandle) => void}) {
   const {screenSize,pointerMode} = useNativeControls();
   const preset = screenSize === "auto" ? undefined : screens[screenSize];
   const container = useRef<HTMLDivElement>(null);
@@ -120,7 +120,7 @@ export function NativeViewport(props: Props) {
         const hasHistoryCell = targets.some(target => target.parentName.includes("Power History") &&
           /^\d+ sourceLocal=(true|false) /i.test(target.name) &&
           target.fx >= 0 && target.fx <= 1 && target.fy >= 0 && target.fy <= 1);
-        const open = panel === "menu" ? targets.some(t => t.label === "RESUME") :
+        const open = panel === "menu" ? targets.some(t => t.label.toLowerCase() === "resume") :
           panel === "graveyard" ? targets.some(t => t.name.includes("Back") && t.parentName.includes("Dialog")) :
           panel === "edgeTooltip" ? (touch ? touchHand.some(t => t.fy < .55) : Boolean(layout?.hovered)) : hasHistoryCell;
         if (!open) {
@@ -147,11 +147,12 @@ export function NativeViewport(props: Props) {
           return;
         }
       }
+      props.onReady?.(handle);
       setReady(true);
       window.clearInterval(timer);
     }, 250);
     return () => window.clearInterval(timer);
-  }, [message, hierarchy, height, panel, pointerMode, screenSize, cast?.source, cast?.target]);
+  }, [message, hierarchy, height, panel, pointerMode, screenSize, cast?.source, cast?.target, props.onReady]);
   return <div style={{height:"100dvh",width:"100%",overflow:"auto"}}><div ref={container} data-native-ready={ready} data-pointer-mode={pointerMode} data-screen-size={screenSize} style={{width: preset?.width ?? "100%", height: preset?.height ?? "100dvh"}}>
     <style>{'[data-native-ready] [data-testid="spellsource-webgl-embedded-root"] { border: 0 !important; border-radius: 0 !important; }'}</style>
     {height > 0 && (message ? <BattlefieldAuthoring previewPointerMode={pointerMode} ref={player} height={height} serverGameMessage={message} /> :

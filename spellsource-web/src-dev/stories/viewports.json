@@ -1,9 +1,11 @@
 {
   "desktop": {"name":"Desktop · 1280 × 820","width":1280,"height":820,"type":"desktop"},
   "wide": {"name":"Desktop wide · 1920 × 1080","width":1920,"height":1080,"type":"desktop"},
-  "workshop": {"name":"Workshop battlefield · 734 × 412","width":734,"height":412,"type":"desktop"},
+  "workshop": {"name":"Workshop battlefield · 734 × 489","width":734,"height":489,"type":"desktop"},
+  "workshopCompact": {"name":"Compact Workshop battlefield · 734 × 412","width":734,"height":412,"type":"desktop"},
   "tablet": {"name":"Tablet · 1024 × 768","width":1024,"height":768,"type":"tablet"},
   "phone": {"name":"Phone · 390 × 844","width":390,"height":844,"type":"mobile"},
   "pixel7": {"name":"Pixel 7 · 412 × 915","width":412,"height":915,"type":"mobile"},
-  "inlinePhone": {"name":"Phone battlefield · 354 × 198","width":354,"height":198,"type":"mobile"}
+  "inlinePhone": {"name":"Phone battlefield · 354 × 236","width":354,"height":236,"type":"mobile"},
+  "inlinePhoneCompact": {"name":"Compact phone battlefield · 354 × 198","width":354,"height":198,"type":"mobile"}
 }
