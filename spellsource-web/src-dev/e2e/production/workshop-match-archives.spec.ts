@@ -91,7 +91,7 @@ test("constructed and multi-position replies archive the exact game's private re
     snapshots.push(snapshot);
   }
   await append(listMsg,[{type:"tool-result",toolName:"manage_game_session",toolCallId:listTool,
-    output:{structured:{kind:"data-snapshotsList",operation:"list_snapshots",snapshots}}}]);
+    output:{structured:{kind:"data-snapshotsList",operation:"list_snapshots",snapshots:[...snapshots,snapshots[0]]}}}]);
   await page.reload();
   const ids:string[]=[];
   for(const snapshot of snapshots) {

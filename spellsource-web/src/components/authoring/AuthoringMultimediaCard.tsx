@@ -616,7 +616,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     if (!game) return null;
     if (typeof game.error === "string") return <p role="alert">{game.error}</p>;
     if (operation === "list_snapshots" && Array.isArray(game.snapshots)) {
-      const snapshots = game.snapshots as AuthoringGameSnapshot[];
+      const snapshots = [...new Map((game.snapshots as AuthoringGameSnapshot[]).map(snapshot => [snapshot.id,snapshot])).values()];
       return snapshots.length ? <>{snapshots.map(snapshot => <MatchReply key={snapshot.id} toolCallId={toolCallId} replyId={toolCallId + ":" + snapshot.id} setup={{
         projectId: snapshot.projectId, expectedBaseRevisionId: snapshot.pinnedRevisionId, mode: "BOT",
         fromSnapshotId: snapshot.id, compatibilityMode: "PINNED",
