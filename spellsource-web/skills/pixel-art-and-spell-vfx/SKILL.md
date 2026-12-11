@@ -39,6 +39,8 @@ Before calling `generate_card_art_variations` or `generate_card_set_art`, struct
    - Wait for the designer to request assignment and identify the destination. Use `upsert_cards` with `cards: [{ cardKey, assignBadgeOrArtHash: "A2" }]`. For an explicit request to save an image independently, call `save_generated_art` with its badge or private URL and filename.
 
 ### Stage 3: Pixel-Perfect `.aseprite` Layer, Outline & 50-PPU Pivot Edits
+With Besprited open, use `edit_aseprite_asset` with `operation: "besprited_capture", cardKey: "active", opArguments: {}` to see the actual editor. Modify its cel with `besprited_paint` and a bounded `pixels` array of source x, y and RGBA values; optional zero-based frame and layer select the cel. The native editor saves a single undoable batch and returns its viewport PNG and private workspace path. Inspect that image before the next pass.
+
 When refining pixels, fixing an outline gap, or setting exact battlefield feet pivots:
 1. Call `edit_aseprite_asset` (`action: "inspect"` or `"view"`) to render a zoomed pixel-grid + ruler PNG inside the sandbox (`/workspace/art`).
 2. Call `edit_aseprite_asset` (`action: "apply_ops"`) to apply transactional `.aseprite 1.3` ops (`draw_pixels`, `replace_color`, `outline_1px` `#21215c`, `set_slice_pivot` at bottom-center feet for 50-PPU dimetric shadows, `undo`/`redo`).

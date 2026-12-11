@@ -560,6 +560,12 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     : null;
 
   const proposed = structured ?? result;
+  if (proposed?.kind === "data-bespritedCapture") {
+    const frame = mediaItems.find(item => item.kind === "editor_capture");
+    const src = frame && resolveMultimediaImageSrc(frame);
+    return src ? <img data-tool-call-id={toolCallId} src={src} alt="Besprited editor after the requested operation"
+      style={{maxWidth:"100%", height:"auto", imageRendering:"pixelated"}}/> : null;
+  }
   if (proposed?.kind === "data-effectProposal" && proposed.cardDesc) return <div data-tool-call-id={toolCallId}>
     <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/></div>;
   if (proposed?.kind === "data-artworkConfirmation") return null;

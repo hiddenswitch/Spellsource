@@ -1,5 +1,6 @@
 import {FiEdit2} from "@react-icons/all-files/fi/FiEdit2";
 import studio from "./Studio.module.css";
+import {connectEditorOperations} from "./besprited-session";
 import React, { useEffect, useRef, useState } from "react";
 import { createBlankAsepriteDocument, writeAsepriteDocument } from "../../lib/aseprite-codec";
 
@@ -70,8 +71,10 @@ export function BespritedFrame({reference, initial, converted = false}: {
   const frame = useRef<HTMLIFrameElement>(null);
   const port = useRef<MessagePort | null>(null);
   const [status, setStatus] = useState("Opening Besprited…");
-  useEffect(() => () => port.current?.close(), []);
+  const operations = useRef<ReturnType<typeof connectEditorOperations> | null>(null);
+  useEffect(() => () => { operations.current?.close(); port.current?.close(); }, []);
   function connect() {
+    operations.current?.close();
     port.current?.close();
     const channel = new MessageChannel();
     port.current = channel.port1;
@@ -79,6 +82,7 @@ export function BespritedFrame({reference, initial, converted = false}: {
       if (data?.type === "ready") {
         const bytes = initial.slice(0);
         channel.port1.postMessage({type:"open", bytes}, [bytes]);
+        operations.current = connectEditorOperations(channel.port1, reference, setStatus);
         setStatus("");
       } else if (data?.type === "conversion-required") {
         setStatus("Saving will create a converted copy of this asset.");
@@ -95,6 +99,7 @@ export function BespritedFrame({reference, initial, converted = false}: {
           try { response = await save(); } catch { response = await save(); }
           if (!response.ok) throw new Error((await response.json()).error || "Could not save artwork");
           const {revision} = await response.json();
+          operations.current?.saved(revision);
           channel.port1.postMessage({type:"saved", id:data.id});
           setStatus(`${copy ? "Converted copy saved" : "Saved"} · Revision ${revision}`);
         } catch (error) {
