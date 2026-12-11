@@ -14,7 +14,7 @@ export async function checkHandControls(browser, origin, output) {
     for (const [screen,label,input,width,height] of [
       ["wide","Desktop wide · 1920 × 1080","Touch",1920,1080],
       ["pixel7","Pixel 7 · 412 × 915","Touch",412,915],
-      ["workshop","Workshop battlefield · 734 × 412","Mouse",734,412],
+      ["workshop","Workshop battlefield · 734 × 489","Mouse",734,489],
     ]) {
       await size.selectOption({label});
       await page.getByLabel(input,{exact:true}).click();
