@@ -2,6 +2,7 @@
 import React from "react";
 import type {Meta, StoryObj} from "@storybook/nextjs-vite";
 import MatchReply, {MatchPlayerProvider, type MatchSetup} from "../../src/components/authoring/MatchReply";
+import studio from "../../src/components/authoring/Studio.module.css";
 import {BespritedFrame} from "../../src/components/authoring/BespritedArtwork";
 import frozenArtworkUrl from "../../skills/author-particle-effects/assets/status_frozen_ice.aseprite?url";
 import tenCardHand from "./fixtures/04_empty_10cards_open_or_hover.json";
@@ -25,9 +26,9 @@ function replayFor(setup: MatchSetup) {
 }
 
 export const MatchSetupReply: Story = {
-  render: () => <MatchPlayerProvider scope="storybook-battlefield" resolveReplay={replayFor}>
+  render: () => <div className={studio.thread}><MatchPlayerProvider scope="storybook-battlefield" resolveReplay={replayFor}>
     <MatchReply replyId="storybook-practice" setup={practice} label="Play against Beruel’s deck" />
-  </MatchPlayerProvider>,
+  </MatchPlayerProvider></div>,
 };
 
 export const TwoPreparedMatches: Story = {

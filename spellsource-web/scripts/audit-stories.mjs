@@ -1,4 +1,4 @@
-import {checkHandControls} from "./check-story-controls.mjs";
+import {checkHandControls, checkHandPixelGrid} from "./check-story-controls.mjs";
 import {chromium} from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import {mkdir, readFile, writeFile} from "node:fs/promises";
@@ -52,6 +52,20 @@ try {
         if (error) throw Error(error);
         if (story.title.startsWith("Unity/")) {
           await page.locator('[data-native-ready="true"]').waitFor({timeout:120000});
+        }
+        if (story.id === "unity-hand--pixel-grid") {
+          const menuCovered=await page.evaluate(()=>{
+            window.__spellsourceUnityInstance.SendMessage("UnityWebComponentBridge","ExecuteBridgeCommandJson",'{"action":"get_ui_targets"}');
+            const raw=window.__lastUnityWebComponentBridgeEvent;
+            const menu=(typeof raw==="string" ? JSON.parse(raw) : raw)?.uiTargets?.find(t=>t.name==="Button - Hamburger");
+            if (!menu) throw Error("Native menu button is missing.");
+            const canvas=document.querySelector("canvas").getBoundingClientRect();
+            const readout=document.querySelector("output[data-source-size]").getBoundingClientRect();
+            const x=canvas.x + menu.fx * canvas.width, y=canvas.y + menu.fy * canvas.height;
+            return x>=readout.left && x<=readout.right && y>=readout.top && y<=readout.bottom;
+          });
+          if (menuCovered) throw Error("Pixel-grid readout covers the native menu button.");
+          if (id === "wide" && pointer === "mouse") await checkHandPixelGrid(page);
         }
         if (story.id === "workshop-players--besprited-layered-artwork") {
           await page.frameLocator('iframe[title="Besprited artwork editor"]').locator("canvas").first().waitFor({timeout:60000});

@@ -1,5 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-import { queryUnityGameState, queryUnityUiTargets, type UnityUiTargetSpec } from "./client";
+import { expect, type Page } from "@playwright/test";
+import { queryUnityGameState, queryUnityUiTargets, test, waitForClient, watchGraphQL, type UnityUiTargetSpec } from "./client";
 
 const staged = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
 const pathFor = (url: string) => staged ? url + "?buildId=" + encodeURIComponent(staged) : url;
@@ -32,14 +32,21 @@ test("the Workshop menu keeps Escape and the end of a match inside the battlefie
   await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
   const hamburger = await target(page, item => item.name === "Button - Hamburger");
   await click(page, hamburger);
-  await target(page, item => item.label === "CONCEDE MATCH");
-  expect((await queryUnityUiTargets(page)).some(item => item.label === "RETURN TO MAIN MENU")).toBe(false);
+  await target(page, item => item.label === "Concede Match");
+  const actions = await queryUnityUiTargets(page);
+  const resume = actions.find(item => item.label === "Resume")!;
+  const concede = actions.find(item => item.label === "Concede Match")!;
+  const volume = actions.filter(item => item.name === "Slider" && item.parentName?.includes("Menu Drawer"));
+  expect(volume).toHaveLength(2);
+  for (const slider of volume) expect(slider.fy).toBeLessThan(concede.fy);
+  expect(concede.fy).toBeLessThan(resume.fy);
+  expect(actions.some(item => ["Friends and Chat", "Manage Account", "Return to Main Menu"].includes(item.label))).toBe(false);
   await page.locator("canvas").last().screenshot({ path: info.outputPath("workshop-menu.png") });
   await page.keyboard.press("Escape");
-  await expect.poll(async () => (await queryUnityUiTargets(page)).some(item => item.label === "RESUME")).toBe(false);
+  await expect.poll(async () => (await queryUnityUiTargets(page)).some(item => item.label === "Resume")).toBe(false);
   await page.keyboard.press("Escape");
   expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
-  await click(page, await target(page, item => item.label === "CONCEDE MATCH"));
+  await click(page, await target(page, item => item.label === "Concede Match"));
   await expect.poll(async () => {
     const state = await queryUnityGameState(page);
     return state?.isGameOver || state?.sessionPhase === "Ended";
@@ -74,6 +81,20 @@ test("the standalone main menu retains its Friends action and native button face
   await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(11);
   await click(page, await target(page, item => /Button - Back/.test(item.name)));
   await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(2);
+});
+
+test("Friends and Chat opens from a standalone match and Back returns to the same battlefield", async ({page, driveGuestIntoMatch}) => {
+  test.setTimeout(240_000);
+  const graphql = await watchGraphQL(page);
+  await page.goto(pathFor("/game"));
+  await waitForClient(page);
+  await driveGuestIntoMatch(page, graphql);
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(12);
+  await click(page, await target(page, item => item.name === "Button - Hamburger"));
+  await click(page, await target(page, item => item.interactable && /^Friends and Chat/.test(item.label)));
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(11);
+  await click(page, await target(page, item => /Button - Back/.test(item.name)));
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(12);
 });
 
 for (const loss of [

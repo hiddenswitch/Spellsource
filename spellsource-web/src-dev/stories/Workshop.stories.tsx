@@ -25,7 +25,7 @@ const card=cards[1];
 export const Minion: Story={render:()=> <CardPreview card={card.cardDesc} entry={card}/>};
 export const Spell: Story={render:()=> <CardPreview card={cards[0].cardDesc} entry={cards[0]}/>};
 export const SpellEffectFallback: Story={render:()=> {
-  const spell = {...cards[0].cardDesc, art: undefined};
+  const spell = {...cards[0].cardDesc, art: {...cards[0].cardDesc.art, sprite: undefined}};
   return <CardPreview card={spell} entry={{...cards[0], artHash: null, cardDesc:spell}}/>;
 }};
 export const CardDefinition: Story={...Minion,play:async({canvasElement})=>{
