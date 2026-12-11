@@ -49,14 +49,27 @@ export async function readMatchReceipt(accessToken: string, token: unknown) {
   };
 }
 
-type MatchOrigin = {threadId?: string; toolCallId?: string; sourceMessageId?: string; projectId?: string};
+type MatchOrigin = {operation?:string; deckId?:string; queueId?:string; botDeckId?:string; fromSnapshotId?:string; threadId?: string; toolCallId?: string; sourceMessageId?: string; projectId?: string};
 type OriginRow = {id:string; role:string; status:string; authorSub:string; projectId:string; threadId:string; partsJson?:unknown};
 
 export class MatchOriginError extends Error {}
 
-function hasMatchSetup(row: OriginRow, toolCallId: string) {
-  return Array.isArray(row.partsJson) && row.partsJson.some(part =>
-    part?.toolCallId === toolCallId && (part.output?.matchSetup || part.output?.structured?.matchSetup));
+function hasMatchSetup(row: OriginRow, origin: MatchOrigin) {
+  return Array.isArray(row.partsJson) && row.partsJson.some(part => {
+    if (part?.toolCallId !== origin.toolCallId) return false;
+    const data = {...part.output,...part.output?.structured};
+    if (data.matchSetup) {
+      const setup = data.matchSetup;
+      if (origin.operation === "start_constructed_bot_match") return setup.kind === "constructed"
+        && setup.deckId === origin.deckId && setup.botDeckId === origin.botDeckId && setup.queueId === origin.queueId;
+      return setup.kind !== "constructed" && setup.fromSnapshotId === origin.fromSnapshotId;
+    }
+    if (data.kind === "data-liveSession" && data.session?.projectId === row.projectId)
+      return (data.session.originSnapshotId ?? undefined) === origin.fromSnapshotId;
+    if (!origin.fromSnapshotId) return false;
+    return data.snapshot?.id === origin.fromSnapshotId || (data.operation === "list_snapshots" &&
+      Array.isArray(data.snapshots) && data.snapshots.some((s:{id?:string}) => s.id === origin.fromSnapshotId));
+  });
 }
 
 // Mastra can emit a playable tool result before it commits the assistant's final parts.
@@ -71,7 +84,8 @@ export async function awaitMatchSetup(client: AuthoringGraphQLDataClient, userSu
   if (!id) {
     // Previously saved tool results predate sourceMessageId.
     const rows = (await client.getThreadMessages(origin.threadId)).filter(owned);
-    if (rows.some(row => row.status === "COMPLETE" && hasMatchSetup(row,origin.toolCallId!))) return;
+    const saved = rows.find(row => row.status === "COMPLETE" && hasMatchSetup(row,origin));
+    if (saved) return saved.id;
     id = rows.reverse().find(row => row.status === "STREAMING")?.id;
   }
   const expires = Date.now() + 20_000;
@@ -79,7 +93,7 @@ export async function awaitMatchSetup(client: AuthoringGraphQLDataClient, userSu
     const {authoringChatMessageById: row} = await client.executeGraphQL<{authoringChatMessageById?:OriginRow | null}>(
       "query MatchSetupStatus($id:UUID!) { authoringChatMessageById(id:$id) { id projectId threadId authorSub role status partsJson } }", {id});
     if (!row || !owned(row)) break;
-    if (row.status === "COMPLETE" && hasMatchSetup(row,origin.toolCallId)) return;
+    if (row.status === "COMPLETE" && hasMatchSetup(row,origin)) return row.id;
     if (row.status !== "STREAMING") break;
     if (Date.now() >= expires) throw new MatchOriginError("This reply is still saving. Press Play again when it finishes.");
     await new Promise(resolve => setTimeout(resolve, 250));
@@ -89,11 +103,12 @@ export async function awaitMatchSetup(client: AuthoringGraphQLDataClient, userSu
 
 export async function recordMatchOrigin(client: AuthoringGraphQLDataClient, sessionId: string, origin?: MatchOrigin) {
   if (!origin?.threadId || !origin.toolCallId) return;
-  const result = await client.executeGraphQL<{recordWorkshopMatch?:{boolean:boolean}}>(
-    "mutation RecordWorkshopMatch($input:RecordWorkshopMatchInput!){recordWorkshopMatch(input:$input){boolean}}",
-    {input:{targetThread:origin.threadId,toolCall:origin.toolCallId,matchSession:sessionId}}
+  const result = await client.executeGraphQL<{recordWorkshopPosition?:{boolean:boolean}}>(
+    "mutation BindWorkshopPosition($input:RecordWorkshopPositionInput!){recordWorkshopPosition(input:$input){boolean}}",
+    {input:{targetMessage:origin.sourceMessageId, targetThread:origin.threadId,toolCall:origin.toolCallId,
+      matchSession:sessionId,positionId:origin.fromSnapshotId ?? null}}
   );
-  if (!result.recordWorkshopMatch?.boolean) throw new MatchOriginError("The match could not be saved to its conversation.");
+  if (!result.recordWorkshopPosition?.boolean) throw new MatchOriginError("The match could not be saved to its conversation.");
 }
 
 export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToken: string, token: unknown, res: NextApiResponse, origin?: MatchOrigin) {
@@ -105,7 +120,10 @@ export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToke
   }
   // An authoring seat stays parked while another reply is open. Its UUID disambiguates
   // numeric game IDs after a server restart. Constructed games still use the active seat.
-  if (session.sessionId) await recordMatchOrigin(client,session.sessionId,origin);
+  if (session.sessionId && origin?.threadId && origin.toolCallId && origin.projectId) {
+    const sourceMessageId = await awaitMatchSetup(client,viewer(accessToken)!,origin);
+    await recordMatchOrigin(client,session.sessionId,{...origin,sourceMessageId});
+  }
   let active: boolean;
   if (session.sessionId) {
     const {authoringMatchState} = await client.executeGraphQL<{

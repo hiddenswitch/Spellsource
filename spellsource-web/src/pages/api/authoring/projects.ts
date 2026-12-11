@@ -1,3 +1,4 @@
+import {recordWorkshopMatchSpan} from "../../../server/authoring/workshop-match-trace";
 import {prepareAssignedArt} from "../../../server/authoring/art-proposals";
 import { awaitMatchSetup, MatchOriginError, matchCredentials, recordMatchOrigin, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
@@ -277,15 +278,47 @@ export default async function authoringProjectsHandler(
           res.status(400).json({ error: "A deck is required to play a constructed match." });
           return;
         }
+        const sourceMessageId = await awaitMatchSetup(gqlClient,userSub,body);
         const currentGame = () => gqlClient.executeGraphQL<{ isInMatch?: string }>("query { isInMatch }");
         const activeGame = (await currentGame()).isInMatch;
         const prior = await readMatchReceipt(accessToken, body.previousResumeToken);
+        if (activeGame && sourceMessageId && !prior) {
+          const {recoverWorkshopQueueSeat:archiveId} = await gqlClient.executeGraphQL<{recoverWorkshopQueueSeat?:string}>(
+            "query RecoverQueueSeat($msg:UUID!,$tool:String!,$game:String!){recoverWorkshopQueueSeat(targetMessage:$msg,toolCall:$tool,activeGame:$game)}",
+            {msg:sourceMessageId,tool:body.toolCallId,game:activeGame});
+          if (archiveId) {
+            res.setHeader("Cache-Control","private, no-store");
+            res.status(200).json({session:{serverGameId:activeGame},archiveId,...await matchCredentials(accessToken,{serverGameId:activeGame})});
+            return;
+          }
+        }
         if (activeGame && !prior?.sessionId && prior?.serverGameId === activeGame) {
           const result = await gqlClient.executeGraphQL<{concedeGame: boolean}>("mutation { concedeGame }");
           if (!result.concedeGame) throw new Error("Could not finish the previous match.");
         } else if (activeGame) {
           res.status(409).json({ error: "Finish your current match before starting another constructed match." });
           return;
+        }
+        if (sourceMessageId) {
+          const startedAt = Date.now();
+          const {queueWorkshopMatch} = await gqlClient.executeGraphQL<{queueWorkshopMatch:{uuid:string}}>(
+            "mutation QueueWorkshopMatch($input:QueueWorkshopMatchInput!){queueWorkshopMatch(input:$input){uuid}}",
+            {input:{targetMessage:sourceMessageId,targetThread:body.threadId,toolCall:body.toolCallId,selectedQueue:body.queueId ?? "quickPlay"}});
+          const archive = queueWorkshopMatch.uuid;
+          const deadline = Date.now() + 40_000;
+          do {
+            const {workshopQueueGame:gameId} = await gqlClient.executeGraphQL<{workshopQueueGame?:string}>(
+              "query WorkshopQueueGame($archive:UUID!){workshopQueueGame(archive:$archive)}",{archive});
+            if (gameId) {
+              await recordWorkshopMatchSpan(archive,"workshop.match.start",startedAt);
+              res.setHeader("Cache-Control","private, no-store");
+              res.status(200).json({session:{serverGameId:gameId},archiveId:archive,
+                ...await matchCredentials(accessToken,{serverGameId:gameId})});
+              return;
+            }
+            await new Promise(resolve => setTimeout(resolve,250));
+          } while (Date.now() < deadline);
+          throw new MatchOriginError("Matchmaking is still preparing your game. Press Play again to reconnect.");
         }
         const launch = await gqlClient.startConstructedBotMatch({
           deckId: body.deckId, botDeckId: body.botDeckId, queueId: body.queueId,
@@ -309,7 +342,7 @@ export default async function authoringProjectsHandler(
       }
 
       if (op === "start_match") {
-        await awaitMatchSetup(gqlClient, userSub, body);
+        const sourceMessageId = await awaitMatchSetup(gqlClient, userSub, body);
         const matchSession = await gqlClient.startAuthoringMatch({
           projectId: body.projectId!,
           revisionId: body.expectedBaseRevisionId!,
@@ -319,7 +352,7 @@ export default async function authoringProjectsHandler(
           compatibilityMode: body.compatibilityMode,
         });
         try {
-          await recordMatchOrigin(gqlClient, matchSession.id, body);
+          await recordMatchOrigin(gqlClient, matchSession.id, {...body,sourceMessageId});
         } catch (error) {
           if (matchSession.playerSecret) await gqlClient.executeGraphQL(
             "mutation RetireUnboundSeat($id:String!,$secret:String!) { retireAuthoringMatch(sessionId:$id,playerSecret:$secret) }",

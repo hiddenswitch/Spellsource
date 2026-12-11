@@ -460,7 +460,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         if (input.operation === "start_constructed_bot_match") {
           if (!input.deckId) throw new Error("Choose a constructed deck.");
           return { playLabel: input.playLabel, summaryText: "Ready to play.", matchSetup: {
-            kind: "constructed", deckId: input.deckId, queueId: input.queueId, botDeckId: input.botDeckId,
+            kind: "constructed", projectId:ctx.projectId, sourceMessageId:ctx.assistantMessageId, deckId: input.deckId, queueId: input.queueId, botDeckId: input.botDeckId,
           }};
         }
         if ((input.operation === "save_snapshot" || input.operation === "share_snapshot") && !input.fromSnapshotId && !input.sessionId) {

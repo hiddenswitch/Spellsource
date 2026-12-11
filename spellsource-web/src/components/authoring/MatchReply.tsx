@@ -11,7 +11,7 @@ export type MatchSetup =
       scenario?: unknown; fromSnapshotId?: string; compatibilityMode?: string }
   | { kind: "shared-card"; projectId: string | null; cardKey: string }
   | { kind: "shared-snapshot"; token: string }
-  | { kind: "constructed"; deckId: string; queueId?: string; botDeckId?: string };
+  | { kind: "constructed"; sourceMessageId?: string; projectId?: string; deckId: string; queueId?: string; botDeckId?: string };
 
 interface Connection {
   playerKey?: string;
@@ -37,10 +37,10 @@ interface MatchReplyProps {
   setup: MatchSetup;
   label?: string;
   replyId?: string;
-  bindSetup?: boolean;
+  toolCallId?: string;
 }
 
-type Reply = { identity: string; setup: MatchSetup; bindSetup?: boolean };
+type Reply = { identity: string; setup: MatchSetup; toolCallId?: string };
 type Seat = { key: string; connection: Connection | {serverGameMessage: Record<string, unknown>}; reply: Reply; attempt: number };
 type RequestKind = "start" | "resume";
 
@@ -65,9 +65,10 @@ function remember(key: string, value: string) {
   } catch { /* A private window can still play using its in-memory seat. */ }
 }
 
-export function MatchPlayerProvider({children, scope = "", resolveReplay}: {
+export function MatchPlayerProvider({children, scope = "", projectId, resolveReplay}: {
   children: ReactNode;
   scope?: string;
+  projectId?: string;
   resolveReplay?: (setup: MatchSetup) => Record<string, unknown>;
 }) {
   const [seat, setSeat] = useState<Seat>();
@@ -109,7 +110,7 @@ export function MatchPlayerProvider({children, scope = "", resolveReplay}: {
     const operation = setup.kind === "shared-card" ? "start_shared_match"
       : setup.kind === "shared-snapshot" ? "play_snapshot"
       : setup.kind === "constructed" ? "start_constructed_bot_match" : "start_match";
-    const origin = operation === "start_match" && reply.bindSetup && scope && reply.identity.length <= 256 ? {threadId:scope, toolCallId:reply.identity} : {};
+    const origin = !shared && reply.toolCallId && scope ? {threadId:scope, toolCallId:reply.toolCallId, projectId:setup.projectId ?? projectId, sourceMessageId:setup.sourceMessageId, fromSnapshotId:setup.kind === "constructed" ? undefined : setup.fromSnapshotId} : {};
     try {
       const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
         method: "POST", headers: {"Content-Type":"application/json"}, signal: controller.signal,
@@ -136,6 +137,7 @@ export function MatchPlayerProvider({children, scope = "", resolveReplay}: {
         receipts.current.set(key, data.resumeToken);
         remember(key, data.resumeToken);
       }
+      if (!shared && kind === "start") window.dispatchEvent(new Event("spellsource-artifacts-updated"));
       selected.current.set(selection, key);
       remember(selection, key);
       showPlayer({playerKey:next.playerKey, playerSecret:next.playerSecret,
@@ -148,7 +150,7 @@ export function MatchPlayerProvider({children, scope = "", resolveReplay}: {
         setPending(undefined);
       }
     }
-  }, [host, keyFor, receipt, resolveReplay, scope, scopeKey]);
+  }, [host, keyFor, receipt, resolveReplay, scope, projectId, scopeKey]);
 
   // Keep register stable across renders. A streamed reply may remount while its seat is already live.
   const latestRequest = useRef(request);
@@ -198,10 +200,10 @@ export default function MatchReply(props: MatchReplyProps) {
     <MatchPlayerProvider><MatchPlayer {...props} /></MatchPlayerProvider>;
 }
 
-function MatchPlayer({setup, replyId, bindSetup = Boolean(replyId), label = playLabel(setup)}: MatchReplyProps) {
+function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(setup)}: MatchReplyProps) {
   const {keyFor, seat, pending, error, request, receipt, register} = useContext(MatchPlayerContext)!;
   const identity = replyId ?? JSON.stringify(setup);
-  const reply = {identity, setup, bindSetup};
+  const reply = {identity, setup, toolCallId};
   const props = useRef(reply);
   props.current = reply;
   const slot = useRef<HTMLDivElement>(null);

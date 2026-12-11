@@ -132,7 +132,7 @@ test("two saved match replies move the same canvas and reload only the selected 
     await act(async()=>root.unmount());
     root = createRoot(node);
     await act(async()=>root.render(replies));
-    expect(calls.slice(3)).toEqual([{operation:"resume_match",resumeToken:"one",threadId:"room",toolCallId:"one"}]);
+    expect(calls.slice(3)).toEqual([{operation:"resume_match",resumeToken:"one",threadId:"room",toolCallId:"one",projectId:"one"}]);
     expect(node.querySelectorAll("canvas")).toHaveLength(1);
     expect(node.querySelector("canvas")?.getAttribute("aria-label")).toBe("one");
   } finally {
