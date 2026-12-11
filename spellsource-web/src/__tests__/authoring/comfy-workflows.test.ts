@@ -2,7 +2,7 @@
 import sharp from "sharp";
 import { checkGraph, completeGraph, nodeAllowed, pixelReports, type ComfyCatalogue, type ComfyGraph } from "../../lib/comfy-graph";
 import { getPrompt } from "../../lib/art-prompt";
-import { withoutPngText } from "../../server/comfy-client";
+import { comfyCatalogue, withoutPngText } from "../../server/comfy-client";
 import { comfyReference, inspectComfy, prepareComfyRun, runComfyGraph } from "../../server/authoring/comfy-tools";
 import fixture from "./fixtures/comfy-catalogue.json";
 
@@ -137,4 +137,22 @@ it("every isolated sprite prompt gives the fixer a background to remove", () => 
 it("reads only well-formed fixer reports", () => {
   expect(pixelReports({ text: ['[{"rank_score":1}]'] })).toEqual([{ rank_score: 1 }]);
   for (const value of [undefined, {}, { text: ["not json"] }, { text: ['{"a":1}'] }]) expect(pixelReports(value)).toEqual([]);
+});
+
+it("the node list survives a slow or restarting ComfyUI", async () => {
+  const start = Date.now();
+  const clock = jest.spyOn(Date, "now").mockReturnValue(start);
+  try {
+    const down = new Error("timed out");
+    global.fetch = jest.fn().mockRejectedValue(down);
+    await expect(comfyCatalogue()).rejects.toThrow("timed out");
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+    global.fetch = jest.fn().mockRejectedValueOnce(down).mockResolvedValueOnce(Response.json({ KSampler: {} }));
+    expect(await comfyCatalogue()).toEqual({ KSampler: {} });
+    clock.mockReturnValue(start + 6 * 60_000);
+    global.fetch = jest.fn().mockRejectedValue(down);
+    expect(await comfyCatalogue()).toEqual({ KSampler: {} });
+    global.fetch = jest.fn().mockResolvedValue(Response.json({ VAEDecode: {} }));
+    expect(await comfyCatalogue()).toEqual({ VAEDecode: {} });
+  } finally { clock.mockRestore(); }
 });
