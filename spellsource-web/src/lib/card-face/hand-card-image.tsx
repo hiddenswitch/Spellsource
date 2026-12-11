@@ -1,3 +1,4 @@
+import pendingArt from "./pending-art.module.css";
 import React from "react";
 import type { AuthoringCardDesc } from "../authoring-types";
 
@@ -6,7 +7,7 @@ import type { AuthoringCardDesc } from "../authoring-types";
 async function draftBody(payload: string, signal: AbortSignal) {
   const card = JSON.parse(payload) as AuthoringCardDesc;
   const named = card.art?.sprite?.named;
-  if (card.type === "SPELL" || card.type === "HERO_POWER" || !named) return payload;
+  if (!named) return payload;
   const hash = named.match(/^(?:\/art\/|\/api\/art\/(?:generated\/)?)?([a-f0-9]{64})(?:\.png)?$/i)?.[1];
   if (!hash) return payload;
   const result = await fetch("/art/" + hash + ".png", { credentials: "same-origin", signal });
@@ -70,9 +71,15 @@ function useDraftImage(payload: string | undefined, portraitOnly = false) {
   };
 }
 
+export function PendingArt({variant, label}: {variant?: "portrait" | "face"; label: string}) {
+  return <span className={[pendingArt.mark, variant && pendingArt[variant]].filter(Boolean).join(" ")}
+    data-pending-card={variant} role="status" aria-label={label} />;
+}
+
 export function DeckPortrait({card, draft}: {card: AuthoringCardDesc; draft?: boolean}) {
   const rendered = useDraftImage(draft ? JSON.stringify(card) : undefined, true);
   const src = draft ? rendered.url : "/api/try/card-image?view=portrait&cardId=" + encodeURIComponent(card.id || "");
+  if (!src) return <PendingArt variant="portrait" label="Loading card artwork" />;
   return <img width={36} height={36} src={src} alt="" loading="lazy" data-deck-portrait="" />;
 }
 
@@ -106,6 +113,7 @@ export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDe
         Retry card preview
       </button>
     );
+  if (!src) return <PendingArt variant="face" label={`Loading ${card.name || "card"} preview`} />;
   return (
     <img
       data-card-face={card.id || card.name}
@@ -116,7 +124,7 @@ export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDe
       height={316}
       loading="lazy"
       src={src}
-      style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle", imageRendering: "pixelated", visibility: src ? undefined : "hidden" }}
+      style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle", imageRendering: "pixelated" }}
       onError={() => {
         if (!publicUrl) return;
         if (retry < 2) timer.current = setTimeout(() => setRetry((n) => n + 1), 500 * (retry + 1));

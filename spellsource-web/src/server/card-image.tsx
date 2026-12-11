@@ -147,7 +147,7 @@ async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOn
       .toBuffer();
     spritePng = png.toString("base64");
     entity.art.sprite = { named: "/art/" + createHash("sha256").update(png).digest("hex") + ".png" };
-  } else if (embeddedArt && entity.cardType !== "SPELL" && entity.cardType !== "HERO_POWER") {
+  } else if (embeddedArt) {
     const bytes = Buffer.from(embeddedArt.replace(/^data:image\/png;base64,/, ""), "base64");
     const png = await sharp(bytes, { limitInputPixels: 1024 * 1024 })
       .png()

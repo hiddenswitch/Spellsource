@@ -3,8 +3,8 @@ import { createRoot } from "react-dom/client";
 import MatchReply, { MatchPlayerProvider, type MatchSetup } from "../../components/authoring/MatchReply";
 
 jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
-  BattlefieldAuthoring: (props: { playerKey: string; accessToken: string }) =>
-    <canvas aria-label={props.playerKey} data-authenticated={props.accessToken === "token"} />,
+  BattlefieldAuthoring: (props: { playerKey?: string; accessToken?: string; serverGameMessage?: {id: string} }) =>
+    <canvas aria-label={props.playerKey} data-authenticated={props.accessToken === "token"} data-replay={props.serverGameMessage?.id} />,
 }));
 
 const setups: Array<[MatchSetup, string, string]> = [
@@ -132,12 +132,40 @@ test("two saved match replies move the same canvas and reload only the selected 
     await act(async()=>root.unmount());
     root = createRoot(node);
     await act(async()=>root.render(replies));
-    expect(calls.slice(3)).toEqual([{operation:"resume_match",resumeToken:"one"}]);
+    expect(calls.slice(3)).toEqual([{operation:"resume_match",resumeToken:"one",threadId:"room",toolCallId:"one"}]);
     expect(node.querySelectorAll("canvas")).toHaveLength(1);
     expect(node.querySelector("canvas")?.getAttribute("aria-label")).toBe("one");
   } finally {
     await act(async()=>root.unmount());
     localStorage.clear();
+    global.fetch = previous;
+  }
+});
+
+
+test("recorded setups switch the same player without creating remote seats", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const previous = global.fetch;
+  const fetcher = jest.fn();
+  global.fetch = fetcher;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<MatchPlayerProvider resolveReplay={setup =>
+      ({id: setup.kind === "shared-card" ? setup.cardKey : ""})}>
+      <MatchReply replyId="replay-a" setup={{kind:"shared-card", projectId:null, cardKey:"a"}} />
+      <MatchReply replyId="replay-b" setup={{kind:"shared-card", projectId:null, cardKey:"b"}} />
+    </MatchPlayerProvider>));
+    const [first, second] = container.querySelectorAll<HTMLButtonElement>("button");
+    await act(async () => first.click());
+    const canvas = container.querySelector("canvas");
+    expect(canvas?.dataset.replay).toBe("a");
+    await act(async () => second.click());
+    expect(container.querySelector("canvas")).toBe(canvas);
+    expect(canvas?.dataset.replay).toBe("b");
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
     global.fetch = previous;
   }
 });

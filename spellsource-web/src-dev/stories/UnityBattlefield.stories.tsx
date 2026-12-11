@@ -1,0 +1,10 @@
+import React from "react";
+import type {Meta, StoryObj} from "@storybook/nextjs-vite";
+import {nativeStoryMeta} from "./native-controls";
+import {NativeViewport} from "./NativeViewport";
+import combat from "./fixtures/06_board_3v3_combat.json";
+import crowd from "./fixtures/09_board_7v7_overload_999plus.json";
+const meta = {title: "Unity/Battlefield", ...nativeStoryMeta} satisfies Meta;
+export default meta;
+export const ThreeOnThreeWithHeroesAndPowers: StoryObj<typeof meta> = {render: () => <NativeViewport message={combat} />};
+export const SevenOnSevenWithWeaponsAndStatuses: StoryObj<typeof meta> = {render: () => <NativeViewport message={crowd} />};

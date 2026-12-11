@@ -321,6 +321,7 @@ export interface BulkRecodeBatch {
 export type SnapshotCompatibilityMode = "PINNED" | "FAST_FORWARD" | "TRANSPLANT";
 
 export interface AuthoringGameSnapshot {
+  sourceSessionId?: string;
   id: string;
   projectId: string;
   parentSnapshotId?: string | null;

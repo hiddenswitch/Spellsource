@@ -1,4 +1,5 @@
 import {artworkConsentForTurn, reviewArtworkRequest} from "../../../server/authoring/artwork-consent";
+import {readWorkshopArtifact, readWorkshopArtifactInputSchema} from "../../../server/authoring/workshop-artifact-tools";
 import { prepareChatAttachments } from "../../../server/authoring/chat-attachments";
 import { UserFilesError } from "../../../server/authoring/user-files";
 import { toAISdkStream } from "@mastra/ai-sdk";
@@ -118,7 +119,11 @@ export default async function authoringChatHandler(
       badges: {},
     };
 
-    const attachments = await prepareChatAttachments(uiMessages, userSub, accessToken);
+    const attachments = await prepareChatAttachments(uiMessages, userSub, accessToken, async ref => {
+      const parsed = readWorkshopArtifactInputSchema.safeParse(ref);
+      if (!parsed.success) throw new UserFilesError(400, "Invalid chat reference.");
+      return readWorkshopArtifact(gqlClient, userSub, parsed.data);
+    });
     const lastUserMessage = attachments.saved.at(-1);
     if (lastUserMessage && lastUserMessage.role === "user") {
       await gqlClient.upsertChatMessage({

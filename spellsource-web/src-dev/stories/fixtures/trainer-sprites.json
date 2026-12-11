@@ -1,0 +1,52 @@
+[
+  {
+    "file": "tidepool-sentinel.png",
+    "sha256": "cb858426c80b4d240946bbe0a47f6af7b0634f5cf88c3636292316212ccbcc93",
+    "seed": 41273056,
+    "brief": "A tidepool sentinel, an armored teal crab carrying a three-pronged brass trident.",
+    "positivePrompt": "A 64x64-pixel game sprite, drawn 512x512 px at 8x scale. A single squat tidepool sentinel, a teal armored crab warrior with two sandy gold eyes, a barnacle-encrusted shield claw and a brass three-pronged trident raised diagonally at its side. Full body in three-quarter view, facing left. A strong compact silhouette in crisp square pixel clusters and a continuous 1-pixel #21215c purple-black contour, flat cel shading, deep ocean blue shadows, muted turquoise shell, seafoam highlights and pale brass tips. Light from the upper left. Center the full creature and all three trident tips inside the square, with generous clear space around it, no text, scenery, floor or shadow. The sprite stands alone on a flat fuchsia background with empty space on every side.",
+    "jobId": "4e1fce6f-2a9d-4c8d-8f7e-f33dfccd6b02",
+    "batchIndex": 0,
+    "model": "models:/flux3-pixel/56",
+    "workflow": "spellsource-web/src/lib/flux3-workflow.json",
+    "finish": "PixelArtFixSprite, measured-ppa, 8x, orthogonal, fuchsia border key",
+    "width": 64,
+    "height": 64,
+    "alphaValues": [
+      0,
+      255
+    ],
+    "visibleBounds": [
+      8,
+      13,
+      55,
+      51
+    ],
+    "residualFuchsiaPixels": 0
+  },
+  {
+    "file": "index-spark-illustration.png",
+    "sha256": "bd430b2984b41f906596b78665902865e5f1360af3dded86e3f1ee4e3ee8adad",
+    "seed": 41273087,
+    "brief": "An illuminated index card with a single concentrated gold arc.",
+    "positivePrompt": "A 64x64-pixel spell illustration, drawn 512x512 px at 8x scale. One slanted cream-colored paper index card, seen in three-quarter perspective with a clipped top corner, two small ruled indigo lines and one brilliant concentrated gold electrical arc curled just above it. A simple bright silhouette with burnt amber shadows, honey-gold impact sparks and a single ivory highlight. Crisp square clusters, 1-pixel midnight-indigo outline, flat upper-left lighting. No readable letters, typography, frame, scenery, floor or drop shadow. The entire card and arc float in the center, surrounded by generous space. The background is a solid flat fuchsia matte to remove completely.",
+    "jobId": "2e39f8dc-0b22-4f26-b4a6-523646afbbc6",
+    "batchIndex": 0,
+    "model": "models:/flux3-pixel/56",
+    "workflow": "spellsource-web/src/lib/flux3-workflow.json",
+    "finish": "PixelArtFixSprite, measured-ppa, 8x, orthogonal, fuchsia border key",
+    "width": 64,
+    "height": 64,
+    "alphaValues": [
+      0,
+      255
+    ],
+    "visibleBounds": [
+      18,
+      14,
+      45,
+      49
+    ],
+    "residualFuchsiaPixels": 0
+  }
+]

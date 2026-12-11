@@ -23,10 +23,17 @@ test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", 
   await canvas.screenshot({ path: info.outputPath("compact-history.png") });
   const targets = await queryUnityUiTargets(page);
   expect((await queryUnityGameState(page))!.powerHistoryCount).toBeGreaterThan(1);
-  const history = targets.filter(t => t.parentName.endsWith("/Power History - Landscape"));
+  const boundCell = /^\d+ sourceLocal=(true|false) /i;
+  const history = targets.filter(t => t.parentName.endsWith("/Power History - Landscape") && !boundCell.test(t.name));
   expect(history).toHaveLength(2);
   expect(Math.max(...history.map(t => t.fx))).toBeLessThan(.1);
   expect(Math.abs(history[0].fy - history[1].fy)).toBeGreaterThan(.025);
+  const entry = targets.find(t => t.parentName.includes("Power History") && boundCell.test(t.name));
+  expect(entry, "a bound history cell is present").toBeDefined();
+  await page.mouse.move(bounds.x + entry!.fx * bounds.width, bounds.y + entry!.fy * bounds.height);
+  await expect.poll(async () => (await queryUnityGameState(page))?.powerHistoryHoverSummary).toBeTruthy();
+  await page.mouse.move(bounds.x + bounds.width * .86, bounds.y + bounds.height * .26);
+  await expect.poll(async () => (await queryUnityGameState(page))?.powerHistoryHoverSummary ?? "").toBe("");
   const menu = targets.find(t => t.name === "Button - Hamburger")!;
   await click(menu.fx, menu.fy);
   await expect.poll(async () => (await queryUnityUiTargets(page)).some(t => t.label === "RESUME")).toBe(true);

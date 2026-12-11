@@ -39,3 +39,29 @@ it("rejects invented object keys and external file URLs", async () => {
   expect(uploadedFile(uploadUrl(owner, "../a.png"))).toBeNull();
   await expect(prepareChatAttachments([{...msg(owner), parts: [{...part(owner), url: "https://example.com/a.png"}]}], owner, "token")).rejects.toMatchObject({status: 400});
 });
+
+it("checks the selected artifact before persisting and restores the canonical typed reference", async () => {
+  const locator = {messageId:"message", toolCallId:"generated", artifactId:"sprite"};
+  const data = {...locator, title:"Pasted prompt", kind:"Upload"};
+  const selected: UIMessage = {id:"selection", role:"user", parts:[{type:"data-artifactReference",data}]};
+  const read = jest.fn().mockResolvedValue({artifact:{title:"Celadon Snail",kind:"Artwork"}});
+  const {saved,model} = await prepareChatAttachments([selected], owner, "token", read);
+  expect(read).toHaveBeenCalledWith(data);
+  expect(saved[0].parts).toEqual([{type:"data-artifactReference",data:{...locator,title:"Celadon Snail",kind:"Artwork"}}]);
+  expect(restoreAuthoringMessages([{id:"selection",status:"COMPLETE",role:"user",partsJson:saved[0].parts}],[])[0].parts).toEqual(saved[0].parts);
+  expect(model[0].parts).toEqual([{type:"text",text:expect.stringContaining(JSON.stringify(locator))}]);
+  await expect(prepareChatAttachments([selected], owner, "token", async()=>null)).rejects.toMatchObject({status:404});
+});
+
+it("keeps a design document as a mounted input without replacing the image reference", async () => {
+  const designName = "b".repeat(64) + "-design.md";
+  const file = {...part(owner), filename:"design.md", mediaType:"text/markdown", url:uploadUrl(owner, designName)};
+  const get = jest.fn(async (key: string) => key === name
+    ? {bytes:Buffer.from("image"), mediaType:"image/png"}
+    : {bytes:Buffer.from("design notes"), mediaType:"text/markdown"});
+  (userUploadStore as jest.Mock).mockReturnValue({get, close:jest.fn()});
+  const result = await prepareChatAttachments([{...msg(owner), parts:[part(owner), file]}], owner, "token");
+  expect(result.saved[0].parts[1]).toEqual(file);
+  expect(result.model[0].parts.at(-1)).toEqual({type:"text",text:"Attached document in the coding workspace: /workspace/uploads/" + designName});
+  expect(result.attachedImageReference).toBe("data:image/png;base64,aW1hZ2U=");
+});

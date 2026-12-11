@@ -160,6 +160,10 @@ export interface UnityInternalGameState {
   localPlayerWon: boolean;
   winningPlayerId: number | null;
   totalEntityCount: number;
+  powerHistoryCount?: number;
+  powerHistoryHoverSummary?: string | null;
+  completedRecordedCasts?: number;
+  recordedCastVisible?: boolean;
   localPlayer: UnityInternalPlayerSnapshot;
   opposingPlayer: UnityInternalPlayerSnapshot;
   legalActions: UnityInternalLegalActionSnapshot[];
@@ -246,6 +250,7 @@ export interface UnityStageMirrorState {
 }
 
 export interface UnitySessionConfiguration {
+  pointerMode?: "auto" | "touch" | "mouse";
   embeddedMatch?: boolean;
   receiptRecovery?: boolean;
   graphqlUrl: string;
@@ -1100,6 +1105,7 @@ export class UnityBridgeController {
       wsUrl: config.wsUrl,
       accessToken: config.accessToken,
       hideMenuNavigation: config.hideMenuNavigation,
+      ...(config.pointerMode ? {pointerMode:config.pointerMode} : {}),
       ...(config.embeddedMatch ? { embeddedMatch: true, receiptRecovery: config.receiptRecovery === true } : {}),
     });
     this.invokeUnitySendMessage(target, cmd);

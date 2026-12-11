@@ -1,11 +1,18 @@
+import {uploadedFile, uploadUrl} from "./authoring-uploads";
+
+export interface WorkshopSourceMessage {
+  id?:string; projectId:string; threadId:string; authorSub?:string; role?:string; partsJson:unknown;
+}
 export interface WorkshopArtifact {
+  messageId: string;
   id: string;
-  kind: "Artwork" | "Card" | "Effect" | "Deck" | "Palette";
+  kind: "Artwork" | "Card" | "Effect" | "Deck" | "Palette" | "Class" | "Script" | "Snapshot" | "Upload" | "Match";
   title: string;
   projectId: string;
   threadId: string;
   toolCallId: string;
   thumbnail?: string;
+  fileUrl?: string;
   cardKey?: string;
 }
 
@@ -20,7 +27,27 @@ function thumbnail(value: unknown): string | undefined {
   if (/^\/art\/[a-f0-9]{64}\.png$/i.test(value) || value.startsWith("/api/authoring/uploads?")) return value;
 }
 
-export function messageArtifacts(message: {projectId: string; threadId: string; partsJson: unknown}): WorkshopArtifact[] {
+export function messageUploads(message: WorkshopSourceMessage): WorkshopArtifact[] {
+  if (message.role !== "user" || !message.authorSub) return [];
+  return array(message.partsJson).flatMap((raw,index) => {
+    const part = record(raw);
+    if (part.type !== "file" || typeof part.url !== "string") return [];
+    if (!part.url.startsWith("/api/authoring/uploads?")) {
+      let origin: string;
+      try { origin = new URL(part.url).origin; } catch { return []; }
+      if (!["https://spellsource.com", "https://playspellsource.com", process.env.NEXTAUTH_URL,
+        typeof window !== "undefined" ? location.origin : undefined].includes(origin)) return [];
+    }
+    const file = uploadedFile(part.url);
+    if (!file || file.owner !== message.authorSub) return [];
+    const url = uploadUrl(file.owner,file.name);
+    return [{messageId:message.id || "", id:JSON.stringify([file.owner,"Upload",file.name]), kind:"Upload",
+      projectId:message.projectId, threadId:message.threadId, toolCallId:"file-"+index,
+      title:label(part.filename) || file.name.slice(65), fileUrl:url, ...(/\.(png|jpg|jpeg|gif|webp)$/i.test(file.name) ? {thumbnail:url} : {})}];
+  });
+}
+export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifact[] {
+  if (message.role && message.role !== "assistant") return [];
   const results = new Map<string, WorkshopArtifact>();
   for (const raw of array(message.partsJson)) {
     const part = record(raw);
@@ -32,9 +59,26 @@ export function messageArtifacts(message: {projectId: string; threadId: string; 
     if (data.status === "CONFLICT" || data.error) continue;
     const add = (kind: WorkshopArtifact["kind"], key: string, title: string, src?: unknown, cardKey?: string) => {
       const id = JSON.stringify([message.projectId, kind, key]);
-      if (!results.has(id)) results.set(id, {id, kind, title, projectId: message.projectId,
+      if (!results.has(id)) results.set(id, {id, kind, title, messageId:message.id || "", projectId: message.projectId,
         threadId: message.threadId, toolCallId, thumbnail: thumbnail(src), cardKey});
     };
+    if (data.kind === "data-savedArtwork" && typeof data.url === "string" && thumbnail(data.url)) {
+      add("Artwork",data.url,label(data.filename) || "Saved artwork",data.url);
+    }
+    const sessionIds = [...array(part.workshopMatchSessionIds)];
+    if (data.kind === "data-liveSession" && data.operation === "start_match") sessionIds.push(record(data.session).id);
+    for (const id of sessionIds) {
+      if (typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+        add("Match", id, "Match " + id.slice(0, 8));
+      }
+    }
+    if (data.kind === "data-snapshotSaved") {
+      const snapshot = record(data.snapshot);
+      if (snapshot.id) add("Snapshot",String(snapshot.id),label(snapshot.label) || "Saved position");
+    }
+    if (data.kind === "data-compiledCardScript" && data.status === "COMPILED" && data.persisted === true && typeof data.cardKey === "string") {
+      add("Script",String(data.revisionId || toolCallId)+"/"+data.cardKey, data.cardKey, undefined, data.cardKey);
+    }
     for (const [index, rawItem] of array(data.items).entries()) {
       const item = record(rawItem);
       if (typeof item.artUrl !== "string") continue;
@@ -51,13 +95,13 @@ export function messageArtifacts(message: {projectId: string; threadId: string; 
       if (typeof key !== "string") continue;
       const entry = record(record(data.cardsMap)[key]);
       if (!Object.keys(entry).length) continue;
-      add("Card", String(data.revisionId || toolCallId) + "/" + key, label(record(entry.cardDesc).name) || key, undefined, key);
+      add(record(entry.cardDesc).type === "CLASS" ? "Class" : "Card", String(data.revisionId || toolCallId) + "/" + key, label(record(entry.cardDesc).name) || key, undefined, key);
     }
     if (data.kind === "data-constructedDeck" && data.deck && !String(record(part.input).operation || "").startsWith("list")) {
       const deck = record(data.deck);
       add("Deck", String(deck.id || toolCallId), label(deck.name ?? deck.title) || "Deck");
     }
-    if (part.toolName === "author_palette" && record(part.input).operation === "save") {
+    if (part.toolName === "author_palette" && (record(part.input ?? part.args).operation === "save" || String(out.summaryText || "").startsWith("Saved palette "))) {
       for (const obj of array(data.palettes)) {
         const name = label(record(obj).name);
         if (name) add("Palette", name, name);

@@ -40,7 +40,7 @@ interface MatchReplyProps {
 }
 
 type Reply = { identity: string; setup: MatchSetup };
-type Seat = { key: string; connection: Connection; reply: Reply; attempt: number };
+type Seat = { key: string; connection: Connection | {serverGameMessage: Record<string, unknown>}; reply: Reply; attempt: number };
 type RequestKind = "start" | "resume";
 
 const MatchPlayerContext = createContext<{
@@ -64,7 +64,11 @@ function remember(key: string, value: string) {
   } catch { /* A private window can still play using its in-memory seat. */ }
 }
 
-export function MatchPlayerProvider({children, scope = ""}: {children: ReactNode; scope?: string}) {
+export function MatchPlayerProvider({children, scope = "", resolveReplay}: {
+  children: ReactNode;
+  scope?: string;
+  resolveReplay?: (setup: MatchSetup) => Record<string, unknown>;
+}) {
   const [seat, setSeat] = useState<Seat>();
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState<{key: string; message: string}>();
@@ -82,6 +86,16 @@ export function MatchPlayerProvider({children, scope = ""}: {children: ReactNode
   const request = useCallback(async (reply: Reply, kind: RequestKind) => {
     if (busy.current) return;
     const key = keyFor(reply);
+    const showPlayer = (connection: Seat["connection"]) => {
+      const nextSeat = {key, reply, connection, attempt:(activeSeat.current?.attempt ?? 0) + 1};
+      activeSeat.current = nextSeat;
+      if (!host) setHost(document.createElement("div"));
+      setSeat(nextSeat);
+    };
+    if (resolveReplay) {
+      showPlayer({serverGameMessage: resolveReplay(reply.setup)});
+      return;
+    }
     const token = receipt(reply);
     const selection = scopeKey();
     if (kind === "resume" && !token) return;
@@ -94,11 +108,13 @@ export function MatchPlayerProvider({children, scope = ""}: {children: ReactNode
     const operation = setup.kind === "shared-card" ? "start_shared_match"
       : setup.kind === "shared-snapshot" ? "play_snapshot"
       : setup.kind === "constructed" ? "start_constructed_bot_match" : "start_match";
+    const origin = operation === "start_match" && scope && reply.identity.length <= 256 ? {threadId:scope, toolCallId:reply.identity} : {};
     try {
       const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
         method: "POST", headers: {"Content-Type":"application/json"}, signal: controller.signal,
-        body: JSON.stringify(kind === "resume" ? {operation:"resume_match", resumeToken:token}
-          : {...setup, operation, webgl:true, previousResumeToken:token || undefined}),
+        body: JSON.stringify(kind === "resume" ? {operation:"resume_match", resumeToken:token,...origin}
+          : {...setup, operation, webgl:true, previousResumeToken:token || undefined,
+            ...origin}),
       });
       if (controller.signal.aborted) return;
       const data = await response.json();
@@ -121,12 +137,8 @@ export function MatchPlayerProvider({children, scope = ""}: {children: ReactNode
       }
       selected.current.set(selection, key);
       remember(selection, key);
-      const nextSeat = {key, reply, connection:{playerKey:next.playerKey, playerSecret:next.playerSecret,
-        matchId:String(next.serverGameId ?? next.gameId ?? next.playerKey), accessToken:data.webglAccessToken},
-        attempt:(activeSeat.current?.attempt ?? 0) + 1};
-      activeSeat.current = nextSeat;
-      if (!host) setHost(document.createElement("div"));
-      setSeat(nextSeat);
+      showPlayer({playerKey:next.playerKey, playerSecret:next.playerSecret,
+        matchId:String(next.serverGameId ?? next.gameId ?? next.playerKey), accessToken:data.webglAccessToken});
     } catch (cause) {
       if (!controller.signal.aborted) setError({key, message: cause instanceof Error ? cause.message : String(cause)});
     } finally {
@@ -135,7 +147,7 @@ export function MatchPlayerProvider({children, scope = ""}: {children: ReactNode
         setPending(undefined);
       }
     }
-  }, [host, keyFor, receipt, scopeKey]);
+  }, [host, keyFor, receipt, resolveReplay, scope, scopeKey]);
 
   // Keep register stable across renders. A streamed reply may remount while its seat is already live.
   const latestRequest = useRef(request);
@@ -175,7 +187,7 @@ export function MatchPlayerProvider({children, scope = ""}: {children: ReactNode
   return <MatchPlayerContext.Provider value={{keyFor, seat, pending, error, receipt, request, register}}>
     {children}
     <div hidden ref={parking} />
-    {host && seat && createPortal(<BattlefieldAuthoring live {...seat.connection} resumeAttempt={seat.attempt}
+    {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} resumeAttempt={seat.attempt}
       onResumeMatch={receipt(seat.reply) ? () => { if (slots.current.has(seat.key)) void request(seat.reply, "resume"); } : undefined} />, host)}
   </MatchPlayerContext.Provider>;
 }

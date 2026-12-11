@@ -13,3 +13,8 @@
 .drawer span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .drawer small,.drawer p{display:block;font-size:12px;color:#bfbfc4}
 @media(max-width:760px){.drawer{position:absolute;inset:0 0 0 auto;width:min(310px,88vw);z-index:9;box-shadow:-6px 0 22px #0006}}
+
+.filters,.drawer li{display:flex;align-items:center;gap:3px}
+.filters button[aria-selected=true]{background:#303030;color:white}
+.drawer li a{flex:1;min-width:0}
+.drawer li button svg{width:16px;height:16px;padding:0}

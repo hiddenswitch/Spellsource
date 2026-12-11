@@ -1,0 +1,16 @@
+.reply {display:flex;flex-direction:column;gap:8px;min-width:0;color:#eee;font:inherit;font-size:14px;line-height:1.5;overflow-wrap:anywhere;}
+.heading {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.heading strong,.audit h3 {font-size:15px;font-weight:600;color:inherit;}
+.status {color:#bcbcbc;font-size:13px;}
+.errorIcon {color:#f1a6a1;width:17px;height:17px;}
+.errorMessage {margin-inline-start:25px;color:#dedede;max-width:62ch;}
+.audit {width:min(100%,540px);}
+.audit h3 {padding:0;margin:0 0 6px;line-height:1.4;}
+.audit p {margin:0 0 10px;}
+.audit dl {margin:0;font-variant-numeric:tabular-nums;}
+.audit dl>div {display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:6px 0;border-bottom:1px solid #343434;}
+.audit dt {font-weight:400;color:#c2c2c2;}
+.audit dd {margin:0;font-weight:500;}
+.audit dd small {margin-left:8px;color:#b5d0bb;font-size:12px;}
+.audit ul {margin:10px 0 0;padding-left:20px;}
+@media(max-width:400px){.audit h3 {font-size:15px !important;}}

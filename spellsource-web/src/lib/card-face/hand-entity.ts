@@ -9,6 +9,12 @@ export function toRgbaString(color?: Color) {
   return `rgba(${channel(color.r)},${channel(color.g)},${channel(color.b)},${color.a ?? 1})`;
 }
 
+// A catalogue card has no match modifiers. Show its printed damage/healing.
+export function previewDescription(text: string, spell: boolean) {
+  const plain = text.replace(/([#$]?)\[(\d+)\]/g, "$1$2").replace(/([#$])\{(\d+)\}/g, "$1$2");
+  return (spell ? plain.replace(/\$(\d+)/g, "$1") : plain).replace(/#(\d+)/g, "$1");
+}
+
 const statusFields = { RUSH: "rush", CHARGE: "charge", WINDFURY: "windfury", DIVINE_SHIELD: "divineShield", POISONOUS: "poisonous", STEALTH: "stealth", TAUNT: "taunt", DEFLECT: "deflect", LIFESTEAL: "lifesteal", DEATHRATTLES: "deathrattles", PERMANENT: "permanent" } as const;
 export function handEntity(card: AuthoringCardDesc) {
   const stats = cardStats(card as Parameters<typeof cardStats>[0]);
@@ -22,11 +28,11 @@ export function handEntity(card: AuthoringCardDesc) {
     return source ? { r: unit(source.r ?? 0), g: unit(source.g ?? 0), b: unit(source.b ?? 0), a: unit(source.a ?? 1) } : { r: value(1), g: value(3), b: value(5), a: 1 };
   };
   const spell = card.type === "SPELL" || card.type === "HERO_POWER";
-  const named = spell ? undefined : card.art?.sprite?.named;
+  const named = card.art?.sprite?.named;
   return {
     cardId: card.id || "authoring_preview",
     name: card.name || card.id || "",
-    description: card.description || "",
+    description: previewDescription(card.description || "", spell),
     entityType: "CARD",
     cardType: card.type || "MINION",
     manaCost: card.baseManaCost ?? 0,

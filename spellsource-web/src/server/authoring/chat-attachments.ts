@@ -1,17 +1,39 @@
+import {isArtifactReference, type ChatArtifactReference} from "../../lib/authoring-artifact-reference";
+import type {WorkshopArtifact} from "../../lib/authoring-artifacts";
 import type { UIMessage } from "ai";
 import { uploadLimit, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { userUploadStore, UserFilesError } from "./user-files";
 
-export async function prepareChatAttachments(messages: UIMessage[], userSub: string, token: string) {
+export async function prepareChatAttachments(messages: UIMessage[], userSub: string, token: string,
+  readReference?: (ref: ChatArtifactReference) => Promise<{artifact: Pick<WorkshopArtifact, "title" | "kind">} | null>) {
   let store: ReturnType<typeof userUploadStore> | undefined;
   const files = () => store ??= userUploadStore(userSub, token);
   const saved: UIMessage[] = [], model: UIMessage[] = [];
+  const references = new Map<string, {artifact: Pick<WorkshopArtifact, "title" | "kind">} | null>();
   const reads = new Map<string, string>();
   let attachedImageReference: string | undefined;
   try {
     for (const message of messages) {
       const persisted: UIMessage["parts"] = [], resolved: UIMessage["parts"] = [];
       for (const part of message.parts) {
+        if (message.role === "user" && part.type === "data-artifactReference") {
+          const ref = part.data;
+          if (!isArtifactReference(ref)) throw new UserFilesError(400, "Invalid chat reference.");
+          const {messageId, toolCallId, artifactId} = ref;
+          const locator = {messageId, toolCallId, artifactId};
+          const key = JSON.stringify(locator);
+          if (!references.has(key)) references.set(key, await readReference?.(ref) ?? null);
+          const item = references.get(key)?.artifact;
+          if (!item) {
+            if (message === messages.at(-1)) throw new UserFilesError(404, "Referenced item unavailable.");
+            resolved.push({type:"text", text:"[Previously referenced item unavailable]"});
+            persisted.push(part);
+            continue;
+          }
+          persisted.push({...part,data:{...locator,title:item.title,kind:item.kind}});
+          resolved.push({type:"text",text:"Workshop reference selected by the user. Read its source with read_workshop_artifact: " + JSON.stringify(locator)});
+          continue;
+        }
         if (message.role !== "user" || part.type !== "file") {
           persisted.push(part); resolved.push(part); continue;
         }
@@ -24,6 +46,12 @@ export async function prepareChatAttachments(messages: UIMessage[], userSub: str
           persisted.push(part); continue;
         }
 
+        if (stored && /\.(txt|md|csv|json)$/.test(stored.name)) {
+          const {mediaType} = await files().get(stored.name);
+          persisted.push({...part, mediaType, url: uploadUrl(userSub, stored.name)});
+          resolved.push({type: "text", text: `Attached document in the coding workspace: /workspace/uploads/${stored.name}`});
+          continue;
+        }
         let name: string | undefined = stored?.name;
         let dataUrl: string;
         let mediaType: string;

@@ -1,3 +1,10 @@
+import {FiCopy} from "@react-icons/all-files/fi/FiCopy";
+import {FiCheck} from "@react-icons/all-files/fi/FiCheck";
+import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
+import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
+import replyStyle from "./ToolReply.module.css";
+import inviteStyle from "./InviteReply.module.css";
+import {PendingArt} from "../../lib/card-face/hand-card-image";
 import {ArtworkReply} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
@@ -58,6 +65,7 @@ export interface MultimediaImageItem {
   base64?: string;
   title?: string;
   alt?: string;
+  metadata?: {joinUrl?: string};
   cardKey?: string;
   badge?: string;
   seed?: number;
@@ -212,9 +220,9 @@ async function copyTextSafe(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // Fallback to true indicator for environments without clipboard permission
+    return false;
   }
-  return true;
+  return false;
 }
 
 export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
@@ -380,7 +388,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       (structured?.invite as Record<string, unknown> | undefined) ??
       (typeof result?.joinUrl === "string" ? result : null);
 
-    const qrMedia = mediaItems.find((m) => m.kind === "qr_invite");
+    const qrMedia = mediaItems.find(m => m.kind === "qr_invite" || m.kind === "qr_code");
 
     if (!rawInvite && !qrMedia) return null;
 
@@ -398,7 +406,8 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         ? rawInvite.inviteUrl
         : roomCode
         ? `https://spellsource.com/game?room=${encodeURIComponent(roomCode)}`
-        : "https://spellsource.com/game";
+        : qrMedia?.metadata?.joinUrl;
+    if (!joinUrl || !/^(?:https?:\/\/|\/(?!\/))/i.test(joinUrl)) return null;
 
     const qrSrcFromMedia = qrMedia ? resolveMultimediaImageSrc(qrMedia) : undefined;
 
@@ -426,7 +435,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }, [mediaItems, result, structured]);
 
   const nonQrMediaItems = useMemo(
-    () => mediaItems.filter(media => media.kind !== "qr_invite" &&
+    () => mediaItems.filter(media => media.kind !== "qr_invite" && media.kind !== "qr_code" &&
       !(media.kind === "pixel_art" && media.url && artItems.some(item => item.artUrl === media.url))),
     [mediaItems, artItems]
   );
@@ -581,7 +590,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       {typeof content?.error === "string" && <p role="alert">{content.error}</p>}
     </div>;
     if (!result && ["generate_card_art_variations", "generate_card_set_art"].includes(toolName)) {
-      return isRunning ? <span role="status">Generating artwork…</span> : null;
+      return isRunning ? <PendingArt label="Generating artwork…" /> : null;
     }
   }
   const playUrl = result?.playUrl ?? structured?.playUrl;
@@ -630,58 +639,66 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     const compiledCard = result?.cardKey ?? structured?.cardKey;
     const keys = Array.isArray(changedKeys) ? changedKeys : typeof compiledCard === "string" ? [compiledCard] : Object.keys(patchedCardsMap);
     const changed = keys.filter((key): key is string => typeof key === "string" && Boolean(patchedCardsMap[key]?.cardDesc));
-    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <CardResults entries={Object.fromEntries(changed.map(key => [key, patchedCardsMap[key]]))}/>;
+    if (changed.length === 1 || (Array.isArray(changedKeys) && changed.length > 1)) return <div data-tool-call-id={toolCallId}><CardResults entries={Object.fromEntries(changed.map(key => [key, patchedCardsMap[key]]))}/></div>;
   }
   if (toolName === "inspect_project_and_catalogue") return null;
   if (testReport && ["validate_and_test_cards", "execute_sandbox_check"].includes(toolName)) {
     return <TestReply report={testReport} />;
   }
 
+  const error = result?.error ?? structured?.error;
+  const failed = typeof error === "string" || patchStatus === "FAILED" || result?.ok === false ||
+    result?.isError === true || status?.type === "error";
+  const inviteTitle = content?.inviteTarget === "shared_card" ? "Shared card invitation" : "Match invitation";
+  const inviteReply = pvpInvite && <section className={inviteStyle.invitation}
+    data-testid="pvp-invite-qr-card" aria-label={inviteTitle}>
+    {qrImgSrc && <img src={qrImgSrc} data-testid="pvp-invite-qr-img" alt={inviteTitle + " QR code"}/>}
+    <div className={inviteStyle.details}>
+      <strong>{inviteTitle}</strong>
+      {(pvpInvite.expiresAt || typeof pvpInvite.expiresInSeconds === "number") &&
+        <small data-testid="pvp-invite-expiry-badge">{pvpInvite.expiresAt ? "Expires " + pvpInvite.expiresAt :
+          "Expires in " + Math.ceil(pvpInvite.expiresInSeconds! / 60) + "m"}</small>}
+      <div className={inviteStyle.linkRow}>
+        <a data-testid="pvp-invite-join-link" href={pvpInvite.joinUrl}>{pvpInvite.joinUrl}</a>
+        <button type="button" data-testid="pvp-invite-copy-btn" title={copiedInvite ? "Copied" : "Copy invitation link"}
+          aria-label={copiedInvite ? "Copied" : "Copy invitation link"} onClick={async () => {
+            if (await copyTextSafe(pvpInvite.joinUrl)) setCopiedInvite(true);
+          }}>{copiedInvite ? <FiCheck aria-hidden/> : <FiCopy aria-hidden/>}</button>
+        {pvpInvite.playerKey && pvpInvite.playerSecret && <button type="button" data-testid="pvp-invite-launch-canvas-btn"
+          title="Play in battlefield" aria-label="Play in battlefield" onClick={() => dispatchAdhocCanvasCommand({
+            action:"connect_authoring_match", playerKey:pvpInvite.playerKey, playerSecret:pvpInvite.playerSecret,
+            roomCode:pvpInvite.roomCode, joinUrl:pvpInvite.joinUrl, matchType:"PVP",
+          })}><FiPlay aria-hidden/></button>}
+      </div>
+    </div>
+  </section>;
+  if (inviteReply && toolName === "manage_collection_decks_and_invites" && !failed && !testReport && !designAudit) {
+    return <div data-tool-call-id={toolCallId}>{inviteReply}{decks.length > 0 && <DeckReplies decks={decks}/>}</div>;
+  }
   if (decks.length && !pvpInvite && !testReport && !designAudit && toolName === "manage_collection_decks_and_invites") {
-    return <DeckReplies decks={decks}/>;
+    return <div data-tool-call-id={toolCallId}><DeckReplies decks={decks}/></div>;
   }
   return (
     <div
       data-testid={`multimedia-tool-card-${toolName}`}
       data-tool-call-id={toolCallId}
-      style={{
-        margin: "8px 0",
-        padding: 10,
-        borderRadius: 8,
-        background: "#181d33",
-        border:
-          testReport?.status === "PASSED"
-            ? "1px solid #48a97b"
-            : testReport?.status === "FAILED" || patchStatus === "CONFLICT"
-            ? "1px solid #c95b6b"
-            : "1px solid #353d6b",
-        fontSize: 12,
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-      }}
+      className={replyStyle.reply}
     >
-      {/* Header Row */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 8,
-          flexWrap: "wrap",
-        }}
-      >
+      {(!designAudit || failed || isRunning) && <div className={replyStyle.heading}>
+        {failed && <FiAlertCircle className={replyStyle.errorIcon} aria-hidden="true"/>}
         <strong>
           {headerTitle}
           {summaryText ? `: ${summaryText}` : ""}
         </strong>
-        <span style={{ fontSize: 11, color: "#fab982" }}>
+        <span className={replyStyle.status}>
           {isRunning
             ? "Running…"
             : patchStatus === "COMPILATION_ERROR"
             ? "Compilation failed"
             : patchStatus === "CONFLICT"
             ? "3-Way Conflict"
+            : failed
+            ? "Failed"
             : revisionNumber !== undefined
             ? `Rev #${revisionNumber}`
             : testReport
@@ -690,28 +707,21 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             ? `${artItems.length} ${artItems.length === 1 ? "sprite" : "sprites"}`
             : "Complete"}
         </span>
-      </div>
+      </div>}
 
       {/* Error Alert */}
-      {typeof result?.error === "string" && (
+      {typeof error === "string" && (
         <div
           role="alert"
-          style={{
-            padding: "6px 8px",
-            borderRadius: 4,
-            background: "#311822",
-            border: "1px solid #c95b6b",
-            color: "#ffb3c1",
-            fontSize: 11,
-          }}
+          className={replyStyle.errorMessage}
         >
           {(() => {
             try {
-              const issue = JSON.parse(result.error);
+              const issue = JSON.parse(error);
               return typeof issue.message === "string" ? issue.message.split("\n")[0].slice(0,240) : "The tool could not finish.";
-            } catch { return result.error.split("\n")[0].slice(0,240); }
+            } catch { return error.split("\n")[0].slice(0,240); }
           })()}
-          {Array.isArray(result.remainingCardKeys) &&
+          {Array.isArray(result?.remainingCardKeys) &&
             result.remainingCardKeys.length > 0 &&
             ` · ${result.remainingCardKeys.length} cards remaining`}
         </div>
@@ -878,144 +888,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
 
       {artReplies}
 
-      {/* Scannable PvP Match Invite QR Code Card */}
-      {pvpInvite && (
-        <div
-          data-testid="pvp-invite-qr-card"
-          style={{
-            display: "flex",
-            gap: 12,
-            alignItems: "center",
-            flexWrap: "wrap",
-            background: "#121f24",
-            border: "1px solid #3c6e71",
-            borderRadius: 8,
-            padding: 10,
-          }}
-        >
-          {qrImgSrc && (
-            <div
-              style={{
-                background: "#ffffff",
-                padding: 6,
-                borderRadius: 6,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <img
-                data-testid="pvp-invite-qr-img"
-                src={qrImgSrc}
-                alt={`PvP Invite QR ${pvpInvite.roomCode ?? ""}`}
-                width={96}
-                height={96}
-                style={{ display: "block", imageRendering: "pixelated" }}
-              />
-            </div>
-          )}
-
-          <div
-            style={{
-              flex: "1 1 200px",
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <strong style={{ color: "#95d5b2" }}>PvP Match Invite Ready</strong>
-              <span
-                data-testid="pvp-invite-expiry-badge"
-                style={{
-                  fontSize: 10,
-                  padding: "1px 6px",
-                  borderRadius: 8,
-                  background: "#1f3a3d",
-                  color: "#ffd166",
-                }}
-              >
-                {pvpInvite.expiresAt
-                  ? `Expires ${pvpInvite.expiresAt}`
-                  : typeof pvpInvite.expiresInSeconds === "number"
-                  ? `Expires in ${Math.ceil(pvpInvite.expiresInSeconds / 60)}m`
-                  : "Active Invite"}
-              </span>
-            </div>
-
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                flexWrap: "wrap",
-              }}
-            >
-              <code
-                data-testid="pvp-invite-join-link"
-                style={{
-                  padding: "3px 6px",
-                  borderRadius: 4,
-                  background: "#0d161a",
-                  color: "#e9ecf8",
-                  fontSize: 11,
-                  wordBreak: "break-all",
-                }}
-              >
-                {pvpInvite.joinUrl}
-              </code>
-              <button
-                type="button"
-                data-testid="pvp-invite-copy-btn"
-                onClick={async () => {
-                  await copyTextSafe(pvpInvite.joinUrl);
-                  setCopiedInvite(true);
-                }}
-                style={{
-                  fontSize: 11,
-                  padding: "3px 8px",
-                  borderRadius: 4,
-                  background: "#1c3138",
-                  border: "1px solid #4a7c85",
-                  color: "#fff",
-                  cursor: "pointer",
-                }}
-              >
-                {copiedInvite ? "Copied!" : "Copy Link"}
-              </button>
-            </div>
-
-            <div>
-              <button
-                type="button"
-                data-testid="pvp-invite-launch-canvas-btn"
-                onClick={() =>
-                  dispatchAdhocCanvasCommand({
-                    action: "connect_authoring_match",
-                    playerKey: pvpInvite.playerKey ?? pvpInvite.roomCode ?? "pvp-host",
-                    playerSecret: pvpInvite.playerSecret ?? "pvp-room-token",
-                    roomCode: pvpInvite.roomCode,
-                    joinUrl: pvpInvite.joinUrl,
-                    matchType: "PVP",
-                  })
-                }
-                style={{
-                  fontSize: 11,
-                  padding: "4px 10px",
-                  borderRadius: 5,
-                  background: "#2a6f4e",
-                  border: "1px solid #48a97b",
-                  color: "#fff",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Launch in Battlefield Canvas
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {inviteReply}
 
       {/* Particle VFX Hierarchy Summary */}
       {vfxSpec && (
@@ -1088,59 +961,19 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
 
       {decks.length > 0 && <DeckReplies decks={decks}/>}
 
-      {/* Nuts & Bolts ASFAN / NWO Design Audit Summary */}
-      {designAudit && (
-        <div
-          data-testid="multimedia-design-audit"
-          style={{
-            background: "#171c2d",
-            border: "1px solid #39446e",
-            borderRadius: 6,
-            padding: 8,
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-            fontSize: 11,
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
-            <strong style={{ color: "#9ec4f0" }}>
-              Nuts &amp; Bolts ASFAN / NWO Design Audit
-            </strong>
-            {designAudit.nwoCommonComplexityScore !== undefined && (
-              <span style={{ color: "#fab982" }}>
-                NWO Common Complexity: {designAudit.nwoCommonComplexityScore.toFixed(2)}
-                {designAudit.nwoStatus ? ` (${designAudit.nwoStatus})` : ""}
-              </span>
-            )}
-          </div>
-          {designAudit.summary && <div>{designAudit.summary}</div>}
-          {designAudit.asfan && (
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {Object.entries(designAudit.asfan).map(([metric, val]) => (
-                <span
-                  key={metric}
-                  style={{
-                    padding: "2px 6px",
-                    borderRadius: 4,
-                    background: "#232a47",
-                  }}
-                >
-                  ASFAN {metric}: <strong>{Number(val).toFixed(2)}</strong>
-                </span>
-              ))}
-            </div>
-          )}
-          {Array.isArray(designAudit.recommendations) &&
-            designAudit.recommendations.length > 0 && (
-              <ul style={{ margin: "2px 0 0 16px", padding: 0 }}>
-                {designAudit.recommendations.map((rec, i) => (
-                  <li key={i}>{rec}</li>
-                ))}
-              </ul>
-            )}
-        </div>
-      )}
+      {designAudit && <section className={replyStyle.audit} data-testid="multimedia-design-audit" aria-label="Design audit">
+        <h3>Design audit</h3>
+        {designAudit.summary && <p>{designAudit.summary}</p>}
+        <dl>
+          {designAudit.nwoCommonComplexityScore !== undefined && <div>
+            <dt>Common complexity</dt><dd>{designAudit.nwoCommonComplexityScore.toFixed(2)}{designAudit.nwoStatus && <small>{designAudit.nwoStatus}</small>}</dd>
+          </div>}
+          {Object.entries(designAudit.asfan || {}).map(([metric,value])=><div key={metric}>
+            <dt>ASFAN {metric}<span className="visually-hidden">:</span></dt><dd>{Number(value).toFixed(2)}</dd>
+          </div>)}
+        </dl>
+        {!!designAudit.recommendations?.length && <ul>{designAudit.recommendations.map((rec,i)=><li key={i}>{rec}</li>)}</ul>}
+      </section>}
 
       {snapshotReply}
 
@@ -1183,8 +1016,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
               type="button"
               data-testid="multimedia-copy-json-btn"
               onClick={async () => {
-                await copyTextSafe(cardJsonPayload);
-                setCopiedJson(true);
+                setCopiedJson(await copyTextSafe(cardJsonPayload));
               }}
               style={{
                 fontSize: 10,

@@ -1,5 +1,7 @@
 import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
+import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
+import {FiX} from "@react-icons/all-files/fi/FiX";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
 import dynamic from "next/dynamic";
@@ -27,7 +29,9 @@ import {
 } from "@assistant-ui/react";
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
-import { uploadChatImage, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
+import {messageArtifacts} from "../../lib/authoring-artifacts";
+import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} from "../../lib/authoring-artifact-reference";
+import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
@@ -45,32 +49,37 @@ export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
 
 const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
-class UserImageAttachments extends SimpleImageAttachmentAdapter {
-  override accept = uploadMediaTypes.join(",");
+class ChatAttachments extends SimpleImageAttachmentAdapter {
+  override accept = [...acceptedUploads, artifactReferenceMediaType].join(",");
+  override async add({file}: {file:File}) {
+    const pending = await super.add({file});
+    return {...pending, type:uploadMediaTypes.includes(chatFileType(file) || "") ? "image" : "file"};
+  }
   override async send(attachment: PendingAttachment, options?: {signal?: AbortSignal}) {
-    const uploaded = await uploadChatImage(attachment.file, options?.signal);
+    const uploaded = await uploadChatFile(attachment.file, options?.signal);
     return {...attachment, ...uploaded, status: {type: "complete" as const}};
   }
 }
-const imageAttachments = new UserImageAttachments();
+const imageAttachments = new ChatAttachments();
 
 function AttachmentChip({editable = false}: {editable?: boolean}) {
   const attachment = useAuiState(s => s.attachment);
   const [local, setLocal] = useState<string>();
   useEffect(() => {
-    if (!attachment.file) { setLocal(undefined); return; }
+    if (!attachment.file || attachment.type !== "image") { setLocal(undefined); return; }
     const objectUrl = URL.createObjectURL(attachment.file);
     setLocal(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
-  }, [attachment.file]);
+  }, [attachment.file,attachment.type]);
   const image = attachment.content?.find(p => p.type === "image")?.image;
   const stored = typeof image === "string" && uploadedFile(image);
   const src = local || (stored ? uploadUrl(stored.owner, stored.name) :
     typeof image === "string" && /^data:image\/(png|jpeg|webp|gif);base64,/.test(image) ? image : undefined);
   return <AttachmentPrimitive.Root className={editable ? studio.attachment : studio.sentAttachment}>
     {src && <img src={src} alt={attachment.name} />}
+    {attachment.type === "file" && <FiFileText aria-hidden/>}
     <AttachmentPrimitive.Name />
-    {editable && <AttachmentPrimitive.Remove aria-label="Remove image">×</AttachmentPrimitive.Remove>}
+    {editable && <AttachmentPrimitive.Remove aria-label={attachment.type === "image" ? "Remove image" : "Remove "+attachment.name}><FiX aria-hidden/></AttachmentPrimitive.Remove>}
   </AttachmentPrimitive.Root>;
 }
 function ComposerAttachment() { return <AttachmentChip editable />; }
@@ -102,7 +111,7 @@ const REGISTERED_MULTIMEDIA_TOOL_UIS = AUTHORING_MULTIMEDIA_TOOL_NAMES.map((name
   })
 );
 
-const UniversalMultimediaFallback: React.FC<{
+export const UniversalMultimediaFallback: React.FC<{
   toolName: string;
   toolCallId: string;
   args?: Record<string, unknown>;
@@ -110,7 +119,7 @@ const UniversalMultimediaFallback: React.FC<{
   status?: { type: string };
 }> = ({ toolName, toolCallId, args, result, status }) => {
   const callbacks = useContext(ChatToolCallbacksContext);
-  if (toolName.startsWith("mastra_workspace_") || ["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source"].includes(toolName)) return null;
+  if (toolName.startsWith("mastra_workspace_") || ["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source", "search_workshop_artifacts", "read_workshop_artifact"].includes(toolName)) return null;
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
   if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
@@ -128,6 +137,21 @@ const UniversalMultimediaFallback: React.FC<{
   );
 };
 
+function ReferenceComposerBridge() {
+  const aui = useAui();
+  const history = useConversationHistory();
+  useEffect(() => {
+    const composer = aui.composer();
+    for (const data of history?.references ?? []) {
+      if (!composer.getState().attachments.some(item => item.id === data.artifactId)) {
+        void composer.addAttachment(referenceAttachment(data));
+      }
+      history?.removeReference(data.artifactId);
+    }
+  }, [aui, history]);
+  return null;
+}
+
 function FirstMessage({projectId}: {projectId: string}) {
   const aui = useAui();
   useEffect(() => {
@@ -136,11 +160,14 @@ function FirstMessage({projectId}: {projectId: string}) {
     if (message === null) return;
     sessionStorage.removeItem(key);
     const imagesKey = key + ":images";
-    const images = JSON.parse(sessionStorage.getItem(imagesKey) || "[]") as Awaited<ReturnType<typeof uploadChatImage>>[];
+    const images = JSON.parse(sessionStorage.getItem(imagesKey) || "[]") as Awaited<ReturnType<typeof uploadChatFile>>[];
     sessionStorage.removeItem(imagesKey);
+    const stored = JSON.parse(sessionStorage.getItem(key + ":references") || "[]") as unknown[];
+    sessionStorage.removeItem(key + ":references");
     const composer = aui.composer();
     composer.setText(message);
     void (async () => {
+      for (const ref of stored.filter(isArtifactReference)) await composer.addAttachment(referenceAttachment(ref));
       for (const image of images) await composer.addAttachment(image);
       composer.send();
     })();
@@ -482,6 +509,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
     <ChatToolCallbacksContext.Provider value={callbacksValue}>
       <AssistantRuntimeProvider runtime={runtime}>
         <FirstMessage projectId={projectId} />
+        <ReferenceComposerBridge />
         <ExternalPrefillInjector
           prefillPrompt={prefillPrompt}
           onConsumed={onPrefillConsumed}
@@ -500,10 +528,10 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
 
           <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}>
             <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />
-            <ComposerPrimitive.Input placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
+            <ComposerPrimitive.Input data-workshop-composer placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
             <div className={navigation.composerActions}>
               {tools}
-              <ComposerPrimitive.AddAttachment aria-label="Attach reference image" title="Attach image"><FiImage /></ComposerPrimitive.AddAttachment>
+              <ComposerPrimitive.AddAttachment aria-label="Attach file" title="Attach image or document"><FiImage /></ComposerPrimitive.AddAttachment>
               <ComposerPrimitive.Send className={navigation.send} aria-label="Send message" title="Send message"><FiArrowUp /></ComposerPrimitive.Send>
             </div>
           </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>
@@ -513,9 +541,19 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   );
 };
 
+function AssistantText({text}: {text: string}) {
+  const content = useAuiState(state => state.message.content);
+  const images = useMemo(() => {
+    const partsJson = content.filter(part=>part.type === "tool-call" && part.result !== undefined);
+    return messageArtifacts({projectId:"",threadId:"",partsJson}).flatMap(item =>
+      item.kind === "Artwork" && item.thumbnail ? [item.thumbnail] : []);
+  }, [content]);
+  return <ConversationMarkdown text={text} displayedImages={images}/>;
+}
+
 const conversationMessageComponents = {
   UserMessage: () => (
-    <MessagePrimitive.Root
+    <MessagePrimitive.Root data-message-id={useAuiState(s=>s.message.id)}
       style={{
         alignSelf: "flex-end",
         maxWidth: "88%",
@@ -526,11 +564,12 @@ const conversationMessageComponents = {
       }}
     >
       <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
-      <MessagePrimitive.Parts />
+      <MessagePrimitive.Parts components={{data:{by_name:{artifactReference: ({data}) => isArtifactReference(data)
+        ? <span aria-label={`Referenced ${data.kind} ${data.title}`} className={studio.sentAttachment}>{data.title}</span> : null}}}} />
     </MessagePrimitive.Root>
   ),
   AssistantMessage: () => (
-    <MessagePrimitive.Root
+    <MessagePrimitive.Root data-message-id={useAuiState(s=>s.message.id)}
       style={{
         alignSelf: "stretch",
         minWidth: 0,
@@ -543,7 +582,7 @@ const conversationMessageComponents = {
     >
       <MessagePrimitive.Parts
         components={{
-          Text: ({text}) => <ConversationMarkdown text={text} />,
+          Text: AssistantText,
           tools: {
             Fallback: UniversalMultimediaFallback as never,
           },

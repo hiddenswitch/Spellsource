@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "module": "ESNext", "moduleResolution": "Bundler", "incremental": false },
+  "include": ["./*.ts", "./*.tsx", "../src-dev/stories/**/*.ts", "../src-dev/stories/**/*.tsx", "../src/**/*.d.ts", "../next-env.d.ts"],
+  "exclude": ["../node_modules"]
+}

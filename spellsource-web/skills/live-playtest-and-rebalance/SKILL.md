@@ -43,3 +43,5 @@ Use `manage_game_session` (`operation: "touch_live_game"` for live Unity WebGL m
 
 ### Stage 5: PvP Playtest Invite QR (Optional)
 1. Call `manage_collection_decks_and_invites` (`operation: "publish_project_cards"` -> `"create_or_update_deck"` -> `"create_match_invite_qr"`) to return a scannable PNG QR code and room URL for a human opponent on mobile or desktop.
+
+Use `search_workshop_artifacts` with kind Match or Snapshot to locate an earlier playtest. Pin the returned messageId, toolCallId and artifactId with `read_workshop_artifact(materialize:true)`. Open the returned /workspace/artifacts path for the engine replay (including its content version and RNG seed) and available server spans. An older replay can have no collected spans.

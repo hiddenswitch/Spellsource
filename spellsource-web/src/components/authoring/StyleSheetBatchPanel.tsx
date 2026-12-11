@@ -574,16 +574,15 @@ export const StyleSheetBatchPanel: React.FC<StyleSheetBatchPanelProps> = ({
     });
   };
 
+  const quadrantUrls = quadrantHashes.map(hash => spriteOptions.find(option => option.sha256 === hash)?.artUrl
+    ?? (hash ? `/art/${hash}.png` : ""));
+
   const handleComposeAndLockStyleSheet = async () => {
     setIsComposing(true);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const urls = quadrantHashes.map((hash) => {
-        const found = spriteOptions.find((o) => o.sha256 === hash);
-        return found?.artUrl ?? (hash ? `/art/${hash}.png` : "");
-      });
-      const pngDataUrl = await renderStyleSheet512PngDataUrl(urls);
+      const pngDataUrl = await renderStyleSheet512PngDataUrl(quadrantUrls);
       const res = await fetch("/api/authoring/art", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -739,7 +738,7 @@ export const StyleSheetBatchPanel: React.FC<StyleSheetBatchPanelProps> = ({
               >
                 {hash ? (
                   <img
-                    src={`/art/${hash}.png`}
+                    src={quadrantUrls[qIdx]}
                     alt={`Quadrant ${qIdx + 1}`}
                     width={64}
                     height={64}

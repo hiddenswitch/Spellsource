@@ -11,7 +11,7 @@ description: >-
 
 Follow this workflow whenever generating card art variations, batch-generating cohesive set art, touching up `.aseprite` sprites, or building 10-FPS stepped `ParticleHierarchySpec v1.0` spell particle effects.
 
-For spell and hero power artwork, go directly to Stage 4. Choose a particle hierarchy with the requested motion and colors. For a hero, minion or equipment sprite, pass its project `cardKey` to the sprite tool. Sprite generation sends a matching matte to Trainer’s native measured-grid snap and background keyer.
+A spell or hero power may have both a card illustration and an independent cast effect. Generate its requested illustration through the sprite workflow. For cast motion, use Stage 4. The card face shows its assigned illustration when present and previews the particle effect otherwise. For a hero, minion or equipment sprite, pass its project `cardKey` to the sprite tool. Sprite generation sends a matching matte to Trainer’s native measured-grid snap and background keyer.
 
 ## Required Reference Files
 - `references/cv3-caption-guide.md` — Exact `-cv3` training distribution prompt grammar (zero body hex spam, 1px `#21215c` outline, natural-English 3-step color ramps, top-left lighting, artist styles).
@@ -47,3 +47,5 @@ When refining pixels, fixing an outline gap, or setting exact battlefield feet p
 ### Stage 4: Design and review the spell effect
 
 Activate `author-particle-effects` for source, flight, impact and persistent status art. Its build examples use the registered tool schema, the original animation sheets and the approved AGY battlefield capture.
+
+For previous artwork or a reference attachment, use `search_workshop_artifacts` followed by `read_workshop_artifact` with the pinned message, tool call and artifact IDs. Use includeImage to inspect original protected pixels or materialize to get the mounted workspace path. Original uploads live under /workspace/uploads and exported art under /workspace/artifacts.

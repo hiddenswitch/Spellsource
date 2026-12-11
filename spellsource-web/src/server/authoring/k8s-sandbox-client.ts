@@ -1,3 +1,5 @@
+import sandboxRuntime from "./sandbox-runtime.json";
+import {workspacePythonRunner, workspacePythonInput} from "./workspace-python";
 import fs from "fs";
 import { userSubjectPattern } from "../../lib/authoring-uploads";
 import { createHash } from "node:crypto";
@@ -62,7 +64,7 @@ export function sandboxUploadLabels(userSub: string) {
 
 export function authoringSandboxTemplate() {
   const configured = process.env.AUTHORING_SANDBOX_TEMPLATE;
-  return configured && configured !== "spellsource-authoring-sandbox" ? configured : "spellsource-authoring-sandbox-files";
+  return configured && !["spellsource-authoring-sandbox", "spellsource-authoring-sandbox-files"].includes(configured) ? configured : "spellsource-authoring-sandbox-workspace";
 }
 
 export function projectWorkspaceId(userSub: string, projectId: string): string {
@@ -73,7 +75,7 @@ export function projectWorkspaceId(userSub: string, projectId: string): string {
     throw new Error("Sandbox projectId is required.");
   }
   const digest = createHash("sha256")
-    .update(JSON.stringify(["user-files-v1", userSub, projectId]))
+    .update(JSON.stringify(["user-workspace-v2", userSub, projectId]))
     .digest("hex")
     .slice(0, 24);
   const hint = projectId
@@ -135,8 +137,7 @@ export class KubernetesApiError extends Error {
 const CONTROLLER_SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 const CONTROLLER_CA_CERT_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
 
-export const DEFAULT_AUTHORING_SANDBOX_IMAGE =
-  "harbor.appmana.com/appmana/spellsource-authoring-sandbox:candidate-ba2590c3f@sha256:18bfbcb5d003b779de2e370de62853987eb866deae7442df2c4da16c65a57de3";
+export const DEFAULT_AUTHORING_SANDBOX_IMAGE = sandboxRuntime.image;
 
 /**
  * Isolated per-(user, project) Kubernetes sandbox client driving
@@ -934,6 +935,17 @@ export class KubernetesAuthoringSandboxClient {
       sandboxBackend:
         usedK8sDaemon ? "kubernetes-agent-sandbox" : "local-fallback",
     };
+  }
+
+  async runWorkspacePython(input: {code: string}) {
+    const {code} = workspacePythonInput.parse(input);
+    if (!this.isKubernetesMode()) throw new Error("A tenant coding workspace is required to run Python.");
+    const namespace = authoringSandboxNamespace();
+    const token = this.getSandboxClientBearerToken();
+    const pod = await this.ensureSandboxReady(namespace, projectSandboxName(this.userSub, this.projectId), token);
+    const line = await this.execInSandboxPod(namespace, pod, token,
+      ["python3", "-I", "-c", workspacePythonRunner], JSON.stringify({code}));
+    return JSON.parse(line) as {exitCode: number; timedOut: boolean; output: string; truncated: boolean};
   }
 
   async callInPodArtMcpTool<T = Record<string, unknown>>(

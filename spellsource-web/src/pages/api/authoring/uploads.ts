@@ -22,12 +22,13 @@ export default async function uploads(req: NextApiRequest, res: NextApiResponse)
     }
     if (req.query.owner !== auth.userSub || typeof req.query.name !== "string") throw new UserFilesError(404, "Attachment unavailable.");
     const {bytes, mediaType} = await store.get(req.query.name);
+    if (!mediaType.startsWith("image/")) res.setHeader("Content-Disposition", "attachment");
     res.setHeader("Content-Type", mediaType);
     res.status(200).send(bytes);
   } catch (err) {
     const e = err as {status?: number; $metadata?: {httpStatusCode?: number}};
     const status = err instanceof UserFilesError ? err.status : e.status === 413 ? 413 :
       [403,404].includes(e.$metadata?.httpStatusCode ?? 0) ? 404 : 503;
-    res.status(status).json({error: err instanceof UserFilesError ? err.message : status === 413 ? "Choose an image under 8 MB." : "Attachment unavailable."});
+    res.status(status).json({error: err instanceof UserFilesError ? err.message : status === 413 ? "Choose a file under 8 MB." : "Attachment unavailable."});
   } finally { store?.close(); }
 }

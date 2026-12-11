@@ -1,11 +1,17 @@
-import { useState } from "react";
+import {useState} from "react";
+import {FiShare} from "@react-icons/all-files/fi/FiShare";
+import {FiLink2} from "@react-icons/all-files/fi/FiLink2";
+import ShareLink from "./ShareLink";
+import styles from "./sharing.module.css";
 
 export default function SnapshotPlayLink({ snapshotId }: { snapshotId: string }) {
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
+  const [copied,setCopied]=useState(false);
   async function share(enabled: boolean) {
     setPending(true);
+    setCopied(false);
     try {
       const res = await fetch("/api/authoring/projects", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ operation: "set_snapshot_play_link", snapshotId, enabled }) });
@@ -19,10 +25,15 @@ export default function SnapshotPlayLink({ snapshotId }: { snapshotId: string })
       setPending(false);
     }
   }
-  return <span>
-    <button disabled={pending} onClick={() => void share(true)}>Share playtest</button>
-    <button disabled={pending} onClick={() => void share(false)}>Revoke link</button>
-    {url && <input aria-label="Play-only link" readOnly value={url} onFocus={e => e.target.select()} />}
-    <output>{status}</output>
-  </span>;
+  return <div className={styles.snapshot}>
+    {url && <ShareLink label="Play-only link" url={url} copied={copied} onCopy={async ()=>{
+      try { await navigator.clipboard.writeText(url); setCopied(true); }
+      catch {setStatus("Select and copy the play link.");}
+    }}/>}
+    <div className={styles.snapshotActions}>
+      {!url && <button type="button" className={styles.secondary} disabled={pending} onClick={()=>void share(true)}><FiShare aria-hidden="true"/>Share playtest</button>}
+      <button type="button" className={styles.secondary} title="Revoke link" aria-label="Revoke link" disabled={pending} onClick={()=>void share(false)}><FiLink2 aria-hidden="true"/>{url && "Revoke link"}</button>
+    </div>
+    {status && <output>{status}</output>}
+  </div>;
 }

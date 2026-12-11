@@ -627,6 +627,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
+  previewPointerMode?: UnitySessionConfiguration["pointerMode"];
   matchId?: string;
   resumeAttempt?: number;
   onResumeMatch?: () => void;
@@ -647,7 +648,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId },
+  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -668,11 +669,12 @@ export const BattlefieldAuthoring = forwardRef<
       graphqlUrl: gqlUrl,
       wsUrl: gqlUrl.replace(/^http/, "ws").replace(/\/graphql$/, "/subscriptions"),
       accessToken: accessToken ?? "",
-      hideMenuNavigation: !isLive,
-      embeddedMatch: isLive,
+      hideMenuNavigation: !isLive && !serverGameMessage,
+      embeddedMatch: isLive || Boolean(serverGameMessage),
       receiptRecovery,
+      ...(!isLive && previewPointerMode ? {pointerMode: previewPointerMode} : {}),
     };
-  }, [accessToken, isLive, receiptRecovery]);
+  }, [accessToken, isLive, receiptRecovery, Boolean(serverGameMessage), previewPointerMode]);
 
   // Unity signals bridge availability before its GraphQL client has finished
   // restoring the previous account. Wait for this seat's login before connecting.
@@ -759,6 +761,44 @@ export const BattlefieldAuthoring = forwardRef<
     }
   }, [accessToken, bridge, cardsMap, isLive, playerKey, playerSecret, serverGameMessage]);
 
+  useEffect(() => {
+    if (isLive || !instance || !serverGameMessage) return;
+    // The native game hydrates a visual snapshot before its route change registers the local hand
+    // zone. Replay the frozen message once on the active battlefield, after its first layout.
+    const battlefieldRoute = 12; // GameUIRoutes.battlefield
+    let lastRefresh = 0;
+    let stableSince = 0;
+    let attempts = 0;
+    const deadline = Date.now() + 30000;
+    const timer = window.setInterval(() => {
+      const state = bridge.inspectUnityGameState();
+      if (Date.now() > deadline) { window.clearInterval(timer); return; }
+      if (!state?.hasGameController) return;
+      if (!bridge.getTelemetry().ready) {
+        // Shipped game clients answer state queries before login and may omit the editor ready event.
+        bridge.attachUnityInstance(instance, {markReadyImmediately: true});
+      }
+      if (state.currentRoute !== battlefieldRoute) return;
+      const hand = (window as Window & {__spellsourceHandLayout?: {count: number; left: number; right: number; width: number}}).__spellsourceHandLayout;
+      const projected = hand?.count === state.localPlayer.handCount && hand.right > hand.width / 2;
+      if (projected) {
+        stableSince ||= Date.now();
+        if (Date.now() - stableSince > 2200) window.clearInterval(timer);
+        return;
+      }
+      stableSince = 0;
+      if (!state.localPlayer.handCount || attempts === 3) {
+        window.clearInterval(timer);
+        return;
+      }
+      if (Date.now() - lastRefresh < 1500) return;
+      lastRefresh = Date.now();
+      attempts++;
+      bridge.dispatchCommand({action: "load_visual_snapshot", serverGameMessage});
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [bridge, instance, isLive, serverGameMessage]);
+
   return (
     <div style={{position:"relative"}}>
     <SpellsourceWebGLCanvas
@@ -801,6 +841,16 @@ export const VfxAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, VfxAuthorin
     ref
   ) {
     const bridge = useMemo(() => controller ?? new UnityBridgeController("vfx_preview"), [controller]);
+    const [instance, setInstance] = useState<SpellsourceUnityInstance>();
+    useEffect(() => {
+      if (!instance || bridge.getTelemetry().ready) return;
+      const timer = window.setInterval(() => {
+        if (!bridge.inspectUnityGameState()?.hasGameController) return;
+        bridge.attachUnityInstance(instance, {markReadyImmediately: true});
+        window.clearInterval(timer);
+      }, 250);
+      return () => window.clearInterval(timer);
+    }, [bridge, instance]);
 
     useEffect(() => {
       bridge.dispatchBatch([
@@ -823,7 +873,8 @@ export const VfxAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, VfxAuthorin
         layout="embedded"
         controller={bridge}
         initialMode="vfx_preview"
-        containerStyle={{ minHeight: height }}
+        onReady={(_, unity) => setInstance(unity)}
+        containerStyle={{ height, minHeight: 0 }}
       />
     );
   }

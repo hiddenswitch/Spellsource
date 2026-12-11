@@ -1,7 +1,13 @@
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import Link from "next/link";
 import {useRouter} from "next/router";
+import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
+import {FiCode} from "@react-icons/all-files/fi/FiCode";
+import {FiCamera} from "@react-icons/all-files/fi/FiCamera";
+import {FiShield} from "@react-icons/all-files/fi/FiShield";
+import {FiPlus} from "@react-icons/all-files/fi/FiPlus";
+import type {ChatArtifactReference} from "../../lib/authoring-artifact-reference";
 import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
 import {FiZap} from "@react-icons/all-files/fi/FiZap";
 import {FiSquare} from "@react-icons/all-files/fi/FiSquare";
@@ -11,10 +17,11 @@ import type {WorkshopArtifact} from "../../lib/authoring-artifacts";
 import {conversationHref} from "./ConversationSwitcherBar";
 import styles from "./artifact-sidebar.module.css";
 
-const icons = {Artwork: FiImage, Card: FiSquare, Effect: FiZap, Deck: FiLayers, Palette: FiDroplet};
+const icons = {Match: FiLayers, Class: FiShield, Script: FiCode, Snapshot: FiCamera, Upload: FiImage, Artwork: FiImage, Card: FiSquare, Effect: FiZap, Deck: FiLayers, Palette: FiDroplet};
 
-function revealArtifact(call: string, item?: string) {
-  const result = document.querySelector<HTMLElement>(`[data-tool-call-id="${CSS.escape(call)}"]`);
+function revealArtifact(call: string, item?: string, message?:string) {
+  const result = document.querySelector<HTMLElement>(`[data-tool-call-id="${CSS.escape(call)}"]`) ||
+    (message && document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message)}"]`));
   if (!result) return false;
   const image = item && Array.from(result.querySelectorAll("img"))
     .find(img => img.getAttribute("src") === item || img.dataset.cardFace === item);
@@ -25,17 +32,19 @@ function revealArtifact(call: string, item?: string) {
 export function useArtifactNavigation() {
   const router = useRouter();
   const call = router.query.artifact;
+  const message = typeof router.query.message === "string" ? router.query.message : undefined;
   const item = typeof router.query.item === "string" ? router.query.item : undefined;
   useEffect(() => {
-    if (typeof call !== "string" || revealArtifact(call, item)) return;
-    const observer = new MutationObserver(() => { if (revealArtifact(call, item)) observer.disconnect(); });
+    if (typeof call !== "string" || revealArtifact(call, item, message)) return;
+    const observer = new MutationObserver(() => { if (revealArtifact(call, item, message)) observer.disconnect(); });
     observer.observe(document.body, {childList:true, subtree:true});
     return () => observer.disconnect();
-  }, [router.asPath, call, item]);
+  }, [router.asPath, call, item, message]);
 }
 
-export default function ArtifactSidebar({onClose, buildId}: {onClose: () => void; buildId?: string}) {
+export default function ArtifactSidebar({onClose, buildId, onReference}: {onReference?: (item:ChatArtifactReference) => void; onClose: () => void; buildId?: string}) {
   const router = useRouter();
+  const [tab, setTab] = useState<"artifacts"|"uploads">("artifacts");
   const [items, setItems] = useState<WorkshopArtifact[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -51,7 +60,7 @@ export default function ArtifactSidebar({onClose, buildId}: {onClose: () => void
       let cursor = start;
       const pageItems: WorkshopArtifact[] = [];
       do {
-        const query = cursor ? "?" + new URLSearchParams({after:cursor}) : "";
+        const query = "?" + new URLSearchParams(cursor ? {tab, after:cursor} : {tab});
         const res = await fetch("/api/authoring/artifacts" + query, {signal:current.signal});
         if (!res.ok) throw Error();
         const page = await res.json() as {items:WorkshopArtifact[]; after:string | null};
@@ -68,9 +77,10 @@ export default function ArtifactSidebar({onClose, buildId}: {onClose: () => void
       setAfter(cursor);
     } catch { if (!current.signal.aborted) setError(true); }
     finally { if (!current.signal.aborted) setBusy(false); }
-  }, []);
+  }, [tab]);
+  useEffect(() => { closeButton.current?.focus(); }, []);
   useEffect(() => {
-    closeButton.current?.focus();
+    setItems([]); setAfter(null);
     const refresh = () => { void load(null); };
     refresh();
     window.addEventListener("spellsource-artifacts-updated", refresh);
@@ -81,26 +91,39 @@ export default function ArtifactSidebar({onClose, buildId}: {onClose: () => void
   }, [load]);
   return <aside aria-label="Artifacts" className={styles.drawer} onKeyDown={e=>{if(e.key==="Escape") onClose();}}>
     <header><h2>Artifacts</h2><button ref={closeButton} type="button" aria-label="Close artifacts" title="Close artifacts" onClick={onClose}><FiX /></button></header>
+    <div className={styles.filters} aria-label="Browse files" role="tablist" onKeyDown={event=>{
+      if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === "Home" ? "artifacts" : event.key === "End" ? "uploads" : tab === "artifacts" ? "uploads" : "artifacts";
+      setTab(next);
+      event.currentTarget.querySelector<HTMLElement>(`#workshop-${next}-tab`)?.focus();
+    }}>
+      {(["artifacts","uploads"] as const).map(value=><button type="button" key={value} role="tab" id={`workshop-${value}-tab`} aria-controls="workshop-files-panel" aria-selected={value===tab} tabIndex={value===tab ? 0 : -1} onClick={()=>setTab(value)}>{value==="uploads"?"Uploads":"Artifacts"}</button>)}
+    </div>
+    <div role="tabpanel" id="workshop-files-panel" aria-labelledby={`workshop-${tab}-tab`}>
     <ul>{items.map(item => {
-      const Icon = icons[item.kind];
-      const params = new URLSearchParams({artifact:item.toolCallId});
+      const Icon = item.kind === "Upload" && !item.thumbnail ? FiFileText : icons[item.kind];
+      const params = new URLSearchParams({artifact:item.toolCallId,message:item.messageId});
       if (item.cardKey || item.thumbnail) params.set("item",item.cardKey || item.thumbnail!);
       const href = conversationHref(item.projectId,item.threadId,buildId)+"&"+params;
-      return <li key={item.id}><Link href={href} scroll={false} onClick={e=>{
+      return <li key={item.id}><Link title={`Open original message for ${item.title}`} href={href} scroll={false} onClick={e=>{
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         onClose();
         if (router.asPath === href) {
           e.preventDefault();
-          requestAnimationFrame(()=>revealArtifact(item.toolCallId, item.cardKey || item.thumbnail));
+          requestAnimationFrame(()=>revealArtifact(item.toolCallId, item.cardKey || item.thumbnail, item.messageId));
         }
       }}>
         {item.thumbnail ? <img src={item.thumbnail} alt="" loading="lazy"/> : <Icon aria-hidden="true"/>}
         <span>{item.title}<small>{item.kind}</small></span>
-      </Link></li>;
+      </Link>{onReference && <button type="button" aria-label={`Reference ${item.title} in chat`} title="Reference in chat" onClick={()=>onReference({
+        messageId:item.messageId, toolCallId:item.toolCallId, artifactId:item.id, title:item.title, kind:item.kind
+      })}><FiPlus /></button>}</li>;
     })}</ul>
-    {busy && <p role="status">Loading artifacts…</p>}
-    {error && <p role="alert">Could not load artifacts. <button onClick={()=>void load(after)}>Retry</button></p>}
-    {!busy && !error && !items.length && <p>No generated artifacts yet.</p>}
+    {busy && <p role="status">Loading {tab}…</p>}
+    {error && <p role="alert">Could not load {tab}. <button onClick={()=>void load(after)}>Retry</button></p>}
+    {!busy && !error && !items.length && <p>{tab==="uploads"?"No uploaded files yet.":"No generated artifacts yet."}</p>}
     {after && !error && !busy && <button onClick={()=>void load(after)}>Show more</button>}
+    </div>
   </aside>;
 }

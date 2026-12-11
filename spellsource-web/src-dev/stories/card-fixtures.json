@@ -1,0 +1,325 @@
+[
+  {
+    "cardKey": "spell_index_spark",
+    "cardDesc": {
+      "name": "Index Spark",
+      "type": "SPELL",
+      "heroClass": "ANY",
+      "baseManaCost": 2,
+      "description": "Deal 1 damage.",
+      "id": "spell_index_spark",
+      "art": {
+        "sprite": {
+          "named": "/art/bd430b2984b41f906596b78665902865e5f1360af3dded86e3f1ee4e3ee8adad.png"
+        }
+      }
+    },
+    "artHash": "bd430b2984b41f906596b78665902865e5f1360af3dded86e3f1ee4e3ee8adad"
+  },
+  {
+    "cardKey": "minion_beruel",
+    "cardDesc": {
+      "name": "Beruel",
+      "baseManaCost": 1,
+      "type": "MINION",
+      "heroClass": "TWILIGHT",
+      "baseAttack": 1,
+      "baseHp": 3,
+      "rarity": "LEGENDARY",
+      "description": "Aftermath: Receive a 1-Cost \"Endless Hunger\".",
+      "deathrattle": {
+        "class": "ReceiveCardSpell",
+        "card": "token_spell_endless_hunger"
+      },
+      "attributes": {
+        "DEATHRATTLES": true
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "sets": [
+        "CUSTOM",
+        "VL_DYINGECHOES"
+      ],
+      "id": "minion_beruel"
+    }
+  },
+  {
+    "cardKey": "spell_warpwalk",
+    "cardDesc": {
+      "name": "Warpwalk",
+      "baseManaCost": 2,
+      "type": "SPELL",
+      "heroClass": "TWILIGHT",
+      "rarity": "RARE",
+      "description": "Give a unit Elusive and \"Aftermath: Return this to your hand\".",
+      "targetSelection": "MINIONS",
+      "spell": {
+        "class": "MetaSpell",
+        "spells": [
+          {
+            "class": "AddAttributeSpell",
+            "attribute": "UNTARGETABLE_BY_SPELLS",
+            "name": "Warpwalk"
+          },
+          {
+            "class": "AddDeathrattleSpell",
+            "spell": {
+              "class": "ReturnTargetToHandSpell",
+              "target": "SELF"
+            },
+            "name": "Warpwalk"
+          }
+        ]
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "sets": [
+        "CUSTOM",
+        "VL_TWISTEDSPIRES"
+      ],
+      "id": "spell_warpwalk"
+    }
+  },
+  {
+    "cardKey": "weapon_spirit_saber",
+    "cardDesc": {
+      "name": "Spirit Saber",
+      "baseManaCost": 5,
+      "type": "WEAPON",
+      "heroClass": "TWILIGHT",
+      "damage": 3,
+      "durability": 3,
+      "rarity": "EPIC",
+      "description": "Opener: Source an Aftermath you triggered this game. Give it to this.",
+      "battlecry": {
+        "targetSelection": "NONE",
+        "spell": {
+          "class": "DiscoverSpell",
+          "spell": {
+            "class": "AddDeathrattleSpell",
+            "target": "SELF",
+            "name": "Spirit Saber's Legacy"
+          },
+          "cardSource": {
+            "class": "AftermathsCardSource",
+            "targetPlayer": "SELF"
+          }
+        }
+      },
+      "attributes": {
+        "BATTLECRY": true,
+        "DISCOVER": true
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "sets": [
+        "CUSTOM",
+        "CORE"
+      ],
+      "id": "weapon_spirit_saber"
+    }
+  },
+  {
+    "cardKey": "minion_glyph_carver",
+    "cardDesc": {
+      "name": "Glyph Carver",
+      "baseManaCost": 3,
+      "type": "MINION",
+      "heroClass": "TWILIGHT",
+      "baseAttack": 3,
+      "baseHp": 1,
+      "rarity": "RARE",
+      "description": "Dash. Aftermath: If you have less Health remaining than your opponent, draw.",
+      "deathrattle": {
+        "class": "ConditionalSpell",
+        "condition": {
+          "class": "ComparisonCondition",
+          "operation": "GREATER",
+          "value1": {
+            "class": "AttributeValueProvider",
+            "target": "ENEMY_HERO",
+            "attribute": "HP"
+          },
+          "value2": {
+            "class": "AttributeValueProvider",
+            "target": "FRIENDLY_HERO",
+            "attribute": "HP"
+          }
+        },
+        "spell": {
+          "class": "DrawCardSpell",
+          "value": 1
+        }
+      },
+      "attributes": {
+        "DEATHRATTLES": true,
+        "RUSH": true
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "sets": [
+        "CUSTOM",
+        "VL_DYINGECHOES"
+      ],
+      "id": "minion_glyph_carver"
+    }
+  },
+  {
+    "cardKey": "spell_siphon",
+    "cardDesc": {
+      "name": "Siphon",
+      "baseManaCost": 1,
+      "type": "SPELL",
+      "heroClass": "TWILIGHT",
+      "rarity": "RARE",
+      "description": "Deal $[2] damage. This has Lifedrain if you have less Health remaining than your opponent.",
+      "targetSelection": "ANY",
+      "spell": {
+        "class": "DamageSpell",
+        "value": {
+          "class": "GatekeeperShaValueProvider",
+          "offset": 2
+        }
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "auras": [
+        {
+          "class": "AttributeAura",
+          "target": "SELF",
+          "triggers": [
+            {
+              "class": "CardPlayedTrigger"
+            },
+            {
+              "class": "DamageReceivedTrigger",
+              "targetEntityType": "HERO",
+              "targetPlayer": "SELF"
+            },
+            {
+              "class": "HealingTrigger",
+              "targetEntityType": "HERO",
+              "targetPlayer": "SELF"
+            }
+          ],
+          "condition": {
+            "class": "ComparisonCondition",
+            "operation": "LESS",
+            "value1": {
+              "class": "AttributeValueProvider",
+              "target": "FRIENDLY_HERO",
+              "attribute": "HP"
+            },
+            "value2": {
+              "class": "AttributeValueProvider",
+              "target": "ENEMY_HERO",
+              "attribute": "HP"
+            }
+          },
+          "attribute": "AURA_LIFESTEAL",
+          "zones": [
+            "HAND"
+          ]
+        }
+      ],
+      "sets": [
+        "CUSTOM",
+        "VL_CRIMSONCATACOMBS"
+      ],
+      "id": "spell_siphon"
+    }
+  },
+  {
+    "cardKey": "minion_gatekeeper_acolyte",
+    "cardDesc": {
+      "name": "Gatekeeper Acolyte",
+      "baseManaCost": 1,
+      "type": "MINION",
+      "heroClass": "TWILIGHT",
+      "baseAttack": 1,
+      "baseHp": 3,
+      "rarity": "RARE",
+      "description": "Both players' healing is increased by (1).",
+      "attributes": {
+        "ENEMY_HEALING_BONUS": 1,
+        "HEALING_BONUS": 1
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "sets": [
+        "CUSTOM",
+        "VL_CRIMSONCATACOMBS"
+      ],
+      "id": "minion_gatekeeper_acolyte"
+    }
+  },
+  {
+    "cardKey": "minion_frenzied_zealot",
+    "cardDesc": {
+      "name": "Frenzied Zealot",
+      "baseManaCost": 4,
+      "type": "MINION",
+      "heroClass": "TWILIGHT",
+      "baseAttack": 3,
+      "baseHp": 4,
+      "rarity": "COMMON",
+      "description": "Opener: Give your champion +3/+0 this turn.",
+      "battlecry": {
+        "targetSelection": "NONE",
+        "spell": {
+          "class": "TemporaryAttackSpell",
+          "target": "FRIENDLY_HERO",
+          "value": 3,
+          "name": "Frenzied Zealot's Rally"
+        }
+      },
+      "attributes": {
+        "BATTLECRY": true
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "sets": [
+        "CUSTOM",
+        "CORE"
+      ],
+      "id": "minion_frenzied_zealot"
+    }
+  },
+  {
+    "cardKey": "spell_tainted_grasp",
+    "cardDesc": {
+      "name": "Tainted Grasp",
+      "baseManaCost": 4,
+      "type": "SPELL",
+      "heroClass": "TWILIGHT",
+      "rarity": "RARE",
+      "description": "Draw your highest-Health unit (or units).",
+      "targetSelection": "NONE",
+      "spell": {
+        "class": "FromDeckToHandSpell",
+        "target": "FRIENDLY_DECK",
+        "filter": {
+          "class": "AndFilter",
+          "filters": [
+            {
+              "class": "HighestAttributeFilter",
+              "target": "FRIENDLY_DECK",
+              "attribute": "HP"
+            },
+            {
+              "class": "CardFilter",
+              "cardType": "MINION"
+            }
+          ]
+        }
+      },
+      "collectible": true,
+      "fileFormatVersion": 1,
+      "sets": [
+        "CUSTOM",
+        "CORE"
+      ],
+      "id": "spell_tainted_grasp"
+    }
+  }
+]

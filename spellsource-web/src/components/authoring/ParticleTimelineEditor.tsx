@@ -1782,6 +1782,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
                   >
                     <input
                       type="color"
+                      aria-label={`Color stop ${sIdx + 1}`}
                       value={stop.hex}
                       onChange={(e) => {
                         const next = activeStops.map((s, i) =>
@@ -1796,6 +1797,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
                       min={0}
                       max={1}
                       title="Alpha (0..1)"
+                      aria-label={`Opacity for color stop ${sIdx + 1}`}
                       value={stop.alpha}
                       onChange={(e) => {
                         const alpha = Math.max(0, Math.min(1, Number(e.target.value)));

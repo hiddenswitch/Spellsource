@@ -1,3 +1,9 @@
+import sandboxRuntime from "../sandbox-runtime.json";
+import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
+import {
+  readArtifactDescription, searchArtifactDescription, readWorkshopArtifact, searchWorkshopArtifacts, materializeWorkshopArtifact,
+  readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema,
+} from "../workshop-artifact-tools";
 import { uploadUrl, uploadedFile } from "../../../lib/authoring-uploads";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -111,14 +117,16 @@ function defineToolDescriptor<TInput, TStructured extends Record<string, unknown
   };
 }
 
-async function queryEngineSource(operation: "read" | "search", params: Record<string, string>) {
-  const commit = process.env.AUTHORING_ENGINE_COMMIT || "0bd14c289fe5b64a8fe603376645d786f5b15c1e";
+async function queryEngineSource(operation: "read" | "search", params: Record<string, string>, revision?: string) {
+  const commit = revision ?? (process.env.AUTHORING_ENGINE_COMMIT || sandboxRuntime.sourceRevision);
   const origin = process.env.AUTHORING_SOURCE_URL || "http://spellsource-authoring-source.appmana.svc.cluster.local:8080";
   const url = new URL("/api/authoring/source/" + operation, origin);
   url.search = new URLSearchParams({ ...params, commit }).toString();
   const response = await fetch(url, { signal: AbortSignal.timeout(30000), redirect: "error" });
   if (!response.ok) throw new Error(`Engine source ${operation} failed (HTTP ${response.status}) at ${commit}`);
-  return { summaryText: `Engine source at ${commit}`, structured: { commit, result: await response.json() } };
+  const result = await response.json();
+  const exactCommit = commit === "develop" ? result[0]?.commit : commit;
+  return { summaryText: exactCommit ? `Engine source at ${exactCommit}` : "No matching source", structured: { commit: exactCommit ?? null, result } };
 }
 
 async function generatedArtBytes(sha256: string): Promise<string> {
@@ -255,9 +263,13 @@ export const authorPaletteInputSchema = z.object({
   preferred: z.boolean().optional(),
 });
 
-export const searchSourceInputSchema = z.object({ query: z.string().trim().min(1).max(1000) });
+export const searchSourceInputSchema = z.object({
+  query: z.string().trim().min(1).max(1000),
+  revision: z.enum(["compiler", "develop"]).default("compiler").describe("Use compiler for executable mechanics, or develop for the latest indexed documentation and examples."),
+});
 
-export const readSourceInputSchema = z.object({ path: z.string().min(1).max(500), start: z.number().int().positive().default(1) });
+export const readSourceInputSchema = z.object({ path: z.string().min(1).max(500), start: z.number().int().positive().default(1),
+  commit: z.string().regex(/^[0-9a-f]{40}$/).optional().describe("The exact commit returned by search_spellsource.") });
 
 export const compileCardScriptInputSchema = z.object({
   moduleId: z
@@ -340,11 +352,6 @@ export const validateAndTestCardsInputSchema = z.object({
     })
     .optional(),
 });
-
-function requireSpriteCard(card: AuthoringCardEntry) {
-  if (["SPELL", "HERO_POWER"].includes(String(card.cardDesc.type).toUpperCase()))
-    throw new Error(`Use build_spell_vfx for ${card.cardKey}; spell and hero power artwork is a particle effect.`);
-}
 
 export const artVariationsInputSchema = z.object({
   purpose: z.enum(["card_sprite", "effect_concept"]).optional().describe("effect_concept generates private reference frames without assigning artwork or creating badges."),
@@ -610,6 +617,18 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
     description: "Save a named palette, change its colors or preferred status, or list the signed-in designer’s palettes. Read the palette first to keep existing swatches across edits. Return palettes as a swatch widget.",
     zodSchema: authorPaletteInputSchema,
     jsonSchema: buildJsonSchema(authorPaletteInputSchema),
+  },
+  {
+    name: "run_workspace_python", description: workspacePythonDescription,
+    zodSchema: workspacePythonInput, jsonSchema: buildJsonSchema(workspacePythonInput),
+  },
+  {
+    name: "search_workshop_artifacts", description: searchArtifactDescription,
+    zodSchema: searchWorkshopArtifactsInputSchema, jsonSchema: buildJsonSchema(searchWorkshopArtifactsInputSchema),
+  },
+  {
+    name: "read_workshop_artifact", description: readArtifactDescription,
+    zodSchema: readWorkshopArtifactInputSchema, jsonSchema: buildJsonSchema(readWorkshopArtifactInputSchema),
   },
   {
     name: "search_spellsource",
@@ -984,7 +1003,6 @@ export class SpellsourceToolCore {
       };
 
       if (item.assignBadgeOrArtHash) {
-        requireSpriteCard(updatedEntry);
         const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
         const proposal = badge ?? Object.values(state.generationContext?.badges ?? {}).find(b => b.sha256 === item.assignBadgeOrArtHash);
         updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
@@ -1509,7 +1527,6 @@ export class SpellsourceToolCore {
     if (input.cardKey) {
       const card = cardsMap?.[input.cardKey];
       if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
-      requireSpriteCard(card);
     }
     const { structured, media } = await this.runArtSeriesInternal(input, generationContext);
     return {
@@ -1532,7 +1549,6 @@ export class SpellsourceToolCore {
       if (!Object.prototype.hasOwnProperty.call(cardsMap, cardKey)) {
         throw new Error(`Unknown project card: ${cardKey}`);
       }
-      requireSpriteCard(cardsMap[cardKey]);
       if (keys.has(cardKey)) {
         throw new Error(`Duplicate card: ${cardKey}`);
       }
@@ -2733,14 +2749,33 @@ export class SpellsourceToolCore {
     return { summaryText: "Saved palette " + input.name, structured: {palettes: [data.saveAuthorPalette.json]} };
   }
 
+  async runWorkspacePython(input: z.input<typeof workspacePythonInput>) {
+    const result = await this.ctx.sandboxClient.runWorkspacePython(input);
+    return {summaryText: result.exitCode === 0 ? "Workspace code completed." : "Workspace code failed.", structured: result};
+  }
+
+  async searchWorkshop(raw: z.input<typeof searchWorkshopArtifactsInputSchema>) {
+    const result = await searchWorkshopArtifacts(this.ctx.gqlClient, this.ctx.userSub, this.ctx.projectId, raw);
+    return { summaryText: `Found ${result.items.length} matching Workshop artifacts on this page.`, structured: result };
+  }
+
+  async readWorkshop(raw: z.input<typeof readWorkshopArtifactInputSchema>) {
+    const result = await readWorkshopArtifact(this.ctx.gqlClient, this.ctx.userSub, raw);
+    if (result && raw.materialize) {
+      if (!this.ctx.accessToken) throw new Error("Sign in to open the artifact in your workspace.");
+      Object.assign(result.detail, await materializeWorkshopArtifact(this.ctx.gqlClient,this.ctx.userSub,this.ctx.accessToken,result));
+    }
+    return { summaryText: result ? result.artifact.title : "Artifact unavailable.", structured: { result, ...(raw.includeImage && result ? { includeImage: true } : {}) } };
+  }
+
   async searchSource(raw: z.input<typeof searchSourceInputSchema>) {
     const input = searchSourceInputSchema.parse(raw);
-    return queryEngineSource("search", {q: input.query});
+    return queryEngineSource("search", {q: input.query}, input.revision === "develop" ? "develop" : undefined);
   }
 
   async readSource(raw: z.input<typeof readSourceInputSchema>) {
     const input = readSourceInputSchema.parse(raw);
-    return queryEngineSource("read", {path: input.path, start: String(input.start)});
+    return queryEngineSource("read", {path: input.path, start: String(input.start)}, input.commit);
   }
 
   async compileCardScript(
@@ -2990,10 +3025,6 @@ export class SpellsourceToolCore {
         opArguments: input.opArguments ?? {},
       });
     }
-    if (input.mode === "procedural_sprite") {
-      const card = (await this.ctx.getHeadState()).cardsMap?.[input.cardKey];
-      if (card) requireSpriteCard(card);
-    }
     if (input.mode === "vfx_hierarchy") {
       return this.buildSpellVfx({
         cardKey: input.cardKey,
@@ -3060,6 +3091,21 @@ export class SpellsourceToolCore {
         zodSchema: authorPaletteInputSchema,
         jsonSchema: buildJsonSchema(authorPaletteInputSchema),
         execute: (input) => this.authorPalette(input),
+      }),
+      defineToolDescriptor({
+        name: "run_workspace_python", description: workspacePythonDescription,
+        zodSchema: workspacePythonInput, jsonSchema: buildJsonSchema(workspacePythonInput),
+        execute: input => this.runWorkspacePython(input),
+      }),
+      defineToolDescriptor({
+        name: "search_workshop_artifacts", description: searchArtifactDescription,
+        zodSchema: searchWorkshopArtifactsInputSchema, jsonSchema: buildJsonSchema(searchWorkshopArtifactsInputSchema),
+        execute: input => this.searchWorkshop(input),
+      }),
+      defineToolDescriptor({
+        name: "read_workshop_artifact", description: readArtifactDescription,
+        zodSchema: readWorkshopArtifactInputSchema, jsonSchema: buildJsonSchema(readWorkshopArtifactInputSchema),
+        execute: input => this.readWorkshop(input),
       }),
       defineToolDescriptor({
         name: "search_spellsource",

@@ -7,8 +7,10 @@ import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
 import ArtifactSidebar, {useArtifactNavigation} from "./ArtifactSidebar";
 import studio from "./Studio.module.css";
 
+import type {ChatArtifactReference} from "../../lib/authoring-artifact-reference";
+
 type Conversation = AuthoringChatThreadSummary & {projectId: string};
-const Context = createContext<{threads: Conversation[]; ready: boolean; newChatRequest: number; refresh: () => Promise<void>} | null>(null);
+const Context = createContext<{threads: Conversation[]; ready: boolean; newChatRequest: number; references: ChatArtifactReference[]; removeReference: (id: string) => void; refresh: () => Promise<void>} | null>(null);
 export const useConversationHistory = () => useContext(Context);
 
 export default function ConversationWorkspace({children}: React.PropsWithChildren) {
@@ -37,6 +39,19 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   const projectId = typeof router.query.projectId === "string" ? router.query.projectId : "";
   const currentId = typeof router.query.threadId === "string" ? router.query.threadId : "";
   const buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
+
+  const routeKey = projectId + "/" + currentId;
+  const [draft, setDraft] = useState<{key: string; references: ChatArtifactReference[]}>({key: routeKey, references: []});
+  const references = draft.key === routeKey ? draft.references : [];
+  const removeReference = useCallback((id: string) => setDraft(old => ({...old, references: old.references.filter(ref => ref.artifactId !== id)})), []);
+  function reference(data: ChatArtifactReference) {
+    setDraft(old => {
+      const items = old.key === routeKey ? old.references : [];
+      return {key:routeKey, references:items.some(item=>item.artifactId === data.artifactId) ? items : [...items,data]};
+    });
+    setShowArtifacts(false);
+    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>("textarea[data-workshop-composer]")?.focus());
+  }
 
   const refresh = useCallback(async () => {
     if (!owner) return;
@@ -72,7 +87,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
       if (!(cause as {cancelled?: boolean}).cancelled) setError(cause instanceof Error ? cause.message : "Could not save the conversation.");
     }
   };
-  return <Context.Provider value={{threads, ready, newChatRequest, refresh}}>
+  return <Context.Provider value={{threads, ready, newChatRequest, references, removeReference, refresh}}>
     <div className={studio.workspace}><div className={navigation.frame}>
       {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
       <ConversationSwitcherBar owner={owner} threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
@@ -82,6 +97,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
         onNewInFolder={id=>{ sidebar.dismissMobile(); void mutate("create_thread", id, undefined, "New chat"); }}
         onCreateThread={async () => {
           sidebar.dismissMobile();
+          setDraft({key:routeKey, references:[]});
           if (projectId) await mutate("create_thread", projectId, undefined, "New chat");
           else setNewChatRequest(value => value + 1);
         }}
@@ -91,7 +107,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
         {error && <div role="alert">{error} <button onClick={()=>void refresh()}>Retry</button></div>}
         {children}
       </section>
-      {showArtifacts && <ArtifactSidebar onClose={closeArtifacts} buildId={buildId}/>}
+      {showArtifacts && <ArtifactSidebar onReference={reference} onClose={closeArtifacts} buildId={buildId}/>}
     </div></div>
   </Context.Provider>;
 }

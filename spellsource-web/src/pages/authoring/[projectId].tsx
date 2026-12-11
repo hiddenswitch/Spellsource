@@ -1,7 +1,5 @@
-import Dropdown from "react-bootstrap/Dropdown";
-import Modal from "react-bootstrap/Modal";
+import {ChatTools, ShareProjectDialog} from "../../components/authoring/ChatControls";
 import {FiShare} from "@react-icons/all-files/fi/FiShare";
-import {FiPlus} from "@react-icons/all-files/fi/FiPlus";
 import {FiX} from "@react-icons/all-files/fi/FiX";
 import navigation from "../../components/authoring/AuthoringNavigation.module.css";
 import Seo from "../../components/seo";
@@ -480,17 +478,11 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
-  const tools = <Dropdown drop="up">
-    <Dropdown.Toggle variant="link" className={navigation.iconButton} aria-label="Open authoring tools" title="Tools"><FiPlus /></Dropdown.Toggle>
-    <Dropdown.Menu variant="dark" className={navigation.menu}>
-      {([["inspector","Card preview"],["script","Card code"],["spreadsheet","Spreadsheet"],["play_webgl","Playtest"],["tests_revisions","Tests & history"]] as const).map(([id,label]) =>
-        <Dropdown.Item as="button" key={id} onClick={()=>{
-          if (id === "play_webgl" || id === "tests_revisions") {
-            setChatPrefill(id === "play_webgl" ? "Prepare a private playtest with this card." : "Write and run a test for this card.");
-          } else { setActiveTab(id); setWidgetOpen(true); }
-        }}>{label}</Dropdown.Item>)}
-    </Dropdown.Menu>
-  </Dropdown>;
+  const tools = <ChatTools onChoose={id=>{
+    if (id === "play_webgl" || id === "tests_revisions") {
+      setChatPrefill(id === "play_webgl" ? "Prepare a private playtest with this card." : "Write and run a test for this card.");
+    } else { setActiveTab(id); setWidgetOpen(true); }
+  }}/>;
   const widget = <div className={studio.widget}>
     {Object.keys(cardsMap).length > 1 && <select aria-label="Current card" value={selectedCardKey} onChange={e=>setSelectedCardKey(e.target.value)}>{Object.entries(cardsMap).map(([key,entry])=><option key={key} value={key}>{entry.cardDesc.name || key}</option>)}</select>}
     {activeTab === "inspector" && activeEntry && <LargeCardPreview card={activeEntry.cardDesc} entry={activeEntry} />}
@@ -1109,22 +1101,14 @@ const AuthoringWorkspacePage: React.FC = () => {
   </div>;
   return <main className={navigation.column}>
     <Seo title={project.title + " | Spellsource Authoring"} />
-    <Modal show={shareOpen} onHide={()=>setShareOpen(false)} centered contentClassName={navigation.shareDialog}>
-      <Modal.Header closeButton closeVariant="white"><Modal.Title>Share {project.title}</Modal.Title></Modal.Header>
-      <Modal.Body>
-        <p>Anyone with the link can preview the selected card, play it, and fork the shared project source.</p>
-        {project.isShared && <input aria-label="Shared card link" readOnly onFocus={e=>e.target.select()} value={`${typeof window === "undefined" ? "" : window.location.origin}/try/${encodeURIComponent(project.sharedCardKey || selectedCardKey)}?projectId=${encodeURIComponent(project.id)}`} />}
-        {statusBanner && <output>{statusBanner}</output>}
-      </Modal.Body>
-      <Modal.Footer>
-        {project.isShared && <button onClick={async ()=>{
-          const url = new URL("/try/" + encodeURIComponent(project.sharedCardKey || selectedCardKey), location.origin);
-          url.searchParams.set("projectId",project.id);
-          try {await navigator.clipboard.writeText(url.href);setShareCopied(true);} catch {setStatusBanner("Select and copy the link above.");}
-        }}>{shareCopied ? "Copied" : "Copy link"}</button>}
-        <button disabled={togglingShare || !selectedCardKey} onClick={()=>void handleToggleProjectSharing()}>{project.isShared ? "Stop sharing" : "Create share link"}</button>
-      </Modal.Footer>
-    </Modal>
+    <ShareProjectDialog open={shareOpen} onClose={()=>setShareOpen(false)} name={project.title}
+      sharedUrl={project.isShared ? `${typeof window === "undefined" ? "" : window.location.origin}/try/${encodeURIComponent(project.sharedCardKey || selectedCardKey)}?projectId=${encodeURIComponent(project.id)}` : undefined}
+      status={statusBanner} disabled={togglingShare || !selectedCardKey} copied={shareCopied}
+      onToggle={()=>void handleToggleProjectSharing()} onCopy={async ()=>{
+        const url = new URL("/try/" + encodeURIComponent(project.sharedCardKey || selectedCardKey), location.origin);
+        url.searchParams.set("projectId",project.id);
+        try {await navigator.clipboard.writeText(url.href);setShareCopied(true);} catch {setStatusBanner("Select and copy the link above.");}
+      }}/>
               <ChatPane
                 header={<><header className={navigation.header}><strong>{chatTitle || project.title}</strong>
                   <button className={navigation.share} onClick={()=>{setShareCopied(false);setShareOpen(true);}}><FiShare />Share</button>

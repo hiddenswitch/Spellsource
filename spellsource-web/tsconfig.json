@@ -138,6 +138,8 @@
     "node_modules",
     "build",
     "docker",
+    ".storybook",
+    "src-dev/stories",
     ".next"
   ]
 }
