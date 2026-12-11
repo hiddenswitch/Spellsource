@@ -4,6 +4,7 @@ import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiX} from "@react-icons/all-files/fi/FiX";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
+import {FiSquare} from "@react-icons/all-files/fi/FiSquare";
 import dynamic from "next/dynamic";
 import studio from "./Studio.module.css";
 import React, {
@@ -22,17 +23,21 @@ import {
   SimpleImageAttachmentAdapter,
   MessagePrimitive,
   ThreadPrimitive,
+  groupPartByType,
   makeAssistantToolUI,
   useAui,
   useAuiState,
   type PendingAttachment,
 } from "@assistant-ui/react";
-import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/react-ai-sdk";
+import { AssistantChatTransport, useAISDKChat, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
 import {messageArtifacts} from "../../lib/authoring-artifacts";
 import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} from "../../lib/authoring-artifact-reference";
 import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
+import { toolActivity } from "../../lib/authoring-activity";
+import { activeResponseStorage, chatErrorMessage, chatStreamUrl, stopResponse } from "../../lib/authoring-chat-connection";
+import { ResponseOutcome, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
   type AuthoringMultimediaCallbacks,
@@ -119,7 +124,7 @@ export const UniversalMultimediaFallback: React.FC<{
   status?: { type: string };
 }> = ({ toolName, toolCallId, args, result, status }) => {
   const callbacks = useContext(ChatToolCallbacksContext);
-  if (toolName.startsWith("mastra_workspace_") || ["skill", "skill_read", "skill_search", "search_spellsource", "read_spellsource_source", "search_workshop_artifacts", "read_workshop_artifact"].includes(toolName)) return null;
+  if (toolActivity(toolName)) return null;
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
   if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
@@ -359,8 +364,14 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
   );
 };
 
+interface LoadedConversation {
+  messages: UIMessage[];
+  /** The response still running when this conversation was opened. */
+  active?: { messageId: string; finishedToolCallIds: string[] } | null;
+}
+
 const SavedConversation: React.FC<ChatPaneProps> = (props) => {
-  const [history, setHistory] = useState<UIMessage[] | null>(null);
+  const [history, setHistory] = useState<LoadedConversation | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -372,23 +383,21 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
       const res = await fetch(
         `/api/authoring/stream-resume?threadId=${encodeURIComponent(
           props.threadId
-        )}&afterSeq=0`,
+        )}`,
         { signal: controller.signal }
       );
       if (controller.signal.aborted) return;
       if (res.status === 404) {
-        setHistory([]);
+        setHistory({ messages: [] });
         return;
       }
       if (!res.ok) throw new Error("Could not load chat");
       const data = (await res.json()) as {
         messages?: Parameters<typeof restoreAuthoringMessages>[0];
-        events?: Parameters<typeof restoreAuthoringMessages>[1];
+        active?: LoadedConversation["active"];
       };
       if (!controller.signal.aborted) {
-        setHistory(
-          restoreAuthoringMessages(data.messages ?? [], data.events ?? [])
-        );
+        setHistory({ messages: restoreAuthoringMessages(data.messages ?? []), active: data.active });
       }
     })().catch(() => {
       if (!controller.signal.aborted) setFailed(true);
@@ -416,7 +425,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
   return <AuthoringConversation {...props} key={props.threadId} history={history} />;
 };
 
-const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> = ({
+const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversation }> = ({
   history,
   projectId,
   threadId,
@@ -438,13 +447,13 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
   const restoredToolIds = useMemo(
     () =>
       new Set(
-        history.flatMap((message) =>
+        (history.active?.finishedToolCallIds ?? []).concat(history.messages.flatMap((message) =>
           message.parts.flatMap((part) =>
             "toolCallId" in part && typeof part.toolCallId === "string"
               ? [part.toolCallId]
               : []
           )
-        )
+        ))
       ),
     [history]
   );
@@ -460,10 +469,12 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
     styleSheetReference,
   };
 
+  const [activeResponse] = useState(() => activeResponseStorage(history.active?.messageId));
   const transport = useMemo(
     () =>
       new AssistantChatTransport({
         api: "/api/authoring/chat",
+        resumable: { storage: activeResponse, resumeApi: messageId => chatStreamUrl(threadId, messageId) },
         body: () => ({
           projectId,
           threadId,
@@ -472,11 +483,11 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
           styleSheetReference: requestOptions.current.styleSheetReference,
         }),
       }),
-    [projectId, threadId]
+    [activeResponse, projectId, threadId]
   );
 
   const conversations = useConversationHistory();
-  const runtime = useChatRuntime({ transport, messages: history, onFinish: () => { void conversations?.refresh(); window.dispatchEvent(new Event("spellsource-artifacts-updated")); }, adapters: { attachments: imageAttachments } });
+  const runtime = useChatRuntime({ transport, canResume: true, messages: history.messages, onFinish: () => { void conversations?.refresh(); window.dispatchEvent(new Event("spellsource-artifacts-updated")); }, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(
     () => ({
@@ -523,6 +534,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
             <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
 
             <ThreadPrimitive.Messages components={conversationMessageComponents} />
+            <ConnectionStatus activeResponse={activeResponse} />
             {widget}
           </ThreadPrimitive.Viewport>
 
@@ -532,7 +544,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
             <div className={navigation.composerActions}>
               {tools}
               <ComposerPrimitive.AddAttachment aria-label="Attach file" title="Attach image or document"><FiImage /></ComposerPrimitive.AddAttachment>
-              <ComposerPrimitive.Send className={navigation.send} aria-label="Send message" title="Send message"><FiArrowUp /></ComposerPrimitive.Send>
+              <SendOrStop threadId={threadId} />
             </div>
           </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>
         </ThreadPrimitive.Root>
@@ -540,6 +552,47 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: UIMessage[] }> 
     </ChatToolCallbacksContext.Provider>
   );
 };
+
+/** A response belongs to the server, so stopping it here stops it in every tab. */
+function SendOrStop({threadId}: {threadId: string}) {
+  const aui = useAui();
+  const running = useAuiState(state => state.thread.isRunning);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => { if (!running) setStopping(false); }, [running]);
+  if (!running) return <ComposerPrimitive.Send className={navigation.send} aria-label="Send message" title="Send message"><FiArrowUp /></ComposerPrimitive.Send>;
+  return <button type="button" className={navigation.send} aria-label="Stop response" title="Stop response" disabled={stopping}
+    onClick={async () => {
+      setStopping(true);
+      // The server ends the stream after it saves the partial answer.
+      if (!(await stopResponse(threadId).catch(() => false))) aui.thread().cancelRun();
+    }}><FiSquare fill="currentColor" size={12} /></button>;
+}
+
+/** Attaches again after a lost connection. The server replays the response from its start. */
+function ConnectionStatus({activeResponse}: {activeResponse: ReturnType<typeof activeResponseStorage>}) {
+  const chat = useAISDKChat();
+  const latest = useRef(chat);
+  latest.current = chat;
+  const attempts = useRef(0);
+  const error = chat?.error;
+  const status = chat?.status;
+  const lost = Boolean(error && activeResponse.getStreamId());
+  useEffect(() => { if (status === "streaming") attempts.current = 0; }, [status]);
+  useEffect(() => {
+    if (!lost) return;
+    const reconnect = () => { attempts.current++; void latest.current?.resumeStream(); };
+    const timer = setTimeout(reconnect, Math.min(1000 * 2 ** attempts.current, 15_000));
+    window.addEventListener("online", reconnect, {once: true});
+    return () => { clearTimeout(timer); window.removeEventListener("online", reconnect); };
+  }, [error, lost]);
+  if (!error) return null;
+  return lost ? <p role="status" className={studio.status}>Reconnecting…</p> : <p role="alert" className={studio.status}>{chatErrorMessage(error)}</p>;
+}
+
+const groupSteps = groupPartByType({reasoning: ["group-steps"]});
+/** Thoughts and behind-the-scenes tools form one group. Text and visible replies separate the groups. */
+const groupAssistantParts: typeof groupSteps = (part, context) =>
+  part.type === "tool-call" ? (toolActivity(part.toolName) ? ["group-steps"] : []) : groupSteps(part, context);
 
 function AssistantText({text}: {text: string}) {
   const content = useAuiState(state => state.message.content);
@@ -580,14 +633,22 @@ const conversationMessageComponents = {
         fontSize: 15,
       }}
     >
-      <MessagePrimitive.Parts
-        components={{
-          Text: AssistantText,
-          tools: {
-            Fallback: UniversalMultimediaFallback as never,
-          },
+      <MessagePrimitive.GroupedParts groupBy={groupAssistantParts} indicator="never">
+        {({part}) => {
+          switch (part.type) {
+            case "group-steps": return <ThinkingSteps indices={part.indices} />;
+            case "text": return <AssistantText text={part.text} />;
+            case "tool-call": return <>
+              {part.toolUI ?? <UniversalMultimediaFallback toolName={part.toolName} toolCallId={part.toolCallId}
+                args={part.args as Record<string, unknown>} result={part.result} status={part.status} />}
+              <ToolElapsed toolCallId={part.toolCallId} />
+            </>;
+            default: return null;
+          }
         }}
-      />
+      </MessagePrimitive.GroupedParts>
+      <WaitingForResponse />
+      <ResponseOutcome />
     </MessagePrimitive.Root>
   ),
 };

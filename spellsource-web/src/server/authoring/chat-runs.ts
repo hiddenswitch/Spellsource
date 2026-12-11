@@ -1,0 +1,373 @@
+import type { UIMessageChunk } from "ai";
+import Redis from "ioredis";
+import {
+  coalesceChunks,
+  reasoningKey,
+  savedPartsFromChunks,
+  type ActivityTiming,
+  type ChatOutcome,
+  type SavedPart,
+} from "../../lib/authoring-chat-stream";
+import type { AuthoringStreamEventRecord } from "../../lib/authoring-types";
+import type { AuthoringChatMessageRecord, AuthoringGraphQLDataClient } from "./graphql-data-client";
+
+const LEASE_SECONDS = 30;
+const HEARTBEAT_MS = 5_000;
+const FLUSH_MS = 250;
+const POLL_MS = 1_000;
+/** A finished response stays readable for a browser that loaded its ID just before it finished. */
+const FINISHED_MS = 60_000;
+
+type Status = AuthoringChatMessageRecord["status"];
+
+export class ChatRunActiveError extends Error {
+  readonly statusCode = 409;
+  constructor() {
+    super("A response is still running in this chat.");
+  }
+}
+
+export interface ChatRunOptions {
+  threadId: string;
+  projectId: string;
+  messageId: string;
+  gqlClient: Pick<AuthoringGraphQLDataClient, "appendStreamEvents"> | null;
+}
+
+// Next.js can load a module once per API route. Runs belong to the process.
+const shared = globalThis as typeof globalThis & { spellsourceChatRuns?: Map<string, ChatRun>; spellsourceChatRedis?: Redis | null };
+const runs = (shared.spellsourceChatRuns ??= new Map<string, ChatRun>());
+
+function redis(): Redis | null {
+  if (shared.spellsourceChatRedis !== undefined) return shared.spellsourceChatRedis;
+  const url = process.env.REDIS_URL || process.env.REDIS_URI;
+  const client = url && process.env.NODE_ENV !== "test" ? new Redis(url, { maxRetriesPerRequest: 1, connectTimeout: 1500 }) : null;
+  client?.on("error", error => console.warn("Chat run registry:", error.message));
+  return (shared.spellsourceChatRedis = client);
+}
+
+const runKey = (threadId: string) => "spellsource:chat-run:" + threadId;
+const stopKey = (messageId: string) => "spellsource:chat-stop:" + messageId;
+
+/**
+ * One assistant response. The server owns it: browsers read it, and the response
+ * continues and saves itself when none are connected.
+ */
+export class ChatRun {
+  readonly chunks: UIMessageChunk[] = [];
+  private readonly controller = new AbortController();
+  private changed = Promise.withResolvers<void>();
+  private finished = false;
+  private settled = false;
+  private ending: UIMessageChunk = { type: "finish" };
+  private readonly open = new Map<string, UIMessageChunk>();
+  private reasoningCount = 0;
+  private readonly reasoning = new Map<string, string>();
+  private pending: UIMessageChunk[] = [];
+  private nextSeq = 1;
+  private flushTimer?: NodeJS.Timeout;
+  private flushing: Promise<void> = Promise.resolve();
+  private heartbeat?: NodeJS.Timeout;
+
+  private constructor(readonly options: ChatRunOptions) {}
+
+  /** Claims the conversation, or throws when a response is already running in it. */
+  static async claim(options: ChatRunOptions): Promise<ChatRun> {
+    const { threadId, messageId } = options;
+    const current = runs.get(threadId);
+    if (current && !current.finished) throw new ChatRunActiveError();
+    const run = new ChatRun(options);
+    runs.set(threadId, run);
+    const claimed = await redis()?.set(runKey(threadId), messageId, "EX", LEASE_SECONDS, "NX").catch(() => "OK");
+    if (claimed === null) {
+      if (current) runs.set(threadId, current);
+      else runs.delete(threadId);
+      throw new ChatRunActiveError();
+    }
+    run.heartbeat = setInterval(() => void run.renew(), HEARTBEAT_MS);
+    run.heartbeat.unref?.();
+    return run;
+  }
+
+  get signal() { return this.controller.signal; }
+  get messageId() { return this.options.messageId; }
+  get isFinished() { return this.finished; }
+
+  stop() { this.controller.abort(); }
+
+  private async renew() {
+    const client = redis();
+    if (!client) return;
+    try {
+      await client.set(runKey(this.options.threadId), this.messageId, "EX", LEASE_SECONDS);
+      if (await client.getdel(stopKey(this.messageId))) this.stop();
+    } catch { /* The next heartbeat retries. */ }
+  }
+
+  append(chunk: UIMessageChunk) {
+    if (this.finished) return;
+    this.push(withoutProviderMetadata(chunk));
+    switch (chunk.type) {
+      case "text-start":
+        this.open.set("text:" + chunk.id, { type: "text-end", id: chunk.id });
+        break;
+      case "text-end":
+        this.open.delete("text:" + chunk.id);
+        break;
+      case "reasoning-start": {
+        const key = reasoningKey(this.reasoningCount++);
+        this.reasoning.set(chunk.id, key);
+        this.open.set("reasoning:" + chunk.id, { type: "reasoning-end", id: chunk.id });
+        this.mark(key, { startedAt: Date.now() });
+        break;
+      }
+      case "reasoning-end":
+        this.open.delete("reasoning:" + chunk.id);
+        this.mark(this.reasoning.get(chunk.id), { finishedAt: Date.now() });
+        break;
+      case "tool-input-start":
+      case "tool-input-available":
+        if (!this.open.has(chunk.toolCallId)) this.mark(chunk.toolCallId, { startedAt: Date.now() });
+        this.open.set(chunk.toolCallId, { type: "tool-output-error", toolCallId: chunk.toolCallId, errorText: "Stopped" });
+        break;
+      case "tool-input-error":
+      case "tool-output-available":
+      case "tool-output-error":
+        if ("preliminary" in chunk && chunk.preliminary) break;
+        this.open.delete(chunk.toolCallId);
+        this.mark(chunk.toolCallId, { finishedAt: Date.now() });
+        break;
+    }
+  }
+
+  /** Records when an activity ran, or how far it has progressed. */
+  mark(key: string | undefined, timing: ActivityTiming) {
+    if (key) this.push({ type: "message-metadata", messageMetadata: { activity: { [key]: timing } } });
+  }
+
+  private push(chunk: UIMessageChunk) {
+    if (this.finished) return;
+    this.chunks.push(chunk);
+    this.pending.push(chunk);
+    this.flushTimer ??= setTimeout(() => void this.flush(), FLUSH_MS);
+    this.notify();
+  }
+
+  private notify() {
+    const { resolve } = this.changed;
+    this.changed = Promise.withResolvers<void>();
+    resolve();
+  }
+
+  flush(): Promise<void> {
+    clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
+    const { threadId, projectId, messageId, gqlClient } = this.options;
+    const createdAt = new Date().toISOString();
+    const events: AuthoringStreamEventRecord[] = coalesceChunks(this.pending.splice(0)).map(chunk => ({
+      threadId, projectId, messageId, seq: this.nextSeq++, createdAt, chunkJson: chunk as unknown as Record<string, unknown>,
+    }));
+    if (events.length && gqlClient) {
+      this.flushing = this.flushing.then(() => gqlClient.appendStreamEvents(events))
+        .catch(error => console.error("Could not save chat progress:", error));
+    }
+    return this.flushing;
+  }
+
+  /**
+   * Reads the agent's stream to its end, a failure or a stop. Every ending closes the
+   * parts that are still open, so a live view and a saved view settle the same way.
+   */
+  async consume(stream: ReadableStream<UIMessageChunk>): Promise<Status> {
+    const reader = stream.getReader();
+    const aborted = new Promise<"aborted">(resolve => {
+      if (this.signal.aborted) resolve("aborted");
+      else this.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+    });
+    let finish: UIMessageChunk | undefined;
+    let failed = false;
+    try {
+      while (true) {
+        const next = await Promise.race([reader.read(), aborted]);
+        if (next === "aborted" || next.done) break;
+        const chunk = next.value;
+        if (chunk.type === "abort") break;
+        if (chunk.type === "error") {
+          console.error("Chat response failed:", chunk.errorText);
+          failed = true;
+        } else if (chunk.type === "finish") finish = chunk;
+        else if (chunk.type === "start") this.append({ ...chunk, messageId: this.messageId });
+        else if (!chunk.type.startsWith("data-")) this.append(chunk);
+      }
+    } catch (error) {
+      console.error("Chat response failed:", error);
+      failed = true;
+    }
+    void reader.cancel().catch(() => undefined);
+    if (finish) this.ending = finish;
+    const stopped = this.signal.aborted;
+    this.settle(stopped ? "stopped" : failed ? "failed" : undefined);
+    await this.flush();
+    return stopped ? "ABORTED" : failed ? "ERROR" : "COMPLETE";
+  }
+
+  private settle(outcome?: ChatOutcome) {
+    this.settled = true;
+    for (const chunk of [...this.open.values()]) {
+      this.append(chunk.type === "tool-output-error" && outcome !== "stopped" ? { ...chunk, errorText: "Interrupted" } : chunk);
+    }
+    if (outcome) this.push({ type: "message-metadata", messageMetadata: { outcome } });
+  }
+
+  savedParts(): SavedPart[] { return savedPartsFromChunks(this.chunks); }
+
+  /**
+   * Releases the conversation, then tells readers the response has ended. A browser can
+   * send its next message as soon as it sees the end, so save the final message first.
+   */
+  async finish(): Promise<void> {
+    if (this.finished) return;
+    if (!this.settled) this.settle("failed");
+    await this.flush();
+    clearInterval(this.heartbeat);
+    const { threadId } = this.options;
+    await redis()?.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end",
+      1, runKey(threadId), this.messageId).catch(() => undefined);
+    this.chunks.push(this.ending);
+    this.finished = true;
+    this.notify();
+    setTimeout(() => { if (runs.get(threadId) === this) runs.delete(threadId); }, FINISHED_MS).unref?.();
+  }
+
+  /** Every chunk so far, then each new one until the response ends. */
+  async *read(signal?: AbortSignal): AsyncGenerator<UIMessageChunk> {
+    const gone = new Promise<void>(resolve => signal?.addEventListener("abort", () => resolve(), { once: true }));
+    for (let index = 0; !signal?.aborted;) {
+      if (index < this.chunks.length) {
+        const chunk = this.chunks[index++];
+        yield chunk;
+        if (chunk.type === "finish") return;
+      } else if (this.finished) return;
+      else await Promise.race([this.changed.promise, gone]);
+    }
+  }
+}
+
+function withoutProviderMetadata(chunk: UIMessageChunk): UIMessageChunk {
+  if (!("providerMetadata" in chunk)) return chunk;
+  const { providerMetadata: _providerMetadata, ...rest } = chunk;
+  return rest as UIMessageChunk;
+}
+
+/** The message still being written in a conversation, on this server or another one. */
+export async function activeMessageId(threadId: string): Promise<string | null> {
+  const run = runs.get(threadId);
+  if (run && !run.isFinished) return run.messageId;
+  return (await redis()?.get(runKey(threadId)).catch(() => null)) ?? null;
+}
+
+/** Returns false when the conversation has no running response. */
+export async function stopActiveRun(threadId: string, canStop: (messageId: string) => Promise<boolean>): Promise<boolean> {
+  const messageId = await activeMessageId(threadId);
+  if (!messageId || !(await canStop(messageId))) return false;
+  const run = runs.get(threadId);
+  if (run?.messageId === messageId) run.stop();
+  else await redis()?.set(stopKey(messageId), "1", "EX", LEASE_SECONDS);
+  return true;
+}
+
+type Reader = Pick<AuthoringGraphQLDataClient, "getStreamEvents" | "getThreadMessages" | "upsertChatMessage">;
+
+/** Responses saved before this format hold the agent's own events, with their fields in a payload. */
+function toUIChunk(event: Record<string, unknown>): UIMessageChunk {
+  const payload = event.payload as Record<string, unknown> | undefined;
+  return (payload ? { ...payload, type: event.type, delta: payload.text } : event) as unknown as UIMessageChunk;
+}
+
+async function savedChunks(client: Reader, threadId: string, messageId: string, afterSeq = 0) {
+  const events = (await client.getStreamEvents(threadId, afterSeq, messageId)) ?? [];
+  return {
+    lastSeq: events.reduce((last, event) => Math.max(last, event.seq), afterSeq),
+    // The database adds its own closing event, with the message status, when the message is saved.
+    chunks: events.filter(event => !("status" in event.chunkJson)).map(event => toUIChunk(event.chunkJson)),
+  };
+}
+
+/** Saves what a lost server had streamed, so the chat does not wait for it forever. */
+async function saveInterrupted(client: Reader, row: AuthoringChatMessageRecord): Promise<AuthoringChatMessageRecord> {
+  const { chunks } = await savedChunks(client, row.threadId, row.id);
+  const saved: AuthoringChatMessageRecord = {
+    ...row, status: "ERROR", partsJson: [...savedPartsFromChunks(chunks), { type: "outcome", outcome: "interrupted" }],
+  };
+  // A reader without write access still sees the recovered text.
+  await client.upsertChatMessage(saved).catch(error => console.warn("Could not close an interrupted response:", error));
+  return saved;
+}
+
+export interface ActiveChat {
+  messageId: string;
+  /** Tools that finished before this load. Their one-time effects must not run again. */
+  finishedToolCallIds: string[];
+}
+
+/** Saved messages, plus the response a browser should attach to. The caller must have checked access. */
+export async function loadConversation(client: Reader, threadId: string, rows: AuthoringChatMessageRecord[]):
+  Promise<{ messages: AuthoringChatMessageRecord[]; active: ActiveChat | null }> {
+  const activeId = rows.some(row => row.status === "STREAMING") ? await activeMessageId(threadId) : null;
+  const messages: AuthoringChatMessageRecord[] = [];
+  let active: ActiveChat | null = null;
+  for (const row of rows) {
+    if (row.status !== "STREAMING") messages.push(row);
+    else if (row.id === activeId) {
+      const run = runs.get(threadId);
+      const chunks = run?.messageId === row.id ? run.chunks : (await savedChunks(client, threadId, row.id)).chunks;
+      active = {
+        messageId: row.id,
+        finishedToolCallIds: chunks.flatMap(chunk => chunk.type === "tool-output-available" ? [chunk.toolCallId] : []),
+      };
+    } else {
+      // The run may have saved itself between reading the rows and checking for it.
+      const latest = (await client.getThreadMessages(threadId)).find(message => message.id === row.id);
+      if (latest) messages.push(latest.status === "STREAMING" ? await saveInterrupted(client, latest) : latest);
+    }
+  }
+  return { messages, active };
+}
+
+/** Replays a response from its start and follows it to its end, or returns null when it does not exist. */
+export async function followRun(client: Reader, threadId: string, messageId: string, signal?: AbortSignal):
+  Promise<AsyncGenerator<UIMessageChunk> | null> {
+  const row = (await client.getThreadMessages(threadId)).find(message => message.id === messageId);
+  if (!row || row.role !== "assistant") return null;
+  const run = runs.get(threadId);
+  if (run?.messageId === messageId) return run.read(signal);
+  return followSaved(client, threadId, messageId, signal);
+}
+
+async function* followSaved(client: Reader, threadId: string, messageId: string, signal?: AbortSignal): AsyncGenerator<UIMessageChunk> {
+  let afterSeq = 0;
+  while (!signal?.aborted) {
+    const row = (await client.getThreadMessages(threadId)).find(message => message.id === messageId);
+    const ended = !row || row.status !== "STREAMING" || (await activeMessageId(threadId)) !== messageId;
+    const { chunks, lastSeq } = await savedChunks(client, threadId, messageId, afterSeq);
+    afterSeq = lastSeq;
+    yield* chunks;
+    if (ended) {
+      if (!row || row.status === "STREAMING") yield { type: "message-metadata", messageMetadata: { outcome: "interrupted" } };
+      yield { type: "finish" };
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, POLL_MS));
+  }
+}
+
+export function chunkStream(chunks: AsyncGenerator<UIMessageChunk>): ReadableStream<UIMessageChunk> {
+  return new ReadableStream<UIMessageChunk>({
+    async pull(controller) {
+      const { done, value } = await chunks.next();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    async cancel() { await chunks.return(undefined); },
+  });
+}

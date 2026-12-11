@@ -12,7 +12,7 @@ import {
 } from "ai";
 import { randomUUID } from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
-import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
+import { AuthoringGraphQLDataClient, type AuthoringChatMessageRecord } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
 import { authoringMessageId } from "../../../server/authoring/message-id";
 import {
@@ -28,7 +28,7 @@ import {
   parseNextApiJsonBody,
   requireAuthoringApiAuth,
 } from "../../../server/authoring/request-auth";
-import { AuthoringStreamReplayBuffer } from "../../../server/authoring/stream-buffer";
+import { ChatRun, ChatRunActiveError, chunkStream } from "../../../server/authoring/chat-runs";
 import {
   buildDeterministicProjectSummary,
   createAuthoringAgentTools,
@@ -101,6 +101,8 @@ export default async function authoringChatHandler(
     email: auth.email,
   });
 
+  let run: ChatRun | undefined;
+  let assistantRow: AuthoringChatMessageRecord | undefined;
   try {
     const project = await gqlClient.getProject(projectId);
     if (!project) {
@@ -114,6 +116,9 @@ export default async function authoringChatHandler(
       projectId,
       requestedThread ?? project.chatThread?.id ?? projectId
     );
+    const assistantMessageId = randomUUID();
+    run = await ChatRun.claim({ threadId: thread.id, projectId, messageId: assistantMessageId, gqlClient });
+    const response = run;
     let generationContext = thread.generationContextJson ?? {
       nextSeriesIndex: 0,
       badges: {},
@@ -138,15 +143,7 @@ export default async function authoringChatHandler(
       });
     }
 
-    const assistantMessageId = randomUUID();
-    const replayBuffer = new AuthoringStreamReplayBuffer({
-      threadId: thread.id,
-      projectId,
-      messageId: assistantMessageId,
-      gqlClient,
-    });
-
-    await gqlClient.upsertChatMessage({
+    assistantRow = {
       id: assistantMessageId,
       threadId: thread.id,
       projectId,
@@ -155,7 +152,8 @@ export default async function authoringChatHandler(
       partsJson: [],
       status: "STREAMING",
       createdAt: new Date().toISOString(),
-    });
+    };
+    await gqlClient.upsertChatMessage(assistantRow);
 
     const registry = getAuthoringModelRegistry();
     const { choice, model } = registry.resolveModel();
@@ -238,95 +236,14 @@ export default async function authoringChatHandler(
       tools: tools as unknown as ToolsInput,
     });
 
-    let lastObservedCacheReadTokens = 0;
-
     const mastraStream = await authoringAgent.stream(
       modelMessages as unknown as Parameters<typeof authoringAgent.stream>[0],
       {
         requestContext,
         maxSteps: 16,
-        providerOptions: { openai: { ...providerOptions.openai, reasoningEffort: "medium" } },
-        onChunk: (chunk) => {
-          replayBuffer.appendChunk(chunk as unknown as Record<string, unknown>);
-        },
-        onFinish: async (event) => {
-          try {
-            const usage = event.totalUsage ?? event.usage;
-            const cacheReadTokens = extractCacheReadTokens(usage);
-            lastObservedCacheReadTokens = cacheReadTokens;
-            if (!res.headersSent) {
-              res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(cacheReadTokens));
-            }
-            replayBuffer.appendChunk({
-              type: "usage-summary",
-              promptCacheKey,
-              promptTokens: usage?.inputTokens ?? 0,
-              completionTokens: usage?.outputTokens ?? 0,
-              cacheReadTokens,
-            });
-            await replayBuffer.finalize("COMPLETE");
-            await gqlClient.upsertChatMessage({
-              id: assistantMessageId,
-              threadId: thread.id,
-              projectId,
-              authorSub: userSub,
-              role: "assistant",
-              partsJson: (event.steps ?? []).flatMap((step) => [
-                ...(step.text ? [{ type: "text", text: step.text }] : []),
-                ...(step.toolResults ?? []).map((tr) => {
-                  const payload = (
-                    "payload" in tr && tr.payload
-                      ? tr.payload
-                      : (tr as unknown as {
-                          toolName?: string;
-                          toolCallId?: string;
-                          input?: unknown;
-                          output?: unknown;
-                        })
-                  ) as {
-                    toolName?: string;
-                    toolCallId?: string;
-                    args?: unknown;
-                    result?: unknown;
-                    input?: unknown;
-                    output?: unknown;
-                  };
-                  return {
-                    type: "tool-result",
-                    toolName: payload.toolName ?? "",
-                    toolCallId: payload.toolCallId ?? "",
-                    input: payload.args ?? payload.input ?? {},
-                    output: payload.result ?? payload.output ?? null,
-                  };
-                }),
-              ]),
-              producedRevisionId,
-              modelId: choice.modelId,
-              promptTokens: usage?.inputTokens ?? 0,
-              completionTokens: usage?.outputTokens ?? 0,
-              status: "COMPLETE",
-              createdAt: new Date().toISOString(),
-            });
-            await quotaManager.recordUsage(gqlClient, {
-              userSub,
-              projectId,
-              kind: "LLM_TURN",
-              modelOrQueue: choice.modelId,
-              promptTokens: usage?.inputTokens ?? 0,
-              completionTokens: usage?.outputTokens ?? 0,
-              cachedTokens: cacheReadTokens,
-            });
-          } finally {
-            await lease.release();
-          }
-        },
-        onAbort: async () => {
-          await replayBuffer.finalize("ERROR").catch(() => undefined);
-          await lease.release();
-        },
-        onError: async () => {
-          await replayBuffer.finalize("ERROR").catch(() => undefined);
-          await lease.release();
+        abortSignal: response.signal,
+        providerOptions: {
+          openai: { ...providerOptions.openai, reasoningEffort: "medium", reasoningSummary: "concise" },
         },
       }
     );
@@ -335,37 +252,69 @@ export default async function authoringChatHandler(
     res.setHeader("X-Spellsource-Thread-Id", thread.id);
     res.setHeader("X-Spellsource-Message-Id", assistantMessageId);
     res.setHeader("X-Spellsource-Prompt-Cache-Key", promptCacheKey);
-    res.setHeader("X-Spellsource-Cached-Prompt-Tokens", String(lastObservedCacheReadTokens));
+    res.setHeader("X-Resumable-Stream-Id", assistantMessageId);
 
+    let usage: { inputTokens?: number; outputTokens?: number } | undefined;
     const uiMessageStream = toAISdkStream(mastraStream, {
       from: "agent",
       version: "v7",
+      sendReasoning: true,
       messageMetadata: ({ part }) => {
-        if (part.type === "finish") {
-          const cacheReadTokens = extractCacheReadTokens(part.totalUsage);
-          return {
-            engine: "mastra",
-            promptCacheKey,
-            cacheReadTokens,
-            promptTokens: part.totalUsage?.inputTokens ?? 0,
-            completionTokens: part.totalUsage?.outputTokens ?? 0,
-          };
-        }
-        return undefined;
+        if (part.type !== "finish") return undefined;
+        usage = part.totalUsage;
+        return {
+          engine: "mastra",
+          promptCacheKey,
+          cacheReadTokens: extractCacheReadTokens(part.totalUsage),
+          promptTokens: part.totalUsage?.inputTokens ?? 0,
+          completionTokens: part.totalUsage?.outputTokens ?? 0,
+        };
       },
     }) as unknown as ReadableStream<UIMessageChunk>;
 
+    const row = assistantRow;
+    void (async () => {
+      try {
+        const status = await response.consume(uiMessageStream);
+        const promptTokens = usage?.inputTokens ?? 0;
+        const completionTokens = usage?.outputTokens ?? 0;
+        await gqlClient.upsertChatMessage({
+          ...row, partsJson: response.savedParts(), status, producedRevisionId, modelId: choice.modelId, promptTokens, completionTokens,
+        });
+        if (usage) await quotaManager.recordUsage(gqlClient, {
+          userSub, projectId, kind: "LLM_TURN", modelOrQueue: choice.modelId, promptTokens, completionTokens,
+          cachedTokens: extractCacheReadTokens(usage),
+        });
+      } catch (error) {
+        console.error("Could not save the chat response:", error);
+      } finally {
+        await response.finish();
+        await lease.release();
+      }
+    })();
+
+    // This browser is one reader. Closing it leaves the response running.
+    const closed = new AbortController();
+    res.on("close", () => closed.abort());
     pipeUIMessageStreamToResponse({
       response: res,
-      stream: uiMessageStream,
+      stream: chunkStream(response.read(closed.signal)),
       keepAliveMs: 15_000,
     });
   } catch (error) {
+    if (run) {
+      if (assistantRow) {
+        await gqlClient.upsertChatMessage({ ...assistantRow, status: "ERROR", partsJson: [{ type: "outcome", outcome: "failed" }] })
+          .catch(saveError => console.error("Could not save the failed response:", saveError));
+      }
+      await run.finish();
+    }
     await lease.release();
     if (error instanceof UserFilesError) { res.status(error.status).json({error: error.message}); return; }
+    if (error instanceof ChatRunActiveError) { res.status(error.statusCode).json({error: error.message}); return; }
     const message = error instanceof Error ? error.message : String(error);
     res.status(500).json({ error: message });
   }
 }
 
-export const config = { api: { bodyParser: { sizeLimit: "14mb" } } };
+export const config = { api: { bodyParser: { sizeLimit: "14mb" }, responseLimit: false } };

@@ -23,7 +23,7 @@ it("persists a private URL, restores the sent image and gives the model and tool
   const result = await prepareChatAttachments([msg(owner)], owner, "token");
   expect(get).toHaveBeenCalledWith(name);
   expect(result.saved[0].parts).toEqual([part(owner)]);
-  expect(restoreAuthoringMessages([{id: owner, role: "user", partsJson: result.saved[0].parts, status: "COMPLETE"}], [])[0].parts).toEqual([part(owner)]);
+  expect(restoreAuthoringMessages([{id: owner, role: "user", partsJson: result.saved[0].parts, status: "COMPLETE"}])[0].parts).toEqual([part(owner)]);
   expect(result.attachedImageReference).toBe("data:image/png;base64," + bytes.toString("base64"));
   expect(result.model[0].parts).toContainEqual({...part(owner), url: result.attachedImageReference});
   expect(result.model[0].parts).toContainEqual({type: "text", text: "Attached file in the coding workspace: /workspace/uploads/" + name});
@@ -48,7 +48,7 @@ it("checks the selected artifact before persisting and restores the canonical ty
   const {saved,model} = await prepareChatAttachments([selected], owner, "token", read);
   expect(read).toHaveBeenCalledWith(data);
   expect(saved[0].parts).toEqual([{type:"data-artifactReference",data:{...locator,title:"Celadon Snail",kind:"Artwork"}}]);
-  expect(restoreAuthoringMessages([{id:"selection",status:"COMPLETE",role:"user",partsJson:saved[0].parts}],[])[0].parts).toEqual(saved[0].parts);
+  expect(restoreAuthoringMessages([{id:"selection",status:"COMPLETE",role:"user",partsJson:saved[0].parts}])[0].parts).toEqual(saved[0].parts);
   expect(model[0].parts).toEqual([{type:"text",text:expect.stringContaining(JSON.stringify(locator))}]);
   await expect(prepareChatAttachments([selected], owner, "token", async()=>null)).rejects.toMatchObject({status:404});
 });

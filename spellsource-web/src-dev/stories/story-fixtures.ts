@@ -20,6 +20,49 @@ async function cardImage(id: string | null, portrait: boolean, effectOnly = fals
   return fetch("/story-fixtures/"+id+(effectOnly && id === "spell_index_spark" ? "-effect" : "")+(portrait?"-portrait":"")+".png");
 }
 
+const user = (id: string, text: string) => ({role:"user",id,status:"COMPLETE",partsJson:[{type:"text",text}]});
+const ago = (seconds: number) => Date.now() - seconds * 1000;
+const thoughts = [
+  {type:"reasoning",text:"**Reading the Index Spark rules**\n\nThe spell marks a card and rewards drawing it later, so the art should show a bookmark or a tagged page.",startedAt:ago(40),finishedAt:ago(32)},
+  {type:"tool-result",toolName:"search_spellsource",toolCallId:"search",input:{query:"archivist bookmark spell"},output:{},startedAt:ago(32),finishedAt:ago(30)},
+  {type:"tool-result",toolName:"skill",toolCallId:"guide",input:{name:"pixel-art-and-spell-vfx"},output:{},startedAt:ago(30),finishedAt:ago(29)},
+  {type:"reasoning",text:"**Choosing a silhouette**\n\nA 64 by 64 sprite needs one strong shape:\n\n- an open book seen from the front\n- a bright tab above the spine",startedAt:ago(29),finishedAt:ago(18)},
+];
+/** Conversations that show how thoughts, tools and interruptions appear. */
+const savedChats: Record<string, unknown[]> = {
+  "finished-thinking": [user("ask","Paint Index Spark."),
+    {role:"assistant",id:"reply",status:"COMPLETE",partsJson:[...thoughts,{type:"text",text:"I would paint an open book with a glowing tab above its spine."}]}],
+  "failed-step": [user("ask","Check the draw rate."),
+    {role:"assistant",id:"reply",status:"COMPLETE",partsJson:[thoughts[0],
+      {type:"tool-error",toolName:"run_workspace_python",toolCallId:"python",input:{},errorText:"The program ran longer than 15 seconds.",startedAt:ago(20),finishedAt:ago(5)},
+      {type:"text",text:"The simulation timed out, so I checked the curve by hand."}]}],
+  stopped: [user("ask","Describe all nine cards."),
+    {role:"assistant",id:"reply",status:"ABORTED",partsJson:[thoughts[0],{type:"text",text:"Index Spark costs one mana and"},{type:"outcome",outcome:"stopped"}]}],
+  interrupted: [user("ask","Describe all nine cards."),
+    {role:"assistant",id:"reply",status:"ERROR",partsJson:[{type:"text",text:"Index Spark costs one mana and"},{type:"outcome",outcome:"interrupted"}]}],
+};
+type Chunk = Record<string, unknown>;
+const activity = (key: string, timing: object): Chunk => ({type:"message-metadata",messageMetadata:{activity:{[key]:timing}}});
+const thinking: Chunk[] = [
+  {type:"start",messageId:"live"},
+  {type:"reasoning-start",id:"r"}, activity("reasoning-0",{startedAt:ago(6)}),
+  {type:"reasoning-delta",id:"r",delta:"**Choosing a silhouette**\n\nA 64 by 64 sprite needs one strong shape."},
+];
+const painting: Chunk[] = [...thinking, {type:"reasoning-end",id:"r"}, activity("reasoning-0",{finishedAt:ago(2)}),
+  {type:"tool-input-available",toolCallId:"art",toolName:"generate_card_set_art",input:{}},
+];
+/** Responses still running when the page opens. A response without a finish stays open. */
+const liveChats: Record<string, () => Chunk[]> = {
+  waiting: () => [{type:"start",messageId:"live"}],
+  thinking: () => thinking,
+  searching: () => [...thinking, {type:"reasoning-end",id:"r"},
+    {type:"tool-input-available",toolCallId:"search",toolName:"search_spellsource",input:{query:"archivist bookmark spell"}}],
+  painting: () => [...painting, activity("art",{startedAt:ago(134),progress:{done:3,total:8}})],
+  resumed: () => [...thinking, {type:"reasoning-end",id:"r"}, activity("reasoning-0",{finishedAt:ago(1)}),
+    {type:"text-start",id:"t"},{type:"text-delta",id:"t",delta:"This answer kept streaming "},{type:"text-delta",id:"t",delta:"after the refresh."},{type:"text-end",id:"t"},{type:"finish"}],
+};
+const stopped = new Set<() => void>();
+
 let saved: ArrayBuffer | undefined;
 let revision=0;
 let startup: Promise<unknown> | undefined;
@@ -79,6 +122,31 @@ export function startStoryFixtures() {
       return HttpResponse.json({url:"/api/authoring/uploads?owner="+owner+"&name="+"a".repeat(64)+"-"+encodeURIComponent(name),
         mediaType:request.headers.get("Content-Type") || "image/png"});
     }),
+    http.get("/api/authoring/stream-resume",({request})=>{
+      const threadId = new URL(request.url).searchParams.get("threadId") ?? "";
+      if (savedChats[threadId]) return HttpResponse.json({messages:savedChats[threadId],active:null});
+      if (liveChats[threadId]) return HttpResponse.json({messages:[user("ask","Paint the Archivist set.")],active:{messageId:"live",finishedToolCallIds:[]}});
+      return undefined;
+    }),
+    http.get("/api/authoring/chat-stream",({request})=>{
+      const chunks = liveChats[new URL(request.url).searchParams.get("threadId") ?? ""]?.() ?? [];
+      const encoder = new TextEncoder();
+      return new HttpResponse(new ReadableStream({async start(controller) {
+        const send = (chunk: Chunk) => controller.enqueue(encoder.encode("data: "+JSON.stringify(chunk)+"\n\n"));
+        const stop = () => {
+          stopped.delete(stop);
+          send({type:"message-metadata",messageMetadata:{outcome:"stopped"}}); send({type:"finish"}); controller.close();
+        };
+        stopped.add(stop);
+        for (const chunk of chunks) {
+          if (!stopped.has(stop)) return;
+          send(chunk);
+          await new Promise(resolve=>setTimeout(resolve,20));
+        }
+        if (chunks.at(-1)?.type === "finish") {stopped.delete(stop); controller.close();}
+      }}),{headers:{"Content-Type":"text/event-stream","x-resumable-stream-id":"live"}});
+    }),
+    http.delete("/api/authoring/chat-stream",()=>{for (const stop of stopped) stop(); return new HttpResponse(null,{status:202});}),
     http.get("/api/authoring/stream-resume",({request})=>HttpResponse.json({events:[],messages:new URL(request.url).searchParams.get("threadId") === "restored-reference" ? [{
       role:"user",id:"sent-reference",status:"COMPLETE",partsJson:[
         {type:"text",text:"Use this sprite."},
