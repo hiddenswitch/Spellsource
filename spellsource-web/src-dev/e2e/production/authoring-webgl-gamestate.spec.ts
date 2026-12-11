@@ -284,7 +284,7 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
 
       const initialUnityState = (await queryUnityGameState(page))!;
       expect(initialUnityState.registeredDraftCardIds).toContain("minion_solaris_warden");
-      const initialHandCount = initialUnityState.localPlayer.handCount;
+      const originalHand = new Set(initialUnityState.localPlayer.hand.map(card => card.id));
 
       // 5. Touch game state from the server via Bearer token: SET_PLAYER_RESOURCES (10/10 mana, 27 HP, 5 armor)
       const steerResourcesRes = await request.post(graphqlHttpUrl, {
@@ -357,6 +357,19 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
       expect(steerWardenHandBody.errors).toBeUndefined();
       expect(steerWardenHandBody.data.steerAuthoringMatch.applied).toBe(true);
 
+      // Steering publishes state and actions in separate frames. Identify the action
+      // for this newly injected entity before issuing the next change to that action list.
+      let wardenRequestId = "";
+      let injectedWardenId: number | undefined;
+      await expect.poll(async () => {
+        const state = await queryUnityGameState(page);
+        const warden = state?.localPlayer.hand.find(card => card.cardId === customCardDesc.id && !originalHand.has(card.id));
+        if (!warden || !state?.lastRequestId || !state.legalActions.some(action => action.sourceEntityId === warden.id)) return false;
+        wardenRequestId = state.lastRequestId;
+        injectedWardenId = warden.id;
+        return true;
+      }, {timeout:20_000}).toBe(true);
+
       const steerHandRes = await request.post(graphqlHttpUrl, {
         headers: { Authorization: `Bearer ${bearerToken}` },
         data: {
@@ -389,10 +402,10 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
             const st = await queryUnityGameState(page);
             if (!st) return null;
             const wardenInHand = st.localPlayer.hand.find(
-              (c) => c.cardId === "minion_solaris_warden" || c.name === "Solaris Warden"
+              (c) => c.id === injectedWardenId
             );
             const hasNightmare = st.localPlayer.hand.some(
-              (c) => c.cardId === "spell_nightmare_two" || c.name === "Nightmare"
+              (c) => c.cardId === "spell_nightmare_two" && !originalHand.has(c.id)
             );
             const playAction = wardenInHand
               ? st.legalActions.find((a) => a.sourceEntityId === wardenInHand.id)
@@ -408,9 +421,9 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
             return {
               foundWarden: Boolean(wardenInHand),
               hasNightmare,
-              hasLastRequestId: Boolean(st.lastRequestId),
+              hasLastRequestId: Boolean(st.lastRequestId && st.lastRequestId !== wardenRequestId),
               hasActionIndex: typeof resolvedIdx === "number",
-              handGrew: st.localPlayer.handCount > initialHandCount,
+              handGrew: st.localPlayer.handCount >= originalHand.size + 2,
               hasCustomRuntimeSprite: Boolean(wardenInHand?.hasCustomRuntimeSprite),
             };
           },
