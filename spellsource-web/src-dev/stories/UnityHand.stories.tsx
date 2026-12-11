@@ -71,7 +71,8 @@ function PixelGridPreview({size}: {size:number}) {
       for (const target of uiTargets(player).filter(t=>t.parentName.endsWith("/Hand") && t.label.startsWith("Grid "))) {
         const center = measureGridCenter(canvas, context, target.xMin, target.xMax);
         if (center) {
-          readings.set(target.label, target.label.slice(5)+" "+center.w+" × "+center.h+" px");
+          const label = target.label.replace(/\u00ad/g,"");
+          readings.set(label, label.slice(5)+" "+center.w+" × "+center.h+" px");
         }
       }
       setMeasurement(width+" × "+height+" framebuffer px · "+
