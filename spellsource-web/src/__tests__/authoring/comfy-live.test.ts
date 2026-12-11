@@ -15,7 +15,7 @@ async function run(name: string, workflow: ComfyGraph, outputs: ComfyOutput[], i
   result.pictures.forEach((picture, index) => fs.writeFileSync(`${out}/${name}-${index}.png`, picture.bytes));
   return result;
 }
-const starter = async (workflow: "flux3-pixel" | "ideogram-4.6") =>
+const starter = async (workflow: "flux3-pixel" | "ideogram-4" | "ideogram-4.6" | "ideogram-4.6-edit") =>
   inspectComfy(await comfyCatalogue(), { workflow }) as unknown as { workflow: ComfyGraph; outputs: ComfyOutput[]; unavailable?: string[] };
 
 live("a starter sprite comes back at native size with its background removed", async () => {
@@ -29,9 +29,21 @@ live("a starter sprite comes back at native size with its background removed", a
   expect(data[3]).toBe(0);
 }, 600_000);
 
+live("each Ideogram starter makes a full-size picture, and an edit starts from another picture", async () => {
+  const four = await starter("ideogram-4");
+  expect((await run("ideogram-4", four.workflow, four.outputs)).pictures[0]).toMatchObject({ kind: "concept_art", width: 1024, height: 1024 });
+  const plain = await starter("ideogram-4.6");
+  const made = await run("ideogram-4.6", plain.workflow, plain.outputs);
+  expect(made.pictures[0].width).toBeGreaterThanOrEqual(1024);
+  expect(made.texts[0]).toContain("high_level_description");
+  const edit = await starter("ideogram-4.6-edit");
+  const edited = await run("ideogram-4.6-edit", edit.workflow, edit.outputs, { source: await comfyReference(made.pictures[0].bytes, false) });
+  expect(edited.pictures[0]).toMatchObject({ width: made.pictures[0].width, height: made.pictures[0].height });
+}, 900_000);
+
 live("a concept picture can guide a sprite", async () => {
   const { workflow, outputs } = await starter("flux3-pixel");
-  const concept = process.env.COMFY_LIVE_CONCEPT!;
+  const concept = `${out}/ideogram-4-0.png`;
   workflow.positive.inputs.text = "Spellsource pixel art character sprite illustration of the brass owl in the first image, standing on two stacked books. " +
     "The sprite stands alone on a flat fuchsia background with empty space on every side. Draw each art pixel as a square 8x8 block.";
   workflow.references = { class_type: "ReferenceMultiLatent", inputs: { positive: ["positive", 0], negative: ["zero", 0], vae: ["vae", 0],
