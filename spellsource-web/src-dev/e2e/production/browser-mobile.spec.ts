@@ -110,18 +110,23 @@ test("desktop hand stays visible and interactive across board layouts", async ({
     { width: 2560, height: 1440 },
   ]) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    await expect.poll(async () => {
+    // A draw can change the number and bounds of cards during a live turn.
+    // Aim from the same one-row sample we validate and reacquire it if a draw intervenes.
+    await expect(async () => {
       const value = await handLayout(page);
-      return !!value && value.width === viewport.width && value.height === viewport.height &&
-        value.rows === 1 && value.largeFaces === 0 && value.expanded && value.descriptions === value.count &&
-        value.bottom >= 0 && value.top <= value.height && value.left >= 0 && value.right <= value.width;
-    }, { timeout: 20_000 }).toBe(true);
-    const value = (await handLayout(page))!;
-    const box = (await canvas.boundingBox())!;
-    const x = value.left + (value.right - value.left) / value.count / 2;
-    const y = value.bottom + (value.top - value.bottom) * 0.75;
-    await page.mouse.move(box.x + x * box.width / value.width, box.y + (value.height - y) * box.height / value.height);
-    await expect.poll(async () => (await handLayout(page))?.hovered ?? 0).toBeGreaterThan(0);
+      if (!value) throw new Error("The desktop hand has not been measured");
+      expect(value).toMatchObject({ ...viewport, rows: 1, largeFaces: 0, expanded: true, descriptions: value.count });
+      expect(value.count).toBeGreaterThan(0);
+      expect(value.bottom).toBeGreaterThanOrEqual(0);
+      expect(value.top).toBeLessThanOrEqual(value.height);
+      expect(value.left).toBeGreaterThanOrEqual(0);
+      expect(value.right).toBeLessThanOrEqual(value.width);
+      const box = (await canvas.boundingBox())!;
+      const x = value.left + (value.right - value.left) / value.count / 2;
+      const y = value.bottom + (value.top - value.bottom) * 0.75;
+      await page.mouse.move(box.x + x * box.width / value.width, box.y + (value.height - y) * box.height / value.height);
+      await expect.poll(async () => (await handLayout(page))?.hovered ?? 0, { timeout: 2_000 }).toBeGreaterThan(0);
+    }).toPass({ timeout: 20_000 });
     await page.mouse.move(0, 0);
     await expect.poll(async () => (await handLayout(page))?.hovered).toBe(0);
     await testInfo.attach(`hand-${viewport.width}x${viewport.height}`, {
