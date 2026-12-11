@@ -1,3 +1,4 @@
+import { editorActions } from "../../../lib/besprited-operations";
 import sandboxRuntime from "../sandbox-runtime.json";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
@@ -386,8 +387,10 @@ export const cardSetArtInputSchema = z.object({
 
 export const editAsepriteInputSchema = z.object({
   referenceImage: z.string().optional().describe("Private uploaded image URL for the pixel fixer, palette or lint operation."),
-  cardKey: z.string(),
+  cardKey: z.string().describe("Card key, or active for the open Besprited editor."),
   operation: z.enum([
+    "besprited_capture",
+    "besprited_paint",
     "art_ase_inspect",
     "art_ase_apply_ops",
     "art_ase_export_unity_sheet",
@@ -652,7 +655,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "edit_aseprite_asset",
     description:
-      "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview.",
+      "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. For an open Besprited editor use besprited_capture or besprited_paint. Paint opArguments.pixels is an array of {x,y,rgba:[r,g,b,a]} in source pixels, optionally with zero-based frame and layer. Returns the real editor viewport for critique.",
     zodSchema: editAsepriteInputSchema,
     jsonSchema: buildJsonSchema(editAsepriteInputSchema),
   },
@@ -1613,6 +1616,29 @@ export class SpellsourceToolCore {
     rawInput: z.input<typeof editAsepriteInputSchema>
   ): Promise<SpellsourceToolOutput> {
     const { cardKey, operation, opArguments, referenceImage } = editAsepriteInputSchema.parse(rawInput);
+    if (operation === "besprited_paint" || operation === "besprited_capture") {
+      if (!this.ctx.accessToken) throw new Error("Sign in to edit the project artwork.");
+      const {asset, ...args} = opArguments;
+      const action = editorActions.parse({...args, action:operation === "besprited_paint" ? "paint" : "capture"});
+      const {runEditorOperation} = await import("../besprited-session");
+      const frame = await runEditorOperation(this.ctx.userSub, this.ctx.projectId, cardKey,
+        z.string().regex(/^[0-9a-f]{64}$/).optional().parse(asset), action);
+      const bytes = Buffer.from(frame.png,"base64");
+      const image = await sharp(bytes,{limitInputPixels:16777216}).metadata();
+      if (image.format!=="png" || !image.width || !image.height) throw new Error("Invalid editor capture.");
+      const {userUploadStore} = await import("../user-files");
+      const store = userUploadStore(this.ctx.userSub,this.ctx.accessToken);
+      try {
+        const file=await store.putArtifact("besprited-"+frame.id+".png",bytes,"image/png");
+        return {
+          summaryText: action.action==="paint" ? "Besprited saved the native pixel edit." : "Captured the open Besprited viewport.",
+          structured:{kind:"data-bespritedCapture", operation, cardKey:frame.editor.card, asset:frame.editor.asset,
+            revision:frame.revision, workspacePath:file.workspacePath},
+          media:[{kind:"editor_capture",label:"Besprited viewport",mimeType:"image/png",base64Data:frame.png,
+            width:image.width,height:image.height}],
+        };
+      } finally {store.close();}
+    }
     if (referenceImage) {
       if (!["art_pixel_snap_and_fix", "art_pixel_lint_rules", "art_pixel_palettize"].includes(operation)) {
         throw new Error("Choose a pixel operation for a reference image.");
@@ -3132,7 +3158,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "edit_aseprite_asset",
         description:
-          "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview.",
+          "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. For an open editor use besprited_capture or besprited_paint. Use cardKey active for the only open document; pass opArguments.pixels [{x,y,rgba:[r,g,b,a]}], frame and layer to paint, then inspect the returned native viewport.",
         zodSchema: editAsepriteInputSchema,
         jsonSchema: buildJsonSchema(editAsepriteInputSchema),
         execute: (input) => this.editAsepriteAsset(input),

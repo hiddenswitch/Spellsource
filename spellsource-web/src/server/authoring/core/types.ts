@@ -3,6 +3,7 @@ export interface SpellsourceMediaAttachment {
     | "card_render"
     | "pixel_art"
     | "aseprite_sheet"
+    | "editor_capture"
     | "qr_code"
     | "board_diagram"
     | "vfx_preview";

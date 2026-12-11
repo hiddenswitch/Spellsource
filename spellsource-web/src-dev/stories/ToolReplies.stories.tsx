@@ -134,3 +134,12 @@ export const CollectionToolFallback: Story = {
   args:{toolName:"manage_collection_decks_and_invites",result:{kind:"data-collectionContent",operation:"list_saved_content",
     summaryText:"Loaded saved content: 0 projects, 0 published cards, 0 decks.",projects:[],publishedCards:[],decks:[]}},
 };
+
+export const BespritedCapture: Story = {
+  args: {toolName:"edit_aseprite_asset", result:{kind:"data-bespritedCapture",media:[{
+    kind:"editor_capture",label:"Besprited viewport",mimeType:"image/png",url:"/story-fixtures/besprited-editor-capture.png",
+  }]}},
+  play:async({canvasElement})=>{
+    await expect(within(canvasElement).getByRole("img",{name:"Besprited editor after the requested operation"})).toBeVisible();
+  },
+};
