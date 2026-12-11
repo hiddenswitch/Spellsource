@@ -26,6 +26,15 @@ async function project(request:APIRequestContext,token:string, data:Dict) {
   if (!response.ok()) throw Error("Workshop "+data.operation+" returned "+response.status()+": "+(await response.json()).error);
   return response.json();
 }
+async function signIn(page:Page, user:{username:string;password:string}) {
+  await page.goto("/authoring");
+  await page.getByRole("button",{name:"Sign in",exact:true}).click();
+  await page.locator("#username").fill(user.username);
+  await page.locator("#password").fill(user.password);
+  await page.locator("#kc-login").click();
+  await page.waitForURL(/\/authoring/);
+  await expect.poll(async()=>Boolean((await (await page.request.get("/api/auth/session")).json()).user)).toBe(true);
+}
 async function clickLaunch(page:Page,label:string, operation:string) {
   const result=page.waitForResponse(r=>r.url().endsWith("/api/authoring/projects") && r.request().method()==="POST"
     && r.request().postDataJSON()?.operation===operation);
@@ -48,13 +57,8 @@ test("constructed and multi-position replies archive the exact game's private re
     {input:{messageId:id,threadId:thread.id,partsJson:parts,status:"COMPLETE",role:"assistant"}});
   const queueMsg=randomUUID(),queueTool=randomUUID(),listMsg=randomUUID(),listTool=randomUUID();
   await append(queueMsg,[{type:"tool-result",toolName:"manage_game_session",toolCallId:queueTool,
-    output:{playLabel:"Play constructed archive",matchSetup:{kind:"constructed",sourceMessageId:queueMsg,projectId:p.id,deckId,queueId:"quickPlay"}}}]);
-  await page.goto("/authoring");
-  await page.getByRole("button",{name:"Sign in",exact:true}).click();
-  await page.locator("#username").fill(owner.username);
-  await page.locator("#password").fill(owner.password);
-  await page.locator("#kc-login").click();
-  await page.waitForURL(/\/authoring/);
+    output:{playLabel:"Play constructed archive",matchSetup:{kind:"constructed",sourceMessageId:queueMsg,projectId:p.id,deckId,botDeckId:deckId,queueId:"quickPlay"}}}]);
+  await signIn(page,owner);
   await page.goto("/authoring/"+p.id+"?threadId="+thread.id);
   async function drawer(id:string) {
     await page.getByRole("button",{name:"Artifacts",exact:true}).click();
@@ -75,6 +79,8 @@ test("constructed and multi-position replies archive the exact game's private re
   const original=JSON.parse((await replay(first.archiveId,"constructed"))!);
   expect(original.contentVersion).toMatch(/^\d+$/);
   expect(original.deckCardIds.length).toBe(2);
+  expect(original.deckCardIds[0].cardIds.length).toBeGreaterThan(0);
+  expect([...original.deckCardIds[0].cardIds].sort()).toEqual([...original.deckCardIds[1].cardIds].sort());
   expect(await replay(first.archiveId,"constructed",other.token)).toBeNull();
   const resumed=page.waitForResponse(r=>r.url().endsWith("/api/authoring/projects")&&r.request().method()==="POST"&&r.request().postDataJSON()?.operation==="resume_match");
   await page.reload();
@@ -145,12 +151,7 @@ test("constructed and multi-position replies archive the exact game's private re
   },{timeout:300_000,intervals:[2000,4000]}).toBe(true);
   const second=await browser.newPage({baseURL:info.project.use.baseURL});
   try {
-    await second.goto("/authoring");
-    await second.getByRole("button",{name:"Sign in",exact:true}).click();
-    await second.locator("#username").fill(other.username);
-    await second.locator("#password").fill(other.password);
-    await second.locator("#kc-login").click();
-    await second.waitForURL(/\/authoring/);
+    await signIn(second,other);
     const privateItems=await second.request.get("/api/authoring/artifacts?kind=Match");
     expect(privateItems.ok()).toBeTruthy();
     const items=(await privateItems.json()).items;
