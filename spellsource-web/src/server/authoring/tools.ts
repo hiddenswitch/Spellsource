@@ -193,7 +193,7 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - pixel-art-and-spell-vfx: Crafting zero-body-hex -cv3 pixel-art prompts, referenceBadge/style-sheet conditioning, .aseprite 50-PPU feet pivots, and 10-FPS stepped ParticleHierarchySpec v1.0 VFX.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
-export type AuthoringToolExecutionContext = SpellsourceToolCoreContext;
+export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {assistantMessageId?: string};
 
 /**
  * Computes a deterministic, alphabetically key-sorted compact active project summary
@@ -447,7 +447,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         if (input.operation === "start_match") {
           const {headRevisionId} = await ctx.getHeadState();
           return {playLabel:input.playLabel, summaryText:"Playtest ready. Press Play to begin.", matchSetup:{
-            projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode ?? "BOT",
+            sourceMessageId:ctx.assistantMessageId, projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode ?? "BOT",
             scenario:input.scenario, fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
           }};
         }

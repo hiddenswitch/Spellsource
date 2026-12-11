@@ -178,6 +178,7 @@ export default async function authoringChatHandler(
       return object;
     });
     const tools = createAuthoringAgentTools({
+      assistantMessageId,
       authorizeArtwork,
       accessToken,
       dimetricView: body.dimetricView === true,

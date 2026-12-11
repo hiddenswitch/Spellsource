@@ -601,12 +601,12 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   const playLabel = typeof title === "string" ? title.trim() || undefined : undefined;
   const setup = result?.matchSetup ?? structured?.matchSetup;
   if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) return <MatchReply replyId={toolCallId} label={playLabel} setup={setup as MatchSetup} />;
-  const snapshotReply = savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId ? <MatchReply replyId={toolCallId} setup={{
+  const snapshotReply = savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId ? <MatchReply bindSetup={false} replyId={toolCallId} setup={{
     projectId: savedSnapshot.projectId, expectedBaseRevisionId: savedSnapshot.pinnedRevisionId,
     mode: "BOT", fromSnapshotId: savedSnapshot.id, compatibilityMode: "PINNED",
   }} label={`Play from ${savedSnapshot.label || "snapshot"}`} /> : null;
   if (toolName === "manage_game_session" && snapshotReply) return snapshotReply;
-  if (liveSession?.projectId && liveSession.activeRevisionId) return <MatchReply label={playLabel} replyId={toolCallId} setup={{
+  if (liveSession?.projectId && liveSession.activeRevisionId) return <MatchReply bindSetup={false} label={playLabel} replyId={toolCallId} setup={{
     projectId:liveSession.projectId, expectedBaseRevisionId:liveSession.activeRevisionId, mode:liveSession.mode,
     fromSnapshotId:liveSession.originSnapshotId ?? undefined, scenario:args?.scenario,
   }} />;
@@ -617,7 +617,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     if (typeof game.error === "string") return <p role="alert">{game.error}</p>;
     if (operation === "list_snapshots" && Array.isArray(game.snapshots)) {
       const snapshots = game.snapshots as AuthoringGameSnapshot[];
-      return snapshots.length ? <>{snapshots.map(snapshot => <MatchReply key={snapshot.id} replyId={toolCallId + ":" + snapshot.id} setup={{
+      return snapshots.length ? <>{snapshots.map(snapshot => <MatchReply bindSetup={false} key={snapshot.id} replyId={toolCallId + ":" + snapshot.id} setup={{
         projectId: snapshot.projectId, expectedBaseRevisionId: snapshot.pinnedRevisionId, mode: "BOT",
         fromSnapshotId: snapshot.id, compatibilityMode: "PINNED",
       }} label={`Play from ${snapshot.label || "snapshot"}`} />)}</> : <p>No saved positions.</p>;

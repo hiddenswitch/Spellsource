@@ -1,5 +1,5 @@
 import {prepareAssignedArt} from "../../../server/authoring/art-proposals";
-import { matchCredentials, recordMatchOrigin, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
+import { awaitMatchSetup, MatchOriginError, matchCredentials, recordMatchOrigin, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type {
   CardsMap,
@@ -83,6 +83,7 @@ export default async function authoringProjectsHandler(
           | "archive_thread";
         threadId?: string;
         toolCallId?: string;
+        sourceMessageId?: string;
         artAssignments?: Array<{cardKey: string; url?: string}>;
         activeRevisionId?: string | null;
         activeSessionId?: string | null;
@@ -308,6 +309,7 @@ export default async function authoringProjectsHandler(
       }
 
       if (op === "start_match") {
+        await awaitMatchSetup(gqlClient, userSub, body);
         const matchSession = await gqlClient.startAuthoringMatch({
           projectId: body.projectId!,
           revisionId: body.expectedBaseRevisionId!,
@@ -316,7 +318,15 @@ export default async function authoringProjectsHandler(
           fromSnapshotId: body.fromSnapshotId,
           compatibilityMode: body.compatibilityMode,
         });
-        await recordMatchOrigin(gqlClient,matchSession.id,body);
+        try {
+          await recordMatchOrigin(gqlClient, matchSession.id, body);
+        } catch (error) {
+          if (matchSession.playerSecret) await gqlClient.executeGraphQL(
+            "mutation RetireUnboundSeat($id:String!,$secret:String!) { retireAuthoringMatch(sessionId:$id,playerSecret:$secret) }",
+            {id:matchSession.id, secret:matchSession.playerSecret}
+          );
+          throw error;
+        }
         res.setHeader("Cache-Control", "private, no-store");
         await retirePreviousMatch(gqlClient, accessToken, body.previousResumeToken, matchSession.id);
         res.status(200).json({ session: matchSession, ...(body.webgl === true ? await matchCredentials(accessToken, matchSession) : {}) });
@@ -417,6 +427,10 @@ export default async function authoringProjectsHandler(
     res.status(405).json({ error: "Method not allowed" });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (e instanceof MatchOriginError) {
+      res.status(409).json({error:msg});
+      return;
+    }
     if (/Card unavailable for submission|Project not found|unauthorized|permission|row-level security|42501/i.test(msg)) {
       res.status(403).json({ error: msg });
       return;

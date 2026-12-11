@@ -18,3 +18,15 @@
 .filters button[aria-selected=true]{background:#303030;color:white}
 .drawer li a{flex:1;min-width:0}
 .drawer li button svg{width:16px;height:16px;padding:0}
+
+.browseRow{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.typeFilter{position:relative}
+.drawer .typeTrigger{display:flex;align-items:center;justify-content:center;gap:4px;min-width:34px;min-height:34px;color:#d4d4d4}
+.typeTrigger[aria-expanded=true]{background:#303030}
+.typeTrigger span{font-size:12px;font-weight:600}
+.drawer .typeMenu{box-sizing:border-box;position:absolute;z-index:2;inset-inline-end:0;top:calc(100% + 4px);width:164px;max-height:min(430px,55dvh);overflow:auto;margin:0;padding:6px;border:1px solid #454545;border-radius:10px;background:#252525;box-shadow:0 5px 18px #0006}
+.typeMenu legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.typeMenu label{display:flex;align-items:center;gap:9px;margin:0;padding:6px 8px;border-radius:5px;font-size:13px;line-height:1.4;color:#f1f1f1;cursor:pointer}
+.typeMenu label:is(:hover,:focus-within){background:#383838}
+.typeMenu input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
+.typeMenu label svg{margin-inline-start:auto;width:15px;height:15px;flex:none}
