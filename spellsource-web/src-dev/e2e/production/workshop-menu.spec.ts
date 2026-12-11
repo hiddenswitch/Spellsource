@@ -32,14 +32,21 @@ test("the Workshop menu keeps Escape and the end of a match inside the battlefie
   await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
   const hamburger = await target(page, item => item.name === "Button - Hamburger");
   await click(page, hamburger);
-  await target(page, item => item.label === "CONCEDE MATCH");
-  expect((await queryUnityUiTargets(page)).some(item => item.label === "RETURN TO MAIN MENU")).toBe(false);
+  await target(page, item => item.label === "Concede Match");
+  const actions = await queryUnityUiTargets(page);
+  const resume = actions.find(item => item.label === "Resume")!;
+  const concede = actions.find(item => item.label === "Concede Match")!;
+  const volume = actions.filter(item => item.name === "Slider" && item.parentName?.includes("Menu Drawer"));
+  expect(volume).toHaveLength(2);
+  for (const slider of volume) expect(slider.fy).toBeLessThan(concede.fy);
+  expect(concede.fy).toBeLessThan(resume.fy);
+  expect(actions.some(item => ["Friends and Chat", "Manage Account", "Return to Main Menu"].includes(item.label))).toBe(false);
   await page.locator("canvas").last().screenshot({ path: info.outputPath("workshop-menu.png") });
   await page.keyboard.press("Escape");
-  await expect.poll(async () => (await queryUnityUiTargets(page)).some(item => item.label === "RESUME")).toBe(false);
+  await expect.poll(async () => (await queryUnityUiTargets(page)).some(item => item.label === "Resume")).toBe(false);
   await page.keyboard.press("Escape");
   expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
-  await click(page, await target(page, item => item.label === "CONCEDE MATCH"));
+  await click(page, await target(page, item => item.label === "Concede Match"));
   await expect.poll(async () => {
     const state = await queryUnityGameState(page);
     return state?.isGameOver || state?.sessionPhase === "Ended";
