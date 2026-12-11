@@ -1,0 +1,113 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+
+test.skip(process.env.WORKSHOP_E2E_ARCHIVES !== "1", "Creates two private QA accounts and real matches");
+test.use({trace:"off", launchOptions:{executablePath:process.env.WORKSHOP_E2E_CHROME,
+  args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]}});
+
+const graphql = process.env.WORKSHOP_E2E_GRAPHQL ?? "https://graphql.spellsource.com/graphql";
+type Dict = Record<string, any>;
+async function query(request:APIRequestContext, token:string, document:string, variables:Dict = {}) {
+  const response = await request.post(graphql,{headers:token ? {Authorization:"Bearer "+token} : {},data:{query:document,variables}});
+  expect(response.ok()).toBeTruthy();
+  const value = await response.json();
+  expect(value.errors?.map((e:{message:string}) => e.message)).toBeUndefined();
+  return value.data;
+}
+async function account(request:APIRequestContext) {
+  const username = "archiveqa"+randomBytes(8).toString("hex"), password = randomBytes(22).toString("hex")+"Q!";
+  const result = await query(request,"","mutation($input:CreateAccountInput!){createAccount(input:$input){accessToken{token}}}",
+    {input:{username,password,email:username+"@spellsource.com",guest:false,decks:true}});
+  return {username,password,token:String(result.createAccount.accessToken.token)};
+}
+async function project(request:APIRequestContext,token:string, data:Dict) {
+  const response = await request.post("/api/authoring/projects",{headers:{Authorization:"Bearer "+token},data});
+  if (!response.ok()) throw Error("Workshop "+data.operation+" returned "+response.status()+": "+(await response.json()).error);
+  return response.json();
+}
+async function clickLaunch(page:Page,label:string, operation:string) {
+  const result=page.waitForResponse(r=>r.url().endsWith("/api/authoring/projects") && r.request().method()==="POST"
+    && r.request().postDataJSON()?.operation===operation);
+  await page.getByRole("button",{name:label,exact:true}).click();
+  const response=await result;
+  if (!response.ok()) throw Error("Play returned "+response.status()+": "+(await response.json()).error);
+  return response.json();
+}
+
+test("constructed and multi-position replies archive the exact game's private replay across reloads and restarts", async({request,page},info)=>{
+  test.setTimeout(8 * 60_000);
+  const owner = await account(request), other = await account(request);
+  const {project:p}=await project(request,owner.token,{operation:"create_project",title:"Private match archive QA",initialCardsMap:{}});
+  const {thread}=await project(request,owner.token,{operation:"create_thread",projectId:p.id,title:"Archive checks"});
+  const decks = await query(request,owner.token,"{decks{collection{id name}}}");
+  expect(decks.decks.length).toBeGreaterThan(0);
+  const deckId=decks.decks[0].collection.id;
+  const append=async(id:string,parts:Dict[])=>query(request,owner.token,
+    "mutation($input:AppendAuthoringChatMessageInput!){appendAuthoringChatMessage(input:$input){authoringChatMessage{id}}}",
+    {input:{messageId:id,threadId:thread.id,partsJson:parts,status:"COMPLETE",role:"assistant"}});
+  const queueMsg=randomUUID(),queueTool=randomUUID(),listMsg=randomUUID(),listTool=randomUUID();
+  await append(queueMsg,[{type:"tool-result",toolName:"manage_game_session",toolCallId:queueTool,
+    output:{playLabel:"Play constructed archive",matchSetup:{kind:"constructed",sourceMessageId:queueMsg,projectId:p.id,deckId,queueId:"quickPlay"}}}]);
+  await page.goto("/authoring");
+  await page.getByRole("button",{name:"Sign in",exact:true}).click();
+  await page.locator("#username").fill(owner.username);
+  await page.locator("#password").fill(owner.password);
+  await page.locator("#kc-login").click();
+  await page.waitForURL(/\/authoring/);
+  await page.goto("/authoring/"+p.id+"?threadId="+thread.id);
+  async function drawer(id:string) {
+    await page.getByRole("button",{name:"Artifacts",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Reference Match "+id.slice(0,8)+" in chat"})).toBeVisible();
+    await page.getByRole("button",{name:"Close artifacts",exact:true}).click();
+  }
+  async function replay(id:string,kind:"constructed"|"draft", token=owner.token) {
+    const data=kind==="constructed" ? await query(request,token,
+      "query($p:UUID!,$id:UUID!){text:workshopConstructedReplay(matchProject:$p,archive:$id)}",{p:p.id,id}) :
+      await query(request,token,"query($p:UUID!,$id:UUID!){text:workshopReplayText(matchProject:$p,matchSession:$id)}",{p:p.id,id});
+    return data.text as string|null;
+  }
+  const first=await clickLaunch(page,"Play constructed archive","start_constructed_bot_match");
+  expect(first.session.serverGameId).toMatch(/^\d+$/);
+  expect(first.archiveId).toMatch(/^[0-9a-f-]{36}$/);
+  await drawer(first.archiveId);
+  await expect.poll(async()=>await replay(first.archiveId,"constructed")).toMatch(/"seed"\s*:\s*-?\d+/);
+  const original=JSON.parse((await replay(first.archiveId,"constructed"))!);
+  expect(original.contentVersion).toMatch(/^\d+$/);
+  expect(original.deckCardIds.length).toBe(2);
+  expect(await replay(first.archiveId,"constructed",other.token)).toBeNull();
+  const resumed=page.waitForResponse(r=>r.url().endsWith("/api/authoring/projects")&&r.request().method()==="POST"&&r.request().postDataJSON()?.operation==="resume_match");
+  await page.reload();
+  expect((await (await resumed).json()).session.serverGameId).toBe(first.session.serverGameId);
+  const next=await clickLaunch(page,"Restart match","start_constructed_bot_match");
+  expect(next.archiveId).not.toBe(first.archiveId);
+  expect(next.session.serverGameId).not.toBe(first.session.serverGameId);
+  expect(await replay(first.archiveId,"constructed")).toContain(original.contentVersion);
+  await query(request,owner.token,"mutation{concedeGame}");
+  const setup={projectId:p.id,expectedBaseRevisionId:p.headRevisionId,mode:"BOT"};
+  const {session}=await project(request,owner.token,{operation:"start_match",...setup});
+  const snapshots=[];
+  for(const label of ["First saved position","Second saved position"]) {
+    const {snapshot}=await project(request,owner.token,{...setup,operation:"save_snapshot",sessionId:session.id,snapshotLabel:label});
+    snapshots.push(snapshot);
+  }
+  await append(listMsg,[{type:"tool-result",toolName:"manage_game_session",toolCallId:listTool,
+    output:{structured:{kind:"data-snapshotsList",operation:"list_snapshots",snapshots}}}]);
+  await page.reload();
+  const ids:string[]=[];
+  for(const snapshot of snapshots) {
+    const launched=await clickLaunch(page,"Play from "+snapshot.label,"start_match");
+    ids.push(launched.session.id);
+    const data=await query(request,owner.token,"query($id:UUID!){authoringLiveSessionById(id:$id){id originSnapshotId}}",{id:launched.session.id});
+    expect(data.authoringLiveSessionById.originSnapshotId).toBe(snapshot.id);
+    expect(await replay(launched.session.id,"draft",other.token)).toBeNull();
+    expect(await replay(launched.session.id,"draft")).toMatch(/"contentVersion"/);
+  }
+  expect(new Set(ids).size).toBe(2);
+  const read=async(id:string)=>query(request,owner.token,"query($id:UUID!){authoringChatMessageById(id:$id){partsJson}}",{id});
+  const listPart=(await read(listMsg)).authoringChatMessageById.partsJson[0];
+  expect(listPart.workshopMatchSessionIds).toEqual(ids);
+  expect(listPart.workshopMatchPositions).toEqual(Object.fromEntries(ids.map((id,i)=>[id,snapshots[i].id])));
+  expect((await read(queueMsg)).authoringChatMessageById.partsJson[0].workshopMatchSessionIds).toEqual([first.archiveId,next.archiveId]);
+  await drawer(ids[1]);
+  await page.screenshot({path:info.outputPath("saved-position-matches.png")});
+});

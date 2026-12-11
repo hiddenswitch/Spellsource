@@ -140,8 +140,12 @@ function selectedDetail(item: WorkshopArtifact, row: Row): Dict {
     return { ...primitives(script, ["moduleId", "language", "artifactKind", "sha256"]),
       ...primitives(script, ["source"], 10000), exportedEntryPoints: strings(script.exportedEntryPoints, 24) };
   }
-  if (item.kind === "Match") return { sessionId: JSON.parse(item.id)[2],
-    ...(dict(data.matchSetup).kind === "constructed" ? {matchKind:"constructed"} : {}) };
+  if (item.kind === "Match") {
+    const sessionId = JSON.parse(item.id)[2];
+    const fromSnapshotId = dict(part.workshopMatchPositions)[sessionId];
+    return {sessionId, ...(typeof fromSnapshotId === "string" ? {fromSnapshotId} : {}),
+      ...(dict(data.matchSetup).kind === "constructed" ? {matchKind:"constructed"} : {})};
+  }
   if (item.kind === "Snapshot") {
     const snapshot = dict(data.snapshot);
     return primitives(snapshot, ["id", "label", "pinnedRevisionId", "sourceSessionId", "contentVersion", "turnNumber", "createdAt"]);

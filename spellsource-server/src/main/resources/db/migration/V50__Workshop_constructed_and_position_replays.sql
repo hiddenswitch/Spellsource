@@ -14,6 +14,7 @@ ALTER TABLE spellsource.workshop_constructed_matches ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own_workshop_queue_match ON spellsource.workshop_constructed_matches
   FOR SELECT USING (owner_sub = (SELECT auth.subject()));
 REVOKE ALL ON spellsource.workshop_constructed_matches FROM PUBLIC, website, spellsource_authoring_app;
+GRANT SELECT ON spellsource.workshop_constructed_matches TO admin;
 GRANT SELECT (id,project_id,message_id,owner_sub,tool_call,game_id) ON spellsource.workshop_constructed_matches TO website, spellsource_authoring_app;
 
 -- Enqueue and reserve a reference in one transaction. Enforce the saved reply's selection again here.
@@ -157,8 +158,12 @@ BEGIN
            (data->>'operation'='list_snapshots' AND data->'snapshots' @> jsonb_build_array(jsonb_build_object('id',position_id::text))))) THEN
       ids := coalesce(part->'workshopMatchSessionIds','[]');
       IF NOT ids @> jsonb_build_array(game.id::text) THEN
-        UPDATE spellsource.authoring_chat_messages SET parts_json=jsonb_set(msg.parts_json,ARRAY[i::text,'workshopMatchSessionIds'],
-          ids || jsonb_build_array(game.id::text)) WHERE id=msg.id;
+        part := jsonb_set(part,'{workshopMatchSessionIds}',ids || jsonb_build_array(game.id::text));
+        IF position_id IS NOT NULL THEN
+          part := jsonb_set(part,'{workshopMatchPositions}',coalesce(part->'workshopMatchPositions','{}') ||
+            jsonb_build_object(game.id::text,position_id::text));
+        END IF;
+        UPDATE spellsource.authoring_chat_messages SET parts_json=jsonb_set(msg.parts_json,ARRAY[i::text],part) WHERE id=msg.id;
       END IF;
       RETURN true;
     END IF;
