@@ -47,8 +47,12 @@ test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", 
   await click(menu.fx, menu.fy);
   await expect.poll(async () => (await queryUnityUiTargets(page)).some(t => t.label === "Resume")).toBe(true);
   await canvas.screenshot({ path: info.outputPath("compact-menu.png") });
-  const resume = (await queryUnityUiTargets(page)).find(t => t.label === "Resume")!;
-  expect(resume.xMax - resume.xMin).toBeLessThan(.34);
+  const actions = (await queryUnityUiTargets(page)).filter(t => t.parentName.includes("Menu Drawer") && t.interactable)
+    .sort((a, b) => a.fy - b.fy);
+  expect(actions.map(action => action.name)).toEqual(["Slider", "Slider", "Fullscreen", "Concede Match", "Resume"]);
+  const resume = actions[actions.length - 1];
+  // The compact action area fits in 256 CSS pixels at this canvas size and DPR.
+  expect((resume.xMax - resume.xMin) * bounds.width).toBeLessThanOrEqual(256);
   expect(resume.yMin).toBeGreaterThan(.10);
   await click(resume.fx, resume.fy);
   await expect.poll(async () => (await queryUnityUiTargets(page)).some(t => t.label === "Resume")).toBe(false);
