@@ -265,6 +265,12 @@ public class ServerGameContext extends GameContext implements Deployable {
 		getLogic().initializePlayerAndMoveMulliganToSetAside(PLAYER_1, startingPlayerId == PLAYER_1);
 		getLogic().initializePlayerAndMoveMulliganToSetAside(PLAYER_2, startingPlayerId == PLAYER_2);
 
+		if (isResumableBotMatch()) {
+			// A newly allocated Workshop seat can be referenced before its first browser connection.
+			await(withDslContext(dsl -> dsl.update(Tables.GAMES).set(Tables.GAMES.TRACE, getTrace().toJson())
+					.where(Tables.GAMES.ID.eq(Long.valueOf(gameId)))));
+		}
+
 		if (!awaitClientsReady()) {
 			return;
 		}
