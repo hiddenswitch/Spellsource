@@ -39,6 +39,7 @@ import type {
   RogueEncounterSpec,
   TestsMap,
 } from "../../../lib/authoring-types";
+import type { ArtProgress } from "../../../lib/authoring-chat-stream";
 import { validateAndNormalizeCardDesc } from "../../../lib/card-consistency";
 import { submitArtPrompt } from "../../../pages/api/art/generate";
 import {
@@ -96,7 +97,7 @@ export interface SpellsourceToolCoreContext {
 
 export interface ToolRunOptions {
   abortSignal?: AbortSignal;
-  onProgress?: (progress: { done: number; total: number }) => void;
+  onProgress?: (progress: ArtProgress) => void;
 }
 
 export interface SpellsourceToolDescriptor<TInput = unknown, TStructured = Record<string, unknown>> {
@@ -1335,7 +1336,7 @@ export class SpellsourceToolCore {
     generationContext: GenerationContextJson,
     cardKey?: string,
     reusePending = false,
-    abortSignal?: AbortSignal
+    { abortSignal, onProgress }: ToolRunOptions = {}
   ) {
     const view = this.ctx.dimetricView ? "2:1 dimetric" : input.view;
     const lease = await this.ctx.quotaManager.acquireLease(
@@ -1401,8 +1402,10 @@ export class SpellsourceToolCore {
           modelUri,
           projectId: this.ctx.projectId,
           userSub: this.ctx.userSub,
+          accessToken: this.ctx.accessToken,
           timeoutMs: 30 * 60_000,
           abortSignal,
+          onProgress,
         },
         reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined,
         style, bytes => storePrivateArt(this.ctx, bytes), privateProp
@@ -1517,7 +1520,9 @@ export class SpellsourceToolCore {
 
     const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", outputs.length, true);
     try {
-      const run = await runComfyGraph(graph, references, outputs, options?.abortSignal);
+      const run = await runComfyGraph(graph, references, outputs, {
+        accessToken: this.ctx.accessToken, signal: options?.abortSignal, onProgress: options?.onProgress,
+      });
       const models = Object.values(graph).flatMap(node => typeof node.inputs.unet_name === "string" ? [node.inputs.unet_name] : []);
       const seed = Object.values(graph).map(node => node.inputs.seed ?? node.inputs.noise_seed).find(value => typeof value === "number");
       const sprites: Omit<ArtVariationBadgeEntry, "badge">[] = [];
@@ -1579,7 +1584,8 @@ export class SpellsourceToolCore {
           referenceArtHash: reference?.sha256,
           backgroundSource: input.backgroundSource, modelUri: artModelUri,
           projection: input.view === "2:1 dimetric" ? "iso_2to1" : "orthogonal",
-          projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: 30 * 60_000, abortSignal: options?.abortSignal,
+          projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: 30 * 60_000,
+          accessToken: this.ctx.accessToken, abortSignal: options?.abortSignal, onProgress: options?.onProgress,
         }, undefined, uploaded ? Buffer.from(uploaded.split(",")[1], "base64") : undefined, async bytes => {
           const {name} = await store.put("effect-concept.png", bytes);
           return {sha256: name.slice(0, 64), artUrl: uploadUrl(this.ctx.userSub, name)};
@@ -1602,7 +1608,7 @@ export class SpellsourceToolCore {
       const card = cardsMap?.[input.cardKey];
       if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
     }
-    const { structured, media } = await this.runArtSeriesInternal(input, generationContext, undefined, false, options?.abortSignal);
+    const { structured, media } = await this.runArtSeriesInternal(input, generationContext, undefined, false, options);
     return {
       summaryText: `Generated ${structured.items.length} pixel-art variation(s): ${structured.items
         .map((i) => i.badge)
@@ -1634,7 +1640,8 @@ export class SpellsourceToolCore {
     const media: SpellsourceMediaAttachment[] = [];
 
     for (const [index, { cardKey, brief }] of cards.entries()) {
-      options?.onProgress?.({ done: index, total: cards.length });
+      const place = { done: index, total: cards.length };
+      options?.onProgress?.(place);
       const prior = existing.get(cardKey);
       if (!regenerate && prior) {
         items.push(prior);
@@ -1663,7 +1670,7 @@ export class SpellsourceToolCore {
           generationContext,
           cardKey,
           !regenerate,
-          options?.abortSignal
+          { abortSignal: options?.abortSignal, onProgress: progress => options?.onProgress?.({ ...progress, ...place }) }
         );
         items.push(...res.structured.items);
         media.push(...res.media);

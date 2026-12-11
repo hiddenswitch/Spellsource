@@ -15,7 +15,9 @@ button.summary:hover {color:#eee;}
 .error {flex-basis:100%;padding-inline-start:22px;color:#f1a6a1;font-size:13px;overflow-wrap:anywhere;}
 .live {color:transparent;background:linear-gradient(90deg,#9a9a9a 35%,#fff 50%,#9a9a9a 65%) 100% 0 / 300% 100%;background-clip:text;-webkit-background-clip:text;animation:shimmer 2s linear infinite;}
 .elapsed {color:#bcbcbc;font-size:13px;font-variant-numeric:tabular-nums;}
+.bar {width:min(220px,100%);height:3px;margin-top:6px;border-radius:2px;background:#3a3a3a;overflow:hidden;}
+.bar > div {height:100%;border-radius:2px;background:#dedede;transition:width .4s ease-out;}
 .outcome {display:flex;align-items:center;gap:6px;margin:6px 0 0;color:#bcbcbc;font-size:14px;}
 .outcome svg {width:15px;height:15px;color:#f1a6a1;flex:none;}
 @keyframes shimmer {to {background-position:0 0;}}
-@media (prefers-reduced-motion:reduce) {.live {animation:none;color:#dedede;background:none;} .chevron {transition:none;}}
+@media (prefers-reduced-motion:reduce) {.live {animation:none;color:#dedede;background:none;} .chevron,.bar > div {transition:none;}}

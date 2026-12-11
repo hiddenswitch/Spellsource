@@ -2,6 +2,8 @@ import React from "react";
 import type {Meta, StoryObj} from "@storybook/nextjs-vite";
 import {expect, userEvent, within} from "storybook/test";
 import {UniversalMultimediaFallback} from "../../src/components/authoring/ChatPane";
+import {ElapsedView} from "../../src/components/authoring/ThinkingSteps";
+import type {ArtProgress} from "../../src/lib/authoring-chat-stream";
 import ConversationMarkdown from "../../src/components/authoring/ConversationMarkdown";
 import type {AuthoringGameSnapshot, SandboxValidationReport} from "../../src/lib/authoring-types";
 import analytics from "./fixtures/index-spark-audit.json";
@@ -129,6 +131,26 @@ export const ToolError: Story = {args:{toolName:"compile_card_script",result:{st
   },
 };
 export const GeneratingArtwork: Story = {args:{toolName:"generate_card_art_variations",status:{type:"running"},result:null}};
+function artworkProgress(progress: ArtProgress, elapsed: number, label: string): Story {
+  return {
+    render:()=> <div>
+      <UniversalMultimediaFallback toolName="generate_card_art_variations" toolCallId="storybook-art-progress" status={{type:"running"}} result={null}/>
+      <ElapsedView timing={{startedAt:1,progress}} now={1 + elapsed}/>
+    </div>,
+    play:async({canvasElement})=>{
+      const view=within(canvasElement);
+      await expect(view.getByText(label)).toBeVisible();
+      if (progress.stage === "drawing") await expect(view.getByRole("progressbar",{name:"Drawing"})).toHaveAttribute("aria-valuenow",String(progress.step));
+      else await expect(view.queryByRole("progressbar",{name:"Drawing"})).not.toBeInTheDocument();
+    },
+  };
+}
+export const ArtworkWaiting: Story = artworkProgress({stage:"waiting"},63_000,"Waiting for a GPU · 1m 3s");
+export const ArtworkLoading: Story = artworkProgress({stage:"loading"},71_000,"Loading the model · 1m 11s");
+export const ArtworkDrawing: Story = artworkProgress({stage:"drawing",step:5,steps:8},80_000,"Drawing · 1m 20s");
+export const ArtworkFinishing: Story = artworkProgress({stage:"finishing",step:8,steps:8},84_000,"Finishing · 1m 24s");
+export const ArtworkSaving: Story = artworkProgress({stage:"saving",step:8,steps:8},86_000,"Saving · 1m 26s");
+export const SetArtworkDrawing: Story = artworkProgress({stage:"drawing",step:3,steps:8,done:1,total:6},95_000,"2 of 6 · Drawing · 1m 35s");
 export const SavedArtwork: Story = {args:{toolName:"save_generated_art",result:{kind:"data-savedArtwork",filename:"copper-snail.png"}}};
 export const CollectionToolFallback: Story = {
   args:{toolName:"manage_collection_decks_and_invites",result:{kind:"data-collectionContent",operation:"list_saved_content",

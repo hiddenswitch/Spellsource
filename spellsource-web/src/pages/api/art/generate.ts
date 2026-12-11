@@ -1,6 +1,6 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
-import { ComfyRejection, pause, readComfyImage, readComfyOutputs, submitComfyGraph, type ComfyOutputs } from "../../../server/comfy-client";
+import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
 import { pixelReports } from "../../../lib/comfy-graph";
 import { prepareReference, prepareReferencePixels, prepareUploadedStyle } from "../../../lib/art-reference";
 import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
@@ -39,7 +39,7 @@ export interface ArtJobResult {
   statusUrl?: string;
 }
 
-type Request = ExtendedGenerateArtArgs & { userSub: string; timeoutMs?: number; abortSignal?: AbortSignal };
+type Request = ExtendedGenerateArtArgs & { userSub: string; timeoutMs?: number; abortSignal?: AbortSignal } & Pick<ComfyRequestOptions, "accessToken" | "onProgress">;
 const ttlSeconds = 86400;
 function stateClient() {
   return new Redis(process.env.SPELLSOURCE_ART_REDIS_URL || process.env.REDIS_URL || process.env.REDIS_URI || "redis://localhost:6379", {maxRetriesPerRequest: 2});
@@ -58,7 +58,7 @@ interface PromptState {
   prompt?: string;
 }
 
-export async function readOwnedArtResult(id: string, owner: string, privateSink?: PrivateArtSink): Promise<ArtJobResult | null> {
+export async function readOwnedArtResult(id: string, owner: string, privateSink?: PrivateArtSink, accessToken?: string): Promise<ArtJobResult | null> {
   const legacy = /^\d+-\d+$/.test(id);
   if (!legacy && !/^[0-9a-f-]{36}$/i.test(id)) return null;
   const redis = stateClient();
@@ -92,7 +92,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
     const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: [], prompt:state.prompt};
     let outputs: ComfyOutputs | undefined;
     try {
-      outputs = await readComfyOutputs(id);
+      outputs = await readComfyOutputs(id, { accessToken });
       if (!outputs) return result;
     } catch (error) {
       if (!(error instanceof ComfyRejection)) throw error;
@@ -131,13 +131,15 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
     args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
   const reuseKey = `art:card-prompt:${fingerprint}`;
   const reservation = "submitting-" + randomUUID();
+  const options = { accessToken: args.accessToken, signal: args.abortSignal, onProgress: args.onProgress };
+  let unfollow: (() => void) | undefined;
   try {
     let id = "";
     if (setCard) {
       while (!(await redis.set(reuseKey, reservation, "EX", 60, "NX"))) {
         const prior = await redis.get(reuseKey);
         if (prior && !prior.startsWith("submitting-")) {
-          const result = await readOwnedArtResult(prior, args.userSub);
+          const result = await readOwnedArtResult(prior, args.userSub, undefined, args.accessToken);
           if (result && result.status !== "FAILED") { id = prior; break; }
           await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end",1,reuseKey,prior);
         }
@@ -146,19 +148,23 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
       }
     }
     if (!id) {
-      id = await submitComfyGraph(prompt, args.abortSignal);
+      id = await submitComfyGraph(prompt, options);
       await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: prompt.positive.inputs.text, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
       if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
     }
     if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
+    unfollow = followComfy(id, prompt, options);
     while (Date.now() < deadline) {
-      const result = await readOwnedArtResult(id, args.userSub, privateSink);
+      const result = await readOwnedArtResult(id, args.userSub, privateSink, args.accessToken);
       if (!result) throw new Error("Art request expired");
       if (result.status !== "QUEUED") return result;
       await pause(1500, args.abortSignal);
     }
     throw new Error("Timed out waiting for generated art");
-  } finally { redis.disconnect(); }
+  } finally {
+    unfollow?.();
+    redis.disconnect();
+  }
 }
 
 export async function generateArt(args: Request) {

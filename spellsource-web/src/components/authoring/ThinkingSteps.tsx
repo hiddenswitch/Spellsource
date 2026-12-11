@@ -9,7 +9,7 @@ import {FiTool} from "@react-icons/all-files/fi/FiTool";
 import {useAuiState, type ThreadAssistantMessagePart} from "@assistant-ui/react";
 import dynamic from "next/dynamic";
 import React, {useEffect, useId, useState} from "react";
-import {activityDetail, activitySpan, durationLabel, partTiming, thoughtTitle, toolActivity, type ActivityIcon} from "../../lib/authoring-activity";
+import {activityDetail, activitySpan, durationLabel, partTiming, progressLabels, thoughtTitle, toolActivity, type ActivityIcon} from "../../lib/authoring-activity";
 import type {ActivityTiming, AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
 import styles from "./ThinkingSteps.module.css";
 
@@ -110,8 +110,13 @@ export function ElapsedView({timing, now}: {timing: ActivityTiming; now: number}
   const elapsed = timing.startedAt ? now - timing.startedAt : 0;
   const {progress} = timing;
   if (elapsed < 5000 && !progress) return null;
+  const label = [...(progress ? progressLabels(progress) : []), ...(elapsed >= 5000 ? [durationLabel(elapsed)] : [])].join(" · ");
+  const {step = 0, steps} = progress?.stage === "drawing" ? progress : {};
   return <div className={styles.elapsed}>
-    {[progress && `${progress.done} of ${progress.total}`, elapsed >= 5000 && durationLabel(elapsed)].filter(Boolean).join(" · ")}
+    {label}
+    {steps && <div className={styles.bar} role="progressbar" aria-label="Drawing" aria-valuemin={0} aria-valuemax={steps} aria-valuenow={step}>
+      <div style={{width: `${step / steps * 100}%`}}/>
+    </div>}
   </div>;
 }
 

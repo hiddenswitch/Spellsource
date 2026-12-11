@@ -108,7 +108,7 @@ it("stopping a response stops waiting for the picture", async () => {
   global.fetch = jest.fn().mockResolvedValueOnce(Response.json({ prompt_id: "9b109fab-781c-49a5-9e1d-b0ccb8eecac2" }, { status: 202 }))
     .mockResolvedValue(new Response(null, { status: 204 }));
   const stop = new AbortController();
-  const run = runComfyGraph(starter("ideogram-4").workflow, {}, starter("ideogram-4").outputs, stop.signal);
+  const run = runComfyGraph(starter("ideogram-4").workflow, {}, starter("ideogram-4").outputs, { signal: stop.signal });
   setTimeout(() => stop.abort(), 20);
   await expect(run).rejects.toThrow(/abort/i);
 });

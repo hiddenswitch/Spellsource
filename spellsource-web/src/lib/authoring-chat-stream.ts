@@ -1,10 +1,21 @@
 import type { UIMessageChunk } from "ai";
 
+export type ArtStage = "waiting" | "loading" | "drawing" | "finishing" | "saving";
+
+/** How far a picture has got, and which picture of several it is. Steps are counted only while drawing. */
+export interface ArtProgress {
+  stage?: ArtStage;
+  step?: number;
+  steps?: number;
+  done?: number;
+  total?: number;
+}
+
 /** When a thought or tool call ran, in epoch milliseconds, and how far a long tool has progressed. */
 export interface ActivityTiming {
   startedAt?: number;
   finishedAt?: number;
-  progress?: { done: number; total: number };
+  progress?: ArtProgress;
 }
 
 export type ChatOutcome = "stopped" | "failed" | "interrupted";

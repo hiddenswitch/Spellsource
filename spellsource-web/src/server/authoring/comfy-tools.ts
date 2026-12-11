@@ -15,7 +15,7 @@ import {
   type ComfyOutput,
 } from "../../lib/comfy-graph";
 import { getPrompt } from "../../lib/art-prompt";
-import { readComfyImage, submitComfyGraph, waitForComfy } from "../comfy-client";
+import { followComfy, readComfyImage, submitComfyGraph, waitForComfy, type ComfyRequestOptions } from "../comfy-client";
 import { resolveSpellsourceSkillsDir } from "../mastra/skills-catalog";
 
 const DEADLINE_MS = 30 * 60_000;
@@ -163,9 +163,12 @@ export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalo
   return { ...input, graph };
 }
 
-export async function runComfyGraph(graph: ComfyGraph, images: Record<string, string>, outputs: ComfyOutput[], signal?: AbortSignal) {
-  const id = await submitComfyGraph(completeGraph(graph, images, outputs), signal);
-  const results = await waitForComfy(id, Date.now() + DEADLINE_MS, signal);
+export async function runComfyGraph(graph: ComfyGraph, images: Record<string, string>, outputs: ComfyOutput[], options: ComfyRequestOptions = {}) {
+  const complete = completeGraph(graph, images, outputs);
+  const id = await submitComfyGraph(complete, options);
+  const unfollow = followComfy(id, complete, options);
+  const results = await waitForComfy(id, Date.now() + DEADLINE_MS, options).finally(unfollow);
+  options.onProgress?.({ stage: "saving" });
   const pictures: ComfyPicture[] = [];
   const texts: string[] = [];
   for (const [index, { kind, node }] of outputs.entries()) {
