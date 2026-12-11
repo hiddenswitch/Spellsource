@@ -1,0 +1,181 @@
+package com.hiddenswitch.framework.tests;
+
+import com.hiddenswitch.framework.Environment;
+import com.hiddenswitch.framework.graphql.AuthoringMatchConnection;
+import com.hiddenswitch.framework.graphql.AuthoringMatchMode;
+import com.hiddenswitch.framework.graphql.AuthoringPlayerScenarioInput;
+import com.hiddenswitch.framework.graphql.SaveAuthoringSnapshotInput;
+import com.hiddenswitch.framework.graphql.ScenarioInput;
+import com.hiddenswitch.framework.graphql.StartAuthoringMatchInput;
+import com.hiddenswitch.framework.impl.AuthoringMatchManager;
+import com.hiddenswitch.framework.tests.impl.FrameworkTestBase;
+import io.vertx.core.Vertx;
+import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
+import io.vertx.junit5.VertxTestContext;
+import io.vertx.sqlclient.Tuple;
+import net.demilich.metastone.game.actions.DiscoverAction;
+import net.demilich.metastone.game.entities.heroes.HeroClass;
+import net.demilich.metastone.game.scripting.CompiledScriptArtifact;
+import net.demilich.metastone.game.scripting.SpellHost;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.math.BigInteger;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static io.vertx.await.Async.await;
+import static org.junit.jupiter.api.Assertions.*;
+
+class PublishedDiscoverIntegrationTests extends FrameworkTestBase {
+	private static final String MODULE = "release.impact";
+	private static final String IMPACT = "spell_release_impact";
+	private static final String DISCOVER = "spell_release_discover";
+
+	public static final class OriginalImpact {
+		public static void onCast(SpellHost host, int player, int source, int target, int value) {
+			host.dealMagicalDamage(player, host.enemyHero(player), 3, source);
+		}
+	}
+
+	public static final class UpdatedImpact {
+		public static void onCast(SpellHost host, int player, int source, int target, int value) {
+			host.dealMagicalDamage(player, host.enemyHero(player), 7, source);
+		}
+	}
+
+	@AfterEach
+	void closeTestMatches() {
+		AuthoringMatchManager.clearInMemoryStateForTesting();
+	}
+
+	@Test
+	void runningMatchAndSharedReplayKeepTheirDiscoverPoolAndCompiledHandler(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			var owner = Environment.getSpellsourceUserId();
+			var project = UUID.randomUUID();
+			var original = UUID.randomUUID();
+			var updated = UUID.randomUUID();
+			var first = "minion_first_" + project;
+			var second = "minion_later_" + project;
+			publishMinion(owner, first);
+			query("insert into spellsource.authoring_projects(id, owner_sub, title, slug) values ($1,$2,'Discover fixture',$3)",
+					project, owner, project.toString());
+			saveRevision(project, original, 1, owner, first, second, OriginalImpact.class);
+			var initial = start(project, original, owner);
+			var context = AuthoringMatchManager.inspectLiveContextForTesting(initial.getSessionId());
+			assertEquals(1, context.getPlayer2().getMaxMana(), "An omitted opponent resource uses the scenario default");
+			var initialVersion = context.getTrace().getContentVersion();
+			assertNotNull(initialVersion);
+			var playableModule = await(Environment.sqlClient().preparedQuery("""
+					select entries #> array[$1::text,'scriptModule'] from spellsource.authoring_playable_content
+					where version=$2::text::numeric and project_id=$3
+					""").execute(Tuple.of(IMPACT, initialVersion, project))).iterator().next().getJsonObject(0);
+			assertFalse(playableModule.containsKey("source"));
+			assertFalse(playableModule.getString("base64Payload").isEmpty());
+
+			// The live game is parked at its first action while another publisher commits.
+			publishMinion(owner, second);
+			saveRevision(project, updated, 2, owner, first, second, UpdatedImpact.class);
+
+			play(owner, initial.getSessionId(), IMPACT);
+			assertEquals(27, context.getPlayer2().getHero().getHp());
+			var snapshot = await(AuthoringMatchManager.saveAuthoringSnapshot(owner, new SaveAuthoringSnapshotInput.Builder()
+					.setProjectId(project.toString()).setSessionId(initial.getSessionId()).setLabel("After impact").build()));
+			assertEquals(initialVersion, ((Map<?, ?>) snapshot.getTraceJson()).get("contentVersion"));
+			assertDiscover(owner, initial.getSessionId(), Set.of(first));
+			var snapshotId = UUID.fromString(snapshot.getSnapshotId());
+
+			var link = await(Environment.transactionPool().withTransaction(conn ->
+					conn.preparedQuery("select set_config('user.id',$1, true)").execute(Tuple.of(owner))
+							.compose(ignored -> conn.preparedQuery("select spellsource.set_snapshot_play_link($1, true)->>'token'")
+									.execute(Tuple.of(snapshotId))))).iterator().next().getString(0);
+			var guest = await(AuthoringMatchManager.startSharedSnapshotMatch(link, null));
+			var replay = AuthoringMatchManager.inspectLiveContextForTesting(guest.getSessionId());
+			assertEquals(initialVersion, replay.getTrace().getContentVersion());
+			assertEquals(27, replay.getPlayer2().getHero().getHp(), "Replay executes the saved compiled handler");
+			assertDiscover("ephemeral:" + guest.getSessionId(), guest.getSessionId(), Set.of(first));
+
+			var fresh = start(project, updated, owner);
+			var newContext = AuthoringMatchManager.inspectLiveContextForTesting(fresh.getSessionId());
+			assertTrue(new BigInteger(newContext.getTrace().getContentVersion()).compareTo(new BigInteger(initialVersion)) > 0);
+			play(owner, fresh.getSessionId(), IMPACT);
+			assertEquals(23, newContext.getPlayer2().getHero().getHp());
+			assertDiscover(owner, fresh.getSessionId(), Set.of(first, second));
+		});
+	}
+
+	private static AuthoringMatchConnection start(UUID project, UUID revision, String owner) {
+		var player = new AuthoringPlayerScenarioInput.Builder().setHeroClass(HeroClass.RED).setHp(30).setMaxHp(30)
+				.setMana(6).setMaxMana(6).setHandCardIds(List.of(IMPACT, DISCOVER)).build();
+		var opponent = new AuthoringPlayerScenarioInput.Builder().setHeroClass(HeroClass.BLUE).setHp(30).setMaxHp(30).build();
+		return await(AuthoringMatchManager.startAuthoringMatch(owner, new StartAuthoringMatchInput.Builder()
+				.setProjectId(project.toString()).setRevisionId(revision.toString()).setMode(AuthoringMatchMode.HOTSEAT_STEERED)
+				.setScenario(new ScenarioInput.Builder().setPlayer0(player).setPlayer1(opponent).setSeed(423L).build()).build(), null));
+	}
+
+	private static void assertDiscover(String owner, String session, Set<String> expected) {
+		play(owner, session, DISCOVER);
+		var choices = AuthoringMatchManager.getValidPlayerActions(owner, session);
+		assertEquals(expected, choices.stream().map(DiscoverAction.class::cast)
+				.map(action -> action.getCard().getCardId()).collect(Collectors.toSet()));
+		AuthoringMatchManager.performPlayerAction(owner, session, 0);
+	}
+
+	private static void play(String owner, String session, String card) {
+		var context = AuthoringMatchManager.inspectLiveContextForTesting(session);
+		var actions = AuthoringMatchManager.getValidPlayerActions(owner, session);
+		for (int i = 0; i < actions.size(); i++) {
+			var action = actions.get(i);
+			if (action.getSourceReference() == null) {
+				continue;
+			}
+			var source = action.getSource(context);
+			if (source != null && source.getSourceCard() != null && card.equals(source.getSourceCard().getCardId())) {
+				AuthoringMatchManager.performPlayerAction(owner, session, i);
+				return;
+			}
+		}
+		fail("No playable action for " + card + " in " + actions);
+	}
+
+	private static void publishMinion(String owner, String id) {
+		var minion = new JsonObject().put("id", id).put("name", id).put("type", "MINION").put("baseManaCost", 1)
+				.put("baseAttack", 1).put("baseHp", 1).put("collectible", true).put("heroClass", "ANY").put("rarity", "COMMON").put("set", "CUSTOM");
+		query("insert into spellsource.cards(id, created_by, card_script, is_published) values ($1,$2,$3, true)", id, owner, minion);
+	}
+
+	private static void saveRevision(UUID project, UUID revision, int number, String owner, String first, String second, Class<?> guest) throws IOException {
+		byte[] code;
+		var classFile = "/" + guest.getName().replace('.', '/') + ".class";
+		try (var stream = guest.getResourceAsStream(classFile)) {
+			assertNotNull(stream);
+			code = stream.readAllBytes();
+		}
+		var artifact = CompiledScriptArtifact.ofJvmBytecode(MODULE, guest.getName(), code, Map.of(), "java");
+		var module = new JsonObject().put("moduleId", MODULE).put("artifactKind", artifact.kind().name())
+				.put("base64Payload", Base64.getEncoder().encodeToString(code)).put("language", "java")
+				.put("primaryClassName", guest.getName()).put("sha256", artifact.sha256()).put("source", "Private author source");
+		var impact = spell(IMPACT, new JsonObject().put("class", "ScriptSpell").put("description", MODULE + "/onCast")).put("scriptModule", module);
+		var discover = spell(DISCOVER, new JsonObject().put("class", "DiscoverSpell").put("value", 3)
+				.put("cardFilter", new JsonObject().put("class", "SpecificCardFilter").put("cards", new JsonArray(List.of(first, second)))));
+		query("insert into spellsource.authoring_revisions(id, project_id, revision_number, author_sub, cards_map) values ($1,$2,$3,$4,$5)",
+				revision, project, number, owner, new JsonObject().put(IMPACT, impact).put(DISCOVER, discover));
+		query("update spellsource.authoring_projects set head_revision_id=$2 where id=$1", project, revision);
+	}
+
+	private static JsonObject spell(String id, JsonObject effect) {
+		return new JsonObject().put("cardDesc", new JsonObject().put("id", id).put("name", id).put("type", "SPELL")
+				.put("heroClass", "RED").put("baseManaCost", 0).put("rarity", "COMMON").put("set", "CUSTOM").put("targetSelection", "NONE").put("spell", effect));
+	}
+
+	private static void query(String sql, Object... values) {
+		await(Environment.sqlClient().preparedQuery(sql).execute(Tuple.wrap(values)));
+	}
+}
