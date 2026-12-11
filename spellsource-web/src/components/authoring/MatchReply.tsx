@@ -7,7 +7,7 @@ import type { AuthoringLiveSession } from "../../lib/authoring-types";
 import studio from "./Studio.module.css";
 
 export type MatchSetup =
-  | { kind?: "draft"; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
+  | { kind?: "draft"; sourceMessageId?: string; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
       scenario?: unknown; fromSnapshotId?: string; compatibilityMode?: string }
   | { kind: "shared-card"; projectId: string | null; cardKey: string }
   | { kind: "shared-snapshot"; token: string }
@@ -37,9 +37,10 @@ interface MatchReplyProps {
   setup: MatchSetup;
   label?: string;
   replyId?: string;
+  bindSetup?: boolean;
 }
 
-type Reply = { identity: string; setup: MatchSetup };
+type Reply = { identity: string; setup: MatchSetup; bindSetup?: boolean };
 type Seat = { key: string; connection: Connection | {serverGameMessage: Record<string, unknown>}; reply: Reply; attempt: number };
 type RequestKind = "start" | "resume";
 
@@ -108,7 +109,7 @@ export function MatchPlayerProvider({children, scope = "", resolveReplay}: {
     const operation = setup.kind === "shared-card" ? "start_shared_match"
       : setup.kind === "shared-snapshot" ? "play_snapshot"
       : setup.kind === "constructed" ? "start_constructed_bot_match" : "start_match";
-    const origin = operation === "start_match" && scope && reply.identity.length <= 256 ? {threadId:scope, toolCallId:reply.identity} : {};
+    const origin = operation === "start_match" && reply.bindSetup && scope && reply.identity.length <= 256 ? {threadId:scope, toolCallId:reply.identity} : {};
     try {
       const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
         method: "POST", headers: {"Content-Type":"application/json"}, signal: controller.signal,
@@ -197,10 +198,10 @@ export default function MatchReply(props: MatchReplyProps) {
     <MatchPlayerProvider><MatchPlayer {...props} /></MatchPlayerProvider>;
 }
 
-function MatchPlayer({setup, replyId, label = playLabel(setup)}: MatchReplyProps) {
+function MatchPlayer({setup, replyId, bindSetup = Boolean(replyId), label = playLabel(setup)}: MatchReplyProps) {
   const {keyFor, seat, pending, error, request, receipt, register} = useContext(MatchPlayerContext)!;
   const identity = replyId ?? JSON.stringify(setup);
-  const reply = {identity, setup};
+  const reply = {identity, setup, bindSetup};
   const props = useRef(reply);
   props.current = reply;
   const slot = useRef<HTMLDivElement>(null);
