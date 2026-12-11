@@ -41,3 +41,24 @@ test("a match receipt restores only its authenticated viewer and original live g
     else process.env.NEXTAUTH_SECRET = savedSecret;
   }
 });
+
+test("Play waits for the exact owner-scoped setup to finish saving and rejects an unbound match", async () => {
+  const {awaitMatchSetup, recordMatchOrigin} = await import("../../server/authoring/match-receipt");
+  const origin = {threadId:"thread", toolCallId:"play", projectId:"project", sourceMessageId:"reply"};
+  const row = {id:"reply", role:"assistant", authorSub:"owner", projectId:"project", threadId:"thread", status:"STREAMING", partsJson:[] as unknown[]};
+  const query = jest.fn(async (operation:string) => operation.includes("MatchSetupStatus") ?
+    {authoringChatMessageById:row} : {recordWorkshopMatch:{boolean:false}});
+  const client = {executeGraphQL:query} as unknown as AuthoringGraphQLDataClient;
+  let launched = false;
+  const play = awaitMatchSetup(client,"owner",origin).then(() => {launched = true;});
+  await Promise.resolve();
+  expect(launched).toBe(false);
+  await expect(awaitMatchSetup(client,"other-owner",origin)).rejects.toThrow("saved reply");
+  row.status = "COMPLETE";
+  row.partsJson = [{toolCallId:"play",output:{matchSetup:{mode:"BOT"}}}];
+  await play;
+  expect(launched).toBe(true);
+  expect(query).toHaveBeenCalledWith(expect.stringContaining("MatchSetupStatus"),{id:"reply"});
+  await expect(awaitMatchSetup(client,"owner",{...origin,toolCallId:"another-call"})).rejects.toThrow("saved reply");
+  await expect(recordMatchOrigin(client,"game",origin)).rejects.toThrow("could not be saved");
+});

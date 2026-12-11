@@ -92,6 +92,10 @@ test("a signed designer reopens private files and uses the recorded match replay
   const {session}=await started.json();
   expect(session.id).toMatch(/^[a-f0-9-]{36}$/);
   await page.getByRole("button",{name:"Artifacts",exact:true}).click();
+  const typeFilter = page.getByRole("button",{name:"Filter by artifact type"});
+  await typeFilter.click();
+  await page.getByRole("checkbox",{name:"Matches",exact:true}).check();
+  await page.keyboard.press("Escape");
   const match=page.getByRole("button",{name:"Reference Match "+session.id.slice(0,8)+" in chat"});
   await match.click({timeout:90_000});
   await chat(page,'Use search_workshop_artifacts to find the match I just started and read_workshop_artifact with materialize:true on the selected match. Use run_workspace_python to open the exported JSON. Print a single JSON object with fields "traceId" (the first span traceId), "spans" (each operation in telemetry.spans), "catalogueVersion" (replay.catalogueVersion), "seed" (str(replay.seed)), and "deckSizes" (the number of cardIds in each replay.deckCardIds entry). Use actual file values.');

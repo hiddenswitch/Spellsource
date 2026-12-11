@@ -1,3 +1,4 @@
+import sandboxRuntime from "./sandbox-runtime.json";
 import {workspacePythonRunner, workspacePythonInput} from "./workspace-python";
 import fs from "fs";
 import { userSubjectPattern } from "../../lib/authoring-uploads";
@@ -136,8 +137,7 @@ export class KubernetesApiError extends Error {
 const CONTROLLER_SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token";
 const CONTROLLER_CA_CERT_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
 
-export const DEFAULT_AUTHORING_SANDBOX_IMAGE =
-  "harbor.appmana.com/appmana/spellsource-authoring-sandbox:candidate-ba2590c3f@sha256:18bfbcb5d003b779de2e370de62853987eb866deae7442df2c4da16c65a57de3";
+export const DEFAULT_AUTHORING_SANDBOX_IMAGE = sandboxRuntime.image;
 
 /**
  * Isolated per-(user, project) Kubernetes sandbox client driving

@@ -1,0 +1,263 @@
+{
+  "id": "study-hidden-shroud",
+  "messageType": "ON_REQUEST_ACTION",
+  "localPlayerId": 0,
+  "gameState": {
+    "isLocalPlayerTurn": true,
+    "turnState": "IN_PROGRESS",
+    "turnNumber": 1,
+    "entities": [
+      {
+        "id": 0,
+        "owner": 0,
+        "name": "Local Player",
+        "entityType": "PLAYER",
+        "mana": 6,
+        "maxMana": 6,
+        "gameStarted": true,
+        "location": {
+          "player": 0,
+          "zone": "PLAYER",
+          "index": 0
+        }
+      },
+      {
+        "id": 1,
+        "owner": 1,
+        "name": "Opponent",
+        "entityType": "PLAYER",
+        "mana": 6,
+        "maxMana": 6,
+        "gameStarted": true,
+        "location": {
+          "player": 1,
+          "zone": "PLAYER",
+          "index": 0
+        }
+      },
+      {
+        "id": 10,
+        "owner": 0,
+        "cardId": "hero_local",
+        "name": "Shiramba Tanooki Hengeyokai Champion",
+        "entityType": "HERO",
+        "cardType": "HERO",
+        "hp": 25,
+        "baseHp": 30,
+        "maxHp": 30,
+        "armor": 4,
+        "mana": 6,
+        "maxMana": 6,
+        "location": {
+          "player": 0,
+          "zone": "HERO",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Shiramba Tanooki Hengeyokai Champion"
+          }
+        },
+        "attack": 3,
+        "baseAttack": 3
+      },
+      {
+        "id": 11,
+        "owner": 1,
+        "cardId": "hero_opposing",
+        "name": "Shun He Champion",
+        "entityType": "HERO",
+        "cardType": "HERO",
+        "hp": 22,
+        "baseHp": 30,
+        "maxHp": 30,
+        "armor": 0,
+        "mana": 6,
+        "maxMana": 6,
+        "location": {
+          "player": 1,
+          "zone": "HERO",
+          "index": 0
+        },
+        "art": {
+          "sprite": {
+            "named": "Shun He Champion"
+          }
+        }
+      },
+      {
+        "id": 24,
+        "cardId": "minion_floating_eye",
+        "name": "Floating Eye",
+        "owner": 0,
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 0
+        },
+        "boardPosition": 0,
+        "art": {
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "attack": 2,
+        "baseAttack": 2,
+        "hp": 7,
+        "maxHp": 7,
+        "baseHp": 7,
+        "stealth": true,
+        "frozen": false
+      },
+      {
+        "id": 26,
+        "cardId": "minion_tank_demon",
+        "name": "Tank Demon",
+        "owner": 0,
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 1
+        },
+        "boardPosition": 1,
+        "art": {
+          "sprite": {
+            "named": "Tank Demon"
+          }
+        },
+        "attack": 3,
+        "baseAttack": 3,
+        "hp": 12,
+        "maxHp": 12,
+        "baseHp": 12,
+        "stealth": true,
+        "frozen": true
+      },
+      {
+        "id": 28,
+        "cardId": "minion_floating_eye",
+        "name": "Floating Eye",
+        "owner": 0,
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "location": {
+          "player": 0,
+          "zone": "BATTLEFIELD",
+          "index": 2
+        },
+        "boardPosition": 2,
+        "art": {
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "attack": 2,
+        "baseAttack": 2,
+        "hp": 7,
+        "maxHp": 7,
+        "baseHp": 7,
+        "stealth": false,
+        "frozen": false
+      },
+      {
+        "id": 46,
+        "cardId": "minion_floating_eye",
+        "name": "Floating Eye",
+        "owner": 1,
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 0
+        },
+        "boardPosition": 0,
+        "art": {
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "attack": 2,
+        "baseAttack": 2,
+        "hp": 7,
+        "maxHp": 7,
+        "baseHp": 7,
+        "stealth": true,
+        "frozen": false
+      },
+      {
+        "id": 48,
+        "cardId": "minion_tank_demon",
+        "name": "Tank Demon",
+        "owner": 1,
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 1
+        },
+        "boardPosition": 1,
+        "art": {
+          "sprite": {
+            "named": "Tank Demon"
+          }
+        },
+        "attack": 3,
+        "baseAttack": 3,
+        "hp": 12,
+        "maxHp": 12,
+        "baseHp": 12,
+        "stealth": true,
+        "frozen": true
+      },
+      {
+        "id": 50,
+        "cardId": "minion_floating_eye",
+        "name": "Floating Eye",
+        "owner": 1,
+        "entityType": "MINION",
+        "cardType": "MINION",
+        "location": {
+          "player": 1,
+          "zone": "BATTLEFIELD",
+          "index": 2
+        },
+        "boardPosition": 2,
+        "art": {
+          "sprite": {
+            "named": "Floating Eye"
+          }
+        },
+        "attack": 2,
+        "baseAttack": 2,
+        "hp": 7,
+        "maxHp": 7,
+        "baseHp": 7,
+        "stealth": false,
+        "frozen": false
+      }
+    ]
+  },
+  "actions": {
+    "all": []
+  },
+  "changes": {
+    "ids": [
+      0,
+      1,
+      10,
+      11,
+      24,
+      26,
+      28,
+      46,
+      48,
+      50
+    ]
+  }
+}

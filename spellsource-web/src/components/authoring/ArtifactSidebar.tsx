@@ -12,12 +12,54 @@ import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
 import {FiZap} from "@react-icons/all-files/fi/FiZap";
 import {FiSquare} from "@react-icons/all-files/fi/FiSquare";
 import {FiDroplet} from "@react-icons/all-files/fi/FiDroplet";
+import {FiCheck} from "@react-icons/all-files/fi/FiCheck";
+import {FiFilter} from "@react-icons/all-files/fi/FiFilter";
 import {FiX} from "@react-icons/all-files/fi/FiX";
-import type {WorkshopArtifact} from "../../lib/authoring-artifacts";
+import {artifactKinds, type ArtifactKind, type WorkshopArtifact} from "../../lib/authoring-artifacts";
 import {conversationHref} from "./ConversationSwitcherBar";
 import styles from "./artifact-sidebar.module.css";
 
 const icons = {Match: FiLayers, Class: FiShield, Script: FiCode, Snapshot: FiCamera, Upload: FiImage, Artwork: FiImage, Card: FiSquare, Effect: FiZap, Deck: FiLayers, Palette: FiDroplet};
+
+const typeLabels: Record<ArtifactKind, string> = {
+  Artwork:"Artwork", Card:"Cards", Class:"Classes", Deck:"Decks", Effect:"Effects", Match:"Matches",
+  Palette:"Palettes", Script:"Scripts", Snapshot:"Snapshots",
+};
+
+function ArtifactTypeFilter({selected, onChange}: {selected: ArtifactKind[]; onChange: (next: ArtifactKind[]) => void}) {
+  const [open, setOpen] = useState(false);
+  const control = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = React.useId();
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!control.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  return <div className={styles.typeFilter} ref={control} onBlur={event=>{
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+  }} onKeyDown={event=>{
+    if (event.key === "Escape" && open) {event.stopPropagation(); setOpen(false); trigger.current?.focus();}
+  }}>
+    <button ref={trigger} type="button" className={styles.typeTrigger} aria-label="Filter by artifact type"
+      title={selected.length ? selected.map(kind => typeLabels[kind]).join(", ") : "Filter by artifact type"}
+      aria-expanded={open} aria-controls={id} onClick={()=>setOpen(value=>!value)}>
+      <FiFilter aria-hidden="true"/>{selected.length > 0 && <span>{selected.length}</span>}
+    </button>
+    {open && <fieldset id={id} className={styles.typeMenu}>
+      <legend>Artifact types</legend>
+      <label><input type="checkbox" checked={selected.length === 0} onChange={()=>onChange([])}/>All types{!selected.length && <FiCheck aria-hidden="true"/>}</label>
+      {artifactKinds.map(kind=><label key={kind}><input type="checkbox" checked={selected.includes(kind)}
+        onChange={()=>{
+          const next = selected.includes(kind) ? selected.filter(value=>value!==kind) : [...selected,kind];
+          onChange(next.length === artifactKinds.length ? [] : next);
+        }}/>{typeLabels[kind]}{selected.includes(kind) && <FiCheck aria-hidden="true"/>}</label>)}
+    </fieldset>}
+  </div>;
+}
 
 function revealArtifact(call: string, item?: string, message?:string) {
   const result = document.querySelector<HTMLElement>(`[data-tool-call-id="${CSS.escape(call)}"]`) ||
@@ -45,6 +87,7 @@ export function useArtifactNavigation() {
 export default function ArtifactSidebar({onClose, buildId, onReference}: {onReference?: (item:ChatArtifactReference) => void; onClose: () => void; buildId?: string}) {
   const router = useRouter();
   const [tab, setTab] = useState<"artifacts"|"uploads">("artifacts");
+  const [kinds, setKinds] = useState<ArtifactKind[]>([]);
   const [items, setItems] = useState<WorkshopArtifact[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -60,8 +103,9 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
       let cursor = start;
       const pageItems: WorkshopArtifact[] = [];
       do {
-        const query = "?" + new URLSearchParams(cursor ? {tab, after:cursor} : {tab});
-        const res = await fetch("/api/authoring/artifacts" + query, {signal:current.signal});
+        const query = new URLSearchParams(cursor ? {tab, after:cursor} : {tab});
+        if (tab === "artifacts") for (const kind of kinds) query.append("kind", kind);
+        const res = await fetch("/api/authoring/artifacts?" + query, {signal:current.signal});
         if (!res.ok) throw Error();
         const page = await res.json() as {items:WorkshopArtifact[]; after:string | null};
         pageItems.push(...page.items);
@@ -77,7 +121,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
       setAfter(cursor);
     } catch { if (!current.signal.aborted) setError(true); }
     finally { if (!current.signal.aborted) setBusy(false); }
-  }, [tab]);
+  }, [tab, kinds]);
   useEffect(() => { closeButton.current?.focus(); }, []);
   useEffect(() => {
     setItems([]); setAfter(null);
@@ -91,7 +135,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
   }, [load]);
   return <aside aria-label="Artifacts" className={styles.drawer} onKeyDown={e=>{if(e.key==="Escape") onClose();}}>
     <header><h2>Artifacts</h2><button ref={closeButton} type="button" aria-label="Close artifacts" title="Close artifacts" onClick={onClose}><FiX /></button></header>
-    <div className={styles.filters} aria-label="Browse files" role="tablist" onKeyDown={event=>{
+    <div className={styles.browseRow}><div className={styles.filters} aria-label="Browse files" role="tablist" onKeyDown={event=>{
       if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === "Home" ? "artifacts" : event.key === "End" ? "uploads" : tab === "artifacts" ? "uploads" : "artifacts";
@@ -100,6 +144,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
     }}>
       {(["artifacts","uploads"] as const).map(value=><button type="button" key={value} role="tab" id={`workshop-${value}-tab`} aria-controls="workshop-files-panel" aria-selected={value===tab} tabIndex={value===tab ? 0 : -1} onClick={()=>setTab(value)}>{value==="uploads"?"Uploads":"Artifacts"}</button>)}
     </div>
+    {tab === "artifacts" && <ArtifactTypeFilter selected={kinds} onChange={setKinds}/>}</div>
     <div role="tabpanel" id="workshop-files-panel" aria-labelledby={`workshop-${tab}-tab`}>
     <ul>{items.map(item => {
       const Icon = item.kind === "Upload" && !item.thumbnail ? FiFileText : icons[item.kind];
@@ -122,7 +167,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
     })}</ul>
     {busy && <p role="status">Loading {tab}…</p>}
     {error && <p role="alert">Could not load {tab}. <button onClick={()=>void load(after)}>Retry</button></p>}
-    {!busy && !error && !items.length && <p>{tab==="uploads"?"No uploaded files yet.":"No generated artifacts yet."}</p>}
+    {!busy && !error && !items.length && <p>{tab === "uploads" ? "No uploaded files yet." : kinds.length ? <>No matching artifacts. <button type="button" onClick={()=>setKinds([])}>Clear filters</button></> : "No generated artifacts yet."}</p>}
     {after && !error && !busy && <button onClick={()=>void load(after)}>Show more</button>}
     </div>
   </aside>;
