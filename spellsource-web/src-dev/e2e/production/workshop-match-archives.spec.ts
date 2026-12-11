@@ -35,7 +35,7 @@ async function clickLaunch(page:Page,label:string, operation:string) {
 }
 
 test("constructed and multi-position replies archive the exact game's private replay across reloads and restarts", async({request,page,browser},info)=>{
-  test.setTimeout(8 * 60_000);
+  test.setTimeout(15 * 60_000);
   const owner = await account(request), other = await account(request);
   const {project:p}=await project(request,owner.token,{operation:"create_project",title:"Private match archive QA",initialCardsMap:{}});
   const {thread}=await project(request,owner.token,{operation:"create_thread",projectId:p.id,title:"Archive checks"});
@@ -110,6 +110,27 @@ test("constructed and multi-position replies archive the exact game's private re
   expect((await read(queueMsg)).authoringChatMessageById.partsJson[0].workshopMatchSessionIds).toEqual([first.archiveId,next.archiveId]);
   await drawer(ids[1]);
   await page.screenshot({path:info.outputPath("saved-position-matches.png")});
+  const wanted=[{id:first.archiveId,message:queueMsg},{id:ids[1],message:listMsg}];
+  const references=wanted.map(({id,message})=>({messageId:message,artifactId:JSON.stringify([p.id,"Match",id])}));
+  await page.getByRole("textbox",{name:"Message",exact:true}).fill(
+    "Use read_workshop_artifact with materialize:true on both of these Match references: "+JSON.stringify(references)+
+    ". Then use run_workspace_python to open both workspace files. For each print artifact.sessionId, "+
+    "str(replay.seed), replay.contentVersion and the first telemetry span traceId in one line. Use actual values.");
+  await page.getByRole("button",{name:"Send message"}).click();
+  const exactSeed=(await replay(first.archiveId,"constructed"))!.match(/"seed"\s*:\s*(-?\d+)/)![1];
+  await expect.poll(async()=>{
+    const response=await page.request.get("/api/authoring/stream-resume",{params:{threadId:thread.id}});
+    const rows=(await response.json()).messages as {status:string;partsJson:Dict[]}[];
+    return rows.some(row=>{
+      const parts=row.partsJson;
+      const exported=parts.filter(part=>part.toolName==="read_workshop_artifact" && part.input?.materialize
+        && part.output?.result?.detail?.workspacePath?.startsWith("/workspace/artifacts/"));
+      const stdout=parts.filter(part=>part.toolName==="run_workspace_python" && part.output?.exitCode===0)
+        .map(part=>part.output.output).join("\n");
+      return row.status==="COMPLETE" && exported.length>=2 && stdout.includes(exactSeed) && wanted.every(
+        ({id})=>stdout.includes(id) && stdout.includes(id.replaceAll("-","")));
+    });
+  },{timeout:300_000,intervals:[2000,4000]}).toBe(true);
   const second=await browser.newPage({baseURL:info.project.use.baseURL});
   try {
     await second.goto("/authoring");
