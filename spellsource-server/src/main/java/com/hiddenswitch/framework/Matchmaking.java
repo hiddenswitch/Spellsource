@@ -423,8 +423,15 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 			boolean botOpponent = Boolean.TRUE.equals(configuration.getBotOpponent());
 			var gameId = await(createGame(configuration, thisGameTickets));
 			try {
-				forEachParallel(List.of(thisGameTickets), ticket ->
-						await(Matchmaking.notifyGameReady(ticket.getUserId(), gameId, botOpponent)));
+				// Workshop has an authenticated HTTP receipt channel for this exact ticket.
+				// Desktop matchmaking still waits for its assignment notification.
+				boolean archived = botOpponent && await(Environment.sqlClient().preparedQuery(
+						"select 1 from spellsource.workshop_constructed_matches where game_id=$1 and ticket_id=$2")
+						.execute(Tuple.of(Long.parseLong(gameId), thisGameTickets[0].getTicketId()))).iterator().hasNext();
+				if (!archived) {
+					forEachParallel(List.of(thisGameTickets), ticket ->
+							await(Matchmaking.notifyGameReady(ticket.getUserId(), gameId, botOpponent)));
+				}
 				forEachParallel(List.of(thisGameTickets), ticket -> {
 					await(deleteTicketByUserId(ticket.getUserId()));
 					finishTicketSpanMatched(ticket.getUserId(), gameId, "matched");
@@ -489,12 +496,11 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 		request.setGameId(gameId.toString());
 		try (var scope = openScope(vertx)) {
 			for (var i = 0; i < tickets.length; i++) {
-				var record = GAME_USERS.newRecord()
-						.setGameId(gameId)
-						.setUserId(tickets[i].getUserId())
-						.setDeckId(tickets[i].getDeckId())
-						.setPlayerIndex((short) i);
-				scope.fork(() -> await(withDslContext(dsl -> dsl.insertInto(GAME_USERS).set(record))));
+				var ticket = tickets[i];
+				short seat = (short) i;
+				scope.fork(() -> await(withDslContext(dsl -> dsl.query(
+						"insert into spellsource.game_users(game_id,user_id,deck_id,player_index,matchmaking_ticket_id) values(?,?,?,?,?)",
+						gameId, ticket.getUserId(), ticket.getDeckId(), seat, ticket.getTicketId()))));
 			}
 			scope.fork(() -> await(Games.createGame(request)));
 			join(scope);
