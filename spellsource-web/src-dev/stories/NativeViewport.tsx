@@ -5,7 +5,7 @@ import {useNativeControls} from "./native-controls";
 import screens from "./viewports.json";
 
 type NativePanel = "menu" | "graveyard" | "edgeTooltip" | "history";
-type NativeTarget = {name: string; label: string; parentName: string; fx: number; fy: number};
+type NativeTarget = {name: string; label: string; parentName: string; fx: number; fy: number; yMax: number};
 type NativeWindow = Window & {__lastUnityWebComponentBridgeEvent?: string | {uiTargets?: NativeTarget[]};
   __spellsourceHandLayout?: {width: number; height: number; count: number; right: number; hovered: number;
     bottom: number; top: number; expanded: boolean}};
@@ -16,11 +16,13 @@ function uiTargets(handle: SpellsourceWebGLCanvasHandle) {
 }
 function point(canvas: HTMLCanvasElement, fx: number, fy: number, click: boolean, touch = false) {
   const bounds = canvas.getBoundingClientRect();
-  const event = {bubbles: true, clientX: bounds.left + bounds.width * fx, clientY: bounds.top + bounds.height * fy, button: 0};
+  const event = {bubbles: true, clientX: Math.floor(bounds.left + bounds.width * fx), clientY: Math.floor(bounds.top + bounds.height * fy), button: 0};
   if (touch && typeof Touch === "function") {
-    const finger = new Touch({identifier: 1, target: canvas, clientX: event.clientX, clientY: event.clientY});
-    canvas.dispatchEvent(new TouchEvent("touchstart", {bubbles: true, touches: [finger], changedTouches: [finger], targetTouches:[finger]}));
-    window.setTimeout(() => canvas.dispatchEvent(new TouchEvent("touchend", {bubbles: true, changedTouches:[finger]})), 100);
+    const finger = new Touch({identifier: 1, target: canvas, clientX: event.clientX, clientY: event.clientY,
+      pageX: event.clientX + window.scrollX, pageY: event.clientY + window.scrollY,
+      screenX: event.clientX + window.screenX, screenY: event.clientY + window.screenY});
+    canvas.dispatchEvent(new TouchEvent("touchstart", {bubbles: true, cancelable: true, touches: [finger], changedTouches: [finger], targetTouches:[finger]}));
+    window.setTimeout(() => canvas.dispatchEvent(new TouchEvent("touchend", {bubbles: true, cancelable: true, changedTouches:[finger]})), 100);
     return;
   }
   canvas.dispatchEvent(new MouseEvent("mousemove", event));
@@ -79,8 +81,10 @@ export function NativeViewport(props: Props) {
   useEffect(() => {
     setReady(false);
     let stableSince = 0;
+    let boardMounted = false;
     let lastInput = 0;
     let castRequested = false;
+    let graveyardAttempts = 0;
     const timer = window.setInterval(() => {
       const state = player.current?.inspectUnityGameState();
       if (!state?.ok) return;
@@ -93,9 +97,13 @@ export function NativeViewport(props: Props) {
           (!state.localPlayer.handCount || (touch ? touchHand.length === state.localPlayer.handCount && touchHand.some(t=>t.fx>.4) :
             Boolean(hand && hand.count === state.localPlayer.handCount && hand.right > hand.width / 2)))
         : state.activeParticleCount > 0;
-      if (!shown) { stableSince = 0; return; }
-      stableSince ||= performance.now();
-      if (performance.now() - stableSince < 2400) return;
+      if (!boardMounted) {
+        if (!shown) { stableSince = 0; return; }
+        stableSince ||= performance.now();
+        if (performance.now() - stableSince < 2400) return;
+        // A native dialog can remove the hand's hit targets while the board remains mounted.
+        boardMounted = true;
+      }
       const handle = player.current;
       const canvas = handle?.getCanvas();
       if (!handle || !canvas?.isConnected) return;
@@ -124,7 +132,12 @@ export function NativeViewport(props: Props) {
           }
           if (panel === "graveyard") {
             const stone = targets.find(t => t.label === "Enemy Graveyard");
-            point(canvas, stone?.fx ?? .505, stone?.fy ?? (layout?.expanded ? .19 : .084), true);
+            if (stone) {
+              // On narrow phones the top menu can cover the center of the tombstone's collider.
+              const sample = touch ? [.35, 0, .5] : [0, .35];
+              const fy = stone.fy + (stone.yMax - stone.fy) * sample[graveyardAttempts++ % sample.length];
+              point(canvas, stone.fx, fy, true, touch);
+            }
           }
           if (panel === "edgeTooltip" && touch) point(canvas, .5, .97, true, true);
           if (panel === "edgeTooltip" && !touch && layout) {
