@@ -1,4 +1,5 @@
 import {http, HttpResponse} from "msw";
+import {handGrid, maxGridSize} from "./hand-grid";
 import {setupWorker} from "msw/browser";
 import definitions from "./card-fixtures.json";
 import type {CardsMap} from "../../src/lib/authoring-types";
@@ -25,6 +26,12 @@ let startup: Promise<unknown> | undefined;
 export function startStoryFixtures() {
   if (startup) return startup;
   const worker=setupWorker(
+    http.get("/story-fixtures/hand-grid/:size", async ({params}) => {
+      const size = Number(params.size);
+      if (!Number.isInteger(size) || size < 2 || size > maxGridSize || size % 2) return new HttpResponse(null, {status:404});
+      const blob = await new Promise<Blob | null>(resolve => handGrid(size).toBlob(resolve));
+      return new HttpResponse(blob, {headers:{"Content-Type":"image/png"}});
+    }),
     http.get("/art/bd430b2984b41f906596b78665902865e5f1360af3dded86e3f1ee4e3ee8adad.png",()=>fetch("/story-fixtures/index-spark-illustration.png")),
     http.post(/\/graphql$/, async ({request}) => {
       const {operationName} = await request.json() as {operationName?: string};
