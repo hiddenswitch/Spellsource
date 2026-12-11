@@ -40,8 +40,7 @@ test("a worker failure is retryable, identical successes coalesce and a new draf
   await expect(renderCardImage(spark)).rejects.toThrow("Unavailable");
   const [first, second] = await Promise.all([renderCardImage(spark), renderCardImage(spark)]);
   expect(first).toEqual(second);
-  expect(first.readUInt32BE(16)).toBe(408);
-  expect(first.readUInt32BE(20)).toBe(632);
+  expect(first).toEqual(png); // No intermediate resize before the browser chooses the display size.
   await renderCardImage({ ...spark, description: "Deal 2 damage." });
   expect(request).toHaveBeenCalledTimes(3);
   expect(JSON.parse(request.mock.calls[2][0]).entity.description).toBe("Deal 2 damage.");

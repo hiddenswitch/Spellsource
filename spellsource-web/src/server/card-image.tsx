@@ -157,7 +157,9 @@ async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOn
   }
   const bytes = await requestHandPng(JSON.stringify({ entity, spritePng, portraitOnly }));
   if (portraitOnly) return sharp(bytes, { limitInputPixels: 4_000_000 }).resize(96, 96, { fit: "contain", kernel: "nearest", background: "transparent" }).png().toBuffer();
-  return sharp(bytes, { limitInputPixels: 4_000_000 }).resize(CARD_IMAGE_WIDTH, CARD_IMAGE_HEIGHT, { fit: "contain", background: "transparent" }).png().toBuffer();
+  // Keep the framebuffer grid intact. The browser performs the single nearest-neighbor
+  // scaling step at the final physical display size.
+  return bytes;
 }
 
 export async function renderCardImage(card: AuthoringCardDesc, embeddedArt?: string, portraitOnly = false) {
