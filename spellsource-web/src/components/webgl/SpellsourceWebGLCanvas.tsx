@@ -829,7 +829,7 @@ export const BattlefieldAuthoring = forwardRef<
       showDefaultLoadingOverlay
       showSessionRecoveryOverlay
       onResumeMatch={onResumeMatch}
-      containerStyle={{ height: height ?? "auto", minHeight: 0, aspectRatio: height ? undefined : "16 / 9" }}
+      containerStyle={{ height: height ?? "auto", minHeight: 0, aspectRatio: height ? undefined : "var(--battlefield-aspect, 16 / 9)" }}
       canvasStyle={{ position: "absolute", inset: 0 }}
     />
     {matchId && (displayedMatch ?? firstMatch.current) !== matchId && !connectionError &&
