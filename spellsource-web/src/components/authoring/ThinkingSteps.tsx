@@ -1,0 +1,140 @@
+import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
+import {FiBookOpen} from "@react-icons/all-files/fi/FiBookOpen";
+import {FiCheck} from "@react-icons/all-files/fi/FiCheck";
+import {FiChevronRight} from "@react-icons/all-files/fi/FiChevronRight";
+import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
+import {FiSearch} from "@react-icons/all-files/fi/FiSearch";
+import {FiTerminal} from "@react-icons/all-files/fi/FiTerminal";
+import {FiTool} from "@react-icons/all-files/fi/FiTool";
+import {useAuiState, type ThreadAssistantMessagePart} from "@assistant-ui/react";
+import dynamic from "next/dynamic";
+import React, {useEffect, useId, useState} from "react";
+import {activityDetail, activitySpan, durationLabel, partTiming, thoughtTitle, toolActivity, type ActivityIcon} from "../../lib/authoring-activity";
+import type {ActivityTiming, AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
+import styles from "./ThinkingSteps.module.css";
+
+const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
+const icons: Record<ActivityIcon, React.ComponentType<{"aria-hidden": true}>> = {
+  search: FiSearch, read: FiBookOpen, file: FiFileText, terminal: FiTerminal, check: FiCheck, tool: FiTool,
+};
+
+function useMessageMetadata() {
+  return useAuiState(state => state.message.metadata?.custom as AuthoringMessageMetadata | undefined);
+}
+
+function useMessageRunning() {
+  return useAuiState(state => state.message.status?.type === "running");
+}
+
+type ToolPart = Extract<ThreadAssistantMessagePart, {type: "tool-call"}>;
+
+export interface StepsViewProps {
+  parts: readonly ThreadAssistantMessagePart[];
+  timings: readonly (ActivityTiming | undefined)[];
+  /** The response is still running, and these are its newest parts. */
+  live: boolean;
+}
+
+/** A run of thoughts and behind-the-scenes tool calls, collapsed to one line. */
+export function StepsView({parts, timings, live}: StepsViewProps) {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const shown = parts.filter(part => part.type === "tool-call" || (part.type === "reasoning" && part.text.trim()));
+  if (!shown.length && !live) return null;
+  const label = live ? (open ? "Thinking…" : liveLabel(parts.at(-1))) : finishedLabel(shown, timings);
+  const text = <span className={live ? styles.live : undefined}>{label}</span>;
+  if (!shown.length) return <div className={styles.summary} role="status">{text}</div>;
+  return <div className={styles.steps}>
+    <button type="button" className={styles.summary} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+      {text}<FiChevronRight className={styles.chevron} aria-hidden/>
+    </button>
+    {open && <div id={bodyId} className={styles.body}>
+      {shown.map((part, index) => part.type === "reasoning"
+        ? <div key={index} className={styles.thought}><ConversationMarkdown text={part.text}/></div>
+        : part.type === "tool-call" && <ToolStep key={part.toolCallId} part={part} live={live}/>)}
+    </div>}
+  </div>;
+}
+
+function liveLabel(part: ThreadAssistantMessagePart | undefined) {
+  if (part?.type === "reasoning") return thoughtTitle(part.text) ?? "Thinking…";
+  const activity = part?.type === "tool-call" && part.result === undefined ? toolActivity(part.toolName) : undefined;
+  return activity ? activity.running + "…" : "Thinking…";
+}
+
+function finishedLabel(parts: readonly ThreadAssistantMessagePart[], timings: StepsViewProps["timings"]) {
+  const span = activitySpan([...timings]);
+  const thought = parts.some(part => part.type === "reasoning");
+  const only = parts.length === 1 && parts[0].type === "tool-call" ? toolActivity(parts[0].toolName) : undefined;
+  if (only) return only.done;
+  const verb = thought ? "Thought" : "Worked";
+  return span === undefined ? verb : `${verb} for ${durationLabel(span)}`;
+}
+
+function ToolStep({part, live}: {part: ToolPart; live: boolean}) {
+  const activity = toolActivity(part.toolName);
+  if (!activity) return null;
+  const running = live && part.result === undefined;
+  const detail = activityDetail(activity, part.args as Record<string, unknown>);
+  const error = part.isError && part.result && typeof part.result === "object" && "error" in part.result
+    ? String(part.result.error).split("\n")[0].slice(0, 240) : undefined;
+  const Icon = error ? FiAlertCircle : icons[activity.icon];
+  return <div className={styles.step} data-tool-call-id={part.toolCallId}>
+    <Icon aria-hidden/>
+    <span className={running ? styles.live : undefined}>{running ? activity.running : activity.done}</span>
+    {detail && <span className={styles.detail} title={detail}>{detail}</span>}
+    {error && <span className={styles.error}>{error}</span>}
+  </div>;
+}
+
+export function ThinkingSteps({indices}: {indices: readonly number[]}) {
+  const content = useAuiState(state => state.message.content);
+  const activity = useMessageMetadata()?.activity;
+  const running = useMessageRunning();
+  return <StepsView parts={indices.map(index => content[index] as ThreadAssistantMessagePart)}
+    timings={indices.map(index => partTiming(content, index, activity))}
+    live={running && indices.at(-1) === content.length - 1}/>;
+}
+
+/** Shown before the first part, and between a visible reply and the next one. */
+export function WaitingForResponse() {
+  const waiting = useAuiState(state => {
+    if (state.message.status?.type !== "running") return false;
+    const last = state.message.content.at(-1);
+    return !last || (last.type === "tool-call" && last.result !== undefined && !toolActivity(last.toolName));
+  });
+  return waiting ? <StepsView parts={[]} timings={[]} live/> : null;
+}
+
+export function ElapsedView({timing, now}: {timing: ActivityTiming; now: number}) {
+  const elapsed = timing.startedAt ? now - timing.startedAt : 0;
+  const {progress} = timing;
+  if (elapsed < 5000 && !progress) return null;
+  return <div className={styles.elapsed}>
+    {[progress && `${progress.done} of ${progress.total}`, elapsed >= 5000 && durationLabel(elapsed)].filter(Boolean).join(" · ")}
+  </div>;
+}
+
+/** How long a visible tool has been running. Image requests can wait for a free GPU. */
+export function ToolElapsed({toolCallId}: {toolCallId: string}) {
+  const timing = useMessageMetadata()?.activity?.[toolCallId];
+  const running = useMessageRunning() && !timing?.finishedAt;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return running && timing ? <ElapsedView timing={timing} now={now}/> : null;
+}
+
+const outcomes = {
+  stopped: "Stopped",
+  failed: "The response failed before it finished.",
+  interrupted: "The response was interrupted.",
+};
+
+export function ResponseOutcome() {
+  const outcome = useMessageMetadata()?.outcome;
+  return outcome ? <p className={styles.outcome}>{outcome !== "stopped" && <FiAlertCircle aria-hidden/>}{outcomes[outcome]}</p> : null;
+}

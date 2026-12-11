@@ -12,17 +12,46 @@ import java.io.*;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.*;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.*;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 final class ComfyArtClient {
 	private static final URI BASE = URI.create(System.getenv().getOrDefault("COMFY_URL", "http://art-comfy-frontend:8188"));
 	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
+	private static final Map<String, String> MATTES = Map.of("highlighter green", "#aaff00", "fuchsia", "#ff00ff");
+	private static final Pattern BACKGROUND = Pattern.compile("\\bbackground\\b", Pattern.CASE_INSENSITIVE);
+	private static final Pattern PINK = Pattern.compile("pink|magenta|fuchsia|purple|violet|plum", Pattern.CASE_INSENSITIVE);
+	private static final Pattern HEX = Pattern.compile("#[0-9a-f]{6}\\b", Pattern.CASE_INSENSITIVE);
+
 	private static JsonObject inputs(JsonObject graph, String node) {
 		return graph.getJsonObject(node).getJsonObject("inputs");
+	}
+
+	record Matte(String text, String hex) {
+	}
+
+	/** Gives an isolated sprite a background the fixer can key, unless the prompt already describes one. Matches art-prompt.ts. */
+	static Matte matte(String prompt, JsonArray palette) {
+		if (BACKGROUND.matcher(prompt).find()) {
+			for (var named : MATTES.entrySet()) {
+				if (Pattern.compile("\\b" + named.getKey() + "\\b[^.]*\\bbackground\\b", Pattern.CASE_INSENSITIVE).matcher(prompt).find()) {
+					return new Matte(prompt, named.getValue());
+				}
+			}
+			return new Matte(prompt, "");
+		}
+		var colors = Stream.concat(palette.stream().map(String::valueOf), HEX.matcher(prompt).results().map(MatchResult::group));
+		boolean pink = PINK.matcher(prompt).find() || colors.filter(color -> color.matches("#[0-9a-fA-F]{6}")).map(Color::decode)
+				.anyMatch(color -> color.getRed() > 150 && color.getGreen() < 115 && color.getBlue() > 120);
+		String name = pink ? "highlighter green" : "fuchsia";
+		return new Matte(prompt + " The sprite stands alone on a flat " + name + " background with empty space on every side.", MATTES.get(name));
 	}
 
 	static String submit(JsonObject job) throws Exception {
@@ -30,7 +59,9 @@ final class ComfyArtClient {
 		try (var file = Objects.requireNonNull(ComfyArtClient.class.getResourceAsStream("/flux3-workflow.json"))) {
 			graph = new JsonObject(new String(file.readAllBytes(), StandardCharsets.UTF_8));
 		}
-		StringBuilder text = new StringBuilder(job.getString("prompt"));
+		boolean keyed = "border".equals(job.getString("backgroundSource"));
+		Matte matte = keyed ? matte(job.getString("prompt"), job.getJsonArray("paletteHexes", new JsonArray())) : new Matte(job.getString("prompt"), "");
+		StringBuilder text = new StringBuilder(matte.text());
 		int count = 0;
 		for (var role : List.of("prop", "style")) {
 			String hash = job.getString(role.equals("prop") ? "referenceArtHash" : "styleSheetArtHash");
@@ -52,7 +83,8 @@ final class ComfyArtClient {
 		inputs(graph, "latent").put("width", job.getInteger("width")).put("height", job.getInteger("height"))
 				.put("batch_size", job.getInteger("batchSize"));
 		inputs(graph, "sampler").put("seed", job.getLong("seed"));
-		inputs(graph, "native").put("scale", job.getInteger("scale")).put("background_source", job.getString("backgroundSource"));
+		inputs(graph, "native").put("scale", job.getInteger("scale")).put("background_source", job.getString("backgroundSource"))
+				.put("background_hex", matte.hex());
 		var req = HttpRequest.newBuilder(BASE.resolve("/api/v1/prompts")).timeout(Duration.ofSeconds(30))
 				.header("Prefer", "respond-async").header("Accept", "application/json").header("Content-Type", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString(graph.encode())).build();
@@ -83,6 +115,24 @@ final class ComfyArtClient {
 		}
 	}
 
+	/** ComfyUI writes the whole graph, private reference pictures included, into the text of each PNG. */
+	static byte[] withoutPngText(byte[] png) throws IOException {
+		var kept = new ByteArrayOutputStream(png.length);
+		try (var in = new DataInputStream(new ByteArrayInputStream(png))) {
+			kept.write(in.readNBytes(8));
+			while (in.available() > 0) {
+				int length = in.readInt();
+				byte[] type = in.readNBytes(4), rest = in.readNBytes(length + 4);
+				if (length < 0 || rest.length != length + 4) throw new IOException("Incomplete art image");
+				if (Set.of("tEXt", "zTXt", "iTXt", "eXIf").contains(new String(type, StandardCharsets.ISO_8859_1))) continue;
+				kept.write(ByteBuffer.allocate(4).putInt(length).array());
+				kept.write(type);
+				kept.write(rest);
+			}
+		}
+		return kept.toByteArray();
+	}
+
 	static List<String> results(String id, int count) throws Exception {
 		var request = HttpRequest.newBuilder(BASE.resolve("/api/v1/prompts/" + id)).timeout(Duration.ofSeconds(30)).build();
 		var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
@@ -97,8 +147,9 @@ final class ComfyArtClient {
 					+ "&subfolder=" + URLEncoder.encode(file.getString("subfolder", ""), StandardCharsets.UTF_8);
 			var image = HTTP.send(HttpRequest.newBuilder(BASE.resolve(path)).timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofByteArray());
 			if (image.statusCode() != 200) throw new IOException("Art download returned HTTP " + image.statusCode());
-			var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(image.body()));
-			Objects.requireNonNull(Environment.resolveS3ArtStorage()).putArt(hash, image.body());
+			var png = withoutPngText(image.body());
+			var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(png));
+			Objects.requireNonNull(Environment.resolveS3ArtStorage()).putArt(hash, png);
 			hashes.add(hash);
 		}
 		return hashes;

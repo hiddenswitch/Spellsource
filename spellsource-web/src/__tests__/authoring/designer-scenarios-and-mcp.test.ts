@@ -26,7 +26,7 @@ import { SpellsourceToolCore } from "../../server/authoring/core/tool-core";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../server/authoring/k8s-sandbox-client";
 import { AuthoringQuotaManager } from "../../server/authoring/quotas";
-import { AuthoringStreamReplayBuffer } from "../../server/authoring/stream-buffer";
+import { ChatRun } from "../../server/authoring/chat-runs";
 import { SpellsourceMcpServer } from "../../server/mcp/server";
 import { createInMemoryMcpStdioClient, startSpellsourceMcpStdioCli } from "../../server/mcp/stdio";
 
@@ -1447,29 +1447,30 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     );
     expect(listBeta.getJson().threads.map((t: any) => t.id)).toEqual([ws2.thread.id]);
 
-    // 2. Mid-stream stream-resume recovery via /api/authoring/stream-resume
-    const replay = new AuthoringStreamReplayBuffer({
+    // 2. A reopened conversation names the response that is still running
+    const run = await ChatRun.claim({
       threadId: ws1.thread.id,
       projectId: ws1.project.id,
       messageId: "msg-stream-10",
       gqlClient: ws1.gqlClient,
     });
-    replay.appendChunk({ type: "text-delta", textDelta: "Part 1 " });
-    replay.appendChunk({ type: "text-delta", textDelta: "Part 2" });
-    await replay.flush();
-
-    const resumeMock = createMockRes();
-    await streamResumeHandler(
-      {
-        method: "GET",
-        query: { threadId: ws1.thread.id, afterSeq: "1" },
-      } as any,
-      resumeMock.res
-    );
-    expect(resumeMock.getStatus()).toBe(200);
-    expect(resumeMock.getJson().events).toHaveLength(1);
-    expect(resumeMock.getJson().events[0].seq).toBe(2);
-    await replay.finalize("COMPLETE");
+    const streamingRow = {
+      id: "msg-stream-10", threadId: ws1.thread.id, projectId: ws1.project.id, authorSub: "designer-alice",
+      role: "assistant" as const, partsJson: [], status: "STREAMING" as const, createdAt: new Date().toISOString(),
+    };
+    await ws1.gqlClient.upsertChatMessage(streamingRow);
+    const openThread = async () => {
+      const mock = createMockRes();
+      await streamResumeHandler({ method: "GET", query: { threadId: ws1.thread.id } } as any, mock.res);
+      expect(mock.getStatus()).toBe(200);
+      return mock.getJson();
+    };
+    expect((await openThread()).active).toEqual({ messageId: "msg-stream-10", finishedToolCallIds: [] });
+    await ws1.gqlClient.upsertChatMessage({ ...streamingRow, status: "COMPLETE", partsJson: [{ type: "text", text: "Done" }] });
+    await run.finish();
+    const reopened = await openThread();
+    expect(reopened.active).toBeNull();
+    expect(reopened.messages.at(-1)).toMatchObject({ id: "msg-stream-10", status: "COMPLETE" });
 
     // 3. Public /try/[cardId] share QR, anonymous preview + instant play, and Player B fork!
     const firstCardKey = Object.keys(ws1.project.headRevision!.cardsMap)[0];

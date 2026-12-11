@@ -1,0 +1,140 @@
+/** @jest-environment node */
+import sharp from "sharp";
+import { checkGraph, completeGraph, nodeAllowed, pixelReports, type ComfyCatalogue, type ComfyGraph } from "../../lib/comfy-graph";
+import { getPrompt } from "../../lib/art-prompt";
+import { withoutPngText } from "../../server/comfy-client";
+import { comfyReference, inspectComfy, prepareComfyRun, runComfyGraph } from "../../server/authoring/comfy-tools";
+import fixture from "./fixtures/comfy-catalogue.json";
+
+const catalogue = fixture as unknown as ComfyCatalogue;
+const starter = (workflow: "flux3-pixel" | "ideogram-4" | "ideogram-4.6" | "ideogram-4.6-edit") =>
+  inspectComfy(catalogue, { workflow }) as { workflow: ComfyGraph; outputs: Parameters<typeof checkGraph>[3]; unavailable?: string[] };
+const fetchBefore = global.fetch;
+afterEach(() => { global.fetch = fetchBefore; });
+
+it.each(["flux3-pixel", "ideogram-4", "ideogram-4.6", "ideogram-4.6-edit"] as const)("the %s starter runs on the installed nodes and models", name => {
+  expect(starter(name).unavailable).toBeUndefined();
+});
+
+it("lists the models and describes the choices of a node", () => {
+  expect(inspectComfy(catalogue, {})).toMatchObject({ models: {
+    diffusion_models: expect.arrayContaining(["ideogram4_int8_convrot.safetensors", "ideogram_4.6_int8_convrot.safetensors"]),
+    loras: expect.arrayContaining(["flux3-pixel-v56.safetensors"]),
+  } });
+  expect(inspectComfy(catalogue, { nodes: ["PixelArtFixSprite"] })).toMatchObject({ nodes: [{ required: { background_source: { choices: ["border", "rect", "none"] } } }] });
+  expect(inspectComfy(catalogue, { query: "ideogram scheduler" })).toMatchObject({ matches: [{ name: "Ideogram4Scheduler" }] });
+});
+
+it.each(["EvalPython_1_1", "LoadImageFromURL", "SaveImagesResponse", "SaveImage", "LoadImageOutput", "UriFormat", "OpenAILanguageModelLoader",
+  "OpenModelState", "Painter", "StringFormat", "StartLoop", "EndLoop", "LoopIteration", "Regex", "RegexReplace", "PixelArtPaletteDecode", "constructor"])("refuses %s", name => {
+  const info = Object.hasOwn(catalogue, name) ? catalogue[name] : {};
+  if (name !== "constructor") expect(nodeAllowed(name, info)).toBe(false);
+  const { workflow, outputs } = starter("ideogram-4");
+  const graph = { ...workflow, extra: { class_type: name, inputs: {} } };
+  expect(checkGraph(graph, catalogue, [], outputs).join("\n")).toMatch(new RegExp("extra: .*" + name));
+});
+
+it("pixel art must leave through the fixer", () => {
+  const { workflow } = starter("flux3-pixel");
+  const check = (kind: "pixel_art" | "concept_art", node: string, slot = 0) => checkGraph(workflow, catalogue, [], [{ kind, node, slot }]);
+  expect(check("pixel_art", "native")).toEqual([]);
+  expect(check("pixel_art", "native", 1).join()).toContain("native_image");
+  expect(check("pixel_art", "decoded").join()).toContain("native_image");
+  expect(check("concept_art", "decoded").join()).toContain("PixelArtFixSprite");
+});
+
+it("names the node and input for every mistake", () => {
+  const { workflow, outputs } = starter("ideogram-4");
+  const graph: ComfyGraph = JSON.parse(JSON.stringify(workflow));
+  graph.model.inputs.unet_name = "someone-elses-model.safetensors";
+  graph.latent.inputs.width = 9000;
+  graph.image.inputs.vae = ["missing", 0];
+  graph.guider.inputs.positive = ["vae", 0];
+  graph.sigmas.inputs.sharpness = 2;
+  delete graph.positive.inputs.clip;
+  const problems = checkGraph(graph, catalogue, [], outputs).join("\n");
+  for (const message of ["model.unet_name", "latent.width: the limit is 2048", "image.vae: there is no node missing",
+    "guider.positive: expected CONDITIONING and got VAE", "sigmas: Ideogram4Scheduler has no input called sharpness",
+    "positive: CLIPTextEncode needs the input clip"]) expect(problems).toContain(message);
+  expect(() => prepareComfyRun({ brief: "owl", workflow: graph, outputs }, catalogue)).toThrow("did not run");
+});
+
+it("an authored graph cannot replace the nodes the server adds", () => {
+  const { workflow, outputs } = starter("ideogram-4");
+  expect(checkGraph({ ...workflow, workshop_0: workflow.image }, catalogue, [], outputs).join()).toContain("reserved");
+  expect(checkGraph(workflow, catalogue, ["image"], outputs).join()).toContain("same ID");
+});
+
+it("the finished graph reads references, saves pictures and keeps the fixer report", () => {
+  const { workflow } = starter("flux3-pixel");
+  const graph = completeGraph(workflow, { donor: "data:image/png;base64,abc" }, [{ kind: "pixel_art", node: "native", slot: 0 }]);
+  expect(graph.donor).toEqual({ class_type: "LoadImageFromURL", inputs: { value: "data:image/png;base64,abc" } });
+  expect(graph.workshop_0.inputs.images).toEqual(["native", 0]);
+  expect(graph.workshop_0_report.inputs.source).toEqual(["native", 2]);
+  expect(workflow).not.toHaveProperty("workshop_0");
+});
+
+it("returns sprites with their score and reports a background that stayed", async () => {
+  const png = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff00ff" } }).png().toBuffer();
+  const id = "9b109fab-781c-49a5-9e1d-b0ccb8eecac2";
+  global.fetch = jest.fn()
+    .mockResolvedValueOnce(Response.json({ prompt_id: id }, { status: 202 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ workshop_0: { images: [{ filename: "a.png" }] }, workshop_0_report: { text: [JSON.stringify([{ rank_score: -0.4 }])] } }))
+    .mockResolvedValueOnce(new Response(new Uint8Array(png)));
+  const { pictures } = await runComfyGraph(starter("flux3-pixel").workflow, {}, [{ kind: "pixel_art", node: "native", slot: 0 }]);
+  expect(pictures).toMatchObject([{ kind: "pixel_art", width: 64, height: 64, rankScore: -0.4, opaque: true }]);
+});
+
+it("a saved picture does not carry the workflow or its private references", async () => {
+  const plain = await sharp({ create: { width: 2, height: 2, channels: 4, background: "#123456" } }).png().toBuffer();
+  const text = Buffer.from("prompt\0data:image/png;base64,private");
+  const chunk = Buffer.concat([Buffer.alloc(4), Buffer.from("tEXt"), text, Buffer.alloc(4)]);
+  chunk.writeUInt32BE(text.length);
+  const tagged = Buffer.concat([plain.subarray(0, 33), chunk, plain.subarray(33)]);
+  expect(withoutPngText(tagged).equals(withoutPngText(plain))).toBe(true);
+  expect(withoutPngText(tagged).includes("private")).toBe(false);
+});
+
+it("passes on what ComfyUI says is wrong without its traceback", async () => {
+  global.fetch = jest.fn().mockResolvedValue(Response.json({ extra_info: { traceback: ["File /opt/venv/secret.py"],
+    node_errors: { model: { class_type: "UNETLoader", errors: [{ message: "Value not in list", details: "unet_name" }] } } } }, { status: 400 }));
+  const run = runComfyGraph(starter("ideogram-4").workflow, {}, starter("ideogram-4").outputs);
+  await expect(run).rejects.toThrow("model (UNETLoader): Value not in list: unet_name");
+  await expect(run).rejects.not.toThrow("traceback");
+});
+
+it("stopping a response stops waiting for the picture", async () => {
+  global.fetch = jest.fn().mockResolvedValueOnce(Response.json({ prompt_id: "9b109fab-781c-49a5-9e1d-b0ccb8eecac2" }, { status: 202 }))
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  const stop = new AbortController();
+  const run = runComfyGraph(starter("ideogram-4").workflow, {}, starter("ideogram-4").outputs, stop.signal);
+  setTimeout(() => stop.abort(), 20);
+  await expect(run).rejects.toThrow(/abort/i);
+});
+
+it("sprites keep square blocks and other references keep their size", async () => {
+  const size = async (url: string) => { const { width, height } = await sharp(Buffer.from(url.split(",")[1], "base64")).metadata(); return [width, height]; };
+  const image = (width: number, height: number) => sharp({ create: { width, height, channels: 4, background: "#00000000" } }).png().toBuffer();
+  expect(await size(await comfyReference(await image(64, 48), true))).toEqual([512, 384]);
+  expect(await size(await comfyReference(await image(64, 48), false))).toEqual([64, 48]);
+  expect(await size(await comfyReference(await image(3000, 1500), false))).toEqual([2048, 1024]);
+});
+
+it("every isolated sprite prompt gives the fixer a background to remove", () => {
+  const native = (positiveText: string, more = {}) => {
+    const graph = getPrompt({ positiveText, negativeText: "", seed: 1, ...more });
+    return [graph.positive.inputs.text as string, graph.native.inputs.background_hex];
+  };
+  expect(native("a brass owl")).toEqual([expect.stringContaining("flat fuchsia background"), "#ff00ff"]);
+  expect(native("a violet crystal")).toEqual([expect.stringContaining("flat highlighter green background"), "#aaff00"]);
+  expect(native("a crystal. Palette: #e040c0")[1]).toBe("#aaff00");
+  expect(native("an owl on a flat fuchsia background.")).toEqual(["an owl on a flat fuchsia background.", "#ff00ff"]);
+  expect(native("an owl on a flat teal background.")).toEqual(["an owl on a flat teal background.", ""]);
+  expect(native("a library at night", { backgroundSource: "none" })).toEqual(["a library at night", ""]);
+});
+
+it("reads only well-formed fixer reports", () => {
+  expect(pixelReports({ text: ['[{"rank_score":1}]'] })).toEqual([{ rank_score: 1 }]);
+  for (const value of [undefined, {}, { text: ["not json"] }, { text: ['{"a":1}'] }]) expect(pixelReports(value)).toEqual([]);
+});

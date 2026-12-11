@@ -75,6 +75,7 @@ jest.mock("@assistant-ui/react-ai-sdk", () => ({
     messages: Array<{ id: string; role: string; parts: Array<Record<string, unknown>> }>;
     transport: unknown;
   }) => ({ messages: messages ?? [], transport }),
+  useAISDKChat: () => undefined,
 }));
 
 jest.mock("@assistant-ui/react", () => {
@@ -105,8 +106,11 @@ jest.mock("@assistant-ui/react", () => {
   } | null>(null);
 
   return {
-    useAuiState: (select: (state: {message: {id: string}}) => unknown) =>
-      select({message: React.useContext(MessageCtx) ?? {id: ""}}),
+    useAuiState: (select: (state: unknown) => unknown) => {
+      const message = React.useContext(MessageCtx);
+      return select({thread: {isRunning: false}, message: {id: message?.id ?? "", content: message?.parts ?? []}});
+    },
+    groupPartByType: () => () => [],
     SimpleImageAttachmentAdapter: class {},
     AttachmentPrimitive: {},
     AssistantRuntimeProvider: ({
@@ -200,38 +204,28 @@ jest.mock("@assistant-ui/react", () => {
         children?: React.ReactNode;
         style?: React.CSSProperties;
       }) => React.createElement("div", { style }, children),
-      Parts: ({
-        components,
-      }: {
-        components?: { tools?: { Fallback?: ToolRenderer } };
-      }) => {
+      Parts: () => {
+        const msg = React.useContext(MessageCtx);
+        return React.createElement(React.Fragment, null, msg?.parts.map((part, idx) =>
+          part.type === "text" ? React.createElement("p", { key: idx }, String(part.text ?? "")) : null));
+      },
+      GroupedParts: ({ children }: { children: (info: { part: Record<string, unknown> }) => React.ReactNode }) => {
         const msg = React.useContext(MessageCtx);
         const { toolRenderers } = React.useContext(RuntimeCtx);
-        if (!msg) return null;
-        return React.createElement(
-          React.Fragment,
-          null,
-          msg.parts.map((part, idx) => {
-            if (part.type === "text") {
-              return React.createElement("p", { key: idx }, String(part.text ?? ""));
-            }
-            if (part.type === "dynamic-tool" && typeof part.toolName === "string") {
-              const Registered =
-                toolRenderers.get(part.toolName) ?? components?.tools?.Fallback;
-              if (Registered) {
-                return React.createElement(Registered, {
-                  key: String(part.toolCallId ?? idx),
-                  toolName: part.toolName,
-                  toolCallId: String(part.toolCallId ?? `tc-${idx}`),
-                  args: (part.input as Record<string, unknown>) ?? {},
-                  result: part.output as Record<string, unknown> | undefined,
-                  status: { type: "complete" },
-                });
-              }
-            }
-            return null;
-          })
-        );
+        return React.createElement(React.Fragment, null, msg?.parts.map((part, idx) => {
+          if (part.type === "text") return React.createElement("p", { key: idx }, String(part.text ?? ""));
+          if (part.type !== "dynamic-tool") return React.createElement(React.Fragment, { key: idx }, children({ part }));
+          const call = {
+            toolName: String(part.toolName),
+            toolCallId: String(part.toolCallId ?? `tc-${idx}`),
+            args: (part.input as Record<string, unknown>) ?? {},
+            result: part.output as Record<string, unknown> | undefined,
+            status: { type: "complete" },
+          };
+          const Registered = toolRenderers.get(call.toolName);
+          const toolUI = Registered ? React.createElement(Registered, call) : null;
+          return React.createElement(React.Fragment, { key: call.toolCallId }, children({ part: { type: "tool-call", ...call, toolUI } }));
+        }));
       },
     },
     ComposerPrimitive: {

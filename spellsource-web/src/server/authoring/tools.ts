@@ -1,3 +1,5 @@
+import sharp from "sharp";
+import {inspectComfyInputSchema, runComfyInputSchema} from "./comfy-tools";
 import {workspacePythonInput} from "./workspace-python";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema } from "./workshop-artifact-tools";
 import { uploadedFile, uploadMediaTypes } from "../../lib/authoring-uploads";
@@ -178,6 +180,7 @@ SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 - Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.
 - For SPELL and HERO_POWER artwork call build_spell_vfx with the actual card key and choose its effect category, timing and colors. Generate sprite proposals for units, champions and items. Include cardKey for card-specific requests.
 - Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, edit .aseprite layers and 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
+- Use run_comfy_workflow for concept art, picture edits and unusual image pipelines, after inspect_comfy shows the nodes and models. Finished pixel art always comes from PixelArtFixSprite. Use a concept picture as the reference for a sprite when the designer wants both.
 - Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
 - Use manage_collection_decks_and_invites to publish custom cards, build or import 30-card constructed decks (cardIds or community multiline deckList), and generate scannable PvP match invite QR code PNGs.
 
@@ -190,10 +193,14 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - live-playtest-and-rebalance: Launching playtests, mutating live Unity WebGL or server matches via touch_live_game / steer, and saving/forking PINNED, FAST_FORWARD, or TRANSPLANT snapshots across card rebalances.
 - rogue-boss-and-treasures: Designing single-player Rogue dungeon bosses, scaling onInitialized enchantments, passive equipment_* treasures, and /encounterSpec playtests.
 - author-particle-effects: Concept frames, Shuriken source/flight/impact, attached enchantments, AGY Frozen and Shield anchors, animation sheets and native screenshot critique.
+- author-comfyui-workflows: Concept art with Ideogram 4 and 4.6, picture edits, and custom ComfyUI graphs that need more control than the sprite tools.
 - pixel-art-and-spell-vfx: Crafting zero-body-hex -cv3 pixel-art prompts, referenceBadge/style-sheet conditioning, .aseprite 50-PPU feet pivots, and 10-FPS stepped ParticleHierarchySpec v1.0 VFX.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
-export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {assistantMessageId?: string};
+export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {
+  assistantMessageId?: string;
+  onToolProgress?: (toolCallId: string, progress: { done: number; total: number }) => void;
+};
 
 /**
  * Computes a deterministic, alphabetically key-sorted compact active project summary
@@ -328,6 +335,12 @@ function unwrapToolOutput<TStructured extends Record<string, unknown>>(
   };
 }
 
+/** Concept art can be several megapixels. The model reviews it at 1024 pixels. */
+async function modelSizedPng(bytes: Buffer): Promise<Buffer> {
+  const {width = 0, height = 0} = await sharp(bytes).metadata();
+  return Math.max(width, height) <= 1024 ? bytes : sharp(bytes).resize({width: 1024, height: 1024, fit: "inside"}).png().toBuffer();
+}
+
 /**
  * Creates the canonical, alphabetically key-ordered AI SDK toolset backed by `SpellsourceToolCore`.
  */
@@ -338,8 +351,8 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
   async function formatArtOutput(argument: unknown) {
     const output = argument && typeof argument === "object" && "output" in argument ? argument.output : argument;
     if (!output || typeof output !== "object" || !ctx.accessToken) return formatToolResultForModel(argument);
-    const urls = "urls" in output && Array.isArray(output.urls) ? output.urls :
-      "items" in output && Array.isArray(output.items) ? output.items.map(item => item?.artUrl) : [];
+    const urls = [..."urls" in output && Array.isArray(output.urls) ? output.urls : [],
+      ..."items" in output && Array.isArray(output.items) ? output.items.map(item => item?.artUrl) : []];
     const refs = urls.flatMap(url => {
       const file = typeof url === "string" && uploadedFile(url);
       return file && file.owner === ctx.userSub ? [file] : [];
@@ -349,7 +362,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     const store = userUploadStore(ctx.userSub, ctx.accessToken);
     try {
       const media = await Promise.all(refs.map(async ref => ({
-        mimeType: "image/png", base64Data: (await store.get(ref.name)).bytes.toString("base64"),
+        mimeType: "image/png", base64Data: (await modelSizedPng((await store.get(ref.name)).bytes)).toString("base64"),
       })));
       return formatToolResultForModel({...output, media});
     } finally { store.close(); }
@@ -418,15 +431,24 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     generate_card_art_variations: tool({
       description: byName.get("generate_card_art_variations")!,
       inputSchema: artVariationsInputSchema,
-      execute: async (input) => unwrapToolOutput(await core.generateCardArtVariations(input)),
+      execute: async (input, { abortSignal }) =>
+        unwrapToolOutput(await core.generateCardArtVariations(input, { abortSignal })),
       toModelOutput: formatArtOutput,
     }),
     generate_card_set_art: tool({
       description: byName.get("generate_card_set_art")!,
       inputSchema: cardSetArtInputSchema,
-      execute: async (input, { abortSignal }) =>
-        unwrapToolOutput(await core.generateCardSetArt(input, { abortSignal })),
+      execute: async (input, { abortSignal, toolCallId }) =>
+        unwrapToolOutput(await core.generateCardSetArt(input, {
+          abortSignal, onProgress: progress => ctx.onToolProgress?.(toolCallId, progress),
+        })),
       toModelOutput: formatArtOutput,
+    }),
+    inspect_comfy: tool({
+      description: byName.get("inspect_comfy")!,
+      inputSchema: inspectComfyInputSchema,
+      execute: async input => unwrapToolOutput(await core.inspectComfy(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     inspect_project_and_catalogue: tool({
       description: byName.get("inspect_project_and_catalogue")!,
@@ -489,6 +511,12 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       inputSchema: readWorkshopArtifactInputSchema,
       execute: async input => unwrapToolOutput(await core.readWorkshop(input)),
       toModelOutput: formatArtifactOutput,
+    }),
+    run_comfy_workflow: tool({
+      description: byName.get("run_comfy_workflow")!,
+      inputSchema: runComfyInputSchema,
+      execute: async (input, { abortSignal }) => unwrapToolOutput(await core.runComfyWorkflow(input, { abortSignal })),
+      toModelOutput: formatArtOutput,
     }),
     run_workspace_python: tool({
       description: byName.get("run_workspace_python")!,

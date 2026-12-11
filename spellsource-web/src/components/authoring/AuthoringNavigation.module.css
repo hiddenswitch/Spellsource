@@ -9,7 +9,7 @@
 .iconButton,.newChat,.chatLink,.projectLink,.share,.composerActions > button {border:0; background:transparent; color:#eee; cursor:pointer;}
 .sidebar .iconButton,.composerActions .iconButton,.composerActions > button {display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; padding:0; border:0; border-radius:8px; color:#ddd;}
 .iconButton::after {display:none !important;}
-.sidebar svg,.composerActions svg,.share svg,.menu svg {width:18px; height:18px; flex-shrink:0;}
+.sidebar svg,.composerActions svg:not([width="12"]),.share svg,.menu svg {width:18px; height:18px; flex-shrink:0;}
 .newChat,.share {display:inline-flex; gap:9px; align-items:center; border-radius:9px; font-size:14px; padding:7px 10px;}
 .sidebar[data-expanded=false] .newChat {justify-content:center;}
 .chatList {margin:18px 0 0; padding:0 0 120px; min-height:0; overflow-y:auto;}

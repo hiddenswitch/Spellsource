@@ -34,6 +34,8 @@ export async function prepareChatAttachments(messages: UIMessage[], userSub: str
           resolved.push({type:"text",text:"Workshop reference selected by the user. Read its source with read_workshop_artifact: " + JSON.stringify(locator)});
           continue;
         }
+        // Thoughts are shown to the person. The model writes new ones from the visible conversation.
+        if (message.role === "assistant" && part.type === "reasoning") { persisted.push(part); continue; }
         if (message.role !== "user" || part.type !== "file") {
           persisted.push(part); resolved.push(part); continue;
         }

@@ -97,3 +97,58 @@ export const AttachedDraft: Story={...AttachmentAndComposer,play:async({canvasEl
   chooser.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:transfer}));
   await within(canvasElement).findByRole("img",{name:"beruel-reference.png"});
 }};
+
+const conversation = (threadId: string): Story => ({parameters:{fullWorkspace:true},
+  render:()=> <ChatPane projectId="workshop" threadId={threadId} threads={[{id:threadId,projectId:"workshop",projectTitle:"Workshop",title:"Index Spark"}]} tools={<ChatTools onChoose={()=>{}}/>}/>});
+export const WaitingForResponse: Story={...conversation("waiting"),play:async({canvasElement})=>{
+  await within(canvasElement).findByText("Thinking…");
+}};
+export const Thinking: Story={...conversation("thinking"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await canvas.findByRole("button",{name:"Choosing a silhouette"});
+  await canvas.findByRole("button",{name:"Stop response"});
+}};
+export const ThinkingOpened: Story={...conversation("thinking"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await userEvent.click(await canvas.findByRole("button",{name:"Choosing a silhouette"}));
+  await canvas.findByText("A 64 by 64 sprite needs one strong shape.");
+}};
+export const SearchingWhileThinking: Story={...conversation("searching"),play:async({canvasElement})=>{
+  await within(canvasElement).findByRole("button",{name:"Searching Spellsource…"});
+}};
+export const PaintingASet: Story={...conversation("painting"),play:async({canvasElement})=>{
+  await within(canvasElement).findByText(/3 of 8 · 2m 1\ds/);
+}};
+export const ThoughtCollapsed: Story={...conversation("finished-thinking"),play:async({canvasElement})=>{
+  await within(canvasElement).findByRole("button",{name:"Thought for 22 seconds"});
+}};
+export const ThoughtOpened: Story={...conversation("finished-thinking"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await userEvent.click(await canvas.findByRole("button",{name:/Thought for/}));
+  await canvas.findByText("archivist bookmark spell");
+}};
+export const FailedStep: Story={...conversation("failed-step"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await userEvent.click(await canvas.findByRole("button",{name:/Thought for/}));
+  await canvas.findByText("The program ran longer than 15 seconds.");
+}};
+export const ConceptThenSprite: Story={...conversation("concept-art"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await canvas.findByRole("img",{name:"A brass owl librarian at midnight"});
+  await canvas.findByRole("img",{name:"The brass owl on two books"});
+  await expect(canvas.getAllByRole("button",{name:/Besprited/i})).toHaveLength(1);
+}};
+export const ResumedAfterRefresh: Story={...conversation("resumed"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await canvas.findByText("This answer kept streaming after the refresh.");
+  await canvas.findByRole("button",{name:"Send message"});
+}};
+export const StopResponse: Story={...conversation("thinking"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await canvas.findByRole("button",{name:"Choosing a silhouette"});
+  await userEvent.click(canvas.getByRole("button",{name:"Stop response"}));
+  await canvas.findByText("Stopped");
+  await canvas.findByRole("button",{name:"Send message"});
+}};
+export const StoppedResponse: Story=conversation("stopped");
+export const InterruptedResponse: Story=conversation("interrupted");

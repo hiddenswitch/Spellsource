@@ -42,7 +42,7 @@ test("a variation submits the source image and the locked sheet and registers th
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel", art_width: 64, art_height: 64})}));
   expect(submitArtPrompt).toHaveBeenCalledWith(expect.objectContaining({
     referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
-    backgroundSource: "border", backgroundHex: "#ff00ff", modelUri: "models:/flux3-pixel/56"
+    backgroundSource: "border", modelUri: "models:/flux3-pixel/56"
   }), undefined, undefined, expect.any(Function), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });

@@ -39,6 +39,7 @@ export const AUTHORING_MULTIMEDIA_TOOL_NAMES = [
   "execute_sandbox_check",
   "generate_card_art_variations",
   "generate_card_set_art",
+  "run_comfy_workflow",
   "edit_aseprite_asset",
   "build_spell_vfx",
   "author_art_and_vfx",
@@ -136,6 +137,7 @@ const TOOL_TITLES: Record<string, string> = {
   validate_and_test_cards: "Isolated Sandbox JUnit 6 & JIT Verification",
   execute_sandbox_check: "Sandbox Verification & Design Check",
   generate_card_art_variations: "Artwork",
+  run_comfy_workflow: "Artwork",
   generate_card_set_art: "Card Set Artwork",
   edit_aseprite_asset: "Aseprite Pixel & 50-PPU Pivot Asset Op",
   build_spell_vfx: "Spell VFX Hierarchy (10 FPS Stepped)",
@@ -579,7 +581,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       alt={(typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork"} prompt={item.prompt}/>)}
   </div>;
   const content = structured ?? result;
-  if (["generate_card_art_variations", "generate_card_set_art"].includes(toolName) ||
+  if (["generate_card_art_variations", "generate_card_set_art", "run_comfy_workflow"].includes(toolName) ||
       content?.kind === "data-proceduralSprite" || content?.kind === "data-effectStudy" || content?.kind === "data-asepriteOp") {
     const prompt = typeof content?.prompt === "string" ? content.prompt :
       content?.kind === "data-effectConcept" && typeof args?.brief === "string" && !args.paletteName ? args.brief : undefined;
@@ -591,11 +593,12 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     });
     if (artReplies || urls.length || media.length || typeof content?.error === "string") return <div data-tool-call-id={toolCallId}>
       {artReplies}
-      {(media.length ? media : urls.map(src => ({src, alt:"Generated artwork"}))).map(({src, alt}, i) =>
+      {content?.kind === "data-comfyArt" ? urls.map(src =>
+        <ArtworkReply key={src} src={src} alt={prompt || "Concept art"} prompt={prompt} painted/>) : (media.length ? media : urls.map(src => ({src, alt:"Generated artwork"}))).map(({src, alt}, i) =>
         <ArtworkReply key={src + i} src={src} alt={alt} prompt={prompt} nativeSource={source?.asepriteBase64}/>)}
       {typeof content?.error === "string" && <p role="alert">{content.error}</p>}
     </div>;
-    if (!result && ["generate_card_art_variations", "generate_card_set_art"].includes(toolName)) {
+    if (!result && ["generate_card_art_variations", "generate_card_set_art", "run_comfy_workflow"].includes(toolName)) {
       return isRunning ? <PendingArt label="Generating artwork…" /> : null;
     }
   }

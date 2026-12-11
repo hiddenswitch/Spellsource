@@ -1,0 +1,189 @@
+import fs from "node:fs";
+import path from "node:path";
+import sharp from "sharp";
+import { z } from "zod";
+import {
+  checkGraph,
+  completeGraph,
+  inputChoices,
+  nodeAllowed,
+  pixelReports,
+  SERVER_NODE,
+  type ComfyCatalogue,
+  type ComfyGraph,
+  type ComfyNodeInfo,
+  type ComfyOutput,
+} from "../../lib/comfy-graph";
+import { getPrompt } from "../../lib/art-prompt";
+import { readComfyImage, submitComfyGraph, waitForComfy } from "../comfy-client";
+import { resolveSpellsourceSkillsDir } from "../mastra/skills-catalog";
+
+const DEADLINE_MS = 30 * 60_000;
+const SPRITE_PIXELS = 512;
+const REFERENCE_PIXELS = 2048;
+const GRAPH_BYTES = 256 * 1024;
+
+const WORKFLOWS = {
+  "flux3-pixel": {
+    about: "Spellsource pixel-art sprites with FLUX.3 Klein and the pixel-art LoRA, finished by PixelArtFixSprite.",
+    outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+  },
+  "ideogram-4": {
+    about: "Concept art from a JSON caption you write, with exact layout, palette and lettering.",
+    outputs: [{ kind: "concept_art", node: "image", slot: 0 }],
+  },
+  "ideogram-4.6": {
+    about: "Concept art from plain language. The model writes its own caption.",
+    outputs: [{ kind: "concept_art", node: "image", slot: 0 }, { kind: "text", node: "caption", slot: 0 }],
+  },
+  "ideogram-4.6-edit": {
+    about: "Changes one picture from plain language and keeps the rest. Supply the picture as images.source.",
+    outputs: [{ kind: "concept_art", node: "result", slot: 0 }, { kind: "text", node: "caption", slot: 0 }],
+  },
+} as const satisfies Record<string, { about: string; outputs: ComfyOutput[] }>;
+type WorkflowName = keyof typeof WORKFLOWS;
+const workflowNames = Object.keys(WORKFLOWS) as [WorkflowName, ...WorkflowName[]];
+
+export const inspectComfyDescription =
+  "Look up what the image service can run: starter workflows, installed models, and ComfyUI nodes with their exact inputs and choices. Call with no arguments for the workflows and models, workflow for a complete graph to edit, query to search nodes, and nodes for full input details.";
+export const inspectComfyInputSchema = z.object({
+  workflow: z.enum(workflowNames).optional().describe("Return this starter workflow."),
+  query: z.string().trim().min(1).max(80).optional().describe("Words in a node's name, category or output type."),
+  nodes: z.array(z.string().min(1).max(100)).max(12).optional().describe("Exact node names to describe."),
+});
+
+export const runComfyDescription =
+  "Run a ComfyUI workflow you wrote or edited, in API format. Return sprites as pixel_art from PixelArtFixSprite; they get variation badges. Return Ideogram pictures as concept_art; they get private image URLs. Problems with the graph are reported by node before anything is queued. Activate author-comfyui-workflows first.";
+export const runComfyInputSchema = z.object({
+  brief: z.string().trim().min(1).max(400).describe("What the picture shows, in a few plain words."),
+  workflow: z.record(z.string().min(1).max(60), z.object({
+    class_type: z.string().min(1).max(100),
+    inputs: z.record(z.string(), z.unknown()).default({}),
+  })).describe("Nodes by ID. Link an input to another node with [nodeId, outputSlot]."),
+  images: z.record(z.string().min(1).max(60), z.string().min(1)).optional()
+    .describe("Reference pictures by node ID. Each value is a variation badge, a private image URL from this chat, or attached for the picture the designer attached. Link to them as [id, 0]."),
+  outputs: z.array(z.object({
+    kind: z.enum(["pixel_art", "concept_art", "text"]),
+    node: z.string().min(1).max(60),
+    slot: z.number().int().min(0).max(20).default(0),
+  })).min(1).max(6).describe("The results to return."),
+});
+
+function starterWorkflow(name: WorkflowName): ComfyGraph {
+  if (name !== "flux3-pixel") {
+    const file = path.join(resolveSpellsourceSkillsDir(), "author-comfyui-workflows", "references", "workflows", name + ".json");
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  }
+  const graph = getPrompt({ positiveText: "Spellsource pixel art character sprite illustration of a brass owl librarian.", negativeText: "", seed: 42 });
+  for (const id of ["hash", "uris", "save", "report"]) delete graph[id];
+  return graph as ComfyGraph;
+}
+
+const MODEL_INPUTS = { diffusion_models: ["UNETLoader", "unet_name"], text_encoders: ["CLIPLoader", "clip_name"],
+  vae: ["VAELoader", "vae_name"], loras: ["LoraLoader", "lora_name"] } as const;
+
+function installedModels(catalogue: ComfyCatalogue) {
+  return Object.fromEntries(Object.entries(MODEL_INPUTS).map(([kind, [node, input]]) =>
+    [kind, inputChoices(catalogue[node]?.input?.required?.[input]) ?? []]));
+}
+
+function describeNode(name: string, info: ComfyNodeInfo) {
+  const describe = (inputs: Record<string, unknown[]> = {}) => Object.fromEntries(Object.entries(inputs).map(([key, spec]) => {
+    const choices = inputChoices(spec);
+    return [key, choices ? { choices: choices.slice(0, 80), default: (spec[1] as { default?: unknown } | undefined)?.default }
+      : spec[1] && Object.keys(spec[1]).length ? { type: spec[0], ...(spec[1] as object) } : { type: spec[0] }];
+  }));
+  return {
+    name, title: info.display_name, about: info.description || undefined, category: info.category,
+    required: describe(info.input?.required), optional: describe(info.input?.optional),
+    outputs: (info.output ?? []).map((type, slot) => ({ slot, type, name: info.output_name?.[slot] })),
+  };
+}
+
+export function inspectComfy(catalogue: ComfyCatalogue, raw: z.input<typeof inspectComfyInputSchema>) {
+  const { workflow, query, nodes } = inspectComfyInputSchema.parse(raw);
+  const usable = Object.entries(catalogue).filter(([name, info]) => nodeAllowed(name, info));
+  const result: Record<string, unknown> = {};
+  if (workflow) {
+    const graph = starterWorkflow(workflow);
+    const missing = checkGraph(graph, catalogue, workflow === "ideogram-4.6-edit" ? ["source"] : [], [...WORKFLOWS[workflow].outputs]);
+    Object.assign(result, { workflow: graph, outputs: WORKFLOWS[workflow].outputs, ...(missing.length ? { unavailable: missing } : {}) });
+  }
+  if (query) {
+    const words = query.toLowerCase().split(/\s+/);
+    const matches = usable.filter(([name, info]) => {
+      const text = [name, info.display_name, info.category, info.description, ...(info.output ?? [])].join(" ").toLowerCase();
+      return words.every(word => text.includes(word));
+    });
+    result.matches = matches.slice(0, 40).map(([name, info]) => ({ name, title: info.display_name, category: info.category, outputs: info.output }));
+    if (matches.length > 40) result.more = matches.length - 40;
+  }
+  if (nodes) {
+    result.nodes = nodes.map(name => {
+      const info = Object.hasOwn(catalogue, name) ? catalogue[name] : undefined;
+      return info && nodeAllowed(name, info) ? describeNode(name, info) : { name, unavailable: true };
+    });
+  }
+  if (!workflow && !query && !nodes) {
+    result.workflows = workflowNames.map(name => ({ name, about: WORKFLOWS[name].about }));
+    result.models = installedModels(catalogue);
+    result.nodeCount = usable.length;
+  }
+  return result;
+}
+
+/** Sprites are enlarged on a flat matte so each art pixel stays an 8x8 block. Other pictures keep their size. */
+export async function comfyReference(bytes: Buffer, sprite: boolean): Promise<string> {
+  const image = sharp(bytes, { limitInputPixels: 16_777_216 }).rotate();
+  const { width = 0, height = 0 } = await sharp(bytes, { limitInputPixels: 16_777_216 }).metadata();
+  const enlarge = sprite && width <= SPRITE_PIXELS && height <= SPRITE_PIXELS;
+  const png = await (enlarge
+    ? image.flatten({ background: "#ff00ff" }).resize(width * 8, height * 8, { kernel: "nearest" })
+    : image.flatten({ background: "#898589" }).resize({ width: REFERENCE_PIXELS, height: REFERENCE_PIXELS, fit: "inside", withoutEnlargement: true })
+  ).png().toBuffer();
+  return "data:image/png;base64," + png.toString("base64");
+}
+
+export interface ComfyPicture {
+  kind: "pixel_art" | "concept_art";
+  bytes: Buffer;
+  width: number;
+  height: number;
+  rankScore?: number;
+  /** A sprite whose background the fixer could not remove. */
+  opaque?: boolean;
+}
+
+export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalogue: ComfyCatalogue) {
+  const input = runComfyInputSchema.parse(raw);
+  const graph = input.workflow as ComfyGraph;
+  const problems = JSON.stringify(graph).length > GRAPH_BYTES ? ["The workflow is larger than 256 KB."]
+    : checkGraph(graph, catalogue, Object.keys(input.images ?? {}), input.outputs);
+  if (problems.length) throw new Error("The workflow did not run.\n" + problems.slice(0, 20).join("\n"));
+  return { ...input, graph };
+}
+
+export async function runComfyGraph(graph: ComfyGraph, images: Record<string, string>, outputs: ComfyOutput[], signal?: AbortSignal) {
+  const id = await submitComfyGraph(completeGraph(graph, images, outputs), signal);
+  const results = await waitForComfy(id, Date.now() + DEADLINE_MS, signal);
+  const pictures: ComfyPicture[] = [];
+  const texts: string[] = [];
+  for (const [index, { kind, node }] of outputs.entries()) {
+    const result = results[SERVER_NODE + index];
+    if (kind === "text") {
+      const text = result?.text;
+      texts.push(String(Array.isArray(text) ? text[0] : text ?? ""));
+      continue;
+    }
+    if (!result?.images?.length) throw new Error(`Output ${node} returned no picture.`);
+    const reports = pixelReports(results[SERVER_NODE + index + "_report"]);
+    for (const [position, file] of result.images.entries()) {
+      const bytes = await readComfyImage(file);
+      const picture = sharp(bytes);
+      const { width = 0, height = 0 } = await picture.metadata();
+      pictures.push({ kind, bytes, width, height, rankScore: reports[position]?.rank_score,
+        ...(kind === "pixel_art" && graph[node].inputs.background_source !== "none" && (await picture.stats()).isOpaque ? { opaque: true } : {}) });
+    }
+  }
+  return { id, pictures, texts };
+}

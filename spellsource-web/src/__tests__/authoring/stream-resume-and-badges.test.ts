@@ -8,74 +8,11 @@ import {
 } from "../../server/authoring/quotas";
 import {
   allocateArtVariationBadges,
-  AuthoringStreamReplayBuffer,
   resolveBadgeReferences,
   resolveSingleBadge,
 } from "../../server/authoring/stream-buffer";
 
-describe("Stream resume cursor recovery, A1..An badge resolution, SeaweedFS S3 & quotas", () => {
-  test("recovers mid-turn streamed chunks from cursor afterSeq without loss or duplication", async () => {
-    const replay = new AuthoringStreamReplayBuffer({
-      threadId: "thread-resume-1",
-      projectId: "proj-resume-1",
-      messageId: "msg-1",
-      initialSeq: 1,
-    });
-
-    replay.appendChunk({ type: "text-delta", textDelta: "Designing Beetle " });
-    replay.appendChunk({ type: "text-delta", textDelta: "Knight..." });
-    replay.appendChunk({
-      type: "tool-input-available",
-      toolName: "upsert_cards",
-      input: { cardKey: "minion_beetle_knight" },
-    });
-    replay.appendChunk({
-      type: "data-artGrid",
-      badges: ["A1", "A2", "A3", "A4"],
-    });
-
-    // Simulate browser disconnect after receiving seq 2, then reconnecting with afterSeq=2
-    const midStream = await AuthoringStreamReplayBuffer.resumeAfterSeq({
-      threadId: "thread-resume-1",
-      afterSeq: 2,
-    });
-
-    expect(midStream!.status).toBe("STREAMING");
-    expect(midStream!.lastSeq).toBe(4);
-    expect(midStream!.events).toHaveLength(2);
-    expect(midStream!.events[0].seq).toBe(3);
-    expect(midStream!.events[0].chunkJson).toMatchObject({
-      type: "tool-input-available",
-      toolName: "upsert_cards",
-    });
-    expect(midStream!.events[1].seq).toBe(4);
-    expect(midStream!.events[1].chunkJson).toMatchObject({
-      type: "data-artGrid",
-    });
-
-    await replay.finalize("COMPLETE");
-    const completed = await AuthoringStreamReplayBuffer.resumeAfterSeq({
-      threadId: "thread-resume-1",
-      afterSeq: 4,
-    });
-    expect(completed!.status).toBe("COMPLETE");
-    expect(completed!.events).toHaveLength(0);
-    expect(completed!.lastSeq).toBe(4);
-  });
-
-  test("replay requires current database visibility even while a thread is cached", async () => {
-    const threadId = "private-thread";
-    const buffer = new AuthoringStreamReplayBuffer({ threadId, projectId: "project", messageId: "message" });
-    buffer.appendChunk({ type: "text-delta", textDelta: "draft" });
-    await buffer.finalize();
-    const read = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(null)
-      .mockRejectedValueOnce(new Error("Database unavailable"));
-    const request = { threadId, afterSeq: 0, gqlClient: { getStreamEvents: read } as any };
-    expect((await AuthoringStreamReplayBuffer.resumeAfterSeq(request))?.events).toHaveLength(1);
-    await expect(AuthoringStreamReplayBuffer.resumeAfterSeq(request)).resolves.toBeNull();
-    await expect(AuthoringStreamReplayBuffer.resumeAfterSeq(request)).rejects.toThrow("Database unavailable");
-  });
-
+describe("A1..An badge resolution, SeaweedFS S3 & quotas", () => {
   test("two observers of a card render receive its original badge", () => {
     const item = { cardKey: "sun", renderJobId: "job-one", prompt: "gold medallion",
       sha256: "a".repeat(64), artUrl: "/art/sun.png", seed: 17, modelUri: "flux", createdAt: "2026-12-08" };

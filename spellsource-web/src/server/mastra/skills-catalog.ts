@@ -4,6 +4,7 @@ import matter from "gray-matter";
 
 export const SPELLSOURCE_SKILL_NAMES = [
   "author-card-code",
+  "author-comfyui-workflows",
   "author-particle-effects",
   "custom-mechanic-and-card",
   "live-playtest-and-rebalance",

@@ -1,3 +1,5 @@
+import { comfyCatalogue } from "../../comfy-client";
+import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { editorActions } from "../../../lib/besprited-operations";
 import sandboxRuntime from "../sandbox-runtime.json";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
@@ -20,7 +22,7 @@ import {
   setDocumentFootPivot,
   writeAsepriteDocument,
 } from "../../../lib/aseprite-codec";
-import { artModelUri, spriteMatte } from "../../../lib/art-prompt";
+import { artModelUri } from "../../../lib/art-prompt";
 import type {ArtworkChange} from "../artwork-consent";
 import {privateArtBytes, storePrivateArt, prepareAssignedArt} from "../art-proposals";
 import { assignCardArt, contentAddressedArtHash, latestCardArtProposals } from "../../../lib/assigned-card-art";
@@ -92,6 +94,11 @@ export interface SpellsourceToolCoreContext {
   onRevisionProduced?: (revisionId: string) => void;
 }
 
+export interface ToolRunOptions {
+  abortSignal?: AbortSignal;
+  onProgress?: (progress: { done: number; total: number }) => void;
+}
+
 export interface SpellsourceToolDescriptor<TInput = unknown, TStructured = Record<string, unknown>> {
   name: string;
   description: string;
@@ -99,7 +106,7 @@ export interface SpellsourceToolDescriptor<TInput = unknown, TStructured = Recor
   jsonSchema: Record<string, unknown>;
   execute: (
     input: TInput,
-    options?: { abortSignal?: AbortSignal }
+    options?: ToolRunOptions
   ) => Promise<SpellsourceToolOutput<TStructured>>;
 }
 
@@ -620,6 +627,14 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
     description: "Save a named palette, change its colors or preferred status, or list the signed-in designer’s palettes. Read the palette first to keep existing swatches across edits. Return palettes as a swatch widget.",
     zodSchema: authorPaletteInputSchema,
     jsonSchema: buildJsonSchema(authorPaletteInputSchema),
+  },
+  {
+    name: "inspect_comfy", description: inspectComfyDescription,
+    zodSchema: inspectComfyInputSchema, jsonSchema: buildJsonSchema(inspectComfyInputSchema),
+  },
+  {
+    name: "run_comfy_workflow", description: runComfyDescription,
+    zodSchema: runComfyInputSchema, jsonSchema: buildJsonSchema(runComfyInputSchema),
   },
   {
     name: "run_workspace_python", description: workspacePythonDescription,
@@ -1319,7 +1334,8 @@ export class SpellsourceToolCore {
     input: z.infer<typeof artVariationsInputSchema>,
     generationContext: GenerationContextJson,
     cardKey?: string,
-    reusePending = false
+    reusePending = false,
+    abortSignal?: AbortSignal
   ) {
     const view = this.ctx.dimetricView ? "2:1 dimetric" : input.view;
     const lease = await this.ctx.quotaManager.acquireLease(
@@ -1367,9 +1383,7 @@ export class SpellsourceToolCore {
         },
       });
 
-      const matte = input.backgroundSource === "border" && !enhanced.verbatim
-        ? spriteMatte(input.brief, paletteColors) : undefined;
-      const promptText = [enhanced.enhancedPrompt, matte && `The sprite stands alone on a flat ${matte.name} background with empty space on every side.`,
+      const promptText = [enhanced.enhancedPrompt,
         paletteColors.length ? "Palette: " + paletteColors.join(", ") : undefined].filter(Boolean).join(" ");
       const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
       const modelUri = artModelUri;
@@ -1377,7 +1391,6 @@ export class SpellsourceToolCore {
       const job = await submitArtPrompt(
         {
           positiveText: promptText,
-          backgroundHex: matte?.hex,
           negativeText: "",
           seed: String(baseSeed),
           batchSize: input.batchSize,
@@ -1389,6 +1402,7 @@ export class SpellsourceToolCore {
           projectId: this.ctx.projectId,
           userSub: this.ctx.userSub,
           timeoutMs: 30 * 60_000,
+          abortSignal,
         },
         reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined,
         style, bytes => storePrivateArt(this.ctx, bytes), privateProp
@@ -1482,8 +1496,65 @@ export class SpellsourceToolCore {
     return {summaryText: "Saved " + filename, structured: {kind: "data-savedArtwork", filename, url: artUrl}};
   }
 
+  async inspectComfy(raw: z.input<typeof inspectComfyInputSchema>): Promise<SpellsourceToolOutput> {
+    return { summaryText: "Image service details.", structured: inspectComfy(await comfyCatalogue(), raw) };
+  }
+
+  async runComfyWorkflow(raw: z.input<typeof runComfyInputSchema>, options?: ToolRunOptions): Promise<SpellsourceToolOutput> {
+    const { graph, images = {}, outputs, brief } = prepareComfyRun(raw, await comfyCatalogue());
+    const { generationContext } = await this.ctx.getHeadState();
+    const references = Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
+      if (reference === "attached") {
+        if (!this.ctx.attachedImageReference) throw new Error("The designer has not attached a picture.");
+        return [id, await comfyReference(Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64"), false)] as const;
+      }
+      const proposal = generationContext?.badges?.[reference.toUpperCase()];
+      const bytes = await privateArtBytes(this.ctx, proposal?.artUrl ?? reference)
+        ?? (proposal ? Buffer.from(await generatedArtBytes(proposal.sha256), "base64") : undefined);
+      if (!bytes?.length) throw new Error(`Image ${id}: choose a variation badge or a picture from this chat.`);
+      return [id, await comfyReference(bytes, Boolean(proposal))] as const;
+    })));
+
+    const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", outputs.length, true);
+    try {
+      const run = await runComfyGraph(graph, references, outputs, options?.abortSignal);
+      const models = Object.values(graph).flatMap(node => typeof node.inputs.unet_name === "string" ? [node.inputs.unet_name] : []);
+      const seed = Object.values(graph).map(node => node.inputs.seed ?? node.inputs.noise_seed).find(value => typeof value === "number");
+      const sprites: Omit<ArtVariationBadgeEntry, "badge">[] = [];
+      const urls: string[] = [];
+      const warnings: string[] = [];
+      for (const picture of run.pictures) {
+        const { sha256, artUrl } = await storePrivateArt(this.ctx, picture.bytes, picture.kind === "pixel_art" ? "generated-art.png" : "concept-art.png");
+        if (picture.kind === "concept_art") {
+          urls.push(artUrl);
+          continue;
+        }
+        if (picture.opaque) warnings.push("A sprite kept its background. Describe a flat background in a color the subject does not use.");
+        sprites.push({ sha256, artUrl, prompt: brief, seed: typeof seed === "number" ? seed : 0, renderJobId: run.id,
+          modelUri: models.some(model => model.startsWith("flux3")) ? artModelUri : models[0] ?? "", scale: 8,
+          width: picture.width, height: picture.height, rankScore: picture.rankScore, createdAt: new Date().toISOString() });
+      }
+      let items: ArtVariationBadgeEntry[] = [];
+      if (sprites.length) {
+        const series = await this.ctx.gqlClient.appendArtSeries(this.ctx.threadId, sprites);
+        await this.ctx.onGenerationContextUpdated(series.nextContext);
+        items = series.allocated;
+      }
+      await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, { userSub: this.ctx.userSub, projectId: this.ctx.projectId,
+        kind: "ART_GEN", modelOrQueue: models.join(", ").slice(0, 200), gpuImages: run.pictures.length, idempotencyKey: run.id });
+      return {
+        summaryText: [items.length && `Made pixel art ${items.map(item => item.badge).join(", ")}.`,
+          urls.length && `Made ${urls.length} concept ${urls.length === 1 ? "picture" : "pictures"}.`, ...new Set(warnings)].filter(Boolean).join(" "),
+        structured: { kind: "data-comfyArt", prompt: brief, items, urls, ...(run.texts.length ? { texts: run.texts } : {}) },
+      };
+    } finally {
+      await lease.release();
+    }
+  }
+
   async generateCardArtVariations(
-    rawInput: z.input<typeof artVariationsInputSchema>
+    rawInput: z.input<typeof artVariationsInputSchema>,
+    options?: ToolRunOptions
   ): Promise<SpellsourceToolOutput> {
     const input = artVariationsInputSchema.parse(rawInput);
     const { cardsMap, generationContext } = await this.ctx.getHeadState();
@@ -1508,7 +1579,7 @@ export class SpellsourceToolCore {
           referenceArtHash: reference?.sha256,
           backgroundSource: input.backgroundSource, modelUri: artModelUri,
           projection: input.view === "2:1 dimetric" ? "iso_2to1" : "orthogonal",
-          projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: 30 * 60_000,
+          projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: 30 * 60_000, abortSignal: options?.abortSignal,
         }, undefined, uploaded ? Buffer.from(uploaded.split(",")[1], "base64") : undefined, async bytes => {
           const {name} = await store.put("effect-concept.png", bytes);
           return {sha256: name.slice(0, 64), artUrl: uploadUrl(this.ctx.userSub, name)};
@@ -1531,7 +1602,7 @@ export class SpellsourceToolCore {
       const card = cardsMap?.[input.cardKey];
       if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
     }
-    const { structured, media } = await this.runArtSeriesInternal(input, generationContext);
+    const { structured, media } = await this.runArtSeriesInternal(input, generationContext, undefined, false, options?.abortSignal);
     return {
       summaryText: `Generated ${structured.items.length} pixel-art variation(s): ${structured.items
         .map((i) => i.badge)
@@ -1543,7 +1614,7 @@ export class SpellsourceToolCore {
 
   async generateCardSetArt(
     rawInput: z.input<typeof cardSetArtInputSchema>,
-    options?: { abortSignal?: AbortSignal }
+    options?: ToolRunOptions
   ): Promise<SpellsourceToolOutput<{ items: ArtVariationBadgeEntry[]; remainingCardKeys: string[]; error?: string }>> {
     const { cards, view, regenerate } = cardSetArtInputSchema.parse(rawInput);
     const { cardsMap, generationContext } = await this.ctx.getHeadState();
@@ -1563,6 +1634,7 @@ export class SpellsourceToolCore {
     const media: SpellsourceMediaAttachment[] = [];
 
     for (const [index, { cardKey, brief }] of cards.entries()) {
+      options?.onProgress?.({ done: index, total: cards.length });
       const prior = existing.get(cardKey);
       if (!regenerate && prior) {
         items.push(prior);
@@ -1590,11 +1662,13 @@ export class SpellsourceToolCore {
           },
           generationContext,
           cardKey,
-          !regenerate
+          !regenerate,
+          options?.abortSignal
         );
         items.push(...res.structured.items);
         media.push(...res.media);
       } catch (error) {
+        if (options?.abortSignal?.aborted) throw error;
         const errMsg = error instanceof Error ? error.message : String(error);
         const remainingCardKeys = cards.slice(index).map((c) => c.cardKey);
         return {
@@ -3119,6 +3193,16 @@ export class SpellsourceToolCore {
         execute: (input) => this.authorPalette(input),
       }),
       defineToolDescriptor({
+        name: "inspect_comfy", description: inspectComfyDescription,
+        zodSchema: inspectComfyInputSchema, jsonSchema: buildJsonSchema(inspectComfyInputSchema),
+        execute: input => this.inspectComfy(input),
+      }),
+      defineToolDescriptor({
+        name: "run_comfy_workflow", description: runComfyDescription,
+        zodSchema: runComfyInputSchema, jsonSchema: buildJsonSchema(runComfyInputSchema),
+        execute: (input, opts) => this.runComfyWorkflow(input, opts),
+      }),
+      defineToolDescriptor({
         name: "run_workspace_python", description: workspacePythonDescription,
         zodSchema: workspacePythonInput, jsonSchema: buildJsonSchema(workspacePythonInput),
         execute: input => this.runWorkspacePython(input),
@@ -3184,7 +3268,7 @@ export class SpellsourceToolCore {
           "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
         zodSchema: artVariationsInputSchema,
         jsonSchema: buildJsonSchema(artVariationsInputSchema),
-        execute: (input) => this.generateCardArtVariations(input),
+        execute: (input, opts) => this.generateCardArtVariations(input, opts),
       }),
       defineToolDescriptor({
         name: "generate_card_set_art",

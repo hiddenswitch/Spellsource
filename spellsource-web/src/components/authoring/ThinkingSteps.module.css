@@ -1,0 +1,21 @@
+.steps {margin:2px 0 8px;min-width:0;}
+.summary {display:inline-flex;align-items:center;gap:4px;max-width:100%;min-height:28px;padding:0;border:0;background:transparent;color:#bcbcbc;font:inherit;font-size:14px;line-height:1.5;text-align:start;}
+button.summary:hover {color:#eee;}
+.summary > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chevron {flex:none;width:14px;height:14px;transition:transform .15s;}
+.summary[aria-expanded=true] .chevron {transform:rotate(90deg);}
+.body {display:flex;flex-direction:column;gap:10px;margin:4px 0 4px 6px;padding-inline-start:14px;border-inline-start:1px solid #444;color:#bcbcbc;font-size:14px;min-width:0;}
+.thought {min-width:0;}
+.thought p,.thought ul,.thought ol {margin:0 0 6px;}
+.thought p,.thought li {color:#bcbcbc;}
+.thought strong {color:#dedede;font-weight:500;}
+.step {display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;min-width:0;}
+.step svg {flex:none;width:14px;height:14px;align-self:center;}
+.detail {flex:1 1 0;min-width:8ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#999;font-family:ui-monospace,monospace;font-size:12.5px;}
+.error {flex-basis:100%;padding-inline-start:22px;color:#f1a6a1;font-size:13px;overflow-wrap:anywhere;}
+.live {color:transparent;background:linear-gradient(90deg,#9a9a9a 35%,#fff 50%,#9a9a9a 65%) 100% 0 / 300% 100%;background-clip:text;-webkit-background-clip:text;animation:shimmer 2s linear infinite;}
+.elapsed {color:#bcbcbc;font-size:13px;font-variant-numeric:tabular-nums;}
+.outcome {display:flex;align-items:center;gap:6px;margin:6px 0 0;color:#bcbcbc;font-size:14px;}
+.outcome svg {width:15px;height:15px;color:#f1a6a1;flex:none;}
+@keyframes shimmer {to {background-position:0 0;}}
+@media (prefers-reduced-motion:reduce) {.live {animation:none;color:#dedede;background:none;} .chevron {transition:none;}}

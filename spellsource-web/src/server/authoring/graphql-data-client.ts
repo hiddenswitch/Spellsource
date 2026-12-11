@@ -1665,26 +1665,42 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
-  async getStreamEvents(threadId: string, afterSeq = 0): Promise<AuthoringStreamEventRecord[] | null> {
+  /** Row-level security decides. A missing conversation and a private one look the same. */
+  async canReadThread(threadId: string): Promise<boolean> {
+    try {
+      const data = await this.executeGraphQL<{ authoringChatThreadById: { id: string } | null }>(
+        `query CanReadAuthoringThread($threadId: UUID!) {
+          authoringChatThreadById(id: $threadId) { id }
+        }`,
+        { threadId }
+      );
+      return data.authoringChatThreadById !== null;
+    } catch (error) {
+      if (!this.canFallbackOffline(error)) throw error;
+      return getLocalTenantStore(this.auth.userSub).threads.has(threadId);
+    }
+  }
+
+  async getStreamEvents(threadId: string, afterSeq: number, messageId: string): Promise<AuthoringStreamEventRecord[] | null> {
     try {
       const data = await this.executeGraphQL<{
         authoringChatThreadById: { events: { nodes: AuthoringStreamEventRecord[] } } | null;
       }>(
-        `query GetAuthoringStreamEvents($threadId: UUID!, $afterSeq: Int!) {
+        `query GetAuthoringStreamEvents($threadId: UUID!, $afterSeq: Int!, $messageId: UUID!) {
           authoringChatThreadById(id: $threadId) {
-            events: authoringStreamEventsByThreadId(filter: { seq: { greaterThan: $afterSeq } }, orderBy: ID_ASC) {
+            events: authoringStreamEventsByThreadId(filter: { seq: { greaterThan: $afterSeq }, messageId: { equalTo: $messageId } }, orderBy: ID_ASC) {
               nodes { threadId projectId messageId seq chunkJson createdAt }
             }
           }
         }`,
-        { threadId, afterSeq }
+        { threadId, afterSeq, messageId }
       );
       return data.authoringChatThreadById?.events.nodes ?? null;
     } catch (error) {
       if (!this.canFallbackOffline(error)) throw error;
       const store = getLocalTenantStore(this.auth.userSub);
       if (!store.threads.has(threadId)) return null;
-      return (store.streamEventsByThread.get(threadId) ?? []).filter(ev => ev.seq > afterSeq);
+      return (store.streamEventsByThread.get(threadId) ?? []).filter(ev => ev.messageId === messageId && ev.seq > afterSeq);
     }
   }
 
