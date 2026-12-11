@@ -1427,8 +1427,9 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		int maxMana = spec.getInteger("maxMana", spec.getInteger("mana", 1));
-		int mana = spec.getInteger("mana", maxMana);
+		Integer requestedMana = spec.getInteger("mana");
+		int maxMana = Objects.requireNonNullElse(spec.getInteger("maxMana"), Objects.requireNonNullElse(requestedMana, 1));
+		int mana = Objects.requireNonNullElse(requestedMana, maxMana);
 		player.setMaxMana(maxMana);
 		player.setMana(mana);
 
