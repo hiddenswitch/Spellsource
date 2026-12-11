@@ -1,0 +1,2250 @@
+{
+ "BasicGuider": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL",
+     {}
+    ],
+    "conditioning": [
+     "CONDITIONING",
+     {}
+    ]
+   }
+  },
+  "output": [
+   "GUIDER"
+  ],
+  "output_name": [
+   "GUIDER"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Basic Guider",
+  "description": "",
+  "category": "model/sampling/guiders"
+ },
+ "CFGOverride": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL",
+     {}
+    ],
+    "cfg": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "min": 0.0,
+      "max": 100.0,
+      "step": 0.1,
+      "round": 0.01
+     }
+    ],
+    "start_percent": [
+     "FLOAT",
+     {
+      "default": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.001
+     }
+    ],
+    "end_percent": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.001
+     }
+    ]
+   },
+   "optional": {
+    "last_steps": [
+     "INT",
+     {
+      "tooltip": "Above 0, override the last N steps of the schedule instead of the percent range. Ideogram 4's presets run their last 3 (Quality), 2 (Default) or 1 (Turbo) steps at cfg 3.",
+      "default": 0,
+      "min": 0,
+      "max": 10000
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "output_name": [
+   "MODEL"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "CFG Override",
+  "description": "Override cfg to a fixed value over a [start, end] percent (sigma) range, or over the last N steps. With multiple overrides, the one nearest the sampler wins on overlap.",
+  "category": "model/sampling/guiders"
+ },
+ "CLIPLoader": {
+  "input": {
+   "required": {
+    "clip_name": [
+     [
+      "qwen3vl_4b_fp8_scaled.safetensors",
+      "qwen3vl_8b_int8_convrot.safetensors"
+     ]
+    ],
+    "type": [
+     [
+      "stable_diffusion",
+      "stable_cascade",
+      "sd3",
+      "stable_audio",
+      "mochi",
+      "ltxv",
+      "pixart",
+      "cosmos",
+      "lumina2",
+      "wan",
+      "hidream",
+      "chroma",
+      "ace",
+      "omnigen2",
+      "qwen_image",
+      "hunyuan_image",
+      "flux2",
+      "ovis",
+      "longcat_image",
+      "cogvideox",
+      "lens",
+      "pixeldit",
+      "ideogram4",
+      "boogu",
+      "krea2",
+      "joyimage",
+      "mage",
+      "minimax",
+      "yue2",
+      "flux3",
+      "moss_image",
+      "fibo2",
+      "magi2",
+      "pan2"
+     ]
+    ]
+   },
+   "optional": {
+    "device": [
+     [
+      "default",
+      "cpu"
+     ],
+     {
+      "advanced": true
+     }
+    ]
+   }
+  },
+  "output": [
+   "CLIP"
+  ],
+  "output_name": [
+   "CLIP"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "Load CLIP",
+  "description": "[Recipes]\n\nstable_diffusion: clip-l\nstable_cascade: clip-g\nsd3: t5 xxl/ clip-g / clip-l\nstable_audio: t5 base\nmochi: t5 xxl\ncogvideox: t5 xxl (226-token padding)\ncosmos: old t5 xxl\nlumina2: gemma 2 2B\nwan: umt5 xxl\n hidream: llama-3.1 (Recommend) or t5\nomnigen2: qwen vl 2.5 3B\njoyimage: qwen3-vl 8B\nlens: gpt-oss-20b\n pixeldit: gemma 2 2B elm\nideogram4: qwen3-vl 8B\nboogu: qwen3-vl 8B\nkrea2: qwen3-vl 4B\nmage: qwen3-vl 4B\nminimax: MiniMax H3 Qwen3-VL or Music3 Qwen/RVQ\nflux3: qwen3-vl 4B\nfibo2: qwen3-vl 4B",
+  "category": "advanced/loaders"
+ },
+ "CLIPTextEncode": {
+  "input": {
+   "required": {
+    "text": [
+     "STRING",
+     {
+      "multiline": true,
+      "dynamicPrompts": true,
+      "tooltip": "The text to be encoded."
+     }
+    ],
+    "clip": [
+     "CLIP",
+     {
+      "tooltip": "The CLIP model used for encoding the text."
+     }
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ],
+  "output_name": [
+   "CONDITIONING"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "CLIP Text Encode (Prompt)",
+  "description": "Encodes a text prompt using a CLIP model into an embedding that can be used to guide the diffusion model towards generating specific images.",
+  "category": "model/conditioning"
+ },
+ "ConditioningZeroOut": {
+  "input": {
+   "required": {
+    "conditioning": [
+     "CONDITIONING"
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ],
+  "output_name": [
+   "CONDITIONING"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "ConditioningZeroOut",
+  "description": "",
+  "category": "advanced/conditioning"
+ },
+ "DualModelGuider": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL",
+     {
+      "tooltip": "Model used for the positive (conditional) pass."
+     }
+    ],
+    "positive": [
+     "CONDITIONING",
+     {}
+    ],
+    "cfg": [
+     "FLOAT",
+     {
+      "default": 4.0,
+      "min": 0.0,
+      "max": 100.0,
+      "step": 0.1,
+      "round": 0.01
+     }
+    ]
+   },
+   "optional": {
+    "model_negative": [
+     "MODEL",
+     {
+      "tooltip": "Model used for the negative (unconditional) pass. Use the same model for ordinary CFG."
+     }
+    ],
+    "negative": [
+     "CONDITIONING",
+     {
+      "tooltip": "Negative conditioning run on the negative model. Leave unconnected for a text-free (image-only) unconditional pass."
+     }
+    ]
+   }
+  },
+  "output": [
+   "GUIDER"
+  ],
+  "output_name": [
+   "GUIDER"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Dual Model CFG Guider",
+  "description": "",
+  "category": "model/sampling/guiders"
+ },
+ "EmptyFlux2LatentImage": {
+  "input": {
+   "required": {
+    "width": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 16
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 16
+     }
+    ],
+    "batch_size": [
+     "INT",
+     {
+      "default": 1,
+      "min": 1,
+      "max": 4096
+     }
+    ]
+   }
+  },
+  "output": [
+   "LATENT"
+  ],
+  "output_name": [
+   "LATENT"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Empty Flux 2 Latent",
+  "description": "",
+  "category": "model/latent/flux"
+ },
+ "EvalPython_1_1": {
+  "input": {
+   "required": {
+    "pycode": [
+     "CODE_BLOCK_PYTHON",
+     {
+      "default": "\nprint(\"Hello World!\")\nreturn value0\n"
+     }
+    ]
+   },
+   "optional": {
+    "value0": [
+     "*",
+     {}
+    ]
+   }
+  },
+  "output": [
+   "*"
+  ],
+  "output_name": [
+   "item0"
+  ],
+  "output_node": false,
+  "python_module": "comfy_extras.nodes.nodes_eval",
+  "display_name": "Eval Python (1 in, 1 out)",
+  "description": "",
+  "category": "eval"
+ },
+ "GetImageSize": {
+  "input": {
+   "required": {
+    "image": [
+     "IMAGE",
+     {}
+    ]
+   }
+  },
+  "output": [
+   "INT",
+   "INT",
+   "INT"
+  ],
+  "output_name": [
+   "width",
+   "height",
+   "batch_size"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Get Image Size",
+  "description": "Returns the width, height, and batch size of the image.",
+  "category": "image"
+ },
+ "HashImage": {
+  "input": {
+   "required": {
+    "images": [
+     "IMAGE",
+     {}
+    ]
+   }
+  },
+  "output": [
+   "IMAGE_HASHES"
+  ],
+  "output_name": [
+   "IMAGE_HASHES"
+  ],
+  "output_node": false,
+  "python_module": "comfy_extras.nodes.nodes_open_api",
+  "display_name": "HashImage",
+  "description": "",
+  "category": "api/openapi"
+ },
+ "Ideogram46MagicPrompt": {
+  "input": {
+   "required": {
+    "clip": [
+     "CLIP",
+     {
+      "tooltip": "Qwen3-VL-8B with the magic prompt LoRA applied. Encode the caption with the text encoder without the LoRA."
+     }
+    ],
+    "prompt": [
+     "STRING",
+     {
+      "default": "",
+      "multiline": true,
+      "dynamicPrompts": true
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "default": 0,
+      "min": 0,
+      "max": 18446744073709551615,
+      "control_after_generate": true
+     }
+    ],
+    "max_length": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 2048,
+      "min": 1,
+      "max": 32768
+     }
+    ],
+    "temperature": [
+     "FLOAT",
+     {
+      "tooltip": "0 is greedy decoding. The defaults are the LoRA's sampling settings.",
+      "advanced": true,
+      "default": 0.7,
+      "min": 0.0,
+      "max": 2.0,
+      "step": 0.01
+     }
+    ],
+    "top_k": [
+     "INT",
+     {
+      "advanced": true,
+      "default": 20,
+      "min": 0,
+      "max": 1000
+     }
+    ],
+    "top_p": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.8,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01
+     }
+    ]
+   },
+   "optional": {
+    "width": [
+     "INT",
+     {
+      "tooltip": "Output size, only its aspect ratio is used and only without reference images. Without width and height the magic prompt picks the framing itself, so changing the output size doesn't rerun it.",
+      "forceInput": true,
+      "min": 16,
+      "max": 16384,
+      "step": 16
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "forceInput": true,
+      "min": 16,
+      "max": 16384,
+      "step": 16
+     }
+    ],
+    "images": [
+     "COMFY_AUTOGROW_V3",
+     {
+      "tooltip": "Reference images, the first is the image being edited. Same order as the ReferenceLatent chain.",
+      "template": {
+       "input": {
+        "required": {
+         "image": [
+          "IMAGE",
+          {}
+         ]
+        }
+       },
+       "names": [
+        "image1",
+        "image2",
+        "image3",
+        "image4",
+        "image5",
+        "image6",
+        "image7",
+        "image8",
+        "image9",
+        "image10",
+        "image11",
+        "image12",
+        "image13",
+        "image14",
+        "image15",
+        "image16",
+        "image17",
+        "image18",
+        "image19",
+        "image20",
+        "image21",
+        "image22",
+        "image23",
+        "image24",
+        "image25",
+        "image26",
+        "image27",
+        "image28",
+        "image29",
+        "image30",
+        "image31",
+        "image32",
+        "image33",
+        "image34",
+        "image35",
+        "image36",
+        "image37",
+        "image38",
+        "image39",
+        "image40",
+        "image41",
+        "image42",
+        "image43",
+        "image44",
+        "image45",
+        "image46",
+        "image47",
+        "image48",
+        "image49",
+        "image50"
+       ],
+       "min": 0
+      }
+     }
+    ]
+   }
+  },
+  "output": [
+   "STRING"
+  ],
+  "output_name": [
+   "caption"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Ideogram 4.6 Magic Prompt",
+  "description": "Expands a prompt into the JSON caption Ideogram 4.6 reads, prompted the way the magic prompt LoRA was trained. With reference images it writes an edit instruction caption.",
+  "category": "text"
+ },
+ "Ideogram46Snapback": {
+  "input": {
+   "required": {
+    "image": [
+     "IMAGE",
+     {
+      "tooltip": "The decoded edit."
+     }
+    ],
+    "reference": [
+     "IMAGE",
+     {
+      "tooltip": "The image being edited (the first reference)."
+     }
+    ],
+    "change_threshold": [
+     "FLOAT",
+     {
+      "tooltip": "Mean RGB difference (0-255), after blurring, from which a pixel counts as changed.",
+      "advanced": true,
+      "default": 15.0,
+      "min": 0.0,
+      "max": 255.0,
+      "step": 0.5
+     }
+    ],
+    "blur": [
+     "FLOAT",
+     {
+      "tooltip": "Gaussian sigma of the difference before the threshold.",
+      "advanced": true,
+      "default": 8.0,
+      "min": 0.0,
+      "max": 64.0,
+      "step": 0.5
+     }
+    ],
+    "feather": [
+     "FLOAT",
+     {
+      "tooltip": "Width in pixels of the blend from the changed areas to the reference.",
+      "advanced": true,
+      "default": 60.0,
+      "min": 0.0,
+      "max": 512.0,
+      "step": 1.0
+     }
+    ],
+    "shade_match": [
+     "BOOLEAN",
+     {
+      "tooltip": "Shift the edit's colors to match the reference just outside the changed areas.",
+      "advanced": true,
+      "default": true
+     }
+    ]
+   },
+   "optional": {
+    "mask": [
+     "MASK",
+     {
+      "tooltip": "Areas that always keep the edited pixels."
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE"
+  ],
+  "output_name": [
+   "IMAGE"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Ideogram 4.6 Snapback",
+  "description": "Restores the pixels an edit did not change from the reference, so they don't drift over repeated edits. An edit that changes the whole image only slightly, such as a subtle restyle, can be partly reverted. An image generated at the reference size floored to multiples of 32 is first resized back to the reference size; images of any other size pass through unchanged.",
+  "category": "image/postprocessing"
+ },
+ "Ideogram4Scheduler": {
+  "input": {
+   "required": {
+    "steps": [
+     "INT",
+     {
+      "default": 48,
+      "min": 1,
+      "max": 200
+     }
+    ],
+    "width": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 256,
+      "max": 8192,
+      "step": 16
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 256,
+      "max": 8192,
+      "step": 16
+     }
+    ],
+    "mu": [
+     "FLOAT",
+     {
+      "default": 0.0,
+      "min": -10.0,
+      "max": 10.0,
+      "step": 0.05
+     }
+    ],
+    "std": [
+     "FLOAT",
+     {
+      "default": 1.5,
+      "min": 0.1,
+      "max": 5.0,
+      "step": 0.05
+     }
+    ]
+   },
+   "optional": {
+    "alpha": [
+     "FLOAT",
+     {
+      "default": 0.5,
+      "min": 0.0,
+      "max": 2.0,
+      "step": 0.05
+     }
+    ],
+    "full_denoise": [
+     "BOOLEAN",
+     {
+      "tooltip": "End at sigma 0 instead of where the reference loop stops (1 - t_max, about 5.5e-4).",
+      "default": false
+     }
+    ]
+   }
+  },
+  "output": [
+   "SIGMAS"
+  ],
+  "output_name": [
+   "SIGMAS"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Ideogram 4 Scheduler",
+  "description": "",
+  "category": "model/sampling/schedulers"
+ },
+ "KSampler": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL",
+     {
+      "tooltip": "The model used for denoising the input latent."
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "default": 0,
+      "min": 0,
+      "max": 18446744073709551615,
+      "control_after_generate": true,
+      "tooltip": "The random seed used for creating the noise."
+     }
+    ],
+    "steps": [
+     "INT",
+     {
+      "default": 20,
+      "min": 1,
+      "max": 10000,
+      "tooltip": "The number of steps used in the denoising process."
+     }
+    ],
+    "cfg": [
+     "FLOAT",
+     {
+      "default": 8.0,
+      "min": 0.0,
+      "max": 100.0,
+      "step": 0.1,
+      "round": 0.01,
+      "tooltip": "The Classifier-Free Guidance scale balances creativity and adherence to the prompt. Higher values result in images more closely matching the prompt however too high values will negatively impact quality."
+     }
+    ],
+    "sampler_name": [
+     [
+      "euler",
+      "euler_cfg_pp",
+      "euler_ancestral",
+      "euler_ancestral_cfg_pp",
+      "heun",
+      "heunpp2",
+      "exp_heun_2_x0",
+      "exp_heun_2_x0_sde",
+      "dpm_2",
+      "dpm_2_ancestral",
+      "lms",
+      "dpm_fast",
+      "dpm_adaptive",
+      "dpmpp_2s_ancestral",
+      "dpmpp_2s_ancestral_cfg_pp",
+      "dpmpp_sde",
+      "dpmpp_sde_gpu",
+      "dpmpp_2m",
+      "dpmpp_2m_cfg_pp",
+      "dpmpp_2m_sde",
+      "dpmpp_2m_sde_gpu",
+      "dpmpp_2m_sde_heun",
+      "dpmpp_2m_sde_heun_gpu",
+      "dpmpp_3m_sde",
+      "dpmpp_3m_sde_gpu",
+      "ddpm",
+      "lcm",
+      "ipndm",
+      "ipndm_v",
+      "deis",
+      "cfgpp_ud10_ab",
+      "res_multistep",
+      "res_multistep_cfg_pp",
+      "res_multistep_ancestral",
+      "res_multistep_ancestral_cfg_pp",
+      "gradient_estimation",
+      "gradient_estimation_cfg_pp",
+      "er_sde",
+      "seeds_2",
+      "seeds_3",
+      "sa_solver",
+      "sa_solver_pece",
+      "uni_pc_flow",
+      "ddim",
+      "uni_pc",
+      "uni_pc_bh2"
+     ],
+     {
+      "tooltip": "The algorithm used when sampling, this can affect the quality, speed, and style of the generated output."
+     }
+    ],
+    "scheduler": [
+     [
+      "simple",
+      "sgm_uniform",
+      "karras",
+      "exponential",
+      "ddim_uniform",
+      "beta",
+      "normal",
+      "linear_quadratic",
+      "kl_optimal",
+      "flow_unipc"
+     ],
+     {
+      "tooltip": "The scheduler controls how noise is gradually removed to form the image."
+     }
+    ],
+    "positive": [
+     "CONDITIONING",
+     {
+      "tooltip": "The conditioning describing the attributes you want to include in the image."
+     }
+    ],
+    "negative": [
+     "CONDITIONING",
+     {
+      "tooltip": "The conditioning describing the attributes you want to exclude from the image."
+     }
+    ],
+    "latent_image": [
+     "LATENT",
+     {
+      "tooltip": "The latent image to denoise."
+     }
+    ],
+    "denoise": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.01,
+      "tooltip": "The amount of denoising applied, lower values will maintain the structure of the initial image allowing for image to image sampling."
+     }
+    ]
+   }
+  },
+  "output": [
+   "LATENT"
+  ],
+  "output_name": [
+   "LATENT"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "KSampler",
+  "description": "Uses the provided model, positive and negative conditioning to denoise the latent image.",
+  "category": "model/sampling"
+ },
+ "KSamplerSelect": {
+  "input": {
+   "required": {
+    "sampler_name": [
+     "COMBO",
+     {
+      "multiselect": false,
+      "options": [
+       "euler",
+       "euler_cfg_pp",
+       "euler_ancestral",
+       "euler_ancestral_cfg_pp",
+       "heun",
+       "heunpp2",
+       "exp_heun_2_x0",
+       "exp_heun_2_x0_sde",
+       "dpm_2",
+       "dpm_2_ancestral",
+       "lms",
+       "dpm_fast",
+       "dpm_adaptive",
+       "dpmpp_2s_ancestral",
+       "dpmpp_2s_ancestral_cfg_pp",
+       "dpmpp_sde",
+       "dpmpp_sde_gpu",
+       "dpmpp_2m",
+       "dpmpp_2m_cfg_pp",
+       "dpmpp_2m_sde",
+       "dpmpp_2m_sde_gpu",
+       "dpmpp_2m_sde_heun",
+       "dpmpp_2m_sde_heun_gpu",
+       "dpmpp_3m_sde",
+       "dpmpp_3m_sde_gpu",
+       "ddpm",
+       "lcm",
+       "ipndm",
+       "ipndm_v",
+       "deis",
+       "cfgpp_ud10_ab",
+       "res_multistep",
+       "res_multistep_cfg_pp",
+       "res_multistep_ancestral",
+       "res_multistep_ancestral_cfg_pp",
+       "gradient_estimation",
+       "gradient_estimation_cfg_pp",
+       "er_sde",
+       "seeds_2",
+       "seeds_3",
+       "sa_solver",
+       "sa_solver_pece",
+       "uni_pc_flow",
+       "ddim",
+       "uni_pc",
+       "uni_pc_bh2"
+      ]
+     }
+    ]
+   }
+  },
+  "output": [
+   "SAMPLER"
+  ],
+  "output_name": [
+   "SAMPLER"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "KSamplerSelect",
+  "description": "",
+  "category": "model/sampling/samplers"
+ },
+ "LoadImageFromURL": {
+  "input": {
+   "required": {
+    "value": [
+     "STRING",
+     {
+      "default": ""
+     }
+    ]
+   },
+   "optional": {
+    "default_if_empty": [
+     "IMAGE"
+    ],
+    "alpha_is_transparency": [
+     "BOOLEAN",
+     {
+      "default": false
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "MASK"
+  ],
+  "output_name": [
+   "IMAGE",
+   "MASK"
+  ],
+  "output_node": false,
+  "python_module": "comfy_extras.nodes.nodes_open_api",
+  "display_name": "LoadImageFromURL",
+  "description": "",
+  "category": "api/openapi"
+ },
+ "LoadImageOutput": {
+  "input": {
+   "required": {
+    "image": [
+     "COMBO",
+     {
+      "image_upload": true,
+      "image_folder": "output",
+      "remote": {
+       "route": "/internal/files/output",
+       "refresh_button": true,
+       "control_after_refresh": "first"
+      }
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "MASK"
+  ],
+  "output_name": [
+   "IMAGE",
+   "MASK"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "Load Image (from Outputs)",
+  "description": "Load an image from the output folder. When the refresh button is clicked, the node will update the image list and automatically select the first image, allowing for easy iteration.",
+  "category": "image"
+ },
+ "LoraLoader": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL",
+     {
+      "tooltip": "The diffusion model the LoRA will be applied to."
+     }
+    ],
+    "clip": [
+     "CLIP",
+     {
+      "tooltip": "The CLIP model the LoRA will be applied to."
+     }
+    ],
+    "lora_name": [
+     [
+      "flux3-pixel-v56.safetensors",
+      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+     ],
+     {
+      "tooltip": "The name of the LoRA."
+     }
+    ],
+    "strength_model": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "min": -100.0,
+      "max": 100.0,
+      "step": 0.01,
+      "tooltip": "How strongly to modify the diffusion model. This value can be negative."
+     }
+    ],
+    "strength_clip": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "min": -100.0,
+      "max": 100.0,
+      "step": 0.01,
+      "tooltip": "How strongly to modify the CLIP model. This value can be negative."
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL",
+   "CLIP"
+  ],
+  "output_name": [
+   "MODEL",
+   "CLIP"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "Load LoRA (Model and CLIP)",
+  "description": "This LoRA loader is used to modify both diffusion and CLIP models, altering the way in which latents are denoised such as applying styles. Multiple LoRA nodes can be linked together.",
+  "category": "model/loaders"
+ },
+ "LoraLoaderModelOnly": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "lora_name": [
+     [
+      "flux3-pixel-v56.safetensors",
+      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+     ]
+    ],
+    "strength_model": [
+     "FLOAT",
+     {
+      "default": 1.0,
+      "min": -100.0,
+      "max": 100.0,
+      "step": 0.01
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "output_name": [
+   "MODEL"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "Load LoRA",
+  "description": "This LoRAs loader is used to modify the diffusion model, altering the way in which latents are denoised such as applying styles. Multiple LoRA nodes can be linked together.",
+  "category": "model/loaders"
+ },
+ "OpenAILanguageModelLoader": {
+  "input": {
+   "required": {
+    "model": [
+     [
+      "gpt-4o",
+      "gpt-4o-mini",
+      "gpt-4-turbo",
+      "gpt-4",
+      "gpt-3.5-turbo"
+     ],
+     {
+      "default": "gpt-3.5-turbo"
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "output_name": [
+   "language model"
+  ],
+  "output_node": false,
+  "python_module": "comfy_extras.nodes.nodes_openai",
+  "display_name": "OpenAILanguageModelLoader",
+  "description": "",
+  "category": "openai"
+ },
+ "OpenModelState": {
+  "input": {
+   "required": {
+    "filename": [
+     "STRING",
+     {
+      "default": "ComfyUI",
+      "multiline": false
+     }
+    ],
+    "mode": [
+     "COMBO",
+     {
+      "tooltip": "load state continues an existing state or starts empty if missing. create state always starts empty and overwrites the existing state if any.",
+      "default": "load state",
+      "multiselect": false,
+      "options": [
+       "load state",
+       "create state"
+      ]
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL_STATE"
+  ],
+  "output_name": [
+   "model_state"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Load or Create Model State",
+  "description": "Loads a model state from models/model_states, or starts a new state.",
+  "category": "model_state"
+ },
+ "Painter": {
+  "input": {
+   "required": {
+    "mask": [
+     "STRING",
+     {
+      "widgetType": "PAINTER",
+      "image_upload": true,
+      "default": "",
+      "socketless": true,
+      "multiline": false
+     }
+    ],
+    "width": [
+     "INT",
+     {
+      "hidden": true,
+      "default": 512,
+      "socketless": true,
+      "min": 64,
+      "max": 4096,
+      "step": 64
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "hidden": true,
+      "default": 512,
+      "socketless": true,
+      "min": 64,
+      "max": 4096,
+      "step": 64
+     }
+    ],
+    "bg_color": [
+     "COLOR",
+     {
+      "default": "#000000",
+      "socketless": true
+     }
+    ]
+   },
+   "optional": {
+    "image": [
+     "IMAGE",
+     {
+      "tooltip": "Optional base image to paint over"
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "MASK"
+  ],
+  "output_name": [
+   "IMAGE",
+   "MASK"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Painter",
+  "description": "",
+  "category": "image"
+ },
+ "PixelArtFixSprite": {
+  "input": {
+   "required": {
+    "image": [
+     "IMAGE"
+    ],
+    "scale": [
+     "INT",
+     {
+      "default": 8,
+      "min": 0,
+      "max": 64
+     }
+    ],
+    "background_source": [
+     [
+      "border",
+      "rect",
+      "none"
+     ],
+     {
+      "default": "border"
+     }
+    ],
+    "background_hex": [
+     "STRING",
+     {
+      "default": ""
+     }
+    ],
+    "alpha_mode": [
+     [
+      "auto",
+      "rgba",
+      "rgb"
+     ],
+     {
+      "default": "auto"
+     }
+    ],
+    "palette": [
+     "STRING",
+     {
+      "default": "drawn:0.02"
+     }
+    ],
+    "upscale_factor": [
+     "INT",
+     {
+      "default": 8,
+      "min": 1,
+      "max": 32
+     }
+    ],
+    "spec": [
+     [
+      "outline_context",
+      "spellsource",
+      "spellsource_outline_validity",
+      "spellsource_structure",
+      "spellsource_typicality"
+     ],
+     {
+      "default": "spellsource"
+     }
+    ],
+    "projection": [
+     [
+      "orthogonal",
+      "iso_2to1"
+     ],
+     {
+      "default": "orthogonal"
+     }
+    ]
+   },
+   "optional": {
+    "grid_method": [
+     [
+      "measured-ppa",
+      "measured",
+      "nominal",
+      "nominal0"
+     ],
+     {
+      "default": "measured-ppa"
+     }
+    ],
+    "reject_degenerate": [
+     "BOOLEAN",
+     {
+      "default": false
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "IMAGE",
+   "STRING"
+  ],
+  "output_name": [
+   "native_image",
+   "preview_image",
+   "report_json"
+  ],
+  "output_node": false,
+  "python_module": "pixel_art.adapters.comfyui",
+  "display_name": "Pixel Art: Fix & Snap Sprite (1x RGBA)",
+  "description": "",
+  "category": "pixel_art"
+ },
+ "PixelArtSnapAndKeySprite": {
+  "input": {
+   "required": {
+    "image": [
+     "IMAGE"
+    ],
+    "scale": [
+     "INT",
+     {
+      "default": 8,
+      "min": 0,
+      "max": 64
+     }
+    ],
+    "background_source": [
+     [
+      "border",
+      "rect",
+      "none"
+     ],
+     {
+      "default": "border"
+     }
+    ],
+    "background_hex": [
+     "STRING",
+     {
+      "default": ""
+     }
+    ],
+    "alpha_mode": [
+     [
+      "auto",
+      "rgba",
+      "rgb"
+     ],
+     {
+      "default": "auto"
+     }
+    ],
+    "palette": [
+     "STRING",
+     {
+      "default": "drawn:0.02"
+     }
+    ],
+    "upscale_factor": [
+     "INT",
+     {
+      "default": 8,
+      "min": 1,
+      "max": 32
+     }
+    ],
+    "spec": [
+     [
+      "outline_context",
+      "spellsource",
+      "spellsource_outline_validity",
+      "spellsource_structure",
+      "spellsource_typicality"
+     ],
+     {
+      "default": "spellsource"
+     }
+    ],
+    "projection": [
+     [
+      "orthogonal",
+      "iso_2to1"
+     ],
+     {
+      "default": "orthogonal"
+     }
+    ]
+   },
+   "optional": {
+    "grid_method": [
+     [
+      "measured-ppa",
+      "measured",
+      "nominal",
+      "nominal0"
+     ],
+     {
+      "default": "measured-ppa"
+     }
+    ],
+    "reject_degenerate": [
+     "BOOLEAN",
+     {
+      "default": false
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "IMAGE",
+   "STRING"
+  ],
+  "output_name": [
+   "native_image",
+   "preview_image",
+   "report_json"
+  ],
+  "output_node": false,
+  "python_module": "pixel_art.adapters.comfyui",
+  "display_name": "Pixel Art: Snap & Key Sprite (1x RGBA)",
+  "description": "",
+  "category": "pixel_art"
+ },
+ "PreviewAny": {
+  "input": {
+   "required": {
+    "source": [
+     "*",
+     {}
+    ]
+   }
+  },
+  "output": [
+   "STRING"
+  ],
+  "output_name": [
+   "STRING"
+  ],
+  "output_node": true,
+  "python_module": "comfy_extras.nodes.nodes_preview_any",
+  "display_name": "Preview as Text",
+  "description": "Preview any input value as text.",
+  "category": "utilities"
+ },
+ "RandomNoise": {
+  "input": {
+   "required": {
+    "noise_seed": [
+     "INT",
+     {
+      "default": 0,
+      "min": 0,
+      "max": 18446744073709551615,
+      "control_after_generate": true
+     }
+    ]
+   }
+  },
+  "output": [
+   "NOISE"
+  ],
+  "output_name": [
+   "NOISE"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "RandomNoise",
+  "description": "",
+  "category": "model/sampling/noise"
+ },
+ "ReferenceMultiLatent": {
+  "input": {
+   "required": {
+    "positive": [
+     "CONDITIONING",
+     {}
+    ],
+    "resolution": [
+     "COMFY_DYNAMICCOMBO_V3",
+     {
+      "options": [
+       {
+        "key": "keep resolution",
+        "inputs": {
+         "required": {}
+        }
+       },
+       {
+        "key": "resize",
+        "inputs": {
+         "required": {
+          "megapixels": [
+           "FLOAT",
+           {
+            "tooltip": "Target size of each reference image, preserving aspect ratio. 1.0 is about 1024 x 1024 pixels.",
+            "default": 1.0,
+            "min": 0.01,
+            "max": 16.0,
+            "step": 0.01
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "optional": {
+    "negative": [
+     "CONDITIONING",
+     {}
+    ],
+    "vae": [
+     "VAE",
+     {
+      "tooltip": "Reference images are ignored when no VAE is connected."
+     }
+    ],
+    "images": [
+     "COMFY_AUTOGROW_V3",
+     {
+      "template": {
+       "input": {
+        "required": {},
+        "optional": {
+         "image": [
+          "IMAGE",
+          {}
+         ]
+        }
+       },
+       "prefix": "image",
+       "min": 1,
+       "max": 100
+      }
+     }
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "output_name": [
+   "positive",
+   "negative",
+   "empty_latent"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Set Reference Multi Latent",
+  "description": "Encodes reference images and appends their latents to positive and optional negative conditioning for edit models.",
+  "category": "model/conditioning"
+ },
+ "ResizeImageMaskNode": {
+  "input": {
+   "required": {
+    "input": [
+     "COMFY_MATCHTYPE_V3",
+     {
+      "template": {
+       "template_id": "input_type",
+       "allowed_types": "IMAGE,MASK"
+      }
+     }
+    ],
+    "resize_type": [
+     "COMFY_DYNAMICCOMBO_V3",
+     {
+      "tooltip": "Select how to resize: by exact dimensions, scale factor, matching another image, etc.",
+      "options": [
+       {
+        "key": "scale dimensions",
+        "inputs": {
+         "required": {
+          "width": [
+           "INT",
+           {
+            "tooltip": "Target width in pixels. Set to 0 to auto-calculate from height while preserving aspect ratio.",
+            "default": 512,
+            "min": 0,
+            "max": 16384,
+            "step": 1
+           }
+          ],
+          "height": [
+           "INT",
+           {
+            "tooltip": "Target height in pixels. Set to 0 to auto-calculate from width while preserving aspect ratio.",
+            "default": 512,
+            "min": 0,
+            "max": 16384,
+            "step": 1
+           }
+          ],
+          "crop": [
+           "COMBO",
+           {
+            "tooltip": "How to handle aspect ratio mismatch: 'disabled' stretches to fit, 'center' crops to maintain aspect ratio.",
+            "default": "center",
+            "multiselect": false,
+            "options": [
+             "disabled",
+             "center"
+            ]
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "scale by multiplier",
+        "inputs": {
+         "required": {
+          "multiplier": [
+           "FLOAT",
+           {
+            "tooltip": "Scale factor (e.g., 2.0 doubles size, 0.5 halves size).",
+            "default": 1.0,
+            "min": 0.01,
+            "max": 100.0,
+            "step": 0.01
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "scale longer dimension",
+        "inputs": {
+         "required": {
+          "longer_size": [
+           "INT",
+           {
+            "tooltip": "The longer edge will be resized to this value. Aspect ratio is preserved.",
+            "default": 512,
+            "min": 0,
+            "max": 16384,
+            "step": 1
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "scale shorter dimension",
+        "inputs": {
+         "required": {
+          "shorter_size": [
+           "INT",
+           {
+            "tooltip": "The shorter edge will be resized to this value. Aspect ratio is preserved.",
+            "default": 512,
+            "min": 0,
+            "max": 16384,
+            "step": 1
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "scale width",
+        "inputs": {
+         "required": {
+          "width": [
+           "INT",
+           {
+            "tooltip": "Target width in pixels. Height auto-adjusts to preserve aspect ratio.",
+            "default": 512,
+            "min": 0,
+            "max": 16384,
+            "step": 1
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "scale height",
+        "inputs": {
+         "required": {
+          "height": [
+           "INT",
+           {
+            "tooltip": "Target height in pixels. Width auto-adjusts to preserve aspect ratio.",
+            "default": 512,
+            "min": 0,
+            "max": 16384,
+            "step": 1
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "scale total pixels",
+        "inputs": {
+         "required": {
+          "megapixels": [
+           "FLOAT",
+           {
+            "tooltip": "Target total megapixels (e.g., 1.0 \u2248 1024\u00d71024). Aspect ratio is preserved.",
+            "default": 1.0,
+            "min": 0.01,
+            "max": 16.0,
+            "step": 0.01
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "match size",
+        "inputs": {
+         "required": {
+          "match": [
+           "IMAGE,MASK",
+           {
+            "tooltip": "Resize input to match the dimensions of this reference image or mask."
+           }
+          ],
+          "crop": [
+           "COMBO",
+           {
+            "tooltip": "How to handle aspect ratio mismatch: 'disabled' stretches to fit, 'center' crops to maintain aspect ratio.",
+            "default": "center",
+            "multiselect": false,
+            "options": [
+             "disabled",
+             "center"
+            ]
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "scale to multiple",
+        "inputs": {
+         "required": {
+          "multiple": [
+           "INT",
+           {
+            "tooltip": "Resize so width and height are divisible by this number. Useful for latent alignment (e.g., 8 or 64).",
+            "default": 8,
+            "min": 1,
+            "max": 16384,
+            "step": 1
+           }
+          ]
+         }
+        }
+       },
+       {
+        "key": "stretch to multiple",
+        "inputs": {
+         "required": {
+          "multiple": [
+           "INT",
+           {
+            "tooltip": "Resize down to the nearest width and height divisible by this number, stretching slightly instead of cropping so the whole image is kept.",
+            "default": 8,
+            "min": 1,
+            "max": 16384,
+            "step": 1
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "scale_method": [
+     "COMBO",
+     {
+      "tooltip": "Interpolation algorithm. 'area' is best for downscaling, 'lanczos' for upscaling, 'nearest-exact' for pixel art.",
+      "default": "area",
+      "multiselect": false,
+      "options": [
+       "nearest-exact",
+       "bilinear",
+       "area",
+       "bicubic",
+       "lanczos"
+      ]
+     }
+    ]
+   }
+  },
+  "output": [
+   "COMFY_MATCHTYPE_V3"
+  ],
+  "output_name": [
+   "resized"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Resize Image/Mask",
+  "description": "Resize an image or mask using various scaling methods.",
+  "category": "image/transform"
+ },
+ "ResolutionSelector": {
+  "input": {
+   "required": {
+    "aspect_ratio": [
+     "COMBO",
+     {
+      "tooltip": "The aspect ratio for the output dimensions.",
+      "default": "1:1 (Square)",
+      "multiselect": false,
+      "options": [
+       "1:1 (Square)",
+       "2:3 (Portrait Photo)",
+       "3:2 (Photo)",
+       "3:4 (Portrait Standard)",
+       "4:3 (Standard)",
+       "9:16 (Portrait Widescreen)",
+       "16:9 (Widescreen)",
+       "21:9 (Ultrawide)"
+      ]
+     }
+    ],
+    "megapixels": [
+     "FLOAT",
+     {
+      "tooltip": "Target total megapixels. 1.0 MP \u2248 1024x1024 for square.",
+      "default": 1.0,
+      "min": 0.1,
+      "max": 16.0,
+      "step": 0.01
+     }
+    ],
+    "multiple": [
+     "INT",
+     {
+      "tooltip": "Nearest multiple of the result to set the selected resolution to.",
+      "advanced": true,
+      "default": 8,
+      "min": 8,
+      "max": 128,
+      "step": 4
+     }
+    ]
+   },
+   "optional": {
+    "preview": [
+     "RESOLUTION_PREVIEW",
+     {
+      "tooltip": "Live preview of the calculated output resolution.",
+      "socketless": true,
+      "ratio_widget": "aspect_ratio",
+      "megapixels_widget": "megapixels",
+      "multiple_widget": "multiple"
+     }
+    ]
+   }
+  },
+  "output": [
+   "INT",
+   "INT"
+  ],
+  "output_name": [
+   "width",
+   "height"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "Resolution Selector",
+  "description": "Calculate width and height from aspect ratio and megapixel target. Useful for setting up Empty Latent Image dimensions.",
+  "category": "utilities"
+ },
+ "SamplerCustomAdvanced": {
+  "input": {
+   "required": {
+    "noise": [
+     "NOISE",
+     {}
+    ],
+    "guider": [
+     "GUIDER",
+     {}
+    ],
+    "sampler": [
+     "SAMPLER",
+     {}
+    ],
+    "sigmas": [
+     "SIGMAS",
+     {}
+    ],
+    "latent_image": [
+     "LATENT",
+     {}
+    ]
+   }
+  },
+  "output": [
+   "LATENT",
+   "LATENT"
+  ],
+  "output_name": [
+   "output",
+   "denoised_output"
+  ],
+  "output_node": false,
+  "python_module": ".",
+  "display_name": "SamplerCustomAdvanced",
+  "description": "",
+  "category": "model/sampling/custom"
+ },
+ "SaveImage": {
+  "input": {
+   "required": {
+    "images": [
+     "IMAGE",
+     {
+      "tooltip": "The images to save."
+     }
+    ],
+    "filename_prefix": [
+     "STRING",
+     {
+      "default": "ComfyUI",
+      "tooltip": "The prefix for the file to save. This may include formatting information such as %date:yyyy-MM-dd% or %Empty Latent Image.width% to include values from nodes."
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE"
+  ],
+  "output_name": [
+   "images"
+  ],
+  "output_node": true,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "Save Image",
+  "description": "Saves the input images to your ComfyUI output directory.",
+  "category": "image"
+ },
+ "SaveImagesResponse": {
+  "input": {
+   "required": {
+    "images": [
+     "IMAGE"
+    ],
+    "uris": [
+     "URIS"
+    ],
+    "pil_save_format": [
+     "STRING",
+     {
+      "default": "png"
+     }
+    ]
+   },
+   "optional": {
+    "exif": [
+     "EXIF",
+     {}
+    ],
+    "metadata_uris": [
+     "URIS",
+     {}
+    ],
+    "local_uris": [
+     "URIS",
+     {}
+    ],
+    "bits": [
+     [
+      8,
+      16
+     ],
+     {}
+    ],
+    "name": [
+     "STRING",
+     {}
+    ],
+    "title": [
+     "STRING",
+     {
+      "default": ""
+     }
+    ],
+    "description": [
+     "STRING",
+     {
+      "default": "",
+      "multiline": true
+     }
+    ],
+    "__required": [
+     "BOOLEAN",
+     {
+      "default": true
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE_RESULT"
+  ],
+  "output_name": [
+   "IMAGE_RESULT"
+  ],
+  "output_node": true,
+  "python_module": "comfy_extras.nodes.nodes_open_api",
+  "display_name": "SaveImagesResponse",
+  "description": "",
+  "category": "api/openapi"
+ },
+ "StringFormat": {
+  "input": {
+   "required": {},
+   "optional": {
+    "value0": [
+     "*",
+     {
+      "default": "",
+      "forceInput": true
+     }
+    ],
+    "value1": [
+     "*",
+     {
+      "default": "",
+      "forceInput": true
+     }
+    ],
+    "value2": [
+     "*",
+     {
+      "default": "",
+      "forceInput": true
+     }
+    ],
+    "value3": [
+     "*",
+     {
+      "default": "",
+      "forceInput": true
+     }
+    ],
+    "value4": [
+     "*",
+     {
+      "default": "",
+      "forceInput": true
+     }
+    ],
+    "format": [
+     "STRING",
+     {
+      "default": "{}",
+      "multiline": true
+     }
+    ]
+   }
+  },
+  "output": [
+   "STRING"
+  ],
+  "output_name": [
+   "STRING"
+  ],
+  "output_node": false,
+  "python_module": "comfy_extras.nodes.nodes_strings",
+  "display_name": "Format Text",
+  "description": "",
+  "category": "strings"
+ },
+ "UNETLoader": {
+  "input": {
+   "required": {
+    "unet_name": [
+     [
+      "flux3-image-klein-int8-convrot.safetensors",
+      "ideogram4_int8_convrot.safetensors",
+      "ideogram4_unconditional_int8_convrot.safetensors",
+      "ideogram_4.6_int8_convrot.safetensors"
+     ]
+    ],
+    "weight_dtype": [
+     [
+      "default",
+      "fp8_e4m3fn",
+      "fp8_e5m2",
+      "fp8_e4m3fn_fast"
+     ],
+     {
+      "advanced": true
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "output_name": [
+   "MODEL"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "Load Diffusion Model",
+  "description": "",
+  "category": "advanced/loaders"
+ },
+ "UriFormat": {
+  "input": {
+   "required": {
+    "uri_template": [
+     "STRING",
+     {
+      "default": "{output}/{uuid4}_{batch_index:05d}.png"
+     }
+    ],
+    "metadata_uri_extension": [
+     "STRING",
+     {
+      "default": ".json"
+     }
+    ],
+    "image_hash_format_name": [
+     "STRING",
+     {
+      "default": "image_hash"
+     }
+    ],
+    "uuid_format_name": [
+     "STRING",
+     {
+      "default": "uuid4"
+     }
+    ],
+    "batch_index_format_name": [
+     "STRING",
+     {
+      "default": "batch_index"
+     }
+    ],
+    "output_dir_format_name": [
+     "STRING",
+     {
+      "default": "output"
+     }
+    ]
+   },
+   "optional": {
+    "images": [
+     "IMAGE",
+     {}
+    ],
+    "image_hashes": [
+     "IMAGE_HASHES",
+     {}
+    ]
+   }
+  },
+  "output": [
+   "URIS",
+   "URIS"
+  ],
+  "output_name": [
+   "URIS (FILES)",
+   "URIS (META)"
+  ],
+  "output_node": false,
+  "python_module": "comfy_extras.nodes.nodes_open_api",
+  "display_name": "UriFormat",
+  "description": "",
+  "category": "api/openapi"
+ },
+ "VAEDecode": {
+  "input": {
+   "required": {
+    "samples": [
+     "LATENT",
+     {
+      "tooltip": "The latent to be decoded."
+     }
+    ],
+    "vae": [
+     "VAE",
+     {
+      "tooltip": "The VAE model used for decoding the latent."
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE"
+  ],
+  "output_name": [
+   "IMAGE"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "VAE Decode",
+  "description": "Decodes latent images back into pixel space images.",
+  "category": "model/latent"
+ },
+ "VAELoader": {
+  "input": {
+   "required": {
+    "vae_name": [
+     [
+      "flux2-vae.safetensors"
+     ]
+    ]
+   }
+  },
+  "output": [
+   "VAE"
+  ],
+  "output_name": [
+   "VAE"
+  ],
+  "output_node": false,
+  "python_module": "comfy.nodes.base_nodes",
+  "display_name": "Load VAE",
+  "description": "",
+  "category": "model/loaders"
+ }
+}

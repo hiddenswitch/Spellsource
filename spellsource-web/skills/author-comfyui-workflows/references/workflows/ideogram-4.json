@@ -1,0 +1,152 @@
+{
+  "model": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ideogram4_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "unconditional": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ideogram4_unconditional_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "ideogram4",
+      "device": "default"
+    }
+  },
+  "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "positive": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "clip",
+        0
+      ],
+      "text": "{\"high_level_description\":\"A painterly fantasy illustration of a brass owl librarian perched on a leaning stack of books.\",\"style_description\":{\"aesthetics\":\"warm, storybook, richly detailed\",\"lighting\":\"low lamplight from the left, deep soft shadows\",\"medium\":\"illustration\",\"art_style\":\"painterly fantasy concept art, visible brushwork, clean silhouette\"},\"compositional_deconstruction\":{\"background\":\"A dim library alcove with blurred shelves and a single amber lamp.\",\"elements\":[{\"type\":\"obj\",\"bbox\":[120,250,900,760],\"desc\":\"A brass mechanical owl with round glass eyes and layered feather plates, standing on five leaning leather-bound books.\"}]}}"
+    }
+  },
+  "negative": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "positive",
+        0
+      ]
+    }
+  },
+  "guided": {
+    "class_type": "CFGOverride",
+    "inputs": {
+      "model": [
+        "model",
+        0
+      ],
+      "cfg": 3,
+      "start_percent": 0.7,
+      "end_percent": 1,
+      "last_steps": 2
+    }
+  },
+  "guider": {
+    "class_type": "DualModelGuider",
+    "inputs": {
+      "model": [
+        "guided",
+        0
+      ],
+      "positive": [
+        "positive",
+        0
+      ],
+      "cfg": 7,
+      "model_negative": [
+        "unconditional",
+        0
+      ],
+      "negative": [
+        "negative",
+        0
+      ]
+    }
+  },
+  "noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42
+    }
+  },
+  "sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "sigmas": {
+    "class_type": "Ideogram4Scheduler",
+    "inputs": {
+      "steps": 20,
+      "width": 1024,
+      "height": 1024,
+      "mu": 0,
+      "std": 1.75
+    }
+  },
+  "latent": {
+    "class_type": "EmptyFlux2LatentImage",
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    }
+  },
+  "sampled": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": [
+        "noise",
+        0
+      ],
+      "guider": [
+        "guider",
+        0
+      ],
+      "sampler": [
+        "sampler",
+        0
+      ],
+      "sigmas": [
+        "sigmas",
+        0
+      ],
+      "latent_image": [
+        "latent",
+        0
+      ]
+    }
+  },
+  "image": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "sampled",
+        0
+      ],
+      "vae": [
+        "vae",
+        0
+      ]
+    }
+  }
+}

@@ -87,8 +87,8 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
       if (typeof item.artUrl !== "string") continue;
       add("Artwork", thumbnail(item.artUrl) || toolCallId + "/" + index, label(item.title) || label(item.cardKey) || label(item.prompt) || "Artwork", item.artUrl);
     }
-    if (data.kind === "data-effectConcept" || data.kind === "data-effectStudy") {
-      for (const [index, src] of array(data.urls).entries()) if (typeof src === "string") add("Artwork", thumbnail(src) || toolCallId + "/" + index, label(data.prompt) || "Effect study", src);
+    if (data.kind === "data-effectConcept" || data.kind === "data-comfyArt" || data.kind === "data-effectStudy") {
+      for (const [index, src] of array(data.urls).entries()) if (typeof src === "string") add("Artwork", thumbnail(src) || toolCallId + "/" + index, label(data.prompt) || (data.kind === "data-comfyArt" ? "Concept art" : "Effect study"), src);
     }
     if (data.particleHierarchySpec) {
       const key = label(data.cardKey) || label(record(part.input).cardKey);

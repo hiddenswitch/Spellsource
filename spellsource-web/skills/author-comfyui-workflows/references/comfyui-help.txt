@@ -1,0 +1,239 @@
+comfyui 0.48.0.1: output of run-workflow --help, workflows --help and workflows params --help
+Usage: comfyui run-workflow [OPTIONS] {workflows}...
+
+Execute workflow(s) and exit.
+
+Run one or more workflows without starting the web server. Results are
+printed as JSON to stdout; logs go to stderr. Accepts file paths, URIs
+(https://, hf://, s3://), literal JSON strings, or '-' for stdin.
+
+NEXT STEP — INSPECT YOUR WORKFLOW:
+Re-run --help with the workflow path/URL to see this workflow's actual
+parameters (the prompts, steps, seed, LoRA strengths, etc. that this
+specific workflow exposes), plus any author notes embedded in the file:
+comfyui run-workflow WORKFLOW_FILE_OR_URL --help
+The same is true of `comfyui workflows run`. Without a workflow argument,
+--help only shows the *generic* options below — it cannot know which
+parameters your particular workflow takes until you give it one.
+
+With --all, automatically install missing custom nodes from
+nodes.appmana.com and download missing models before running:
+comfyui run-workflow workflow.json --all --guess-settings
+
+Override workflow parameters inline:
+--prompt "a cat"  Replace the positive text prompt
+--steps 20  Override sampling steps
+--seed 42  Set a fixed seed
+--set 5.inputs.denoise=0.8 Override any node input by ID
+
+Examples:
+comfyui run-workflow workflow.json --help  # inspect the workflow
+comfyui run-workflow workflow.json --all --guess-settings
+comfyui run-workflow workflow.json --prompt "a sunset" --steps 20 --seed 42
+comfyui run-workflow https://example.com/workflow.json --all
+cat workflow.json | comfyui run-workflow -
+comfyui run-workflow workflow.json --novram --fast cublas_ops
+
+## Arguments
+*  workflows...  <list[str]>  Workflow files, URIs, template names, '-' for stdin, or literal JSON. [required]
+
+## Options
+--all  -a  --no-all  <bool>  Install missing custom nodes and download missing models before running. [env var: COMFYUI_ALL] [default: no-all]
+--dry-run  --no-dry-run  <bool>  Print the execution plan (discovered models, folder-path registrations, missing downloads, disk free) and exit. Implies --all. [env var: COMFYUI_DRY_RUN] [default: no-dry-run]
+--disable-progress  <bool>  Disable CLI progress bars. [env var: COMFYUI_DISABLE_PROGRE…
+--block-runtime-package…  --no-block-runtime-pac…  <bool>  Block runtime package installations. [env var: COMFYUI_BLOCK_RUNTIME_… [default: no-block-runtime-packa…
+--cwd  -w  <str>  Specify the working directory. If not set, this is the current working directory. models/, input/, output/ and other directories will be located here by default. [env var: COMFYUI_CWD]
+--base-paths  <list[str]>  Additional base paths for custom nodes, models and inputs. [env var: COMFYUI_BASE_PATHS]
+--base-directory  <str>  Set the ComfyUI base directory for models, custom_nodes, input, output, temp, and user directories. [env var: COMFYUI_BASE_DIRECTORY]
+--models-directory  <str>  Set the ComfyUI models directory independently of the base directory. [env var: COMFYUI_MODELS_DIRECTO…
+--extra-model-paths-con…  <list[str]>  Load one or more extra_model_paths.yaml files. [env var: COMFYUI_EXTRA_MODEL_PA…
+--output-directory  <str>  Set the ComfyUI output directory. [env var: COMFYUI_OUTPUT_DIRECTO…
+--temp-directory  <str>  Set the ComfyUI temp directory. [env var: COMFYUI_TEMP_DIRECTORY]
+--previews-directory  <str>  Set the generated asset preview directory. [env var: COMFYUI_PREVIEWS_DIREC…
+--input-directory  <str>  Set the ComfyUI input directory. [env var: COMFYUI_INPUT_DIRECTOR…
+--user-directory  <str>  Set the ComfyUI user directory with an absolute path. [env var: COMFYUI_USER_DIRECTORY]
+--add-model-folder-path  <list[str]>  Register an additional directory under a folder_paths kind. Format: KIND=PATH (e.g. checkpoints=/mnt/nas/s… Repeatable. Comma-separated entries also accepted. [env var: COMFYUI_ADD_MODEL_FOLD…
+--cuda-device  <str>  Select one CUDA device, an ordered comma-separated device list (for example 0,1), or all to preserve every currently visible device. [env var: COMFYUI_CUDA_DEVICE]
+--torch-device  <str>  Set the torch device by name, e.g. cuda:1, cpu, mps. Overrides --cuda-device and --cpu. [env var: COMFYUI_TORCH_DEVICE]
+--default-device  <int>  Set the id of the default device, all other devices will stay visible. [env var: COMFYUI_DEFAULT_DEVICE]
+--cuda-malloc  --no-cuda-malloc  <bool>  Enable cudaMallocAsync. [env var: COMFYUI_CUDA_MALLOC] [default: no-cuda-malloc]
+--disable-cuda-malloc  <bool>  Disable cudaMallocAsync. [env var: COMFYUI_DISABLE_CUDA_M… [default: True]
+--oneapi-device-selector  <str>  Sets the oneAPI device(s) this instance will use. [env var: COMFYUI_ONEAPI_DEVICE_…
+--supports-fp8-compute  --no-supports-fp8-comp…  <bool>  ComfyUI will act like if the device supports fp8 compute. [env var: COMFYUI_SUPPORTS_FP8_C… [default: no-supports-fp8-comput…
+--enable-comfy-kitchen-…  <list[str]>  Re-enable comfy_kitchen quantization backends previously disabled by guess-settings or another flag. Comma-separated. Valid: eager, cuda, triton. [env var: COMFYUI_ENABLE_COMFY_K…
+--disable-comfy-kitchen…  <list[str]>  Disable comfy_kitchen quantization backends. Use this to skip an op backend that crashes on your hardware (e.g. triton fp8e4nv on Ampere). Comma-separated. Valid: eager, cuda, triton. [env var: COMFYUI_DISABLE_COMFY_…
+--enable-triton-backend  --no-enable-triton-bac…  <bool>  Enable the Triton backend in comfy-kitchen. [env var: COMFYUI_ENABLE_TRITON_… [default: no-enable-triton-backe…
+--disable-triton-backend  <bool>  Force-disable the comfy-kitchen Triton backend. [env var: COMFYUI_DISABLE_TRITON…
+--fp8-materialization  <str>  Select how FP8 weights are materialized to bf16/fp16/fp32. Choices: auto, torch, comfy_kitchen. auto is reserved for benchmark-selected lowerings; torch uses the graph-visible torch op; comfy_kitchen uses comfy_kitchen's registered backend. [env var: COMFYUI_FP8_MATERIALIZ… [default: auto]
+--rank  <int>  Global process rank. Defaults to the torchrun RANK environment variable. [env var: RANK]
+--world-size  <int>  Total process count. Defaults to the torchrun WORLD_SIZE environment variable. [env var: WORLD_SIZE]
+--local-rank,--local_ra…  <int>  Node-local process rank. The dashed spelling is canonical; the underscored spelling is accepted for older launchers. [env var: LOCAL_RANK]
+--local-world-size  <int>  Number of processes on this node. Defaults to LOCAL_WORLD_SIZE. [env var: LOCAL_WORLD_SIZE]
+--master-addr  <str>  Process-group rendezvous host. Defaults to MASTER_ADDR. [env var: MASTER_ADDR]
+--master-port  <int>  Process-group rendezvous port. Defaults to MASTER_PORT. [env var: MASTER_PORT]
+--pipeline-parallel-size  -pp  <int>  Number of pipeline stages. Defaults to world size for external launchers and selected device count otherwise. [env var: COMFYUI_PIPELINE_PARAL…
+--tensor-parallel-size  -tp  <int>  Number of tensor-parallel ranks. With --guess-settings, identical NVIDIA GPUs on Linux default to the largest power of two of them; one keeps the ordinary model path. [env var: COMFYUI_TENSOR_PARALLE…
+--hunyuan-expert-parall…  --no-hunyuan-expert-pa…  <bool>  Shard only HunyuanImage3 MoE experts across --tensor-parallel-size ranks; replicate attention and dense layers. [env var: COMFYUI_HUNYUAN_EXPERT… [default: no-hunyuan-expert-para…
+--ulysses-degree  <int>  xDiT Ulysses sequence-parallel degree. Defaults to one; one keeps the ordinary attention path. [env var: COMFYUI_ULYSSES_DEGREE]
+--ring-degree  <int>  xDiT ring-attention degree. Defaults to one; one disables ring attention. [env var: COMFYUI_RING_DEGREE]
+--nccl-proto  <auto|simple|ll|ll128>  Select the NCCL collective protocol. auto preserves NCCL topology tuning. [env var: COMFYUI_NCCL_PROTO] [default: auto]
+--distributed-executor-…  <auto|peer|mp|external_  Pipeline executor launcher> backend: auto, peer, mp, or external_launcher. [env var: COMFYUI_DISTRIBUTED_EX… [default: auto]
+--gpu-only  --no-gpu-only  <bool>  Store and run everything on the GPU. [env var: COMFYUI_GPU_ONLY] [default: no-gpu-only]
+--highvram  --no-highvram  <bool>  Keep models in GPU memory. [env var: COMFYUI_HIGHVRAM] [default: no-highvram]
+--normalvram  --no-normalvram  <bool>  Default VRAM usage setting. [env var: COMFYUI_NORMALVRAM] [default: no-normalvram]
+--lowvram  --no-lowvram  <bool>  Reduce UNet's VRAM usage. [env var: COMFYUI_LOWVRAM] [default: no-lowvram]
+--novram  --no-novram  <bool>  Minimize VRAM usage. [env var: COMFYUI_NOVRAM] [default: no-novram]
+--cpu  --no-cpu  <bool>  Use CPU for processing. [env var: COMFYUI_CPU] [default: no-cpu]
+--reserve-vram  <float>  Set the amount of vram in GB you want to reserve for use by your OS/other software. [env var: COMFYUI_RESERVE_VRAM]
+--vram-headroom  <float>  Set extra DynamicVRAM headroom in GB above the default reservation. [env var: COMFYUI_VRAM_HEADROOM] [default: 0]
+--disable-nvml-pressure  <bool>  Use CUDA instead of NVML for DynamicVRAM memory pressure. [env var: COMFYUI_DISABLE_NVML_P…
+--disable-dynamic-vram  <bool>  Disable dynamic VRAM and use estimate based model loading. [env var: COMFYUI_DISABLE_DYNAMI…
+--unified-memory-alloca…  --no-unified-memory-al…  <bool>  Allocate CUDA memory with cudaMallocManaged process-wide. Default: on for NVIDIA shared-memory devices (integrated GPU with concurrent managed access, e.g. DGX Spark GB10), off elsewhere. When on, DynamicVRAM is off. [env var: COMFYUI_UNIFIED_MEMORY…
+--fast-disk  --no-fast-disk  <bool>  Force disk-backed dynamic loading and offload over unpinned RAM. Can be faster for users with fast NVME disks. [env var: COMFYUI_FAST_DISK] [default: no-fast-disk]
+--disable-fast-disk  <bool>  Disable disk-backed dynamic loading. Overrides --fast-disk. [env var: COMFYUI_DISABLE_FAST_D…
+--disable-cuda-graphs  <bool>  Disable CUDA graph capture and replay. [env var: COMFYUI_DISABLE_CUDA_G…
+--disable-comfy-compiler  <bool>  Disable the Comfy model compiler, including its CUDA graph subfeature. [env var: COMFYUI_DISABLE_COMFY_…
+--assert-graph-breaks  --no-assert-graph-brea…  <bool>  Fail on Comfy model compiler graph breaks. [env var: COMFYUI_ASSERT_GRAPH_B… [default: no-assert-graph-breaks]
+--force-fp32  --no-force-fp32  <bool>  Force using FP32 precision. [env var: COMFYUI_FORCE_FP32] [default: no-force-fp32]
+--force-fp16  --no-force-fp16  <bool>  Force using FP16 precision. [env var: COMFYUI_FORCE_FP16] [default: no-force-fp16]
+--force-bf16  --no-force-bf16  <bool>  Force using BF16 precision. [env var: COMFYUI_FORCE_BF16] [default: no-force-bf16]
+--fp32-unet  --no-fp32-unet  <bool>  Run the diffusion model in fp32. [env var: COMFYUI_FP32_UNET] [default: no-fp32-unet]
+--fp64-unet  --no-fp64-unet  <bool>  Run the diffusion model in fp64. [env var: COMFYUI_FP64_UNET] [default: no-fp64-unet]
+--bf16-unet  --no-bf16-unet  <bool>  Run the diffusion model in bf16. [env var: COMFYUI_BF16_UNET] [default: no-bf16-unet]
+--fp16-unet  --no-fp16-unet  <bool>  Run the diffusion model in fp16. [env var: COMFYUI_FP16_UNET] [default: no-fp16-unet]
+--fp8_e4m3fn-unet  --no-fp8_e4m3fn-unet  <bool>  Store unet weights in fp8_e4m3fn. [env var: COMFYUI_FP8_E4M3FN_UNE… [default: no-fp8_e4m3fn-unet]
+--fp8_e5m2-unet  --no-fp8_e5m2-unet  <bool>  Store unet weights in fp8_e5m2. [env var: COMFYUI_FP8_E5M2_UNET] [default: no-fp8_e5m2-unet]
+--fp8_e8m0fnu-unet  --no-fp8_e8m0fnu-unet  <bool>  Store unet weights in fp8_e8m0fnu. [env var: COMFYUI_FP8_E8M0FNU_UN… [default: no-fp8_e8m0fnu-unet]
+--fp8-storage  --no-fp8-storage  <bool>  Preserve native fp8 checkpoint weights as resident fp8 storage when the device supports fp8 storage with upcasted math. [env var: COMFYUI_FP8_STORAGE] [default: fp8-storage]
+--fp16-vae  --no-fp16-vae  <bool>  Run the VAE in FP16 precision. [env var: COMFYUI_FP16_VAE] [default: no-fp16-vae]
+--fp32-vae  --no-fp32-vae  <bool>  Run the VAE in full precision fp32. [env var: COMFYUI_FP32_VAE] [default: no-fp32-vae]
+--bf16-vae  --no-bf16-vae  <bool>  Run the VAE in BF16 precision. [env var: COMFYUI_BF16_VAE] [default: no-bf16-vae]
+--cpu-vae  --no-cpu-vae  <bool>  Run the VAE on the CPU. [env var: COMFYUI_CPU_VAE] [default: no-cpu-vae]
+--fp8_e4m3fn-text-enc  --no-fp8_e4m3fn-text-e…  <bool>  Store text encoder weights in fp8 (e4m3fn). [env var: COMFYUI_FP8_E4M3FN_TEX… [default: no-fp8_e4m3fn-text-enc]
+--fp8_e5m2-text-enc  --no-fp8_e5m2-text-enc  <bool>  Store text encoder weights in fp8 (e5m2). [env var: COMFYUI_FP8_E5M2_TEXT_… [default: no-fp8_e5m2-text-enc]
+--fp16-text-enc  --no-fp16-text-enc  <bool>  Store text encoder weights in fp16. [env var: COMFYUI_FP16_TEXT_ENC] [default: no-fp16-text-enc]
+--fp32-text-enc  --no-fp32-text-enc  <bool>  Store text encoder weights in fp32. [env var: COMFYUI_FP32_TEXT_ENC] [default: no-fp32-text-enc]
+--bf16-text-enc  --no-bf16-text-enc  <bool>  Store text encoder weights in bf16. [env var: COMFYUI_BF16_TEXT_ENC] [default: no-bf16-text-enc]
+--fp16-intermediates  --no-fp16-intermediates  <bool>  Experimental: Use fp16 for intermediate tensors between nodes instead of fp32. [env var: COMFYUI_FP16_INTERMEDI… [default: no-fp16-intermediates]
+--use-split-cross-atten…  --no-use-split-cross-a…  <bool>  Use split cross-attention optimization. [env var: COMFYUI_USE_SPLIT_CROS… [default: no-use-split-cross-att…
+--use-quad-cross-attent…  --no-use-quad-cross-at…  <bool>  Use sub-quadratic cross-attention optimization. [env var: COMFYUI_USE_QUAD_CROSS… [default: no-use-quad-cross-atte…
+--use-pytorch-cross-att…  --no-use-pytorch-cross…  <bool>  Use PyTorch's cross-attention function. [env var: COMFYUI_USE_PYTORCH_CR… [default: no-use-pytorch-cross-a…
+--use-sage-attention  --no-use-sage-attention  <bool>  Use sage attention. [env var: COMFYUI_USE_SAGE_ATTEN… [default: no-use-sage-attention]
+--use-flash-attention  --no-use-flash-attenti…  <bool>  Use FlashAttention. [env var: COMFYUI_USE_FLASH_ATTE… [default: no-use-flash-attention]
+--use-ck-attention  --no-use-ck-attention  <bool>  Use Comfy Kitchen attention. [env var: COMFYUI_USE_CK_ATTENTI… [default: no-use-ck-attention]
+--disable-xformers  <bool>  Disable xformers. [env var: COMFYUI_DISABLE_XFORME…
+--force-upcast-attention  --no-force-upcast-atte…  <bool>  Force upcasting of attention. [env var: COMFYUI_FORCE_UPCAST_A… [default: no-force-upcast-attent…
+--dont-upcast-attention  <bool>  Disable upcasting of attention. [env var: COMFYUI_DONT_UPCAST_AT…
+--async-offload  <int>  Use async weight offloading. An optional argument controls the amount of offload streams. [env var: COMFYUI_ASYNC_OFFLOAD]
+--disable-async-offload  <bool>  Disable async weight offloading. [env var: COMFYUI_DISABLE_ASYNC_…
+--force-non-blocking  --no-force-non-blocking  <bool>  Force non-blocking operations for all applicable tensors. [env var: COMFYUI_FORCE_NON_BLOC… [default: no-force-non-blocking]
+--disable-smart-memory  <bool>  Disable smart memory management. [env var: COMFYUI_DISABLE_SMART_…
+--disable-pinned-memory  <bool>  Disable pinned memory use. [env var: COMFYUI_DISABLE_PINNED…
+--pinned-memory-reserve  <float>  GB of the effective memory limit (host RAM, or the cgroup limit in a container) that pinned memory always leaves free, checked against memory available at each pin. Default: the larger of 4 GB and 10% of the limit. [env var: COMFYUI_PINNED_MEMORY_…
+--max-pinned-memory  <float>  Cap in GB on pinned host memory. Default and upper bound: the effective memory limit minus --pinned-memory-reserv… [env var: COMFYUI_MAX_PINNED_MEM…
+--force-output-rerun  --no-force-output-rerun  <bool>  Run cached output nodes again to rewrite their files. [env var: COMFYUI_FORCE_OUTPUT_R… [default: no-force-output-rerun]
+--cache-classic  --no-cache-classic  <bool>  Use the old style (aggressive) caching. [env var: COMFYUI_CACHE_CLASSIC] [default: no-cache-classic]
+--cache-lru  <int>  Use LRU caching with a maximum of N node results cached. May use more RAM/VRAM. [env var: COMFYUI_CACHE_LRU] [default: 0]
+--cache-none  --no-cache-none  <bool>  Reduced RAM/VRAM usage at the expense of executing every node for each run. [env var: COMFYUI_CACHE_NONE] [default: no-cache-none]
+--cache-ram  <float>  Use RAM pressure caching with the specified headroom threshold. Default (when no value is provided): 25%% of system RAM (min 4GB, max 32GB). [env var: COMFYUI_CACHE_RAM] [default: 0]
+--high-ram  --no-high-ram  <bool>  Prefer high-RAM model caching and pinning behavior. [env var: COMFYUI_HIGH_RAM] [default: no-high-ram]
+--preview-method  <none|auto|latent2rgb|t  Method for generating aesd> previews. [env var: COMFYUI_PREVIEW_METHOD] [default: auto]
+--preview-size  <int>  Sets the maximum preview size for sampler nodes. [env var: COMFYUI_PREVIEW_SIZE] [default: 512]
+--fast  <list[str]>  Enable some untested and potentially quality deteriorating optimizations. Valid optimizations: fp16_accumulation, fp8_matrix_mult, cublas_ops, autotune, dynamic_vram. [env var: COMFYUI_FAST]
+--deterministic  --no-deterministic  <bool>  Use deterministic algorithms where possible. [env var: COMFYUI_DETERMINISTIC] [default: no-deterministic]
+--default-hashing-funct…  <md5|sha1|sha256|sha512  Hash function for > duplicate filename / contents comparison. [env var: COMFYUI_DEFAULT_HASHIN… [default: sha256]
+--force-channels-last  --no-force-channels-la…  <bool>  Force channels last format when inferencing the models. [env var: COMFYUI_FORCE_CHANNELS… [default: no-force-channels-last]
+--force-hf-local-dir-mo…  --no-force-hf-local-di…  <bool>  Download HF repos with local_dir instead of cache_dir. [env var: COMFYUI_FORCE_HF_LOCAL… [default: no-force-hf-local-dir-…
+--mmap-torch-files  --no-mmap-torch-files  <bool>  Use mmap when loading ckpt/pt files. [env var: COMFYUI_MMAP_TORCH_FIL… [default: no-mmap-torch-files]
+--disable-mmap  <bool>  Don't use mmap when loading safetensors. [env var: COMFYUI_DISABLE_MMAP]
+--disable-metadata  <bool>  Disable saving metadata with outputs. [env var: COMFYUI_DISABLE_METADA…
+--disable-all-custom-no…  <bool>  Disable loading all custom nodes. [env var: COMFYUI_DISABLE_ALL_CU…
+--whitelist-custom-nodes  <list[str]>  Specify custom node folders to load even when --disable-all-custom-n… is enabled. [env var: COMFYUI_WHITELIST_CUST…
+--blacklist-custom-nodes  <list[str]>  Specify custom node folders to never load. Accepts shell-style globs. [env var: COMFYUI_BLACKLIST_CUST…
+--disabled-nodes-config  PATH  Path to a YAML file listing node IDs to disable. [env var: COMFYUI_DISABLED_NODES…
+--disable-partner-nodes  <bool>  Disable loading partner nodes (the paid API nodes). The frontend keeps its internet access. [env var: COMFYUI_DISABLE_PARTNE…
+--offline  --no-offline  <bool>  Prevent the frontend from communicating with the internet by setting a restrictive Content-Security-Policy header. Also disables partner nodes. [env var: COMFYUI_OFFLINE] [default: no-offline]
+--disable-api-nodes  <bool>  Deprecated alias for --offline. Use --offline, or --disable-partner-nodes to only disable partner nodes. [env var: COMFYUI_DISABLE_API_NO…
+--enable-eval  --no-enable-eval  <bool>  Enable nodes that can evaluate Python code in workflows. [env var: COMFYUI_ENABLE_EVAL] [default: no-enable-eval]
+--enable-video-to-image…  --no-enable-video-to-i…  <bool>  Enable video-to-image fallback. [env var: COMFYUI_ENABLE_VIDEO_T… [default: no-enable-video-to-ima…
+--disable-known-models  <bool>  Disables automatic downloads of known models. [env var: COMFYUI_DISABLE_KNOWN_…
+--disable-assets  <bool>  Disable assets, overriding --enable-assets. [env var: COMFYUI_DISABLE_ASSETS]
+--enable-assets  --no-enable-assets  <bool>  Enable the assets API and asset management features. [env var: COMFYUI_ENABLE_ASSETS] [default: no-enable-assets]
+--enable-asset-hashing  --no-enable-asset-hash…  <bool>  Compute blake3 content hashes when scanning assets. [env var: COMFYUI_ENABLE_ASSET_H… [default: no-enable-asset-hashin…
+--disable-assets-autosc…  <bool>  Disable asset scanning on startup for database synchronization. [env var: COMFYUI_DISABLE_ASSETS…
+--otel-service-name  <str>  OpenTelemetry service.name for emitted spans. Use a distinct value per benchmark run, e.g. comfyui-torch-2.12.0, so file-collected traces are easy to filter. [env var: OTEL_SERVICE_NAME] [default: comfyui]
+--otel-service-version  <str>  OpenTelemetry service.version for emitted spans. Use this to record the tested ComfyUI build, torch version, or package revision. [env var: OTEL_SERVICE_VERSION]
+--otel-exporter-otlp-en…  <str>  Enable trace export. Use file:///tmp/comfyui-tr… for direct local JSONL spans, or an OTLP/HTTP collector endpoint such as http://127.0.0.1:4318. [env var: OTEL_EXPORTER_OTLP_END…
+--logging-level  <DEBUG|DETAIL|INFO|WARN  Specifies the logging ING|ERROR|CRITICAL> level. [env var: COMFYUI_LOGGING_LEVEL] [default: INFO]
+--aimdo-logging-level  <DEBUG|INFO|WARNING|ERR  Log level of OR|CRITICAL> comfy-aimdo's native library (DynamicVRAM), apart from --logging-level. Its VRAM usage dump logs every pinned page at WARNING. [env var: COMFYUI_AIMDO_LOGGING_… [default: ERROR]
+--debug-hang  --no-debug-hang  <bool>  Enable stack trace dumps on Ctrl-C for debugging hangs. [env var: COMFYUI_DEBUG_HANG] [default: no-debug-hang]
+--guess-settings  -g  --no-guess-settings  <bool>  Auto-detect best settings for this machine (GPU type, RAM, attention backend, etc.). Enabled by default; pass --no-guess-settings or COMFYUI_GUESS_SETTINGS… to disable. [env var: COMFYUI_GUESS_SETTINGS] [default: g]
+--database-url  <str>  Specify the database URL, e.g. 'sqlite:///:memory:'. [env var: COMFYUI_DATABASE_URL]
+--feature-flag  <list[str]>  Set a server feature flag in KEY[=VALUE] form. [env var: COMFYUI_FEATURE_FLAG]
+--list-feature-flags  --no-list-feature-flags  <bool>  Print known CLI-settable feature flags as JSON and exit. [env var: COMFYUI_LIST_FEATURE_F… [default: no-list-feature-flags]
+--panic-when  <list[str]>  List of fully qualified exception class names to panic (sys.exit(1)) when a workflow raises it. [env var: COMFYUI_PANIC_WHEN]
+--executor-factory  <str>  Either ThreadPoolExecutor or ProcessPoolExecutor. [env var: COMFYUI_EXECUTOR_FACTO… [default: ThreadPoolExecutor]
+--prompt  <str>  Override the positive prompt text in workflows. [env var: COMFYUI_PROMPT]
+--negative-prompt  <str>  Override the negative prompt text in workflows. [env var: COMFYUI_NEGATIVE_PROMP…
+--steps  <int>  Override the number of sampling steps in workflows. [env var: COMFYUI_STEPS]
+--seed  <int>  Override the seed in sampler and noise nodes in workflows. [env var: COMFYUI_SEED]
+--quantity  <int range> [x>=1]  Run, submit, or convert this many jobs. API workflows use a random base seed unless --seed is set, then increment seed values by 1 per job; UI workflows honor each seed widget's control_after_generate mode. [env var: COMFYUI_QUANTITY] [default: 1]
+--cfg  <float>  Override the CFG scale in sampler nodes. [env var: COMFYUI_CFG]
+--sampler  <str>  Override the sampler name in sampler nodes. [env var: COMFYUI_SAMPLER]
+--scheduler  <str>  Override the scheduler in sampler/scheduler nodes. [env var: COMFYUI_SCHEDULER]
+--denoise  <float>  Override the denoise strength in sampler nodes. [env var: COMFYUI_DENOISE]
+--width  <int>  Override the width in latent image nodes. [env var: COMFYUI_WIDTH]
+--height  <int>  Override the height in latent image nodes. [env var: COMFYUI_HEIGHT]
+--batch-size  <int>  Override the batch size in latent image nodes. [env var: COMFYUI_BATCH_SIZE]
+--checkpoint  <str>  Override the checkpoint model name. [env var: COMFYUI_CHECKPOINT]
+--diffusion-model  <str>  Override the diffusion model name (UNETLoader / DiffusionModelLoader / UnetLoaderGGUF unet_name). Accepts a bare filename (looked up in models/diffusion_model… or models/unet/) or an https:// / hf:// URI. [env var: COMFYUI_DIFFUSION_MODE…
+--image  <list[str]>  Override image inputs in workflows. Accepts file paths or URIs. [env var: COMFYUI_IMAGE]
+--video  <list[str]>  Override video inputs in workflows. Accepts file paths or URIs. [env var: COMFYUI_VIDEO]
+--audio  <list[str]>  Override audio inputs in workflows. Accepts file paths or URIs. [env var: COMFYUI_AUDIO]
+--output  -o  <str>  Override the output directory for workflows. [env var: COMFYUI_OUTPUT]
+--set  <list[str]>  Override arbitrary node inputs. Format: node_id.inputs.field=v… [env var: COMFYUI_SET]
+--add-lora  <list[str]>  Inject a LoRA into the workflow. Format: name[:strength_model[:… Bare name looks up in models/loras/; paths, hf:// URIs, and https:// URLs (including civitai.com) are resolved through the model downloader. Repeat to stack multiple LoRAs. [env var: COMFYUI_ADD_LORA]
+--compile  --no-compile  <bool>  Wrap the workflow's MODEL chain tail with TorchCompileModel for a 2-4x step-time speedup after a first-run compile cost. [env var: COMFYUI_COMPILE] [default: no-compile]
+--help  -h  <bool>  Show this message and exit.
+
+---
+
+Usage: comfyui workflows [OPTIONS] COMMAND [ARGS]...
+
+Run and manage workflows.
+
+## Options
+--format  <str>  Output format: table or json. [default: table]
+--template-dir  <list[str]>  Extra directories to scan.
+--all  -a  <bool>  Include API-key-requiring templates.
+--help  -h  <bool>  Show this message and exit.
+
+## Commands
+list  List available workflow templates.
+run  Execute workflow(s) locally and exit.
+submit  Submit workflow(s) to a running server with the same overrides as run-workflow.
+convert  Convert a UI workflow to API format.
+show  Show a copy-pasteable invocation command for a workflow.
+requirements  Print custom node packages required by a workflow in pip requirements format.
+top  List the most popular workflows on each enabled host.
+search  Search workflows across enabled hosts.
+params  Print the parameters discoverable in WORKFLOW.
+
+---
+
+Usage: comfyui workflows params [OPTIONS] {workflow}
+
+Print the parameters discoverable in WORKFLOW.
+
+Headline params come from Set_<Name> blessings, primitive nodes, and
+easy-pack convenience nodes. Common params are class-type-tagged knobs
+(seed/steps/cfg/sampler/prompt/loaders/...). Advanced params are every
+other non-disabled widget — hidden unless --all.
+
+## Arguments
+*  workflow  <str>  Workflow file, URI, '-' for stdin, or literal JSON. [required]
+
+## Options
+--all  -a  <bool>  Include advanced-tier params (every non-disabled widget). [env var: COMFYUI_SHOW_ALL]
+--json  <bool>  Emit machine-readable JSON instead of a grouped table. [env var: COMFYUI_JSON_OUTPUT]
+--help  -h  <bool>  Show this message and exit.

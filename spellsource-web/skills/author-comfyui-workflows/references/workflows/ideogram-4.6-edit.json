@@ -1,0 +1,216 @@
+{
+  "model": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ideogram_4.6_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "ideogram4",
+      "device": "default"
+    }
+  },
+  "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "writer": {
+    "class_type": "LoraLoader",
+    "inputs": {
+      "model": [
+        "model",
+        0
+      ],
+      "clip": [
+        "clip",
+        0
+      ],
+      "lora_name": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+      "strength_model": 0,
+      "strength_clip": 1
+    }
+  },
+  "caption": {
+    "class_type": "Ideogram46MagicPrompt",
+    "inputs": {
+      "clip": [
+        "writer",
+        1
+      ],
+      "prompt": "Change the lamplight to cold moonlight. Keep the owl, the books and the framing unchanged.",
+      "width": [
+        "size",
+        0
+      ],
+      "height": [
+        "size",
+        1
+      ],
+      "seed": 42,
+      "max_length": 8192,
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.8,
+      "images.image1": [
+        "source",
+        0
+      ]
+    }
+  },
+  "positive": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "clip",
+        0
+      ],
+      "text": [
+        "caption",
+        0
+      ]
+    }
+  },
+  "guider": {
+    "class_type": "BasicGuider",
+    "inputs": {
+      "model": [
+        "model",
+        0
+      ],
+      "conditioning": [
+        "edit",
+        0
+      ]
+    }
+  },
+  "noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42
+    }
+  },
+  "sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "sigmas": {
+    "class_type": "Ideogram4Scheduler",
+    "inputs": {
+      "steps": 12,
+      "width": [
+        "size",
+        0
+      ],
+      "height": [
+        "size",
+        1
+      ],
+      "mu": 1.25,
+      "std": 2.25,
+      "alpha": 0.25,
+      "full_denoise": false
+    }
+  },
+  "sampled": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": [
+        "noise",
+        0
+      ],
+      "guider": [
+        "guider",
+        0
+      ],
+      "sampler": [
+        "sampler",
+        0
+      ],
+      "sigmas": [
+        "sigmas",
+        0
+      ],
+      "latent_image": [
+        "edit",
+        2
+      ]
+    }
+  },
+  "image": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "sampled",
+        0
+      ],
+      "vae": [
+        "vae",
+        0
+      ]
+    }
+  },
+  "reference": {
+    "class_type": "ResizeImageMaskNode",
+    "inputs": {
+      "input": [
+        "source",
+        0
+      ],
+      "resize_type": "stretch to multiple",
+      "resize_type.multiple": 32,
+      "scale_method": "lanczos"
+    }
+  },
+  "size": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "reference",
+        0
+      ]
+    }
+  },
+  "edit": {
+    "class_type": "ReferenceMultiLatent",
+    "inputs": {
+      "positive": [
+        "positive",
+        0
+      ],
+      "vae": [
+        "vae",
+        0
+      ],
+      "resolution": "keep resolution",
+      "images.image0": [
+        "reference",
+        0
+      ]
+    }
+  },
+  "result": {
+    "class_type": "Ideogram46Snapback",
+    "inputs": {
+      "image": [
+        "image",
+        0
+      ],
+      "reference": [
+        "source",
+        0
+      ],
+      "change_threshold": 15,
+      "blur": 8,
+      "feather": 60,
+      "shade_match": true
+    }
+  }
+}

@@ -196,5 +196,14 @@
       ],
       "pil_save_format": "png"
     }
+  },
+  "report": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "native",
+        2
+      ]
+    }
   }
 }

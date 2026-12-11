@@ -28,6 +28,18 @@ export function spriteMatte(brief: string, palette: string[]) {
   return hasPink ? {name: "highlighter green", hex: "#aaff00"} : {name: "fuchsia", hex: "#ff00ff"};
 }
 
+const MATTES = [{name: "highlighter green", hex: "#aaff00"}, {name: "fuchsia", hex: "#ff00ff"}];
+
+/** Gives an isolated sprite a background the fixer can key, unless the prompt already describes one. */
+export function withSpriteMatte(prompt: string, palette: string[] = []): {text: string; hex?: string} {
+  if (/\bbackground\b/i.test(prompt)) {
+    const named = MATTES.find(({name}) => new RegExp(`\\b${name}\\b[^.]*\\bbackground\\b`, "i").test(prompt));
+    return {text: prompt, hex: named?.hex};
+  }
+  const matte = spriteMatte(prompt, [...palette, ...prompt.match(/#[0-9a-f]{6}\b/gi) ?? []]);
+  return {text: `${prompt} The sprite stands alone on a flat ${matte.name} background with empty space on every side.`, hex: matte.hex};
+}
+
 export interface ArtReference {
   role: "prop" | "style";
   url: string;
@@ -39,13 +51,16 @@ export function getPrompt(args: MutationGenerateArtArgs & {
   backgroundHex?: string;
 }, references: ArtReference[] = []) {
   const graph: Record<string, PromptNode> = JSON.parse(JSON.stringify(workflow));
-  graph.positive.inputs.text = [args.positiveText.trim(), ...references.map(({role}, index) =>
+  const backgroundSource = args.backgroundSource ?? "border";
+  const brief = args.positiveText.trim();
+  const matte = backgroundSource === "border" ? withSpriteMatte(brief) : {text: brief, hex: undefined};
+  graph.positive.inputs.text = [matte.text, ...references.map(({role}, index) =>
     `Use the ${index === 0 ? "first" : "second"} image as the ${role} reference.`
   )].join(" ");
   graph.sampler.inputs.seed = resolveArtSeed(args.seed);
   graph.latent.inputs.batch_size = artBatchSize(args.batchSize);
-  graph.native.inputs.background_source = args.backgroundSource ?? "border";
-  graph.native.inputs.background_hex = args.backgroundHex ?? "";
+  graph.native.inputs.background_source = backgroundSource;
+  graph.native.inputs.background_hex = args.backgroundHex ?? matte.hex ?? "";
   graph.native.inputs.projection = args.projection ?? "orthogonal";
   for (let i = 0; i < 2; i++) {
     if (references[i]) graph[`ref${i}`].inputs.value = references[i].url;

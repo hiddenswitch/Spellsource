@@ -203,6 +203,7 @@ export default async function authoringChatHandler(
           generationContext = nextCtx;
         }
       },
+      onToolProgress: (toolCallId, progress) => response.mark(toolCallId, { progress }),
       onRevisionProduced: (revId) => {
         producedRevisionId = revId;
       },

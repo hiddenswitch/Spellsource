@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
-import { comfyUrl } from "../../../lib/config";
+import { ComfyRejection, pause, readComfyImage, readComfyOutputs, submitComfyGraph, type ComfyOutputs } from "../../../server/comfy-client";
+import { pixelReports } from "../../../lib/comfy-graph";
 import { prepareReference, prepareReferencePixels, prepareUploadedStyle } from "../../../lib/art-reference";
 import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
@@ -38,7 +39,7 @@ export interface ArtJobResult {
   statusUrl?: string;
 }
 
-type Request = ExtendedGenerateArtArgs & { userSub: string; timeoutMs?: number };
+type Request = ExtendedGenerateArtArgs & { userSub: string; timeoutMs?: number; abortSignal?: AbortSignal };
 const ttlSeconds = 86400;
 function stateClient() {
   return new Redis(process.env.SPELLSOURCE_ART_REDIS_URL || process.env.REDIS_URL || process.env.REDIS_URI || "redis://localhost:6379", {maxRetriesPerRequest: 2});
@@ -88,24 +89,25 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
     const state: PromptState = JSON.parse(raw);
     if (state.result) return state.result;
     if (state.privateConcept && !privateSink) return {jobId: id, status: "QUEUED", urls: []};
-    const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, {signal: AbortSignal.timeout(30000)});
     const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: [], prompt:state.prompt};
-    if (response.status === 204) return result;
-    if (response.status === 500 || response.status === 404) {
+    let outputs: ComfyOutputs | undefined;
+    try {
+      outputs = await readComfyOutputs(id);
+      if (!outputs) return result;
+    } catch (error) {
+      if (!(error instanceof ComfyRejection)) throw error;
       result.status = "FAILED";
-      result.error = response.status === 404 ? "Art request expired" : "ComfyUI could not render this request";
-    } else {
-      if (!response.ok) throw new Error(`Art status service returned ${response.status}`);
-      const outputs = await response.json();
-      const files = outputs?.save?.images;
+      result.error = error.message;
+    }
+    if (outputs) {
+      const files = outputs.save?.images;
       if (!Array.isArray(files) || files.length !== state.count) throw new Error("Incomplete native art batch");
-      result.items = await Promise.all(files.map(async file => {
-        const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder ?? "", type: "output" });
-        const image = await fetch(`${comfyUrl}/view?${query}`, {signal: AbortSignal.timeout(30000)});
-        if (!image.ok) throw new Error("Failed to retrieve generated sprite");
-        const png = Buffer.from(await image.arrayBuffer());
+      const reports = pixelReports(outputs.report);
+      result.items = await Promise.all(files.map(async (file, index) => {
+        const png = await readComfyImage(file);
         const {sha256,artUrl} = await (state.privateConcept ? privateSink! : storeContentAddressedArt)(png);
-        return {sha256, url: artUrl, seed: state.seed, width: png.readUInt32BE(16), height: png.readUInt32BE(20), scale: 8};
+        return {sha256, url: artUrl, seed: state.seed, width: png.readUInt32BE(16), height: png.readUInt32BE(20), scale: 8,
+          rankScore: reports[index]?.rank_score};
       }));
       result.urls = result.items.map(item => item.url);
       result.status = "COMPLETED";
@@ -140,16 +142,11 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
           await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end",1,reuseKey,prior);
         }
         if (Date.now() >= deadline) throw new Error("Timed out waiting for card art submission");
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await pause(500, args.abortSignal);
       }
     }
     if (!id) {
-      const response = await fetch(comfyUrl + "/api/v1/prompts", {method: "POST",
-        headers: {"Content-Type":"application/json", Accept:"application/json", Prefer:"respond-async"},
-        body: JSON.stringify(prompt), signal: AbortSignal.timeout(30000)});
-      if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
-      id = (await response.json()).prompt_id;
-      if (!id || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid ComfyUI prompt ID");
+      id = await submitComfyGraph(prompt, args.abortSignal);
       await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: prompt.positive.inputs.text, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
       if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
     }
@@ -158,7 +155,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
       const result = await readOwnedArtResult(id, args.userSub, privateSink);
       if (!result) throw new Error("Art request expired");
       if (result.status !== "QUEUED") return result;
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      await pause(1500, args.abortSignal);
     }
     throw new Error("Timed out waiting for generated art");
   } finally { redis.disconnect(); }

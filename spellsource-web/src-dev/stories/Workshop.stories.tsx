@@ -132,6 +132,12 @@ export const FailedStep: Story={...conversation("failed-step"),play:async({canva
   await userEvent.click(await canvas.findByRole("button",{name:/Thought for/}));
   await canvas.findByText("The program ran longer than 15 seconds.");
 }};
+export const ConceptThenSprite: Story={...conversation("concept-art"),play:async({canvasElement})=>{
+  const canvas=within(canvasElement);
+  await canvas.findByRole("img",{name:"A brass owl librarian at midnight"});
+  await canvas.findByRole("img",{name:"The brass owl on two books"});
+  await expect(canvas.getAllByRole("button",{name:/Besprited/i})).toHaveLength(1);
+}};
 export const ResumedAfterRefresh: Story={...conversation("resumed"),play:async({canvasElement})=>{
   const canvas=within(canvasElement);
   await canvas.findByText("This answer kept streaming after the refresh.");

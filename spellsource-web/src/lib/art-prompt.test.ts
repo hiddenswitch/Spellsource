@@ -9,7 +9,7 @@ test("distilled text generation uses the registered adapter and native sprite ou
   expect(graph.latent.inputs.batch_size).toBe(3);
   expect(graph.sampler.inputs).toMatchObject({seed: 0, steps: 16, cfg: 1, sampler_name: "euler", scheduler: "simple", negative: ["zero", 0]});
   expect(graph.zero.class_type).toBe("ConditioningZeroOut");
-  expect(graph.positive.inputs.text).toBe(args.positiveText);
+  expect(graph.positive.inputs.text).toContain(args.positiveText);
   expect(graph.save.inputs.images).toEqual(["native", 0]);
   expect(graph.hash.inputs.images).toEqual(["native", 0]);
   expect(Object.values(graph).some(n => n.class_type === "ModelSamplingFlux")).toBe(false);
