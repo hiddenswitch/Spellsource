@@ -1,10 +1,19 @@
 import { comfyUrl } from "../lib/config";
+import type { ArtProgress } from "../lib/authoring-chat-stream";
 import type { ComfyCatalogue, ComfyGraph } from "../lib/comfy-graph";
 
 const REQUEST_MS = 30_000;
 const POLL_MS = 1_500;
+const PROGRESS_MS = 1_000;
 const CATALOGUE_REQUEST_MS = 15_000;
 const CATALOGUE_MS = 5 * 60_000;
+
+/** Who a request is for, and how to follow or stop it. */
+export interface ComfyRequestOptions {
+  accessToken?: string;
+  signal?: AbortSignal;
+  onProgress?: (progress: ArtProgress) => void;
+}
 
 export type ComfyOutputs = Record<string, { images?: { filename: string; subfolder?: string }[]; text?: unknown }>;
 
@@ -13,6 +22,9 @@ export class ComfyRejection extends Error {}
 
 const timeout = (signal?: AbortSignal) =>
   signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) : AbortSignal.timeout(REQUEST_MS);
+
+const identity = ({ accessToken }: ComfyRequestOptions): Record<string, string> =>
+  accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
 
 interface NodeErrors { [node: string]: { class_type?: string; errors?: { message?: string; details?: string }[] } }
 
@@ -23,12 +35,12 @@ function rejection(body: { node_errors?: NodeErrors; extra_info?: { node_errors?
   return lines.length ? lines.slice(0, 12).join("\n") : "ComfyUI rejected the workflow.";
 }
 
-export async function submitComfyGraph(graph: ComfyGraph, signal?: AbortSignal): Promise<string> {
+export async function submitComfyGraph(graph: ComfyGraph, options: ComfyRequestOptions = {}): Promise<string> {
   const response = await fetch(comfyUrl + "/api/v1/prompts", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async" },
+    headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async", ...identity(options) },
     body: JSON.stringify(graph),
-    signal: timeout(signal),
+    signal: timeout(options.signal),
   });
   if (response.status === 400) throw new ComfyRejection(rejection(await response.json().catch(() => ({}))));
   if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
@@ -38,8 +50,8 @@ export async function submitComfyGraph(graph: ComfyGraph, signal?: AbortSignal):
 }
 
 /** The outputs of a finished graph, or undefined while it waits or runs. */
-export async function readComfyOutputs(id: string, signal?: AbortSignal): Promise<ComfyOutputs | undefined> {
-  const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, { signal: timeout(signal) });
+export async function readComfyOutputs(id: string, options: ComfyRequestOptions = {}): Promise<ComfyOutputs | undefined> {
+  const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, { headers: identity(options), signal: timeout(options.signal) });
   if (response.status === 204) return undefined;
   if (response.status === 404) throw new ComfyRejection("Art request expired");
   if (response.status === 500) throw new ComfyRejection("ComfyUI could not render this request");
@@ -47,14 +59,71 @@ export async function readComfyOutputs(id: string, signal?: AbortSignal): Promis
   return response.json();
 }
 
-export async function waitForComfy(id: string, deadline: number, signal?: AbortSignal): Promise<ComfyOutputs> {
+export async function waitForComfy(id: string, deadline: number, options: ComfyRequestOptions = {}): Promise<ComfyOutputs> {
   while (Date.now() < deadline) {
-    signal?.throwIfAborted();
-    const outputs = await readComfyOutputs(id, signal);
+    options.signal?.throwIfAborted();
+    const outputs = await readComfyOutputs(id, options);
     if (outputs) return outputs;
-    await pause(POLL_MS, signal);
+    await pause(POLL_MS, options.signal);
   }
   throw new Error("Timed out waiting for generated art");
+}
+
+interface NodeProgress { value: number; max: number; state: "running" | "finished" | "error"; real_node_id?: string }
+
+/** A sampler counts its steps once the model is in memory. Until then it reports a single step. */
+export function artProgress(graph: ComfyGraph, nodes: Record<string, NodeProgress>): ArtProgress {
+  const sampling = Object.entries(nodes).filter(([id, node]) =>
+    node.max > 1 && graph[node.real_node_id ?? id]?.class_type.includes("Sampler")).map(([, node]) => node);
+  const active = sampling.find(node => node.state === "running");
+  if (active) return { stage: "drawing", step: active.value, steps: active.max };
+  return { stage: sampling.length ? "finishing" : "loading" };
+}
+
+async function* serverEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string; data: string }> {
+  let buffer = "";
+  for await (const text of body.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>) as unknown as AsyncIterable<string>) {
+    const messages = (buffer + text).split("\n\n");
+    buffer = messages.pop()!;
+    for (const message of messages) {
+      const fields = Object.fromEntries(message.split("\n").map(line => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 1).trim()]));
+      if (fields.event) yield { event: fields.event, data: fields.data };
+    }
+  }
+}
+
+/** Reports a graph's progress until the returned function is called. Progress is optional, so losing it never fails the request. */
+export function followComfy(id: string, graph: ComfyGraph, options: ComfyRequestOptions): () => void {
+  const { onProgress } = options;
+  if (!onProgress) return () => undefined;
+  const stop = new AbortController();
+  const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
+  let last: ArtProgress = {};
+  let reportedAt = 0;
+  const report = (next: ArtProgress) => {
+    if (signal.aborted || (next.stage === last.stage && (next.step === last.step || Date.now() - reportedAt < PROGRESS_MS))) return;
+    last = next;
+    reportedAt = Date.now();
+    onProgress(next);
+  };
+  report({ stage: "waiting" });
+  void (async () => {
+    while (!signal.aborted) {
+      try {
+        const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}/events`, { headers: identity(options), signal });
+        if (response.status === 404) return;
+        if (response.ok && response.body) for await (const { event, data } of serverEvents(response.body)) {
+          if (event === "execution_start") report({ stage: "loading" });
+          else if (event === "progress_state") report(artProgress(graph, JSON.parse(data).nodes));
+          else if (event === "finished") return report({ stage: "saving" });
+        }
+      } catch (error) {
+        if (!signal.aborted) console.warn("Lost art progress:", error instanceof Error ? error.message : error);
+      }
+      await pause(POLL_MS, signal).catch(() => undefined);
+    }
+  })();
+  return () => stop.abort();
 }
 
 export function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {

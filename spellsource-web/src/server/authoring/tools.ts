@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import type { ArtProgress } from "../../lib/authoring-chat-stream";
 import {inspectComfyInputSchema, runComfyInputSchema} from "./comfy-tools";
 import {workspacePythonInput} from "./workspace-python";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema } from "./workshop-artifact-tools";
@@ -199,7 +200,7 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 
 export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {
   assistantMessageId?: string;
-  onToolProgress?: (toolCallId: string, progress: { done: number; total: number }) => void;
+  onToolProgress?: (toolCallId: string, progress: ArtProgress) => void;
 };
 
 /**
@@ -431,8 +432,10 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     generate_card_art_variations: tool({
       description: byName.get("generate_card_art_variations")!,
       inputSchema: artVariationsInputSchema,
-      execute: async (input, { abortSignal }) =>
-        unwrapToolOutput(await core.generateCardArtVariations(input, { abortSignal })),
+      execute: async (input, { abortSignal, toolCallId }) =>
+        unwrapToolOutput(await core.generateCardArtVariations(input, {
+          abortSignal, onProgress: progress => ctx.onToolProgress?.(toolCallId, progress),
+        })),
       toModelOutput: formatArtOutput,
     }),
     generate_card_set_art: tool({
@@ -515,7 +518,9 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     run_comfy_workflow: tool({
       description: byName.get("run_comfy_workflow")!,
       inputSchema: runComfyInputSchema,
-      execute: async (input, { abortSignal }) => unwrapToolOutput(await core.runComfyWorkflow(input, { abortSignal })),
+      execute: async (input, { abortSignal, toolCallId }) => unwrapToolOutput(await core.runComfyWorkflow(input, {
+        abortSignal, onProgress: progress => ctx.onToolProgress?.(toolCallId, progress),
+      })),
       toModelOutput: formatArtOutput,
     }),
     run_workspace_python: tool({

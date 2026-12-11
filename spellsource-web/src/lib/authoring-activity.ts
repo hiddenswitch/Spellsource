@@ -1,4 +1,4 @@
-import { reasoningKey, type ActivityTiming, type AuthoringMessageMetadata } from "./authoring-chat-stream";
+import { reasoningKey, type ActivityTiming, type ArtProgress, type ArtStage, type AuthoringMessageMetadata } from "./authoring-chat-stream";
 
 type Input = Record<string, unknown> | undefined;
 export type ActivityIcon = "search" | "read" | "file" | "terminal" | "check" | "tool";
@@ -49,6 +49,14 @@ export function durationLabel(milliseconds: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+const STAGES: Record<ArtStage, string> = {
+  waiting: "Waiting for a GPU", loading: "Loading the model", drawing: "Drawing", finishing: "Finishing", saving: "Saving",
+};
+
+export function progressLabels({ stage, done, total }: ArtProgress): string[] {
+  return [...(total && total > 1 ? [`${(done ?? 0) + 1} of ${total}`] : []), ...(stage ? [STAGES[stage]] : [])];
 }
 
 /** The recorded time of one part of a message. */
