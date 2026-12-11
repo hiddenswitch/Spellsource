@@ -1,3 +1,4 @@
+import sandboxRuntime from "../sandbox-runtime.json";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
   readArtifactDescription, searchArtifactDescription, readWorkshopArtifact, searchWorkshopArtifacts, materializeWorkshopArtifact,
@@ -116,8 +117,8 @@ function defineToolDescriptor<TInput, TStructured extends Record<string, unknown
   };
 }
 
-async function queryEngineSource(operation: "read" | "search", params: Record<string, string>) {
-  const commit = process.env.AUTHORING_ENGINE_COMMIT || "0bd14c289fe5b64a8fe603376645d786f5b15c1e";
+async function queryEngineSource(operation: "read" | "search", params: Record<string, string>, revision?: string) {
+  const commit = revision ?? (process.env.AUTHORING_ENGINE_COMMIT || sandboxRuntime.sourceRevision);
   const origin = process.env.AUTHORING_SOURCE_URL || "http://spellsource-authoring-source.appmana.svc.cluster.local:8080";
   const url = new URL("/api/authoring/source/" + operation, origin);
   url.search = new URLSearchParams({ ...params, commit }).toString();
@@ -262,7 +263,8 @@ export const authorPaletteInputSchema = z.object({
 
 export const searchSourceInputSchema = z.object({ query: z.string().trim().min(1).max(1000) });
 
-export const readSourceInputSchema = z.object({ path: z.string().min(1).max(500), start: z.number().int().positive().default(1) });
+export const readSourceInputSchema = z.object({ path: z.string().min(1).max(500), start: z.number().int().positive().default(1),
+  commit: z.string().regex(/^[0-9a-f]{40}$/).optional().describe("The exact commit returned by search_spellsource.") });
 
 export const compileCardScriptInputSchema = z.object({
   moduleId: z
@@ -2768,7 +2770,7 @@ export class SpellsourceToolCore {
 
   async readSource(raw: z.input<typeof readSourceInputSchema>) {
     const input = readSourceInputSchema.parse(raw);
-    return queryEngineSource("read", {path: input.path, start: String(input.start)});
+    return queryEngineSource("read", {path: input.path, start: String(input.start)}, input.commit);
   }
 
   async compileCardScript(
