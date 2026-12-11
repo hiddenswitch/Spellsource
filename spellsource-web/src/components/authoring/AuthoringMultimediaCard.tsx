@@ -600,8 +600,10 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   const title = result?.playLabel ?? structured?.playLabel ?? args?.playLabel;
   const playLabel = typeof title === "string" ? title.trim() || undefined : undefined;
   const setup = result?.matchSetup ?? structured?.matchSetup;
-  if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) return <MatchReply replyId={toolCallId} label={playLabel} setup={setup as MatchSetup} />;
   const sourceMessageId = typeof result?.sourceMessageId === "string" ? result.sourceMessageId : undefined;
+  if (setup && typeof setup === "object" && ("projectId" in setup || "kind" in setup)) {
+    return <MatchReply replyId={toolCallId} label={playLabel} setup={(sourceMessageId ? {...setup, sourceMessageId} : setup) as MatchSetup} />;
+  }
   const snapshotReply = savedSnapshot?.projectId && savedSnapshot.pinnedRevisionId ? <MatchReply replyId={toolCallId} setup={{
     sourceMessageId, projectId: savedSnapshot.projectId, expectedBaseRevisionId: savedSnapshot.pinnedRevisionId,
     mode: "BOT", fromSnapshotId: savedSnapshot.id, compatibilityMode: "PINNED",
