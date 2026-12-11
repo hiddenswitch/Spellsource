@@ -63,17 +63,22 @@ function PixelGridPreview({size}: {size:number}) {
     const readings = new Map<string,string>();
     const measure = () => {
       if (!canvas.isConnected) return;
-      if (!player.inspectUnityGameState()?.localPlayer.hand?.some(card=>card.cardId==="spell_story_grid_0_"+size)) {
+      const hand = player.inspectUnityGameState()?.localPlayer.hand;
+      const illustration = hand?.find(card=>card.cardId==="spell_story_grid_0_"+size);
+      const particle = hand?.find(card=>card.cardId==="spell_story_grid_1_"+size);
+      if (!illustration || !particle) {
         timer=window.setTimeout(schedule,500);
         return;
       }
       const [width,height] = [canvas.width, canvas.height];
-      for (const target of uiTargets(player).filter(t=>t.parentName.endsWith("/Hand") && t.label.startsWith("Grid "))) {
+      for (const target of uiTargets(player).filter(t=>t.parentName.endsWith("/Hand"))) {
+        // The release player inserts visible hyphens when it wraps a card title.
+        // Identify the fixture by entity ID so the readout survives that layout.
+        const id = Number(/\bid=(-?\d+)\b/.exec(target.name)?.[1]);
+        const label = id === illustration.id ? "Illustration" : id === particle.id ? "Particle" : undefined;
+        if (!label) continue;
         const center = measureGridCenter(canvas, context, target.xMin, target.xMax);
-        if (center) {
-          const label = target.label.replace(/\u00ad/g,"");
-          readings.set(label, label.slice(5)+" "+center.w+" × "+center.h+" px");
-        }
+        if (center) readings.set(label, label+" "+center.w+" × "+center.h+" px");
       }
       setMeasurement(width+" × "+height+" framebuffer px · "+
         (readings.size ? [...readings.values()].sort().join(" · ") : "Reveal a grid card to measure its center."));
