@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import {writeFile} from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 test.skip(process.env.WORKSHOP_E2E_ARCHIVES !== "1", "Creates two private QA accounts and real matches");
@@ -157,4 +158,11 @@ test("constructed and multi-position replies archive the exact game's private re
     const refused=await second.request.post("/api/authoring/projects",{data:{operation:"resume_match",resumeToken:next.resumeToken}});
     expect(refused.status()).toBe(403);
   } finally { await second.close(); }
+  const proof=info.outputPath("private-match-archives.json");
+  await writeFile(proof,JSON.stringify({project:p.id,thread:thread.id,constructed:{
+    message:queueMsg,toolCall:queueTool,starts:[{archive:first.archiveId,game:first.session.serverGameId},
+      {archive:next.archiveId,game:next.session.serverGameId}],contentVersion:original.contentVersion,seed:exactSeed},
+    positions:snapshots.map((snapshot,index)=>({snapshot:snapshot.id,session:ids[index]})),listMessage:listMsg,
+    listToolCall:listTool,workspaceFilesRead:wanted.map(item=>item.id),otherAccountSeatStatus:403},null,2)+"\n");
+  await info.attach("private-match-archives",{path:proof,contentType:"application/json"});
 });
