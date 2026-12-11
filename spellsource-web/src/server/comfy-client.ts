@@ -3,6 +3,7 @@ import type { ComfyCatalogue, ComfyGraph } from "../lib/comfy-graph";
 
 const REQUEST_MS = 30_000;
 const POLL_MS = 1_500;
+const CATALOGUE_REQUEST_MS = 15_000;
 const CATALOGUE_MS = 5 * 60_000;
 
 export type ComfyOutputs = Record<string, { images?: { filename: string; subfolder?: string }[]; text?: unknown }>;
@@ -85,14 +86,27 @@ export function withoutPngText(png: Buffer): Buffer {
 
 let cached: { expires: number; catalogue: Promise<ComfyCatalogue> } | undefined;
 
-/** The nodes, inputs and model names the running ComfyUI accepts. */
+async function readCatalogue(attempts = 3): Promise<ComfyCatalogue> {
+  try {
+    const response = await fetch(comfyUrl + "/object_info", { signal: AbortSignal.timeout(CATALOGUE_REQUEST_MS) });
+    if (!response.ok) throw new Error(`ComfyUI node list returned ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    if (attempts <= 1) throw error;
+    return readCatalogue(attempts - 1);
+  }
+}
+
+/** The nodes, inputs and model names the running ComfyUI accepts. An unreachable ComfyUI leaves the last list in use. */
 export function comfyCatalogue(): Promise<ComfyCatalogue> {
   if (cached && cached.expires > Date.now()) return cached.catalogue;
-  const catalogue = fetch(comfyUrl + "/object_info", { signal: AbortSignal.timeout(REQUEST_MS) }).then(response => {
-    if (!response.ok) throw new Error(`ComfyUI node list returned ${response.status}`);
-    return response.json() as Promise<ComfyCatalogue>;
+  const previous = cached?.catalogue;
+  const catalogue = readCatalogue().catch(error => {
+    cached = undefined;
+    if (!previous) throw error;
+    cached = { expires: 0, catalogue: previous };
+    return previous;
   });
   cached = { expires: Date.now() + CATALOGUE_MS, catalogue };
-  catalogue.catch(() => { cached = undefined; });
   return catalogue;
 }
