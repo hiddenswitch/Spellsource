@@ -71,6 +71,12 @@ export function connectEditorOperations(port: MessagePort, ref: ArtworkRef, onEr
       if (!controller.signal.aborted) timer = setTimeout(poll, active ? 250 : 1200);
     }
   }
+  function leave() {
+    if (!session) return;
+    void fetch("/api/authoring/besprited", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "close", project: ref.project, session }) }).catch(() => {});
+    session = undefined;
+  }
+  window.addEventListener("pagehide", leave);
   port.addEventListener("message", receive);
   void poll();
   return {
@@ -81,7 +87,8 @@ export function connectEditorOperations(port: MessagePort, ref: ArtworkRef, onEr
       controller.abort();
       clearTimeout(timer);
       port.removeEventListener("message", receive);
-      if (session) void fetch("/api/authoring/besprited", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "close", project: ref.project, session }) }).catch(() => {});
+      window.removeEventListener("pagehide", leave);
+      leave();
     },
   };
 }
