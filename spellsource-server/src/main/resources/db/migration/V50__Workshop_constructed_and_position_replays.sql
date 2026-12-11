@@ -132,6 +132,22 @@ $$;
 REVOKE ALL ON FUNCTION spellsource.workshop_constructed_replay(uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION spellsource.workshop_constructed_replay(uuid,uuid) TO website,spellsource_authoring_app,admin;
 
+-- A parked seat always belongs to the reply where it first started, even after a browser refresh.
+ALTER TABLE spellsource.authoring_live_sessions
+  ADD COLUMN source_message_id uuid REFERENCES spellsource.authoring_chat_messages(id) ON DELETE SET NULL,
+  ADD COLUMN source_tool_call text;
+WITH previous AS (
+  SELECT DISTINCT ON (session_id) session_id,m.id,m.project_id,m.author_sub,part->>'toolCallId' tool_call
+  FROM spellsource.authoring_chat_messages m
+    CROSS JOIN LATERAL jsonb_array_elements(m.parts_json) part
+    CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(part->'workshopMatchSessionIds')='array'
+      THEN part->'workshopMatchSessionIds' ELSE '[]' END) sessions(session_id)
+  WHERE m.role='assistant' AND part ? 'toolCallId'
+  ORDER BY session_id,m.created_at,m.id
+)
+UPDATE spellsource.authoring_live_sessions s SET source_message_id=p.id,source_tool_call=p.tool_call
+FROM previous p WHERE s.id::text=p.session_id AND s.project_id=p.project_id AND s.owner_sub=p.author_sub;
+
 CREATE FUNCTION spellsource.record_workshop_position(target_message uuid,target_thread uuid,tool_call text,match_session uuid,position_id uuid)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE
@@ -142,8 +158,11 @@ DECLARE
   ids jsonb;
   i integer;
 BEGIN
-  SELECT * INTO game FROM spellsource.authoring_live_sessions WHERE id=match_session AND owner_sub=auth.subject();
+  SELECT * INTO game FROM spellsource.authoring_live_sessions WHERE id=match_session AND owner_sub=auth.subject() FOR UPDATE;
   IF NOT FOUND OR game.origin_snapshot_id IS DISTINCT FROM position_id THEN RETURN false; END IF;
+  IF game.source_message_id IS NOT NULL AND
+     (game.source_message_id IS DISTINCT FROM target_message OR game.source_tool_call IS DISTINCT FROM tool_call)
+    THEN RETURN false; END IF;
   SELECT * INTO msg FROM spellsource.authoring_chat_messages WHERE id=target_message AND thread_id=target_thread AND
     author_sub=auth.subject() AND project_id=game.project_id AND role='assistant' AND status='COMPLETE' FOR UPDATE;
   IF NOT FOUND THEN RETURN false; END IF;
@@ -156,6 +175,9 @@ BEGIN
            AND (data#>>'{session,originSnapshotId}') IS NOT DISTINCT FROM position_id::text)
        OR (position_id IS NOT NULL AND (data#>>'{snapshot,id}'=position_id::text OR
            (data->>'operation'='list_snapshots' AND data->'snapshots' @> jsonb_build_array(jsonb_build_object('id',position_id::text))))) THEN
+      IF game.source_message_id IS NULL THEN
+        UPDATE spellsource.authoring_live_sessions SET source_message_id=msg.id,source_tool_call=tool_call WHERE id=game.id;
+      END IF;
       ids := coalesce(part->'workshopMatchSessionIds','[]');
       IF NOT ids @> jsonb_build_array(game.id::text) THEN
         part := jsonb_set(part,'{workshopMatchSessionIds}',ids || jsonb_build_array(game.id::text));
