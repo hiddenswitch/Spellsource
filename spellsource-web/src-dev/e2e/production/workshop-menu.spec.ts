@@ -1,5 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-import { queryUnityGameState, queryUnityUiTargets, type UnityUiTargetSpec } from "./client";
+import { expect, type Page } from "@playwright/test";
+import { queryUnityGameState, queryUnityUiTargets, test, waitForClient, watchGraphQL, type UnityUiTargetSpec } from "./client";
 
 const staged = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
 const pathFor = (url: string) => staged ? url + "?buildId=" + encodeURIComponent(staged) : url;
@@ -81,6 +81,20 @@ test("the standalone main menu retains its Friends action and native button face
   await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(11);
   await click(page, await target(page, item => /Button - Back/.test(item.name)));
   await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(2);
+});
+
+test("Friends and Chat opens from a standalone match and Back returns to the same battlefield", async ({page, driveGuestIntoMatch}) => {
+  test.setTimeout(240_000);
+  const graphql = await watchGraphQL(page);
+  await page.goto(pathFor("/game"));
+  await waitForClient(page);
+  await driveGuestIntoMatch(page, graphql);
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(12);
+  await click(page, await target(page, item => item.name === "Button - Hamburger"));
+  await click(page, await target(page, item => item.interactable && /^Friends and Chat/.test(item.label)));
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(11);
+  await click(page, await target(page, item => /Button - Back/.test(item.name)));
+  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(12);
 });
 
 for (const loss of [
