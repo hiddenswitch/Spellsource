@@ -33,13 +33,15 @@ async function signIn(page:Page, user:{username:string;password:string}) {
   await page.locator("#password").fill(user.password);
   await page.locator("#kc-login").click();
   await page.waitForURL(/\/authoring/);
+  await expect(page.getByRole("textbox",{name:"Message Spellsource"})).toBeVisible();
   await expect.poll(async()=>Boolean((await (await page.request.get("/api/auth/session")).json()).user)).toBe(true);
 }
 async function clickLaunch(page:Page,label:string, operation:string) {
-  const result=page.waitForResponse(r=>r.url().endsWith("/api/authoring/projects") && r.request().method()==="POST"
-    && r.request().postDataJSON()?.operation===operation);
-  await page.getByRole("button",{name:label,exact:true}).click();
-  const response=await result;
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/api/authoring/projects") && r.request().method() === "POST"
+      && r.request().postDataJSON()?.operation === operation, {timeout: 60_000}),
+    page.getByRole("button", {name:label, exact:true}).click({timeout: 60_000}),
+  ]);
   if (!response.ok()) throw Error("Play returned "+response.status()+": "+(await response.json()).error);
   return response.json();
 }
@@ -90,7 +92,12 @@ test("constructed and multi-position replies archive the exact game's private re
   expect(next.session.serverGameId).not.toBe(first.session.serverGameId);
   expect(await replay(first.archiveId,"constructed")).toContain(original.contentVersion);
   await query(request,owner.token,"mutation{concedeGame}");
-  const setup={projectId:p.id,expectedBaseRevisionId:p.headRevisionId,mode:"BOT"};
+  await page.goto("/authoring");
+  await expect.poll(async () => (await query(request, owner.token, "{isInMatch}")).isInMatch).toBeNull();
+  const player = {heroClass:"BLUE", mana:2, maxMana:2, handCardIds:["minion_hard_puncher"],
+    deckCardIds:Array(15).fill("minion_hard_puncher")};
+  const setup={projectId:p.id,expectedBaseRevisionId:p.headRevisionId,mode:"BOT",
+    scenario:{seed:1960, player0:player, player1:{...player, heroClass:"RED"}}};
   const {session}=await project(request,owner.token,{operation:"start_match",...setup});
   const snapshots:{id:string;label:string}[]=[];
   for(const label of ["First saved position","Second saved position"]) {
@@ -110,7 +117,7 @@ test("constructed and multi-position replies archive the exact game's private re
   }
   await append(listMsg,[{type:"tool-result",toolName:"manage_game_session",toolCallId:listTool,
     output:{structured:{kind:"data-snapshotsList",operation:"list_snapshots",snapshots:[...snapshots,snapshots[0]]}}}]);
-  await page.reload();
+  await page.goto("/authoring/"+p.id+"?threadId="+thread.id);
   const ids:string[]=[];
   for(const snapshot of snapshots) {
     const launched=await clickLaunch(page,"Play from "+snapshot.label,"start_match");
