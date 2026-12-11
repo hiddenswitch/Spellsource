@@ -34,7 +34,7 @@ async function clickLaunch(page:Page,label:string, operation:string) {
   return response.json();
 }
 
-test("constructed and multi-position replies archive the exact game's private replay across reloads and restarts", async({request,page},info)=>{
+test("constructed and multi-position replies archive the exact game's private replay across reloads and restarts", async({request,page,browser},info)=>{
   test.setTimeout(8 * 60_000);
   const owner = await account(request), other = await account(request);
   const {project:p}=await project(request,owner.token,{operation:"create_project",title:"Private match archive QA",initialCardsMap:{}});
@@ -85,7 +85,7 @@ test("constructed and multi-position replies archive the exact game's private re
   await query(request,owner.token,"mutation{concedeGame}");
   const setup={projectId:p.id,expectedBaseRevisionId:p.headRevisionId,mode:"BOT"};
   const {session}=await project(request,owner.token,{operation:"start_match",...setup});
-  const snapshots=[];
+  const snapshots:{id:string;label:string}[]=[];
   for(const label of ["First saved position","Second saved position"]) {
     const {snapshot}=await project(request,owner.token,{...setup,operation:"save_snapshot",sessionId:session.id,snapshotLabel:label});
     snapshots.push(snapshot);
@@ -110,4 +110,19 @@ test("constructed and multi-position replies archive the exact game's private re
   expect((await read(queueMsg)).authoringChatMessageById.partsJson[0].workshopMatchSessionIds).toEqual([first.archiveId,next.archiveId]);
   await drawer(ids[1]);
   await page.screenshot({path:info.outputPath("saved-position-matches.png")});
+  const second=await browser.newPage({baseURL:info.project.use.baseURL});
+  try {
+    await second.goto("/authoring");
+    await second.getByRole("button",{name:"Sign in",exact:true}).click();
+    await second.locator("#username").fill(other.username);
+    await second.locator("#password").fill(other.password);
+    await second.locator("#kc-login").click();
+    await second.waitForURL(/\/authoring/);
+    const privateItems=await second.request.get("/api/authoring/artifacts?kind=Match");
+    expect(privateItems.ok()).toBeTruthy();
+    const items=(await privateItems.json()).items;
+    expect(items.some((item:{projectId:string})=>item.projectId===p.id)).toBe(false);
+    const refused=await second.request.post("/api/authoring/projects",{data:{operation:"resume_match",resumeToken:next.resumeToken}});
+    expect(refused.status()).toBe(403);
+  } finally { await second.close(); }
 });
