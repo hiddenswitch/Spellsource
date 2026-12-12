@@ -6,7 +6,7 @@ import { graphqlHosts } from "./hosts";
 const graphqlOrigin =
   process.env.SPELLSOURCE_GRAPHQL_ORIGIN ?? `https://${graphqlHosts[0]}`;
 
-test.describe("headless Mastra backend, 6 SKILL.md bundles, MCP, and spellsource-users sandbox", () => {
+test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource-users sandbox", () => {
   test("executes live MCP skill prompts, RLS project creation, real spellsource-users K8s sandbox runGym validation, and live Mastra /api/authoring/chat stream", async ({
     page,
     request,
@@ -15,7 +15,7 @@ test.describe("headless Mastra backend, 6 SKILL.md bundles, MCP, and spellsource
     test.skip(isMobile, "Backend Mastra + MCP + K8s sandbox integration runs once on desktop");
     test.setTimeout(180_000);
 
-    // 1. Verify GET /api/authoring/chat advertises engine='mastra' and all 6 SKILL.md bundles
+    // 1. Verify GET /api/authoring/chat advertises engine='mastra' and all 9 SKILL.md bundles
     const chatMetaRes = await request.get(`${siteURL}/api/authoring/chat`);
     expect(chatMetaRes.ok()).toBe(true);
     const chatMeta = (await chatMetaRes.json()) as {
@@ -26,6 +26,9 @@ test.describe("headless Mastra backend, 6 SKILL.md bundles, MCP, and spellsource
     expect(chatMeta.engine).toBe("mastra");
     expect(chatMeta.models.length).toBeGreaterThan(0);
     expect(chatMeta.skills.map((s) => s.name)).toEqual([
+      "author-card-code",
+      "author-comfyui-workflows",
+      "author-particle-effects",
       "custom-mechanic-and-card",
       "live-playtest-and-rebalance",
       "new-hero-class",

@@ -7,7 +7,7 @@ import frostSource from "../../skills/author-particle-effects/assets/spell_frost
 import arcaneSource from "../../skills/author-particle-effects/assets/spell_arcane_missile.aseprite?url";
 import {nativeStoryMeta} from "./native-controls";
 import {NativeViewport} from "./NativeViewport";
-import battlefield from "./fixtures/approved-actor-cast-battlefield.json";
+import battlefield from "../../src/lib/approved-actor-cast-battlefield.json";
 
 const meta = {title: "Unity/Effects", ...nativeStoryMeta} satisfies Meta;
 export default meta;

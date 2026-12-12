@@ -53,7 +53,7 @@ export const generateArt = async (p1: any) => {
   let errorMessage = "";
   try {
     const reference = block.getInputTargetBlock("reference");
-    const referenceArtHash = reference ? await resolveReferenceArt(reference, request.signal) : undefined;
+    const referenceInput = reference ? await resolveReferenceArt(reference, request.signal) : undefined;
     const promptText = (name: string) => block.getFieldValue(name) ?? block.getInputTargetBlock(name)?.toString() ?? "";
     const response = await fetch("/api/art/generate", {
       method: "POST",
@@ -64,7 +64,7 @@ export const generateArt = async (p1: any) => {
         negativeText: promptText("negative_text"),
         seed: resolveArtSeed(block.getFieldValue("seed")),
         batchSize: block.getFieldValue("batch_size"),
-        referenceArtHash,
+        ...referenceInput,
       }),
       signal: request.signal,
     });
@@ -114,7 +114,7 @@ async function resolveReferenceArt(reference: Blockly.Block, signal: AbortSignal
   const url = new URL(source, window.location.origin);
   if (url.origin !== window.location.origin) throw new Error("Choose an uploaded or catalogue image");
   const canonicalHash = url.pathname.match(/^\/(?:api\/)?art\/([a-f0-9]{64})\.png$/i)?.[1];
-  if (canonicalHash) return canonicalHash.toLowerCase();
+  if (canonicalHash) return {referenceArtHash: canonicalHash.toLowerCase()};
   if (!/^\/(?:static\/|api\/art\/)/.test(url.pathname)) throw new Error("Choose an uploaded or catalogue image");
 
   const image = await fetch(url, { signal });
@@ -124,7 +124,7 @@ async function resolveReferenceArt(reference: Blockly.Block, signal: AbortSignal
   });
   const result = await upload.json();
   if (!upload.ok || !result.sha256) throw new Error(result?.error || "Could not store the reference image");
-  return result.sha256 as string;
+  return result.artUrl ? {privateReference: result.artUrl as string} : {referenceArtHash: result.sha256 as string};
 }
 
 const onRequestStop = (block: BlockWithPrivate) => {

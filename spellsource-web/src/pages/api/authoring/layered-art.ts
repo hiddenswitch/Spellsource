@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { requireAuthoringApiAuth } from "../../../server/authoring/request-auth";
+import { assignCardArt } from "../../../lib/assigned-card-art";
 import getRawBody from "raw-body";
 import { createHash } from "node:crypto";
 
@@ -19,11 +20,29 @@ export default async function layeredArt(req: NextApiRequest, res: NextApiRespon
   const client = new AuthoringGraphQLDataClient(auth);
   const params = { targetProject: project, assetKey: asset, convertedCopy: copy === "1" };
   try {
-    if (req.method === "GET") {
+    const assign = req.method === "POST" && req.query.action === "assign";
+    if (req.method === "GET" || assign) {
       const { readLayeredArt } = await client.executeGraphQL<{readLayeredArt: string | null}>(
         `query ProjectArtwork($targetProject: UUID!, $assetKey: String!, $convertedCopy: Boolean!) {
           readLayeredArt(targetProject: $targetProject, assetKey: $assetKey, convertedCopy: $convertedCopy)
         }`, params);
+      if (assign) {
+        const {hash, digest, head} = req.query;
+        if (!card || typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash))
+          return res.status(400).json({error:"Select a card and an uploaded sprite"});
+        const current = await client.getProject(project);
+        const entry = current?.headRevision?.cardsMap?.[card];
+        if (!entry || !current || current.headRevisionId !== head || !readLayeredArt ||
+            createHash("sha256").update(Buffer.from(readLayeredArt,"base64")).digest("hex") !== digest)
+          return res.status(409).json({error:"The project or saved artwork changed. Reopen it before assigning."});
+        const result = await client.commitProjectPatch({
+          projectId:project, expectedBaseRevisionId:current.headRevisionId, patches:[],
+          proposedCardsMap:{[card]:{...assignCardArt(entry,hash), asepriteBase64:readLayeredArt}},
+          summary:"Assigned saved artwork to " + card,
+        });
+        if (!result.ok) return res.status(409).json({error:"The card changed. Reopen it before assigning."});
+        return res.json({revisionId:result.revision.id});
+      }
       let source = readLayeredArt;
       if (!source && !params.convertedCopy && typeof card === "string" &&
           createHash("sha256").update("card:" + card).digest("hex") === asset) {
@@ -41,7 +60,8 @@ export default async function layeredArt(req: NextApiRequest, res: NextApiRespon
     const { saveLayeredArt } = await client.executeGraphQL<{ saveLayeredArt: {json: {revision: number}} }>(
       `mutation SaveArtwork($input: SaveLayeredArtInput!) { saveLayeredArt(input: $input) { json } }`,
       { input: { ...params, requestId: id, fileBase64: file.toString("base64"), targetCard: card || null } });
-    return res.json(saveLayeredArt.json);
+    const preview = card ? await client.getSharedCardPreview({projectId:project,cardKey:card}).catch(()=>null) : null;
+    return res.json({...saveLayeredArt.json, head:preview?.canEditProject ? preview.headRevisionId : undefined});
   } catch (error) {
     if ((error as {status?: number}).status === 413) return res.status(413).json({error: "Artwork exceeds 8 MiB"});
     const message = error instanceof Error ? error.message : "";

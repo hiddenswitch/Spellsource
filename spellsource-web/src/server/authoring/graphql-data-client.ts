@@ -897,13 +897,21 @@ export class AuthoringGraphQLDataClient {
     }
   }
 
+  async restoreRevision(projectId: string, expectedBaseRevisionId: string, target: AuthoringRevision, summary: string) {
+    if (target.projectId !== projectId) throw new Error("Revision belongs to another project");
+    return this.commitProjectPatch({
+      projectId, expectedBaseRevisionId, source: "REVERT", summary,
+      patches: [
+        {op: "replace", path: "/cards_map", value: target.cardsMap},
+        {op: "replace", path: "/tests_map", value: target.testsMap ?? {}},
+        {op: "replace", path: "/encounter_spec", value: target.encounterSpec ?? null},
+      ],
+    });
+  }
+
   async commitProjectPatch(input: CommitProjectPatchInput): Promise<CommitProjectPatchOutput> {
     try {
-      const cardsPatch =
-        input.patches && input.patches.length > 0
-          ? input.patches.filter(patch => !/^\/(tests_map|testsMap|encounter_spec|encounterSpec)(\/|$)/.test(patch.path))
-              .map(patch => ({...patch, path: patch.path.replace(/^\/cardsMap\//, "/cards_map/")}))
-          : input.proposedCardsMap ?? [];
+      const cardsPatch = input.patches?.length ? input.patches : input.proposedCardsMap ?? [];
       const data = await this.executeGraphQL<{
         commitProjectPatch: {
           commitProjectPatchResult?: {
@@ -998,6 +1006,12 @@ export class AuthoringGraphQLDataClient {
       const baseRev = store.revisions.get(input.expectedBaseRevisionId);
       if (!baseRev || baseRev.projectId !== project.id) {
         throw new Error("Expected base revision not found in project");
+      }
+      if (input.source === "REVERT" && baseRev.id !== headRev.id) {
+        return {ok:false, conflict:{
+          kind:"REVISION_CONFLICT", projectId:project.id, expectedBaseRevisionId:baseRev.id,
+          actualHeadRevisionId:headRev.id, conflicts:[],
+        }};
       }
       const patchedState = input.patches?.length
         ? applyProjectStatePatches(

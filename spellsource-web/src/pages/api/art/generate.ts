@@ -1,3 +1,5 @@
+import { privateArtBytes } from "../../../server/authoring/art-proposals";
+import { z } from "zod";
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
@@ -104,7 +106,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
       if (!Array.isArray(files) || files.length !== state.count) throw new Error("Incomplete native art batch");
       const reports = pixelReports(outputs.report);
       result.items = await Promise.all(files.map(async (file, index) => {
-        const png = await readComfyImage(file);
+        const png = await readComfyImage(file, {accessToken});
         const {sha256,artUrl} = await (state.privateConcept ? privateSink! : storeContentAddressedArt)(png);
         return {sha256, url: artUrl, seed: state.seed, width: png.readUInt32BE(16), height: png.readUInt32BE(20), scale: 8,
           rankScore: reports[index]?.rank_score};
@@ -167,8 +169,8 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
   }
 }
 
-export async function generateArt(args: Request) {
-  const result = await submitArtPrompt(args);
+export async function generateArt(args: Request, prop?: Buffer) {
+  const result = await submitArtPrompt(args, undefined, undefined, undefined, prop);
   if (args.async) return result;
   if (result.status === "FAILED") throw new Error(result.error);
   return result.urls;
@@ -183,10 +185,11 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
     return;
   }
 
+  const accessToken = session.token?.accessToken as string | undefined;
   try {
     if (req.method === "GET") {
       res.setHeader("Cache-Control", "private, no-store");
-      const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId);
+      const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId, undefined, accessToken);
       if (!result) return res.status(404).json({ error: "Art request unavailable" });
       return res.status(200).json(result);
     }
@@ -194,9 +197,25 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
       res.setHeader("Allow", "GET, POST");
       return res.status(405).end();
     }
-    const parsedBody: ExtendedGenerateArtArgs =
-      typeof req.body === "string" ? JSON.parse(req.body) : req.body;
-    const result = await generateArt({ ...parsedBody, userSub: userId });
+    const hash = z.string().regex(/^[a-f0-9]{64}$/i);
+    const input = z.object({
+      positiveText: z.string().trim().min(1).max(8192),
+      negativeText: z.string().max(8192).default(""),
+      seed: z.union([z.string().max(32), z.number()]).default(""),
+      batchSize: z.coerce.number().int().min(1).max(8).optional(),
+      privateReference: z.string().max(512).optional(),
+      referenceArtHash: hash.optional(), styleSheetArtHash: hash.optional(),
+      projection: z.enum(["orthogonal", "iso_2to1"]).optional(),
+      backgroundSource: z.enum(["border", "rect", "none"]).optional(),
+      backgroundHex: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+      async: z.boolean().optional(),
+    }).safeParse(typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+    if (!input.success) return res.status(400).json({error: "Invalid art request"});
+    const {privateReference, ...args} = input.data;
+    const owner = {userSub: userId, accessToken};
+    const prop = await privateArtBytes(owner, privateReference);
+    if (privateReference && !prop) return res.status(404).end();
+    const result = await generateArt({ ...args, ...owner }, prop);
     res.status(200).json(result);
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e);

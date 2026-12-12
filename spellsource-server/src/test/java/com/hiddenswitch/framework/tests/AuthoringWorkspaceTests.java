@@ -857,6 +857,25 @@ public class AuthoringWorkspaceTests {
 				}
 				conn.rollback(isolatedGallery);
 
+				try (var stmt = conn.createStatement();
+				     var result = stmt.executeQuery("""
+						 SELECT spellsource.apply_project_operations(
+						    '{"cards_map":{"old":{}},"tests_map":{"obsolete":1},"encounter_spec":{"boss":"old"}}',
+						    '[
+						      {"op":"replace","path":"/cards_map","value":{"a/b":{"cost":2,"actions":[1,2]}}},
+						      {"op":"copy","from":"/cards_map/a~1b","path":"/cards_map/copy"},
+						      {"op":"move","from":"/cards_map/copy/actions/0","path":"/cards_map/copy/actions/-"},
+						      {"op":"remove","path":"/tests_map/obsolete"},
+						      {"op":"replace","path":"/encounter_spec","value":null}
+						    ]')
+						 """)) {
+					assertTrue(result.next());
+					assertEquals(new JsonObject("""
+						{"cards_map":{"a/b":{"cost":2,"actions":[1,2]},"copy":{"cost":2,"actions":[2,1]}},
+						 "tests_map":{},"encounter_spec":null}
+						"""), new JsonObject(result.getString(1)));
+				}
+
 				// Commit base card on rev1 -> rev2
 				JsonObject commit2 = callCommitPatch(conn, projectAId, rev1Id, new JsonObject()
 						.put("minion_pyro_adept", new JsonObject()
@@ -870,6 +889,19 @@ public class AuthoringWorkspaceTests {
 				assertTrue(commit2.getBoolean("applied"));
 				assertFalse(commit2.getBoolean("auto_merged"));
 				rev2Id = UUID.fromString(commit2.getString("new_revision_id"));
+				try (var restore = conn.prepareStatement("""
+						SELECT applied, head_revision_id FROM spellsource.commit_project_patch(
+						  ?, ?, '[{"op":"replace","path":"/cards_map","value":{}}]'::jsonb,
+						  NULL, NULL, 'stale restore', 'REVERT')
+						""")) {
+					restore.setObject(1, projectAId);
+					restore.setObject(2, rev1Id);
+					try (var result = restore.executeQuery()) {
+						assertTrue(result.next());
+						assertFalse(result.getBoolean(1));
+						assertEquals(rev2Id, result.getObject(2, UUID.class));
+					}
+				}
 				try (var publish = conn.prepareStatement("select spellsource.publish_authoring_revision(?,?,array['minion_pyro_adept'],?)")) {
 					publish.setObject(1, projectAId);
 					publish.setObject(2, rev2Id);

@@ -1,3 +1,4 @@
+import {AttachCastFrame} from "./EffectReview";
 import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
 import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
@@ -141,6 +142,11 @@ export const UniversalMultimediaFallback: React.FC<{
     />
   );
 };
+
+function FrameComposerBridge({children}: {children:React.ReactNode}) {
+  const aui = useAui();
+  return <AttachCastFrame.Provider value={file=>aui.composer().addAttachment(file)}>{children}</AttachCastFrame.Provider>;
+}
 
 function ReferenceComposerBridge() {
   const aui = useAui();
@@ -533,7 +539,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
           <ThreadPrimitive.Viewport className={studio.viewport}>
             <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
 
-            <ThreadPrimitive.Messages components={conversationMessageComponents} />
+            <FrameComposerBridge><ThreadPrimitive.Messages components={conversationMessageComponents} /></FrameComposerBridge>
             <ConnectionStatus activeResponse={activeResponse} />
             {widget}
           </ThreadPrimitive.Viewport>

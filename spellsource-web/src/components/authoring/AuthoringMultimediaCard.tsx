@@ -263,7 +263,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   );
 
   useEffect(() => {
-    if (!toolCallId || extractedWebglCommands.length === 0) return;
+    if (toolName === "build_spell_vfx" || !toolCallId || extractedWebglCommands.length === 0) return;
     if (restoredToolIds?.has(toolCallId)) return;
     if (dispatchedToolCallRegistry.has(toolCallId)) return;
 
@@ -277,6 +277,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   }, [
     bridgeController,
     extractedWebglCommands,
+    toolName,
     onWebglCommands,
     restoredToolIds,
     toolCallId,
@@ -568,6 +569,15 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     return src ? <img data-tool-call-id={toolCallId} src={src} alt="Besprited editor after the requested operation"
       style={{maxWidth:"100%", height:"auto", imageRendering:"pixelated"}}/> : null;
   }
+  if (toolName === "build_spell_vfx" && vfxSpec && !isRunning && !proposed?.error) {
+    return <div data-tool-call-id={toolCallId}>
+      {proposed?.kind === "data-effectProposal" && proposed.cardDesc != null &&
+        <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/>}
+      <MatchReply replyId={toolCallId} label="Preview effect on the battlefield"
+        setup={{kind:"effect", hierarchy: JSON.stringify(vfxSpec),
+          previous:typeof proposed?.previousHierarchy === "string" ? proposed.previousHierarchy : undefined}} />
+    </div>;
+  }
   if (proposed?.kind === "data-effectProposal" && proposed.cardDesc) return <div data-tool-call-id={toolCallId}>
     <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/></div>;
   if (proposed?.kind === "data-artworkConfirmation") return null;
@@ -577,7 +587,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     return typeof saved?.filename === "string" ? <p data-tool-call-id={toolCallId}>Saved {saved.filename}</p> : null;
   }
   const artReplies = artItems.length > 0 && <div data-testid="multimedia-art-variations-grid">
-    {artItems.map(item => <ArtworkReply key={item.badge} src={item.artUrl} sha256={item.sha256}
+    {artItems.map(item => <ArtworkReply key={item.badge} src={item.artUrl} card={item.cardKey} sha256={item.sha256}
       alt={(typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork"} prompt={item.prompt}/>)}
   </div>;
   const content = structured ?? result;

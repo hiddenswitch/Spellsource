@@ -13,6 +13,8 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.*;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -24,6 +26,17 @@ import java.util.stream.Stream;
 final class ComfyArtClient {
 	private static final URI BASE = URI.create(System.getenv().getOrDefault("COMFY_URL", "http://art-comfy-frontend:8188"));
 	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+
+	private static HttpRequest.Builder request(String path) throws IOException {
+		var builder = HttpRequest.newBuilder(BASE.resolve(path)).timeout(Duration.ofSeconds(30));
+		var tokenFile = System.getenv("COMFY_SERVICE_TOKEN_FILE");
+		if (tokenFile != null) {
+			var token = Files.readString(Path.of(tokenFile)).strip();
+			if (token.isEmpty()) throw new IOException("Missing ComfyUI service token");
+			builder.header("Authorization", "Bearer " + token);
+		}
+		return builder;
+	}
 
 	private static final Map<String, String> MATTES = Map.of("highlighter green", "#aaff00", "fuchsia", "#ff00ff");
 	private static final Pattern BACKGROUND = Pattern.compile("\\bbackground\\b", Pattern.CASE_INSENSITIVE);
@@ -85,7 +98,7 @@ final class ComfyArtClient {
 		inputs(graph, "sampler").put("seed", job.getLong("seed"));
 		inputs(graph, "native").put("scale", job.getInteger("scale")).put("background_source", job.getString("backgroundSource"))
 				.put("background_hex", matte.hex());
-		var req = HttpRequest.newBuilder(BASE.resolve("/api/v1/prompts")).timeout(Duration.ofSeconds(30))
+		var req = request("/api/v1/prompts")
 				.header("Prefer", "respond-async").header("Accept", "application/json").header("Content-Type", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString(graph.encode())).build();
 		var response = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
@@ -134,7 +147,7 @@ final class ComfyArtClient {
 	}
 
 	static List<String> results(String id, int count) throws Exception {
-		var request = HttpRequest.newBuilder(BASE.resolve("/api/v1/prompts/" + id)).timeout(Duration.ofSeconds(30)).build();
+		var request = request("/api/v1/prompts/" + id).build();
 		var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
 		if (response.statusCode() == 204) return null;
 		if (response.statusCode() != 200) throw new IOException("Art status returned HTTP " + response.statusCode());
@@ -145,7 +158,7 @@ final class ComfyArtClient {
 			var file = (JsonObject) item;
 			var path = "/view?type=output&filename=" + URLEncoder.encode(file.getString("filename"), StandardCharsets.UTF_8)
 					+ "&subfolder=" + URLEncoder.encode(file.getString("subfolder", ""), StandardCharsets.UTF_8);
-			var image = HTTP.send(HttpRequest.newBuilder(BASE.resolve(path)).timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofByteArray());
+			var image = HTTP.send(request(path).build(), HttpResponse.BodyHandlers.ofByteArray());
 			if (image.statusCode() != 200) throw new IOException("Art download returned HTTP " + image.statusCode());
 			var png = withoutPngText(image.body());
 			var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(png));

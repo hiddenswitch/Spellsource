@@ -1193,8 +1193,6 @@ export class SpellsourceToolCore {
       expectedBaseRevisionId: state.headRevisionId,
       patches: appliedPatches,
       proposedCardsMap: workingState.cardsMap,
-      encounterSpec: workingState.encounterSpec,
-      testsMap: workingState.testsMap,
       source: "CHAT_TOOL",
       summary: input.summary,
     });
@@ -1500,11 +1498,11 @@ export class SpellsourceToolCore {
   }
 
   async inspectComfy(raw: z.input<typeof inspectComfyInputSchema>): Promise<SpellsourceToolOutput> {
-    return { summaryText: "Image service details.", structured: inspectComfy(await comfyCatalogue(), raw) };
+    return { summaryText: "Image service details.", structured: inspectComfy(await comfyCatalogue({accessToken: this.ctx.accessToken}), raw) };
   }
 
   async runComfyWorkflow(raw: z.input<typeof runComfyInputSchema>, options?: ToolRunOptions): Promise<SpellsourceToolOutput> {
-    const { graph, images = {}, outputs, brief } = prepareComfyRun(raw, await comfyCatalogue());
+    const { graph, images = {}, outputs, brief } = prepareComfyRun(raw, await comfyCatalogue({accessToken: this.ctx.accessToken}));
     const { generationContext } = await this.ctx.getHeadState();
     const references = Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
       if (reference === "attached") {
@@ -2011,10 +2009,11 @@ export class SpellsourceToolCore {
       },
     };
 
+    const previousHierarchy = entry.cardDesc.art?.particleHierarchyJson;
     const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext);
     if (confirmation) return {
       summaryText: confirmation.summaryText + " To apply the preview after confirmation, pass this exact particleHierarchySpec as hierarchySpecOverride.",
-      structured: {...confirmation.structured, kind:"data-effectProposal", cardKey,
+      structured: {...confirmation.structured, kind:"data-effectProposal", cardKey, previousHierarchy,
         particleHierarchySpec, cardDesc:nextMap[cardKey].cardDesc},
     };
 
@@ -2074,7 +2073,7 @@ export class SpellsourceToolCore {
         particleHierarchyJson: hierarchyJson,
       },
       webglCommands,
-      particleHierarchySpec,
+      particleHierarchySpec, previousHierarchy,
     };
 
     return {
@@ -2530,29 +2529,11 @@ export class SpellsourceToolCore {
           );
         }
         const head = await this.ctx.getHeadState();
-        const restoredCardsMap: CardsMap = JSON.parse(
-          JSON.stringify(targetRevision.cardsMap ?? {})
-        );
-        const patches: Rfc6902PatchOp[] = [
-          {
-            op: "replace",
-            path: "/cards_map",
-            value: restoredCardsMap,
-          },
-        ];
-        const summary =
-          args.message?.trim() ||
+        const summary = args.message?.trim() ||
           `Revert to revision #${targetRevision.revisionNumber} (${targetRevision.summary})`;
-        const commitRes = await this.ctx.gqlClient.commitProjectPatch({
-          projectId: this.ctx.projectId,
-          expectedBaseRevisionId: head.headRevisionId,
-          patches,
-          proposedCardsMap: restoredCardsMap,
-          encounterSpec: targetRevision.encounterSpec ?? null,
-          testsMap: targetRevision.testsMap ?? {},
-          source: "REVERT",
-          summary,
-        });
+        const commitRes = await this.ctx.gqlClient.restoreRevision(
+          this.ctx.projectId, head.headRevisionId, targetRevision, summary
+        );
         if (!commitRes.ok) {
           return {
             summaryText: `Conflict while reverting project ${this.ctx.projectId} to revision #${targetRevision.revisionNumber}.`,

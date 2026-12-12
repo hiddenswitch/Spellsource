@@ -135,9 +135,9 @@ export function pause(milliseconds: number, signal?: AbortSignal): Promise<void>
   });
 }
 
-export async function readComfyImage(file: { filename: string; subfolder?: string }): Promise<Buffer> {
+export async function readComfyImage(file: { filename: string; subfolder?: string }, options: ComfyRequestOptions = {}): Promise<Buffer> {
   const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder ?? "", type: "output" });
-  const image = await fetch(`${comfyUrl}/view?${query}`, { signal: AbortSignal.timeout(REQUEST_MS) });
+  const image = await fetch(`${comfyUrl}/view?${query}`, { headers: identity(options), signal: timeout(options.signal) });
   if (!image.ok) throw new Error("Failed to retrieve generated sprite");
   return withoutPngText(Buffer.from(await image.arrayBuffer()));
 }
@@ -155,22 +155,23 @@ export function withoutPngText(png: Buffer): Buffer {
 
 let cached: { expires: number; catalogue: Promise<ComfyCatalogue> } | undefined;
 
-async function readCatalogue(attempts = 3): Promise<ComfyCatalogue> {
+async function readCatalogue(options: ComfyRequestOptions, attempts = 3): Promise<ComfyCatalogue> {
   try {
-    const response = await fetch(comfyUrl + "/object_info", { signal: AbortSignal.timeout(CATALOGUE_REQUEST_MS) });
+    const response = await fetch(comfyUrl + "/object_info", { headers: identity(options), signal: AbortSignal.timeout(CATALOGUE_REQUEST_MS) });
     if (!response.ok) throw new Error(`ComfyUI node list returned ${response.status}`);
     return await response.json();
   } catch (error) {
     if (attempts <= 1) throw error;
-    return readCatalogue(attempts - 1);
+    return readCatalogue(options, attempts - 1);
   }
 }
 
 /** The nodes, inputs and model names the running ComfyUI accepts. An unreachable ComfyUI leaves the last list in use. */
-export function comfyCatalogue(): Promise<ComfyCatalogue> {
+export function comfyCatalogue(options: ComfyRequestOptions = {}): Promise<ComfyCatalogue> {
+  if (options.accessToken) return readCatalogue(options);
   if (cached && cached.expires > Date.now()) return cached.catalogue;
   const previous = cached?.catalogue;
-  const catalogue = readCatalogue().catch(error => {
+  const catalogue = readCatalogue(options).catch(error => {
     cached = undefined;
     if (!previous) throw error;
     cached = { expires: 0, catalogue: previous };

@@ -4,8 +4,8 @@ import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import BespritedArtwork from "./BespritedArtwork";
 import styles from "./ArtworkReply.module.css";
 
-export function ArtworkReply({src, prompt, alt, sha256, nativeSource, painted}: {
-  src: string; prompt?: string; alt: string; sha256?: string; nativeSource?: string;
+export function ArtworkReply({src, prompt, alt, sha256, card, nativeSource, painted}: {
+  src: string; prompt?: string; alt: string; sha256?: string; card?: string; nativeSource?: string;
   /** Full-resolution art rather than pixel art. */
   painted?: boolean;
 }) {
@@ -35,7 +35,7 @@ export function ArtworkReply({src, prompt, alt, sha256, nativeSource, painted}: 
     <div className={styles.actions}>
       {prompt && <button type="button" aria-label={expanded ? "Hide prompt" : "Show prompt"} aria-expanded={expanded}
         aria-controls={promptId} onClick={() => setExpanded(!expanded)}><FiFileText aria-hidden/></button>}
-      {!painted && <BespritedArtwork src={src} sha256={sha256} nativeSource={nativeSource} iconOnly/>}
+      {!painted && <BespritedArtwork src={src} card={card} sha256={sha256} nativeSource={nativeSource} iconOnly/>}
       <button type="button" aria-label="Download" onClick={download}><FiDownload aria-hidden/></button>
     </div>
     {expanded && <figcaption id={promptId}>{prompt}</figcaption>}

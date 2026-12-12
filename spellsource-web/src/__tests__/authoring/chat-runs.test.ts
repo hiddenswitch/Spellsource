@@ -192,3 +192,18 @@ test("progress is saved in joined pieces without losing or repeating text", asyn
   expect(chat.events.length).toBeLessThan(20);
   expect(chat.events.map(event => event.chunkJson.delta ?? "").join("")).toBe(words.join(""));
 });
+
+test("progress retries only missing events after a partially acknowledged write", async () => {
+  const chat = conversation();
+  const append = chat.client.appendStreamEvents;
+  jest.spyOn(chat.client, "appendStreamEvents").mockImplementationOnce(async batch => {
+    await append(batch.slice(0, 1));
+    throw new Error("lost acknowledgement");
+  });
+  const run = await ChatRun.claim(chat.options);
+  answer.forEach(chunk => run.append(chunk));
+  await run.flush();
+  expect(chat.events.map(event => event.seq)).toEqual([1, 2, 3]);
+  expect(chat.events.map(event => event.chunkJson)).toEqual(answer);
+  await run.finish();
+});

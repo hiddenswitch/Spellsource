@@ -107,6 +107,7 @@ export default async function authoringProjectsHandler(
         sharedCardKey?: string | null;
         revisionId?: string;
         expectedBaseRevisionId?: string;
+        restoreRevisionId?: string;
         patches?: Rfc6902PatchOp[];
         proposedCardsMap?: CardsMap;
         encounterSpec?: RogueEncounterSpec | null;
@@ -171,6 +172,15 @@ export default async function authoringProjectsHandler(
         if (!body.projectId || !body.expectedBaseRevisionId) {
           res.status(400).json({ error: "projectId and expectedBaseRevisionId are required" });
           return;
+        }
+        if (body.restoreRevisionId) {
+          const project = await gqlClient.getProject(body.projectId);
+          const target = project?.revisions?.find(r => r.id === body.restoreRevisionId);
+          if (!target) return res.status(404).json({error: "Revision unavailable"});
+          const result = await gqlClient.restoreRevision(body.projectId, body.expectedBaseRevisionId, target,
+            `Restored revision #${target.revisionNumber}`);
+          if (!result.ok) return res.status(409).json({conflict: result.conflict});
+          return res.json({revision: result.revision});
         }
         if (body.artAssignments?.length) {
           const project = await gqlClient.getSharedCardPreview({projectId: body.projectId, cardKey: body.artAssignments[0].cardKey});

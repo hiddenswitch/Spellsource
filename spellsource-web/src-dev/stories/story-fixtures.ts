@@ -165,8 +165,11 @@ export function startStoryFixtures() {
       {role:"assistant",id:"answer",status:"COMPLETE",partsJson:[{type:"text",text:"Which card would you like to use it for?"}]},
     ]})),
     http.get("/api/authoring/layered-art",()=>new HttpResponse(saved?.slice(0),{status:saved?200:204})),
+    http.post("/api/authoring/besprited",()=>HttpResponse.json({session:"storybook",command:null})),
+    http.post("/api/authoring/art",()=>HttpResponse.json({sha256:"a".repeat(64)})),
     http.post("/api/authoring/layered-art",async ({request})=>{
-      saved=await request.arrayBuffer();return HttpResponse.json({revision:++revision});
+      if (new URL(request.url).searchParams.get("action")==="assign") return HttpResponse.json({revisionId:"assigned"});
+      saved=await request.arrayBuffer();return HttpResponse.json({revision:++revision,head:"saved"});
     }),
     http.all("/api/*",()=>HttpResponse.json({error:"This action needs a live Workshop session."},{status:404})),
   );

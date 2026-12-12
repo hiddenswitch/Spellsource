@@ -28,3 +28,36 @@ test("a nested spell edit keeps the spell class and applies action edits in orde
   });
   expect(spell.actions).toEqual([{ n: 1 }, { n: 2 }]);
 });
+
+test("restoring a project replaces every editable root without changing the saved revision", async () => {
+  const client = new AuthoringGraphQLDataClient(
+    {userSub: "restore-project", accessToken: ""},
+    {fetchImpl: async () => { throw new Error("fetch failed"); }}
+  );
+  const project = await client.createProject({
+    title: "Restore", scope: "SINGLE_CARD",
+    initialCardsMap: {mage: {cardKey: "mage", cardDesc: {baseManaCost: 3}}},
+  });
+  const target = project.headRevision!;
+  const edited = await client.commitProjectPatch({
+    projectId: project.id, expectedBaseRevisionId: target.id, summary: "Changes",
+    patches: [
+      {op:"replace", path:"/cards_map/mage/cardDesc/baseManaCost", value:7},
+      {op:"copy", from:"/cards_map/mage", path:"/cards_map/extra"},
+      {op:"add", path:"/tests_map/extra", value:{source:"new"}},
+      {op:"replace", path:"/encounter_spec", value:{boss:"new"}},
+    ],
+  });
+  if (!edited.ok) throw new Error("Unexpected conflict");
+  await expect(client.restoreRevision(project.id, target.id, target, "Stale restore"))
+    .resolves.toMatchObject({ok:false, conflict:{actualHeadRevisionId:edited.revision.id}});
+  const restored = await client.restoreRevision(project.id, edited.revision.id, target, "Restore");
+  if (!restored.ok) throw new Error("Unexpected conflict");
+  expect(restored.revision).toMatchObject({
+    cardsMap: target.cardsMap, parentRevisionId: edited.revision.id, source:"REVERT",
+  });
+  expect(restored.revision.cardsMap).toEqual(target.cardsMap);
+  expect(restored.revision.testsMap).toEqual({});
+  expect(restored.revision.encounterSpec).toBeNull();
+  expect(edited.revision.cardsMap.extra.cardDesc.baseManaCost).toBe(7);
+});
