@@ -4,6 +4,11 @@ import path from "path";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
+const mockBackendVersion = jest.fn();
+jest.mock("@apollo/client/react", () => ({
+  useQuery: (...args: unknown[]) => mockBackendVersion(...args),
+}));
+
 const mockRouter = {
   pathname: "/",
   asPath: "/",
@@ -58,6 +63,7 @@ describe("Spellsource SEO, Privacy Policy, Data Protection Agreement, and Footer
   let root: Root;
 
   beforeEach(() => {
+    mockBackendVersion.mockReturnValue({ data: { backendVersion: "0.8.2" } });
     mockRouter.pathname = "/";
     mockRouter.asPath = "/";
     document.head.innerHTML = "";
@@ -144,6 +150,30 @@ describe("Spellsource SEO, Privacy Policy, Data Protection Agreement, and Footer
           (n["@type"] as string[]).includes("WebApplication")
       )
     ).toBe(true);
+  });
+
+  test("Footer keeps the website version independent of live backend updates and errors", async () => {
+    const original = process.env.NEXT_PUBLIC_WEBSITE_VERSION;
+    process.env.NEXT_PUBLIC_WEBSITE_VERSION = "1.2.3";
+    try {
+      for (const [result, label] of [
+        [{}, "…"],
+        [{ data: { backendVersion: "0.8.2" } }, "0.8.2"],
+        [{ data: { backendVersion: "0.8.3" } }, "0.8.3"],
+        [{ error: new Error("offline") }, "unavailable"],
+      ] as const) {
+        mockBackendVersion.mockReturnValue(result);
+        await act(async () => { root.render(<Footer />); });
+        expect(host.textContent).toContain("Website 1.2.3");
+        expect(host.textContent).toContain(`Backend ${label}`);
+      }
+      expect(mockBackendVersion).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        ssr: false, fetchPolicy: "no-cache", pollInterval: 60_000,
+      }));
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_WEBSITE_VERSION;
+      else process.env.NEXT_PUBLIC_WEBSITE_VERSION = original;
+    }
   });
 
   test("Footer links Privacy Policy and Data Protection Agreement across CreativeLayout and PublicSiteLayout", async () => {

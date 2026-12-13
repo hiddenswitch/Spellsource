@@ -280,6 +280,16 @@ public class GraphQLTests extends FrameworkTestBase {
 	// ── Configuration Test ───────────────────────────────────────
 
 	@Test
+	public void testPublicBackendVersion(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			await(startAll(vertx));
+			var res = await(graphql(graphqlClient(vertx), "{ backendVersion }"));
+			var version = res.getJsonObject("data").getString("backendVersion");
+			assertTrue(version.matches("[0-9]+[.][0-9]+[.][0-9]+([-+].+)?"), version);
+		});
+	}
+
+	@Test
 	public void testConfigurationQuery(Vertx vertx, VertxTestContext testContext) {
 		testVirtual(vertx, testContext, () -> {
 			await(startAll(vertx));

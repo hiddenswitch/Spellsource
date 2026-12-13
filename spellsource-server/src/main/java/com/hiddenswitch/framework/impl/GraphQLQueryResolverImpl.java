@@ -21,6 +21,21 @@ import java.util.stream.Collectors;
 
 public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryResolver {
 
+	private static final String BACKEND_VERSION = readBackendVersion();
+
+	private static String readBackendVersion() {
+		try (var stream = GraphQLQueryResolverImpl.class.getResourceAsStream("/spellsource-version.txt")) {
+			return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
+	}
+
+	@Override
+	public Future<String> backendVersion() {
+		return Future.succeededFuture(BACKEND_VERSION);
+	}
+
 	private final SqlCachedCardCatalogue cardCatalogue;
 
 	public GraphQLQueryResolverImpl() {

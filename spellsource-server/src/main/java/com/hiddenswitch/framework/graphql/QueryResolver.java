@@ -13,6 +13,8 @@ public interface QueryResolver {
 
     io.vertx.core.Future<ClientConfiguration> configuration() throws Exception;
 
+    io.vertx.core.Future<String> backendVersion() throws Exception;
+
     /**
      * cards
      */

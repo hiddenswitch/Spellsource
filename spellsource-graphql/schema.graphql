@@ -464,6 +464,7 @@ type Query implements Node {
   """auth"""
   currentUserId: String
   configuration: ClientConfiguration!
+  backendVersion: String!
 
   """cards"""
   catalogueCard(id: String!): CatalogueCard
