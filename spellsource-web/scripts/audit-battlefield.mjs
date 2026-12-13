@@ -1,6 +1,7 @@
 // With Storybook running, execute:
 // node scripts/audit-battlefield.mjs [http://127.0.0.1:6006] [build/battlefield-audit]
 // Optional smoke run: HAND_SIZES=7,10 DPR=1 node scripts/audit-battlefield.mjs
+// On a machine with Vulkan drivers, WEBGL_VULKAN=1 enables hardware WebGL.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -81,7 +82,12 @@ function pointFor({ ui, faces }, card, width, reason) {
   const hand = ui.filter((t) => t.parentName.endsWith("/Hand"));
   const target = hand.find((t) => Number(/\bid=(\d+)\b/.exec(t.name)?.[1]) === card.id);
   const face = faces.find((t) => Number(t.name) === card.id);
-  if (!target || !face) throw Error(reason + " missing hand target " + card.id);
+  if (!face) throw Error(reason + " missing hand face " + card.id);
+  if (!target) {
+    check(false, reason + " missing hand target " + card.id);
+    // Retain screenshots of the failed hit and continue auditing the other cards.
+    return { fx: face.fx, fy: face.fy };
+  }
   // The left card paints over the next card in the accordion. The hit target
   // is its layout slot, but the visible face rises away from the bottom strip.
   const left = Math.max(target.xMin, face.xMin, ...faces.filter((t) => t.fx < face.fx).map((t) => t.xMax));
@@ -155,7 +161,8 @@ async function audit(page, dpr) {
       await log(hover, { point, active, faces: current.faces, board: current.board, gap });
     }
     if (lunstone && (n === 7 || n === 10)) {
-      await move(pointFor(visible, lunstone, width, reason));
+      const origin = pointFor(visible, lunstone, width, reason);
+      await move(origin);
       await page.waitForTimeout(650);
       await page.mouse.down();
       await page.waitForTimeout(220);
@@ -174,14 +181,23 @@ async function audit(page, dpr) {
           check(face && Math.abs(face.fx - point.fx) * width <= 2 * dpr && Math.abs(face.fy - point.fy) * height <= 2 * dpr, reason + " drag is not centered on the mouse at " + step);
         }
       } finally {
-        // Release back in the tray so no game action is submitted.
-        await move(pointFor(rest, lunstone, width, reason), 8);
+        // Releasing over the starting face must cancel even when that face
+        // sits above the layout slot used for the folded tray.
+        await move(origin, 8);
         await page.mouse.up();
       }
       await page.mouse.move(1, 1);
       await page.waitForTimeout(650);
-      const released = await afterInput(page, (s) => s.selected === -1);
+      const returned = (s) => s.ui.some((t) => t.parentName.endsWith("/Hand") && t.name.includes("id=" + lunstone.id + " "));
+      const released = await afterInput(page, (s) => s.selected === -1 && returned(s));
       check(released.selected === -1, reason + " stuck drag");
+      check(returned(released), reason + " missing Lunstone target after cancel");
+      await move(origin);
+      const reactivated = (s) => s.faces.some((t) => t.name === String(lunstone.id) && t.label === "hovered");
+      const rehover = await afterInput(page, reactivated);
+      check(reactivated(rehover), reason + " cannot hover Lunstone after cancel");
+      await log(name + "-rehover", { origin, selected: released.selected, ui: released.ui, faces: rehover.faces });
+      await screenshot(name + "-rehover");
     }
   }
   await page.mouse.move(1, 1);
@@ -270,7 +286,8 @@ async function checkWorkshop(page, dpr) {
   await capture("workshop-hover", hover);
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, args: ["--enable-unsafe-swiftshader"] });
+const args = process.env.WEBGL_VULKAN === "1" ? ["--use-angle=vulkan", "--enable-features=Vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"] : ["--enable-unsafe-swiftshader"];
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, args });
 try {
   for (const dpr of densities) {
     for (const run of [audit, checkWorkshop]) {
