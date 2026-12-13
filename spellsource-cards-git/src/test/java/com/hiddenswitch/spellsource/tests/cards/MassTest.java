@@ -1,10 +1,12 @@
 package com.hiddenswitch.spellsource.tests.cards;
 
 import net.demilich.metastone.game.GameContext;
+import net.demilich.metastone.game.behaviour.PlayGameLogicRandomBehaviour;
 import net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue;
 import net.demilich.metastone.game.logic.Trace;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.slf4j.LoggerFactory;
@@ -16,6 +18,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.ThreadLocalRandom;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Performs fuzzing of game contexts for Spellsource.
@@ -61,6 +66,22 @@ public class MassTest extends TestBase {
 	@BeforeAll
 	public static void configureCardCatalogue() {
 		catalogueWithExceptions.loadCardsFromPackage();
+	}
+
+	@Test
+	public void fassnuRevivalWavesUnderShadowheart() throws IOException {
+		var trace = Trace.load(Files.readString(Path.of("src/test/resources/regressions/fassnu-shadowheart.json")));
+		var context = new GameContext(catalogueWithExceptions);
+		trace.restoreStartingStateTo(context);
+		// MassTest consumes the game RNG when choosing actions. Reproduce those draws too.
+		for (int player = 0; player < 2; player++) {
+			context.setBehaviour(player, new PlayGameLogicRandomBehaviour());
+		}
+		context.play();
+		var actions = context.getTrace().getActions();
+		assertEquals(trace.getActions(), actions.subList(0, trace.getActions().size()));
+		assertTrue(actions.size() > trace.getActions().size());
+		assertTrue(context.getProcessingAftermathsStack().isEmpty());
 	}
 
 	/**
