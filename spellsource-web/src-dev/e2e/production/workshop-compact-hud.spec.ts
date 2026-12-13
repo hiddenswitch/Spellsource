@@ -34,7 +34,9 @@ test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", 
   await click(.966, .502);
   await expect.poll(async () => {
     const state = await queryUnityGameState(page);
-    return Boolean(state?.turnCommandsEnabled && state.turnNumber > initialTurn);
+    // Commands can re-enable before the draw updates the tray.
+    return Boolean(state?.turnCommandsEnabled && state.isLocalPlayerTurn && state.turnState === "TURN_IN_PROGRESS" &&
+      state.turnNumber === initialTurn + 2 && state.localPlayer.handCount === 4);
   }, { timeout: 20_000 }).toBe(true);
   expect(endedBy, "the client received both animated turn endings in order").toEqual(["local", "opponent"]);
   const count = (await queryUnityGameState(page))!.localPlayer.handCount;

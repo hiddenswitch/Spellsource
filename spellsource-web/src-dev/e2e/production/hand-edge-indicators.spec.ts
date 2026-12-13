@@ -16,7 +16,12 @@ for (const fullscreen of [false, true]) {
       }, { once: true, capture: true }));
     }
     await play.click();
-    await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
+    const localTurn = async () => {
+      const state = await queryUnityGameState(page);
+      if (!state?.isLocalPlayerTurn || !state.turnCommandsEnabled || state.turnState !== "TURN_IN_PROGRESS") return null;
+      return { turn: state.turnNumber, cards: state.localPlayer.handCount };
+    };
+    await expect.poll(localTurn, { timeout: 90_000 }).toEqual({ turn: 1, cards: 3 });
 
     const canvas = page.locator("canvas").last();
     await canvas.scrollIntoViewIfNeeded();
@@ -26,16 +31,10 @@ for (const fullscreen of [false, true]) {
       await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
     };
 
-    // The shared Lightning Strike scenario reaches four cards on turn three.
-    for (let attempts = 0; attempts < 5; attempts++) {
-      const state = (await queryUnityGameState(page))!;
-      if (state.localPlayer.handCount >= 4) break;
-      await click(.966, .502);
-      await expect.poll(async () => {
-        const next = await queryUnityGameState(page);
-        return Boolean(next && next.turnNumber > state.turnNumber && next.turnCommandsEnabled);
-      }, { timeout: 15_000 }).toBe(true);
-    }
+    // Commands can re-enable before the turn-three draw animation updates the hand.
+    // End turn only once, then wait for the fourth card before measuring its layout.
+    await click(.966, .502);
+    await expect.poll(localTurn, { timeout: 15_000 }).toEqual({ turn: 3, cards: 4 });
 
     await page.mouse.move(0, 0);
     await expect.poll(async () => {
