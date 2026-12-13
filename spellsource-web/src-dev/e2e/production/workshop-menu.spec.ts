@@ -103,8 +103,10 @@ for (const loss of [
   test(`a game transport close (${loss.code}) explains the interruption and recovers the same seat`, async ({ page }) => {
     let breakTransport: (() => Promise<void>) | undefined;
     let gameSubscriptions = 0;
+    let suspended = false;
     await page.routeWebSocket(/\/subscriptions(?:\?|$)/, socket => {
       const server = socket.connectToServer();
+      server.onMessage(message => { if (!suspended) socket.send(message); });
       socket.onMessage(message => {
         const frame = JSON.parse(message.toString());
         if (frame.type === "subscribe" && /\bgameMessages\s*\(/.test(frame.payload?.query || "")) {
@@ -130,7 +132,20 @@ for (const loss of [
     const subscriptionsBeforeClose = gameSubscriptions;
     const canvas = page.locator("canvas").last();
     const originalCanvas = await canvas.elementHandle();
+    // Simulate a background tab without incoming frames for longer than the 8s
+    // liveness timeout. Returning to a healthy socket must not replace the seat.
+    if (loss.code === 1006) {
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      suspended = true;
+      await page.waitForTimeout(9500);
+      suspended = false;
+      await expect(page.getByTestId("game-recovery")).toHaveCount(0);
+    }
     await page.evaluate(() => {
+      Reflect.deleteProperty(document, "visibilityState");
       window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
       document.dispatchEvent(new Event("visibilitychange"));
       window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));

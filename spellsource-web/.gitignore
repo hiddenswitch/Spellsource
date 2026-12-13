@@ -80,3 +80,6 @@ public/javadoc
 test-results
 docker
 playwright-report/
+
+# Selected when Storybook starts, including local Unity builds.
+/.storybook/public/story-fixtures/webgl-build.json
