@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { currentGameId, queryUnityUiTargets, test, waitForClient, watchGraphQL } from "./client";
+import { currentGameId, handLayout, queryUnityUiTargets, test, waitForClient, watchGraphQL } from "./client";
 
 // Telemetry availability is independent of player startup and can emit WebKit
 // page errors when the external analytics endpoint rejects cross-origin requests.
@@ -23,11 +23,6 @@ test("the exact candidate starts at the device viewport", async ({ page }) => {
   expect(canvas.width).toBeLessThanOrEqual(canvas.css * 2 + 1);
   expect(errors).toEqual([]);
 });
-
-const handLayout = (page: Page) => page.evaluate(() => (window as unknown as {
-    __spellsourceHandLayout?: { count: number; expanded: boolean; bottom: number; top: number;
-      left: number; right: number; width: number; height: number; hovered: number; descriptions: number; largeFaces: number; rows: number };
-  }).__spellsourceHandLayout);
 
 async function keepOpeningHand(page: Page, touch = false) {
   const canvas = page.locator("canvas");

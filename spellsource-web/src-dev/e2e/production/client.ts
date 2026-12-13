@@ -245,6 +245,11 @@ export async function clickGuest(page: Page) {
   await page.mouse.click(box.x+box.width*previous!.fx,box.y+box.height*previous!.fy,{delay:100});
 }
 
+export const handLayout = (page: Page) => page.evaluate(() => (window as unknown as {
+    __spellsourceHandLayout?: { count: number; expanded: boolean; bottom: number; top: number;
+      left: number; right: number; width: number; height: number; hovered: number; descriptions: number; largeFaces: number; rows: number };
+  }).__spellsourceHandLayout);
+
 export async function queryUnityUiTargets(page: Page): Promise<UnityUiTargetSpec[]> {
   return page.evaluate(() => {
     const win = window as unknown as {
@@ -548,10 +553,13 @@ type DriveGuestIntoMatch = (page: Page, graphql: Awaited<ReturnType<typeof watch
   => Promise<{ userId: string; token: string }>;
 
 export const test = base.extend<{ driveGuestIntoMatch: DriveGuestIntoMatch }>({
-  page: async ({ page }, use) => {
+  page: async ({ page, baseURL }, use) => {
     const localBuildDir = process.env.SPELLSOURCE_LOCAL_WEBGL_DIR;
     let staticServer: { url: string; close: () => Promise<void> } | null = null;
     if (localBuildDir && fs.existsSync(path.join(localBuildDir, "Build"))) {
+      if (baseURL && page.context().browser()?.browserType().name() === "chromium") {
+        await page.context().grantPermissions(["local-network-access"], { origin: new URL(baseURL).origin });
+      }
       staticServer = await startLocalWebglStaticServer(localBuildDir);
       const descriptor = resolveLocalBuildFiles(localBuildDir, staticServer.url);
       await page.context().route("**/api/webgl/build*", (route) =>
