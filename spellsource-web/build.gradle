@@ -18,6 +18,16 @@ def spellsourceDepTask = ':spellsource-web-cardeditor-support:shadowJar'
 // you can't really operate them side by side
 def packageJsonFile = file('package.json')
 def packageJson = new JsonSlurper().parseText(packageJsonFile.text)
+project.version = packageJson.version
+['check', 'bump'].each { action ->
+  tasks.register("${action}Version", Exec) {
+    group = action == 'check' ? 'verification' : 'release'
+    description = "Website release version ${action} against -PversionBase (default origin/develop)."
+    workingDir rootDir
+    commandLine 'node', 'tools/web-version.mjs', action, providers.gradleProperty('versionBase').getOrElse('origin/develop')
+  }
+}
+
 def scripts = packageJson.scripts
 def distDir = "docker/spellsource/web"
 def scriptNames = ['dev': 'run']
