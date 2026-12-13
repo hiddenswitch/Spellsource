@@ -1,0 +1,193 @@
+.preview {
+  color-scheme: dark;
+  background: #191919;
+  color: #f4f4f4;
+  border: 1px solid #414141;
+  border-radius: 14px;
+  padding: 0;
+  width: min(720px, 94vw);
+  max-height: 92dvh;
+  overflow: hidden;
+  font: inherit;
+}
+.preview::backdrop {
+  background: #000b;
+}
+.layout {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(92dvh - 2px);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.layout header,
+.actions,
+.assignment {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 20px;
+}
+.layout h2,
+.layout h3 {
+  color: inherit;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0;
+  font-family: inherit;
+  font-size: 18px;
+}
+.layout h2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.layout h3 {
+  font-size: 14px;
+  margin: 18px 0 8px;
+}
+.layout small,
+.layout p,
+.layout code,
+.layout dt {
+  color: #bebebe;
+}
+.layout section {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 0 20px 16px;
+}
+.stage {
+  width: 100%;
+  height: min(54dvh, 600px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  background: repeating-conic-gradient(#272727 0 25%, #202020 0 50%) 0 0/24px 24px;
+  border-radius: 8px;
+}
+.stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.assignment {
+  padding: 8px 0;
+  border-top: 1px solid #393939;
+  flex-wrap: wrap;
+}
+.actions {
+  border-top: 1px solid #393939;
+  justify-content: flex-end;
+}
+.layout button,
+.layout a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid #494949;
+  border-radius: 9px;
+  background: #252525;
+  color: inherit;
+  text-decoration: none;
+  text-align: center;
+  font: inherit;
+}
+.layout header button {
+  min-width: 40px;
+  padding: 0;
+  font-size: 19px;
+}
+.actions button {
+  background: #eee;
+  color: #191919;
+  font-weight: 600;
+}
+.layout :is(button, a):hover {
+  filter: brightness(1.25);
+}
+.layout pre,
+.layout dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+.layout dt {
+  text-transform: capitalize;
+}
+.palette {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.palette i {
+  display: block;
+  height: 64px;
+}
+.card {
+  width: min(100%, 350px);
+  margin: auto;
+}
+@media (max-width: 760px) {
+  .preview {
+    margin: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+  .layout {
+    height: 100%;
+    max-height: none;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  .layout section {
+    flex: 1;
+    padding-inline: 14px;
+  }
+  .layout header,
+  .actions {
+    padding: 12px 14px;
+  }
+  .actions > * {
+    flex: 1;
+    padding: 8px 4px !important;
+  }
+  .stage {
+    height: min(100vw - 28px, 50dvh);
+  }
+}
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.picker select {
+  min-width: 0;
+  flex: 1;
+  background: #252525;
+  color: #eee;
+  border: 1px solid #494949;
+  border-radius: 8px;
+  padding: 6px;
+}
+.picker button:disabled {
+  opacity: 0.5;
+}
+.layout summary,
+.layout summary:hover {
+  background: none;
+  color: inherit;
+  margin: 4px 0;
+}

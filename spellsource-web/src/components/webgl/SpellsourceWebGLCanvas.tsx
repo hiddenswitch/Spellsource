@@ -635,6 +635,7 @@ export interface BattlefieldAuthoringProps {
   onResumeMatch?: () => void;
   live?: boolean;
   liveCards?: CardsMap;
+  reviewSprites?: import("../authoring/ArtReview").ReviewSprites;
   cardsMap?: CardsMap;
   serverGameMessage?: Record<string, unknown>;
   playerKey?: string;
@@ -670,7 +671,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, recordedCast, liveCards, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
+  { live, recordedCast, liveCards, reviewSprites, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -698,23 +699,33 @@ export const BattlefieldAuthoring = forwardRef<
     };
   }, [accessToken, isLive, receiptRecovery, Boolean(serverGameMessage), previewPointerMode]);
 
-  // The seat stays connected while the designer edits. Send only saved visuals
+  // The seat stays connected while the designer edits. Send only visuals
   // after login, never a replacement card definition or a simulated game state.
+  const primed = useMemo(() => new Set<string>(), [instance, matchId, resumeAttempt]);
   const [readySeat, setReadySeat] = useState<string>();
   useEffect(() => {
     if (!instance || !isLive || !matchId || readySeat !== matchId || !liveCards) return;
+    // A hash with no cardDesc primes Unity's in-memory PNG cache only. Never send a
+    // private upload URL or change a card definition to preview an illustration.
+    const previews = new Map(reviewSprites?.map(item=>[item.cardKey,item]));
+    for (const {hash,base64ArtPng} of previews.values()) {
+      if (!base64ArtPng || primed.has(hash)) continue;
+      instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
+        JSON.stringify({action:"upsert_draft_cards", cards:[{cardId:hash, base64ArtPng}]}));
+      primed.add(hash);
+    }
     const cards = Object.entries(liveCards).flatMap(([key, {cardDesc, artHash}]) => {
       const cardId = cardDesc.id || key;
       if (!cardId || cardId === "hidden") return [];
       const named = cardDesc.art?.sprite?.named;
-      const hash = contentAddressedArtHash(named ?? artHash);
+      const hash = previews.get(key)?.hash ?? contentAddressedArtHash(named ?? artHash);
       const spriteNamed = hash ? "/art/" + hash + ".png" : named || null;
       if (spriteNamed && !hash && /[:/\\]/.test(spriteNamed)) return [];
       return [{cardId, spriteNamed, particleHierarchyJson: cardDesc.art?.particleHierarchyJson || null}];
     });
     if (cards.length) instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
       JSON.stringify({action:"update_match_art", sessionId:matchId, cards}));
-  }, [instance, isLive, liveCards, matchId, readySeat]);
+  }, [instance, isLive, liveCards, reviewSprites, primed, matchId, readySeat]);
 
   // Unity signals bridge availability before its GraphQL client has finished
   // restoring the previous account. Wait for this seat's login before connecting.

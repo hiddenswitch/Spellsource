@@ -1,0 +1,79 @@
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 6px 14px;
+  color: #fff;
+  background: #232329;
+  border-block: 1px solid #393941;
+  font-size: 13px;
+  position: relative;
+  z-index: 3;
+}
+.bar summary {
+  cursor: pointer;
+  line-height: 32px;
+}
+.bar details[open] {
+  width: 100%;
+}
+.bar p {
+  margin: 0 0 6px;
+}
+.items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  max-height: 24dvh;
+  overflow: auto;
+}
+.items > div,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.items img {
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+.items span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.items small {
+  display: block;
+  color: #bbb;
+}
+.actions {
+  flex-wrap: wrap;
+}
+.actions button {
+  background: #323238;
+  border: 1px solid #525259;
+  color: #fff;
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  font: inherit;
+}
+.actions button:last-child {
+  background: #eee;
+  color: #191919;
+}
+.actions button:disabled {
+  opacity: 0.55;
+}
+.actions button:enabled:hover {
+  border-color: #fff;
+}
+.bar details,
+.bar summary,
+.bar summary:hover {
+  background: none;
+  color: inherit;
+  margin: 0;
+}

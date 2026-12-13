@@ -2478,9 +2478,10 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       const state = { ok: true, authenticated: false, isClientReady: false };
       jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as any);
       jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as any);
-      const liveSeat = (hash: string) => (
+      const liveSeat = (hash: string, preview = false) => (
         <BattlefieldAuthoring
           matchId="match-1"
+          reviewSprites={preview ? [{cardKey:"draft",hash:"c".repeat(64),base64ArtPng:"png"}] : undefined}
           liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION"}}} as any}
           controller={liveBridge}
           playerKey="pk-wrap"
@@ -2504,6 +2505,10 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       act(() => liveMount.root.render(liveSeat("b".repeat(64))));
       expect(commands.at(-1)).toEqual(update("b"));
       expect(sent).not.toContain("upsert_draft_cards");
+      act(() => liveMount.root.render(liveSeat("b".repeat(64), true)));
+      expect(commands.slice(-2)).toEqual([{action:"upsert_draft_cards",cards:[{cardId:"c".repeat(64),base64ArtPng:"png"}]},update("c")]);
+      act(() => liveMount.root.render(liveSeat("b".repeat(64))));
+      expect(commands.at(-1)).toEqual(update("b"));
       expect(sent.filter(action => action === "connect_authoring_match")).toHaveLength(1);
       liveMount.unmount();
       global.fetch = previousFetch;

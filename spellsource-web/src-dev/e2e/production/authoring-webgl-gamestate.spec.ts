@@ -1,3 +1,5 @@
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
 import { expect } from "@playwright/test";
 import { queryUnityGameState, test, until, waitForClient, watchGraphQL } from "./client";
 
@@ -243,7 +245,7 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
 
       // 4. Connect the running Unity WebGL WASM client to the live server match
       await page.evaluate(
-        ({ playerKey, playerSecret }) => {
+        ({ playerKey, playerSecret, sessionId }) => {
           const inst = (
             window as unknown as {
               __spellsourceUnityInstance?: {
@@ -256,13 +258,14 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
             "ExecuteBridgeCommandJson",
             JSON.stringify({
               action: "connect_authoring_match",
+              sessionId,
               playerKey,
               playerSecret,
               hideMenuNavigation: true,
             })
           );
         },
-        { playerKey: matchConn.playerKey, playerSecret: matchConn.playerSecret }
+        { playerKey: matchConn.playerKey, playerSecret: matchConn.playerSecret, sessionId: String(matchConn.gameId) }
       );
 
       // Verify JS reads Unity's real internal C# GameController state once the live snapshot arrives over WebSocket
@@ -371,6 +374,30 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
         injectedWardenId = warden.id;
         return true;
       }, {timeout:20_000}).toBe(true);
+
+      // Stage a private PNG under its hash only. The live seat must accept both
+      // preview and discard without reconnecting or changing the outstanding action.
+      const png = readFileSync("public/static/card-images/art/Spellsource Minions/Clockwork Owl.png");
+      const hash = createHash("sha256").update(png).digest("hex");
+      for (const preview of [true, false]) {
+        await page.evaluate(({preview, hash, base64ArtPng, sessionId}) => {
+          const win = window as any;
+          const send = (cmd: unknown) => win.__spellsourceUnityInstance.SendMessage(
+            "UnityWebComponentBridge", "ExecuteBridgeCommandJson", JSON.stringify(cmd));
+          win.__lastUnityWebComponentBridgeEvent = null;
+          if (preview) send({action:"upsert_draft_cards",cards:[{cardId:hash,base64ArtPng}]});
+          send({action:"update_match_art",sessionId,cards:[{cardId:"minion_solaris_warden",
+            spriteNamed:preview ? "/art/"+hash+".png" : null}]});
+        },{preview, hash, base64ArtPng:png.toString("base64"), sessionId:String(matchConn.gameId)});
+        await expect.poll(()=>page.evaluate(()=>{
+          const raw = (window as any).__lastUnityWebComponentBridgeEvent;
+          const event = typeof raw === "string" ? JSON.parse(raw) : raw;
+          return event?.action === "update_match_art" && event.upsertedCount;
+        })).toBe(1);
+        const current=await queryUnityGameState(page);
+        expect(current?.lastRequestId).toBe(wardenRequestId);
+        expect(current?.registeredDraftCardIds).not.toContain(hash);
+      }
 
       const steerHandRes = await request.post(graphqlHttpUrl, {
         headers: { Authorization: `Bearer ${bearerToken}` },

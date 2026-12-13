@@ -1,3 +1,4 @@
+import ArtifactPreview from "./ArtifactPreview";
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import Link from "next/link";
 import {useRouter} from "next/router";
@@ -88,6 +89,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
   const router = useRouter();
   const [tab, setTab] = useState<"artifacts"|"uploads">("artifacts");
   const [kinds, setKinds] = useState<ArtifactKind[]>([]);
+  const [preview,setPreview] = useState<{item:WorkshopArtifact;href:string}>();
   const [items, setItems] = useState<WorkshopArtifact[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -133,7 +135,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
       pending.current?.abort();
     };
   }, [load]);
-  return <aside aria-label="Artifacts" className={styles.drawer} onKeyDown={e=>{if(e.key==="Escape") onClose();}}>
+  return <><aside aria-label="Artifacts" className={styles.drawer} onKeyDown={e=>{if(e.key==="Escape") onClose();}}>
     <header><h2>Artifacts</h2><button ref={closeButton} type="button" aria-label="Close artifacts" title="Close artifacts" onClick={onClose}><FiX /></button></header>
     <div className={styles.browseRow}><div className={styles.filters} aria-label="Browse files" role="tablist" onKeyDown={event=>{
       if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
@@ -151,13 +153,10 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
       const params = new URLSearchParams({artifact:item.toolCallId,message:item.messageId});
       if (item.cardKey || item.thumbnail) params.set("item",item.cardKey || item.thumbnail!);
       const href = conversationHref(item.projectId,item.threadId,buildId)+"&"+params;
-      return <li key={item.id}><Link title={`Open original message for ${item.title}`} href={href} scroll={false} onClick={e=>{
+      return <li key={item.id}><Link title={`Preview ${item.title}`} aria-haspopup="dialog" href={href} scroll={false} onClick={e=>{
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        onClose();
-        if (router.asPath === href) {
-          e.preventDefault();
-          requestAnimationFrame(()=>revealArtifact(item.toolCallId, item.cardKey || item.thumbnail, item.messageId));
-        }
+        e.preventDefault();
+        setPreview({item,href});
       }}>
         {item.thumbnail ? <img src={item.thumbnail} alt="" loading="lazy"/> : <Icon aria-hidden="true"/>}
         <span>{item.title}<small>{item.kind}</small></span>
@@ -170,5 +169,14 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
     {!busy && !error && !items.length && <p>{tab === "uploads" ? "No uploaded files yet." : kinds.length ? <>No matching artifacts. <button type="button" onClick={()=>setKinds([])}>Clear filters</button></> : "No generated artifacts yet."}</p>}
     {after && !error && !busy && <button onClick={()=>void load(after)}>Show more</button>}
     </div>
-  </aside>;
+  </aside>
+  {preview && <ArtifactPreview {...preview} staged={onClose} close={()=>setPreview(undefined)} original={()=>{
+    const {href,item}=preview;
+    onClose();
+    if(router.asPath!==href) void router.push(href,undefined,{scroll:false});
+    else requestAnimationFrame(()=>revealArtifact(item.toolCallId,item.cardKey || item.thumbnail,item.messageId));
+  }} reference={onReference && (()=>{
+    const {item}=preview;
+    onReference({messageId:item.messageId,toolCallId:item.toolCallId,artifactId:item.id,title:item.title,kind:item.kind});
+  })}/>}</>;
 }

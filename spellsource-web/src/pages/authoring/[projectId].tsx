@@ -1,3 +1,4 @@
+import {ArtReviewProvider, ArtReviewBar} from "../../components/authoring/ArtReview";
 import {ChatTools, ShareProjectDialog} from "../../components/authoring/ChatControls";
 import {FiShare} from "@react-icons/all-files/fi/FiShare";
 import {FiX} from "@react-icons/all-files/fi/FiX";
@@ -1110,11 +1111,13 @@ const AuthoringWorkspacePage: React.FC = () => {
         url.searchParams.set("projectId",project.id);
         try {await navigator.clipboard.writeText(url.href);setShareCopied(true);} catch {setStatusBanner("Select and copy the link above.");}
       }}/>
+              <ArtReviewProvider key={resolvedThreadId} projectId={project.id} threadId={resolvedThreadId}
+                revision={project.headRevisionId} onSaved={applyNewRevision}>
               <CurrentCards.Provider value={cardsMap}>
               <ChatPane
                 header={<><header className={navigation.header}><strong>{chatTitle || project.title}</strong>
                   <button className={navigation.share} onClick={()=>{setShareCopied(false);setShareOpen(true);}}><FiShare />Share</button>
-                </header>{statusBanner && !shareOpen && <output className={studio.status}>{statusBanner}</output>}</>}
+                </header><ArtReviewBar/>{statusBanner && !shareOpen && <output className={studio.status}>{statusBanner}</output>}</>}
                 projectId={project.id}
                 threadId={resolvedThreadId || project.id}
                 tools={tools}
@@ -1193,6 +1196,7 @@ const AuthoringWorkspacePage: React.FC = () => {
 
               />
               </CurrentCards.Provider>
+              </ArtReviewProvider>
   </main>;
 };
 

@@ -1,3 +1,4 @@
+import {resolveProjectArt} from "../../../server/authoring/project-art";
 import {recordWorkshopMatchSpan} from "../../../server/authoring/workshop-match-trace";
 import {prepareAssignedArt} from "../../../server/authoring/art-proposals";
 import { awaitMatchSetup, MatchOriginError, matchCredentials, recordMatchOrigin, resumeMatch, retirePreviousMatch, readMatchReceipt } from "../../../server/authoring/match-receipt";
@@ -186,9 +187,14 @@ export default async function authoringProjectsHandler(
           const project = await gqlClient.getSharedCardPreview({projectId: body.projectId, cardKey: body.artAssignments[0].cardKey});
           if (!project?.canEditProject) return res.status(403).json({error:"This project is unavailable for editing."});
           if (project.headRevisionId !== body.expectedBaseRevisionId) return res.status(409).json({error:"The project changed. Reload before assigning artwork."});
+          const missing = body.artAssignments.flatMap(({cardKey,url}) => {
+            const hash = body.proposedCardsMap?.[cardKey]?.artHash;
+            return hash && !url ? [hash] : [];
+          });
+          const resolved = await resolveProjectArt(gqlClient, userSub, body.projectId, missing);
           for (const {cardKey, url} of body.artAssignments) {
             const hash = body.proposedCardsMap?.[cardKey]?.artHash;
-            if (hash && url) await prepareAssignedArt(auth, url, hash);
+            if (hash) await prepareAssignedArt(auth, url ?? resolved.get(hash)!, hash);
           }
         }
         const result = await gqlClient.commitProjectPatch({
