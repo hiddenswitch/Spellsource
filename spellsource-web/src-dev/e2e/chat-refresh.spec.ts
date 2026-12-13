@@ -97,6 +97,30 @@ const send = async (page: Page) => {
   await expect.poll(server.posts).toBeGreaterThan(0);
 };
 
+test("review a saved artwork batch and approve it once after reload", async ({page}, info) => {
+  await page.route("**/api/authoring/chat-queue*", route => route.fulfill({json:{pending:[],activeId:null}}));
+  await openChat(page, server.origin);
+  await send(page);
+  const assignments = Array.from({length:17}, (_, i) => ({source:"A"+(i+1),cardKey:"minion_clockwork_owl_"+(i+1)}));
+  server.say({type:"start"}, {type:"tool-input-available",toolCallId:"batch17",toolName:"upsert_cards",input:{}},
+    {type:"tool-output-available",toolCallId:"batch17",output:{kind:"data-artworkConfirmation",change:{operation:"assign",assignments}}},
+    {type:"text-start",id:"t"}, {type:"text-delta",id:"t",delta:"**Apply all 17 illustrations?**"}, {type:"text-end",id:"t"});
+  server.end();
+  const review = page.getByText("Review 17 artwork assignments");
+  await expect(review).toBeVisible();
+  await page.reload();
+  await review.click();
+  await expect(page.getByText("A17 → minion_clockwork_owl_17")).toBeAttached();
+  await page.screenshot({path:info.outputPath("review-artwork.png")});
+  await page.getByRole("button",{name:"Apply all 17"}).click();
+  await expect.poll(server.posts).toBe(2);
+  await expect(page.getByText("Apply all 17 artwork assignments from proposal batch17.")).toBeVisible();
+  await expect(review).toHaveCount(0);
+  server.say({type:"start"}, {type:"text-start",id:"t"}, {type:"text-delta",id:"t",delta:"Applied."}, {type:"text-end",id:"t"});
+  server.end();
+  await expect(page.getByText("Applied.")).toBeVisible();
+});
+
 test("a refresh keeps the thinking, the tools and the answer, and the rest keeps streaming", async ({page}) => {
   await openChat(page, server.origin);
   await send(page);
