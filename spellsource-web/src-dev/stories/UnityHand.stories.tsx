@@ -43,6 +43,7 @@ function handWithGrid(size: number) {
       const i = entity.location.index;
       const face = faces[i];
       return {...entity, name:face.name, cardId:"spell_story_grid_" + i + "_" + size,
+        ...(i >= 2 ? {manaCost:index.cardDesc.baseManaCost, baseManaCost:index.cardDesc.baseManaCost} : {}),
         cardType:"SPELL", attack:undefined, baseAttack:undefined, hp:undefined, baseHp:undefined, maxHp:undefined,
         description:i < 2 ? "Two source pixels mark the center." : index.cardDesc.description,
         art:{...entity.art, sprite:face.sprite ? {named:face.sprite} : undefined, particleHierarchyJson:face.particleHierarchyJson}};

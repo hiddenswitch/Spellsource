@@ -6,6 +6,7 @@ import studio from "../../src/components/authoring/Studio.module.css";
 import {BespritedFrame} from "../../src/components/authoring/BespritedArtwork";
 import frozenArtworkUrl from "../../skills/author-particle-effects/assets/status_frozen_ice.aseprite?url";
 import tenCardHand from "./fixtures/04_empty_10cards_open_or_hover.json";
+import {fullBoard} from "./full-board";
 import combat from "./fixtures/06_board_3v3_combat.json";
 
 const meta = {
@@ -38,6 +39,15 @@ export const TwoPreparedMatches: Story = {
       <MatchReply replyId="storybook-hand" setup={handStudy} label="Start with ten cards in hand" />
     </div>
   </MatchPlayerProvider>,
+};
+
+export const PlayFullBoard: Story = {
+  render: () => <div className={studio.thread}>
+    <MatchPlayerProvider scope="storybook-full-board" resolveReplay={() => fullBoard(7)}>
+      <MatchReply replyId="storybook-full-board" setup={{kind:"shared-card",projectId:null,cardKey:"spell_lunstone"}}
+        label="Play with seven cards and a full board" />
+    </MatchPlayerProvider>
+  </div>,
 };
 
 const reference = {project: "storybook-battlefield-studies", asset: "frozen-ice-study", card:"status_frozen_ice"};

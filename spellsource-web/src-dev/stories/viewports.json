@@ -1,7 +1,7 @@
 {
   "desktop": {"name":"Desktop · 1280 × 820","width":1280,"height":820,"type":"desktop"},
   "wide": {"name":"Desktop wide · 1920 × 1080","width":1920,"height":1080,"type":"desktop"},
-  "workshop": {"name":"Workshop battlefield · 734 × 489","width":734,"height":489,"type":"desktop"},
+  "workshop": {"name":"Workshop battlefield · 734 × 680","width":734,"height":680,"type":"desktop"},
   "workshopCompact": {"name":"Compact Workshop battlefield · 734 × 412","width":734,"height":412,"type":"desktop"},
   "tablet": {"name":"Tablet · 1024 × 768","width":1024,"height":768,"type":"tablet"},
   "phone": {"name":"Phone · 390 × 844","width":390,"height":844,"type":"mobile"},

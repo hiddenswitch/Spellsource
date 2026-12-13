@@ -1,6 +1,6 @@
 {
   "name": "spellsource-web",
-  "version": "0.10.35",
+  "version": "0.10.36",
   "description": "Spellsource Internet presence, including documentation, wiki and editor",
   "main": "index.js",
   "private": true,
@@ -26,6 +26,7 @@
     "openapi-ts": "openapi-ts",
     "storybook": "node scripts/prepare-stories.mjs && storybook dev --port 6006 --no-open",
     "build-stories": "node scripts/prepare-stories.mjs && storybook build --output-dir build/storybook",
+    "audit-battlefield": "node scripts/audit-battlefield.mjs",
     "audit-stories": "node scripts/audit-stories.mjs"
   },
   "author": "Benjamin Berman",
