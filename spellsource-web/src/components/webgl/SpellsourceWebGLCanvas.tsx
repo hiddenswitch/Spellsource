@@ -10,6 +10,7 @@ import React, {
   type MutableRefObject,
   type ReactNode,
 } from "react";
+import {contentAddressedArtHash} from "../../lib/assigned-card-art";
 import type { AuthoringCardDesc, CardsMap, InlineSpriteSheetSpec } from "../../lib/authoring-types";
 import { graphqlHost } from "../../lib/config";
 import { resolveLegacyBuild, type UnityBuild } from "../../lib/webgl-build";
@@ -633,6 +634,7 @@ export interface BattlefieldAuthoringProps {
   resumeAttempt?: number;
   onResumeMatch?: () => void;
   live?: boolean;
+  liveCards?: CardsMap;
   cardsMap?: CardsMap;
   serverGameMessage?: Record<string, unknown>;
   playerKey?: string;
@@ -668,7 +670,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, recordedCast, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
+  { live, recordedCast, liveCards, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -696,11 +698,30 @@ export const BattlefieldAuthoring = forwardRef<
     };
   }, [accessToken, isLive, receiptRecovery, Boolean(serverGameMessage), previewPointerMode]);
 
+  // The seat stays connected while the designer edits. Send only saved visuals
+  // after login, never a replacement card definition or a simulated game state.
+  const [readySeat, setReadySeat] = useState<string>();
+  useEffect(() => {
+    if (!instance || !isLive || !matchId || readySeat !== matchId || !liveCards) return;
+    const cards = Object.entries(liveCards).flatMap(([key, {cardDesc, artHash}]) => {
+      const cardId = cardDesc.id || key;
+      if (!cardId || cardId === "hidden") return [];
+      const named = cardDesc.art?.sprite?.named;
+      const hash = contentAddressedArtHash(named ?? artHash);
+      const spriteNamed = hash ? "/art/" + hash + ".png" : named || null;
+      if (spriteNamed && !hash && /[:/\\]/.test(spriteNamed)) return [];
+      return [{cardId, spriteNamed, particleHierarchyJson: cardDesc.art?.particleHierarchyJson || null}];
+    });
+    if (cards.length) instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
+      JSON.stringify({action:"update_match_art", sessionId:matchId, cards}));
+  }, [instance, isLive, liveCards, matchId, readySeat]);
+
   // Unity signals bridge availability before its GraphQL client has finished
   // restoring the previous account. Wait for this seat's login before connecting.
   useEffect(() => {
     if (!isLive || !accessToken || !instance) return;
     setConnectionError("");
+    setReadySeat(undefined);
     let lastLogin = 0;
     let lastConnect = 0;
     let synchronized = false;
@@ -737,6 +758,7 @@ export const BattlefieldAuthoring = forwardRef<
         return;
       }
       if (lastConnect && state.sessionPhase === "Live" && state.totalEntityCount > 0) {
+        setReadySeat(matchId);
         window.clearInterval(timer);
       } else if (Date.now() - lastConnect >= 8000) {
         // A cached, matching Unity login bypasses the authentication branch above.
@@ -745,7 +767,7 @@ export const BattlefieldAuthoring = forwardRef<
         }
         synchronized = state.sessionPhase === "Synchronizing";
         lastConnect = Date.now();
-        send({ action: "connect_authoring_match", playerKey, playerSecret, hideMenuNavigation: false });
+        send({ action: "connect_authoring_match", sessionId: matchId, playerKey, playerSecret, hideMenuNavigation: false });
       }
     }, 500);
     return () => { window.clearInterval(timer); window.removeEventListener("spellsource-session", watchSeat); };

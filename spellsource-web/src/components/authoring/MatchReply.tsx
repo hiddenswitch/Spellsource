@@ -4,6 +4,7 @@ import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
 import type { AuthoringLiveSession } from "../../lib/authoring-types";
+import {CurrentCards} from "./DeckReply";
 import {EffectReview} from "./EffectReview";
 import studio from "./Studio.module.css";
 
@@ -73,6 +74,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
   projectId?: string;
   resolveReplay?: (setup: MatchSetup) => Record<string, unknown>;
 }) {
+  const currentCards = useContext(CurrentCards);
   const [seat, setSeat] = useState<Seat>();
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState<{key: string; message: string}>();
@@ -217,10 +219,13 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     busy.current = undefined;
   }, []);
 
+  const setup = seat?.reply.setup;
+  const liveCards = projectId && setup && (!setup.kind || setup.kind === "draft") && setup.projectId === projectId
+    && !setup.fromSnapshotId && !resolveReplay ? currentCards : undefined;
   return <MatchPlayerContext.Provider value={{keyFor, seat, pending, error, receipt, request, register}}>
     {children}
     <div hidden ref={parking} />
-    {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} resumeAttempt={seat.attempt}
+    {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} liveCards={liveCards} resumeAttempt={seat.attempt}
       onResumeMatch={receipt(seat.reply) ? () => { if (slots.current.has(seat.key)) void request(seat.reply, "resume"); } : undefined} />, host)}
   </MatchPlayerContext.Provider>;
 }
