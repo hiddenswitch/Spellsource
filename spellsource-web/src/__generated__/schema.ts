@@ -2705,6 +2705,7 @@ export type Query = Node & {
   allRogueChoices?: Maybe<RogueChoicesConnection>;
   /** Reads and enables pagination through a set of `RogueRun`. */
   allRogueRuns?: Maybe<RogueRunsConnection>;
+  backendVersion: Scalars['String']['output'];
   canSeeDeck?: Maybe<Scalars['Boolean']['output']>;
   /** Reads a single `Card` using its globally unique `ID`. */
   card?: Maybe<Card>;
@@ -5285,6 +5286,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   allPublishedCards?: Resolver<Maybe<ResolversTypes['PublishedCardsConnection']>, ParentType, ContextType, RequireFields<QueryAllPublishedCardsArgs, 'orderBy'>>;
   allRogueChoices?: Resolver<Maybe<ResolversTypes['RogueChoicesConnection']>, ParentType, ContextType, RequireFields<QueryAllRogueChoicesArgs, 'orderBy'>>;
   allRogueRuns?: Resolver<Maybe<ResolversTypes['RogueRunsConnection']>, ParentType, ContextType, RequireFields<QueryAllRogueRunsArgs, 'orderBy'>>;
+  backendVersion?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   canSeeDeck?: Resolver<Maybe<ResolversTypes['Boolean']>, ParentType, ContextType, Partial<QueryCanSeeDeckArgs>>;
   card?: Resolver<Maybe<ResolversTypes['Card']>, ParentType, ContextType, RequireFields<QueryCardArgs, 'nodeId'>>;
   cardBySuccession?: Resolver<Maybe<ResolversTypes['Card']>, ParentType, ContextType, RequireFields<QueryCardBySuccessionArgs, 'succession'>>;

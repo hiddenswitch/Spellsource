@@ -529,5 +529,10 @@ tasks.named("compileJava", JavaCompile).configure {
 }
 
 processResources {
+  def backendVersion = project.version.toString()
+  inputs.property('backendVersion', backendVersion)
+  filesMatching('spellsource-version.txt') {
+    expand(backendVersion: backendVersion)
+  }
   from(rootProject.file('spellsource-web/src/lib/flux3-workflow.json'))
 }
