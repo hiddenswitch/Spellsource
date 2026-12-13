@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from "react";
+import {createContext, useContext, useEffect, useMemo, useState} from "react";
 import {FiGrid} from "@react-icons/all-files/fi/FiGrid";
 import {FiList} from "@react-icons/all-files/fi/FiList";
 import {DeckCardList, DeckCardRow, sortDeckEntries, type DeckListEntry} from "../collection/deck-card-list";
@@ -49,7 +49,34 @@ function ViewButtons({layout, setLayout, label}: {layout: Layout; setLayout: (va
   </div>;
 }
 
+// The project head is available in the workspace. Saved tool outputs remain immutable.
+export const CurrentCards = createContext<CardsMap>({});
+
 export function CardResults({entries}: {entries: CardsMap}) {
+  const current = useContext(CurrentCards);
+  const [expanded, setExpanded] = useState(false);
+  const illustrated = Object.keys(entries).filter(key => {
+    const saved = entries[key];
+    const latest = current[key];
+    return !saved.artHash && !saved.cardDesc.art?.sprite?.named &&
+      (latest?.artHash || latest?.cardDesc?.art?.sprite?.named);
+  });
+  return <>
+    <CardViews entries={entries}/>
+    {illustrated.length > 0 && <>
+      <div className={styles.toolbar}>
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Hide current" : "View current"}
+        </button>
+      </div>
+      {expanded && <div role="region" aria-label="Current illustrations">
+        <CardViews entries={Object.fromEntries(illustrated.map(key => [key, current[key]]))}/>
+      </div>}
+    </>}
+  </>;
+}
+
+function CardViews({entries}: {entries: CardsMap}) {
   const keys = Object.keys(entries);
   const [selected, setSelected] = useState<Layout>();
   const view = selected ?? (keys.length <= 8 ? "grid" : "table");
