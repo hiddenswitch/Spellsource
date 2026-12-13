@@ -1,3 +1,4 @@
+import { withoutPngText } from "../../../server/comfy-client";
 import { pngDimensions } from "../../../lib/png-dimensions";
 import { createHash } from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
@@ -46,9 +47,10 @@ export default async function authoringArtUploadHandler(
       ? trimmed.slice(commaIdx + 1)
       : trimmed;
 
-  const pngBytes = Buffer.from(rawBase64, "base64");
+  let pngBytes: Buffer;
   let dimensions: {width: number; height: number};
   try {
+    pngBytes = withoutPngText(Buffer.from(rawBase64, "base64"));
     dimensions = pngDimensions(pngBytes);
   } catch {
     res.status(400).json({ error: "Payload must be a valid PNG image" });
@@ -59,6 +61,13 @@ export default async function authoringArtUploadHandler(
   const artUrl = `/art/${sha256}.png`;
 
   try {
+    if (!body.projectId) return res.status(400).json({error: "Project required"});
+    if (pngBytes.length > 4 * 1024 * 1024) return res.status(413).json({error: "Uploaded PNG exceeds 4 MiB limit"});
+    const gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken });
+    const preview = await gqlClient.getSharedCardPreview({projectId:body.projectId, cardKey:body.cardKey});
+    if (!preview?.canEditProject || (body.cardKey && preview.cardKey !== body.cardKey)) {
+      return res.status(403).json({error:"This project is unavailable for editing."});
+    }
     // 1. Upload directly to S3 / SeaweedFS when configured on web tier
     if (process.env.S3_ENDPOINT_URL || process.env.AWS_ENDPOINT_URL || process.env.S3_ART_BUCKET) {
       await putS3Object({
@@ -69,7 +78,6 @@ export default async function authoringArtUploadHandler(
     }
 
     // 2. Register durably on spellsource-server (writes S3ArtStorage + Environment ART_BY_HASH + bumps ART_REVISION)
-    const gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken });
     await gqlClient.executeGraphQL(
       `mutation RegisterAuthoringArt($projectId: String, $cardKey: String, $pngBase64: String!) {
         registerAuthoringArt(projectId: $projectId, cardKey: $cardKey, pngBase64: $pngBase64) {
@@ -80,7 +88,7 @@ export default async function authoringArtUploadHandler(
       {
         projectId: body.projectId ?? null,
         cardKey: body.cardKey ?? null,
-        pngBase64: rawBase64,
+        pngBase64: pngBytes.toString("base64"),
       }
     );
 

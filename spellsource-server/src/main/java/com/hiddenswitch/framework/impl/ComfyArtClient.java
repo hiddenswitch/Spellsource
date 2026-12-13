@@ -135,15 +135,16 @@ final class ComfyArtClient {
 			kept.write(in.readNBytes(8));
 			while (in.available() > 0) {
 				int length = in.readInt();
+				if (length < 0 || length > in.available() - 8) throw new IOException("Incomplete art image");
 				byte[] type = in.readNBytes(4), rest = in.readNBytes(length + 4);
-				if (length < 0 || rest.length != length + 4) throw new IOException("Incomplete art image");
 				if (Set.of("tEXt", "zTXt", "iTXt", "eXIf").contains(new String(type, StandardCharsets.ISO_8859_1))) continue;
 				kept.write(ByteBuffer.allocate(4).putInt(length).array());
 				kept.write(type);
 				kept.write(rest);
+				if (Arrays.equals(type, new byte[]{'I', 'E', 'N', 'D'})) return kept.toByteArray();
 			}
 		}
-		return kept.toByteArray();
+		throw new IOException("Missing PNG end");
 	}
 
 	static List<String> results(String id, int count) throws Exception {
