@@ -6,6 +6,8 @@ import { graphqlHosts } from "./hosts";
 const graphqlOrigin =
   process.env.SPELLSOURCE_GRAPHQL_ORIGIN ?? `https://${graphqlHosts[0]}`;
 
+test.use({trace:"off"});
+
 test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource-users sandbox", () => {
   test("executes live MCP skill prompts, RLS project creation, real spellsource-users K8s sandbox runGym validation, and live Mastra /api/authoring/chat stream", async ({
     page,
@@ -38,6 +40,7 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
     ]);
 
     // 2. Mint a real Keycloak user + Bearer JWT via GraphQL createAccount
+    const password = crypto.randomUUID() + "Az9!";
     const createdAccount = await until(
       async () => undefined,
       async () => {
@@ -54,9 +57,9 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
               input: {
                 email: `mastra-e2e-${nonce}@spellsource.com`,
                 username: `MastraE2E${nonce}`,
-                password: `Pw!${nonce}99`,
+                password,
                 decks: true,
-                guest: true,
+                guest: false,
               },
             },
           },
@@ -69,7 +72,7 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
           throw new Error(JSON.stringify(body.errors));
         }
         return body.data.createAccount as {
-          userEntity: { id: string };
+          userEntity: { id: string; username: string };
           accessToken: { token: string };
         };
       },
@@ -229,8 +232,15 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
     expect(rawSse).toContain("data:");
     expect(rawSse).toContain('"type":"finish"');
 
-    // 8. Verify the authoring UI page renders cleanly in Chromium
+    // The API bearer above does not sign Chromium into the private project.
+    await page.goto("/authoring");
+    await page.getByRole("button", {name: "Sign in", exact: true}).click();
+    await page.locator("#username").fill(createdAccount.userEntity.username);
+    await page.locator("#password").fill(password);
+    await page.locator("#kc-login").click();
+    await page.waitForURL(/\/authoring/);
     await page.goto(`/authoring/${projectId}`);
-    await expect(page.locator("body")).toBeVisible();
+    await expect(page.getByRole("textbox", {name: /^Message/})).toBeVisible({timeout: 30_000});
+    await expect(page).toHaveURL(new RegExp("/authoring/" + projectId));
   });
 });
