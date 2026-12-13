@@ -1,7 +1,7 @@
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { editorActions } from "../../../lib/besprited-operations";
-import sandboxRuntime from "../sandbox-runtime.json";
+import { queryEngineSource } from "../engine-source";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
   readArtifactDescription, searchArtifactDescription, readWorkshopArtifact, searchWorkshopArtifacts, materializeWorkshopArtifact,
@@ -124,18 +124,6 @@ function defineToolDescriptor<TInput, TStructured extends Record<string, unknown
         SpellsourceToolOutput<Record<string, unknown>>
       >,
   };
-}
-
-async function queryEngineSource(operation: "read" | "search", params: Record<string, string>, revision?: string) {
-  const commit = revision ?? (process.env.AUTHORING_ENGINE_COMMIT || sandboxRuntime.sourceRevision);
-  const origin = process.env.AUTHORING_SOURCE_URL || "http://spellsource-authoring-source.appmana.svc.cluster.local:8080";
-  const url = new URL("/api/authoring/source/" + operation, origin);
-  url.search = new URLSearchParams({ ...params, commit }).toString();
-  const response = await fetch(url, { signal: AbortSignal.timeout(30000), redirect: "error" });
-  if (!response.ok) throw new Error(`Engine source ${operation} failed (HTTP ${response.status}) at ${commit}`);
-  const result = await response.json();
-  const exactCommit = commit === "develop" ? result[0]?.commit : commit;
-  return { summaryText: exactCommit ? `Engine source at ${exactCommit}` : "No matching source", structured: { commit: exactCommit ?? null, result } };
 }
 
 async function generatedArtBytes(sha256: string): Promise<string> {
@@ -2856,14 +2844,14 @@ export class SpellsourceToolCore {
     return { summaryText: result ? result.artifact.title : "Artifact unavailable.", structured: { result, ...(raw.includeImage && result ? { includeImage: true } : {}) } };
   }
 
-  async searchSource(raw: z.input<typeof searchSourceInputSchema>) {
+  async searchSource(raw: z.input<typeof searchSourceInputSchema>, options?: ToolRunOptions) {
     const input = searchSourceInputSchema.parse(raw);
-    return queryEngineSource("search", {q: input.query}, input.revision === "develop" ? "develop" : undefined);
+    return queryEngineSource("search", {q: input.query}, input.revision === "develop" ? "develop" : undefined, options?.abortSignal);
   }
 
-  async readSource(raw: z.input<typeof readSourceInputSchema>) {
+  async readSource(raw: z.input<typeof readSourceInputSchema>, options?: ToolRunOptions) {
     const input = readSourceInputSchema.parse(raw);
-    return queryEngineSource("read", {path: input.path, start: String(input.start)}, input.commit);
+    return queryEngineSource("read", {path: input.path, start: String(input.start)}, input.commit, options?.abortSignal);
   }
 
   async compileCardScript(
@@ -3210,14 +3198,14 @@ export class SpellsourceToolCore {
         description: "Search the pinned game engine, card catalogue, tests and documentation by symbol or mechanic. Returns excerpts and line numbers.",
         zodSchema: searchSourceInputSchema,
         jsonSchema: buildJsonSchema(searchSourceInputSchema),
-        execute: (input) => this.searchSource(input),
+        execute: (input, options) => this.searchSource(input, options),
       }),
       defineToolDescriptor({
         name: "read_spellsource_source",
         description: "Read up to 80 lines from an indexed source path at the pinned game revision.",
         zodSchema: readSourceInputSchema,
         jsonSchema: buildJsonSchema(readSourceInputSchema),
-        execute: (input) => this.readSource(input),
+        execute: (input, options) => this.readSource(input, options),
       }),
       defineToolDescriptor({
         name: "compile_card_script",
