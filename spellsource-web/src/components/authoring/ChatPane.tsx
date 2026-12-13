@@ -507,6 +507,11 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   );
 
   const conversations = useConversationHistory();
+  const refresh = conversations?.refresh;
+  // The server names new chats before returning the first stream ID.
+  useEffect(() => activeResponse.subscribe?.(() => {
+    if (activeResponse.getStreamId() && !history.messages.length) void refresh?.();
+  }), [activeResponse, history.messages.length, refresh]);
   const runtime = useChatRuntime({ transport, canResume: true, messages: history.messages, onFinish: () => { void conversations?.refresh(); window.dispatchEvent(new Event("spellsource-artifacts-updated")); }, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(

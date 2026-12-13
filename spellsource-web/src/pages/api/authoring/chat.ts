@@ -1,3 +1,4 @@
+import {nameNewConversation} from "../../../server/authoring/chat-title";
 import {expandFollowUps, userMessage, type FollowUp} from "../../../lib/authoring-follow-up";
 import {restoreAuthoringMessages} from "../../../lib/authoring-chat-history";
 import {ChatQueue, steeringStep} from "../../../server/authoring/chat-queue";
@@ -134,8 +135,9 @@ export default async function authoringChatHandler(
     });
     const lastUserMessage = attachments.saved.at(-1);
     if (lastUserMessage && lastUserMessage.role === "user") {
+      const savedId = authoringMessageId(thread.id, lastUserMessage.id);
       await gqlClient.upsertChatMessage({
-        id: authoringMessageId(thread.id, lastUserMessage.id),
+        id: savedId,
         threadId: thread.id,
         projectId,
         authorSub: userSub,
@@ -144,6 +146,8 @@ export default async function authoringChatHandler(
         status: "COMPLETE",
         createdAt: new Date().toISOString(),
       });
+      await nameNewConversation(gqlClient, thread, savedId, lastUserMessage, userSub)
+        .catch(error => console.warn("Could not name the conversation:", error));
     }
 
     assistantRow = {
