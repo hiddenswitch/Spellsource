@@ -51,12 +51,15 @@ for (const fullscreen of [false, true]) {
         .sort((a, b) => a.fx - b.fx);
     expect(entries).toHaveLength(4);
     for (const entry of [entries[0], entries[3]]) {
+      // Wait for Unity to clear the previous hover before measuring this card.
+      await page.mouse.move(0, 0);
+      await expect.poll(async () => (await layout())?.hovered).toBe(0);
       const entityId = Number(entry.name.match(/id=(\d+)/)![1]);
       const y = 1 - (hand.bottom + (hand.top - hand.bottom) * .65) / hand.height;
       const box = (await canvas.boundingBox())!;
       await page.mouse.move(box.x + box.width * entry.fx, box.y + box.height * y);
       // Unity raises the hovered card before the click and updates its native EventSystem raycast.
-      await expect.poll(async () => (await layout())?.hovered).toBeGreaterThan(0);
+      await expect.poll(async () => (await layout())?.hovered).toBe(1);
       await click(entry.fx, y);
       await expect.poll(async () => (await queryUnityGameState(page))?.selectedCommandEntityId).toBe(entityId);
       await click(.51, .98);

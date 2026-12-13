@@ -41,6 +41,11 @@ test.describe("gateway outage during a match", () => {
     await startToxiproxy(address);
   });
 
+  // Public CI origins need Chromium's permission to reach the loopback TLS proxy.
+  test.beforeEach(async ({ context, baseURL }) => {
+    await context.grantPermissions(["local-network-access"], { origin: new URL(baseURL!).origin });
+  });
+
   test.afterAll(() => stopToxiproxy());
 
   test.afterEach(() => clearToxics());
