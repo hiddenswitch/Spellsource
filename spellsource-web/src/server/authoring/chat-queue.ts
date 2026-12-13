@@ -1,0 +1,113 @@
+import type {FollowUp} from "../../lib/authoring-follow-up";
+import {activeMessageId, redis, runKey} from "./chat-runs";
+
+type Entry = FollowUp & {messageId: string};
+interface State {
+  pending: Entry[];
+  received: string[];
+  closed?: string;
+}
+
+const shared = globalThis as typeof globalThis & {spellsourceQueues?: Map<string, string>};
+const local = shared.spellsourceQueues ??= new Map<string, string>();
+
+export class QueueError extends Error {}
+
+/** Compare both the queue and the active lease. An edit racing the last step
+ * either joins the run or leaves the user's draft intact in the composer. */
+const compareAndSet = `
+if ARGV[1] ~= '' and redis.call('GET',KEYS[1]) ~= ARGV[1] then return -1 end
+if (redis.call('GET',KEYS[2]) or '') ~= ARGV[2] then return 0 end
+redis.call('SET',KEYS[2],ARGV[3],'EX',86400)
+return 1`;
+
+export class ChatQueue {
+  private readonly key: string;
+  constructor(private readonly threadId: string, userSub: string) {
+    this.key = "spellsource:chat-queue:" + JSON.stringify([threadId, userSub]);
+  }
+
+  private async read() {
+    const client = redis();
+    const raw = (client ? await client.get(this.key) : local.get(this.key)) ?? "";
+    const state: State = raw ? JSON.parse(raw) : {pending: [], received: []};
+    return {raw, state};
+  }
+
+  private async change<T>(messageId: string, update: (state: State) => T) {
+    const client = redis();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const {raw, state} = await this.read();
+      const value = update(state);
+      const next = JSON.stringify(state);
+      if (client) {
+        const result = await client.eval(compareAndSet, 2, runKey(this.threadId), this.key, messageId, raw, next);
+        if (result === 0) continue;
+        if (result === -1) throw new QueueError("The response has ended. Send your message again.");
+      } else {
+        if (messageId && await activeMessageId(this.threadId) !== messageId) throw new QueueError("The response has ended. Send your message again.");
+        if ((local.get(this.key) ?? "") !== raw) continue;
+        local.set(this.key, next);
+        if (state.closed === messageId || !messageId) {
+          setTimeout(() => {
+            if (local.get(this.key) === next) local.delete(this.key);
+          }, 86_400_000).unref?.();
+        }
+      }
+      return value;
+    }
+    throw new QueueError("The queue changed. Please try again.");
+  }
+
+  async list() { return (await this.read()).state.pending; }
+
+  add(messageId: string, item: FollowUp) {
+    return this.change(messageId, state => {
+      if (state.received.includes(item.id)) return;
+      if (!messageId || state.closed === messageId) throw new QueueError("The response has ended. Send your message again.");
+      if (state.pending.length >= 16) throw new QueueError("The queue is full. Remove a message first.");
+      state.pending.push({...item, messageId});
+      state.received = [...state.received.slice(-127), item.id];
+    });
+  }
+
+  remove(id: string) {
+    return this.change("", state => {
+      const index = state.pending.findIndex(item => item.id === id);
+      if (index < 0) throw new QueueError("This message has already left the queue.");
+      state.pending.splice(index, 1);
+    });
+  }
+
+  takeSteers(messageId: string) {
+    return this.change(messageId, state => {
+      const ready = state.pending.filter(item => item.messageId === messageId && item.mode === "steer");
+      state.pending = state.pending.filter(item => !ready.includes(item));
+      return ready;
+    });
+  }
+
+  /** Steers with no more tool calls become ordinary follow-ups. Stopped
+   * responses retain their own pending entries until edited or removed. */
+  nextTurn(messageId: string) {
+    return this.change(messageId, state => {
+      const index = state.pending.findIndex(item => item.messageId === messageId);
+      if (index >= 0) return state.pending.splice(index, 1)[0];
+      state.closed = messageId;
+      return undefined;
+    });
+  }
+}
+
+/** Mastra calls prepareStep once before generation and again after executing
+ * the preceding step's tools. Add user input only at the latter boundary. */
+export function steeringStep(queue: ChatQueue, messageId: string, signal: AbortSignal, deliver: (item: FollowUp) => void) {
+  return async ({stepNumber, messageList}: import("@mastra/core/processors").ProcessInputStepArgs) => {
+    if (!stepNumber || signal.aborted) return;
+    const ready = await queue.takeSteers(messageId);
+    for (const item of ready) {
+      messageList.add({role:"user", content:item.text}, "input");
+      deliver(item);
+    }
+  };
+}
