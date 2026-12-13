@@ -506,7 +506,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     read_spellsource_source: tool({
       description: byName.get("read_spellsource_source")!,
       inputSchema: readSourceInputSchema,
-      execute: async (input) => unwrapToolOutput(await core.readSource(input)),
+      execute: async (input, options) => unwrapToolOutput(await core.readSource(input, options)),
       toModelOutput: formatToolResultForModel,
     }),
     read_workshop_artifact: tool({
@@ -536,7 +536,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     search_spellsource: tool({
       description: byName.get("search_spellsource")!,
       inputSchema: searchSourceInputSchema,
-      execute: async (input) => unwrapToolOutput(await core.searchSource(input)),
+      execute: async (input, options) => unwrapToolOutput(await core.searchSource(input, options)),
       toModelOutput: formatToolResultForModel,
     }),
     search_workshop_artifacts: tool({

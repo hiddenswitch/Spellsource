@@ -15,7 +15,7 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
     isMobile,
   }) => {
     test.skip(isMobile, "Backend Mastra + MCP + K8s sandbox integration runs once on desktop");
-    test.setTimeout(180_000);
+    test.setTimeout(300_000);
 
     // 1. Verify GET /api/authoring/chat advertises engine='mastra' and all 9 SKILL.md bundles
     const chatMetaRes = await request.get(`${siteURL}/api/authoring/chat`);
@@ -145,6 +145,34 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
         "token_chrono_wisp",
       ])
     );
+
+    // A guessed symbol can be absent. Exercise semantic lookup, then verify an
+    // actual implementation can be read from the same compiler revision.
+    const sourceTool = async (name: string, args: Record<string, unknown>) => {
+      const response = await request.post(`${siteURL}/api/mcp`, {
+        headers: authHeaders,
+        timeout: 100_000,
+        data: {
+          jsonrpc: "2.0", id: crypto.randomUUID(), method: "tools/call",
+          params: { name, arguments: { projectId, ...args } },
+        },
+      });
+      expect(response.ok()).toBe(true);
+      const { result } = await response.json();
+      expect(result?.isError, result?.content?.[0]?.text).toBe(false);
+      return result.structuredContent;
+    };
+    const probe = await sourceTool("search_spellsource", { query: "FreezeSpell" });
+    expect(probe.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(Array.isArray(probe.result)).toBe(true);
+    const matches = await sourceTool("search_spellsource", { query: "AddAttributeSpell" });
+    expect(matches.commit).toBe(probe.commit);
+    const hit = matches.result.find((entry: { excerpt: string }) => entry.excerpt.includes("AddAttributeSpell"));
+    expect(hit).toBeDefined();
+    expect(hit.commit).toBe(matches.commit);
+    const read = await sourceTool("read_spellsource_source", { commit: hit.commit, path: hit.path, start: hit.start });
+    expect(read.result).toMatchObject({ commit: hit.commit, path: hit.path, start: hit.start });
+    expect(read.result.excerpt).toContain("AddAttributeSpell");
 
     // 5. Upsert the Chronomancer triad via /api/mcp tools/call -> upsert_cards
     const upsertRes = await request.post(`${siteURL}/api/mcp`, {

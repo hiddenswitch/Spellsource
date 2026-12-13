@@ -3,7 +3,9 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { RequestContext } from "@mastra/core/request-context";
 import { createSkillTools } from "@mastra/core/workspace";
 import type { GenerationContextJson } from "../../lib/authoring-types";
+import { editorActions } from "../../lib/besprited-operations";
 import authoringChatHandler from "../../pages/api/authoring/chat";
+import { editAsepriteInputSchema } from "../../server/authoring/core/tool-core";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
 import {
   KubernetesAuthoringSandboxClient,
@@ -335,6 +337,26 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     })) as any;
     expect(refRead.result.contents[0].mimeType).toBe("application/json");
     expect(refRead.result.contents[0].text).toContain("hero_boss_furnace_king");
+
+    const drawingGuide = "spellsource://skills/pixel-art-and-spell-vfx/references/besprited-drawing.md";
+    expect(promptGet.result.messages[0].content.text).toContain(drawingGuide);
+    expect(uris).toContain(drawingGuide);
+    const guideRead = (await mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "resources/read",
+      params: { uri: drawingGuide },
+    })) as any;
+    const guide = guideRead.result.contents[0];
+    expect(guide.mimeType).toBe("text/markdown");
+    // Check the documented calls against both the public tool and the native editor contracts.
+    const calls = Array.from((guide.text as string).matchAll(/```json\s+([\s\S]*?)```/g), match => JSON.parse(match[1]));
+    const actions = calls.map(call => {
+      expect(call.name).toBe("edit_aseprite_asset");
+      const { operation, opArguments } = editAsepriteInputSchema.parse(call.arguments);
+      return editorActions.parse({ ...opArguments, action: operation.replace(/^besprited_/, "") }).action;
+    });
+    expect(actions).toEqual(["capture", "paint"]);
 
     const missingSkillRef = (await mcp.handlePayload({
       jsonrpc: "2.0",

@@ -2,7 +2,8 @@
 name: pixel-art-and-spell-vfx
 description: >-
   Generate in-distribution -cv3 Spellsource pixel-art sprites via Flux3/Qwen LoRA diffusion, chain
-  referenceBadge and style-sheet conditioning, edit .aseprite 1.3 layers and 50-PPU bottom-center pivots,
+  referenceBadge and style-sheet conditioning, draw or critique sprites from references through Besprited MCP,
+  edit .aseprite 1.3 layers and 50-PPU bottom-center pivots,
   and author 10-FPS stepped ParticleHierarchySpec v1.0 spell VFX for live Unity WebGL preview.
   Activate whenever generating or refining card pixel art, editing sprites, or building spell particle effects.
 ---
@@ -13,7 +14,9 @@ Follow this workflow whenever generating card art variations, batch-generating c
 
 A spell or hero power may have both a card illustration and an independent cast effect. Generate its requested illustration through the sprite workflow. For cast motion, use Stage 4. The card face shows its assigned illustration when present and previews the particle effect otherwise. For a hero, minion or equipment sprite, pass its project `cardKey` to the sprite tool. Sprite generation sends a matching matte to Trainer’s native measured-grid snap and background keyer.
 
-## Required Reference Files
+For hand drawing, edits or critique in Besprited, go directly to Stage 3. Keep the existing document and any supplied reference. Generate variations only when requested.
+
+## Reference Files
 - `references/cv3-caption-guide.md` — Exact `-cv3` training distribution prompt grammar (zero body hex spam, 1px `#21215c` outline, natural-English 3-step color ramps, top-left lighting, artist styles).
 - `references/particle-hierarchy-spec.json` — Canonical 50-PPU, 10-FPS stepped `ParticleHierarchySpec v1.0` Cast/Missile/Hit template.
 
@@ -39,12 +42,11 @@ Before calling `generate_card_art_variations` or `generate_card_set_art`, struct
    - Wait for the designer to request assignment and identify the destination. Use `upsert_cards` with `cards: [{ cardKey, assignBadgeOrArtHash: "A2" }]`. For an explicit request to save an image independently, call `save_generated_art` with its badge or private URL and filename.
 
 ### Stage 3: Pixel-Perfect `.aseprite` Layer, Outline & 50-PPU Pivot Edits
-With Besprited open, use `edit_aseprite_asset` with `operation: "besprited_capture", cardKey: "active", opArguments: {}` to see the actual editor. Modify its cel with `besprited_paint` and a bounded `pixels` array of source x, y and RGBA values; optional zero-based frame and layer select the cel. The native editor saves a single undoable batch and returns its viewport PNG and private workspace path. Inspect that image before the next pass.
+For live drawing or critique, read [Drawing from references in Besprited](references/besprited-drawing.md). It adapts Derek Yu’s two pixel art tutorials to Spellsource, with runnable MCP examples for capture and paint.
 
-When refining pixels, fixing an outline gap, or setting exact battlefield feet pivots:
-1. Call `edit_aseprite_asset` (`action: "inspect"` or `"view"`) to render a zoomed pixel-grid + ruler PNG inside the sandbox (`/workspace/art`).
-2. Call `edit_aseprite_asset` (`action: "apply_ops"`) to apply transactional `.aseprite 1.3` ops (`draw_pixels`, `replace_color`, `outline_1px` `#21215c`, `set_slice_pivot` at bottom-center feet for 50-PPU dimetric shadows, `undo`/`redo`).
-3. Call `edit_aseprite_asset` (`action: "lint"` and `"export_unity_sheet"`) to verify `#21215c` perimeter coverage, zero stray/semi-transparent fringe pixels, and export a 50-PPU `InlineSpriteSheetSpec`.
+With a single document open, call `edit_aseprite_asset` with `operation: "besprited_capture", cardKey: "active", opArguments: {}` before choosing source pixels. For critique alone, stop after inspection. For an edit, send one undoable `besprited_paint` batch at a time and check the returned viewport against the reference. Saving a layered document leaves the card assignment unchanged.
+
+For a separate sandbox file, use `edit_aseprite_asset` with `operation` set to `art_ase_inspect`, `art_ase_apply_ops`, `art_pixel_lint_rules` or `art_ase_export_unity_sheet` as appropriate. Pass the file and operation parameters in `opArguments`. The sandbox supports `draw_pixels`, `replace_color`, `outline_1px`, `set_slice_pivot`, `undo` and `redo` through `art_ase_apply_ops`. Verify the outline, binary alpha and bottom-center foot pivot before exporting at 50 PPU.
 
 ### Stage 4: Design and review the spell effect
 
