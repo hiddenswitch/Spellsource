@@ -4,6 +4,21 @@ import { handLayout, queryUnityGameState, queryUnityUiTargets, test } from "./cl
 test.use({ viewport: { width: 1402, height: 1092 }, deviceScaleFactor: 2 });
 
 test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", async ({ page }, info) => {
+  // A final snapshot can advance the turn and fill power history even if
+  // the server omitted every animation. Inspect only live gameplay frames.
+  const endedBy: string[] = [];
+  page.on("websocket", socket => {
+    if (new URL(socket.url()).pathname !== "/subscriptions") return;
+    socket.on("framereceived", ({payload}) => {
+      let message;
+      try { message = JSON.parse(payload.toString()).payload?.data?.gameMessages; }
+      catch { return; }
+      if (message?.messageType === "ON_GAME_EVENT" && message.gameState &&
+          message.event?.performedGameAction?.actionType === "END_TURN") {
+        endedBy.push(message.event.isSourcePlayerLocal ? "local" : "opponent");
+      }
+    });
+  });
   const build = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
   await page.goto("/try/spell_lightning_strike" + (build ? "?buildId=" + encodeURIComponent(build) : ""));
   await page.addStyleTag({ content: "div:has(>canvas) {width:734px!important;height:412px!important;} canvas {width:734px!important;height:412px!important;}" });
@@ -15,11 +30,13 @@ test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", 
   await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => [c.clientWidth, c.clientHeight, c.width, c.height])).toEqual([734, 412, 1468, 824]);
   const click = (x: number, y: number) => page.mouse.click(bounds.x + x * bounds.width, bounds.y + y * bounds.height);
   const initialTurn = (await queryUnityGameState(page))!.turnNumber;
+  endedBy.length = 0;
   await click(.966, .502);
   await expect.poll(async () => {
     const state = await queryUnityGameState(page);
     return Boolean(state?.turnCommandsEnabled && state.turnNumber > initialTurn);
   }, { timeout: 20_000 }).toBe(true);
+  expect(endedBy, "the client received both animated turn endings in order").toEqual(["local", "opponent"]);
   const count = (await queryUnityGameState(page))!.localPlayer.handCount;
   expect(count).toBeGreaterThan(0);
   await expect.poll(() => handLayout(page)).toMatchObject({
