@@ -137,3 +137,8 @@
 .pendingMessages span { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .followUp { margin:12px 0 12px auto; background:#36383b; width:fit-content; max-width:88%;
   border-radius:10px 10px 2px 10px; padding:8px 12px; overflow-wrap:anywhere; white-space:pre-wrap; }
+
+.artworkApproval { margin:8px 0; overflow-wrap:anywhere; font-size:14px; }
+.artworkApproval summary { cursor:pointer; }
+.artworkApproval ul { padding-left:20px; margin:8px 0; max-height:15em; line-height:1.5; overflow:auto; }
+.artworkApproval button { min-height:40px; padding:6px 12px; }

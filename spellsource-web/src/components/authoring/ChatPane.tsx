@@ -1,3 +1,4 @@
+import {ArtworkApproval} from "./ArtworkApproval";
 import {isFollowUp, type FollowUp} from "../../lib/authoring-follow-up";
 import {AttachCastFrame,CritiqueCast} from "./EffectReview";
 import {MatchPlayerProvider} from "./MatchReply";
@@ -762,6 +763,7 @@ const conversationMessageComponents = {
           }
         }}
       </MessagePrimitive.GroupedParts>
+      <ArtworkApproval />
       <WaitingForResponse />
       <ResponseOutcome />
     </MessagePrimitive.Root>
