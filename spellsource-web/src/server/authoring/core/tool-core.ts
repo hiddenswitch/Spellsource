@@ -1,3 +1,4 @@
+import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { editorActions } from "../../../lib/besprited-operations";
@@ -124,29 +125,6 @@ function defineToolDescriptor<TInput, TStructured extends Record<string, unknown
         SpellsourceToolOutput<Record<string, unknown>>
       >,
   };
-}
-
-async function generatedArtBytes(sha256: string): Promise<string> {
-  if (!/^[a-f0-9]{64}$/i.test(sha256)) return "";
-  try {
-    const {getS3Object} = await import("../../../lib/s3-storage");
-    const {body} = await getS3Object({key: "sha256/" + sha256 + ".png"});
-    if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
-  } catch {
-    // Some workers serve the canonical image over the art route.
-  }
-  if (process.env.NODE_ENV === "test") return "";
-  try {
-    const res = await fetch("http://127.0.0.1:" + (process.env.PORT || "3000") + "/art/" + sha256 + ".png",
-      {signal: AbortSignal.timeout(8000)});
-    if (res.ok) {
-      const body = Buffer.from(await res.arrayBuffer());
-      if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
-    }
-  } catch {
-    // A checked URL remains available to the UI if the server cannot fetch the image.
-  }
-  return "";
 }
 
 function buildJsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -772,9 +750,20 @@ export class SpellsourceToolCore {
     if (!changes.length) return;
     const confirmation = await this.confirmArtwork({operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))});
     if (confirmation) return confirmation;
-    for (const {proposal} of changes) {
-      if (proposal?.artUrl) await prepareAssignedArt(this.ctx, proposal.artUrl, proposal.sha256);
+    // A hash copied from another conversation has no badge in this one.
+    // Resolve the complete set after consent, before writing any revision.
+    const pending = new Map<string, string>();
+    const missing = new Set<string>();
+    for (const {proposal, source} of changes) {
+      if (proposal?.artUrl) pending.set(proposal.sha256, proposal.artUrl);
+      else {
+        const hash = contentAddressedArtHash(source);
+        if (hash) missing.add(hash);
+      }
     }
+    const resolved = await resolveProjectArt(this.ctx.gqlClient, this.ctx.userSub, this.ctx.projectId, missing);
+    for (const [hash, url] of resolved) pending.set(hash, url);
+    for (const [hash, url] of pending) await prepareAssignedArt(this.ctx, url, hash);
   }
 
   private async buildCardArtifacts(
