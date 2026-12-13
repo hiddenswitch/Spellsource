@@ -1,4 +1,4 @@
-import { comfyCatalogue } from "../../comfy-client";
+import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { editorActions } from "../../../lib/besprited-operations";
 import sandboxRuntime from "../sandbox-runtime.json";
@@ -1401,7 +1401,7 @@ export class SpellsourceToolCore {
           projectId: this.ctx.projectId,
           userSub: this.ctx.userSub,
           accessToken: this.ctx.accessToken,
-          timeoutMs: 30 * 60_000,
+          timeoutMs: WORKSHOP_ART_TIMEOUT_MS,
           abortSignal,
           onProgress,
         },
@@ -1582,7 +1582,7 @@ export class SpellsourceToolCore {
           referenceArtHash: reference?.sha256,
           backgroundSource: input.backgroundSource, modelUri: artModelUri,
           projection: input.view === "2:1 dimetric" ? "iso_2to1" : "orthogonal",
-          projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: 30 * 60_000,
+          projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: WORKSHOP_ART_TIMEOUT_MS,
           accessToken: this.ctx.accessToken, abortSignal: options?.abortSignal, onProgress: options?.onProgress,
         }, undefined, uploaded ? Buffer.from(uploaded.split(",")[1], "base64") : undefined, async bytes => {
           const {name} = await store.put("effect-concept.png", bytes);

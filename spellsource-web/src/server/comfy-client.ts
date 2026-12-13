@@ -3,6 +3,9 @@ import { comfyUrl } from "../lib/config";
 import type { ArtProgress } from "../lib/authoring-chat-stream";
 import type { ComfyCatalogue, ComfyGraph } from "../lib/comfy-graph";
 
+// A cold worker can spend over 30 minutes queued and loading model weights.
+// Bound the whole Workshop job separately from each status request.
+export const WORKSHOP_ART_TIMEOUT_MS = 90 * 60_000;
 const REQUEST_MS = 30_000;
 const POLL_MS = 1_500;
 const PROGRESS_MS = 1_000;
