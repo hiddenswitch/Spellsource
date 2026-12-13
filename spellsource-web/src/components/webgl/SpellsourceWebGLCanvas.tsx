@@ -627,6 +627,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
+  recordedCast?: {sourceId: number; targetId?: number};
   previewPointerMode?: UnitySessionConfiguration["pointerMode"];
   matchId?: string;
   resumeAttempt?: number;
@@ -667,7 +668,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
+  { live, recordedCast, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -800,7 +801,10 @@ export const BattlefieldAuthoring = forwardRef<
       if (state.currentRoute !== battlefieldRoute) return;
       if (snapshotHandMounted(bridge, state.localPlayer.handCount)) {
         stableSince ||= Date.now();
-        if (Date.now() - stableSince > 2200) window.clearInterval(timer);
+        if (Date.now() - stableSince > 2200) {
+          window.clearInterval(timer);
+          if (recordedCast) bridge.dispatchCommand({action: "play_recorded_cast", ...recordedCast});
+        }
         return;
       }
       stableSince = 0;
@@ -814,7 +818,7 @@ export const BattlefieldAuthoring = forwardRef<
       bridge.dispatchCommand({action: "load_visual_snapshot", serverGameMessage});
     }, 250);
     return () => window.clearInterval(timer);
-  }, [bridge, instance, isLive, serverGameMessage]);
+  }, [bridge, instance, isLive, serverGameMessage, recordedCast]);
 
   return (
     <div style={{position:"relative"}}>

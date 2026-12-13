@@ -4,11 +4,13 @@ import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
 import type { AuthoringLiveSession } from "../../lib/authoring-types";
+import {EffectReview} from "./EffectReview";
 import studio from "./Studio.module.css";
 
 export type MatchSetup =
   | { kind?: "draft"; sourceMessageId?: string; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
       scenario?: unknown; fromSnapshotId?: string; compatibilityMode?: string }
+  | { kind: "effect"; cardKey?:string; hierarchy: string; previous?:string; target?: number; compare?:boolean }
   | { kind: "shared-card"; projectId: string | null; cardKey: string }
   | { kind: "shared-snapshot"; token: string }
   | { kind: "constructed"; sourceMessageId?: string; projectId?: string; deckId: string; queueId?: string; botDeckId?: string };
@@ -41,7 +43,7 @@ interface MatchReplyProps {
 }
 
 type Reply = { identity: string; setup: MatchSetup; toolCallId?: string };
-type Seat = { key: string; connection: Connection | {serverGameMessage: Record<string, unknown>}; reply: Reply; attempt: number };
+type Seat = { key: string; connection: Connection | {serverGameMessage: Record<string, unknown>; recordedCast?: {sourceId: number; targetId?: number}}; reply: Reply; attempt: number };
 type RequestKind = "start" | "resume";
 
 const MatchPlayerContext = createContext<{
@@ -94,6 +96,30 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
       if (!host) setHost(document.createElement("div"));
       setSeat(nextSeat);
     };
+    if (reply.setup.kind === "effect") {
+      const setup = reply.setup;
+      const operation = new AbortController();
+      busy.current = operation;
+      setPending(key);
+      setError(undefined);
+      try {
+        const {default: fixture} = await import("../../lib/approved-actor-cast-battlefield.json");
+        if (operation.signal.aborted) return;
+        const serverGameMessage = structuredClone(fixture);
+        const source = serverGameMessage.gameState.entities.find(e =>
+          e.cardId === "spell_review_arcane_missile" && e.location?.zone === "HAND")!;
+        source.art!.particleHierarchyJson = setup.compare && setup.previous ? setup.previous : setup.hierarchy;
+        showPlayer({serverGameMessage, recordedCast: {sourceId:source.id, targetId:setup.target}});
+      } catch {
+        setError({key, message:"Could not load the effect preview."});
+      } finally {
+        if (busy.current === operation) {
+          busy.current = undefined;
+          setPending(undefined);
+        }
+      }
+      return;
+    }
     if (resolveReplay) {
       showPlayer({serverGameMessage: resolveReplay(reply.setup)});
       return;
@@ -217,10 +243,12 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
     return register(props.current, slot.current!);
   }, [identity, register]);
   const key = mounted ? keyFor(reply) : "";
-  const token = mounted && receipt(reply);
+  const effect = setup.kind === "effect";
+  const showing = seat?.key === key && seat.reply.setup.kind === "effect" ? seat.reply.setup : undefined;
+  const token = mounted && !effect && receipt(reply);
   const active = Boolean(key && seat?.key === key);
   const waiting = Boolean(key && pending === key);
-  return <div className={studio.matchReply} data-ready={!active || undefined} aria-label="Playtest">
+  return <div className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
     <div ref={slot} />
     {!active && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
       title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match · ${label}` : undefined}
@@ -229,9 +257,17 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
     </button>}
     {error?.key === key && <p role="alert">{error.message} {token &&
       <button type="button" disabled={Boolean(pending)} onClick={() => void request(reply, "resume")}>Reconnect to match</button>}</p>}
-    {(active || token) && <div className={studio.matchActions} role="group" aria-label="Match actions">
-      <button type="button" title="Restart match" aria-label="Restart match" disabled={Boolean(pending)}
-        onClick={() => void request(reply, "start")}><FiRefreshCw aria-hidden /></button>
+    {(active || token) && <div className={studio.matchActions} role="group" aria-label={effect ? "Effect actions" : "Match actions"}>
+      {showing && <>
+        {seat && "recordedCast" in seat.connection && seat.connection.recordedCast &&
+          <EffectReview key={seat.attempt} slot={slot} card={showing.cardKey ?? "the preview spell"}
+            previous={!!showing.compare} sourceId={seat.connection.recordedCast.sourceId}/>}
+        {showing.previous && <button type="button" onClick={()=>void request({...reply,setup:{...showing,compare:!showing.compare}}, "start")}>
+          {showing.compare ? "Show current" : "Show previous"}
+        </button>}
+      </>}
+      <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
+        onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>
     </div>}
   </div>;
 }

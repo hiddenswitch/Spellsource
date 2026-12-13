@@ -1,0 +1,39 @@
+{
+  "seed": [
+    {"op":"replace","path":"/cards_map","value":{"mage":{"cardKey":"mage","cardDesc":{"cost":3,"actions":[1,2],"a/b~c":"keep"}}}},
+    {"op":"replace","path":"/tests_map","value":{"obsolete":{},"keep":{"source":"new"}}},
+    {"op":"replace","path":"/encounter_spec","value":{"encounterLevel":9}}
+  ],
+  "edits": [
+    {"op":"add","path":"/cards_map/mage/cardDesc/actions/1","value":8},
+    {"op":"move","from":"/cardsMap/mage/cardDesc/actions/0","path":"/cards_map/mage/cardDesc/actions/-"},
+    {"op":"copy","from":"/cards_map/mage","path":"/cards_map/copy"},
+    {"op":"replace","path":"/cardsMap/copy/cardDesc/a~1b~0c","value":"changed"},
+    {"op":"replace","path":"/cards_map/copy/cardKey","value":"copy"},
+    {"op":"remove","path":"/tests_map/obsolete"}
+  ],
+  "concurrent": [
+    {"op":"replace","path":"/cards_map/mage/cardDesc/cost","value":7}
+  ],
+  "expected": {
+    "cardsMap":{"mage":{"cardKey":"mage","cardDesc":{"cost":7,"actions":[8,2,1],"a/b~c":"keep"}},
+      "copy":{"cardKey":"copy","cardDesc":{"cost":3,"actions":[8,2,1],"a/b~c":"changed"}}},
+    "testsMap":{"keep":{"source":"new"}},
+    "encounterSpec":{"encounterLevel":9}
+  },
+  "restore":[
+    {"op":"replace","path":"/cards_map","value":{"mage":{"cardKey":"mage","cardDesc":{"cost":3}}}},
+    {"op":"replace","path":"/tests_map","value":{}},
+    {"op":"replace","path":"/encounter_spec","value":null}
+  ],
+  "restored":{"cardsMap":{"mage":{"cardKey":"mage","cardDesc":{"cost":3}}},"testsMap":{},"encounterSpec":null},
+  "invalid":[
+    {"op":"move","from":"/cards_map/missing","path":"/cards_map/missing"},
+    {"op":"copy","from":"/cards_map/mage/cardDesc/actions/-1","path":"/cards_map/extra"},
+    {"op":"remove","path":"/cards_map/missing"},
+    {"op":"add","path":"/cards_map/mage/cardDesc/a~2b","value":1},
+    {"op":"replace","path":"/tests_map","value":[]},
+    {"op":"add","path":"/cards_map/mage/cardDesc/cost"},
+    {"op":"move","from":"/cards_map/mage","path":"/cardsMap/mage/child"}
+  ]
+}

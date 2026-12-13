@@ -1,11 +1,16 @@
 import { NextApiRequest, NextApiResponse } from "next";
+import { getSessionDirect } from "../../../auth/[...nextauth]";
 import { getS3Object } from "../../../../../lib/s3-storage";
 
 export default async function uploadedArtHandler(req: NextApiRequest, res: NextApiResponse) {
   const userId = Array.isArray(req.query["userId"]) ? req.query["userId"][0] : req.query["userId"];
   const uuid = Array.isArray(req.query["uuid"]) ? req.query["uuid"][0] : req.query["uuid"];
 
-  if (!userId || !uuid) {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  const session = await getSessionDirect(req);
+  if (!userId || session?.token?.sub !== userId) return res.status(404).end();
+  if (!uuid || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(uuid)) {
     res.status(400).json({ error: "Missing userId or uuid" });
     return;
   }

@@ -181,7 +181,7 @@ export async function runComfyGraph(graph: ComfyGraph, images: Record<string, st
     if (!result?.images?.length) throw new Error(`Output ${node} returned no picture.`);
     const reports = pixelReports(results[SERVER_NODE + index + "_report"]);
     for (const [position, file] of result.images.entries()) {
-      const bytes = await readComfyImage(file);
+      const bytes = await readComfyImage(file, options);
       const picture = sharp(bytes);
       const { width = 0, height = 0 } = await picture.metadata();
       pictures.push({ kind, bytes, width, height, rankScore: reports[position]?.rank_score,

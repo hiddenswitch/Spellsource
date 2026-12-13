@@ -232,6 +232,19 @@ export interface UnityUiTargetSpec {
   interactable: boolean;
 }
 
+// Unity exposes the guest button before the responsive form finishes its first layout.
+export async function clickGuest(page: Page) {
+  let previous: UnityUiTargetSpec | undefined;
+  await expect.poll(async () => {
+    const guest = (await queryUnityUiTargets(page)).find(t => /play as guest/i.test(t.label));
+    const stable = guest && previous && Math.abs(previous.fy-guest.fy)<0.001 && Math.abs(previous.fx-guest.fx)<0.001;
+    previous = guest;
+    return Boolean(stable);
+  }, {intervals:[350],timeout:90000}).toBe(true);
+  const box = (await page.locator("canvas").last().boundingBox())!;
+  await page.mouse.click(box.x+box.width*previous!.fx,box.y+box.height*previous!.fy,{delay:100});
+}
+
 export async function queryUnityUiTargets(page: Page): Promise<UnityUiTargetSpec[]> {
   return page.evaluate(() => {
     const win = window as unknown as {

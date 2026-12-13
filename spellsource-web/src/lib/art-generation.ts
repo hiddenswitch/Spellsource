@@ -1,3 +1,4 @@
+import { uploadedFile } from "./authoring-uploads";
 import { resolveArtSeed } from "./art-prompt";
 import { FieldButton } from "../components/blockly/field-button";
 import { argsList, newBlock } from "./blockly-utils";
@@ -53,7 +54,7 @@ export const generateArt = async (p1: any) => {
   let errorMessage = "";
   try {
     const reference = block.getInputTargetBlock("reference");
-    const referenceArtHash = reference ? await resolveReferenceArt(reference, request.signal) : undefined;
+    const referenceInput = reference ? await resolveReferenceArt(reference, request.signal) : undefined;
     const promptText = (name: string) => block.getFieldValue(name) ?? block.getInputTargetBlock(name)?.toString() ?? "";
     const response = await fetch("/api/art/generate", {
       method: "POST",
@@ -64,7 +65,7 @@ export const generateArt = async (p1: any) => {
         negativeText: promptText("negative_text"),
         seed: resolveArtSeed(block.getFieldValue("seed")),
         batchSize: block.getFieldValue("batch_size"),
-        referenceArtHash,
+        ...referenceInput,
       }),
       signal: request.signal,
     });
@@ -114,7 +115,7 @@ async function resolveReferenceArt(reference: Blockly.Block, signal: AbortSignal
   const url = new URL(source, window.location.origin);
   if (url.origin !== window.location.origin) throw new Error("Choose an uploaded or catalogue image");
   const canonicalHash = url.pathname.match(/^\/(?:api\/)?art\/([a-f0-9]{64})\.png$/i)?.[1];
-  if (canonicalHash) return canonicalHash.toLowerCase();
+  if (canonicalHash) return {referenceArtHash: canonicalHash.toLowerCase()};
   if (!/^\/(?:static\/|api\/art\/)/.test(url.pathname)) throw new Error("Choose an uploaded or catalogue image");
 
   const image = await fetch(url, { signal });
@@ -124,7 +125,7 @@ async function resolveReferenceArt(reference: Blockly.Block, signal: AbortSignal
   });
   const result = await upload.json();
   if (!upload.ok || !result.sha256) throw new Error(result?.error || "Could not store the reference image");
-  return result.sha256 as string;
+  return result.artUrl ? {privateReference: result.artUrl as string} : {referenceArtHash: result.sha256 as string};
 }
 
 const onRequestStop = (block: BlockWithPrivate) => {
@@ -147,7 +148,7 @@ const onGenerateArt = async (block: BlockWithPrivate, urls: string[], request: A
   };
   const { saveGeneratedArt, refreshGeneratedArt } = workspace._data;
   const images = urls.map(url => {
-    const hash = url.match(/^\/art\/([a-f0-9]{64})\.png$/i)?.[1];
+    const hash = uploadedFile(url)?.name.slice(0,64) ?? url.match(/^\/art\/([a-f0-9]{64})\.png$/i)?.[1];
     if (!hash) throw new Error("The art service returned an image without a content hash");
     return { url, hash };
   });
@@ -171,3 +172,25 @@ const onGenerateArt = async (block: BlockWithPrivate, urls: string[], request: A
   }
   await refreshGeneratedArt!();
 };
+
+export async function publishBlockArtwork(card: Blockly.Block) {
+  // Follow inputs only. A statement following the selected card can belong to another draft.
+  const inputs = card.inputList.flatMap(input=>input.connection?.targetBlock()?.getDescendants(false) ?? []);
+  const assets = inputs.filter(block=>block.type==="Art_Generated").map(block=>({
+    block,url:String(block.getFieldValue("src")),
+  })).filter(({url})=>url.startsWith("/api/art/uploaded/") || uploadedFile(url));
+  const published = await Promise.all(assets.map(async ({url})=>{
+    const response = await fetch("/api/art/publish",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({url})});
+    if (!response.ok) throw new Error("Unable to publish this card’s private artwork.");
+    const {sha256,artUrl} = await response.json();
+    if (!/^[a-f0-9]{64}$/.test(sha256) || artUrl!=="/art/"+sha256+".png") throw new Error("Invalid artwork receipt.");
+    return {sha256,artUrl};
+  }));
+  if (assets.some(({block,url})=>block.isDisposed() || block.getFieldValue("src")!==url || block.getRootBlock()!==card))
+    throw new Error("The artwork changed during publication. Check the card and try again.");
+  assets.forEach(({block},i)=>{
+    block.setFieldValue(published[i].artUrl,"src");
+    block.setFieldValue(published[i].sha256,"hash");
+  });
+}

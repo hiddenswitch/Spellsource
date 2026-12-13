@@ -1,0 +1,117 @@
+import {createContext, useContext, useEffect, useState, type RefObject} from "react";
+import {FiCamera} from "@react-icons/all-files/fi/FiCamera";
+import {FiDownload} from "@react-icons/all-files/fi/FiDownload";
+import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
+import {FiPaperclip} from "@react-icons/all-files/fi/FiPaperclip";
+import {reviewFrames, reviewPrompt, type CastFrame} from "../../lib/cast-review";
+import studio from "./Studio.module.css";
+
+export const AttachCastFrame = createContext<((file:File)=>Promise<void>) | null>(null);
+
+export const CritiqueCast = createContext<((files:File[], prompt:string)=>Promise<void>) | null>(null);
+
+async function frameFile(frame:CastFrame) {
+  const blob = await (await fetch(frame.url)).blob();
+  return new File([blob], "battlefield-"+frame.ms+"ms.png", {type:"image/png"});
+}
+
+export function EffectReview({slot,card,previous,sourceId}: {slot:RefObject<HTMLDivElement | null>; card:string; previous:boolean; sourceId:number}) {
+  const critique = useContext(CritiqueCast);
+  const [sending,setSending] = useState(false);
+  const attach = useContext(AttachCastFrame);
+  const [frames,setFrames] = useState<CastFrame[]>([]);
+  const [index,setIndex] = useState(0);
+  const [recording,setRecording] = useState(false);
+  const [error,setError] = useState("");
+  useEffect(() => {
+    if (!recording) return;
+    const canvas = slot.current?.querySelector("canvas");
+    if (!canvas?.captureStream) {
+      setError("The battlefield cannot be recorded in this browser.");
+      setRecording(false);
+      return;
+    }
+    const video = document.createElement("video");
+    const buffer = document.createElement("canvas");
+    const context = buffer.getContext("2d")!;
+    const samples:CastFrame[] = [];
+    let stopped = false;
+    let stream:MediaStream | undefined;
+    let start = 0;
+    let timer = 0;
+    const fail = () => {
+      if (stopped) return;
+      setRecording(false);
+      setError("No battlefield frames were captured. Wait for the cast and try again.");
+    };
+    const sample = () => {
+      if (stopped) return;
+      try {
+        if (video.readyState >= 2) {
+          if (!start) {
+            start = performance.now();
+            buffer.width = video.videoWidth;
+            buffer.height = video.videoHeight;
+          }
+          context.drawImage(video,0,0);
+          const ms = Math.round(performance.now()-start);
+          const state = window.__spellsourceInspectUnityGameState?.();
+          samples.push({ms,url:buffer.toDataURL("image/png"),target:state?.recordedCastTarget,
+            visible:state?.recordedCastVisible,completed:state?.completedRecordedCasts});
+          if (samples.length === 20 || ms >= 2000) {
+            setFrames(samples);
+            setIndex(0);
+            setRecording(false);
+            return;
+          }
+        }
+        timer = window.setTimeout(sample,100);
+      } catch { fail(); }
+    };
+    const deadline = window.setTimeout(fail,6000);
+    try {
+      stream = canvas.captureStream(10);
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      void video.play().then(sample,fail);
+    } catch { fail(); }
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      stream?.getTracks().forEach(track=>track.stop());
+      video.srcObject = null;
+    };
+  }, [recording,slot]);
+  const frame = frames[index];
+  return <>
+    {frame && <img className={studio.castFrame} src={frame.url} alt={`Battlefield at ${frame.ms} ms into recording`}/>}
+    {frame ? <>
+      <button type="button" title="Return to live cast" aria-label="Return to live cast" onClick={()=>setFrames([])}><FiPlay/></button>
+      <input type="range" aria-label="Recorded battlefield frame" min={0} max={frames.length-1} value={index}
+        onChange={e=>setIndex(e.target.valueAsNumber)}/>
+      <output>{frame.ms} ms</output>
+      {attach && <button type="button" title="Attach frame to chat" aria-label="Attach frame to chat" onClick={async ()=>{
+        try {
+          await attach(await frameFile(frame));
+          setError("");
+        } catch { setError("Could not attach this frame."); }
+      }}><FiPaperclip/></button>}
+      {critique && <button type="button" disabled={sending} title="Send up to four recorded frames to chat for critique"
+        onClick={async ()=>{
+          setSending(true);
+          setError("");
+          try {
+            const selected = reviewFrames(frames,index);
+            await critique(await Promise.all(selected.map(frameFile)),reviewPrompt(selected,card,previous,sourceId));
+          } catch (error) {
+            setError(error instanceof Error ? error.message : "Could not send this recording.");
+          } finally { setSending(false); }
+        }}>{sending ? "Sending…" : "Ask for critique"}</button>}
+      <a download={`cast-${frame.ms}ms.png`} href={frame.url} aria-label="Download frame"><FiDownload/></a>
+    </> : <button type="button" title="Record two seconds of the battlefield" aria-label="Record battlefield"
+      disabled={recording} onClick={()=>{setError(""); setRecording(true);}}><FiCamera/>{recording && "Recording…"}</button>}
+    {error && <span role="alert">{error}</span>}
+  </>;
+}

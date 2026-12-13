@@ -129,11 +129,10 @@ const AuthoringWorkspacePage: React.FC = () => {
     };
     if (request !== projectRequest.current) return;
     setProject(json.project);
-    const savedBadges = json.project.chatThread?.generationContextJson?.badges ?? {};
-    setArtGallery(live => [
-      ...live.filter(item => !savedBadges[item.badge]),
-      ...Object.values(savedBadges),
-    ]);
+    const selectedThread = requestedThread
+      ? json.project.threads?.find(thread => thread.id === requestedThread)
+      : json.project.chatThread;
+    setArtGallery(Object.values(selectedThread?.generationContextJson?.badges ?? {}));
     setSnapshots(json.snapshots ?? []);
     if (json.project.defaultStyleSheetArtHash) {
       setLockedStyleSheetHash(json.project.defaultStyleSheetArtHash);
@@ -147,9 +146,10 @@ const AuthoringWorkspacePage: React.FC = () => {
         return prev && keys.includes(prev) ? prev : keys[0];
       });
     }
-  }, [projectId, requestedCardQuery]);
+  }, [projectId, requestedCardQuery, requestedThread]);
 
   useEffect(() => {
+    setArtGallery([]);
     void loadProject().catch(() => setLoadError("Could not load this project."));
     return () => { projectRequest.current++; };
   }, [loadProject]);
@@ -1176,12 +1176,12 @@ const AuthoringWorkspacePage: React.FC = () => {
                       operation: "commit_patch",
                       projectId: project.id,
                       expectedBaseRevisionId: project.headRevisionId,
-                      proposedCardsMap: target.cardsMap,
-                      summary: `Restored cards from Rev #${target.revisionNumber}`,
+                      restoreRevisionId: target.id,
                     }),
                   });
                   const json = await res.json();
                   if (res.ok && json.revision) applyNewRevision(json.revision);
+                  else setStatusBanner(json.conflict ? "The project changed. Reload before restoring." : json.error || "Could not restore that revision.");
                 }}
                 onOpenSnapshot={() => {
                   setSideCanvasPreference("docked");

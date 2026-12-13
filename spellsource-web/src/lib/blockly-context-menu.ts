@@ -178,7 +178,7 @@ const publishCard = ({ onPublish }: InitBlockOptions): ContextMenuRegistry.Regis
   scopeType: ContextMenuRegistry.ScopeType.BLOCK,
   preconditionFn: ({ block }) => (block?.type.startsWith("Starter_") ? "enabled" : "hidden"),
   callback: ({ block }) => {
-    if (confirm("Publish this card / its changes for other players to use?")) {
+    if (confirm("Publish this card and its attached artwork for other players to use?")) {
       onPublish(block!);
     }
   },

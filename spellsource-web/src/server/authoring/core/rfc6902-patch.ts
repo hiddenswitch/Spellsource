@@ -15,6 +15,7 @@ export function unescapeJsonPointerSegment(segment: string): string {
 
 function parsePointer(pointer: string): string[] {
   if (pointer === "") return [];
+  if (/~([^01]|$)/.test(pointer)) throw new Error("Invalid JSON Pointer escape.");
   if (!pointer.startsWith("/")) {
     throw new Error(`Invalid JSON Pointer '${pointer}' (must be empty or start with '/').`);
   }
@@ -137,11 +138,13 @@ export function applyRfc6902Patches<T>(
       if (!patch.from) {
         throw new Error(`RFC 6902 'move' operation requires 'from' pointer (target: ${patch.path}).`);
       }
-      if (patch.path === patch.from) continue;
-      if (patch.path.startsWith(`${patch.from}/`)) {
+      const moved = getJsonPointerValue(current, patch.from, normalizeRoot);
+      const source = parsePointer(patch.from);
+      if (normalizeRoot) source[0] = normalizeRootSegment(source[0]);
+      if (source.every((segment,index)=>segment === segments[index])) {
+        if (source.length === segments.length) continue;
         throw new Error(`RFC 6902 'move' cannot move '${patch.from}' into its own descendant '${patch.path}'.`);
       }
-      const moved = getJsonPointerValue(current, patch.from, normalizeRoot);
       const afterRemove = applyRfc6902Patches(
         current,
         [{ op: "remove", path: patch.from }],
@@ -217,7 +220,15 @@ export function applyProjectStatePatches(
   state: ProjectEditableState,
   patches: readonly Rfc6902PatchOp[]
 ): ProjectEditableState {
-  return applyRfc6902Patches(
+  for (const patch of patches) {
+    for (const path of [patch.path, ...(patch.op==="copy" || patch.op==="move" ? [patch.from] : [])]) {
+      if (!path || !["cardsMap","testsMap","encounterSpec"].includes(normalizeRootSegment(parsePointer(path)[0])))
+        throw new Error("Expected an editable project path.");
+    }
+    if ((patch.op==="replace" || patch.op==="add") && patch.value===undefined)
+      throw new Error("Missing project operation value.");
+  }
+  const result = applyRfc6902Patches(
     {
       cardsMap: state.cardsMap ?? {},
       encounterSpec: state.encounterSpec ?? null,
@@ -226,4 +237,8 @@ export function applyProjectStatePatches(
     patches,
     { normalizeProjectRoot: true, autoVivifyParents: false }
   );
+  for (const map of [result.cardsMap,result.testsMap]) {
+    if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("Project requires cards and tests maps.");
+  }
+  return {...result,encounterSpec:result.encounterSpec ?? null};
 }

@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { queryUnityGameState, queryUnityUiTargets, test, waitForClient, watchGraphQL, type UnityUiTargetSpec } from "./client";
+import { clickGuest, queryUnityGameState, queryUnityUiTargets, test, waitForClient, watchGraphQL, type UnityUiTargetSpec } from "./client";
 
 const staged = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
 const pathFor = (url: string) => staged ? url + "?buildId=" + encodeURIComponent(staged) : url;
@@ -22,7 +22,7 @@ async function pointAt(page: Page, item: UnityUiTargetSpec) {
 
 async function click(page: Page, item: UnityUiTargetSpec) {
   const point = await pointAt(page, item);
-  await page.mouse.click(point.x, point.y);
+  await page.mouse.click(point.x, point.y, {delay:80});
 }
 
 test("the Workshop menu keeps Escape and the end of a match inside the battlefield", async ({ page }, info) => {
@@ -65,8 +65,7 @@ test("the Workshop menu keeps Escape and the end of a match inside the battlefie
 test("the standalone main menu retains its Friends action and native button faces", async ({ page }, info) => {
   await page.setViewportSize({ width: 1100, height: 680 });
   await page.goto(pathFor("/game"));
-  const guest = await target(page, item => /guest/i.test(item.name + " " + item.label));
-  await click(page, guest);
+  await clickGuest(page);
   const friends = await target(page, item => /^Friends$/i.test(item.name) && /Friends/i.test(item.label));
   expect((await queryUnityGameState(page))?.currentRoute).toBe(2);
   const point = await pointAt(page, friends);

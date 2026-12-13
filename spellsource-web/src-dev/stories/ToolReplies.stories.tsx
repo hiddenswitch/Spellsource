@@ -1,3 +1,4 @@
+import castBoard from "../../src/lib/approved-actor-cast-battlefield.json";
 import React from "react";
 import type {Meta, StoryObj} from "@storybook/nextjs-vite";
 import {expect, userEvent, within} from "storybook/test";
@@ -164,4 +165,13 @@ export const BespritedCapture: Story = {
   play:async({canvasElement})=>{
     await expect(within(canvasElement).getByRole("img",{name:"Besprited editor after the requested operation"})).toBeVisible();
   },
+};
+
+export const EffectReplay: Story = {
+  args: {toolName:"build_spell_vfx", result: {
+    previousHierarchy: castBoard.gameState.entities.find(e =>
+      e.cardId === "spell_review_frost_lance" && e.location?.zone === "HAND")!.art!.particleHierarchyJson,
+    particleHierarchySpec: JSON.parse(castBoard.gameState.entities.find(e =>
+      e.cardId === "spell_review_arcane_missile" && e.location?.zone === "HAND")!.art!.particleHierarchyJson!),
+  }},
 };

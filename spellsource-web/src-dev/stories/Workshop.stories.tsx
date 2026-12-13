@@ -152,3 +152,5 @@ export const StopResponse: Story={...conversation("thinking"),play:async({canvas
 }};
 export const StoppedResponse: Story=conversation("stopped");
 export const InterruptedResponse: Story=conversation("interrupted");
+
+export const BattlefieldCritique: Story = conversation("effect-review");

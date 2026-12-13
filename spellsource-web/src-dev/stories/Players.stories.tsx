@@ -40,7 +40,7 @@ export const TwoPreparedMatches: Story = {
   </MatchPlayerProvider>,
 };
 
-const reference = {project: "storybook-battlefield-studies", asset: "frozen-ice-study"};
+const reference = {project: "storybook-battlefield-studies", asset: "frozen-ice-study", card:"status_frozen_ice"};
 export const BespritedLayeredArtwork: Story = {
   loaders: [async () => {
     const saved = await fetch("/api/authoring/layered-art?" + new URLSearchParams(reference));

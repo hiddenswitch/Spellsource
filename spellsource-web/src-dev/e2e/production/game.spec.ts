@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { clickGuest } from "./client";
 import { graphqlHosts } from "./hosts";
 
 test.describe("browser client", () => {
@@ -34,10 +35,7 @@ test.describe("browser client", () => {
     await expect(page.locator("#unity-canvas")).toBeVisible();
     expect(pageErrors).toEqual([]);
 
-    // Play as Guest sits centred in the account panel; entering the menu opens
-    // the client's graphql-ws connection, which must go to a host that exists
-    const box = page.viewportSize()!;
-    await page.mouse.click(box.width * 0.499, box.height * 0.798);
+    await clickGuest(page);
     await expect.poll(() => socketHosts.length, { timeout: 60_000 }).toBeGreaterThan(0);
     for (const host of socketHosts) {
       expect(graphqlHosts, `client opened a socket to ${host}`).toContain(host);

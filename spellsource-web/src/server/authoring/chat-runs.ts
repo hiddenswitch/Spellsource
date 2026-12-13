@@ -31,7 +31,7 @@ export interface ChatRunOptions {
   threadId: string;
   projectId: string;
   messageId: string;
-  gqlClient: Pick<AuthoringGraphQLDataClient, "appendStreamEvents"> | null;
+  gqlClient: Pick<AuthoringGraphQLDataClient, "appendStreamEvents"> & Partial<Pick<AuthoringGraphQLDataClient, "getStreamEvents">> | null;
 }
 
 // Next.js can load a module once per API route. Runs belong to the process.
@@ -78,7 +78,7 @@ export class ChatRun {
     if (current && !current.finished) throw new ChatRunActiveError();
     const run = new ChatRun(options);
     runs.set(threadId, run);
-    const claimed = await redis()?.set(runKey(threadId), messageId, "EX", LEASE_SECONDS, "NX").catch(() => "OK");
+    const claimed = await redis()?.set(runKey(threadId), messageId, "EX", LEASE_SECONDS, "NX").catch(() => null);
     if (claimed === null) {
       if (current) runs.set(threadId, current);
       else runs.delete(threadId);
@@ -99,7 +99,10 @@ export class ChatRun {
     const client = redis();
     if (!client) return;
     try {
-      await client.set(runKey(this.options.threadId), this.messageId, "EX", LEASE_SECONDS);
+      const owned = await client.eval(
+        "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('EXPIRE',KEYS[1],ARGV[2]) end return 0",
+        1, runKey(this.options.threadId), this.messageId, LEASE_SECONDS);
+      if (!owned) return this.stop();
       if (await client.getdel(stopKey(this.messageId))) this.stop();
     } catch { /* The next heartbeat retries. */ }
   }
@@ -168,7 +171,24 @@ export class ChatRun {
       threadId, projectId, messageId, seq: this.nextSeq++, createdAt, chunkJson: chunk as unknown as Record<string, unknown>,
     }));
     if (events.length && gqlClient) {
-      this.flushing = this.flushing.then(() => gqlClient.appendStreamEvents(events))
+      this.flushing = this.flushing.then(async () => {
+        let remaining = events;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            if (attempt && gqlClient.getStreamEvents) {
+              // A lost acknowledgement can leave a committed prefix of this batch.
+              const rows = await gqlClient.getStreamEvents(threadId, events[0].seq - 1, messageId);
+              const saved = new Set(rows?.map(row => row.seq));
+              remaining = events.filter(event => !saved.has(event.seq));
+            }
+            if (remaining.length) await gqlClient.appendStreamEvents(remaining);
+            return;
+          } catch (error) {
+            if (attempt >= 3) throw error;
+            await new Promise(resolve => setTimeout(resolve, 100 * 2 ** attempt));
+          }
+        }
+      })
         .catch(error => console.error("Could not save chat progress:", error));
     }
     return this.flushing;

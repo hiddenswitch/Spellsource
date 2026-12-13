@@ -1,3 +1,4 @@
+import {comfyHeaders} from "./comfy-identity";
 import { comfyUrl } from "../lib/config";
 import type { ArtProgress } from "../lib/authoring-chat-stream";
 import type { ComfyCatalogue, ComfyGraph } from "../lib/comfy-graph";
@@ -23,9 +24,6 @@ export class ComfyRejection extends Error {}
 const timeout = (signal?: AbortSignal) =>
   signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) : AbortSignal.timeout(REQUEST_MS);
 
-const identity = ({ accessToken }: ComfyRequestOptions): Record<string, string> =>
-  accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
-
 interface NodeErrors { [node: string]: { class_type?: string; errors?: { message?: string; details?: string }[] } }
 
 function rejection(body: { node_errors?: NodeErrors; extra_info?: { node_errors?: NodeErrors } }): string {
@@ -37,8 +35,8 @@ function rejection(body: { node_errors?: NodeErrors; extra_info?: { node_errors?
 
 export async function submitComfyGraph(graph: ComfyGraph, options: ComfyRequestOptions = {}): Promise<string> {
   const response = await fetch(comfyUrl + "/api/v1/prompts", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async", ...identity(options) },
+    method: "POST", redirect:"error",
+    headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async", ...await comfyHeaders(options.accessToken) },
     body: JSON.stringify(graph),
     signal: timeout(options.signal),
   });
@@ -51,7 +49,7 @@ export async function submitComfyGraph(graph: ComfyGraph, options: ComfyRequestO
 
 /** The outputs of a finished graph, or undefined while it waits or runs. */
 export async function readComfyOutputs(id: string, options: ComfyRequestOptions = {}): Promise<ComfyOutputs | undefined> {
-  const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, { headers: identity(options), signal: timeout(options.signal) });
+  const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, { redirect:"error", headers: await comfyHeaders(options.accessToken), signal: timeout(options.signal) });
   if (response.status === 204) return undefined;
   if (response.status === 404) throw new ComfyRejection("Art request expired");
   if (response.status === 500) throw new ComfyRejection("ComfyUI could not render this request");
@@ -110,7 +108,7 @@ export function followComfy(id: string, graph: ComfyGraph, options: ComfyRequest
   void (async () => {
     while (!signal.aborted) {
       try {
-        const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}/events`, { headers: identity(options), signal });
+        const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}/events`, { redirect:"error", headers: await comfyHeaders(options.accessToken), signal });
         if (response.status === 404) return;
         if (response.ok && response.body) for await (const { event, data } of serverEvents(response.body)) {
           if (event === "execution_start") report({ stage: "loading" });
@@ -135,9 +133,9 @@ export function pause(milliseconds: number, signal?: AbortSignal): Promise<void>
   });
 }
 
-export async function readComfyImage(file: { filename: string; subfolder?: string }): Promise<Buffer> {
+export async function readComfyImage(file: { filename: string; subfolder?: string }, options: ComfyRequestOptions = {}): Promise<Buffer> {
   const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder ?? "", type: "output" });
-  const image = await fetch(`${comfyUrl}/view?${query}`, { signal: AbortSignal.timeout(REQUEST_MS) });
+  const image = await fetch(`${comfyUrl}/view?${query}`, { redirect:"error", headers: await comfyHeaders(options.accessToken), signal: timeout(options.signal) });
   if (!image.ok) throw new Error("Failed to retrieve generated sprite");
   return withoutPngText(Buffer.from(await image.arrayBuffer()));
 }
@@ -155,22 +153,23 @@ export function withoutPngText(png: Buffer): Buffer {
 
 let cached: { expires: number; catalogue: Promise<ComfyCatalogue> } | undefined;
 
-async function readCatalogue(attempts = 3): Promise<ComfyCatalogue> {
+async function readCatalogue(options: ComfyRequestOptions, attempts = 3): Promise<ComfyCatalogue> {
   try {
-    const response = await fetch(comfyUrl + "/object_info", { signal: AbortSignal.timeout(CATALOGUE_REQUEST_MS) });
+    const response = await fetch(comfyUrl + "/object_info", { redirect:"error", headers: await comfyHeaders(options.accessToken), signal: AbortSignal.timeout(CATALOGUE_REQUEST_MS) });
     if (!response.ok) throw new Error(`ComfyUI node list returned ${response.status}`);
     return await response.json();
   } catch (error) {
     if (attempts <= 1) throw error;
-    return readCatalogue(attempts - 1);
+    return readCatalogue(options, attempts - 1);
   }
 }
 
 /** The nodes, inputs and model names the running ComfyUI accepts. An unreachable ComfyUI leaves the last list in use. */
-export function comfyCatalogue(): Promise<ComfyCatalogue> {
+export function comfyCatalogue(options: ComfyRequestOptions = {}): Promise<ComfyCatalogue> {
+  if (options.accessToken || process.env.COMFY_AUTH_MODE) return readCatalogue(options);
   if (cached && cached.expires > Date.now()) return cached.catalogue;
   const previous = cached?.catalogue;
-  const catalogue = readCatalogue().catch(error => {
+  const catalogue = readCatalogue(options).catch(error => {
     cached = undefined;
     if (!previous) throw error;
     cached = { expires: 0, catalogue: previous };

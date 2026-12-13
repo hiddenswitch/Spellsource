@@ -164,6 +164,7 @@ export interface UnityInternalGameState {
   powerHistoryHoverSummary?: string | null;
   completedRecordedCasts?: number;
   recordedCastVisible?: boolean;
+  recordedCastTarget?: number;
   localPlayer: UnityInternalPlayerSnapshot;
   opposingPlayer: UnityInternalPlayerSnapshot;
   legalActions: UnityInternalLegalActionSnapshot[];
