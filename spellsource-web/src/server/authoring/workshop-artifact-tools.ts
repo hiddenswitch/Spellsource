@@ -1,3 +1,4 @@
+import {contentAddressedArtHash} from "../../lib/assigned-card-art";
 import { createHash } from "node:crypto";
 import { readWorkshopMatchSpans } from "./workshop-match-trace";
 import { z } from "zod";
@@ -102,7 +103,11 @@ export async function searchWorkshopArtifacts(client: Client, owner: string, pro
   return { items: hits, after: nextCursor(cursor.after, cursor.skip) };
 }
 
-function selectedDetail(item: WorkshopArtifact, row: Row): Dict {
+function contentHash(entry:Dict, card:Dict) {
+  const value = dict(dict(card.art).sprite).named ?? entry.artHash;
+  return typeof value === "string" ? contentAddressedArtHash(value) : undefined;
+}
+function selectedDetail(item: WorkshopArtifact, row: Row, preview: boolean): Dict {
   if (item.kind === "Upload") {
     const index = /^file-(\d+)$/.exec(item.toolCallId);
     const part = dict(index ? array(row.partsJson)[Number(index[1])] : undefined);
@@ -111,10 +116,17 @@ function selectedDetail(item: WorkshopArtifact, row: Row): Dict {
     return { ...primitives(part, ["filename", "mediaType"]), url: uploadUrl(file.owner, file.name),
       workspacePath: "/workspace/uploads/" + file.name };
   }
-  const part = dict(array(row.partsJson).find(candidate => dict(candidate).toolCallId === item.toolCallId));
+  const part = dict(array(row.partsJson).find(candidate => dict(candidate).toolCallId === item.toolCallId && (dict(candidate).output || dict(candidate).result || dict(candidate).workshopMatchSessionIds)));
   const out = dict(part.output ?? part.result);
   const data = { ...out, ...dict(out.structured) };
   if (item.kind === "Artwork") {
+    if (preview && !item.thumbnail) {
+      const key = JSON.parse(item.id)[2];
+      const media = dict(array(out.media ?? data.media).find((_,i)=>key === item.toolCallId + "/" + i));
+      if (["pixel_art","aseprite_sheet"].includes(String(media.kind)) && typeof media.base64Data === "string"
+          && media.base64Data.length <= 4000000 && /^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(media.base64Data))
+        return {url:"data:image/png;base64," + media.base64Data};
+    }
     const image = dict(array(data.items).find(entry => item.thumbnail && dict(entry).artUrl === item.thumbnail));
     return { ...primitives(image, ["sha256", "badge", "width", "height", "seed", "prompt"], 1000),
       ...(item.thumbnail ? { url: item.thumbnail } : {}) };
@@ -133,7 +145,8 @@ function selectedDetail(item: WorkshopArtifact, row: Row): Dict {
     const effect = primitives(dict(card.spell), ["class", "value", "target", "targetSelection", "card", "attribute"]);
     return { ...primitives(card, ["id", "name", "type", "heroClass", "rarity", "collectible", "description",
       "baseManaCost", "baseAttack", "baseHp", "damage", "durability", "race", "targetSelection", "hero", "heroPower"], 1600),
-      ...(Object.keys(effect).length ? { spell: effect } : {}), ...primitives(data, ["revisionId"]) };
+      ...(Object.keys(effect).length ? { spell: effect } : {}), ...primitives(data, ["revisionId"]),
+      ...(preview && contentHash(entry, card) ? {artHash:contentHash(entry,card)} : {}) };
   }
   if (item.kind === "Script") {
     const script = dict(data.scriptModule ?? entry.scriptModule);
@@ -160,7 +173,7 @@ function selectedDetail(item: WorkshopArtifact, row: Row): Dict {
   return {};
 }
 
-export async function readWorkshopArtifact(client: Client, owner: string, raw: z.input<typeof readWorkshopArtifactInputSchema>) {
+export async function readWorkshopArtifact(client: Client, owner: string, raw: z.input<typeof readWorkshopArtifactInputSchema>, preview = false) {
   const input = readWorkshopArtifactInputSchema.parse(raw);
   const { allAuthoringChatMessages } = await client.executeGraphQL<{ allAuthoringChatMessages: { nodes: Row[] } }>(
     rowQuery, { condition: { id: input.messageId, authorSub: owner } });
@@ -168,7 +181,7 @@ export async function readWorkshopArtifact(client: Client, owner: string, raw: z
   if (!row || row.id !== input.messageId) return null;
   const selected = ownItems(row, owner).find(item => item.id === input.artifactId && item.toolCallId === input.toolCallId);
   if (!selected) return null;
-  const detail = selectedDetail(selected, row);
+  const detail = selectedDetail(selected, row, preview);
   if (selected.kind === "Upload" && !detail.workspacePath) return null;
   if (selected.kind === "Match") {
     if (detail.matchKind === "constructed") {

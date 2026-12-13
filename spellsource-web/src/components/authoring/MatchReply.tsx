@@ -1,3 +1,4 @@
+import {useArtReview} from "./ArtReview";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
@@ -74,6 +75,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
   projectId?: string;
   resolveReplay?: (setup: MatchSetup) => Record<string, unknown>;
 }) {
+  const review = useArtReview();
   const currentCards = useContext(CurrentCards);
   const [seat, setSeat] = useState<Seat>();
   const [pending, setPending] = useState<string>();
@@ -225,7 +227,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
   return <MatchPlayerContext.Provider value={{keyFor, seat, pending, error, receipt, request, register}}>
     {children}
     <div hidden ref={parking} />
-    {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} liveCards={liveCards} resumeAttempt={seat.attempt}
+    {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} liveCards={liveCards} reviewSprites={liveCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
       onResumeMatch={receipt(seat.reply) ? () => { if (slots.current.has(seat.key)) void request(seat.reply, "resume"); } : undefined} />, host)}
   </MatchPlayerContext.Provider>;
 }
