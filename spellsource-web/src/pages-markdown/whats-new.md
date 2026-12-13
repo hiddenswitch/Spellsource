@@ -1,6 +1,6 @@
 ---
 title: "What's New"
-date: "2023-01-01"
+date: "2026-12-12"
 path: "/whats-new"
 header: true
 ---
@@ -9,6 +9,14 @@ header: true
 
 Thanks for playing this beta of Spellsource! Read more at [our website](https://spellsource.com) and join our
 [Discord](https://discord.gg/HmbESh2)!
+
+### 4.0.26 (December 12, 2026)
+
+- **Workshop matches.** Watch your opponent play again. Turns and match history now animate in order, and cards stay inside the hand tray as you draw.
+- **Live artwork.** Apply an illustration in [Workshop](https://spellsource.com/authoring) and see it on the card without reloading.
+- **Workshop chat.** Press `Enter` while an answer is in progress to steer the next step. Choose **Queue** or press `Ctrl+Enter` to send a message after the current turn. Pending messages survive a refresh.
+- **Explore Spellsource.** Open the new world map in the [wiki](https://spellsource.com/wiki) or browse cards in the updated [collection](https://spellsource.com/collection).
+- **Game news.** The client refreshes these notes when you reopen the menu. Keyboard shortcuts and other inline code are easier to read.
 
 ### 4.0.12 (December 8, 2026)
 

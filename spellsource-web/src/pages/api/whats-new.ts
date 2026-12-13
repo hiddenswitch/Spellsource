@@ -1,67 +1,25 @@
-import { NextApiRequest, NextApiResponse } from "next";
-import path from "path";
-import fs from "fs";
+import type { NextApiRequest, NextApiResponse } from "next";
+import path from "node:path";
+import { readFile } from "node:fs/promises";
 import matter from "gray-matter";
 import { remark } from "remark";
-import { Plugin } from "unified";
-import { Node, Parent } from "unist";
-import { Heading, Link, Text } from "mdast";
+import remarkGfm from "remark-gfm";
+import { gameNews } from "../../lib/whats-new";
 
-const whatsNewFile = path.join(process.cwd(), "src", "pages-markdown", `whats-new.md`);
-
-const remarkTextMeshPro: Plugin = () => (tree: Node, file: any) => {
-  file.result = processNode(tree);
-};
-
-const depthToPercent = (depth: number) => {
-  switch (depth) {
-    case 1:
-      return "200%";
-    case 2:
-      return "150%";
-    case 3:
-      return "125%";
-    case 4:
-      return "110%";
-    default:
-      return "100%";
-  }
-};
-
-function processNode(node: Node): string {
-  const content = "children" in node ? (node as Parent).children.map(processNode).join("") : "";
-
-  switch (node.type) {
-    case "root":
-      return content.trim();
-    case "paragraph":
-      return `${content}\n`;
-    case "strong":
-      return `<b>${content}</b>`;
-    case "emphasis":
-      return `<i>${content}</i>`;
-    case "link":
-      const url = (node as Link).url;
-      return `<color=#40d2f0><u><link="${url}">${content}</link></u></color>`;
-    case "inlineCode":
-    case "text":
-      return (node as Text).value;
-    case "heading":
-      return `\n<b><size=${depthToPercent((node as Heading).depth)}>${content}</size></b>\n`;
-    case "listItem":
-      return ` - ${content}`;
-    case "list":
-    default:
-      return content;
-  }
-}
+const source = path.join(process.cwd(), "src", "pages-markdown", "whats-new.md");
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  const fileContents = await fs.promises.readFile(whatsNewFile, { encoding: "utf8" });
-  const matterResult = matter(fileContents);
-  const processedContent = await remark().use(remarkTextMeshPro).process(matterResult.content);
-
-  res.setHeader("Content-Type", "text/plain");
-  res.send(processedContent.result);
-  res.end();
+  // WebGL can run on a separate host. This is the same public text as /whats-new.
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.setHeader("Allow", "GET, HEAD");
+    return res.status(405).end();
+  }
+  const { content } = matter(await readFile(source, "utf8"));
+  const limit = Number(req.query.limit);
+  const tree = remark().use(remarkGfm).parse(content);
+  const preview = gameNews(tree, Number.isInteger(limit) && limit > 0 ? Math.min(limit, 4000) : 4000);
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.send(preview);
 }
