@@ -391,7 +391,7 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
             },
             {
               type: "text",
-              text: "Do NOT invoke any tools on this turn — answer directly in plain English text only. Look visually at the attached card image and the black-and-white square barcode image: (1) What exact card name is printed in bold black letters on the middle title banner of the card? (2) What type of 2D matrix barcode is shown in the square black-and-white image?",
+              text: "Answer directly without tools. Read the printed card name and identify the type of square barcode in the second image. What are they?",
             },
           ],
         },
