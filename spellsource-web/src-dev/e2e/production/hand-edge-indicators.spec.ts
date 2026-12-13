@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { queryUnityGameState, queryUnityUiTargets } from "./client";
+import { expect } from "@playwright/test";
+import { handLayout, queryUnityGameState, queryUnityUiTargets, test } from "./client";
 
 for (const fullscreen of [false, true]) {
   const presentation = fullscreen ? "fullscreen" : "embedded";
@@ -22,7 +22,8 @@ for (const fullscreen of [false, true]) {
     await canvas.scrollIntoViewIfNeeded();
     const click = async (x: number, y: number) => {
       const box = (await canvas.boundingBox())!;
-      await page.mouse.click(box.x + box.width * x, box.y + box.height * y, { delay: 80 });
+      // Small cards reject presses over 180 ms. An artificial delay can span a slow WebGL frame.
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
     };
 
     // The shared Lightning Strike scenario reaches four cards on turn three.
@@ -37,14 +38,11 @@ for (const fullscreen of [false, true]) {
     }
 
     await page.mouse.move(0, 0);
-    type HandLayout = { expanded: boolean; hovered: number; count: number; bottom: number; top: number; height: number };
-    const layout = () => page.evaluate(() =>
-      (window as typeof window & { __spellsourceHandLayout?: HandLayout }).__spellsourceHandLayout);
     await expect.poll(async () => {
-      const hand = await layout();
-      return hand?.expanded && hand.count === 4 && hand.bottom >= 0 && hand.top > hand.bottom;
+      const hand = await handLayout(page);
+      return hand?.expanded && hand.count === 4 && hand.rows === 1 && hand.bottom >= 0 && hand.top > hand.bottom;
     }).toBe(true);
-    const hand = (await layout())!;
+    const hand = (await handLayout(page))!;
     await canvas.screenshot({ path: info.outputPath(`hand-${presentation}.png`) });
 
     const entries = (await queryUnityUiTargets(page)).filter(item => item.parentName.endsWith("/Hand"))
@@ -53,13 +51,13 @@ for (const fullscreen of [false, true]) {
     for (const entry of [entries[0], entries[3]]) {
       // Wait for Unity to clear the previous hover before measuring this card.
       await page.mouse.move(0, 0);
-      await expect.poll(async () => (await layout())?.hovered).toBe(0);
+      await expect.poll(async () => (await handLayout(page))?.hovered).toBe(0);
       const entityId = Number(entry.name.match(/id=(\d+)/)![1]);
       const y = 1 - (hand.bottom + (hand.top - hand.bottom) * .65) / hand.height;
       const box = (await canvas.boundingBox())!;
       await page.mouse.move(box.x + box.width * entry.fx, box.y + box.height * y);
       // Unity raises the hovered card before the click and updates its native EventSystem raycast.
-      await expect.poll(async () => (await layout())?.hovered).toBe(1);
+      await expect.poll(async () => (await handLayout(page))?.hovered).toBe(1);
       await click(entry.fx, y);
       await expect.poll(async () => (await queryUnityGameState(page))?.selectedCommandEntityId).toBe(entityId);
       await click(.51, .98);

@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { queryUnityGameState, queryUnityUiTargets } from "./client";
+import { expect } from "@playwright/test";
+import { handLayout, queryUnityGameState, queryUnityUiTargets, test } from "./client";
 
 test.use({ viewport: { width: 1402, height: 1092 }, deviceScaleFactor: 2 });
 
@@ -20,6 +20,16 @@ test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", 
     const state = await queryUnityGameState(page);
     return Boolean(state?.turnCommandsEnabled && state.turnNumber > initialTurn);
   }, { timeout: 20_000 }).toBe(true);
+  const count = (await queryUnityGameState(page))!.localPlayer.handCount;
+  expect(count).toBeGreaterThan(0);
+  await expect.poll(() => handLayout(page)).toMatchObject({
+    count, descriptions: count, expanded: true, rows: 1, hovered: 0,
+  });
+  await expect.poll(async () => (await handLayout(page))?.bottom ?? -1, {
+    message: "all card footers stay inside the canvas after End Turn",
+  }).toBeGreaterThanOrEqual(0);
+  const hand = (await handLayout(page))!;
+  expect(hand.top).toBeGreaterThan(hand.bottom);
   await canvas.screenshot({ path: info.outputPath("compact-history.png") });
   const targets = await queryUnityUiTargets(page);
   expect((await queryUnityGameState(page))!.powerHistoryCount).toBeGreaterThan(1);
@@ -28,9 +38,6 @@ test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", 
   expect(history).toHaveLength(2);
   expect(Math.max(...history.map(t => t.fx))).toBeLessThan(.1);
   expect(Math.abs(history[0].fy - history[1].fy)).toBeGreaterThan(.025);
-  await expect.poll(() => page.evaluate(() =>
-    (window as Window & {__spellsourceHandLayout?: {expanded: boolean}}).__spellsourceHandLayout?.expanded
-  )).toBe(false);
   const entry = targets.find(t => t.parentName.includes("Power History") && / EndTurn$/.test(t.name));
   expect(entry, "the End Turn history cell is present").toBeDefined();
   await page.mouse.move(bounds.x + entry!.fx * bounds.width, bounds.y + entry!.fy * bounds.height);
