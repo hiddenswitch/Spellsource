@@ -1,4 +1,4 @@
-import {AttachCastFrame} from "./EffectReview";
+import {AttachCastFrame,CritiqueCast} from "./EffectReview";
 import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
 import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
@@ -145,7 +145,20 @@ export const UniversalMultimediaFallback: React.FC<{
 
 function FrameComposerBridge({children}: {children:React.ReactNode}) {
   const aui = useAui();
-  return <AttachCastFrame.Provider value={file=>aui.composer().addAttachment(file)}>{children}</AttachCastFrame.Provider>;
+  const critique = async (files: File[], prompt:string) => {
+    const thread = aui.thread();
+    if (thread.getState().isRunning) throw new Error("Wait for the current reply to finish.");
+    const uploads = await Promise.all(files.map(file=>uploadChatFile(file)));
+    const images = uploads.map(upload=>{
+      if (upload.type !== "image") throw new Error("Expected an image capture.");
+      return upload.content[0];
+    });
+    if (thread.getState().isRunning) throw new Error("Wait for the current reply to finish.");
+    thread.append({role:"user",content:[{type:"text",text:prompt},...images]});
+  };
+  return <AttachCastFrame.Provider value={file=>aui.composer().addAttachment(file)}>
+    <CritiqueCast.Provider value={critique}>{children}</CritiqueCast.Provider>
+  </AttachCastFrame.Provider>;
 }
 
 function ReferenceComposerBridge() {

@@ -1,3 +1,4 @@
+import { uploadedFile } from "./authoring-uploads";
 import { resolveArtSeed } from "./art-prompt";
 import { FieldButton } from "../components/blockly/field-button";
 import { argsList, newBlock } from "./blockly-utils";
@@ -147,7 +148,7 @@ const onGenerateArt = async (block: BlockWithPrivate, urls: string[], request: A
   };
   const { saveGeneratedArt, refreshGeneratedArt } = workspace._data;
   const images = urls.map(url => {
-    const hash = url.match(/^\/art\/([a-f0-9]{64})\.png$/i)?.[1];
+    const hash = uploadedFile(url)?.name.slice(0,64) ?? url.match(/^\/art\/([a-f0-9]{64})\.png$/i)?.[1];
     if (!hash) throw new Error("The art service returned an image without a content hash");
     return { url, hash };
   });
@@ -171,3 +172,25 @@ const onGenerateArt = async (block: BlockWithPrivate, urls: string[], request: A
   }
   await refreshGeneratedArt!();
 };
+
+export async function publishBlockArtwork(card: Blockly.Block) {
+  // Follow inputs only. A statement following the selected card can belong to another draft.
+  const inputs = card.inputList.flatMap(input=>input.connection?.targetBlock()?.getDescendants(false) ?? []);
+  const assets = inputs.filter(block=>block.type==="Art_Generated").map(block=>({
+    block,url:String(block.getFieldValue("src")),
+  })).filter(({url})=>url.startsWith("/api/art/uploaded/") || uploadedFile(url));
+  const published = await Promise.all(assets.map(async ({url})=>{
+    const response = await fetch("/api/art/publish",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({url})});
+    if (!response.ok) throw new Error("Unable to publish this card’s private artwork.");
+    const {sha256,artUrl} = await response.json();
+    if (!/^[a-f0-9]{64}$/.test(sha256) || artUrl!=="/art/"+sha256+".png") throw new Error("Invalid artwork receipt.");
+    return {sha256,artUrl};
+  }));
+  if (assets.some(({block,url})=>block.isDisposed() || block.getFieldValue("src")!==url || block.getRootBlock()!==card))
+    throw new Error("The artwork changed during publication. Check the card and try again.");
+  assets.forEach(({block},i)=>{
+    block.setFieldValue(published[i].artUrl,"src");
+    block.setFieldValue(published[i].sha256,"hash");
+  });
+}

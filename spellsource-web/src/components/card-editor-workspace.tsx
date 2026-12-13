@@ -1,5 +1,6 @@
 import { useLazyQuery, useMutation } from "@apollo/client/react";
 import React, { forwardRef, useContext, useEffect, useMemo, useState } from "react";
+import {publishBlockArtwork} from "../lib/art-generation";
 import * as WorkspaceUtils from "../lib/workspace-utils";
 import Blockly, {
   Block,
@@ -220,8 +221,15 @@ const CardEditorWorkspace = forwardRef<SimpleReactBlocklyRef, CardEditorWorkspac
 
   const onPublish = async (block: BlockSvg) => {
     const cardId = block.getFieldValue("id");
-    await onSave(block);
-    await publishCard({ variables: { cardId } });
+    if (!cardId || !userId) return;
+    try {
+      await publishBlockArtwork(block);
+      onWorkspaceChanged();
+      await onSave(block);
+      await publishCard({ variables: { cardId } });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Card publication failed.");
+    }
   };
 
   const generateCard = (p: string) => {

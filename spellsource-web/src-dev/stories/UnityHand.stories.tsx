@@ -67,7 +67,7 @@ function PixelGridPreview({size}: {size:number}) {
       const illustration = hand?.find(card=>card.cardId==="spell_story_grid_0_"+size);
       const particle = hand?.find(card=>card.cardId==="spell_story_grid_1_"+size);
       if (!illustration || !particle) {
-        timer=window.setTimeout(schedule,500);
+        timer=window.setTimeout(schedule,150);
         return;
       }
       const [width,height] = [canvas.width, canvas.height];
@@ -82,7 +82,7 @@ function PixelGridPreview({size}: {size:number}) {
       }
       setMeasurement({size,caption:width+" × "+height+" framebuffer px · "+
         (readings.size ? [...readings.values()].sort().join(" · ") : "Reveal a grid card to measure its center.")});
-      if (readings.size<2) timer=window.setTimeout(schedule,1000);
+      if (readings.size<2) timer=window.setTimeout(schedule,250);
     };
     const schedule = () => {
       clearTimeout(timer);

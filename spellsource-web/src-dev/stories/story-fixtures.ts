@@ -1,3 +1,4 @@
+import castBoard from "../../src/lib/approved-actor-cast-battlefield.json";
 import {http, HttpResponse} from "msw";
 import {handGrid, maxGridSize} from "./hand-grid";
 import {setupWorker} from "msw/browser";
@@ -30,6 +31,13 @@ const thoughts = [
 ];
 /** Conversations that show how thoughts, tools and interruptions appear. */
 const savedChats: Record<string, unknown[]> = {
+  "effect-review": [user("ask","Review the arcane missile on the battlefield."),
+    {role:"assistant",id:"reply",status:"COMPLETE",partsJson:[{
+      type:"tool-result",toolName:"build_spell_vfx",toolCallId:"arcane-cast",input:{cardKey:"spell_review_arcane_missile"},
+      output:{kind:"data-webglCommand",cardKey:"spell_review_arcane_missile",
+        particleHierarchySpec:JSON.parse(castBoard.gameState.entities.find(e=>
+          e.cardId==="spell_review_arcane_missile" && e.location?.zone==="HAND")!.art!.particleHierarchyJson!)}
+    }]}],
   "finished-thinking": [user("ask","Paint Index Spark."),
     {role:"assistant",id:"reply",status:"COMPLETE",partsJson:[...thoughts,{type:"text",text:"I would paint an open book with a glowing tab above its spine."}]}],
   "failed-step": [user("ask","Check the draw rate."),

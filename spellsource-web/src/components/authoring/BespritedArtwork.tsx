@@ -1,4 +1,5 @@
 import {FiEdit2} from "@react-icons/all-files/fi/FiEdit2";
+import MatchReply from "./MatchReply";
 import studio from "./Studio.module.css";
 import {connectEditorOperations} from "./besprited-session";
 import React, { useEffect, useRef, useState } from "react";
@@ -9,11 +10,13 @@ export interface ArtworkRef {
   project: string;
   asset: string;
   card?: string;
+  texture?: string;
 }
 
 function endpoint(reference: ArtworkRef, copy: boolean) {
   const query = new URLSearchParams({project: reference.project, asset: reference.asset});
   if (reference.card) query.set("card", reference.card);
+  if (reference.texture) query.set("texture",reference.texture);
   if (copy) query.set("copy", "1");
   return "/api/authoring/layered-art?" + query;
 }
@@ -86,6 +89,7 @@ export function BespritedFrame({reference, initial, converted = false}: {
   const port = useRef<MessagePort | null>(null);
   const [status, setStatus] = useState("Opening Besprited…");
   const [saved,setSaved] = useState<{png:string; head:string; bytes:ArrayBuffer; copy:boolean}>();
+  const [effect,setEffect] = useState<{hierarchy:string;previous:string;revisionId:string}>();
   const [assigning,setAssigning] = useState(false);
   async function assign() {
     if (!saved || !reference.card) return;
@@ -96,16 +100,22 @@ export function BespritedFrame({reference, initial, converted = false}: {
       const head = saved.head;
       const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",saved.bytes)),
         b=>b.toString(16).padStart(2,"0")).join("");
-      const upload = await fetch("/api/authoring/art", {method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({projectId:project,cardKey:card,pngBase64:saved.png})});
-      if (!upload.ok) throw new Error("Could not upload the sprite");
-      const {sha256} = await upload.json();
-      const query = new URLSearchParams({action:"assign",head,digest,hash:sha256});
-      const response = await fetch(endpoint(reference,saved.copy)+"&"+query,{method:"POST"});
+      const query = new URLSearchParams({action:"assign",head,digest});
+      let body:Blob | undefined;
+      if (reference.texture) {
+        body = await (await fetch(saved.png)).blob();
+      } else {
+        const upload = await fetch("/api/authoring/art", {method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({projectId:project,cardKey:card,pngBase64:saved.png})});
+        if (!upload.ok) throw new Error("Could not upload the sprite");
+        query.set("hash",(await upload.json()).sha256);
+      }
+      const response = await fetch(endpoint(reference,saved.copy)+"&"+query,{method:"POST",body});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not assign this sprite");
       broadcastAuthoringProjectUpdate(project,result.revisionId);
-      setStatus("Assigned the saved first frame to "+card);
+      if (result.hierarchy) setEffect(result);
+      setStatus(reference.texture ? "Updated the draft effect on "+card : "Assigned the saved first frame to "+card);
       setSaved(previous=>previous === saved ? undefined : previous);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not assign this sprite");
@@ -161,15 +171,18 @@ export function BespritedFrame({reference, initial, converted = false}: {
     {saved && <div>
       <img src={saved.png} alt="Saved first frame" style={{imageRendering:"pixelated",maxWidth:"100%"}}/>
       <button className={studio.artAction} type="button" disabled={assigning} onClick={assign}>
-        Publish first frame and assign to {reference.card}
+        {reference.texture ? "Apply saved sheet to draft effect on "+reference.card
+          : "Publish first frame and assign to "+reference.card}
       </button>
     </div>}
     <small role="status">{status}</small>
+    {effect && <MatchReply replyId={effect.revisionId} label="Preview edited effect on the battlefield"
+      setup={{kind:"effect",cardKey:reference.card,hierarchy:effect.hierarchy,previous:effect.previous}}/>}
   </section>;
 }
 
-export default function BespritedArtwork({src, sha256, card, nativeCard=false, nativeSource, iconOnly=false}: {
-  src: string; sha256?: string; card?: string; nativeCard?: boolean; nativeSource?: string; iconOnly?: boolean
+export default function BespritedArtwork({src, sha256, card, texture, nativeCard=false, nativeSource, iconOnly=false}: {
+  src: string; sha256?: string; card?: string; texture?: string; nativeCard?: boolean; nativeSource?: string; iconOnly?: boolean
 }) {
   const [open, setOpen] = useState<{reference: ArtworkRef; initial: ArrayBuffer; converted: boolean} | null>(null);
   const [message, setMessage] = useState("");
@@ -180,10 +193,10 @@ export default function BespritedArtwork({src, sha256, card, nativeCard=false, n
     try {
       const project = location.pathname.match(/^\/authoring\/([a-f\d-]{36})\/?$/i)?.[1];
       if (!project) throw new Error("Open this artwork in its project to edit it.");
-      const digestSource = nativeCard && card ? "card:" + card : src;
+      const digestSource = texture ? JSON.stringify([card,texture,src.split(",")[1]]) : nativeCard && card ? "card:" + card : src;
       const hash = sha256 || Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
         new TextEncoder().encode(digestSource))), b => b.toString(16).padStart(2, "0")).join("");
-      const reference = {project, asset:hash, card};
+      const reference = {project, asset:hash, card, texture};
       const image = src;
       const copy = await readSource(reference, true);
       const source = copy ?? await readSource(reference, false) ??
@@ -194,6 +207,7 @@ export default function BespritedArtwork({src, sha256, card, nativeCard=false, n
         const query = new URLSearchParams({project, asset:hash, seed:key});
         if (copy) query.set("copy","1");
         if (card) query.set("card",card);
+        if (texture) query.set("texture",texture);
         location.assign("/artwork-editor?" + query);
       } else {
         setOpen({reference, initial:source, converted:!!copy});
@@ -216,7 +230,7 @@ export function IsolatedArtworkEditor() {
     if (!project || !asset || !crossOriginIsolated) {
       setError("This page requires a project asset and cross-origin isolation."); return;
     }
-    const reference = {project, asset, card:query.get("card") || undefined};
+    const reference = {project, asset, card:query.get("card") || undefined,texture:query.get("texture") || undefined};
     const converted = query.get("copy") === "1";
     (async () => {
       const source = await readSource(reference, converted);

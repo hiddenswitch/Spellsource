@@ -3,15 +3,23 @@ import {FiCamera} from "@react-icons/all-files/fi/FiCamera";
 import {FiDownload} from "@react-icons/all-files/fi/FiDownload";
 import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
 import {FiPaperclip} from "@react-icons/all-files/fi/FiPaperclip";
+import {reviewFrames, reviewPrompt, type CastFrame} from "../../lib/cast-review";
 import studio from "./Studio.module.css";
 
 export const AttachCastFrame = createContext<((file:File)=>Promise<void>) | null>(null);
 
-type Frame = {url:string; ms:number};
+export const CritiqueCast = createContext<((files:File[], prompt:string)=>Promise<void>) | null>(null);
 
-export function EffectReview({slot}: {slot:RefObject<HTMLDivElement | null>}) {
+async function frameFile(frame:CastFrame) {
+  const blob = await (await fetch(frame.url)).blob();
+  return new File([blob], "battlefield-"+frame.ms+"ms.png", {type:"image/png"});
+}
+
+export function EffectReview({slot,card,previous,sourceId}: {slot:RefObject<HTMLDivElement | null>; card:string; previous:boolean; sourceId:number}) {
+  const critique = useContext(CritiqueCast);
+  const [sending,setSending] = useState(false);
   const attach = useContext(AttachCastFrame);
-  const [frames,setFrames] = useState<Frame[]>([]);
+  const [frames,setFrames] = useState<CastFrame[]>([]);
   const [index,setIndex] = useState(0);
   const [recording,setRecording] = useState(false);
   const [error,setError] = useState("");
@@ -26,7 +34,7 @@ export function EffectReview({slot}: {slot:RefObject<HTMLDivElement | null>}) {
     const video = document.createElement("video");
     const buffer = document.createElement("canvas");
     const context = buffer.getContext("2d")!;
-    const samples:Frame[] = [];
+    const samples:CastFrame[] = [];
     let stopped = false;
     let stream:MediaStream | undefined;
     let start = 0;
@@ -47,7 +55,9 @@ export function EffectReview({slot}: {slot:RefObject<HTMLDivElement | null>}) {
           }
           context.drawImage(video,0,0);
           const ms = Math.round(performance.now()-start);
-          samples.push({ms,url:buffer.toDataURL("image/png")});
+          const state = window.__spellsourceInspectUnityGameState?.();
+          samples.push({ms,url:buffer.toDataURL("image/png"),target:state?.recordedCastTarget,
+            visible:state?.recordedCastVisible,completed:state?.completedRecordedCasts});
           if (samples.length === 20 || ms >= 2000) {
             setFrames(samples);
             setIndex(0);
@@ -84,11 +94,21 @@ export function EffectReview({slot}: {slot:RefObject<HTMLDivElement | null>}) {
       <output>{frame.ms} ms</output>
       {attach && <button type="button" title="Attach frame to chat" aria-label="Attach frame to chat" onClick={async ()=>{
         try {
-          const blob = await (await fetch(frame.url)).blob();
-          await attach(new File([blob], `battlefield-${frame.ms}ms.png`, {type:"image/png"}));
+          await attach(await frameFile(frame));
           setError("");
         } catch { setError("Could not attach this frame."); }
       }}><FiPaperclip/></button>}
+      {critique && <button type="button" disabled={sending} title="Send up to four recorded frames to chat for critique"
+        onClick={async ()=>{
+          setSending(true);
+          setError("");
+          try {
+            const selected = reviewFrames(frames,index);
+            await critique(await Promise.all(selected.map(frameFile)),reviewPrompt(selected,card,previous,sourceId));
+          } catch (error) {
+            setError(error instanceof Error ? error.message : "Could not send this recording.");
+          } finally { setSending(false); }
+        }}>{sending ? "Sending…" : "Ask for critique"}</button>}
       <a download={`cast-${frame.ms}ms.png`} href={frame.url} aria-label="Download frame"><FiDownload/></a>
     </> : <button type="button" title="Record two seconds of the battlefield" aria-label="Record battlefield"
       disabled={recording} onClick={()=>{setError(""); setRecording(true);}}><FiCamera/>{recording && "Recording…"}</button>}

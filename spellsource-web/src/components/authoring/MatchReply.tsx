@@ -10,7 +10,7 @@ import studio from "./Studio.module.css";
 export type MatchSetup =
   | { kind?: "draft"; sourceMessageId?: string; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
       scenario?: unknown; fromSnapshotId?: string; compatibilityMode?: string }
-  | { kind: "effect"; hierarchy: string; previous?:string; target?: number; compare?:boolean }
+  | { kind: "effect"; cardKey?:string; hierarchy: string; previous?:string; target?: number; compare?:boolean }
   | { kind: "shared-card"; projectId: string | null; cardKey: string }
   | { kind: "shared-snapshot"; token: string }
   | { kind: "constructed"; sourceMessageId?: string; projectId?: string; deckId: string; queueId?: string; botDeckId?: string };
@@ -259,7 +259,9 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       <button type="button" disabled={Boolean(pending)} onClick={() => void request(reply, "resume")}>Reconnect to match</button>}</p>}
     {(active || token) && <div className={studio.matchActions} role="group" aria-label={effect ? "Effect actions" : "Match actions"}>
       {showing && <>
-        <EffectReview key={seat?.attempt} slot={slot}/>
+        {seat && "recordedCast" in seat.connection && seat.connection.recordedCast &&
+          <EffectReview key={seat.attempt} slot={slot} card={showing.cardKey ?? "the preview spell"}
+            previous={!!showing.compare} sourceId={seat.connection.recordedCast.sourceId}/>}
         {showing.previous && <button type="button" onClick={()=>void request({...reply,setup:{...showing,compare:!showing.compare}}, "start")}>
           {showing.compare ? "Show current" : "Show previous"}
         </button>}

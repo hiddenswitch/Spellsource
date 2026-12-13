@@ -575,7 +575,17 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/>}
       <MatchReply replyId={toolCallId} label="Preview effect on the battlefield"
         setup={{kind:"effect", hierarchy: JSON.stringify(vfxSpec),
+          cardKey:typeof proposed?.cardKey === "string" ? proposed.cardKey : undefined,
           previous:typeof proposed?.previousHierarchy === "string" ? proposed.previousHierarchy : undefined}} />
+      {typeof proposed?.cardKey === "string" && proposed.kind !== "data-effectProposal" &&
+        vfxSpec.inlineTextures?.length > 0 && <details>
+          <summary>Effect textures</summary>
+          {vfxSpec.inlineTextures.map(texture=><div key={texture.name}>
+            <span>{texture.name} · {texture.gridCols} × {texture.gridRows} frames </span>
+            <BespritedArtwork card={String(proposed.cardKey)} texture={texture.name}
+              src={"data:image/png;base64,"+texture.base64Png}/>
+          </div>)}
+        </details>}
     </div>;
   }
   if (proposed?.kind === "data-effectProposal" && proposed.cardDesc) return <div data-tool-call-id={toolCallId}>

@@ -1,4 +1,4 @@
-import { privateArtBytes } from "../../../server/authoring/art-proposals";
+import { privateArtBytes, storePrivateArt } from "../../../server/authoring/art-proposals";
 import { z } from "zod";
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
@@ -130,7 +130,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
   const redis = stateClient();
   const deadline = Date.now() + (args.timeoutMs ?? 90000);
   const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
-    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
+    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), privateProp ? createHash("sha256").update(privateProp).digest("hex") : args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
   const reuseKey = `art:card-prompt:${fingerprint}`;
   const reservation = "submitting-" + randomUUID();
   const options = { accessToken: args.accessToken, signal: args.abortSignal, onProgress: args.onProgress };
@@ -170,7 +170,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
 }
 
 export async function generateArt(args: Request, prop?: Buffer) {
-  const result = await submitArtPrompt(args, undefined, undefined, undefined, prop);
+  const result = await submitArtPrompt(args, undefined, undefined, bytes=>storePrivateArt(args,bytes), prop);
   if (args.async) return result;
   if (result.status === "FAILED") throw new Error(result.error);
   return result.urls;
@@ -189,7 +189,7 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
   try {
     if (req.method === "GET") {
       res.setHeader("Cache-Control", "private, no-store");
-      const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId, undefined, accessToken);
+      const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId, bytes=>storePrivateArt({userSub:userId,accessToken},bytes), accessToken);
       if (!result) return res.status(404).json({ error: "Art request unavailable" });
       return res.status(200).json(result);
     }

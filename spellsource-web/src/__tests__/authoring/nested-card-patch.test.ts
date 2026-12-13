@@ -61,3 +61,31 @@ test("restoring a project replaces every editable root without changing the save
   expect(restored.revision.encounterSpec).toBeNull();
   expect(edited.revision.cardsMap.extra.cardDesc.baseManaCost).toBe(7);
 });
+
+test("the offline client matches PostgreSQL for the shared project edit sequences", async () => {
+  const {readFileSync} = await import("node:fs");
+  const {resolve} = await import("node:path");
+  const fixture = JSON.parse(readFileSync(resolve(__dirname,
+    "../../../../spellsource-server/src/test/resources/workshop-patch.json"),"utf8"));
+  const client = new AuthoringGraphQLDataClient({userSub:"shared-fixture",accessToken:""},
+    {fetchImpl:async()=>{throw new Error("fetch failed");}});
+  const project = await client.createProject({title:"Shared fixture",scope:"SINGLE_CARD",initialCardsMap:{}});
+  let head = project.headRevisionId, seed = head;
+  for (const step of ["seed","edits","concurrent","restore"]) {
+    const result = await client.commitProjectPatch({
+      projectId:project.id,expectedBaseRevisionId:step==="concurrent" ? seed : head,
+      patches:fixture[step],summary:step,source:step==="restore" ? "REVERT" : "USER_EDIT",
+    });
+    if (!result.ok) throw new Error("Unexpected conflict");
+    head = result.revision.id;
+    if (step==="seed") seed = head;
+    if (step==="restore" || step==="concurrent") {
+      const {cardsMap,testsMap,encounterSpec} = result.revision;
+      expect({cardsMap,testsMap,encounterSpec}).toEqual(step==="restore" ? fixture.restored : fixture.expected);
+    }
+    if (step==="concurrent") for (const patch of fixture.invalid) {
+      await expect(client.commitProjectPatch({projectId:project.id,expectedBaseRevisionId:head,
+        summary:"invalid",patches:[patch]})).rejects.toThrow();
+    }
+  }
+});

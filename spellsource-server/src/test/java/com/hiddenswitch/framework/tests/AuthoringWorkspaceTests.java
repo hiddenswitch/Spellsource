@@ -857,24 +857,52 @@ public class AuthoringWorkspaceTests {
 				}
 				conn.rollback(isolatedGallery);
 
-				try (var stmt = conn.createStatement();
-				     var result = stmt.executeQuery("""
-						 SELECT spellsource.apply_project_operations(
-						    '{"cards_map":{"old":{}},"tests_map":{"obsolete":1},"encounter_spec":{"boss":"old"}}',
-						    '[
-						      {"op":"replace","path":"/cards_map","value":{"a/b":{"cost":2,"actions":[1,2]}}},
-						      {"op":"copy","from":"/cards_map/a~1b","path":"/cards_map/copy"},
-						      {"op":"move","from":"/cards_map/copy/actions/0","path":"/cards_map/copy/actions/-"},
-						      {"op":"remove","path":"/tests_map/obsolete"},
-						      {"op":"replace","path":"/encounter_spec","value":null}
-						    ]')
+				// Exercise the same operations as the offline client through the actual commit transaction.
+				var beforePatches = conn.setSavepoint();
+				try (var stream = getClass().getResourceAsStream("/workshop-patch.json");
+				     var commit = conn.prepareStatement("""
+						 SELECT new_revision_id, auto_merged FROM spellsource.commit_project_patch(
+						   ?, ?, ?::jsonb, NULL, NULL, 'shared patch fixture', ?)
+						 """);
+				     var read = conn.prepareStatement("""
+						 SELECT jsonb_build_object('cardsMap', cards_map, 'testsMap', tests_map,
+						    'encounterSpec', encounter_spec) FROM spellsource.authoring_revisions WHERE id=?
 						 """)) {
-					assertTrue(result.next());
-					assertEquals(new JsonObject("""
-						{"cards_map":{"a/b":{"cost":2,"actions":[1,2]},"copy":{"cost":2,"actions":[2,1]}},
-						 "tests_map":{},"encounter_spec":null}
-						"""), new JsonObject(result.getString(1)));
+					assertNotNull(stream);
+					var fixture = new JsonObject(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+					commit.setObject(1, projectAId);
+					UUID head = rev1Id, seed = null;
+					for (String step : List.of("seed", "edits", "concurrent", "restore")) {
+						boolean concurrent = step.equals("concurrent");
+						commit.setObject(2, concurrent ? seed : head);
+						commit.setString(3, fixture.getJsonArray(step).encode());
+						commit.setString(4, step.equals("restore") ? "REVERT" : "USER_EDIT");
+						try (var rows = commit.executeQuery()) {
+							assertTrue(rows.next());
+							assertEquals(concurrent, rows.getBoolean(2));
+							head = rows.getObject(1, UUID.class);
+							assertNotNull(head);
+						}
+						if (step.equals("seed")) seed = head;
+						if (concurrent || step.equals("restore")) {
+							read.setObject(1, head);
+							try (var rows = read.executeQuery()) {
+								assertTrue(rows.next());
+								assertEquals(fixture.getJsonObject(concurrent ? "expected" : "restored"), new JsonObject(rows.getString(1)));
+							}
+						}
+						if (concurrent) {
+							commit.setObject(2, head);
+							for (var invalid : fixture.getJsonArray("invalid")) {
+								var point = conn.setSavepoint();
+								commit.setString(3, new JsonArray().add(invalid).encode());
+								assertThrows(SQLException.class, commit::executeQuery, invalid.toString());
+								conn.rollback(point);
+							}
+						}
+					}
 				}
+				conn.rollback(beforePatches);
 
 				// Commit base card on rev1 -> rev2
 				JsonObject commit2 = callCommitPatch(conn, projectAId, rev1Id, new JsonObject()

@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
 import { queryUnityGameState, queryUnityUiTargets } from "./client";
 
-for (const expanded of [false, true]) {
-  const presentation = expanded ? "expanded" : "tucked";
+for (const fullscreen of [false, true]) {
+  const presentation = fullscreen ? "fullscreen" : "embedded";
   test(`both end cards and the graveyard accept clicks with four cards in the ${presentation} hand`, async ({ page }, info) => {
-    await page.setViewportSize(expanded ? { width: 2560, height: 1440 } : { width: 1500, height: 990 });
+    await page.setViewportSize(fullscreen ? { width: 2560, height: 1440 } : { width: 1500, height: 990 });
     const build = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
     await page.goto("/try/spell_lightning_strike" + (build ? "?buildId=" + encodeURIComponent(build) : ""));
     const play = page.getByRole("button", { name: "Play this card" });
     await expect(play).toBeVisible();
-    if (expanded) {
+    if (fullscreen) {
       // Start fullscreen before Unity subscribes so the real responsive hand can use the whole display.
       await page.evaluate(() => document.addEventListener("click", () => {
         document.querySelector<HTMLElement>('[aria-label="Playtest"]')!.requestFullscreen();
@@ -42,7 +42,7 @@ for (const expanded of [false, true]) {
       (window as typeof window & { __spellsourceHandLayout?: HandLayout }).__spellsourceHandLayout);
     await expect.poll(async () => {
       const hand = await layout();
-      return hand?.expanded === expanded && hand.count === 4;
+      return hand?.expanded && hand.count === 4 && hand.bottom >= 0 && hand.top > hand.bottom;
     }).toBe(true);
     const hand = (await layout())!;
     await canvas.screenshot({ path: info.outputPath(`hand-${presentation}.png`) });
@@ -52,7 +52,7 @@ for (const expanded of [false, true]) {
     expect(entries).toHaveLength(4);
     for (const entry of [entries[0], entries[3]]) {
       const entityId = Number(entry.name.match(/id=(\d+)/)![1]);
-      const y = expanded ? 1 - (hand.bottom + (hand.top - hand.bottom) * .65) / hand.height : entry.fy;
+      const y = 1 - (hand.bottom + (hand.top - hand.bottom) * .65) / hand.height;
       const box = (await canvas.boundingBox())!;
       await page.mouse.move(box.x + box.width * entry.fx, box.y + box.height * y);
       // Unity raises the hovered card before the click and updates its native EventSystem raycast.
@@ -64,8 +64,9 @@ for (const expanded of [false, true]) {
     }
 
     expect((await queryUnityGameState(page))!.opposingPlayer.graveyardCount).toBeGreaterThan(0);
-    // The death-effect tombstone is the 3D marker just to the right of the opponent's hand.
-    await click(.505, expanded ? .19 : .084);
+    const graveyard = (await queryUnityUiTargets(page)).find(t => t.label === "Enemy Graveyard");
+    expect(graveyard).toBeDefined();
+    await click(graveyard!.fx, graveyard!.fy);
     await expect.poll(async () => (await queryUnityUiTargets(page)).some(item =>
       item.name.includes("Back") && item.parentName.includes("Dialog"))).toBe(true);
     await canvas.screenshot({ path: info.outputPath(`graveyard-${presentation}.png`) });
