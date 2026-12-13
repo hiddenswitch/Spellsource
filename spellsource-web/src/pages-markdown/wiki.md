@@ -7,9 +7,13 @@ layout: wiki
 
 ### Your journey begins here...
 
-<p />
-
-![The Lung Archipelago](/static/assets/sector-5.png "fig:The Lung Archipelago")
+<figure>
+  <a href="/static/game-ui/spellsource-world-map.png" target="_blank" rel="noopener">
+    <img src="/static/game-ui/spellsource-world-map.png" width="1218" height="564" alt="Full world map of the Lung Archipelago, with a central mountain, forest, temples and harbors" />
+    <span>The Lung Archipelago</span>
+    <span>Open full map</span>
+  </a>
+</figure>
 
 Greetings, [settler](/wiki/Humans "wikilink")! The world's greatest explorer,
 [Shun He](/wiki/Shun_He "wikilink"), leads an expedition to find the fabled

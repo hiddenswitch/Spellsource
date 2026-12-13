@@ -188,11 +188,33 @@
   box-shadow: 0 8px 18px rgba(15, 14, 27, 0.34);
 }
 
-.wikiHubPanel :global(img[title^="fig:"]) {
+.wikiHubPanel :global(figure a) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 18px 0 24px;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.wikiHubPanel :global(figure a span:first-of-type) {
+  color: #fffaf5;
+  font-weight: 400;
+}
+
+.wikiHubPanel :global(figure a span:last-child) {
+  text-decoration: underline;
+}
+
+.wikiHubPanel :global(figure img) {
   float: none;
   display: block;
+  width: 100%;
   max-width: 100%;
-  margin: 20px auto 24px;
+  height: auto;
+  margin: 0;
+  image-rendering: pixelated;
 }
 
 .documentPanel :global(details) {

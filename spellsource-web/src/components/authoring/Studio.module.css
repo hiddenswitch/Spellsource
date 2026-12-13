@@ -142,3 +142,22 @@
 .artworkApproval summary { cursor:pointer; }
 .artworkApproval ul { padding-left:20px; margin:8px 0; max-height:15em; line-height:1.5; overflow:auto; }
 .artworkApproval button { min-height:40px; padding:6px 12px; }
+
+.chatFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 14px;
+  padding: 0 8px env(safe-area-inset-bottom);
+  color: var(--chat-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: #181818;
+  border-top: 1px solid #303030;
+}
+.chatFooter a, .chatFooter button { color: inherit; font: inherit; text-decoration: none; }
+.chatFooter button { padding: 6px 0; }
+.chatFooter button:hover, .chatFooter a:hover { color: #fff; }
+.chatFooter :global(.dropdown-menu) { background: #282828; border: 1px solid #555; color: #eee; font-size: 14px; }
+.chatFooter :global(.dropdown-item):is(:hover,:focus) { background: #424242; color: white; }
