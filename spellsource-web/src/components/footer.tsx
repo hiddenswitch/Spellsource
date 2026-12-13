@@ -10,9 +10,10 @@ function Footer({ pages }: { pages?: any }) {
   return (
     <footer className={styles.navbarFooter}>
       <Container className={styles.footer}>
-        <Row className={cx("justify-content-around", "w-100")}>
+        <Row className={cx("justify-content-around", "w-100", "mx-0", "text-center")}>
           <Col xs={"auto"}>
-            <a href="https://hiddenswitch.com/">© {year} Hidden Switch, Inc.</a>
+            <a href="https://hiddenswitch.com/">© {year} Hidden Switch, Inc.</a>{" "}
+            <span className="text-nowrap">Version {process.env.NEXT_PUBLIC_WEBSITE_VERSION}</span>
           </Col>
           <Col xs={"auto"}>
             <a href="/javadoc">Developer API</a>

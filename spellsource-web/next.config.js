@@ -1,7 +1,10 @@
+const { version } = require("./package.json")
+
 /**
  * @type {import("next").NextConfig}
  */
 const nextConfig = {
+  env: { NEXT_PUBLIC_WEBSITE_VERSION: version },
   transpilePackages: ["spellsource-protos", "spellsource-threejs"],
   serverExternalPackages: [
     "@mastra/core",
