@@ -28,6 +28,11 @@ test("the desktop Workshop sizes its native HUD for its 734px canvas at DPR 2", 
   await expect.poll(async () => (await handLayout(page))?.bottom ?? -1, {
     message: "all card footers stay inside the canvas after End Turn",
   }).toBeGreaterThanOrEqual(0);
+  // The friendly hero's armor begins at about 65% of this canvas.
+  await expect.poll(async () => {
+    const hand = (await handLayout(page))!;
+    return hand.left >= 0 && hand.right < hand.width * .65;
+  }, { message: "the four-card hand clears the friendly hero without clipping its first card" }).toBe(true);
   const hand = (await handLayout(page))!;
   expect(hand.top).toBeGreaterThan(hand.bottom);
   await canvas.screenshot({ path: info.outputPath("compact-history.png") });
