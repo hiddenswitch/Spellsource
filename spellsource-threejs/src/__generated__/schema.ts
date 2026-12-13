@@ -2702,6 +2702,7 @@ export type Query = Node & {
   allRogueChoices?: Maybe<RogueChoicesConnection>;
   /** Reads and enables pagination through a set of `RogueRun`. */
   allRogueRuns?: Maybe<RogueRunsConnection>;
+  backendVersion: Scalars['String']['output'];
   canSeeDeck?: Maybe<Scalars['Boolean']['output']>;
   /** Reads a single `Card` using its globally unique `ID`. */
   card?: Maybe<Card>;
