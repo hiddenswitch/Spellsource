@@ -27,6 +27,7 @@ public class RecastWhileSpell extends Spell {
 		limit = desc.getValue(SpellArg.HOW_MANY, context, player, target, source, limit);
 		Condition condition = (Condition) desc.get(SpellArg.CONDITION);
 		SpellDesc spell = (SpellDesc) desc.get(SpellArg.SPELL);
+		boolean repeat;
 		do {
 			if (Thread.currentThread().isInterrupted()) {
 				break;
@@ -35,24 +36,14 @@ public class RecastWhileSpell extends Spell {
 				break;
 			}
 			// Cast the spell at least once before evaluating the condition
-			beforeCast(context, desc);
 			SpellUtils.castChildSpell(context, player, spell, source, target);
-			afterCast(context, desc);
-			context.getLogic().endOfSequence();
-			limit--;
-			if (limit < 0) {
-				return;
-			}
-		} while (isFulfilled(context, player, source, target, condition, desc));
+			repeat = finishIteration(context, player, source, target, condition);
+		} while (--limit > 0 && repeat);
 	}
 
-	protected void beforeCast(GameContext context, SpellDesc desc) {
-	}
-
-	protected void afterCast(GameContext context, SpellDesc desc) {
-	}
-
-	protected boolean isFulfilled(GameContext context, Player player, Entity source, Entity target, Condition condition, SpellDesc desc) {
+	/** Ordinary conditions see the board after deaths and their triggers have resolved. */
+	protected boolean finishIteration(GameContext context, Player player, Entity source, Entity target, Condition condition) {
+		context.getLogic().endOfSequence();
 		return condition == null || condition.isFulfilled(context, player, source, target);
 	}
 }

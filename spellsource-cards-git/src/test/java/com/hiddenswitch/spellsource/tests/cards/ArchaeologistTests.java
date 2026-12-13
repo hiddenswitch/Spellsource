@@ -4,6 +4,8 @@ import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.cards.CardCatalogue;
 import net.demilich.metastone.game.entities.minions.Minion;
+import net.demilich.metastone.game.environment.Environment;
+import net.demilich.metastone.game.spells.custom.EnvironmentEntityList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -12,6 +14,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Execution(ExecutionMode.CONCURRENT)
 public class ArchaeologistTests extends TestBase {
+	@Test
+	public void testNestedArchivistsCannotReplayTheSpellTriggeringThem() {
+		runGym((context, player, opponent) -> {
+			playMinionCard(context, player, "minion_archivist_krag");
+			shuffleToDeck(context, player, "spell_power_of_the_people");
+
+			// The second Archivist casts Power, which triggers both Archivists before Power leaves the deck.
+			playMinionCard(context, player, "minion_archivist_krag");
+
+			assertTrue(player.getDeck().isEmpty());
+			assertEquals(2, player.getMinions().size());
+			assertTrue(EnvironmentEntityList.getList(context, Environment.RANDOMLY_PLAYED_QUEUE)
+					.getReferences(player).isEmpty());
+			assertEquals(0, player.getAttributeValue(Attribute.RANDOM_CHOICES));
+		});
+	}
+
 	@Test
 	public void testArchivistKrag() {
 		runGym((context, player, opponent) -> {
