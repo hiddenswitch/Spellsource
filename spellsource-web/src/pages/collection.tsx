@@ -4,11 +4,10 @@ import { useMutation, useQuery } from "@apollo/client/react";
 import PublicSiteLayout, { PublicPageHeader } from "../components/public-site-layout";
 import * as publicStyles from "../components/public-site-layout.module.scss";
 import { DeckFragment, CreateDeckDocument, GetCatalogueCardsDocument, GetDeckDocument, GetDecksDocument } from "../__generated__/client";
-import React, { createContext, FunctionComponent, useEffect, useMemo, useState } from "react";
+import React, { createContext, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import Collection, { textDecorationStyle } from "../components/collection/collection";
-import { Col, Container, Dropdown, Offcanvas, OffcanvasBody, Row } from "react-bootstrap";
-import { Button } from "../components/typed-bootstrap";
+import { Dropdown, Offcanvas, OffcanvasBody } from "react-bootstrap";
 import _ from "lodash";
 import { useRouter } from "next/router";
 import { CardDef, toRgbaString } from "../components/collection/card-display";
@@ -38,27 +37,22 @@ export default () => {
   const cache = useMemo(() => Object.fromEntries((catalogue.data?.catalogueCards ?? []).map((card) => [card.id, card.cardScript as CardDef])), [catalogue.data]);
 
   const router = useRouter();
-  const [offset, setOffset] = useParamInt(router, "offset");
+  const [offset] = useParamInt(router, "offset");
   const [deckId, setDeckId] = useParam(router, "deckId");
-  const [heroClass, setHeroClass] = useParam(router, "heroClass");
+  const [heroClass] = useParam(router, "heroClass");
 
   const classCards = useMemo(() => collectionClasses(catalogue.data?.catalogueCards ?? []), [catalogue.data]);
   const classes = useMemo(() => Object.fromEntries(classCards.map(({ cardScript }) => [cardScript.heroClass, cardScript.name])), [classCards]);
   const classColors = useMemo(() => Object.fromEntries(classCards.map(({ cardScript }) => [cardScript.heroClass, toRgbaString(cardScript.art?.primary)])) as Record<string, string>, [classCards]);
 
   const getDecks = useQuery(GetDecksDocument, { variables: { user } });
-  const allDecks = [...(getDecks.data?.allDecks?.nodes ?? []), ...(getDecks.data?.allDeckShares?.nodes?.map((node) => node!.deckByDeckId) ?? [])];
-  const decksById = useMemo(() => _.keyBy(allDecks, (value) => value!.id), [allDecks]);
-  const selectedDeck = decksById[deckId];
-
-  const DeckEntry: FunctionComponent<{
-    deck: DeckFragment;
-  }> = ({ deck }) => {
+  const allDecks = _.uniqBy([...(getDecks.data?.allDecks?.nodes ?? []), ...(getDecks.data?.allDeckShares?.nodes?.map((node) => node?.deckByDeckId) ?? [])].filter((deck): deck is DeckFragment => !!deck), "id");
+  const deckEntry = (deck: DeckFragment) => {
     const accentStyle = deck.heroClass! in classColors ? ({ "--collection-deck-accent": classColors[deck.heroClass!] } as React.CSSProperties) : undefined;
     return (
-      <li className={"d-flex flex-row align-items-baseline gap-2"}>
-        <Link draggable={false} href={{ query: { ...router.query, deckId: deck.id, heroClass: "ALLOWED" } }} style={accentStyle}>
-          <Button variant={"light"}>{deck.name}</Button>
+      <li key={deck.id}>
+        <Link draggable={false} prefetch={false} shallow href={{ query: { ...router.query, deckId: deck.id, offset: 0, heroClass: "ALLOWED" } }} style={accentStyle}>
+          <span>{deck.name}</span><small>{classes[deck.heroClass!]}</small>
         </Link>
       </li>
     );
@@ -68,14 +62,18 @@ export default () => {
     variables: { deckId },
     skip: !deckId,
   });
-  const deck = getDeck?.data?.deckById ?? getDeck?.previousData?.deckById;
+  const deck = getDeck.data?.deckById?.id === deckId ? getDeck.data?.deckById : null;
 
-  const realCards = useMemo(() => deck?.cardsInDecksByDeckId?.nodes?.map((node) => node!.cardId) ?? [], [deck]);
+  const deckNodes = deck?.cardsInDecksByDeckId.nodes;
+  const realCards = useMemo(() => deckNodes?.map((node) => node!.cardId) ?? [], [deckNodes]);
 
   const [deckCards, deckActions] = useList([] as string[]);
 
-  const { set: setCards, clear: clearCards, removeAt: removeCard, push: addCardToDeck } = deckActions;
-  const removeCardFromDeck = (id: string) => removeCard(deckCards.findIndex((card) => card === id));
+  const { set: setCards, removeAt: removeCard, push: addCardToDeck } = deckActions;
+  const removeCardFromDeck = (id: string) => {
+    const index = deckCards.indexOf(id);
+    if (index >= 0) removeCard(index);
+  };
 
   useEffect(() => {
     setCards([...realCards]);
@@ -102,6 +100,7 @@ export default () => {
         query: {
           ...router.query,
           deckId: newDeckId,
+          offset: 0,
           heroClass: "ALLOWED",
         },
       });
@@ -112,24 +111,30 @@ export default () => {
 
   return (
     <PublicSiteLayout>
-      <PublicPageHeader eyebrow="Card library" title="Collection" />
+      <div className={publicStyles.collectionHeader}>
+        <PublicPageHeader title="Collection" />
+        <button type="button" onClick={() => setShow(true)}>{deckId ? `Deck · ${deckCards.length}/30` : "Decks"}</button>
+      </div>
       <DndProvider backend={HTML5Backend}>
         <CardCache.Provider value={cache}>
-          <Container className={publicStyles.collectionShell}>
-            <Row id={"Collection"} className={publicStyles.collectionWorkspace}>
-              <Col id={"CardsList"} xs={12} lg={9} className={publicStyles.collectionResults}>
-                <Collection user={user} classes={classes} classColors={classColors} heroClass={heroClass} setHeroClass={setHeroClass} offset={offset} setOffset={setOffset} mainHeroClass={deck?.heroClass} addToDeck={myDeck ? addCardToDeck : undefined} removeFromDeck={myDeck ? removeCardFromDeck : undefined} />
-              </Col>
-              <Col id={"DecksList"} xs={12} lg={3}>
-                <Offcanvas responsive={"lg"} show={show} onHide={() => setShow(false)} placement={"bottom"} scroll={true} backdrop={false} className={publicStyles.collectionDeckPanel}>
+          <div className={publicStyles.collectionShell}>
+            <div id="Collection" className={publicStyles.collectionWorkspace}>
+              <section id="CardsList" className={publicStyles.collectionResults}>
+                <Collection user={user} classes={classes} classColors={classColors} heroClass={heroClass} offset={offset} mainHeroClass={deck?.heroClass} addToDeck={myDeck ? addCardToDeck : undefined} removeFromDeck={myDeck ? removeCardFromDeck : undefined} />
+              </section>
+              <aside id="DecksList">
+                <Offcanvas responsive={"lg"} show={show} onHide={() => setShow(false)} placement={"bottom"} className={publicStyles.collectionDeckPanel}>
                   <OffcanvasBody>
-                    {selectedDeck ? (
-                      <Deck user={user} deck={deck ?? null} myDeck={!!myDeck} cardIds={deckCards} cardActions={deckActions} getDecks={getDecks} getDeck={getDeck} classColors={classColors} setDeckId={setDeckId} realCards={realCards} />
+                    <button type="button" className="d-lg-none" onClick={() => setShow(false)}>Close</button>
+                    {deckId && !deck ? (
+                      <div>{getDeck.loading ? "Loading deck…" : <Link href="/collection">Deck unavailable · Back to decks</Link>}</div>
+                    ) : deck ? (
+                      <Deck user={user} deck={deck} myDeck={!!myDeck} cardIds={deckCards} cardActions={deckActions} getDecks={getDecks} getDeck={getDeck} classColors={classColors} setDeckId={setDeckId} realCards={realCards} />
                     ) : (
                       <div className={"w-100"}>
                         {user && (
                           <>
-                            <h3 className={"d-flex flex-row gap-3 align-items-baseline mb-0"}>
+                            <h3 className={"d-flex flex-row gap-1 align-items-center mb-0"}>
                               Your Decks
                               <Dropdown className={"ms-auto"}>
                                 <DropdownToggle>Create</DropdownToggle>
@@ -142,40 +147,26 @@ export default () => {
                                 </DropdownMenu>
                               </Dropdown>
                             </h3>
-                            <ul className={"d-flex flex-column gap-3 mb-1"}>
+                            <ul aria-label="Your Deck List">
                               {allDecks
-                                .filter((deck) => !deck?.isPremade)
-                                .map((deck) => (
-                                  <DeckEntry key={deck!.id} deck={deck!} />
-                                ))}
+                                .filter((deck) => !deck.isPremade)
+                                .map(deckEntry)}
                             </ul>
                           </>
                         )}
                         <h3>Premade Decks</h3>
-                        <ul className={"d-flex flex-column gap-3"} aria-label={"Premade Deck List"}>
+                        <ul aria-label={"Premade Deck List"}>
                           {allDecks
-                            .filter((deck) => deck?.isPremade)
-                            .map((deck) => (
-                              <DeckEntry key={deck!.id} deck={deck!} />
-                            ))}
+                            .filter((deck) => deck.isPremade)
+                            .map(deckEntry)}
                         </ul>
                       </div>
                     )}
-                    {show && (
-                      <Button className={"position-absolute w-auto top-0 end-0 me-2 d-block d-lg-none"} style={{ transform: "translate(0%, -110%)" }} onClick={() => setShow(!show)}>
-                        Close
-                      </Button>
-                    )}
                   </OffcanvasBody>
                 </Offcanvas>
-              </Col>
-              <div className={"fixed-bottom d-flex p-0"}>
-                <Button className={"d-lg-none ms-auto m-2"} onClick={() => setShow(!show)}>
-                  {deckId ? "Deck" : "Decks"}
-                </Button>
-              </div>
-            </Row>
-          </Container>
+              </aside>
+            </div>
+          </div>
         </CardCache.Provider>
       </DndProvider>
     </PublicSiteLayout>

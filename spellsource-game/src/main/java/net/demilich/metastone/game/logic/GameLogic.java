@@ -454,7 +454,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 	}
 
 	public boolean hasTooManyAftermaths(Entity host) {
-		return host.getAttributeValue(Attribute.AFTERMATH_COUNT) > MAX_AFTERMATHS;
+		return host.getAttributeValue(Attribute.AFTERMATH_COUNT) >= MAX_AFTERMATHS;
 	}
 
 	/**
@@ -1475,17 +1475,17 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 	 * itself recursively until there are no more dead entities on the board.
 	 */
 	public void endOfSequence() {
-		endOfSequence(0, new ArrayList<>());
+		endOfSequence(0, END_OF_SEQUENCE_MAX_DEPTH * MAX_AFTERMATHS);
 	}
 
 	/**
 	 * Checks all player minions and weapons for destroyed actors and proceeds with the removal in correct order.
 	 *
 	 * @param sequenceDepth         The number of times this method has been called to avoid infinite death checking.
-	 * @param cumulativeDestroyList Keeps track of the entities that have appeared on the destroy list (for debugging 
-	 *                               purposes).
+	 * @param remainingAftermaths Shared across death waves. Copied revivals can fill the board at every
+	 *                            depth, exhausting the action's spell limit before reaching the depth limit.
 	 */
-	private void endOfSequence(int sequenceDepth, List<Actor> cumulativeDestroyList) {
+	private void endOfSequence(int sequenceDepth, int remainingAftermaths) {
 		if (sequenceDepth == 0) {
 			fireGameEvent(new WillEndSequenceEvent(context));
 		}
@@ -1519,8 +1519,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 			// trouble.
 			if (!getDestroyedCharacters().isEmpty()) {
 				// Gotta end the sequence again!
-				cumulativeDestroyList.addAll(destroyList);
-				endOfSequence(sequenceDepth + 1, cumulativeDestroyList);
+				endOfSequence(sequenceDepth + 1, remainingAftermaths);
 			}
 			return;
 		}
@@ -1529,15 +1528,14 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 		// those with higher ids!
 		destroyList.sort(Comparator.comparingInt(Entity::getId));
 		// this method performs the actual removal
-		destroy(destroyList.toArray(new Actor[0]));
+		remainingAftermaths = destroyWave(remainingAftermaths, destroyList.toArray(new Actor[0]));
 		if (context.updateAndGetGameOver()) {
 			// The game ended. By now, all the triggers that were put into play may have been expired
 			return;
 		}
 
-		cumulativeDestroyList.addAll(destroyList);
 		// deathrattles have been resolved, which may lead to other actors being destroyed now, so we need to check again
-		endOfSequence(sequenceDepth + 1, cumulativeDestroyList);
+		endOfSequence(sequenceDepth + 1, remainingAftermaths);
 	}
 
 	@NotNull
@@ -1943,6 +1941,10 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 	 * destroys them.
 	 */
 	public void destroy(Actor... targets) {
+		destroyWave(Integer.MAX_VALUE, targets);
+	}
+
+	private int destroyWave(int remainingAftermaths, Actor... targets) {
 		// Reverse the targets
 		Map<Actor, EntityLocation> previousLocations = new LinkedHashMap<>();
 
@@ -1954,6 +1956,16 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 			.filter(t -> t instanceof Aftermath)
 			.map(t -> (Aftermath) t)
 			.collect(Collectors.groupingBy(Aftermath::getHostReference));
+
+		// Keep simultaneous deaths together. On overflow still notify the client, remove triggers and
+		// fire kill events, but don't advertise or cast another wave of Aftermaths.
+		for (var target : targets) {
+			remainingAftermaths -= aftermaths.getOrDefault(target.getReference(), Collections.emptyList()).size();
+		}
+		if (remainingAftermaths < 0) {
+			LOGGER.warn("Exceeded Aftermath limit for death sequence");
+			aftermaths.clear();
+		}
 
 		// Fire a destroy will queue notification so that the client can render which actors will be destroyed this 
 		// sequence
@@ -1996,7 +2008,9 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 					break;
 			}
 
-			resolveAftermaths(owner, target, previousLocations.get(target));
+			if (remainingAftermaths >= 0) {
+				resolveAftermaths(owner, target, previousLocations.get(target));
+			}
 
 			// Reborn: resummon at 1 HP without reborn
 			if (target.getEntityType() == EntityType.MINION && target.hasAttribute(Attribute.REBORN)) {
@@ -2022,6 +2036,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 		}
 
 		fireGameEvent(new BoardChangedEvent(context));
+		return Math.max(0, remainingAftermaths);
 	}
 
 	/**

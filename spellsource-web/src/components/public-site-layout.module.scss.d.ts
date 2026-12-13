@@ -24,3 +24,7 @@ export const site: string;
 export const viewToggle: string;
 export const emphasisGif: string;
 export const wikiHubPanel: string;
+export const collectionPager: string;
+export const collectionFilters: string;
+export const filterToggle: string;
+export const collectionHeader: string;

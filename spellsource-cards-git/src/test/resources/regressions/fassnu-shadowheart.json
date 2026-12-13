@@ -1,0 +1,29 @@
+{
+  "seed" : -5827674035110249464,
+  "catalogueVersion" : 0,
+  "contentVersion" : null,
+  "heroClasses" : [ "LEATHER", "DARKMAGENTA" ],
+  "startingHeroCardIds" : [ "hero_quarnassio", "hero_sephilia" ],
+  "deckCardIds" : [ {
+    "playerId" : 0,
+    "cardIds" : [ "minion_forest_magistrate", "spell_demand", "minion_commander_gareth", "spell_demand", "minion_captain_stashin", "spell_supply_sabotage", "spell_escape_position", "minion_freyas_familliar", "minion_jungle_wanderer", "minion_dreadmire_hexxer", "spell_reload", "spell_extermination_team", "minion_rafaam_philanthropist", "minion_jungle_operative", "minion_mr_smith", "spell_dead_or_alive", "minion_corona_fae_defender", "minion_westlands_mugger", "spell_amber_drop", "minion_inora_spellbound", "minion_flashbulb_spider", "minion_red_agressor", "minion_crystal_golem", "spell_new_arrival", "minion_champion_of_death", "spell_extermination_team", "minion_krentiaxx_tyrant", "spell_defensive_position", "minion_emissary_of_the_end", "spell_amber_drop" ]
+  }, {
+    "playerId" : 1,
+    "cardIds" : [ "minion_oni_channeler", "spell_slam", "minion_flutterer", "minion_shadowveiler", "spell_take_down", "minion_whiptail_gatherer", "minion_broodcaller", "spell_rain_of_giants", "minion_unnerving_spectre", "spell_take_down", "spell_cratering_fists", "minion_twilight_annihilator", "spell_recreate", "minion_gemstone_giant", "minion_yokai_shapeshifter", "spell_stoneskin", "spell_chant", "spell_summoning_circle", "spell_mass_reprisal", "spell_slam", "minion_twintailed_fox", "minion_ambushing_rose", "spell_chant", "minion_flingin_alchemist", "spell_chain_summon", "minion_natural_convert", "spell_kindred_ritual", "minion_deep_borer", "minion_glass_golem", "minion_twilight_mercenary" ]
+  } ],
+  "deckFormatName" : "Spellsource",
+  "deckFormatSets" : [ "SPELLSOURCE", "SPELLSOURCE_BASIC", "VERDANT_DREAMS", "SANDS_OF_TIME", "BATTLE_FOR_ASHENVALE", "WHAT_LIES_BENEATH", "SOURCESTORM", "CORE", "CUSTOM" ],
+  "secondPlayerBonusCards" : [ "spell_lunstone" ],
+  "ruleCards" : [ "enchantment_constructed_rules", "enchantment_rule_mana", "enchantment_rule_draw", "enchantment_rule_hero_power", "enchantment_rule_deck_size", "enchantment_rule_hidden" ],
+  "mulligans" : [ {
+    "playerId" : 0,
+    "entityIds" : [ 18 ]
+  }, {
+    "playerId" : 1,
+    "entityIds" : [ 59, 58 ]
+  } ],
+  "actions" : [ 0, 0, 1, 1, 2, 3, 1, 1, 1, 1, 9, 2, 2, 0, 1, 7, 5, 1, 1, 1, 0, 2, 11, 5, 3, 0, 1, 1, 0, 15, 3, 0, 2, 3, 8, 0, 3, 0, 44, 1, 17, 1, 9, 2, 1, 15, 1, 2, 18, 2, 12, 0, 5 ],
+  "id" : null,
+  "traceErrors" : true,
+  "version" : 5
+}

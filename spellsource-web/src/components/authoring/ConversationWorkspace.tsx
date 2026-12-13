@@ -5,6 +5,7 @@ import ConversationSwitcherBar, {type AuthoringChatThreadSummary, conversationHr
 import navigation from "./AuthoringNavigation.module.css";
 import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
 import ArtifactSidebar, {useArtifactNavigation} from "./ArtifactSidebar";
+import Footer from "../footer";
 import studio from "./Studio.module.css";
 
 import type {ChatArtifactReference} from "../../lib/authoring-artifact-reference";
@@ -108,6 +109,8 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
         {children}
       </section>
       {showArtifacts && <ArtifactSidebar onReference={reference} onClose={closeArtifacts} buildId={buildId}/>}
-    </div></div>
+    </div>
+    <Footer compact />
+    </div>
   </Context.Provider>;
 }

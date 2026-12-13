@@ -3,10 +3,19 @@ import { GetBackendVersionDocument } from "../__generated__/client";
 import Link from "next/link";
 import React from "react";
 import * as styles from "./creative-layout.module.scss";
-import { Col, Container, Row } from "react-bootstrap";
+import { Col, Container, Dropdown, Row } from "react-bootstrap";
 import cx from "classnames";
+import studio from "./authoring/Studio.module.css";
 
-function Footer({ pages }: { pages?: any }) {
+const links = [
+  ["/javadoc", "Developer API"],
+  ["https://discord.gg/HmbESh2", "Discord"],
+  ["/privacy", "Privacy Policy"],
+  ["/dpa", "Data Protection Agreement"],
+  ["/contribute", "Contribute"],
+];
+
+function Footer({ compact = false }: { pages?: unknown; compact?: boolean }) {
   const { data, error } = useQuery(GetBackendVersionDocument, {
     ssr: false,
     fetchPolicy: "no-cache",
@@ -15,30 +24,37 @@ function Footer({ pages }: { pages?: any }) {
   });
   const year = new Date().getFullYear();
 
+  const copyright = <a href="https://hiddenswitch.com/">© {year} Hidden Switch, Inc.</a>;
+  const versions = <>
+    <span className="text-nowrap">Website {process.env.NEXT_PUBLIC_WEBSITE_VERSION}</span>{" "}
+    <span className="text-nowrap">Backend {error ? "unavailable" : data?.backendVersion ?? "…"}</span>
+  </>;
+
+  if (compact) {
+    return (
+      <footer className={studio.chatFooter}>
+        <span className="d-none d-md-inline">{copyright}</span>
+        {versions}
+        <Dropdown drop="up">
+          <Dropdown.Toggle variant="link">Site links</Dropdown.Toggle>
+          <Dropdown.Menu align="end">
+            {links.map(([href, label]) => <Dropdown.Item key={href} href={href}>{label}</Dropdown.Item>)}
+          </Dropdown.Menu>
+        </Dropdown>
+      </footer>
+    );
+  }
+
   return (
     <footer className={styles.navbarFooter}>
       <Container className={styles.footer}>
         <Row className={cx("justify-content-around", "w-100", "mx-0", "text-center")}>
-          <Col xs={"auto"}>
-            <a href="https://hiddenswitch.com/">© {year} Hidden Switch, Inc.</a>{" "}
-            <span className="text-nowrap">Website {process.env.NEXT_PUBLIC_WEBSITE_VERSION}</span>{" "}
-            <span className="text-nowrap">Backend {error ? "unavailable" : data?.backendVersion ?? "…"}</span>
-          </Col>
-          <Col xs={"auto"}>
-            <a href="/javadoc">Developer API</a>
-          </Col>
-          <Col xs={"auto"}>
-            <Link href="https://discord.gg/HmbESh2">Discord</Link>
-          </Col>
-          <Col xs={"auto"}>
-            <Link href="/privacy">Privacy Policy</Link>
-          </Col>
-          <Col xs={"auto"}>
-            <Link href="/dpa">Data Protection Agreement</Link>
-          </Col>
-          <Col xs={"auto"}>
-            <Link href="/contribute">Contribute</Link>
-          </Col>
+          <Col xs="auto">{copyright} {versions}</Col>
+          {links.map(([href, label]) => (
+            <Col xs="auto" key={href}>
+              {href === "/javadoc" ? <a href={href}>{label}</a> : <Link href={href}>{label}</Link>}
+            </Col>
+          ))}
         </Row>
       </Container>
     </footer>

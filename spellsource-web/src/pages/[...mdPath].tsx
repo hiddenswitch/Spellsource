@@ -60,7 +60,7 @@ export default ({ data }: InferGetStaticPropsType<typeof getStaticProps>) => {
       description={description}
       type={isWikiPage || isUpdatesPage ? "article" : "website"}
     >
-      <PublicPageHeader eyebrow={eyebrow} title={title} />
+      <PublicPageHeader eyebrow={eyebrow} title={title} image={isWikiPage ? "/static/game-ui/spellsource-world-map.png" : undefined} />
       <ContentPanel variant="document" className={`${isWikiHub ? styles.wikiHubPanel : ""} markdown`}>
         {content}
       </ContentPanel>

@@ -74,6 +74,7 @@ export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds
 
   const [, deckDrop] = useDrop({
     accept: ["collection-card"],
+    canDrop: () => myDeck,
     drop: (item) => {
       if (typeof item === "object" && item != null && "id" in item) {
         const itemObj = item as Record<string, string>;
@@ -105,18 +106,19 @@ export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds
           Back
         </Button>
       </h3>
-      <div className={"d-flex flex-row gap-3 flex-wrap mb-3"}>
+      <div className={"d-flex flex-row gap-1 flex-wrap mb-1"}>
         {user && (
           <Button
             onClick={async () => {
               // todo: don't use prompt if possible
-              const deckName = prompt("New Deck Name", deck?.name ?? "") || "Duplicate of " + deck?.name;
+              const deckName = prompt("New Deck Name", "Duplicate of " + deck?.name);
+              if (!deckName?.trim()) return;
 
               const { data } = await createDeck({
                 variables: {
                   deckName,
                   heroClass: deck?.heroClass ?? "",
-                  cardIds: deck?.cardsInDecksByDeckId.nodes.map((value) => value!.cardId),
+                  cardIds,
                   format: deck?.format ?? "",
                 },
               });
