@@ -7,7 +7,16 @@ import type {CardsMap} from "../../src/lib/authoring-types";
 
 export const entries = Object.fromEntries(definitions.map(c => [c.cardKey,c])) as CardsMap;
 export const art = "/story-fixtures/minion_beruel-portrait.png";
-const fixtureCards = new Set(Object.keys(entries));
+// Native hand captures for a low-contrast class, its unillustrated skill and a two-digit minion.
+export const classCards: CardsMap = Object.fromEntries([
+  {id:"class_sun_weaver", type:"CLASS", name:"Sun Weaver", baseManaCost:0,
+    description:"Tie up enemy minions with rays and shine with fast allies.",
+    art:{body:{vertex:{a:1,b:0.22,g:0.14,r:0.76}},shadow:{a:1,b:0.12,g:0.06,r:0.42},highlight:{a:1,b:0.44,g:0.38,r:0.95}}},
+  {id:"hero_power_sun_beam", type:"HERO_POWER", name:"Sun Beam", baseManaCost:2, description:"Stun an enemy minion."},
+  {id:"minion_firefly", type:"MINION", name:"Firefly", baseManaCost:2, baseAttack:10, baseHp:12,
+    description:"Strike an enemy minion.", art:{sprite:{named:"Mothman"}}},
+].map(card => [card.id, {cardKey:card.id, cardDesc:{...card, heroClass:"CRIMSON"}}]));
+const fixtureCards = new Set([...Object.keys(entries), ...Object.keys(classCards)]);
 const owner = "10000000-0000-4000-8000-000000000001";
 const upload = "/api/authoring/uploads?owner="+owner+"&name="+"a".repeat(64)+"-beruel.png";
 const artifactRows = [
