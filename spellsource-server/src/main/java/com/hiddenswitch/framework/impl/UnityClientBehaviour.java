@@ -87,6 +87,19 @@ public class UnityClientBehaviour implements Behaviour {
 		this.noActivityTimeout = noActivityTimeout;
 	}
 
+	UnityClientBehaviour(ServerGameContext server, String userId, int playerId,
+			Consumer<ServerToClientMessage.Builder> writer) {
+		this.server = server;
+		this.userId = userId;
+		this.playerId = playerId;
+		this.noActivityTimeout = 0;
+		this.messages = new UnityGameMessages(playerId, writer);
+	}
+
+	UnityGameMessages messages() {
+		return messages;
+	}
+
 	public void start(Vertx vertx) {
 		this.vertx = vertx;
 		var bus = vertx.eventBus();
@@ -383,7 +396,7 @@ public class UnityClientBehaviour implements Behaviour {
 	}
 
 	public void sendNotification(Notification event, GameState gameState) {
-		messages.sendNotification(event, gameState, true);
+		messages.sendNotification(event, gameState);
 	}
 
 	static GameEvent.Builder toClientEvent(GameContext workingContext, Notification event, int playerId) {

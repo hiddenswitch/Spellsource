@@ -35,7 +35,7 @@ class AuthoringSpellEffectEventTests extends TestBase {
 				if (type == GameEventType.SPELL_CASTED || type == GameEventType.MISSILE_FIRED) sent.add(frame.build());
 			});
 			Consumer<Notification> fire = event -> {
-				messages.sendNotification(event, ctx.getGameStateCopy(), true);
+				messages.sendNotification(event, ctx.getGameStateCopy());
 				if (event instanceof AfterSpellCastedEvent || event instanceof MissileFired) messages.flush();
 			};
 			var damage = EnumSet.of(DamageType.MAGICAL);

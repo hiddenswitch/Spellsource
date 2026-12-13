@@ -1418,7 +1418,8 @@ public class AuthoringWorkspaceTests {
 		assertFalse(guestConn.getActions().getAll().isEmpty());
 
 		var liveCtx = AuthoringMatchManager.inspectLiveContextForTesting(guestConn.getSessionId());
-		assertNotNull(liveCtx);
+		assertInstanceOf(com.hiddenswitch.framework.impl.ServerGameContext.class, liveCtx);
+		assertEquals(guestConn.getGameId(), liveCtx.getGameId());
 		assertTrue(liveCtx.getPlayer1().getHand().stream().anyMatch(c -> "spell_shared_meteor_1960".equals(c.getCardId())),
 				"Shared custom card must be equipped in Player 0's starting hand");
 

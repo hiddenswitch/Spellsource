@@ -61,7 +61,7 @@ final class UnityGameMessages {
 				|| event instanceof AbstractDamageEvent || event instanceof AfterSpellCastedEvent;
 	}
 
-	synchronized void sendNotification(Notification event, GameState gameState, boolean live) {
+	synchronized void sendNotification(Notification event, GameState gameState) {
 		if (event instanceof TouchingNotification touchingNotification) {
 			var id = touchingNotification.getEntityReference().getId();
 			var event1 = GameEvent.newBuilder()
@@ -77,10 +77,8 @@ final class UnityGameMessages {
 			return;
 		}
 
-		// A parked seat retains history only. Reconnecting never replays its animations.
-		if (!live && !event.isPowerHistory()) return;
 		var workingContext = GameContext.fromState(gameState);
-		if (live) targets.observe(workingContext, event, playerId);
+		targets.observe(workingContext, event, playerId);
 		GameEvent.Builder entry;
 		if (event instanceof SpellCastedEvent || event instanceof MissileFired) {
 			var cue = SpellAnimationTargets.spellAnimationEvent(workingContext, event, playerId);
@@ -91,11 +89,9 @@ final class UnityGameMessages {
 			entry = UnityClientBehaviour.toClientEvent(workingContext, event, playerId);
 		}
 		if (event.isPowerHistory()) restore(entry.setId(eventCounter).build());
-		if (live) {
-			var message = frame(MessageType.ON_GAME_EVENT, gameState).setEvent(entry);
-			targets.track(event, message.getEventBuilder(), playerId);
-			messageBuffer.addLast(message);
-		}
+		var message = frame(MessageType.ON_GAME_EVENT, gameState).setEvent(entry);
+		targets.track(event, message.getEventBuilder(), playerId);
+		messageBuffer.addLast(message);
 	}
 
 	ServerToClientMessage.Builder frame(MessageType type, GameState state) {
