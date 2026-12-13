@@ -15,10 +15,9 @@ import {
   type ComfyOutput,
 } from "../../lib/comfy-graph";
 import { getPrompt } from "../../lib/art-prompt";
-import { followComfy, readComfyImage, submitComfyGraph, waitForComfy, type ComfyRequestOptions } from "../comfy-client";
+import { followComfy, readComfyImage, submitComfyGraph, waitForComfy, WORKSHOP_ART_TIMEOUT_MS, type ComfyRequestOptions } from "../comfy-client";
 import { resolveSpellsourceSkillsDir } from "../mastra/skills-catalog";
 
-const DEADLINE_MS = 30 * 60_000;
 const SPRITE_PIXELS = 512;
 const REFERENCE_PIXELS = 2048;
 const GRAPH_BYTES = 256 * 1024;
@@ -167,7 +166,7 @@ export async function runComfyGraph(graph: ComfyGraph, images: Record<string, st
   const complete = completeGraph(graph, images, outputs);
   const id = await submitComfyGraph(complete, options);
   const unfollow = followComfy(id, complete, options);
-  const results = await waitForComfy(id, Date.now() + DEADLINE_MS, options).finally(unfollow);
+  const results = await waitForComfy(id, Date.now() + WORKSHOP_ART_TIMEOUT_MS, options).finally(unfollow);
   options.onProgress?.({ stage: "saving" });
   const pictures: ComfyPicture[] = [];
   const texts: string[] = [];
