@@ -489,7 +489,7 @@ public class ServerGameContext extends GameContext implements Deployable {
 	public void onNotificationWillFire(Notification event) {
 		super.onNotificationWillFire(event);
 		notificationCounter.incrementAndGet();
-		if (event.isClientInterested()) {
+		if (UnityGameMessages.interested(event)) {
 			var gameStateCopy = getGameStateCopy();
 			if (event instanceof CardRevealedEvent reveal && pendingStartOfGameReveal != null
 					&& pendingStartOfGameReveal.getHostReference().equals(reveal.getSourceCard().getReference())) {

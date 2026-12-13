@@ -29,10 +29,15 @@ class AuthoringSpellEffectEventTests extends TestBase {
 			var enemy = opponent.getHero();
 			var scriptedCast = new SpellCastedEvent(ctx, player.getId(), card, null);
 			var complete = new AfterSpellCastedEvent(ctx, player.getId(), card, null);
-			var animations = new AuthoringSpellAnimations();
 			var sent = new ArrayList<Spellsource.ServerToClientMessage>();
-			Consumer<Notification> fire = event -> animations.observe(ctx, event, player.getId(),
-					cue -> Spellsource.ServerToClientMessage.newBuilder().setEvent(cue).build(), sent::add);
+			var messages = new UnityGameMessages(player.getId(), frame -> {
+				var type = frame.getEvent().getEventType();
+				if (type == GameEventType.SPELL_CASTED || type == GameEventType.MISSILE_FIRED) sent.add(frame.build());
+			});
+			Consumer<Notification> fire = event -> {
+				messages.sendNotification(event, ctx.getGameStateCopy(), true);
+				if (event instanceof AfterSpellCastedEvent || event instanceof MissileFired) messages.flush();
+			};
 			var damage = EnumSet.of(DamageType.MAGICAL);
 			fire.accept(scriptedCast);
 			fire.accept(new DamageEvent(ctx, source, enemy, 1, damage));
@@ -71,9 +76,10 @@ class AuthoringSpellEffectEventTests extends TestBase {
 			assertEquals(6, sent.size());
 
 			fire.accept(new SpellCastedEvent(ctx, player.getId(), card, enemy));
+			messages.flush();
 			assertEquals(enemy.getId(), sent.getLast().getEvent().getTarget().getId());
 			fire.accept(scriptedCast);
-			animations.finishAction(player.getId(), sent::add);
+			messages.flush();
 			assertEquals(8, sent.size());
 			assertFalse(sent.getLast().getEvent().hasTarget());
 		});
@@ -84,18 +90,18 @@ class AuthoringSpellEffectEventTests extends TestBase {
 		runGym((ctx, player, opponent) -> {
 			var card = receiveCard(ctx, player, "spell_lunstone");
 			var cast = new SpellCastedEvent(ctx, player.getId(), card, opponent.getHero());
-			assertNull(AuthoringMatchManager.spellAnimationEvent(ctx, cast, opponent.getId()));
+			assertNull(SpellAnimationTargets.spellAnimationEvent(ctx, cast, opponent.getId()));
 			card.moveOrAddTo(ctx, Zones.SET_ASIDE_ZONE);
-			assertEquals(GameEventType.SPELL_CASTED, AuthoringMatchManager.spellAnimationEvent(ctx, cast, opponent.getId()).getEventType());
+			assertEquals(GameEventType.SPELL_CASTED, SpellAnimationTargets.spellAnimationEvent(ctx, cast, opponent.getId()).getEventType());
 			var missile = new MissileFired(ctx, player.getId(), card, List.of(opponent.getHero()));
-			assertEquals(opponent.getHero().getId(), AuthoringMatchManager.spellAnimationEvent(ctx, missile, player.getId()).getTarget().getId());
+			assertEquals(opponent.getHero().getId(), SpellAnimationTargets.spellAnimationEvent(ctx, missile, player.getId()).getTarget().getId());
 			var hiddenTarget = receiveCard(ctx, opponent, "minion_neutral_test");
-			assertNull(AuthoringMatchManager.spellAnimationEvent(ctx, new MissileFired(ctx, player.getId(), card, List.of(hiddenTarget)), player.getId()));
+			assertNull(SpellAnimationTargets.spellAnimationEvent(ctx, new MissileFired(ctx, player.getId(), card, List.of(hiddenTarget)), player.getId()));
 			var secret = receiveCard(ctx, opponent, "secret_desperation");
 			secret.moveOrAddTo(ctx, Zones.SET_ASIDE_ZONE);
 			var secretCast = new SpellCastedEvent(ctx, opponent.getId(), secret, null);
-			assertNull(AuthoringMatchManager.spellAnimationEvent(ctx, secretCast, player.getId()));
-			assertNotNull(AuthoringMatchManager.spellAnimationEvent(ctx, secretCast, opponent.getId()));
+			assertNull(SpellAnimationTargets.spellAnimationEvent(ctx, secretCast, player.getId()));
+			assertNotNull(SpellAnimationTargets.spellAnimationEvent(ctx, secretCast, opponent.getId()));
 		});
 	}
 }
