@@ -3,8 +3,8 @@ import { createRoot } from "react-dom/client";
 import MatchReply, { MatchPlayerProvider, type MatchSetup } from "../../components/authoring/MatchReply";
 
 jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
-  BattlefieldAuthoring: (props: { playerKey?: string; accessToken?: string; serverGameMessage?: {id: string} }) =>
-    <canvas aria-label={props.playerKey} data-authenticated={props.accessToken === "token"} data-replay={props.serverGameMessage?.id} />,
+  BattlefieldAuthoring: (props: { liveCards?: unknown; playerKey?: string; accessToken?: string; serverGameMessage?: {id: string} }) =>
+    <canvas data-live-art={Boolean(props.liveCards)} aria-label={props.playerKey} data-authenticated={props.accessToken === "token"} data-replay={props.serverGameMessage?.id} />,
 }));
 
 const setups: Array<[MatchSetup, string, string]> = [
@@ -23,10 +23,11 @@ test.each(setups)("visiting a saved %j reply starts one authenticated battlefiel
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<MatchReply setup={setup} />));
+    await act(async () => root.render(<MatchPlayerProvider projectId="project"><MatchReply setup={setup} /></MatchPlayerProvider>));
     expect(fetcher).not.toHaveBeenCalled();
     const play = container.querySelector("button")!;
     await act(async () => { play.click(); play.click(); });
+    expect(container.querySelector("canvas")?.dataset.liveArt).toBe(String(operation === "start_match"));
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe(api);
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ ...setup, operation, webgl: true });

@@ -33,8 +33,16 @@ function gem(file: string, label: string) {
 }
 
 function stat(kind: "attack" | "health", value: number, label: string) {
-  return <span className={styles.stat} data-stat={kind} data-digits={String(value).length} role="img" aria-label={`${label} ${value}`} title={`${label} ${value}`}>
-    <span aria-hidden="true">{value}</span>
+  // Match Unity's compact sword and health badges, including its overflow label.
+  const printed = value > 999 ? "999+" : String(Math.max(0, value));
+  const sprite = kind === "attack" ? "stat_sword" : "stat_health_pill";
+  const width = printed.length === 4 ? "w3_plus" : `w${printed.length}`;
+  const style = {
+    backgroundImage: `url(/static/assets/editor/${sprite}_${width}.png)`,
+    width: 2 * ((kind === "attack" ? 12 : 9) + (printed.length - 1) * 4),
+  };
+  return <span className={styles.stat} style={style} data-stat={kind} role="img" aria-label={`${label} ${value}`} title={`${label} ${value}`}>
+    <span aria-hidden="true">{printed}</span>
   </span>;
 }
 

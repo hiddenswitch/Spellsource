@@ -108,7 +108,7 @@ jest.mock("@assistant-ui/react", () => {
   return {
     useAuiState: (select: (state: unknown) => unknown) => {
       const message = React.useContext(MessageCtx);
-      return select({thread: {isRunning: false}, message: {id: message?.id ?? "", content: message?.parts ?? []}});
+      return select({thread: {isRunning: false}, composer: {text: "", attachments: []}, message: {id: message?.id ?? "", content: message?.parts ?? []}});
     },
     groupPartByType: () => () => [],
     SimpleImageAttachmentAdapter: class {},
@@ -2469,29 +2469,41 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       const previousFetch = global.fetch;
       global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ loaderUrl: "/unity.js", baseUrl: "/" }) })) as any;
       const sent: string[] = [];
+      const commands: any[] = [];
       window.createUnityInstance = jest.fn(async () => ({
-        SendMessage: (_obj: string, _method: string, command: string) => sent.push(JSON.parse(command).action),
+        SendMessage: (_obj: string, _method: string, command: string) => {commands.push(JSON.parse(command)); sent.push(JSON.parse(command).action);},
         Quit: async () => undefined,
       }));
       const liveBridge = new UnityBridgeController("live_match");
       const state = { ok: true, authenticated: false, isClientReady: false };
       jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as any);
       jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as any);
-      const liveMount = mountElement(
+      const liveSeat = (hash: string) => (
         <BattlefieldAuthoring
+          matchId="match-1"
+          liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION"}}} as any}
           controller={liveBridge}
           playerKey="pk-wrap"
           playerSecret="ps-wrap"
           accessToken="jwt-live-wrap"
         />
       );
+      const liveMount = mountElement(liveSeat("a".repeat(64)));
       await flushMicrotasks();
       await new Promise(resolve => setTimeout(resolve, 550));
       expect(sent).toContain("configure_session");
       expect(sent).not.toContain("connect_authoring_match");
       state.authenticated = true;
       state.isClientReady = true;
-      await new Promise(resolve => setTimeout(resolve, 1050));
+      Object.assign(state, {sessionPhase:"Live", totalEntityCount:12});
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      expect(commands.find(c => c.action === "connect_authoring_match").sessionId).toBe("match-1");
+      const update = (hash: string) => ({action:"update_match_art", sessionId:"match-1",
+        cards:[{cardId:"unit",spriteNamed:"/art/"+hash.repeat(64)+".png",particleHierarchyJson:null}]});
+      expect(commands.filter(c => c.action === "update_match_art")).toEqual([update("a")]);
+      act(() => liveMount.root.render(liveSeat("b".repeat(64))));
+      expect(commands.at(-1)).toEqual(update("b"));
+      expect(sent).not.toContain("upsert_draft_cards");
       expect(sent.filter(action => action === "connect_authoring_match")).toHaveLength(1);
       liveMount.unmount();
       global.fetch = previousFetch;

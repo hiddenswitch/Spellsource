@@ -1,3 +1,4 @@
+import {isFollowUp, type FollowUp} from "./authoring-follow-up";
 import type { UIMessageChunk } from "ai";
 
 export type ArtStage = "waiting" | "loading" | "drawing" | "finishing" | "saving";
@@ -27,6 +28,7 @@ export interface AuthoringMessageMetadata {
 }
 
 export type SavedPart =
+  | { type: "data-followUp"; data: FollowUp }
   | { type: "text"; text: string }
   | ({ type: "reasoning"; text: string } & ActivityTiming)
   | ({ type: "tool-result"; toolName: string; toolCallId: string; input: unknown; output: unknown } & ActivityTiming)
@@ -54,6 +56,9 @@ export function savedPartsFromChunks(chunks: UIMessageChunk[]): SavedPart[] {
 
   for (const chunk of chunks) {
     switch (chunk.type) {
+      case "data-followUp":
+        if (isFollowUp(chunk.data)) parts.push({type: "data-followUp", data: chunk.data});
+        break;
       case "text-start": {
         const part = { type: "text" as const, text: "" };
         text.set(chunk.id, part);

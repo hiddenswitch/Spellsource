@@ -1,5 +1,6 @@
 package com.hiddenswitch.framework.impl;
 
+import com.hiddenswitch.spellsource.rpc.Spellsource.ServerToClientMessage;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableMap;
 import com.hiddenswitch.diagnostics.Traced;
@@ -45,6 +46,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -154,6 +157,20 @@ public class ServerGameContext extends GameContext implements Deployable {
 				clientsReady.put(configuration.getPlayerId(), Promise.promise());
 			}
 		}
+	}
+
+	/** A private deal already contains its players, catalogue, RNG and trace.
+	 * Its owner supplies the commands and output socket instead of a queue ticket. */
+	public ServerGameContext(String gameId, GameContext deal, Consumer<ServerToClientMessage.Builder> writer) {
+		super(deal);
+		this.gameId = gameId;
+		this.cluster = null;
+		clients.add(new UnityClientBehaviour(this, getPlayer1().getUserId(), PLAYER_1, writer));
+	}
+
+	void playPrepared(boolean initialized, BooleanSupplier running) {
+		if (!initialized) super.init();
+		playTurns(initialized, running);
 	}
 
 	public String deploymentID() {
@@ -443,26 +460,30 @@ public class ServerGameContext extends GameContext implements Deployable {
 	@Override
 	@Traced("ServerGameContext/resume")
 	public void resume() {
+		playTurns(restored, this::isRunning);
+		applyPendingConcede();
+		endGame();
+	}
+
+	private void playTurns(boolean initialized, BooleanSupplier running) {
 		var span = GlobalTracer.get().activeSpan();
 		currentContext.set(this);
-		var resumeInProgressTurn = restored && getTurnState() == TurnState.TURN_IN_PROGRESS;
+		var resumeInProgressTurn = initialized && getTurnState() == TurnState.TURN_IN_PROGRESS;
 		try {
-			while (isRunning() && !updateAndGetGameOver() && getTurn() <= GameLogic.TURN_LIMIT) {
-				span.log(ImmutableMap.of("turn", getTurn(), "activePlayerId", getActivePlayerId()));
+			while (running.getAsBoolean() && !updateAndGetGameOver() && getTurn() <= GameLogic.TURN_LIMIT) {
+				if (span != null) span.log(ImmutableMap.of("turn", getTurn(), "activePlayerId", getActivePlayerId()));
 				if (resumeInProgressTurn) {
 					resumeInProgressTurn = false;
 					beginOrResumeTurn(getActivePlayerId(), false);
 				} else {
 					startTurn(getActivePlayerId());
 				}
-				while (isRunning() && takeActionInTurn()) {
-					span.log(ImmutableMap.of("turn", getTurn(), "activePlayerId", getActivePlayerId(), "actionsThisTurn", getActionsThisTurn()));
+				while (running.getAsBoolean() && takeActionInTurn()) {
+					if (span != null) span.log(ImmutableMap.of("turn", getTurn(), "activePlayerId", getActivePlayerId(), "actionsThisTurn", getActionsThisTurn()));
 				}
 			}
 		} catch (java.util.concurrent.CancellationException ignored) {
 		}
-		applyPendingConcede();
-		endGame();
 	}
 
 	private int getTurnTimeForPlayer(int activePlayerId) {
@@ -489,7 +510,7 @@ public class ServerGameContext extends GameContext implements Deployable {
 	public void onNotificationWillFire(Notification event) {
 		super.onNotificationWillFire(event);
 		notificationCounter.incrementAndGet();
-		if (event.isClientInterested()) {
+		if (UnityGameMessages.interested(event)) {
 			var gameStateCopy = getGameStateCopy();
 			if (event instanceof CardRevealedEvent reveal && pendingStartOfGameReveal != null
 					&& pendingStartOfGameReveal.getHostReference().equals(reveal.getSourceCard().getReference())) {
@@ -610,7 +631,7 @@ public class ServerGameContext extends GameContext implements Deployable {
 				.where(Tables.GAMES.ID.eq(Long.valueOf(gameId)))));
 	}
 
-	private void applyPendingConcede() {
+	void applyPendingConcede() {
 		var concedingPlayerId = pendingConcedePlayerId.getAndSet(-1);
 		if (concedingPlayerId != -1) {
 			lock.lock();

@@ -68,20 +68,10 @@
   text-shadow: -2px 2px 0 #000;
   background-image: url('/static/assets/editor/hand-mana-gem.png');
 }
-.stat[data-stat="attack"] {
-  width: 26px;
-  height: 22px;
-  color: #ff7086;
-  background-image: url('/static/assets/editor/Attack Icon Color.png');
-}
-.stat[data-stat="health"] {
-  width: 22px;
-  height: 26px;
-  color: #b3e6c9;
-  background-image: url('/static/assets/editor/Health Icon Color.png');
-}
-.stat[data-digits="3"] { font-size: 22px; }
-.stat[data-digits="4"] { font-size: 16px; }
+.stat { height: 20px; flex: none; }
+.stat[data-stat="attack"] { color: #ff9090; }
+.stat[data-stat="attack"] > span { transform: translate(2px, -3px); }
+.stat[data-stat="health"] { color: #88ff98; }
 .deck { margin: .75rem 0; inline-size: min(100%, 32rem); font-size: .9375rem; }
 .deck > summary { cursor: pointer; padding: .5rem .35rem; border-radius: .35rem; }
 .deck > summary:hover { color: inherit; background: color-mix(in srgb, currentColor 6%, transparent); }
@@ -91,7 +81,8 @@
 .hoverFace[data-placement="below"] { top: 100%; }
 .toolbar { display: flex; gap: 4px; justify-content: flex-end; margin-block: .3rem; }
 .toolbar button { display: grid; place-items: center; padding: 4px 6px; color: #bcbcbc; background: transparent; border: 1px solid transparent; border-radius: 5px; }
-.toolbar button[aria-pressed="true"], .toolbar button:focus-visible { color: #fff; background: #353535; border-color: #6d6d6d; }
+.toolbar button[aria-expanded] { margin-inline-end: auto; border-color: #555; }
+.toolbar button[aria-expanded]:hover, .toolbar button[aria-expanded="true"], .toolbar button[aria-pressed="true"], .toolbar button:focus-visible { color: #fff; background: #353535; border-color: #6d6d6d; }
 .grid, .deckGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(132px,100%),1fr)); gap: .5rem; list-style: none; padding: 0; }
 .grid > li { position: relative; }
 .grid > li > span { display: block; text-align: center; font-weight: 600; }

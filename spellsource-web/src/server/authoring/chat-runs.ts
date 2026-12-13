@@ -38,7 +38,7 @@ export interface ChatRunOptions {
 const shared = globalThis as typeof globalThis & { spellsourceChatRuns?: Map<string, ChatRun>; spellsourceChatRedis?: Redis | null };
 const runs = (shared.spellsourceChatRuns ??= new Map<string, ChatRun>());
 
-function redis(): Redis | null {
+export function redis(): Redis | null {
   if (shared.spellsourceChatRedis !== undefined) return shared.spellsourceChatRedis;
   const url = process.env.REDIS_URL || process.env.REDIS_URI;
   const client = url && process.env.NODE_ENV !== "test" ? new Redis(url, { maxRetriesPerRequest: 1, connectTimeout: 1500 }) : null;
@@ -46,7 +46,7 @@ function redis(): Redis | null {
   return (shared.spellsourceChatRedis = client);
 }
 
-const runKey = (threadId: string) => "spellsource:chat-run:" + threadId;
+export const runKey = (threadId: string) => "spellsource:chat-run:" + threadId;
 const stopKey = (messageId: string) => "spellsource:chat-stop:" + messageId;
 
 /**
@@ -216,7 +216,9 @@ export class ChatRun {
           console.error("Chat response failed:", chunk.errorText);
           failed = true;
         } else if (chunk.type === "finish") finish = chunk;
-        else if (chunk.type === "start") this.append({ ...chunk, messageId: this.messageId });
+        else if (chunk.type === "start") {
+          if (!this.settled) this.append({ ...chunk, messageId: this.messageId });
+        }
         else if (!chunk.type.startsWith("data-")) this.append(chunk);
       }
     } catch (error) {

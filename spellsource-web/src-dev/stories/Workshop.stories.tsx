@@ -2,14 +2,14 @@ import React from "react";
 import type {Meta, StoryObj} from "@storybook/nextjs-vite";
 import {expect, userEvent, within} from "storybook/test";
 import CardPreview from "../../src/components/authoring/LargeCardPreview";
-import DeckReplies, {CardResults} from "../../src/components/authoring/DeckReply";
+import DeckReplies, {CardResults, CurrentCards} from "../../src/components/authoring/DeckReply";
 import {ArtworkReply} from "../../src/components/authoring/ArtworkReply";
 import {ChatTools, ShareProjectDialog} from "../../src/components/authoring/ChatControls";
 import Sidebar from "../../src/components/authoring/ConversationSwitcherBar";
 import ArtifactSidebar from "../../src/components/authoring/ArtifactSidebar";
 import ChatPane from "../../src/components/authoring/ChatPane";
 import trainerSprites from "./fixtures/trainer-sprites.json";
-import {entries,art} from "./story-fixtures";
+import {entries,art,classCards} from "./story-fixtures";
 
 const meta = {title:"Workshop",parameters:{layout:"fullscreen"}} satisfies Meta;
 export default meta;
@@ -31,6 +31,21 @@ export const SpellEffectFallback: Story={render:()=> {
 export const CardDefinition: Story={...Minion,play:async({canvasElement})=>{
   await userEvent.click(await within(canvasElement).findByLabelText("View details for Beruel"));
 }};
+export const CurrentIllustration: Story={
+  render:()=> {
+    const {cardKey, cardDesc} = cards[0];
+    const original = {...cardDesc, art: {...cardDesc.art, sprite: undefined}};
+    return <CurrentCards.Provider value={entries}>
+      <CardResults entries={{[cardKey]:{cardKey,cardDesc:original}}}/>
+    </CurrentCards.Provider>;
+  },
+  play:async({canvasElement})=>{
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", {name:"View current"}));
+    await expect(await canvas.findByRole("region", {name:"Current illustrations"})).toBeVisible();
+  },
+};
+export const ClassAndSkill: Story={render:()=> <CardResults entries={classCards}/>};
 export const EightCards: Story={render:()=> <CardResults entries={Object.fromEntries(cards.slice(0,8).map(c=>[c.cardKey,c]))}/>};
 export const NineCards: Story={render:()=> <CardResults entries={entries}/>};
 export const DeckList: Story={render:()=> <DeckReplies decks={[deck]}/>};

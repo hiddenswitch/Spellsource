@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSession } from "next-auth/react";
 import studio from "../../components/authoring/Studio.module.css";
 import LargeCardPreview from "../../components/authoring/LargeCardPreview";
+import {CurrentCards} from "../../components/authoring/DeckReply";
 import ChatPane from "../../components/authoring/ChatPane";
 import type {
   AuthoringChatThreadSummary,
@@ -1109,6 +1110,7 @@ const AuthoringWorkspacePage: React.FC = () => {
         url.searchParams.set("projectId",project.id);
         try {await navigator.clipboard.writeText(url.href);setShareCopied(true);} catch {setStatusBanner("Select and copy the link above.");}
       }}/>
+              <CurrentCards.Provider value={cardsMap}>
               <ChatPane
                 header={<><header className={navigation.header}><strong>{chatTitle || project.title}</strong>
                   <button className={navigation.share} onClick={()=>{setShareCopied(false);setShareOpen(true);}}><FiShare />Share</button>
@@ -1190,6 +1192,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                 }}
 
               />
+              </CurrentCards.Provider>
   </main>;
 };
 

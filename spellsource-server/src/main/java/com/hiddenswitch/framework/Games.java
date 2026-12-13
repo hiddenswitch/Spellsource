@@ -16,6 +16,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Comparator;
+import java.util.function.Consumer;
+import net.demilich.metastone.game.GameContext;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -88,6 +90,13 @@ public final class Games {
 		CodecRegistration.register(CreateGameSessionResponse.class).andRegister(ConfigurationRequest.class);
 		var eb = Vertx.currentContext().owner().eventBus();
 		return eb.<CreateGameSessionResponse>request(GAMES_CREATE_GAME_SESSION, request).map(Message::body);
+	}
+
+	/** Create a direct match from a resolved private deal or checkpoint. The seat
+	 * owns its authenticated transport and can park independently of other games. */
+	public static ServerGameContext createGame(String gameId, GameContext deal,
+			Consumer<Spellsource.ServerToClientMessage.Builder> writer) {
+		return new ServerGameContext(gameId, deal, writer);
 	}
 
 	/**

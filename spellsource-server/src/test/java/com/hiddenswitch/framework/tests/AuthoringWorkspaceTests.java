@@ -1418,7 +1418,8 @@ public class AuthoringWorkspaceTests {
 		assertFalse(guestConn.getActions().getAll().isEmpty());
 
 		var liveCtx = AuthoringMatchManager.inspectLiveContextForTesting(guestConn.getSessionId());
-		assertNotNull(liveCtx);
+		assertInstanceOf(com.hiddenswitch.framework.impl.ServerGameContext.class, liveCtx);
+		assertEquals(guestConn.getGameId(), liveCtx.getGameId());
 		assertTrue(liveCtx.getPlayer1().getHand().stream().anyMatch(c -> "spell_shared_meteor_1960".equals(c.getCardId())),
 				"Shared custom card must be equipped in Player 0's starting hand");
 
@@ -1450,12 +1451,16 @@ public class AuthoringWorkspaceTests {
 
 		var conceded = runOnVertx(() -> AuthoringMatchManager.startSharedAuthoringMatch(
 				viewerB, projectId, "spell_shared_meteor_1960", null));
+		var events = new java.util.concurrent.ConcurrentLinkedQueue<Spellsource.ServerToClientMessage>();
 		var requests = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
 		var streams = runOnVertx(() -> {
 			CodecRegistration.register(Spellsource.ClientToServerMessage.getDefaultInstance());
 			CodecRegistration.register(Spellsource.ServerToClientMessage.getDefaultInstance());
 			var c = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(Games.getMessagesFromServerAddress(viewerB),
-					msg -> { if (msg.body().hasActions()) requests.add(msg.body()); });
+					msg -> {
+						if (msg.body().hasEvent()) events.add(msg.body());
+						if (msg.body().hasActions()) requests.add(msg.body());
+					});
 			return c.completion().map(c);
 		});
 		try {
@@ -1475,6 +1480,7 @@ public class AuthoringWorkspaceTests {
 					.setMessageType(Spellsource.MessageTypeMessage.MessageType.UPDATE_ACTION)
 					.setActionIndex(0).setRepliesTo(first.getId()).build()));
 			assertNull(requests.poll(250, TimeUnit.MILLISECONDS));
+			events.clear();
 			var endTurn = second.getActions().getAllList().stream().filter(action -> action.getActionType() == ActionType.END_TURN)
 					.findFirst().orElseThrow();
 			runOnVertx(() -> GraphQLGameBridge.sendClientMessage(viewerB, Spellsource.ClientToServerMessage.newBuilder()
@@ -1482,6 +1488,15 @@ public class AuthoringWorkspaceTests {
 					.setActionIndex(endTurn.getAction()).setRepliesTo(second.getId()).build()));
 			var progressed = requests.poll(5, TimeUnit.SECONDS);
 			assertNotNull(progressed);
+			var actions = events.stream().filter(frame -> frame.getEvent().hasPerformedGameAction()).toList();
+			assertTrue(actions.size() >= 2, "Both players must animate their actions before control returns");
+			assertTrue(actions.getFirst().getEvent().getIsSourcePlayerLocal());
+			assertFalse(actions.getLast().getEvent().getIsSourcePlayerLocal());
+			assertEquals(ActionType.END_TURN, actions.getLast().getEvent().getPerformedGameAction().getActionType());
+			assertTrue(events.stream().allMatch(frame -> frame.hasGameState() && frame.hasChanges()
+					&& frame.getMessageType() == Spellsource.MessageTypeMessage.MessageType.ON_GAME_EVENT));
+			assertTrue(actions.getLast().getGameState().getTurnNumber() > actions.getFirst().getGameState().getTurnNumber());
+			events.clear();
 			assertTrue(progressed.getGameState().getTurnNumber() > second.getGameState().getTurnNumber());
 			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, viewerConnection.getPlayerKey(), viewerConnection.getPlayerSecret()));
 			var restored = requests.poll(5, TimeUnit.SECONDS);
@@ -1492,6 +1507,7 @@ public class AuthoringWorkspaceTests {
 			runOnVertx(() -> AuthoringMatchManager.connectSeat(viewerB, conceded.getPlayerKey(), conceded.getPlayerSecret()));
 			var restoredSecond = requests.poll(5, TimeUnit.SECONDS);
 			assertNotNull(restoredSecond);
+			assertTrue(events.isEmpty(), "Resuming a seat must not replay transient animations");
 			assertEquals(progressed.getGameState().toBuilder().clearTimestamp().build(),
 					restoredSecond.getGameState().toBuilder().clearTimestamp().build());
 		} finally { runOnVertx(streams::unregister); }

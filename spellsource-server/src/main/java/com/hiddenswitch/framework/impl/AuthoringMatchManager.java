@@ -33,9 +33,6 @@ import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.decks.GameDeck;
 import net.demilich.metastone.game.entities.Actor;
 import net.demilich.metastone.game.entities.Entity;
-import net.demilich.metastone.game.events.MissileFired;
-import net.demilich.metastone.game.events.Notification;
-import net.demilich.metastone.game.events.SpellCastedEvent;
 import net.demilich.metastone.game.entities.HasCard;
 import net.demilich.metastone.game.entities.heroes.Hero;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
@@ -609,25 +606,6 @@ public final class AuthoringMatchManager {
 			prepared.add(desc);
 		}
 		return prepared;
-	}
-
-	/** Transient spell animations for this seat. Reconnect restores history and state separately. */
-	static @Nullable Spellsource.GameEvent spellAnimationEvent(GameContext context, Notification event, int viewer) {
-		if (!(event instanceof SpellCastedEvent) && !(event instanceof MissileFired)) return null;
-		var effect = (net.demilich.metastone.game.events.GameEvent) event;
-		var source = effect.getSource(context);
-		if (source == null || hiddenSpellEntity(source, viewer)
-				|| effect.getTargets(context, viewer).stream().anyMatch(target -> hiddenSpellEntity(target, viewer))) return null;
-		return UnityClientBehaviour.toClientEvent(context, event, viewer).build();
-	}
-
-	static boolean hiddenSpellEntity(Entity entity, int viewer) {
-		if (entity.getOwner() == viewer) return false;
-		var card = entity.getSourceCard();
-		return (card != null && card.isSecret()) || switch (entity.getZone()) {
-			case HAND, DECK, HIDDEN, DISCOVER, SECRET -> true;
-			default -> false;
-		};
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1621,7 +1599,7 @@ public final class AuthoringMatchManager {
 		final AuthoringMatchMode mode;
 		final @Nullable AuthoringSnapshotCompatibilityMode appliedTier;
 		final @Nullable String behavioralDiffSummary;
-		final GameContext context;
+		final ServerGameContext context;
 		final CardCatalogue activeCatalogue;
 		final Map<String, CardDesc> activeDraftCards;
 		final @Nullable JsonObject scenarioSpecJson;
@@ -1633,8 +1611,7 @@ public final class AuthoringMatchManager {
 		final AtomicBoolean closed = new AtomicBoolean(false);
 		private volatile boolean concessionRequested;
 		private final CompletableFuture<Void> gameLoopFinished = new CompletableFuture<>();
-		final Deque<Spellsource.GameEvent> powerHistory = new ArrayDeque<>();
-		int historyId;
+		final UnityGameMessages messages;
 		final AtomicInteger callbackSeq = new AtomicInteger(1);
 
 		private volatile CompletableFuture<Void> quiescentSignal = new CompletableFuture<>();
@@ -1642,7 +1619,6 @@ public final class AuthoringMatchManager {
 		private @Nullable Vertx vertx;
 		private volatile String pendingReply;
 		private long parkedExpiry = -1;
-		private final AuthoringSpellAnimations spellAnimations = new AuthoringSpellAnimations();
 
 		LiveAuthoringSession(
 				String sessionId,
@@ -1673,27 +1649,8 @@ public final class AuthoringMatchManager {
 			this.mode = mode;
 			this.appliedTier = appliedTier;
 			this.behavioralDiffSummary = behavioralDiffSummary;
-			this.context = context;
-			context.setNotificationObserver(event -> {
-				if (isSelected()) {
-					spellAnimations.observe(context, event, 0, animation -> {
-						var state = context.getGameStateCopy();
-						return Spellsource.ServerToClientMessage.newBuilder()
-								.setMessageType(MessageType.ON_GAME_EVENT)
-								.setLocalPlayerId(0)
-								.setEvent(animation)
-								.setGameState(UnityClientBehaviour.getClientGameState(0, state))
-								.setChanges(ModelConversions.visibleEntities(state)).build();
-					}, this::publish);
-				}
-				if (event.isClientInterested() && event.isPowerHistory()) {
-					var entry = UnityClientBehaviour.toClientEvent(context, event, 0);
-					synchronized (powerHistory) {
-						if (powerHistory.size() == UnityClientBehaviour.MAX_POWER_HISTORY_SIZE) powerHistory.removeFirst();
-						powerHistory.addLast(entry.setId(++historyId).build());
-					}
-				}
-			});
+			this.context = Games.createGame(gameId, context, frame -> publish(frame.build()));
+			this.messages = this.context.getClient(0).messages();
 			this.activeCatalogue = activeCatalogue;
 			this.activeDraftCards = activeDraftCards;
 			this.scenarioSpecJson = scenarioSpecJson;
@@ -1728,21 +1685,7 @@ public final class AuthoringMatchManager {
 
 		private void runGameLoop() {
 			try {
-				if (!startedMidTurn) {
-					context.init();
-				}
-				var resumeMidTurn = startedMidTurn && context.getTurnState() == TurnState.TURN_IN_PROGRESS;
-				while (!closed.get() && !concessionRequested && !context.updateAndGetGameOver() && context.getTurn() <= GameLogic.TURN_LIMIT) {
-					if (resumeMidTurn) {
-						resumeMidTurn = false;
-					} else {
-						context.startTurn(context.getActivePlayerId());
-					}
-					pushClientStateAndActionsIfParked();
-					while (!closed.get() && !concessionRequested && context.takeActionInTurn()) {
-						// Loop through actions in current turn
-					}
-				}
+				context.playPrepared(startedMidTurn, () -> !closed.get() && !concessionRequested);
 			} catch (CancellationException ignored) {
 			} catch (Throwable t) {
 				LOGGER.warn("Authoring match {} terminated with error", sessionId, t);
@@ -1750,6 +1693,7 @@ public final class AuthoringMatchManager {
 				try {
 					if (concessionRequested && !closed.get() && !context.updateAndGetGameOver()) {
 						context.concede(0);
+						context.applyPendingConcede();
 					}
 					onParkedAtActionBoundary();
 					gameLoopFinished.complete(null);
@@ -1773,7 +1717,7 @@ public final class AuthoringMatchManager {
 		}
 
 		private void onParkedAtActionBoundary() {
-			spellAnimations.finishAction(0, this::publish);
+			messages.flush();
 			pushClientStateAndActionsIfParked();
 			quiescentSignal.complete(null);
 		}
@@ -2024,9 +1968,7 @@ public final class AuthoringMatchManager {
 			for (Object encoded : saved) {
 				try {
 					var event = Spellsource.GameEvent.parseFrom(Base64.getDecoder().decode((String) encoded));
-					if (powerHistory.size() == UnityClientBehaviour.MAX_POWER_HISTORY_SIZE) powerHistory.removeFirst();
-					powerHistory.addLast(event);
-					historyId = Math.max(historyId, event.getId());
+					messages.restore(event);
 				} catch (com.google.protobuf.InvalidProtocolBufferException invalid) {
 					throw new IllegalArgumentException("Invalid snapshot power history", invalid);
 				}
@@ -2039,11 +1981,9 @@ public final class AuthoringMatchManager {
 				var snapId = UUID.randomUUID().toString();
 				var traceJson = context.getTrace() != null ? context.getTrace().toJson() : new JsonObject();
 				var gameStateJson = AuthoringGameStateSerializer.serialize(context);
-				synchronized (powerHistory) {
-					var savedHistory = new JsonArray();
-					powerHistory.forEach(event -> savedHistory.add(Base64.getEncoder().encodeToString(event.toByteArray())));
-					gameStateJson.put("powerHistory", savedHistory);
-				}
+				var savedHistory = new JsonArray();
+				messages.history().forEach(event -> savedHistory.add(Base64.getEncoder().encodeToString(event.toByteArray())));
+				gameStateJson.put("powerHistory", savedHistory);
 				var manifestJson = serializeCardsManifest(activeDraftCards);
 				return new StoredSnapshot(
 						snapId,
@@ -2071,32 +2011,11 @@ public final class AuthoringMatchManager {
 			stateLock.lock();
 			try {
 				var stateCopy = context.getGameStateCopy();
-				var protoState = UnityClientBehaviour.getClientGameState(0, stateCopy);
-				synchronized (powerHistory) {
-					protoState.setHasPowerHistory(true).addAllPowerHistory(powerHistory);
-				}
-				var msgBuilder = Spellsource.ServerToClientMessage.newBuilder()
-						.setMessageType(MessageType.ON_UPDATE)
-						.setLocalPlayerId(0)
-						.setGameState(protoState);
-
-				if (context.updateAndGetGameOver()) {
-					var go = Spellsource.GameOver.newBuilder()
-							.setLocalPlayerWon(context.getWinner() != null && context.getWinner().getId() == 0);
-					if (context.getWinner() != null) {
-						go.setWinningPlayerId(context.getWinner().getId());
-					}
-					msgBuilder.setMessageType(MessageType.ON_GAME_END).setGameOver(go);
-				} else if (context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()) {
-					var valid = player0Behaviour.getPendingActions();
-					for (int i = 0; i < valid.size(); i++) {
-						valid.get(i).setId(i);
-					}
-					var working = GameContext.fromState(stateCopy);
-					msgBuilder.setMessageType(MessageType.ON_REQUEST_ACTION)
-							.setActions(ModelConversions.getClientActions(working, valid, 0));
-				}
-
+				var msgBuilder = context.updateAndGetGameOver() ? messages.gameEnd(stateCopy, context.getWinner())
+						: context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()
+						? messages.actionRequest("", stateCopy, player0Behaviour.getPendingActions())
+						: messages.frame(MessageType.ON_UPDATE, stateCopy);
+				messages.includeHistory(msgBuilder);
 				var gqlMsg = GraphQLGameBridge.toGraphQL(msgBuilder.build());
 				return new SnapshotGraphQLBundle(gqlMsg.getGameState(), gqlMsg.getActions(), gqlMsg.getGameOver());
 			} finally {
@@ -2209,49 +2128,13 @@ public final class AuthoringMatchManager {
 			stateLock.lock();
 			try {
 				var stateCopy = context.getGameStateCopy();
-				var protoState = UnityClientBehaviour.getClientGameState(0, stateCopy);
-				synchronized (powerHistory) {
-					protoState.setHasPowerHistory(true).addAllPowerHistory(powerHistory);
-				}
-				var changes = ModelConversions.visibleEntities(stateCopy);
-
 				if (context.updateAndGetGameOver()) {
-					var go = Spellsource.GameOver.newBuilder()
-							.setLocalPlayerWon(context.getWinner() != null && context.getWinner().getId() == 0);
-					if (context.getWinner() != null) {
-						go.setWinningPlayerId(context.getWinner().getId());
-					}
-					publish(Spellsource.ServerToClientMessage.newBuilder()
-							.setMessageType(MessageType.ON_GAME_END)
-							.setLocalPlayerId(0)
-							.setChanges(changes)
-							.setGameState(protoState)
-							.setGameOver(go)
-							.build());
+					messages.onGameOver(stateCopy, context.getWinner());
 					return;
 				}
-
-				publish(Spellsource.ServerToClientMessage.newBuilder()
-						.setMessageType(MessageType.ON_UPDATE)
-						.setLocalPlayerId(0)
-						.setChanges(changes)
-						.setGameState(protoState)
-						.build());
-
+				messages.onUpdate(stateCopy);
 				if (context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()) {
-					var valid = player0Behaviour.getPendingActions();
-					for (int i = 0; i < valid.size(); i++) {
-						valid.get(i).setId(i);
-					}
-					var working = GameContext.fromState(stateCopy);
-					publish(Spellsource.ServerToClientMessage.newBuilder()
-							.setId(sessionId + ":" + callbackSeq.getAndIncrement())
-							.setMessageType(MessageType.ON_REQUEST_ACTION)
-							.setLocalPlayerId(0)
-							.setChanges(changes)
-							.setGameState(protoState)
-							.setActions(ModelConversions.getClientActions(working, valid, 0))
-							.build());
+					messages.onRequestAction(sessionId + ":" + callbackSeq.getAndIncrement(), stateCopy, player0Behaviour.getPendingActions());
 				}
 			} catch (Exception e) {
 				LOGGER.debug("Failed to push client update for authoring session {}", sessionId, e);
@@ -2345,6 +2228,7 @@ public final class AuthoringMatchManager {
 				session.cancelParkedExpiry();
 				if (user.equals(session.ownerSub)) SESSIONS_BY_OWNER.put(user, session);
 			}
+			session.messages.onConnectionStarted();
 			session.pushClientStateAndActionsIfParked();
 			return Future.succeededFuture();
 		});

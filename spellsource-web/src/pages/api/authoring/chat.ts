@@ -1,3 +1,7 @@
+import {nameNewConversation} from "../../../server/authoring/chat-title";
+import {expandFollowUps, userMessage, type FollowUp} from "../../../lib/authoring-follow-up";
+import {restoreAuthoringMessages} from "../../../lib/authoring-chat-history";
+import {ChatQueue, steeringStep} from "../../../server/authoring/chat-queue";
 import {artworkConsentForTurn, reviewArtworkRequest} from "../../../server/authoring/artwork-consent";
 import {readWorkshopArtifact, readWorkshopArtifactInputSchema} from "../../../server/authoring/workshop-artifact-tools";
 import { prepareChatAttachments } from "../../../server/authoring/chat-attachments";
@@ -124,15 +128,16 @@ export default async function authoringChatHandler(
       badges: {},
     };
 
-    const attachments = await prepareChatAttachments(uiMessages, userSub, accessToken, async ref => {
+    const attachments = await prepareChatAttachments(expandFollowUps(uiMessages), userSub, accessToken, async ref => {
       const parsed = readWorkshopArtifactInputSchema.safeParse(ref);
       if (!parsed.success) throw new UserFilesError(400, "Invalid chat reference.");
       return readWorkshopArtifact(gqlClient, userSub, parsed.data);
     });
     const lastUserMessage = attachments.saved.at(-1);
     if (lastUserMessage && lastUserMessage.role === "user") {
+      const savedId = authoringMessageId(thread.id, lastUserMessage.id);
       await gqlClient.upsertChatMessage({
-        id: authoringMessageId(thread.id, lastUserMessage.id),
+        id: savedId,
         threadId: thread.id,
         projectId,
         authorSub: userSub,
@@ -141,6 +146,8 @@ export default async function authoringChatHandler(
         status: "COMPLETE",
         createdAt: new Date().toISOString(),
       });
+      await nameNewConversation(gqlClient, thread, savedId, lastUserMessage, userSub)
+        .catch(error => console.warn("Could not name the conversation:", error));
     }
 
     assistantRow = {
@@ -164,7 +171,8 @@ export default async function authoringChatHandler(
 
     let producedRevisionId: string | null = null;
 
-    const authorizeArtwork = artworkConsentForTurn(lastUserMessage, async () => {
+    const consentFor = (message: UIMessage | undefined) => artworkConsentForTurn(message, async () => {
+      if (message !== lastUserMessage) return undefined;
       const history = await gqlClient.getThreadMessages(thread.id);
       const current = history.findIndex(m => m.id === authoringMessageId(thread.id, lastUserMessage!.id));
       const prior = current > 0 ? history[current - 1] : undefined;
@@ -175,9 +183,15 @@ export default async function authoringChatHandler(
         promptTokens:usage.inputTokens ?? 0, completionTokens:usage.outputTokens ?? 0, cachedTokens:extractCacheReadTokens(usage)});
       return object;
     });
+    let authorizeArtwork = consentFor(lastUserMessage);
+    const queue = new ChatQueue(thread.id, userSub);
+    const deliver = (item: FollowUp) => {
+      authorizeArtwork = consentFor(userMessage(item));
+      response.append({type:"data-followUp", data:item});
+    };
     const tools = createAuthoringAgentTools({
       assistantMessageId,
-      authorizeArtwork,
+      authorizeArtwork: change => authorizeArtwork(change),
       accessToken,
       dimetricView: body.dimetricView === true,
       styleSheetReference: body.styleSheetReference,
@@ -213,20 +227,6 @@ export default async function authoringChatHandler(
     const providerOptions = buildPromptCacheProviderOptions("spellsource-authoring", project.id);
     const promptCacheKey = providerOptions.openai.promptCacheKey;
 
-    const modelMessages = await convertToModelMessages(attachments.model, { tools });
-    for (let idx = modelMessages.length - 1; idx >= 0; idx--) {
-      const msg = modelMessages[idx];
-      if (msg.role === "user") {
-        const suffix = `\n\n[Active Project Summary]\n${projectContextSummary}`;
-        if (typeof msg.content === "string") {
-          msg.content = `${msg.content}${suffix}`;
-        } else if (Array.isArray(msg.content)) {
-          msg.content = [...msg.content, { type: "text", text: suffix }];
-        }
-        break;
-      }
-    }
-
     const { mastra } = await getSpellsourceMastra();
     const authoringAgent = mastra.getAgent(SPELLSOURCE_AUTHORING_AGENT_KEY);
     const requestContext = buildAuthoringRequestContext({
@@ -237,17 +237,47 @@ export default async function authoringChatHandler(
       tools: tools as unknown as ToolsInput,
     });
 
-    const mastraStream = await authoringAgent.stream(
-      modelMessages as unknown as Parameters<typeof authoringAgent.stream>[0],
-      {
-        requestContext,
-        maxSteps: 16,
-        abortSignal: response.signal,
-        providerOptions: {
-          openai: { ...providerOptions.openai, reasoningEffort: "medium", reasoningSummary: "concise" },
-        },
+    let usage: { inputTokens?: number; outputTokens?: number } | undefined;
+    const startTurn = async (input: UIMessage[]) => {
+      usage = undefined;
+      const modelMessages = await convertToModelMessages(input, {tools});
+      const user = modelMessages.findLast(msg => msg.role === "user");
+      if (user) {
+        const suffix = `\n\n[Active Project Summary]\n${projectContextSummary}`;
+        if (typeof user.content === "string") user.content += suffix;
+        else user.content = [...user.content, {type: "text", text: suffix}];
       }
-    );
+      const mastraStream = await authoringAgent.stream(
+        modelMessages as unknown as Parameters<typeof authoringAgent.stream>[0],
+        {
+          requestContext,
+          prepareStep: steeringStep(queue, assistantMessageId, response.signal, deliver),
+          maxSteps: 16,
+          abortSignal: response.signal,
+          providerOptions: {
+            openai: { ...providerOptions.openai, reasoningEffort: "medium", reasoningSummary: "concise" },
+          },
+        }
+      );
+
+      return toAISdkStream(mastraStream, {
+        from: "agent",
+        version: "v7",
+        sendReasoning: true,
+        messageMetadata: ({ part }) => {
+          if (part.type !== "finish") return undefined;
+          usage = part.totalUsage;
+          return {
+            engine: "mastra",
+            promptCacheKey,
+            cacheReadTokens: extractCacheReadTokens(part.totalUsage),
+            promptTokens: part.totalUsage?.inputTokens ?? 0,
+            completionTokens: part.totalUsage?.outputTokens ?? 0,
+          };
+        },
+      }) as unknown as ReadableStream<UIMessageChunk>;
+    };
+    let stream = await startTurn(attachments.model);
 
     res.setHeader("X-Spellsource-Agent-Engine", "mastra");
     res.setHeader("X-Spellsource-Thread-Id", thread.id);
@@ -255,39 +285,41 @@ export default async function authoringChatHandler(
     res.setHeader("X-Spellsource-Prompt-Cache-Key", promptCacheKey);
     res.setHeader("X-Resumable-Stream-Id", assistantMessageId);
 
-    let usage: { inputTokens?: number; outputTokens?: number } | undefined;
-    const uiMessageStream = toAISdkStream(mastraStream, {
-      from: "agent",
-      version: "v7",
-      sendReasoning: true,
-      messageMetadata: ({ part }) => {
-        if (part.type !== "finish") return undefined;
-        usage = part.totalUsage;
-        return {
-          engine: "mastra",
-          promptCacheKey,
-          cacheReadTokens: extractCacheReadTokens(part.totalUsage),
-          promptTokens: part.totalUsage?.inputTokens ?? 0,
-          completionTokens: part.totalUsage?.outputTokens ?? 0,
-        };
-      },
-    }) as unknown as ReadableStream<UIMessageChunk>;
-
     const row = assistantRow;
     void (async () => {
       try {
-        const status = await response.consume(uiMessageStream);
-        const promptTokens = usage?.inputTokens ?? 0;
-        const completionTokens = usage?.outputTokens ?? 0;
-        await gqlClient.upsertChatMessage({
-          ...row, partsJson: response.savedParts(), status, producedRevisionId, modelId: choice.modelId, promptTokens, completionTokens,
-        });
-        if (usage) await quotaManager.recordUsage(gqlClient, {
-          userSub, projectId, kind: "LLM_TURN", modelOrQueue: choice.modelId, promptTokens, completionTokens,
-          cachedTokens: extractCacheReadTokens(usage),
-        });
+        let promptTokens = 0, completionTokens = 0;
+        // Keep one resumable stream and lease across turns. Each explicit
+        // follow-up starts a fresh model call with its own step and usage budget.
+        for (;;) {
+          const status = await response.consume(stream);
+          const turnPrompt = usage?.inputTokens ?? 0, turnCompletion = usage?.outputTokens ?? 0;
+          promptTokens += turnPrompt;
+          completionTokens += turnCompletion;
+          if (usage) await quotaManager.recordUsage(gqlClient, {
+            userSub, projectId, kind: "LLM_TURN", modelOrQueue: choice.modelId,
+            promptTokens: turnPrompt, completionTokens: turnCompletion, cachedTokens: extractCacheReadTokens(usage),
+          });
+          const next = status === "COMPLETE" && !response.signal.aborted ? await queue.nextTurn(assistantMessageId) : undefined;
+          if (!next) {
+            await gqlClient.upsertChatMessage({
+              ...row, partsJson: response.savedParts(), status, producedRevisionId, modelId: choice.modelId, promptTokens, completionTokens,
+            });
+            break;
+          }
+          deliver(next);
+          await response.flush();
+          const history = restoreAuthoringMessages([{...row, partsJson: response.savedParts()}]);
+          const previous = expandFollowUps(history).map(message => ({
+            ...message, parts: message.parts.filter(part => part.type !== "reasoning"),
+          }));
+          stream = await startTurn([...attachments.model, ...previous]);
+        }
       } catch (error) {
-        console.error("Could not save the chat response:", error);
+        console.error("Could not complete the chat response:", error);
+        response.append({type:"message-metadata", messageMetadata:{outcome:"failed"}});
+        await gqlClient.upsertChatMessage({...row, partsJson: response.savedParts(), status:"ERROR", producedRevisionId})
+          .catch(saveError => console.error("Could not save failed response:", saveError));
       } finally {
         await response.finish();
         await lease.release();

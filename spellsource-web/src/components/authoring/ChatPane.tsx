@@ -1,3 +1,5 @@
+import {ArtworkApproval} from "./ArtworkApproval";
+import {isFollowUp, type FollowUp} from "../../lib/authoring-follow-up";
 import {AttachCastFrame,CritiqueCast} from "./EffectReview";
 import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
@@ -506,6 +508,11 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   );
 
   const conversations = useConversationHistory();
+  const refresh = conversations?.refresh;
+  // The server names new chats before returning the first stream ID.
+  useEffect(() => activeResponse.subscribe?.(() => {
+    if (activeResponse.getStreamId() && !history.messages.length) void refresh?.();
+  }), [activeResponse, history.messages.length, refresh]);
   const runtime = useChatRuntime({ transport, canResume: true, messages: history.messages, onFinish: () => { void conversations?.refresh(); window.dispatchEvent(new Event("spellsource-artifacts-updated")); }, adapters: { attachments: imageAttachments } });
 
   const callbacksValue = useMemo<ChatToolCallbacks>(
@@ -557,20 +564,108 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
             {widget}
           </ThreadPrimitive.Viewport>
 
-          <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}>
-            <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />
-            <ComposerPrimitive.Input data-workshop-composer placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message" />
-            <div className={navigation.composerActions}>
-              {tools}
-              <ComposerPrimitive.AddAttachment aria-label="Attach file" title="Attach image or document"><FiImage /></ComposerPrimitive.AddAttachment>
-              <SendOrStop threadId={threadId} />
-            </div>
-          </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>
+          <ConversationComposer threadId={threadId} activeResponse={activeResponse} tools={tools} />
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
     </ChatToolCallbacksContext.Provider>
   );
 };
+
+function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPaneProps,"threadId"|"tools"> & {
+  activeResponse: ReturnType<typeof activeResponseStorage>
+}) {
+  const aui = useAui();
+  const running = useAuiState(s => s.thread.isRunning);
+  const text = useAuiState(s => s.composer.text);
+  const files = useAuiState(s => s.composer.attachments.length);
+  const [pending, setPending] = useState<Array<FollowUp & {messageId: string}>>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const activeId = React.useSyncExternalStore(activeResponse.subscribe!, activeResponse.getStreamId, () => null);
+  const version = useRef(0);
+  const attempt = useRef<FollowUp | null>(null);
+  const endpoint = "/api/authoring/chat-queue";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = async () => {
+      const current = version.current;
+      try {
+        const res = await fetch(endpoint + "?" + new URLSearchParams({threadId}), {signal: controller.signal});
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!controller.signal.aborted && current === version.current && Array.isArray(data.pending)) setPending(data.pending);
+      } catch { /* Keep pending messages visible during a reconnect. */ }
+    };
+    void refresh();
+    const timer = running ? setInterval(refresh, 2000) : undefined;
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [threadId, running]);
+
+  async function update(mode: FollowUp["mode"] | "remove" | "restore", row?: FollowUp) {
+    if (busy) return;
+    if (!row && (!text.trim() || files)) return;
+    const sending = mode === "steer" || mode === "queue";
+    if (sending && !activeId) { setError("Waiting for the response to start. Try again in a moment."); return; }
+    if (sending && (attempt.current?.text !== text || attempt.current.mode !== mode)) {
+      attempt.current = {id: crypto.randomUUID(), mode, text};
+    }
+    const item = row ?? attempt.current!;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(endpoint, {
+        method: sending ? "POST" : "DELETE",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({threadId, ...(sending ? {...item, messageId: activeResponse.getStreamId()} : {id:item.id})}),
+      });
+      const data = await res.json();
+      if (!res.ok) { setError(data.error ?? "Could not update the queue."); return; }
+      version.current++;
+      setPending(data.pending);
+      const composer = aui.composer();
+      if (sending) {
+        attempt.current = null;
+        if (composer.getState().text === item.text) composer.setText("");
+      } else if (mode === "restore") {
+        composer.setText([composer.getState().text, item.text].filter(Boolean).join("\n"));
+      }
+    } catch { setError("Could not update the queue. Try again."); }
+    finally { setBusy(false); }
+  }
+
+  return <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}
+    onSubmitCapture={e => { if (running) { e.preventDefault(); e.stopPropagation(); void update("steer"); } }}>
+    {pending.length > 0 && <div className={studio.pendingMessages} aria-live="polite">
+      {pending.map(item => <div key={item.id} data-queue-id={item.id}>
+        <strong>{!running || item.messageId !== activeId ? "Paused" : item.mode === "steer" ? "Steering" : "Queued"}</strong>
+        <span title={item.text}>{item.text}</span>
+        {(!running || item.messageId !== activeId) && <button type="button" disabled={busy} onClick={() => void update("restore", item)}>Edit</button>}
+        <button type="button" aria-label="Remove message" disabled={busy} onClick={() => void update("remove", item)}><FiX /></button>
+      </div>)}
+    </div>}
+    {error && <div role="alert">{error}</div>}
+    <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />
+    {running && files > 0 && <small>Send attachments when the response finishes.</small>}
+    <ComposerPrimitive.Input data-workshop-composer placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message"
+      onKeyDownCapture={e => {
+        if (running && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          void update(e.ctrlKey || e.metaKey ? "queue" : "steer");
+        }
+      }} />
+    <div className={navigation.composerActions}>
+      {tools}
+      <ComposerPrimitive.AddAttachment aria-label="Attach file" title="Attach image or document"><FiImage /></ComposerPrimitive.AddAttachment>
+      {running && Boolean(text.trim()) && !files && <div className={studio.sendModes}>
+        <button type="button" disabled={busy} title="Send after this turn (Ctrl+Enter)" onClick={() => void update("queue")}>Queue</button>
+        <button type="button" disabled={busy} title="Send at the next tool boundary (Enter)" onClick={() => void update("steer")}>Steer</button>
+      </div>}
+      <SendOrStop threadId={threadId} />
+    </div>
+  </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>;
+}
 
 /** A response belongs to the server, so stopping it here stops it in every tab. */
 function SendOrStop({threadId}: {threadId: string}) {
@@ -655,6 +750,8 @@ const conversationMessageComponents = {
       <MessagePrimitive.GroupedParts groupBy={groupAssistantParts} indicator="never">
         {({part}) => {
           switch (part.type) {
+            case "data": return part.name === "followUp" && isFollowUp(part.data)
+              ? <div className={studio.followUp} data-follow-up-id={part.data.id}>{part.data.text}</div> : null;
             case "group-steps": return <ThinkingSteps indices={part.indices} />;
             case "text": return <AssistantText text={part.text} />;
             case "tool-call": return <>
@@ -666,6 +763,7 @@ const conversationMessageComponents = {
           }
         }}
       </MessagePrimitive.GroupedParts>
+      <ArtworkApproval />
       <WaitingForResponse />
       <ResponseOutcome />
     </MessagePrimitive.Root>

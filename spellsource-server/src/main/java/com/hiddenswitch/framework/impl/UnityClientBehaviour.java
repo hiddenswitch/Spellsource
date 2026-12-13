@@ -23,14 +23,12 @@ import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.events.DestroyWillQueue;
 import net.demilich.metastone.game.events.Notification;
-import net.demilich.metastone.game.events.TouchingNotification;
 import net.demilich.metastone.game.events.TriggerFired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
@@ -53,8 +51,7 @@ import static net.demilich.metastone.game.GameContext.PLAYER_2;
 public class UnityClientBehaviour implements Behaviour {
 	public static final int MAX_POWER_HISTORY_SIZE = 10;
 	private static final Logger LOGGER = LoggerFactory.getLogger(UnityClientBehaviour.class);
-	private final Queue<ServerToClientMessage.Builder> messageBuffer = new ConcurrentLinkedQueue<>();
-	private final AtomicInteger eventCounter = new AtomicInteger();
+	private final UnityGameMessages messages;
 	private final AtomicInteger callbackIdCounter = new AtomicInteger();
 	private final Deque<GameplayRequest<?>> requests = new ConcurrentLinkedDeque<>();
 	private final String userId;
@@ -62,7 +59,6 @@ public class UnityClientBehaviour implements Behaviour {
 	private final long noActivityTimeout;
 	private final Lock requestsLock = new ReentrantLock();
 	private final ServerGameContext server;
-	private final Deque<GameEvent> powerHistory = new ArrayDeque<>();
 	private final AtomicBoolean elapsed = new AtomicBoolean(false);
 	private final AtomicBoolean conceded = new AtomicBoolean(false);
 	private Vertx vertx;
@@ -73,7 +69,6 @@ public class UnityClientBehaviour implements Behaviour {
 	private volatile Future<Void> lastWriteFuture = Future.succeededFuture();
 	private volatile GameState lastStateSent;
 	private volatile GameOver gameOver;
-	private volatile boolean needsPowerHistory;
 
 	public UnityClientBehaviour(ServerGameContext server,
 	                            String userId,
@@ -85,7 +80,24 @@ public class UnityClientBehaviour implements Behaviour {
 		this.userId = userId;
 		this.playerId = playerId;
 		this.server = server;
+		this.messages = new UnityGameMessages(playerId, frame -> {
+			if (frame.hasGameOver()) gameOver = frame.getGameOver();
+			sendMessage(frame);
+		}, this::visibleEntities);
 		this.noActivityTimeout = noActivityTimeout;
+	}
+
+	UnityClientBehaviour(ServerGameContext server, String userId, int playerId,
+			Consumer<ServerToClientMessage.Builder> writer) {
+		this.server = server;
+		this.userId = userId;
+		this.playerId = playerId;
+		this.noActivityTimeout = 0;
+		this.messages = new UnityGameMessages(playerId, writer);
+	}
+
+	UnityGameMessages messages() {
+		return messages;
 	}
 
 	public void start(Vertx vertx) {
@@ -109,10 +121,7 @@ public class UnityClientBehaviour implements Behaviour {
 		}
 		cancelActivity();
 		requests.clear();
-		messageBuffer.clear();
-		synchronized (powerHistory) {
-			powerHistory.clear();
-		}
+		messages.clear();
 		lastStateSent = null;
 		var futures = new ArrayList<Future<?>>(2);
 		if (consumer != null) {
@@ -359,24 +368,7 @@ public class UnityClientBehaviour implements Behaviour {
 	@Override
 	public void onGameOver(GameContext context, int playerId, int winningPlayerId) {
 		cancelActivity();
-		flush();
-		var state = context.getGameStateCopy();
-		var winner = context.getWinner();
-		var gameState = getClientGameState(this.playerId, state);
-		var gameOverBuilder = GameOver.newBuilder();
-		if (winner == null) {
-			gameOverBuilder.setLocalPlayerWon(false);
-		} else {
-			gameOverBuilder.setLocalPlayerWon(winner.getId() == this.playerId)
-					.setWinningPlayerId(winner.getId());
-		}
-		gameOver = gameOverBuilder.build();
-
-		sendMessage(ServerToClientMessage.newBuilder()
-				.setMessageType(MessageType.ON_GAME_END)
-				.setChanges(visibleEntities(state))
-				.setGameState(gameState)
-				.setGameOver(gameOver));
+		messages.onGameOver(context.getGameStateCopy(), context.getWinner());
 	}
 
 	private void sendMessage(ServerToClientMessage.Builder message) {
@@ -404,40 +396,7 @@ public class UnityClientBehaviour implements Behaviour {
 	}
 
 	public void sendNotification(Notification event, GameState gameState) {
-		if (event instanceof TouchingNotification touchingNotification) {
-			var id = touchingNotification.getEntityReference().getId();
-			var event1 = GameEvent.newBuilder()
-					.setEventType(touchingNotification.isTouched() ? GameEventType.ENTITY_TOUCHED : GameEventType.ENTITY_UNTOUCHED);
-			if (touchingNotification.isTouched()) {
-				event1.setEntityTouched(id);
-			} else {
-				event1.setEntityUntouched(id);
-			}
-			sendMessage(ServerToClientMessage.newBuilder()
-					.setMessageType(MessageType.TOUCH)
-					.setEvent(event1.build()));
-			return;
-		}
-
-		var workingContext = GameContext.fromState(gameState);
-		var message = ServerToClientMessage.newBuilder()
-				.setMessageType(MessageType.ON_GAME_EVENT)
-				.setChanges(visibleEntities(gameState))
-				.setGameState(getClientGameState(playerId, workingContext));
-		var messageEvent = toClientEvent(workingContext, event, playerId);
-		if (event.isPowerHistory()) {
-			messageEvent.setId(eventCounter.getAndIncrement());
-			var build = messageEvent.build();
-			synchronized (powerHistory) {
-				if (powerHistory.size() >= MAX_POWER_HISTORY_SIZE) {
-					powerHistory.pop();
-				}
-				powerHistory.add(build);
-			}
-		}
-
-		message.setEvent(messageEvent);
-		messageBuffer.offer(message);
+		messages.sendNotification(event, gameState);
 	}
 
 	static GameEvent.Builder toClientEvent(GameContext workingContext, Notification event, int playerId) {
@@ -496,41 +455,19 @@ public class UnityClientBehaviour implements Behaviour {
 	}
 
 	public void onConnectionStarted(Player activePlayer) {
-		needsPowerHistory = true;
+		messages.onConnectionStarted();
 	}
 
 	public void onUpdate(GameState state) {
-		flush();
-		var gameState = getClientGameState(playerId, state);
-		if (needsPowerHistory) {
-			synchronized (powerHistory) {
-				gameState.addAllPowerHistory(powerHistory);
-			}
-			gameState.setHasPowerHistory(true);
-			needsPowerHistory = false;
-		}
-		sendMessage(ServerToClientMessage.newBuilder()
-				.setMessageType(MessageType.ON_UPDATE)
-				.setChanges(visibleEntities(state))
-				.setGameState(gameState));
+		messages.onUpdate(state);
 	}
 
 	public void onRequestAction(String id, GameState state, List<GameAction> availableActions) {
-		flush();
-		for (var i = 0; i < availableActions.size(); i++) {
-			availableActions.get(i).setId(i);
-		}
-		var workingContext = GameContext.fromState(state);
-		sendMessage(ServerToClientMessage.newBuilder()
-				.setId(id)
-				.setMessageType(MessageType.ON_REQUEST_ACTION)
-				.setChanges(visibleEntities(state))
-				.setGameState(getClientGameState(playerId, workingContext))
-				.setActions(ModelConversions.getClientActions(workingContext, availableActions, playerId)));
+		messages.onRequestAction(id, state, availableActions);
 	}
 
 	public void onMulligan(String id, GameState state, List<Card> cards, int playerId) {
-		flush();
+		messages.flush();
 		var simulatedContext = GameContext.fromState(state);
 		sendMessage(ServerToClientMessage.newBuilder()
 				.setId(id)
@@ -552,7 +489,7 @@ public class UnityClientBehaviour implements Behaviour {
 	}
 
 	public void lastEvent() {
-		flush();
+		messages.flush();
 	}
 
 	public int getPlayerId() {
@@ -561,12 +498,6 @@ public class UnityClientBehaviour implements Behaviour {
 
 	public String getUserId() {
 		return userId;
-	}
-
-	private void flush() {
-		while (!messageBuffer.isEmpty()) {
-			sendMessage(messageBuffer.poll());
-		}
 	}
 
 	private EntityChangeSet visibleEntities(GameState current) {

@@ -11,5 +11,6 @@ describe("card preview stats", () => {
     expect(cardStats({ type: "SPELL" })).toBeUndefined();
     expect(cardStats({ type: "SPELL", baseAttack: 0, baseHp: 0 })).toBeUndefined();
     expect(cardStats({ type: "HERO_POWER", baseAttack: 0 })).toBeUndefined();
+    expect(cardStats({ type: "CLASS", baseAttack: 0, baseHp: 0 })).toBeUndefined();
   });
 });
