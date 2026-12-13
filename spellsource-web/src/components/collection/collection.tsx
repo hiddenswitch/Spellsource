@@ -1,306 +1,228 @@
-import { cardStats } from "../../lib/card-stats";
 import { useQuery } from "@apollo/client/react";
-import { useSession } from "next-auth/react";
-import React, { FunctionComponent, useEffect, useMemo, useState } from "react";
-import { CardType } from "../../__generated__/spellsource-game";
-import { CollectionCardsOrderBy, GetCatalogueCardsDocument } from "../../__generated__/client";
-import CardDisplay, { CardDef } from "./card-display";
-import { Dropdown, Form, Table } from "react-bootstrap";
-import { Button } from "../typed-bootstrap";
-import { toTitleCaseCorrected } from "../../lib/blockly-spellsource-utils";
-import { clamp } from "lodash";
-import DropdownToggle from "react-bootstrap/DropdownToggle";
-import DropdownItem from "react-bootstrap/DropdownItem";
-import DropdownMenu from "react-bootstrap/DropdownMenu";
-import { useParam, useParamArray, useParamBool, useParamInt } from "../../lib/routing";
-import { useRouter } from "next/router";
-import { useDebounce } from "react-use";
 import Link from "next/link";
+import { useRouter } from "next/router";
+import React, { useEffect, useMemo, useState } from "react";
+import { Dropdown } from "react-bootstrap";
 import { useDrag, useDrop } from "react-dnd";
+import { useDebounce } from "react-use";
+import { CollectionCardsOrderBy, GetCatalogueCardsDocument } from "../../__generated__/client";
+import { CardType } from "../../__generated__/spellsource-game";
+import { toTitleCaseCorrected } from "../../lib/blockly-spellsource-utils";
+import { cardStats } from "../../lib/card-stats";
 import { CatalogueEntry, filterCatalogue } from "../../lib/collection-catalogue";
-import * as publicStyles from "../public-site-layout.module.scss";
+import { useParam, useParamArray, useParamBool, useParamInt } from "../../lib/routing";
+import * as styles from "../public-site-layout.module.scss";
+import CardDisplay from "./card-display";
 
-const ShowCardTypes: CardType[] = ["MINION", "SPELL", "WEAPON", "HERO", "HERO_POWER", "CLASS"];
-const DefaultShowCardTypes: CardType[] = ["MINION", "SPELL", "WEAPON"];
-const defaultLimit = 25;
-const limitOptions = [25, 50, 100];
-
+const types: CardType[] = ["MINION", "SPELL", "WEAPON", "HERO", "HERO_POWER", "CLASS"];
+const defaults = types.slice(0, 3);
+const limits = [25, 50, 100];
 const orderings = {
-  COST_ASC: "Lowest Cost",
-  COST_DESC: "Highest Cost",
-  NAME_ASC: "Name A-Z",
-  NAME_DESC: "Name Z-A",
-  LAST_MODIFIED_DESC: "Recently Changed",
+  COST_ASC: "Lowest cost",
+  COST_DESC: "Highest cost",
+  NAME_ASC: "Name A–Z",
+  NAME_DESC: "Name Z–A",
+  LAST_MODIFIED_DESC: "Recently changed",
   TYPE_ASC: "Type",
-} as Record<CollectionCardsOrderBy, string>;
+};
 
-export const textDecorationStyle = (heroClass: string | null | undefined, classColors: Record<string, string | undefined>) => ({
+export const textDecorationStyle = (heroClass: string | null | undefined, colors: Record<string, string | undefined>) => ({
   textDecorationLine: "underline",
-  textDecorationColor: heroClass && heroClass in classColors ? classColors[heroClass!] : "rgba(136, 136, 136, .75)",
+  textDecorationColor: heroClass && colors[heroClass] || "#aaa",
 });
-
-const CardRow: FunctionComponent<{
-  card: CatalogueEntry;
-  collection: CollectionProps;
-}> = ({ card, collection }) => {
-  const cardScript = card.cardScript as CardDef;
-
-  const { classes, setHeroClass, classColors, addToDeck } = collection;
-
-  const [, dragRef, _] = useDrag({
-    type: "collection-card",
-    item: { id: cardScript.id },
-    canDrag: () => !!collection.addToDeck,
-  });
-
-  return (
-    <tr ref={dragRef as any} onClick={() => addToDeck?.(cardScript.id)} style={{ cursor: addToDeck ? "pointer" : "initial" }}>
-      <td>{cardScript.baseManaCost ?? 0}</td>
-      <td>{cardScript.name}</td>
-      <td
-        onClick={() => setHeroClass(cardScript.heroClass)}
-        style={{
-          cursor: "pointer",
-          ...textDecorationStyle(cardScript.heroClass, classColors),
-        }}
-      >
-        {classes[cardScript.heroClass] ?? "Any"}
-      </td>
-      <td>{toTitleCaseCorrected(cardScript.type)}</td>
-      <td>{cardStats(cardScript)?.join("/") ?? "n/a"}</td>
-      <td>{cardScript.description?.replaceAll(new RegExp("[$#\\[\\]]", "g"), "") ?? ""}</td>
-      <td>
-        <Link href={`/card-editor?card=${encodeURIComponent(card.id!)}`} target={"_blank"}>
-          {!collection.user ? "View" : card.createdBy === collection.user ? "Edit" : "Edit Copy"}
-        </Link>
-      </td>
-    </tr>
-  );
-};
-
-const CardTile: FunctionComponent<{ card: CatalogueEntry; collection: CollectionProps }> = ({ card, collection }) => {
-  const cardScript = card.cardScript as CardDef;
-  const url = `/cards/${encodeURIComponent(card.id)}`;
-  return (
-    <article className={publicStyles.collectionTile}>
-      {collection.addToDeck ? (
-        <button type="button" onClick={() => collection.addToDeck?.(card.id)} aria-label={`Add ${cardScript.name} to deck`}>
-          <CardDisplay {...cardScript} />
-        </button>
-      ) : <Link href={url}><CardDisplay {...cardScript} /></Link>}
-      {collection.user && <Link href={`/card-editor?card=${encodeURIComponent(card.id)}`}>
-        {card.createdBy === collection.user ? "Edit card" : "Edit copy"}
-      </Link>}
-    </article>
-  );
-};
 
 interface CollectionProps {
   classes: Record<string, string>;
   classColors: Record<string, string>;
   heroClass: string;
-  setHeroClass: (heroClass: string) => void;
   offset: number;
-  setOffset: (offset: number) => void;
   mainHeroClass?: string | null;
   addToDeck?: (id: string) => void;
   removeFromDeck?: (id: string) => void;
   user?: string;
 }
 
-const Collection: FunctionComponent<CollectionProps> = (props) => {
-  const { classes, heroClass, setHeroClass, offset, setOffset, mainHeroClass, addToDeck, removeFromDeck } = props;
-  const { data: session } = useSession();
-
-
-  const router = useRouter();
-  const user = session?.token?.sub;
-
-  const [search, setSearch] = useParam(router, "search");
-  const [cardTypes, setCardTypes] = useParamArray<CardType>(router, "cardType", DefaultShowCardTypes);
-  const [orderBy, setOrderBy] = useParam<CollectionCardsOrderBy>(router, "orderBy", "COST_ASC");
-  const [uncollectible, setUncollectible] = useParamBool(router, "uncollectible", false);
-  const [ownOnly, setOwnOnly] = useParamBool(router, "ownOnly", false);
-  const [limit, setLimit] = useParamInt(router, "limit", defaultLimit);
-  const [view, setView] = useParam<"cards" | "table">(router, "view");
-  const activeView = view === "table" ? "table" : "cards";
-
-  const [searchVisual, setSearchVisual] = useState(search);
-
-  const [_, cancelDebounce] = useDebounce(() => setSearch(searchVisual), 500, [searchVisual]);
-
-  const getCards = useQuery(GetCatalogueCardsDocument);
-  const filteredCards = useMemo(() => filterCatalogue(getCards.data?.catalogueCards ?? [], {
-    types: cardTypes, heroClass, mainHeroClass, search, uncollectible, ownOnly, user, orderBy,
-  }), [getCards.data, cardTypes, heroClass, mainHeroClass, search, uncollectible, ownOnly, user, orderBy]);
-  const total = filteredCards.length;
-  const pageLimit = limitOptions.includes(limit) ? limit : defaultLimit;
-  const pageOffset = Math.max(0, Math.min(offset, Math.max(0, total - 1)));
-  const cards = filteredCards.slice(pageOffset, pageOffset + pageLimit);
-
-  const showing = Math.min(pageLimit, cards.length);
-
-  const changeOffset = (delta: number = 0) => {
-    if (getCards.data) {
-      const newOffset = clamp(pageOffset + delta, 0, Math.max(0, total - pageLimit));
-      setOffset(newOffset);
-    }
-  };
-
-  useEffect(() => {
-    if (offset < 0 || offset >= total && offset !== 0) setOffset(0);
-  }, [total, offset]);
-
-  const [, collectionDrop] = useDrop({
-    accept: ["deck-card"],
-    drop: (item: object) => {
-      if ("id" in item && typeof item["id"] === "string") {
-        removeFromDeck?.(item["id"]);
-      }
-    },
+function CardResult({ card, collection, table, chooseClass }: {
+  card: CatalogueEntry;
+  collection: CollectionProps;
+  table: boolean;
+  chooseClass: (value: string) => void;
+}) {
+  const { user, addToDeck, classes, classColors } = collection;
+  const { cardScript: data, id } = card;
+  const [, drag] = useDrag({
+    type: "collection-card",
+    item: { id },
+    canDrag: !!addToDeck,
   });
+  const details = "/cards/" + encodeURIComponent(id);
+  const edit = (user || table) && (
+    <Link href={"/card-editor?card=" + encodeURIComponent(id)} target="_blank" rel="noopener" onClick={event => event.stopPropagation()}>
+      {!user ? "View" : card.createdBy === user ? "Edit card" : "Edit copy"}
+    </Link>
+  );
+  const face = <CardDisplay {...data} />;
+  if (!table) {
+    return (
+      <article ref={node => { drag(node); }} className={styles.collectionTile}>
+        {addToDeck ? (
+          <button type="button" onClick={() => addToDeck(id)} aria-label={`Add ${data.name} to deck`}>{face}</button>
+        ) : <Link href={details} prefetch={false}>{face}</Link>}
+        {edit}
+      </article>
+    );
+  }
 
   return (
-    <div ref={collectionDrop as any} className={"h-100"}>
-      <div id={"Top Bar"} className={`${publicStyles.collectionToolbar} d-flex flex-row flex-wrap gap-2 align-items-center`}>
-        <Form
-          role={"search"}
-          onSubmit={(event) => {
-            event.preventDefault();
-            cancelDebounce();
-            setSearch(searchVisual);
-          }}
-          className={"flex-grow-1"}
-        >
-          <Form.Control aria-label={"Search collection cards"} placeholder={"Search"} value={searchVisual} onChange={(event) => setSearchVisual(event.target.value)} />
-        </Form>
-        <Dropdown>
-          <DropdownToggle variant={"light"} disabled={!getCards.data}>
-            Per Page
-          </DropdownToggle>
-          <DropdownMenu>
-            <div className={"d-flex flex-column gap-1"}>
-              {limitOptions.map((value, i) => (
-                <DropdownItem key={i} as={Button} active={limit === value} onClick={() => setLimit(value)}>
-                  {value}
-                </DropdownItem>
-              ))}
-            </div>
-          </DropdownMenu>
-        </Dropdown>
-        <Button disabled={!getCards.data || offset <= 0} variant={"secondary"} onClick={() => changeOffset(-pageLimit)}>
-          Prev
-        </Button>
-        <div className={"mb-1 text-center user-select-none"} aria-live={"polite"}>
-          {cards?.length ? pageOffset + 1 : "0"}-{cards?.length ? pageOffset + showing : "0"} of {cards?.length ? total : "0"}
+    <tr ref={node => { drag(node); }} data-editable={!!addToDeck || undefined} onClick={() => addToDeck?.(id)}>
+      <td><span aria-label={`${data.baseManaCost ?? 0} mana`}>{data.baseManaCost ?? 0}</span></td>
+      <th scope="row">
+        {addToDeck ? (
+          <button type="button" aria-label={`Add ${data.name} to deck`}>{data.name}</button>
+        ) : <Link href={details} prefetch={false}>{data.name}</Link>}
+      </th>
+      <td>
+        <button type="button" style={textDecorationStyle(data.heroClass, classColors)}
+          onClick={event => { event.stopPropagation(); chooseClass(data.heroClass || "ANY"); }}>
+          {classes[data.heroClass] ?? "Any"}
+        </button>
+      </td>
+      <td>{toTitleCaseCorrected(data.type)}</td>
+      <td>{cardStats(data)?.join("/") ?? "—"}</td>
+      <td>{data.description?.replace(/[$#\[\]]/g, "")}</td>
+      <td>{edit}</td>
+    </tr>
+  );
+}
+
+export default function Collection(props: CollectionProps) {
+  const { classes, heroClass, offset, mainHeroClass, removeFromDeck, user } = props;
+  const router = useRouter();
+  const [search] = useParam(router, "search");
+  const [cardTypes] = useParamArray<CardType>(router, "cardType", defaults);
+  const [orderBy] = useParam<CollectionCardsOrderBy>(router, "orderBy");
+  const [uncollectible] = useParamBool(router, "uncollectible");
+  const [ownOnly] = useParamBool(router, "ownOnly");
+  const [limit] = useParamInt(router, "limit", limits[0]);
+  const [view] = useParam(router, "view");
+  const table = view === "table";
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [text, setText] = useState(search ?? "");
+  const getCards = useQuery(GetCatalogueCardsDocument);
+  const filtered = useMemo(() => filterCatalogue(getCards.data?.catalogueCards ?? [], {
+    types: cardTypes, heroClass, mainHeroClass, search, uncollectible, ownOnly: !!user && ownOnly, user, orderBy,
+  }), [getCards.data, cardTypes, heroClass, mainHeroClass, search, uncollectible, ownOnly, user, orderBy]);
+  const total = filtered.length;
+  const pageLimit = limits.includes(limit) ? limit : limits[0];
+  const start = offset >= 0 && offset < total ? offset : 0;
+  const cards = filtered.slice(start, start + pageLimit);
+
+  // Change the URL in one step so filtering on a later page always restarts at the first result.
+  const update = (changes: typeof router.query, resetPage = true) => {
+    const query: typeof router.query = { ...router.query, ...(resetPage ? { offset: undefined } : {}), ...changes };
+    for (const key in query) if (!query[key]) delete query[key];
+    void router.replace({ query }, undefined, { scroll: false, shallow: true });
+  };
+  useEffect(() => setText(search ?? ""), [search]);
+  const submit = () => { if (text !== (search ?? "")) update({ search: text }); };
+  const [, cancelSearch] = useDebounce(submit, 300, [text]);
+  const clear = () => {
+    cancelSearch();
+    setText("");
+    update({ heroClass: mainHeroClass ? "ALLOWED" : undefined, search: undefined, cardType: undefined,
+      uncollectible: undefined, ownOnly: undefined, orderBy: undefined });
+  };
+  const [, collectionDrop] = useDrop({
+    accept: "deck-card",
+    drop: ({ id }: { id: string }) => removeFromDeck?.(id),
+  });
+
+  const customTypes = defaults.length !== cardTypes.length || defaults.some(type => !cardTypes.includes(type));
+  const filteredView = customTypes || uncollectible || (user && ownOnly) || (orderBy && orderBy !== "COST_ASC")
+    || (heroClass || "") !== (mainHeroClass ? "ALLOWED" : "");
+  const pager = (
+    <div className={styles.collectionPager}>
+      <select aria-label="Cards per page" value={pageLimit} onChange={event => update({ limit: event.target.value })}>
+        {limits.map(value => <option key={value} value={value}>{value} / page</option>)}
+      </select>
+      <button type="button" aria-label="Prev" disabled={!start}
+        onClick={() => update({ offset: String(Math.max(start - pageLimit, 0)) }, false)}>‹</button>
+      <span aria-live="polite">{total ? start + 1 : 0}–{start + cards.length} of {total}</span>
+      <button type="button" aria-label="Next" disabled={start + pageLimit >= total}
+        onClick={() => update({ offset: String(start + pageLimit) }, false)}>›</button>
+    </div>
+  );
+
+  return (
+    <div ref={node => { collectionDrop(node); }}>
+      <div className={styles.collectionToolbar}>
+        <form role="search" onSubmit={event => { event.preventDefault(); cancelSearch(); submit(); }}>
+          <input type="search" aria-label="Search collection cards" placeholder="Search cards…" value={text}
+            onChange={event => setText(event.target.value)} />
+        </form>
+        <button className={styles.filterToggle} type="button" aria-expanded={filtersOpen} aria-controls="collection-filters"
+          onClick={() => setFiltersOpen(!filtersOpen)}>Filters{filteredView ? " •" : ""}</button>
+        <div className={styles.viewToggle} role="group" aria-label="Collection result view">
+          <button type="button" aria-pressed={!table} onClick={() => update({ view: "cards" }, false)}>Cards</button>
+          <button type="button" aria-pressed={table} onClick={() => update({ view: "table" }, false)}>Table</button>
         </div>
-        <Button disabled={!getCards.data || pageOffset >= total - pageLimit} variant={"secondary"} onClick={() => changeOffset(pageLimit)}>
-          Next
-        </Button>
-        <div className={"w-100 d-none d-lg-block"} />
-        <Dropdown>
-          <DropdownToggle style={{ minWidth: 100 }} disabled={!getCards.data}>
-            {heroClass ? classes[heroClass] || toTitleCaseCorrected(heroClass) : "Hero Class"}
-          </DropdownToggle>
-          <DropdownMenu>
-            <div className={"overflow-scroll d-flex flex-column gap-1"} style={{ maxHeight: "25rem" }}>
-              {mainHeroClass && (
-                <DropdownItem key={"Allowed"} as={Button} active={heroClass === "ALLOWED"} onClick={() => setHeroClass("ALLOWED")}>
-                  Allowed
-                </DropdownItem>
-              )}
-              <DropdownItem as={Button} type={"toggle"} active={!heroClass} onClick={() => setHeroClass("")}>
-                All
-              </DropdownItem>
-              <DropdownItem as={Button} type={"toggle"} active={heroClass === "ANY"} onClick={() => setHeroClass("ANY")}>
-                Any
-              </DropdownItem>
-              {Object.entries(classes).map(([classId, className]) => (
-                <DropdownItem key={classId} as={Button} active={heroClass === classId} onClick={() => setHeroClass(classId)}>
-                  {className}
-                </DropdownItem>
-              ))}
-            </div>
-          </DropdownMenu>
-        </Dropdown>
-        <Dropdown>
-          <DropdownToggle disabled={!getCards.data}>Card Types</DropdownToggle>
-          <DropdownMenu>
-            <div className={"d-flex flex-column gap-1"}>
-              <DropdownItem key={"All"} as={Button} active={!ShowCardTypes.find((type) => !cardTypes.includes(type))} onClick={() => setCardTypes(ShowCardTypes.find((type) => !cardTypes.includes(type)) ? ShowCardTypes : DefaultShowCardTypes)}>
-                All
-              </DropdownItem>
-              {ShowCardTypes.map((cardType) => (
-                <DropdownItem key={cardType} as={Button} active={cardTypes.includes(cardType)} onClick={() => setCardTypes(cardTypes.includes(cardType) ? cardTypes.filter((type) => type !== cardType) : [...cardTypes, cardType])}>
-                  {toTitleCaseCorrected(cardType)}
-                </DropdownItem>
-              ))}
-            </div>
-          </DropdownMenu>
-        </Dropdown>
-        <Dropdown>
-          <DropdownToggle disabled={!getCards.data}>Order By</DropdownToggle>
-          <DropdownMenu>
-            <div className={"d-flex flex-column gap-1"}>
-              {Object.entries(orderings).map(([order, name]) => (
-                <DropdownItem key={order} as={Button} active={orderBy === order} onClick={() => setOrderBy(order as CollectionCardsOrderBy)}>
-                  {name}
-                </DropdownItem>
-              ))}
-            </div>
-          </DropdownMenu>
-        </Dropdown>
-        <Button disabled={!getCards.data} variant={"light"} active={uncollectible} onClick={() => setUncollectible(!uncollectible)}>
-          {uncollectible ? "Uncollectible" : "Collectible"}
-        </Button>
-        <Button disabled={!getCards.data} variant={"light"} active={ownOnly} onClick={() => setOwnOnly(!ownOnly)}>
-          {ownOnly ? "Your Cards" : "All Cards"}
-        </Button>
-        <div className={`${publicStyles.viewToggle} d-flex gap-2 ms-auto`} aria-label="Collection result view">
-          <Button variant={activeView === "cards" ? "primary" : "light"} onClick={() => setView("cards")}>
-            Cards
-          </Button>
-          <Button variant={activeView === "table" ? "primary" : "light"} onClick={() => setView("table")}>
-            Table
-          </Button>
+        {pager}
+        <div id="collection-filters" className={styles.collectionFilters} data-expanded={filtersOpen}>
+          <select aria-label="Hero Class" value={heroClass || ""} onChange={event => update({ heroClass: event.target.value })}>
+            {mainHeroClass && <option value="ALLOWED">Allowed in deck</option>}
+            <option value="">All classes</option>
+            <option value="ANY">Any class only</option>
+            {Object.entries(classes).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <Dropdown autoClose="outside">
+            <Dropdown.Toggle variant="light">Card types · {cardTypes.length}</Dropdown.Toggle>
+            <Dropdown.Menu>
+              <button type="button" onClick={() => update({ cardType: cardTypes.length === types.length ? undefined : types })}>
+                {cardTypes.length === types.length ? "Default types" : "All types"}
+              </button>
+              {types.map(type => {
+                const checked = cardTypes.includes(type);
+                return (
+                  <label key={type}>
+                    <input type="checkbox" checked={checked} disabled={checked && cardTypes.length === 1}
+                      onChange={() => update({ cardType: checked ? cardTypes.filter(t => t !== type) : [...cardTypes, type] })} />
+                    {toTitleCaseCorrected(type)}
+                  </label>
+                );
+              })}
+            </Dropdown.Menu>
+          </Dropdown>
+          <select aria-label="Order By" value={orderBy || "COST_ASC"} onChange={event => update({ orderBy: event.target.value })}>
+            {Object.entries(orderings).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <select aria-label="Collectibility" value={String(uncollectible)} onChange={event => update({ uncollectible: event.target.value })}>
+            <option value="false">Collectible</option>
+            <option value="true">Uncollectible</option>
+          </select>
+          {user && <button type="button" aria-pressed={ownOnly} onClick={() => update({ ownOnly: String(!ownOnly) })}>Your cards</button>}
+          {(filteredView || search) && <button type="button" onClick={clear}>Reset</button>}
         </div>
       </div>
       {getCards.error ? (
-        <div role="alert" className={publicStyles.collectionLoading}>Unable to load cards. <Button onClick={() => void getCards.refetch()}>Retry</Button></div>
+        <div role="alert" className={styles.collectionLoading}>Unable to load cards. <button type="button" onClick={() => void getCards.refetch()}>Retry</button></div>
       ) : getCards.loading && !cards.length ? (
-        <div className={publicStyles.collectionLoading}>Loading cards...</div>
+        <div className={styles.collectionLoading}>Loading cards…</div>
       ) : !cards.length ? (
-        <div className={publicStyles.collectionLoading}>No cards match those filters.</div>
-      ) : activeView === "cards" ? (
-        <div className={publicStyles.collectionGrid}>
-          {cards.map((card) => (
-            <CardTile key={card!.id} card={card!} collection={props} />
-          ))}
-        </div>
+        <div className={styles.collectionLoading}>No cards match. <button type="button" onClick={clear}>Clear filters</button></div>
+      ) : table ? (
+        <table aria-label="Collection cards">
+          <thead>
+            <tr><th>Cost</th><th>Name</th><th>Class</th><th>Type</th><th>Stats</th><th>Description</th><th>Editor</th></tr>
+          </thead>
+          <tbody>
+            {cards.map(card => <CardResult key={card.id} card={card} collection={props} table chooseClass={value => update({ heroClass: value })} />)}
+          </tbody>
+        </table>
       ) : (
-        <div className={"w-100 overflow-scroll mt-2"}>
-          <Table striped={true} className={`border-top table-responsive ${addToDeck && "table-hover"}`}>
-            <thead>
-              <tr>
-                <th>Cost</th>
-                <th>Name</th>
-                <th>Class</th>
-                <th>Type</th>
-                <th>Stats</th>
-                <th>Description</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {cards.map((card) => (
-                <CardRow key={card!.id} card={card!} collection={props} />
-              ))}
-            </tbody>
-          </Table>
+        <div className={styles.collectionGrid}>
+          {cards.map(card => <CardResult key={card.id} card={card} collection={props} table={false} chooseClass={value => update({ heroClass: value })} />)}
         </div>
       )}
     </div>
   );
-};
-
-export default Collection;
+}
