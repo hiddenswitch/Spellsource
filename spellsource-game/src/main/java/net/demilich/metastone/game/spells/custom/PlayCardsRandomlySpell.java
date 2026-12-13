@@ -72,11 +72,23 @@ public class PlayCardsRandomlySpell extends Spell {
 
 		// Cards can only be selected to be played randomly once per invocation.
 		var selectedForRandomPlay = EnvironmentEntityList.getList(context, Environment.RANDOMLY_PLAYED_QUEUE);
-		var references = selectedForRandomPlay.getReferences(player);
-
-		// TODO: While invoking play cards randomly, should not play a play cards randomly. Use an environment stack.
+		// A nested cast sees the parent's selected card while that card is still resolving.
+		// Only the outer invocation may release selections, including those made by nested casts.
+		boolean outermost = selectedForRandomPlay.getReferences(player).isEmpty();
 		player.modifyAttribute(Attribute.RANDOM_CHOICES, 1);
+		try {
+			playSelectedCards(context, player, desc, source, target, cards, selectedForRandomPlay);
+		} finally {
+			if (outermost) {
+				selectedForRandomPlay.clear(player);
+			}
+			player.modifyAttribute(Attribute.RANDOM_CHOICES, -1);
+		}
+	}
 
+	private void playSelectedCards(GameContext context, Player player, SpellDesc desc, Entity source, Entity target,
+	                               CardList cards, EnvironmentEntityList selectedForRandomPlay) {
+		var references = selectedForRandomPlay.getReferences(player);
 		// Replay
 		for (int i = 0; i < cards.size(); i++) {
 			Card card = cards.get(i);
@@ -124,10 +136,6 @@ public class PlayCardsRandomlySpell extends Spell {
 				}
 			}
 		}
-
-		// Cards can be selected again
-		selectedForRandomPlay.clear(player);
-		player.modifyAttribute(Attribute.RANDOM_CHOICES, -1);
 	}
 
 	protected CardList getCards(GameContext context, Player player, SpellDesc desc, Entity source, Entity target) {
