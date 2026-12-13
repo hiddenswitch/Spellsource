@@ -25,7 +25,7 @@ it("a status poll racing private generation cannot send the image to public art 
 });
 
 it("sends finished pixels only to the owner sink and saves a reference in the receipt", async () => {
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", "base64");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=", "base64");
   const url = "/api/authoring/uploads?owner=" + owner + "&name=" + "a".repeat(64) + "-concept.png";
   (global.fetch as jest.Mock).mockResolvedValueOnce(Response.json({save:{images:[{filename:"concept.png"}]}}))
     .mockResolvedValueOnce(new Response(png));

@@ -21,7 +21,7 @@ async function exchange(subject:string): Promise<Credential> {
   if (typeof access_token!=="string" || !access_token || !/^bearer$/i.test(token_type) ||
       !Number.isFinite(expires_in) || expires_in<=0)
     throw new Error("Invalid image service credential.");
-  return {authorization:"Bearer "+access_token,expires:started+expires_in*1000};
+  return {authorization:"Bearer "+access_token,expires:started+Math.min(expires_in,300)*1000};
 }
 
 // Keep credentials in memory only. A renewed browser session has a different

@@ -145,10 +145,13 @@ export function withoutPngText(png: Buffer): Buffer {
   const kept = [png.subarray(0, 8)];
   for (let start = 8; start < png.length;) {
     const end = start + 12 + (start + 8 <= png.length ? png.readUInt32BE(start) : 0);
-    if (!["tEXt", "zTXt", "iTXt", "eXIf"].includes(png.toString("latin1", start + 4, start + 8))) kept.push(png.subarray(start, end));
+    if (end > png.length) throw new Error("Incomplete PNG");
+    const type = png.toString("latin1", start + 4, start + 8);
+    if (!["tEXt", "zTXt", "iTXt", "eXIf"].includes(type)) kept.push(png.subarray(start, end));
+    if (type === "IEND") return Buffer.concat(kept);
     start = end;
   }
-  return Buffer.concat(kept);
+  throw new Error("Missing PNG end");
 }
 
 let cached: { expires: number; catalogue: Promise<ComfyCatalogue> } | undefined;

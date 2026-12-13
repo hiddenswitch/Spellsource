@@ -807,7 +807,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		if (pngBytes.length > 4 * 1024 * 1024) {
 			return Future.failedFuture("Uploaded PNG exceeds 4 MiB limit");
 		}
-		return Environment.registerArtDurable(cardKey, pngBytes)
+		return Environment.registerArtDurable(cardKey, ComfyArtClient.withoutPngText(pngBytes))
 				.map(hash -> new AuthoringArtUploadPayload(hash, "/art/" + hash + ".png"));
 	}
 

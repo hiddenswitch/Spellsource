@@ -51,3 +51,12 @@ test("catalogue, submit, status and image reads all use only the exchanged crede
     expect(init.redirect).toBe("error");
   }
 });
+
+test("long-lived issuer credentials require a fresh exchange within five minutes", async () => {
+  jest.useFakeTimers();
+  global.fetch=jest.fn().mockResolvedValueOnce(Response.json({access_token:"session",expires_in:31536000,token_type:"Bearer"}))
+    .mockResolvedValueOnce(new Response(null,{status:401}));
+  await comfyHeaders("long-session");
+  jest.advanceTimersByTime(300000);
+  await expect(comfyHeaders("long-session")).rejects.toThrow("authorize");
+});

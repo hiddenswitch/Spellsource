@@ -94,6 +94,8 @@ it("a saved picture does not carry the workflow or its private references", asyn
   const tagged = Buffer.concat([plain.subarray(0, 33), chunk, plain.subarray(33)]);
   expect(withoutPngText(tagged).equals(withoutPngText(plain))).toBe(true);
   expect(withoutPngText(tagged).includes("private")).toBe(false);
+  expect(withoutPngText(Buffer.concat([tagged,text]))).toEqual(plain);
+  expect(() => withoutPngText(plain.subarray(0,33))).toThrow("Missing PNG end");
 });
 
 it("passes on what ComfyUI says is wrong without its traceback", async () => {
