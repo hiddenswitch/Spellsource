@@ -23,26 +23,28 @@ For hand drawing, edits or critique in Besprited, go directly to Stage 3. Keep t
 ## Ordered Tool-Call Sequence
 
 ### Stage 1: Craft In-Distribution `-cv3` Prompts (Zero Body Hex Spam!)
-Before calling `generate_card_art_variations` or `generate_card_set_art`, structure every `prompt` according to `references/cv3-caption-guide.md`:
+Before calling `generate_card_art_variations` or `generate_card_set_art`, write each `brief` using the [caption guide](references/cv3-caption-guide.md).
+For generated card illustrations, use a generation canvas of at least `512x512`. Keep the target native pixel grid unchanged through snap and cleanup. Avoid solid black outlines.
+
 1. **Zero `#RRGGBB` hex codes on body/material colors**:
    - Write all skin, armor, cloth, magic, and prop colors in vivid natural English (`seafoam-teal`, `warm honey-gold`, `deep plum-indigo`, `pale cream`, `bright scarlet`).
-   - Only **one** outline hex is allowed: `a 1-pixel #21215c purple-black outline around the whole silhouette and along its major seams`.
+   - Only **one** outline hex is allowed: `a 1-pixel #21215c deep indigo outline around the whole silhouette and along its major seams`.
 2. **Spellsource Core Anatomy & Craft**:
-   - Stocky 2.5–3-head proportions, pupil-less `1x2` dark vertical eye bars (unless another trained `-cv3` artist style such as Paul Robertson or Nolan Fabricius is explicitly requested), flat 3-step cel shading lit from the **top-left**, hard binary alpha, zero anti-aliasing or soft gradients, and ASCII `x` dimensions (`48x48-pixel sprite, drawn 384x384 px at 8x scale`).
+   - Stocky 2.5–3-head proportions, pupil-less `1x2` dark vertical eye bars (unless another trained `-cv3` artist style such as Paul Robertson or Nolan Fabricius is explicitly requested), flat 3-step cel shading lit from the **top-left**, hard binary alpha, zero anti-aliasing or soft gradients, and ASCII `x` dimensions (`64x64-pixel sprite, drawn 512x512 px at 8x scale`).
 3. **Projection & Background**:
-   - Use `three-quarter view` / `front-facing view` (`dimetricView: false`) for crisp card portraits, or `2:1 dimetric view` (`dimetricView: true`) when matching battlefield isometric projection.
+   - Use `view: "front-facing"` for portraits or `view: "2:1 dimetric"` for the battlefield. Describe a three-quarter pose in the brief.
 
 ### Stage 2: Generate Badged Variations & Reference Conditioning
 1. **Single Card Exploration**:
-   - Call `generate_card_art_variations` (`count: 2..4`). It dispatches `flux3-workflow.json` (`flux3-image-klein-int8-convrot` + `flux3-pixel-v56` LoRA + `qwen3vl_4b` + `PixelArtFixSprite` at `8x` scale), keeps proposals in private conversation history under variation badges (`A1..An`, `B1..Bn`).
+   - Call `generate_card_art_variations` (e.g. `batchSize: 2`). It dispatches `flux3-workflow.json` (`flux3-image-klein-int8-convrot` + `flux3-pixel-v56` LoRA + `qwen3vl_4b` + `PixelArtFixSprite` at `8x` scale), keeps proposals in private conversation history under variation badges (`A1..An`, `B1..Bn`).
    - For iterative pose/palette consistency, pass `referenceBadge` (e.g., `"A2"`) so ComfyUI `ReferenceMultiLatent` conditions on the prior sprite!
 2. **Multi-Card Set Cohesion**:
-   - Call `generate_card_set_art` with a shared `styleAnchor` (natural-English 3-step class color ramp + material motifs) so every card in a class or encounter shares visual DNA.
+   - Call `generate_card_set_art` with the same class color ramp and material motifs in each `cards[].brief` for consistency across the set.
 3. **Bind Chosen Badge to Card**:
    - Wait for the designer to request assignment and identify the destination. Use `upsert_cards` with `cards: [{ cardKey, assignBadgeOrArtHash: "A2" }]`. For an explicit request to save an image independently, call `save_generated_art` with its badge or private URL and filename.
 
 ### Stage 3: Pixel-Perfect `.aseprite` Layer, Outline & 50-PPU Pivot Edits
-For live drawing or critique, read [Drawing from references in Besprited](references/besprited-drawing.md). It adapts Derek Yu’s two pixel art tutorials to Spellsource, with runnable MCP examples for capture and paint.
+For live drawing or critique, read [Drawing from references in Besprited](references/besprited-drawing.md). It adapts Derek Yu’s two pixel art tutorials to Spellsource, with runnable MCP examples for capture and paint. For props, scenes or projected ground markings, use [1x1 pencil work and 2:1 dimetric construction](references/besprited-dimetric.md).
 
 With a single document open, call `edit_aseprite_asset` with `operation: "besprited_capture", cardKey: "active", opArguments: {}` before choosing source pixels. For critique alone, stop after inspection. For an edit, send one undoable `besprited_paint` batch at a time and check the returned viewport against the reference. Saving a layered document leaves the card assignment unchanged.
 

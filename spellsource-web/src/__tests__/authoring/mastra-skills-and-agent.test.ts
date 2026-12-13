@@ -90,6 +90,14 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     });
     expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
 
+    const skillName = "pixel-art-and-spell-vfx";
+    const art = await (skillTools.skill as any).execute({ name: skillName });
+    for (const path of ["references/besprited-drawing.md", "references/besprited-dimetric.md"]) {
+      expect(JSON.stringify(art)).toContain(`](${path})`);
+      const reference = await (skillTools.skill_read as any).execute({ skillName, path });
+      expect(JSON.stringify(reference)).toContain("besprited_paint");
+    }
+
     const refContent = await (skillTools.skill_read as any).execute({
       skillName: "new-hero-class",
       path: "references/class-triad-template.json",
@@ -338,25 +346,39 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     expect(refRead.result.contents[0].mimeType).toBe("application/json");
     expect(refRead.result.contents[0].text).toContain("hero_boss_furnace_king");
 
-    const drawingGuide = "spellsource://skills/pixel-art-and-spell-vfx/references/besprited-drawing.md";
-    expect(promptGet.result.messages[0].content.text).toContain(drawingGuide);
-    expect(uris).toContain(drawingGuide);
-    const guideRead = (await mcp.handlePayload({
-      jsonrpc: "2.0",
-      id: 10,
-      method: "resources/read",
-      params: { uri: drawingGuide },
-    })) as any;
-    const guide = guideRead.result.contents[0];
-    expect(guide.mimeType).toBe("text/markdown");
-    // Check the documented calls against both the public tool and the native editor contracts.
-    const calls = Array.from((guide.text as string).matchAll(/```json\s+([\s\S]*?)```/g), match => JSON.parse(match[1]));
-    const actions = calls.map(call => {
-      expect(call.name).toBe("edit_aseprite_asset");
-      const { operation, opArguments } = editAsepriteInputSchema.parse(call.arguments);
-      return editorActions.parse({ ...opArguments, action: operation.replace(/^besprited_/, "") }).action;
+    const readDrawingExamples = async (filename: string) => {
+      const uri = `spellsource://skills/pixel-art-and-spell-vfx/references/${filename}`;
+      expect(promptGet.result.messages[0].content.text).toContain(uri);
+      expect(uris).toContain(uri);
+      const guideRead = (await mcp.handlePayload({
+        jsonrpc: "2.0",
+        id: filename,
+        method: "resources/read",
+        params: { uri },
+      })) as any;
+      const guide = guideRead.result.contents[0];
+      expect(guide.mimeType).toBe("text/markdown");
+      // Check the documented calls against both the public tool and the native editor contracts.
+      return Array.from((guide.text as string).matchAll(/```json\s+([\s\S]*?)```/g), match => {
+        const call = JSON.parse(match[1]);
+        expect(call.name).toBe("edit_aseprite_asset");
+        const { operation, opArguments } = editAsepriteInputSchema.parse(call.arguments);
+        return editorActions.parse({ ...opArguments, action: operation.replace(/^besprited_/, "") });
+      });
+    };
+    const drawing = await readDrawingExamples("besprited-drawing.md");
+    expect(drawing.map(command => command.action)).toEqual(["capture", "paint"]);
+
+    const [edge] = await readDrawingExamples("besprited-dimetric.md");
+    if (edge.action !== "paint") throw new Error("Expected a paint example for the receding edge");
+    const { pixels } = edge;
+    expect(pixels.length).toBeGreaterThanOrEqual(4);
+    expect(pixels.length % 2).toBe(0);
+    pixels.forEach(({ x, y, rgba }, i) => {
+      expect(x).toBe(pixels[0].x + i);
+      expect(y).toBe(pixels[0].y + Math.floor(i / 2));
+      expect(rgba[3]).toBe(255);
     });
-    expect(actions).toEqual(["capture", "paint"]);
 
     const missingSkillRef = (await mcp.handlePayload({
       jsonrpc: "2.0",
