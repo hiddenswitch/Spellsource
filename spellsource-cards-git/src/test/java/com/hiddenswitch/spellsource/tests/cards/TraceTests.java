@@ -112,6 +112,11 @@ public class TraceTests extends TestBase {
 				GameContext context2 = trace.replayContext();
 				assertEquals(context1.getTurn(), context2.getTurn(),
 						() -> "Replay input for turn-count mismatch:\n" + trace.dump());
+				// A missing action can stop the replay on the same turn as the actual finish.
+				assertEquals(trace.getActions(), context2.getTrace().getActions(),
+						() -> "Replay action mismatch for seed " + trace.getSeed());
+				assertEquals(context1.getWinningPlayerId(), context2.getWinningPlayerId(),
+						() -> "Replay winner mismatch for seed " + trace.getSeed());
 			} catch (Exception | AssertionError failure) {
 				try {
 					var directory = Path.of("build", "test-results", "test", "failing-traces");

@@ -1,6 +1,7 @@
 package com.hiddenswitch.spellsource.tests.cards;
 
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
+import com.hiddenswitch.spellsource.rpc.Spellsource.RarityMessage.Rarity;
 import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.decks.FixedCardsDeckFormat;
 import net.demilich.metastone.game.cards.Card;
@@ -10,6 +11,8 @@ import net.demilich.metastone.game.spells.trigger.Opener;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -134,17 +137,32 @@ public class SpellsourceLegendaryAuditTests extends TestBase {
 			assertEquals(4, player.getHand().size());
 			assertEquals(4, player.getDeck().size());
 
-			for (Card c : player.getHand()) {
-				assertEquals(CardType.MINION, c.getCardType(), "Replaced hand card must be a unit (MINION): " + c.getCardId());
-				if (c.getDesc().getManaCostModifier() == null) {
-					assertEquals(Math.max(0, c.getBaseManaCost() - 1), costOf(context, player, c));
+			for (var zone : List.of(player.getHand(), player.getDeck())) {
+				for (Card card : zone) {
+					assertEquals(CardType.MINION, card.getCardType(), card.getCardId());
+					assertEquals(Rarity.LEGENDARY, card.getRarity(), card.getCardId());
+					// The discount is an enchantment. A unit's own cost calculation still applies.
+					int discount = card.hasAttribute(Attribute.CANT_GAIN_ENCHANTMENTS) ? 0 : 1;
+					assertEquals(Math.max(0, card.getManaCost(context, player) - discount),
+							costOf(context, player, card), card.getCardId());
 				}
 			}
-			for (Card c : player.getDeck()) {
-				assertEquals(CardType.MINION, c.getCardType(), "Replaced deck card must be a unit (MINION): " + c.getCardId());
-				if (c.getDesc().getManaCostModifier() == null) {
-					assertEquals(Math.max(0, c.getBaseManaCost() - 1), costOf(context, player, c));
-				}
+		});
+	}
+
+	@Test
+	public void testExploreTheEndlessSkiesCannotDiscountInvincible() {
+		runGym((context, player, opponent) -> {
+			context.setDeckFormat(new FixedCardsDeckFormat("minion_invincible"));
+			receiveCard(context, player, "spell_lunstone");
+			shuffleToDeck(context, player, "spell_lunstone");
+
+			playCard(context, player, "spell_explore_the_endless_skies");
+
+			for (var zone : List.of(player.getHand(), player.getDeck())) {
+				assertEquals(1, zone.size());
+				assertEquals("minion_invincible", zone.get(0).getCardId());
+				assertEquals(6, costOf(context, player, zone.get(0)));
 			}
 		});
 	}
