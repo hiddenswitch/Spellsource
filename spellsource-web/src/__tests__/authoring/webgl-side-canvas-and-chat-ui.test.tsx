@@ -108,7 +108,7 @@ jest.mock("@assistant-ui/react", () => {
   return {
     useAuiState: (select: (state: unknown) => unknown) => {
       const message = React.useContext(MessageCtx);
-      return select({thread: {isRunning: false}, message: {id: message?.id ?? "", content: message?.parts ?? []}});
+      return select({thread: {isRunning: false}, composer: {text: "", attachments: []}, message: {id: message?.id ?? "", content: message?.parts ?? []}});
     },
     groupPartByType: () => () => [],
     SimpleImageAttachmentAdapter: class {},
