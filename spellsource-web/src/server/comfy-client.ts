@@ -24,9 +24,6 @@ export type ComfyOutputs = Record<string, { images?: { filename: string; subfold
 /** ComfyUI refused the graph. The message names the nodes and inputs at fault. */
 export class ComfyRejection extends Error {}
 
-const timeout = (signal?: AbortSignal) =>
-  signal ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) : AbortSignal.timeout(REQUEST_MS);
-
 interface NodeErrors { [node: string]: { class_type?: string; errors?: { message?: string; details?: string }[] } }
 
 function rejection(body: { node_errors?: NodeErrors; extra_info?: { node_errors?: NodeErrors } }): string {
@@ -36,12 +33,61 @@ function rejection(body: { node_errors?: NodeErrors; extra_info?: { node_errors?
   return lines.length ? lines.slice(0, 12).join("\n") : "ComfyUI rejected the workflow.";
 }
 
+function connectTimeout(error: unknown): boolean {
+  return error instanceof TypeError && (error.cause as {code?: string} | undefined)?.code === "UND_ERR_CONNECT_TIMEOUT";
+}
+
+class ArtOffline extends Error {
+  constructor() { super("Workshop couldn't connect to the art service. Please try again shortly."); }
+}
+
+// /health checks the upstream ComfyUI frontend too. Wait for readiness without
+// submitting graphs, fetching private outputs or holding a stale credential.
+async function waitForGateway(signal?: AbortSignal) {
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    await pause(5_000, signal);
+    try {
+      const probe = AbortSignal.timeout(4_000);
+      const response = await fetch(comfyUrl + "/health", {
+        redirect: "error", cache: "no-store", signal: signal ? AbortSignal.any([signal, probe]) : probe,
+      });
+      await response.body?.cancel();
+      if (response.ok) return;
+    } catch {
+      signal?.throwIfAborted();
+    }
+  }
+  throw new ArtOffline();
+}
+
+// Only retry a connection timeout. A reset after sending a POST may mean the
+// gateway accepted it and the response was lost.
+async function artRequest(path: string, options: ComfyRequestOptions, init: RequestInit = {}) {
+  for (let attempt = 0; ; attempt++) {
+    options.signal?.throwIfAborted();
+    const headers = { ...init.headers, ...await comfyHeaders(options.accessToken) };
+    try {
+      const signal = AbortSignal.timeout(path === "/object_info" ? CATALOGUE_REQUEST_MS : REQUEST_MS);
+      return await fetch(comfyUrl + path, {
+        ...init, headers, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
+      });
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      if (!connectTimeout(error)) throw error;
+      if (attempt > 0) throw new ArtOffline();
+      console.warn("Workshop art connection timed out, waiting for gateway readiness", init.method ?? "GET");
+      options.onProgress?.({stage: "waiting"});
+      await waitForGateway(options.signal);
+    }
+  }
+}
+
 export async function submitComfyGraph(graph: ComfyGraph, options: ComfyRequestOptions = {}): Promise<string> {
-  const response = await fetch(comfyUrl + "/api/v1/prompts", {
-    method: "POST", redirect:"error",
-    headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async", ...await comfyHeaders(options.accessToken) },
+  const response = await artRequest("/api/v1/prompts", options, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async" },
     body: JSON.stringify(graph),
-    signal: timeout(options.signal),
   });
   if (response.status === 400) throw new ComfyRejection(rejection(await response.json().catch(() => ({}))));
   if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
@@ -52,7 +98,7 @@ export async function submitComfyGraph(graph: ComfyGraph, options: ComfyRequestO
 
 /** The outputs of a finished graph, or undefined while it waits or runs. */
 export async function readComfyOutputs(id: string, options: ComfyRequestOptions = {}): Promise<ComfyOutputs | undefined> {
-  const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, { redirect:"error", headers: await comfyHeaders(options.accessToken), signal: timeout(options.signal) });
+  const response = await artRequest(`/api/v1/prompts/${id}`, options);
   if (response.status === 204) return undefined;
   if (response.status === 404) throw new ComfyRejection("Art request expired");
   if (response.status === 500) throw new ComfyRejection("ComfyUI could not render this request");
@@ -138,7 +184,7 @@ export function pause(milliseconds: number, signal?: AbortSignal): Promise<void>
 
 export async function readComfyImage(file: { filename: string; subfolder?: string }, options: ComfyRequestOptions = {}): Promise<Buffer> {
   const query = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder ?? "", type: "output" });
-  const image = await fetch(`${comfyUrl}/view?${query}`, { redirect:"error", headers: await comfyHeaders(options.accessToken), signal: timeout(options.signal) });
+  const image = await artRequest(`/view?${query}`, options);
   if (!image.ok) throw new Error("Failed to retrieve generated sprite");
   return withoutPngText(Buffer.from(await image.arrayBuffer()));
 }
@@ -161,11 +207,11 @@ let cached: { expires: number; catalogue: Promise<ComfyCatalogue> } | undefined;
 
 async function readCatalogue(options: ComfyRequestOptions, attempts = 3): Promise<ComfyCatalogue> {
   try {
-    const response = await fetch(comfyUrl + "/object_info", { redirect:"error", headers: await comfyHeaders(options.accessToken), signal: AbortSignal.timeout(CATALOGUE_REQUEST_MS) });
+    const response = await artRequest("/object_info", options);
     if (!response.ok) throw new Error(`ComfyUI node list returned ${response.status}`);
     return await response.json();
   } catch (error) {
-    if (attempts <= 1) throw error;
+    if (error instanceof ArtOffline || options.signal?.aborted || attempts <= 1) throw error;
     return readCatalogue(options, attempts - 1);
   }
 }
