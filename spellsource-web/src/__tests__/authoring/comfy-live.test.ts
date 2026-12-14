@@ -20,8 +20,15 @@ async function run(name: string, workflow: ComfyGraph, outputs: ComfyOutput[], i
   result.pictures.forEach((picture, index) => fs.writeFileSync(`${out}/${name}-${index}.png`, picture.bytes));
   return result;
 }
-const starter = async (workflow: "flux3-pixel" | "ideogram-4" | "ideogram-4.6" | "ideogram-4.6-edit") =>
+const starter = async (workflow: "flux3-pixel" | "krea2-pixel" | "moss_image-s16-c1024" | "fibo2-s16-c1024" | "ideogram-4" | "ideogram-4.6" | "ideogram-4.6-edit") =>
   inspectComfy(await comfyCatalogue(), { workflow }) as unknown as { workflow: ComfyGraph; outputs: ComfyOutput[]; unavailable?: string[] };
+
+live.each(["krea2-pixel", "moss_image-s16-c1024", "fibo2-s16-c1024"] as const)("%s renders a native sprite", async name => {
+  const { workflow, outputs, unavailable } = await starter(name);
+  expect(unavailable).toBeUndefined();
+  const result = await run(name, workflow, outputs);
+  expect(result.pictures[0]).toMatchObject({kind: "pixel_art", width: 64, height: 64});
+}, 5400000);
 
 live("a starter sprite comes back at native size with its background removed", async () => {
   const { workflow, outputs, unavailable } = await starter("flux3-pixel");

@@ -1,18 +1,18 @@
 /** @jest-environment node */
 import sharp from "sharp";
-import { checkGraph, completeGraph, nodeAllowed, pixelReports, type ComfyCatalogue, type ComfyGraph } from "../../lib/comfy-graph";
+import { checkGraph, completeGraph, nodeAllowed, pixelAdapter, pixelReports, type ComfyCatalogue, type ComfyGraph } from "../../lib/comfy-graph";
 import { getPrompt } from "../../lib/art-prompt";
 import { comfyCatalogue, withoutPngText } from "../../server/comfy-client";
 import { comfyReference, inspectComfy, prepareComfyRun, runComfyGraph } from "../../server/authoring/comfy-tools";
 import fixture from "./fixtures/comfy-catalogue.json";
 
 const catalogue = fixture as unknown as ComfyCatalogue;
-const starter = (workflow: "flux3-pixel" | "ideogram-4" | "ideogram-4.6" | "ideogram-4.6-edit") =>
+const starter = (workflow: "flux3-pixel" | "krea2-pixel" | "moss_image-s16-c1024" | "fibo2-s16-c1024" | "ideogram-4" | "ideogram-4.6" | "ideogram-4.6-edit") =>
   inspectComfy(catalogue, { workflow }) as { workflow: ComfyGraph; outputs: Parameters<typeof checkGraph>[3]; unavailable?: string[] };
 const fetchBefore = global.fetch;
 afterEach(() => { global.fetch = fetchBefore; });
 
-it.each(["flux3-pixel", "ideogram-4", "ideogram-4.6", "ideogram-4.6-edit"] as const)("the %s starter runs on the installed nodes and models", name => {
+it.each(["flux3-pixel", "krea2-pixel", "moss_image-s16-c1024", "fibo2-s16-c1024", "ideogram-4", "ideogram-4.6", "ideogram-4.6-edit"] as const)("the %s starter runs on the installed nodes and models", name => {
   expect(starter(name).unavailable).toBeUndefined();
 });
 
@@ -34,8 +34,27 @@ it.each(["EvalPython_1_1", "LoadImageFromURL", "SaveImagesResponse", "SaveImage"
   expect(checkGraph(graph, catalogue, [], outputs).join("\n")).toMatch(new RegExp("extra: .*" + name));
 });
 
-it("pixel art must leave through the fixer", () => {
-  const { workflow } = starter("flux3-pixel");
+it.each(["moss_image-s16-c1024", "fibo2-s16-c1024"] as const)("%s uses its own adapter, scale and sampler", name => {
+  const { workflow } = starter(name);
+  const moss = name.startsWith("moss");
+  expect(pixelAdapter(workflow)).toEqual({modelUri: "models:/" + name + (moss ? "/42" : "/2"), scale: 16});
+  expect(workflow.latent.inputs).toMatchObject({width: 1024, height: 1024});
+  expect(workflow.native.inputs.scale).toBe(16);
+  expect(workflow[moss ? "guidance" : "guider"].inputs.model).toEqual(["adapter", 0]);
+  expect(workflow[moss ? "sample" : "sigmas"].inputs.steps).toBe(50);
+});
+
+it("Krea 2 samples through the CV2 adapter", () => {
+  const { workflow } = starter("krea2-pixel");
+  expect(workflow.adapter).toEqual({class_type: "LoraLoaderModelOnly", inputs: {
+    model: ["model", 0], lora_name: "krea2-s8-c512-cv2.safetensors", strength_model: 1,
+  }});
+  expect(workflow.sample.inputs.model).toEqual(["adapter", 0]);
+  expect(workflow.latent.inputs).toMatchObject({width: 512, height: 512});
+});
+
+it.each(["flux3-pixel", "krea2-pixel", "moss_image-s16-c1024", "fibo2-s16-c1024"] as const)("%s pixel art must leave through the fixer", name => {
+  const { workflow } = starter(name);
   const check = (kind: "pixel_art" | "concept_art", node: string, slot = 0) => checkGraph(workflow, catalogue, [], [{ kind, node, slot }]);
   expect(check("pixel_art", "native")).toEqual([]);
   expect(check("pixel_art", "native", 1).join()).toContain("native_image");

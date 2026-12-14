@@ -90,7 +90,9 @@
     "clip_name": [
      [
       "qwen3vl_4b_fp8_scaled.safetensors",
-      "qwen3vl_8b_int8_convrot.safetensors"
+      "qwen3vl_8b_int8_convrot.safetensors",
+      "qwen3.5_9b_bf16.safetensors",
+      "qwen3vl_4b_bf16.safetensors"
      ]
     ],
     "type": [
@@ -1009,7 +1011,10 @@
     "lora_name": [
      [
       "flux3-pixel-v56.safetensors",
-      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+      "krea2-s8-c512-cv2.safetensors",
+      "moss_image-s16-c1024.safetensors",
+      "fibo2-s16-c1024.safetensors"
      ],
      {
       "tooltip": "The name of the LoRA."
@@ -1060,7 +1065,10 @@
     "lora_name": [
      [
       "flux3-pixel-v56.safetensors",
-      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+      "krea2-s8-c512-cv2.safetensors",
+      "moss_image-s16-c1024.safetensors",
+      "fibo2-s16-c1024.safetensors"
      ]
     ],
     "strength_model": [
@@ -1722,7 +1730,7 @@
           "megapixels": [
            "FLOAT",
            {
-            "tooltip": "Target total megapixels (e.g., 1.0 \u2248 1024\u00d71024). Aspect ratio is preserved.",
+            "tooltip": "Target total megapixels (e.g., 1.0 ≈ 1024×1024). Aspect ratio is preserved.",
             "default": 1.0,
             "min": 0.01,
             "max": 16.0,
@@ -1847,7 +1855,7 @@
     "megapixels": [
      "FLOAT",
      {
-      "tooltip": "Target total megapixels. 1.0 MP \u2248 1024x1024 for square.",
+      "tooltip": "Target total megapixels. 1.0 MP ≈ 1024x1024 for square.",
       "default": 1.0,
       "min": 0.1,
       "max": 16.0,
@@ -2103,7 +2111,10 @@
       "flux3-image-klein-int8-convrot.safetensors",
       "ideogram4_int8_convrot.safetensors",
       "ideogram4_unconditional_int8_convrot.safetensors",
-      "ideogram_4.6_int8_convrot.safetensors"
+      "ideogram_4.6_int8_convrot.safetensors",
+      "krea2_turbo_int8_convrot.safetensors",
+      "moss_image_base_bf16.safetensors",
+      "fibo2_dev_bf16.safetensors"
      ]
     ],
     "weight_dtype": [
@@ -2230,7 +2241,9 @@
    "required": {
     "vae_name": [
      [
-      "flux2-vae.safetensors"
+      "flux2-vae.safetensors",
+      "qwen_image_vae.safetensors",
+      "flux2-vae_small.safetensors"
      ]
     ]
    }
@@ -2624,5 +2637,190 @@
   "display_name": "Pixel Art: Palette Decode (F5)",
   "description": "",
   "category": "pixel_art"
+ },
+ "EmptyLatentImage": {
+  "input": {
+   "required": {
+    "width": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 8,
+      "tooltip": "The width of the latent images in pixels."
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 8,
+      "tooltip": "The height of the latent images in pixels."
+     }
+    ],
+    "batch_size": [
+     "INT",
+     {
+      "default": 1,
+      "min": 1,
+      "max": 4096,
+      "tooltip": "The number of latent images in the batch."
+     }
+    ]
+   }
+  },
+  "output": [
+   "LATENT"
+  ],
+  "output_name": [
+   "LATENT"
+  ],
+  "display_name": "Empty Latent Image",
+  "description": "Create a new batch of empty latent images to be denoised via sampling.",
+  "python_module": "comfy.nodes.base_nodes",
+  "category": "model/latent",
+  "output_node": false
+ },
+ "CFGGuider": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL",
+     {}
+    ],
+    "positive": [
+     "CONDITIONING",
+     {}
+    ],
+    "negative": [
+     "CONDITIONING",
+     {}
+    ],
+    "cfg": [
+     "FLOAT",
+     {
+      "default": 8.0,
+      "min": 0.0,
+      "max": 100.0,
+      "step": 0.1,
+      "round": 0.01
+     }
+    ]
+   }
+  },
+  "output": [
+   "GUIDER"
+  ],
+  "output_name": [
+   "GUIDER"
+  ],
+  "display_name": "CFG Guider",
+  "description": "",
+  "python_module": ".",
+  "category": "model/sampling/guiders",
+  "output_node": false
+ },
+ "Fibo2Scheduler": {
+  "input": {
+   "required": {
+    "steps": [
+     "INT",
+     {
+      "default": 50,
+      "min": 1,
+      "max": 4096
+     }
+    ],
+    "width": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 16
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 16
+     }
+    ]
+   }
+  },
+  "output": [
+   "SIGMAS"
+  ],
+  "output_name": [
+   "SIGMAS"
+  ],
+  "display_name": "Fibo2Scheduler",
+  "description": "The Fibo 2.0 pipeline's schedule: steps sigmas from 1 to 1 / steps, shifted for the image size, then 0.",
+  "python_module": ".",
+  "category": "model/sampling/schedulers",
+  "output_node": false
+ },
+ "SkipLayerGuidanceDiTSimple": {
+  "input": {
+   "required": {
+    "model": [
+     "MODEL",
+     {}
+    ],
+    "double_layers": [
+     "STRING",
+     {
+      "advanced": true,
+      "default": "7, 8, 9",
+      "multiline": false
+     }
+    ],
+    "single_layers": [
+     "STRING",
+     {
+      "advanced": true,
+      "default": "7, 8, 9",
+      "multiline": false
+     }
+    ],
+    "start_percent": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.001
+     }
+    ],
+    "end_percent": [
+     "FLOAT",
+     {
+      "advanced": true,
+      "default": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.001
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ],
+  "output_name": [
+   "MODEL"
+  ],
+  "display_name": "SkipLayerGuidanceDiTSimple",
+  "description": "Simple version of the SkipLayerGuidanceDiT node that only modifies the uncond pass.",
+  "python_module": ".",
+  "category": "advanced/guidance",
+  "output_node": false
  }
 }

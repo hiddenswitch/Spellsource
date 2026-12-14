@@ -27,6 +27,18 @@ const WORKFLOWS = {
     about: "Spellsource pixel-art sprites with FLUX.3 Klein and the pixel-art LoRA, finished by PixelArtFixSprite.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
   },
+  "krea2-pixel": {
+    about: "Krea 2 pixel art with the krea2-s8-c512-cv2 LoRA at 512×512 and native 8× sprite extraction.",
+    outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+  },
+  "moss_image-s16-c1024": {
+    about: "MOSS Image Base with its 16× sprite LoRA at 1024×1024.",
+    outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+  },
+  "fibo2-s16-c1024": {
+    about: "Fibo 2 Dev with its 16× sprite LoRA at 1024×1024.",
+    outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+  },
   "ideogram-4": {
     about: "Concept art from a JSON caption you write, with exact layout, palette and lettering.",
     outputs: [{ kind: "concept_art", node: "image", slot: 0 }],

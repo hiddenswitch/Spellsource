@@ -37,7 +37,18 @@ const LOCATION_INPUT = /(^|_)(path|file|filename|folder|dir|directory|url|uri|de
 const DENIED_NODES = new Set(["Painter", "GLSLShader", "StringFormat", "TorchCompileModel", "QuantizeModel", "MultiGPU_WorkUnits"]);
 
 const PIXEL_FIXERS = new Set(["PixelArtFixSprite", "PixelArtSnapAndKeySprite"]);
-const PIXEL_MODEL = /flux3-pixel/i;
+const pixelAdapters = new Map([
+  ["krea2-s8-c512-cv2.safetensors", { modelUri: "models:/krea2-s8-c512-cv2/108", scale: 8 }],
+  ["moss_image-s16-c1024.safetensors", { modelUri: "models:/moss_image-s16-c1024/42", scale: 16 }],
+  ["fibo2-s16-c1024.safetensors", { modelUri: "models:/fibo2-s16-c1024/2", scale: 16 }],
+]);
+
+export function pixelAdapter(graph: ComfyGraph) {
+  for (const { inputs } of Object.values(graph)) {
+    const adapter = typeof inputs.lora_name === "string" && pixelAdapters.get(inputs.lora_name);
+    if (adapter) return adapter;
+  }
+}
 const LIMITS: Record<string, number> = { width: 2048, height: 2048, batch_size: 8, steps: 100, megapixels: 4, amount: 16 };
 const MAX_NODES = 100;
 
@@ -71,7 +82,7 @@ function carriesRawPixelArt(graph: ComfyGraph, id: string, seen = new Set<string
   seen.add(id);
   const { class_type, inputs } = graph[id];
   if (PIXEL_FIXERS.has(class_type)) return false;
-  if (typeof inputs.lora_name === "string" && PIXEL_MODEL.test(inputs.lora_name)) return true;
+  if (typeof inputs.lora_name === "string" && (/flux3-pixel/i.test(inputs.lora_name) || pixelAdapters.has(inputs.lora_name))) return true;
   return Object.values(inputs).some(value => isLink(value) && carriesRawPixelArt(graph, value[0], seen));
 }
 

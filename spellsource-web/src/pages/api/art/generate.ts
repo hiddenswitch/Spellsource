@@ -60,7 +60,7 @@ interface PromptState {
   prompt?: string;
 }
 
-export async function readOwnedArtResult(id: string, owner: string, privateSink?: PrivateArtSink, accessToken?: string): Promise<ArtJobResult | null> {
+export async function readOwnedArtResult(id: string, owner: string, privateSink?: PrivateArtSink, accessToken?: string, signal?: AbortSignal): Promise<ArtJobResult | null> {
   const legacy = /^\d+-\d+$/.test(id);
   if (!legacy && !/^[0-9a-f-]{36}$/i.test(id)) return null;
   const redis = stateClient();
@@ -94,7 +94,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
     const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: [], prompt:state.prompt};
     let outputs: ComfyOutputs | undefined;
     try {
-      outputs = await readComfyOutputs(id, { accessToken });
+      outputs = await readComfyOutputs(id, { accessToken, signal });
       if (!outputs) return result;
     } catch (error) {
       if (!(error instanceof ComfyRejection)) throw error;
@@ -106,7 +106,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
       if (!Array.isArray(files) || files.length !== state.count) throw new Error("Incomplete native art batch");
       const reports = pixelReports(outputs.report);
       result.items = await Promise.all(files.map(async (file, index) => {
-        const png = await readComfyImage(file, {accessToken});
+        const png = await readComfyImage(file, {accessToken, signal});
         const {sha256,artUrl} = await (state.privateConcept ? privateSink! : storeContentAddressedArt)(png);
         return {sha256, url: artUrl, seed: state.seed, width: png.readUInt32BE(16), height: png.readUInt32BE(20), scale: 8,
           rankScore: reports[index]?.rank_score};
@@ -138,10 +138,10 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
   try {
     let id = "";
     if (setCard) {
-      while (!(await redis.set(reuseKey, reservation, "EX", 60, "NX"))) {
+      while (!(await redis.set(reuseKey, reservation, "EX", 300, "NX"))) {
         const prior = await redis.get(reuseKey);
         if (prior && !prior.startsWith("submitting-")) {
-          const result = await readOwnedArtResult(prior, args.userSub, undefined, args.accessToken);
+          const result = await readOwnedArtResult(prior, args.userSub, undefined, args.accessToken, args.abortSignal);
           if (result && result.status !== "FAILED") { id = prior; break; }
           await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end",1,reuseKey,prior);
         }
@@ -157,7 +157,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
     if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
     unfollow = followComfy(id, prompt, options);
     while (Date.now() < deadline) {
-      const result = await readOwnedArtResult(id, args.userSub, privateSink, args.accessToken);
+      const result = await readOwnedArtResult(id, args.userSub, privateSink, args.accessToken, args.abortSignal);
       if (!result) throw new Error("Art request expired");
       if (result.status !== "QUEUED") return result;
       await pause(1500, args.abortSignal);

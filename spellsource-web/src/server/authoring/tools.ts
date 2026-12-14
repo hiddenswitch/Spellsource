@@ -195,7 +195,7 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - live-playtest-and-rebalance: Launching playtests, mutating live Unity WebGL or server matches via touch_live_game / steer, and saving/forking PINNED, FAST_FORWARD, or TRANSPLANT snapshots across card rebalances.
 - rogue-boss-and-treasures: Designing single-player Rogue dungeon bosses, scaling onInitialized enchantments, passive equipment_* treasures, and /encounterSpec playtests.
 - author-particle-effects: Concept frames, Shuriken source/flight/impact, attached enchantments, AGY Frozen and Shield anchors, animation sheets and native screenshot critique.
-- author-comfyui-workflows: Concept art with Ideogram 4 and 4.6, picture edits, and custom ComfyUI graphs that need more control than the sprite tools.
+- author-comfyui-workflows: MOSS Image (moss_image-s16-c1024), Fibo 2 (fibo2-s16-c1024), Krea 2 pixel art using krea2-pixel with krea2-s8-c512-cv2, concept art with Ideogram 4 and 4.6, picture edits, and custom ComfyUI graphs that need more control than the sprite tools.
 - pixel-art-and-spell-vfx: Crafting zero-body-hex -cv3 pixel-art prompts, referenceBadge/style-sheet conditioning, .aseprite 50-PPU feet pivots, and 10-FPS stepped ParticleHierarchySpec v1.0 VFX.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 

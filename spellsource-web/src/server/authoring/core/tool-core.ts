@@ -23,6 +23,7 @@ import {
   setDocumentFootPivot,
   writeAsepriteDocument,
 } from "../../../lib/aseprite-codec";
+import { pixelAdapter } from "../../../lib/comfy-graph";
 import { artModelUri } from "../../../lib/art-prompt";
 import type {ArtworkChange} from "../artwork-consent";
 import {privateArtBytes, storePrivateArt, prepareAssignedArt} from "../art-proposals";
@@ -1499,6 +1500,7 @@ export class SpellsourceToolCore {
         accessToken: this.ctx.accessToken, signal: options?.abortSignal, onProgress: options?.onProgress,
       });
       const models = Object.values(graph).flatMap(node => typeof node.inputs.unet_name === "string" ? [node.inputs.unet_name] : []);
+      const adapter = pixelAdapter(graph);
       const seed = Object.values(graph).map(node => node.inputs.seed ?? node.inputs.noise_seed).find(value => typeof value === "number");
       const sprites: Omit<ArtVariationBadgeEntry, "badge">[] = [];
       const urls: string[] = [];
@@ -1511,7 +1513,7 @@ export class SpellsourceToolCore {
         }
         if (picture.opaque) warnings.push("A sprite kept its background. Describe a flat background in a color the subject does not use.");
         sprites.push({ sha256, artUrl, prompt: brief, seed: typeof seed === "number" ? seed : 0, renderJobId: run.id,
-          modelUri: models.some(model => model.startsWith("flux3")) ? artModelUri : models[0] ?? "", scale: 8,
+          modelUri: adapter?.modelUri ?? (models.some(model => model.startsWith("flux3")) ? artModelUri : models[0] ?? ""), scale: adapter?.scale ?? 8,
           width: picture.width, height: picture.height, rankScore: picture.rankScore, createdAt: new Date().toISOString() });
       }
       let items: ArtVariationBadgeEntry[] = [];

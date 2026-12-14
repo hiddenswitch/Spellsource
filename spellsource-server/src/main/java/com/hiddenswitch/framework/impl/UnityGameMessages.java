@@ -29,6 +29,20 @@ final class UnityGameMessages {
 	private final SpellAnimationTargets targets = new SpellAnimationTargets();
 	private int eventCounter;
 	private boolean needsPowerHistory;
+	private ServerToClientMessage lastUpdate;
+	private boolean failed;
+
+	/** Use an already serialized, viewer-specific state even if the live board cannot be converted. */
+	synchronized void serverError() {
+		if (failed) return;
+		failed = true;
+		clear();
+		var message = lastUpdate == null ? ServerToClientMessage.newBuilder()
+				.setGameState(com.hiddenswitch.spellsource.rpc.Spellsource.GameState.getDefaultInstance())
+				: lastUpdate.toBuilder();
+		send.accept(message.setLocalPlayerId(playerId).setMessageType(MessageType.ON_GAME_END)
+				.setId("server-error").setGameOver(GameOver.getDefaultInstance()));
+	}
 
 	UnityGameMessages(int playerId, Consumer<ServerToClientMessage.Builder> send) {
 		this(playerId, send, ModelConversions::visibleEntities);
@@ -114,6 +128,7 @@ final class UnityGameMessages {
 			includeHistory(message);
 			needsPowerHistory = false;
 		}
+		lastUpdate = message.build();
 		send.accept(message);
 	}
 
@@ -135,6 +150,7 @@ final class UnityGameMessages {
 	}
 
 	synchronized void onGameOver(GameState state, Player winner) {
+		if (failed) return;
 		flush();
 		send.accept(gameEnd(state, winner));
 	}

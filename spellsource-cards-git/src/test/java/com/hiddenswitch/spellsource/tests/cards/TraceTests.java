@@ -160,13 +160,14 @@ public class TraceTests extends TestBase {
 		}, cardCatalogue);
 		assertTrue(expectedCheckpoint.get() != null, "full replay should reach the checkpoint");
 
-		GameContext restored = checkpoint.replayContext(false, null, cardCatalogue);
-		assertEquals(expectedCheckpoint.get().getTurn(), restored.getTurn());
-		assertEquals(expectedCheckpoint.get().getActivePlayerId(), restored.getActivePlayerId());
-		assertEquals(expectedCheckpoint.get().getPlayer1().getHero().getHp(), restored.getPlayer1().getHero().getHp());
-		assertEquals(expectedCheckpoint.get().getPlayer2().getHero().getHp(), restored.getPlayer2().getHero().getHp());
-		assertEquals(expectedCheckpoint.get().getPlayer1().getHand().size(), restored.getPlayer1().getHand().size());
-		assertEquals(expectedCheckpoint.get().getPlayer2().getHand().size(), restored.getPlayer2().getHand().size());
+		for (var restored : List.of(checkpoint.replayContext(false, null, cardCatalogue), checkpoint.recover(cardCatalogue, null))) {
+			assertEquals(expectedCheckpoint.get().getTurn(), restored.getTurn());
+			assertEquals(expectedCheckpoint.get().getActivePlayerId(), restored.getActivePlayerId());
+			assertEquals(expectedCheckpoint.get().getPlayer1().getHero().getHp(), restored.getPlayer1().getHero().getHp());
+			assertEquals(expectedCheckpoint.get().getPlayer2().getHero().getHp(), restored.getPlayer2().getHero().getHp());
+			assertEquals(expectedCheckpoint.get().getPlayer1().getHand().size(), restored.getPlayer1().getHand().size());
+			assertEquals(expectedCheckpoint.get().getPlayer2().getHand().size(), restored.getPlayer2().getHand().size());
+		}
 	}
 
 	@ParameterizedTest
