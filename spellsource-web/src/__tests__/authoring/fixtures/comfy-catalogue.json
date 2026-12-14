@@ -1009,7 +1009,8 @@
     "lora_name": [
      [
       "flux3-pixel-v56.safetensors",
-      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+      "krea2-s8-c512-cv2.safetensors"
      ],
      {
       "tooltip": "The name of the LoRA."
@@ -1060,7 +1061,8 @@
     "lora_name": [
      [
       "flux3-pixel-v56.safetensors",
-      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+      "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+      "krea2-s8-c512-cv2.safetensors"
      ]
     ],
     "strength_model": [
@@ -1722,7 +1724,7 @@
           "megapixels": [
            "FLOAT",
            {
-            "tooltip": "Target total megapixels (e.g., 1.0 \u2248 1024\u00d71024). Aspect ratio is preserved.",
+            "tooltip": "Target total megapixels (e.g., 1.0 ≈ 1024×1024). Aspect ratio is preserved.",
             "default": 1.0,
             "min": 0.01,
             "max": 16.0,
@@ -1847,7 +1849,7 @@
     "megapixels": [
      "FLOAT",
      {
-      "tooltip": "Target total megapixels. 1.0 MP \u2248 1024x1024 for square.",
+      "tooltip": "Target total megapixels. 1.0 MP ≈ 1024x1024 for square.",
       "default": 1.0,
       "min": 0.1,
       "max": 16.0,
@@ -2103,7 +2105,8 @@
       "flux3-image-klein-int8-convrot.safetensors",
       "ideogram4_int8_convrot.safetensors",
       "ideogram4_unconditional_int8_convrot.safetensors",
-      "ideogram_4.6_int8_convrot.safetensors"
+      "ideogram_4.6_int8_convrot.safetensors",
+      "krea2_turbo_int8_convrot.safetensors"
      ]
     ],
     "weight_dtype": [
@@ -2230,7 +2233,8 @@
    "required": {
     "vae_name": [
      [
-      "flux2-vae.safetensors"
+      "flux2-vae.safetensors",
+      "qwen_image_vae.safetensors"
      ]
     ]
    }
@@ -2624,5 +2628,51 @@
   "display_name": "Pixel Art: Palette Decode (F5)",
   "description": "",
   "category": "pixel_art"
+ },
+ "EmptyLatentImage": {
+  "input": {
+   "required": {
+    "width": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 8,
+      "tooltip": "The width of the latent images in pixels."
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "default": 1024,
+      "min": 16,
+      "max": 16384,
+      "step": 8,
+      "tooltip": "The height of the latent images in pixels."
+     }
+    ],
+    "batch_size": [
+     "INT",
+     {
+      "default": 1,
+      "min": 1,
+      "max": 4096,
+      "tooltip": "The number of latent images in the batch."
+     }
+    ]
+   }
+  },
+  "output": [
+   "LATENT"
+  ],
+  "output_name": [
+   "LATENT"
+  ],
+  "display_name": "Empty Latent Image",
+  "description": "Create a new batch of empty latent images to be denoised via sampling.",
+  "python_module": "comfy.nodes.base_nodes",
+  "category": "model/latent",
+  "output_node": false
  }
 }

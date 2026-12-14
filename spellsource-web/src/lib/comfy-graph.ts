@@ -37,7 +37,7 @@ const LOCATION_INPUT = /(^|_)(path|file|filename|folder|dir|directory|url|uri|de
 const DENIED_NODES = new Set(["Painter", "GLSLShader", "StringFormat", "TorchCompileModel", "QuantizeModel", "MultiGPU_WorkUnits"]);
 
 const PIXEL_FIXERS = new Set(["PixelArtFixSprite", "PixelArtSnapAndKeySprite"]);
-const PIXEL_MODEL = /flux3-pixel/i;
+const PIXEL_MODEL = /flux3-pixel|krea2-s8-c512-cv2/i;
 const LIMITS: Record<string, number> = { width: 2048, height: 2048, batch_size: 8, steps: 100, megapixels: 4, amount: 16 };
 const MAX_NODES = 100;
 
