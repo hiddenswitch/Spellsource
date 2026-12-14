@@ -1685,24 +1685,35 @@ public final class AuthoringMatchManager {
 
 		private void runGameLoop() {
 			try {
-				context.playPrepared(startedMidTurn, () -> !closed.get() && !concessionRequested);
-			} catch (CancellationException ignored) {
-			} catch (Throwable t) {
-				LOGGER.warn("Authoring match {} terminated with error", sessionId, t);
-			} finally {
 				try {
-					if (concessionRequested && !closed.get() && !context.updateAndGetGameOver()) {
-						context.concede(0);
-						context.applyPendingConcede();
-					}
-					onParkedAtActionBoundary();
-					gameLoopFinished.complete(null);
-				} catch (RuntimeException failure) {
-					gameLoopFinished.completeExceptionally(failure);
-					throw failure;
-				} finally {
-					if (concessionRequested) close();
+					context.playPrepared(startedMidTurn, () -> !closed.get() && !concessionRequested);
+				} catch (CancellationException ignored) {
+					// Closing a behaviour wakes its parked action.
 				}
+				if (concessionRequested && !closed.get() && !context.updateAndGetGameOver()) {
+					context.concede(0);
+					context.applyPendingConcede();
+				}
+				onParkedAtActionBoundary();
+				gameLoopFinished.complete(null);
+			} catch (Throwable failure) {
+				// Never advertise a partially executed turn as a parked, resumable game.
+				LOGGER.warn("Authoring match {} terminated with error", sessionId, failure);
+				close();
+				gameLoopFinished.completeExceptionally(failure);
+				quiescentSignal.completeExceptionally(failure);
+				if (vertx != null && !IN_MEMORY_PROJECT_OWNER.containsKey(projectId) && !ownerSub.startsWith("ephemeral:")) {
+					vertx.runOnContext(ignored -> {
+						var client = Environment.sqlClient();
+						if (client != null) client.preparedQuery("""
+								UPDATE spellsource.authoring_live_sessions SET status='ENDED', updated_at=clock_timestamp()
+								WHERE id=$1 AND status='ACTIVE'
+								""").execute(Tuple.of(UUID.fromString(sessionId)))
+								.onFailure(error -> LOGGER.warn("Could not mark failed match {} ended", sessionId, error));
+					});
+				}
+			} finally {
+				if (concessionRequested) close();
 			}
 		}
 
@@ -1725,6 +1736,8 @@ public final class AuthoringMatchManager {
 		void awaitQuiescent(long timeoutMillis) {
 			try {
 				quiescentSignal.get(timeoutMillis, TimeUnit.MILLISECONDS);
+			} catch (java.util.concurrent.ExecutionException failure) {
+				throw new IllegalStateException("Authoring match terminated unexpectedly", failure.getCause());
 			} catch (Exception e) {
 				throw new IllegalStateException("Timed out waiting for authoring match " + sessionId + " to settle", e);
 			}
@@ -2154,7 +2167,7 @@ public final class AuthoringMatchManager {
 			}
 			player0Behaviour.close();
 			opponentBehaviour.close();
-			if (gameThread != null) gameThread.interrupt();
+			if (gameThread != null && gameThread != Thread.currentThread()) gameThread.interrupt();
 		}
 
 	}
