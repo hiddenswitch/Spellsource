@@ -1610,6 +1610,7 @@ public final class AuthoringMatchManager {
 		final AuthoringSteerableBehaviour opponentBehaviour;
 		final AtomicBoolean closed = new AtomicBoolean(false);
 		private volatile boolean concessionRequested;
+		private volatile boolean boardEdited;
 		private final CompletableFuture<Void> gameLoopFinished = new CompletableFuture<>();
 		final UnityGameMessages messages;
 		final AtomicInteger callbackSeq = new AtomicInteger(1);
@@ -1683,10 +1684,20 @@ public final class AuthoringMatchManager {
 					.start(this::runGameLoop);
 		}
 
+		private GameContext recoveryScenario() {
+			// Edits and transplanted snapshots are not recorded as trace decisions.
+			// Replaying their indices on another board could perform a different action.
+			if (boardEdited || appliedTier == AuthoringSnapshotCompatibilityMode.TRANSPLANT) {
+				throw new IllegalStateException("Trace cannot reproduce an edited board");
+			}
+			return scenarioSpecJson == null ? null : buildScenarioContext(ownerSub, scenarioSpecJson, activeCatalogue);
+		}
+
 		private void runGameLoop() {
 			try {
 				try {
-					context.playPrepared(startedMidTurn, () -> !closed.get() && !concessionRequested);
+					context.playPrepared(startedMidTurn, () -> !closed.get() && !concessionRequested,
+							this::recoveryScenario);
 				} catch (CancellationException ignored) {
 					// Closing a behaviour wakes its parked action.
 				}
@@ -1965,6 +1976,7 @@ public final class AuthoringMatchManager {
 		}
 
 		private void refreshParkedValidActions() {
+			boardEdited = true;
 			var refreshed = context.getValidActions();
 			for (int i = 0; i < refreshed.size(); i++) {
 				refreshed.get(i).setId(i);

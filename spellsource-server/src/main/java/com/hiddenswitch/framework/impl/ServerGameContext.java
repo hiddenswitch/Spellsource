@@ -48,6 +48,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -168,9 +169,9 @@ public class ServerGameContext extends GameContext implements Deployable {
 		clients.add(new UnityClientBehaviour(this, getPlayer1().getUserId(), PLAYER_1, writer));
 	}
 
-	void playPrepared(boolean initialized, BooleanSupplier running) {
+	void playPrepared(boolean initialized, BooleanSupplier running, Supplier<GameContext> scenario) {
 		if (!initialized) super.init();
-		playTurns(initialized, running);
+		playTurns(initialized, running, scenario);
 	}
 
 	public String deploymentID() {
@@ -460,12 +461,60 @@ public class ServerGameContext extends GameContext implements Deployable {
 	@Override
 	@Traced("ServerGameContext/resume")
 	public void resume() {
-		playTurns(restored, this::isRunning);
+		playTurns(restored, this::isRunning, () -> null);
 		applyPendingConcede();
 		endGame();
 	}
 
-	private void playTurns(boolean initialized, BooleanSupplier running) {
+	private boolean recoveryAttempted;
+
+	private void playTurns(boolean initialized, BooleanSupplier running, Supplier<GameContext> scenario) {
+		try {
+			try {
+				runTurns(initialized, running);
+			} catch (RuntimeException failure) {
+				if (failure instanceof CancellationException || Throwables.getRootCause(failure) instanceof InterruptedException
+						|| Thread.currentThread().isInterrupted() || !running.getAsBoolean() || closed.get() || recoveryAttempted) {
+					throw failure;
+				}
+				recoveryAttempted = true;
+				LOGGER.warn("Game {} failed during play, replaying its trace once", gameId, failure);
+				if (turnTimerId != null) {
+					vertx.cancelTimer(turnTimerId);
+					turnTimerId = null;
+				}
+				var trace = getTrace().clone();
+				var replayed = trace.recover(getCardCatalogue(), scenario.get());
+				if (!running.getAsBoolean() || closed.get()) return;
+				lock.lock();
+				try {
+					installReplay(trace, replayed);
+					pendingStartOfGameReveal = null;
+					for (var client : clients) client.messages().clear();
+				} finally {
+					lock.unlock();
+				}
+				runTurns(true, running);
+			}
+		} catch (RuntimeException fatal) {
+			if (running.getAsBoolean() && !closed.get() && !(fatal instanceof CancellationException)
+					&& !(Throwables.getRootCause(fatal) instanceof InterruptedException) && !Thread.currentThread().isInterrupted()) {
+				getTrace().setTraceErrors(true);
+				for (var client : clients) {
+					try {
+						client.messages().serverError();
+					} catch (RuntimeException sendFailure) {
+						fatal.addSuppressed(sendFailure);
+					}
+				}
+			}
+			throw fatal;
+		} finally {
+			currentContext.set(this);
+		}
+	}
+
+	private void runTurns(boolean initialized, BooleanSupplier running) {
 		var span = GlobalTracer.get().activeSpan();
 		currentContext.set(this);
 		var resumeInProgressTurn = initialized && getTurnState() == TurnState.TURN_IN_PROGRESS;
@@ -602,6 +651,16 @@ public class ServerGameContext extends GameContext implements Deployable {
 		var replayed = trace.replayContext(false, null, getCardCatalogue());
 		if (replayed.updateAndGetGameOver()) {
 			throw new IllegalStateException("persisted trace already represents a finished game");
+		}
+		installReplay(trace, replayed);
+	}
+
+	private void installReplay(Trace trace, GameContext replayed) {
+		// The trace identifies decks, not the authenticated people occupying the seats.
+		for (var player : getPlayers()) {
+			var replacement = replayed.getPlayer(player.getId());
+			replacement.setName(player.getName());
+			if (player.getUserId() != null) replacement.getAttributes().put(Attribute.USER_ID, player.getUserId());
 		}
 		setGameState(replayed.getGameStateCopy());
 		var clonedLogic = replayed.getLogic().clone();

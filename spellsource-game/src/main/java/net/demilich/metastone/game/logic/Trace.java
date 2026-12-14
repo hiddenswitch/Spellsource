@@ -210,6 +210,39 @@ public class Trace implements Serializable, Cloneable {
 		return gameContext;
 	}
 
+	/** Replay only recorded decisions. Never interpret cancellation in a nested choice
+	 * or an invalid action as a successful restoration of a live turn. */
+	public GameContext recover(CardCatalogue catalogue, @Nullable GameContext scenario) {
+		cardCatalogue = catalogue;
+		var game = scenario == null ? new GameContext() : scenario;
+		if (scenario == null) restoreStartingStateTo(game);
+		game.getTrace().setContentVersion(contentVersion);
+		var next = new AtomicInteger();
+		for (int player = 0; player < 2; player++) {
+			game.setBehaviour(player, new TraceBehaviour(player, mulligans, next, actions, null));
+		}
+		try {
+			if (scenario == null) {
+				game.init();
+				game.startTurn(game.getActivePlayerId());
+			}
+			while (next.get() < actions.size()) {
+				int before = next.get();
+				boolean continuing = game.takeActionInTurn();
+				if (next.get() <= before || game.updateAndGetGameOver()) {
+					throw new IllegalStateException("Cannot resume trace at action " + before);
+				}
+				if (!continuing) game.startTurn(game.getActivePlayerId());
+			}
+		} catch (CancellationException invalid) {
+			throw new IllegalStateException("Missing or invalid recorded choice at " + next.get(), invalid);
+		}
+		if (!actions.equals(game.getTrace().getActions()) || game.getTrace().isTraceErrors() || game.updateAndGetGameOver()) {
+			throw new IllegalStateException("Trace did not reach a playable action boundary");
+		}
+		return game;
+	}
+
 	public void restoreStartingStateTo(GameContext context) {
 		if (version >= 5 && this.cardCatalogue != null) {
 			context.setCardCatalogue(this.cardCatalogue);

@@ -224,17 +224,40 @@ public class AuthoringWorkspaceTests {
 		var id = match.getSessionId();
 		var context = AuthoringMatchManager.inspectLiveContextForTesting(id);
 		assertNotNull(context);
-		context.setBehaviour(1, new PlayRandomBehaviour() {
-			@Override
-			public GameAction requestAction(GameContext ctx, Player p, List<GameAction> actions) {
-				throw new IllegalStateException("test simulation failure");
-			}
+		var requests = new java.util.concurrent.atomic.AtomicInteger();
+		var terminal = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
+		var stream = runOnVertx(() -> {
+			CodecRegistration.register(Spellsource.ServerToClientMessage.getDefaultInstance());
+			var consumer = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(Games.getMessagesFromServerAddress(owner));
+			consumer.handler(message -> {
+				if (message.body().hasGameOver()) terminal.add(message.body());
+			});
+			return consumer.completion().map(consumer);
 		});
-		var actions = AuthoringMatchManager.getValidPlayerActions(owner, id);
-		var end = actions.stream().filter(a -> a.getActionType() == ActionType.END_TURN).findFirst().orElseThrow();
-		var failure = assertThrows(IllegalStateException.class,
-				() -> AuthoringMatchManager.performPlayerAction(owner, id, actions.indexOf(end)));
-		assertEquals("test simulation failure", failure.getCause().getMessage());
+		try {
+			context.setBehaviour(1, new PlayRandomBehaviour() {
+				@Override
+				public GameAction requestAction(GameContext ctx, Player p, List<GameAction> actions) {
+					requests.incrementAndGet();
+					throw new IllegalStateException("test simulation failure");
+				}
+			});
+			var actions = AuthoringMatchManager.getValidPlayerActions(owner, id);
+			var end = actions.stream().filter(a -> a.getActionType() == ActionType.END_TURN).findFirst().orElseThrow();
+			var failure = assertThrows(IllegalStateException.class,
+					() -> AuthoringMatchManager.performPlayerAction(owner, id, actions.indexOf(end)));
+			assertEquals("test simulation failure", failure.getCause().getMessage());
+			assertEquals(2, requests.get(), "One original request and one after restoring the trace");
+			var endFrame = terminal.poll(5, TimeUnit.SECONDS);
+			assertNotNull(endFrame);
+			var message = GraphQLGameBridge.toGraphQL(endFrame);
+			assertEquals("server-error", message.getId());
+			assertNotNull(message.getGameState());
+			assertNull(message.getGameOver().getWinningPlayerId());
+			assertTrue(terminal.isEmpty());
+		} finally {
+			runOnVertx(stream::unregister);
+		}
 		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(owner, id, null)));
 		assertNull(AuthoringMatchManager.inspectLiveContextForTesting(id));
 	}
