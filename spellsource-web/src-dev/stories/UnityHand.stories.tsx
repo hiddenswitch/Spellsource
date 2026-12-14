@@ -62,6 +62,7 @@ function PixelGridPreview({size}: {size:number}) {
     const context = sample.getContext("2d",{willReadFrequently:true})!;
     let timer = 0, animation = 0;
     const readings = new Map<string,string>();
+    const previous = new Map<string,string>();
     const measure = () => {
       if (!canvas.isConnected) return;
       const hand = player.inspectUnityGameState()?.localPlayer.hand;
@@ -72,14 +73,22 @@ function PixelGridPreview({size}: {size:number}) {
         return;
       }
       const [width,height] = [canvas.width, canvas.height];
-      for (const target of uiTargets(player).filter(t=>t.parentName.endsWith("/Hand"))) {
+      const targets = uiTargets(player).filter(t=>t.parentName.endsWith("/Hand"));
+      for (const [label,card] of [["Illustration",illustration],["Particle",particle]] as const) {
         // The release player inserts visible hyphens when it wraps a card title.
         // Identify the fixture by entity ID so the readout survives that layout.
-        const id = Number(/\bid=(-?\d+)\b/.exec(target.name)?.[1]);
-        const label = id === illustration.id ? "Illustration" : id === particle.id ? "Particle" : undefined;
-        if (!label) continue;
-        const center = measureGridCenter(canvas, context, target.xMin, target.xMax);
-        if (center) readings.set(label, label+" "+center.w+" × "+center.h+" px");
+        const target = targets.find(t=>Number(/\bid=(-?\d+)\b/.exec(t.name)?.[1])===card.id);
+        const center = target && measureGridCenter(canvas, context, target.xMin, target.xMax);
+        if (!center) {
+          previous.delete(label);
+          continue;
+        }
+        // Unity can stretch the previous frame while resizing its framebuffer.
+        // Confirm each marker on a later frame before caching its dimensions.
+        const reading = label+" "+center.w+" × "+center.h+" px";
+        if (previous.get(label) === reading) readings.set(label,reading);
+        else readings.delete(label);
+        previous.set(label,reading);
       }
       setMeasurement({size,caption:width+" × "+height+" framebuffer px · "+
         (readings.size ? [...readings.values()].sort().join(" · ") : "Reveal a grid card to measure its center.")});
@@ -90,7 +99,7 @@ function PixelGridPreview({size}: {size:number}) {
       cancelAnimationFrame(animation);
       animation=requestAnimationFrame(measure);
     };
-    const observer = new MutationObserver(()=>{readings.clear();schedule();});
+    const observer = new MutationObserver(()=>{readings.clear();previous.clear();schedule();});
     observer.observe(canvas,{attributes:true,attributeFilter:["width","height"]});
     schedule();
     return ()=>{clearTimeout(timer);cancelAnimationFrame(animation);observer.disconnect();};
