@@ -237,6 +237,56 @@ export default function MatchReply(props: MatchReplyProps) {
     <MatchPlayerProvider><MatchPlayer {...props} /></MatchPlayerProvider>;
 }
 
+// Resize the portal's slot, keeping the running player and its seat mounted.
+// Store a ratio so the same reply still fits when the chat column changes width.
+function MatchHeightGrip({slot}: {slot: {readonly current: HTMLDivElement | null}}) {
+  const drag = useRef<{id: number; y: number; height: number} | null>(null);
+  function resize(height?: number) {
+    const frame = slot.current;
+    if (!frame) return;
+    if (height === undefined) {
+      frame.style.removeProperty("--battlefield-aspect");
+      delete frame.dataset.resizedMatch;
+      return;
+    }
+    const width = frame.getBoundingClientRect().width;
+    if (!width) return;
+    const next = Math.round(Math.min(width * 1.2, Math.max(width * 0.6, height)));
+    frame.dataset.resizedMatch = "";
+    frame.style.setProperty("--battlefield-aspect", width + " / " + next);
+  }
+  return <button type="button" className={studio.matchGrip} aria-label="Resize match height"
+    title="Drag or use ↑ and ↓ to resize. Double-click or press Enter to reset."
+    onPointerDown={event => {
+      if (!event.isPrimary || event.button !== 0 || !slot.current) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = {id: event.pointerId, y: event.clientY, height: slot.current.getBoundingClientRect().height};
+    }}
+    onPointerMove={event => {
+      const start = drag.current;
+      if (start?.id === event.pointerId) resize(start.height + event.clientY - start.y);
+    }}
+    onLostPointerCapture={() => { drag.current = null; }}
+    onDoubleClick={() => resize()}
+    onClick={event => { if (event.detail === 0) resize(); }}
+    onKeyDown={event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        resize();
+        return;
+      }
+      if (!slot.current || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      resize(slot.current.getBoundingClientRect().height + (event.key === "ArrowUp" ? -16 : 16));
+    }}>
+    <svg width="16" height="16" viewBox="0 0 8 8" fill="currentColor" shapeRendering="crispEdges" aria-hidden>
+      <path d="M1 6h1v1H1zM2 5h1v1H2zM3 4h1v1H3zM4 3h1v1H4zM5 2h1v1H5zM6 1h1v1H6zM4 6h1v1H4zM5 5h1v1H5zM6 4h1v1H6z"/>
+    </svg>
+  </button>;
+}
+
 function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(setup)}: MatchReplyProps) {
   const {keyFor, seat, pending, error, request, receipt, register} = useContext(MatchPlayerContext)!;
   const identity = replyId ?? JSON.stringify(setup);
@@ -275,6 +325,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       </>}
       <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
         onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>
+      {active && !effect && <MatchHeightGrip slot={slot} />}
     </div>}
   </div>;
 }

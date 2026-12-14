@@ -157,6 +157,13 @@ async function audit(page, dpr) {
       await screenshot(hover);
       const active = current.faces.filter((t) => t.label === "hovered");
       check(active.length === 1 && Number(active[0].name) === card.id, reason + " hover expected " + card.id + " got " + active.map((t) => t.name));
+      const anchor = faces.find(t => Number(t.name) === card.id);
+      for (const face of current.faces) {
+        const before = faces.find(t => t.name === face.name);
+        const dx = (face.fx - before.fx) * width;
+        const direction = Math.sign(before.fx - anchor.fx);
+        check(direction ? dx * direction >= -1 : Math.abs(dx) <= 1, hover + " wrong horizontal motion for " + face.name + ": " + dx);
+      }
       const gap = clearance(current, width, height, dpr + "x " + hover);
       await log(hover, { point, active, faces: current.faces, board: current.board, gap });
     }
@@ -284,6 +291,36 @@ async function checkWorkshop(page, dpr) {
     reason + " middle card did not activate"
   );
   await capture("workshop-hover", hover);
+
+  const handle = page.getByRole("button", { name: "Resize match height" });
+  const original = await canvas.elementHandle();
+  await page.setViewportSize({ width: dimensions.width, height: 980 });
+  await handle.scrollIntoViewIfNeeded();
+  const corner = await handle.boundingBox();
+  const x = corner.x + corner.width / 2, y = corner.y + corner.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 128, { steps: 8 });
+  await page.mouse.up();
+  async function verifyResize(name, expected) {
+    await page.waitForTimeout(1400);
+    const resized = await canvas.boundingBox();
+    const pixels = await canvas.evaluate(c => ({ width: c.width, height: c.height }));
+    check(Math.abs(resized.height - expected) < 1 && resized.width === bounds.width, reason + " " + name + " height " + resized.height);
+    check(Math.abs(pixels.height - resized.height * dpr) <= 1, reason + " stale framebuffer");
+    check(await canvas.evaluate((c, first) => c === first, original), reason + " player remounted");
+    const state = await sample(page);
+    check(state.faces.length === 7 && state.board.length >= 14, reason + " lost board during resize");
+    clearance(state, pixels.width, pixels.height, reason + " " + name);
+    await page.screenshot({ path: path.join(directory, dpr + "x", name + ".png"), fullPage: true });
+  }
+  await verifyResize("workshop-taller", Math.round(bounds.height + 128));
+  await handle.dblclick();
+  await verifyResize("workshop-default", bounds.height);
+  await handle.press("ArrowUp");
+  await verifyResize("workshop-shorter", Math.round(bounds.height - 16));
+  await handle.press("Enter");
+  await verifyResize("workshop-reset", bounds.height);
 }
 
 const args = process.env.WEBGL_VULKAN === "1" ? ["--use-angle=vulkan", "--enable-features=Vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"] : ["--enable-unsafe-swiftshader"];

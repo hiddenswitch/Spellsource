@@ -21,6 +21,9 @@ import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.client.WebClient;
 import net.demilich.metastone.game.actions.GameAction;
+import net.demilich.metastone.game.GameContext;
+import net.demilich.metastone.game.Player;
+import net.demilich.metastone.game.behaviour.PlayRandomBehaviour;
 import net.demilich.metastone.game.cards.desc.CardDesc;
 import net.demilich.metastone.game.entities.Entity;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
@@ -204,6 +207,37 @@ public class AuthoringWorkspaceTests {
 	}
 
 	// ─── 2. AuthoringMatchManager 3-Tier Snapshot Compatibility & Steering ────
+
+	@Test
+	void failedSimulationReleasesSeatWithoutPublishingAParkedTurn() throws Exception {
+		var owner = "failed-simulation-owner";
+		var project = "failed-simulation-project";
+		var spell = buildDamageSpellCard("spell_failure_fixture", "Fixture", 1, 1);
+		AuthoringMatchManager.registerRevisionForTesting(project, "revision", owner,
+				Map.of("spell_failure_fixture", spell), null, true);
+		var player = new AuthoringPlayerScenarioInput.Builder().setHeroClass(HeroClass.RED)
+				.setMana(3).setMaxMana(3).setHandCardIds(List.of("spell_failure_fixture")).build();
+		var input = new StartAuthoringMatchInput.Builder().setProjectId(project).setRevisionId("revision")
+				.setMode(AuthoringMatchMode.BOT)
+				.setScenario(new ScenarioInput.Builder().setPlayer0(player).setPlayer1(player).setSeed(17L).build()).build();
+		var match = runOnVertx(() -> AuthoringMatchManager.startAuthoringMatch(owner, input, null));
+		var id = match.getSessionId();
+		var context = AuthoringMatchManager.inspectLiveContextForTesting(id);
+		assertNotNull(context);
+		context.setBehaviour(1, new PlayRandomBehaviour() {
+			@Override
+			public GameAction requestAction(GameContext ctx, Player p, List<GameAction> actions) {
+				throw new IllegalStateException("test simulation failure");
+			}
+		});
+		var actions = AuthoringMatchManager.getValidPlayerActions(owner, id);
+		var end = actions.stream().filter(a -> a.getActionType() == ActionType.END_TURN).findFirst().orElseThrow();
+		var failure = assertThrows(IllegalStateException.class,
+				() -> AuthoringMatchManager.performPlayerAction(owner, id, actions.indexOf(end)));
+		assertEquals("test simulation failure", failure.getCause().getMessage());
+		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(owner, id, null)));
+		assertNull(AuthoringMatchManager.inspectLiveContextForTesting(id));
+	}
 
 	@Test
 	void testAuthoringMatchSteeringRogueEncounterAndThreeTierSnapshotCompatibility() throws Exception {
