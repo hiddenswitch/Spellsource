@@ -2454,9 +2454,37 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
  * affect what can and cannot be fought by a player.
 	 */
 	public void fight(Player player, Actor attacker, Actor defender, PhysicalAttackAction sourceAction) {
-		// Manages the attacked
+		if (!ensureCombatOwner(attacker) || !ensureCombatOwner(defender)) {
+			return;
+		}
 		context.getAttackerReferenceStack().addFirst(attacker.getReference());
+		try {
+			resolveFight(player, attacker, defender, sourceAction);
+		} finally {
+			context.getAttackerReferenceStack().pop();
+		}
+	}
 
+	private boolean ensureCombatOwner(Actor actor) {
+		if (actor == null) {
+			return false;
+		}
+		if (context.hasPlayer(actor.getOwner())) {
+			return true;
+		}
+		// Recover only the exact live actor. Copies and stale targets must never borrow
+		// ownership from the attacking player or from an assumed opposing player.
+		for (var player : context.getPlayers()) {
+			if (player.getHeroZone().stream().anyMatch(hero -> hero == actor)
+					|| player.getMinions().stream().anyMatch(minion -> minion == actor)) {
+				actor.setOwner(player.getId());
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void resolveFight(Player player, Actor attacker, Actor defender, PhysicalAttackAction sourceAction) {
 		var target = defender;
 		var targetOverride = targetAcquisition(player, attacker, sourceAction);
 		if (targetOverride != null) {
@@ -2470,7 +2498,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 
 		// Attacker can change after the target acquisition, or the attack can be cancelled.
 		attacker = context.resolveSingleTarget(player, attacker, context.getAttackerReferenceStack().peekFirst());
-		if (attacker == null) {
+		if (!ensureCombatOwner(attacker) || !ensureCombatOwner(defender)) {
 			// Attack was canceled before target was acquired
 			return;
 		}
@@ -2478,6 +2506,9 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 		// This BeforePhysicalAttackEvent tracks after targets are resolved and possibly overriden, but before stealth is
 		// lost, the number of attacks is modified or immunity is applied.
 		fireGameEvent(new BeforePhysicalAttackEvent(context, attacker, defender));
+		if (!ensureCombatOwner(attacker) || !ensureCombatOwner(defender)) {
+			return;
+		}
 
 		Entity entityGrantedImmunity = null;
 		if (attacker.hasAttribute(Attribute.IMMUNE_WHILE_ATTACKING) || attacker.hasAttribute(Attribute.AURA_IMMUNE_WHILE_ATTACKING)) {
@@ -2511,7 +2542,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 
 		// Attacker can change or attack can be cancelled after the PhysicalAttackEvent too
 		attacker = context.resolveSingleTarget(player, attacker, context.getAttackerReferenceStack().peekFirst());
-		if (attacker == null) {
+		if (!ensureCombatOwner(attacker) || !ensureCombatOwner(defender)) {
 			// Attack was canceled
 			clearImmuneWhileAttacking(entityGrantedImmunity);
 			return;
@@ -2519,13 +2550,8 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 
 		// secret may have killed attacker ADDENDUM: or defender
 		if (attacker.isDestroyed() || defender.isDestroyed()) {
-			context.getAttackerReferenceStack().pop();
 			clearImmuneWhileAttacking(entityGrantedImmunity);
 			return;
-		}
-
-		if (defender.getOwner() == Entity.NO_OWNER) {
-			LOGGER.error("defender has no owner!! {}", defender);
 		}
 
 		// No events are fired by applying damage to an actor so it doesn't actually matter what order this occurs in
@@ -2563,7 +2589,6 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 			incrementedDestroyedThisSequenceCount();
 		}
 		fireGameEvent(new AfterPhysicalAttackEvent(context, attacker, defender, damageDealtToDefender));
-		context.getAttackerReferenceStack().pop();
 	}
 
 	private void clearImmuneWhileAttacking(Entity entityGrantedImmunity) {

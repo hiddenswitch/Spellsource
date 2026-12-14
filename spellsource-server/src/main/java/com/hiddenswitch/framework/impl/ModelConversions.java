@@ -641,11 +641,13 @@ public class ModelConversions {
 			workingContext.updateAndGetGameOver();
 		}
 
-		var owner = workingContext.getPlayer(actor.getOwner());
+		// A notification may retain a detached actor. Keep its own stats and identity,
+		// without applying a viewer's weapon or dynamic description to it.
+		var owner = workingContext.hasPlayer(actor.getOwner()) ? workingContext.getPlayer(actor.getOwner()) : null;
 
 		var card = actor.getSourceCard();
 		var entity = Entity.newBuilder()
-			.setDescription(actor.getDescription(workingContext, workingContext.getPlayer(actor.getOwner())))
+			.setDescription(owner == null ? Objects.toString(actor.getDescription(), "") : actor.getDescription(workingContext, owner))
 			.setName(actor.getName())
 			.setId(actor.getId())
 			.setEntityType(actor.getEntityType())
@@ -662,7 +664,7 @@ public class ModelConversions {
 			entity.setBoardPosition(actor.getZone() == Zones.BATTLEFIELD ? ((Minion) actor).getBattlefieldSlot() : actor.getIndex());
 		} else if (actor instanceof Hero) {
 			entity.setArmor(actor.getArmor());
-			if (!owner.getWeaponZone().isEmpty() && owner.getWeaponZone().get(0).isActive()) {
+			if (owner != null && !owner.getWeaponZone().isEmpty() && owner.getWeaponZone().get(0).isActive()) {
 				extraAttack += owner.getWeaponZone().get(0).getAttack();
 			}
 		}
@@ -680,7 +682,7 @@ public class ModelConversions {
 		entity.setSilenced(actor.hasAttribute(Attribute.SILENCED));
 		entity.setDeathrattles(actor.hasAttribute(Attribute.DEATHRATTLES));
 		entity.setCardType(card.getCardType());
-		var playable = actor.getOwner() == workingContext.getActivePlayerId()
+		var playable = owner != null && actor.getOwner() == workingContext.getActivePlayerId()
 			&& actor.getOwner() == localPlayerId
 			&& workingContext.getStatus() == GameStatus.RUNNING
 			&& actor.canAttackThisTurn(workingContext);
