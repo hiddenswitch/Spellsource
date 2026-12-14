@@ -110,6 +110,17 @@
 .matchReply button:hover:enabled { background: #414141; }
 .matchActions { display: flex; gap: 4px; margin-top: 4px; }
 .matchActions button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; padding: 6px; }
+.matchActions button.matchGrip { display: none; }
+.thread .matchActions button.matchGrip {
+  display: inline-flex;
+  justify-content: center;
+  margin-left: auto;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  color: #bcb6d7;
+}
+.thread .matchActions button.matchGrip:is(:hover, :focus-visible, :active) { color: white; background: #403b54; }
 .matchReply [role="alert"] { color: #ffbcc5; }
 @media (max-width: 760px) {
   .viewport { padding: 16px; }
