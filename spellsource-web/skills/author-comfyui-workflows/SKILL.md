@@ -1,7 +1,7 @@
 ---
 name: author-comfyui-workflows
 description: >-
-  Generate Krea 2 pixel art with the krea2-s8-c512-cv2 LoRA. Make concept art with Ideogram 4 and 4.6, edit pictures, turn a concept into a pixel-art sprite, and
+  Generate sprites with MOSS Image or Fibo 2, or Krea 2 pixel art with the krea2-s8-c512-cv2 LoRA. Make concept art with Ideogram 4 and 4.6, edit pictures, turn a concept into a pixel-art sprite, and
   write custom ComfyUI graphs with the exact nodes and models installed. Activate when the designer asks
   for concept art, a painted or photographic reference, lettering in a picture, a picture edit, or an
   image pipeline the sprite tools do not offer.
@@ -17,6 +17,8 @@ description: >-
 | --- | --- | --- |
 | A sprite in the game's style | `flux3-pixel` | One paragraph of plain description |
 | Krea 2 sprites | `krea2-pixel` | Describe a 64×64 sprite drawn at 8× on a flat, contrasting background |
+| MOSS Image sprites | `moss_image-s16-c1024` | Describe a 64×64 sprite at 16× scale |
+| Fibo 2 sprites | `fibo2-s16-c1024` | Describe a 64×64 sprite at 16× scale |
 | Concept art with a set layout, exact colors or lettering | `ideogram-4` | A JSON caption you write |
 | Concept art from a short brief | `ideogram-4.6` | Plain language |
 | A change to one existing picture | `ideogram-4.6-edit` | The change, then what stays the same |
@@ -58,6 +60,10 @@ Generated pixel art is only approximately on a grid. `PixelArtFixSprite` measure
 3. Take the `flux3-pixel` graph. Pass the concept URL in `images`, then attach it with `ReferenceMultiLatent` on both the positive and negative conditioning.
 4. Ask for a new sprite of the subject in the first image. Name the few shapes and colors that must survive at 64x64.
 
+## MOSS Image and Fibo 2
+
+Use the requested starter with `inspect_comfy`. Edit `positive.inputs.text`, preserving the sprite scale, a flat contrasting background, and colored edges without a solid black outline. Change `sample.inputs.seed` for MOSS or `noise.inputs.noise_seed` for Fibo. Keep the supplied LoRA at strength 1, 1024×1024 dimensions and the model’s own sampling settings. Return the 64×64 sprite from `native` slot 0 as `pixel_art`.
+
 ## Krea 2
 
 When asked for Krea 2, use `inspect_comfy` with workflow `krea2-pixel`. Keep the model connected through `krea2-s8-c512-cv2.safetensors` at strength 1.0. Edit `positive.inputs.text` and `sample.inputs.seed`. Use Krea 2 Turbo at 512×512 with eight Euler steps and CFG 1. Use colored edges and avoid a solid black outline. Return the native sprite from `native` slot 0.
@@ -87,4 +93,4 @@ Set the same `width` and `height` on `sigmas` and `latent`.
 - `references/flux-3-prompting.md`: FLUX.3 prompting and bounding boxes.
 - `references/llms.txt`: ComfyUI's own guide for agents. Its terminal commands describe a local install; here `run_comfy_workflow` runs the graph.
 - `references/comfyui-workflows.md` and `references/comfyui-help.txt`: workflow options from the ComfyUI command line.
-- `references/workflows/`: the Krea 2 and Ideogram starter graphs.
+- `references/workflows/`: the pixel and concept art starter graphs.
