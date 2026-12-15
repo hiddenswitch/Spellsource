@@ -170,3 +170,56 @@ test("recorded setups switch the same player without creating remote seats", asy
     global.fetch = previous;
   }
 });
+
+test("match height grip stretches a 700px Workshop chat match to 776px and 920px and resets cleanly", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <MatchPlayerProvider resolveReplay={() => ({ id: "ten-card-hand" })}>
+        <MatchReply replyId="tall-hand" setup={{ kind: "shared-card", projectId: null, cardKey: "spell_index_spark" }} />
+      </MatchPlayerProvider>
+    ));
+    await act(async () => container.querySelector("button")!.click());
+    const grip = container.querySelector<HTMLButtonElement>('[aria-label="Resize match height"]')!;
+    expect(grip).not.toBeNull();
+    const playtest = container.querySelector('[aria-label="Playtest"]')!;
+    const slot = playtest.firstElementChild as HTMLDivElement;
+
+    let currentHeight = 648;
+    slot.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 700, bottom: currentHeight,
+      width: 700, height: currentHeight, toJSON: () => ({}),
+    });
+
+    // Keyboard ArrowDown (+128px in 8 presses -> 700 / 776)
+    for (let i = 0; i < 8; i++) {
+      await act(async () => {
+        grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      });
+      currentHeight += 16;
+    }
+    expect(slot.style.getPropertyValue("--battlefield-aspect")).toBe("700 / 776");
+    expect(slot.dataset.resizedMatch).toBe("");
+
+    // Stretch tall further to 700 / 920 (9 more ArrowDown presses -> 776 + 144 = 920)
+    for (let i = 0; i < 9; i++) {
+      await act(async () => {
+        grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      });
+      currentHeight += 16;
+    }
+    expect(slot.style.getPropertyValue("--battlefield-aspect")).toBe("700 / 920");
+
+    // Enter resets aspect ratio and removes resizedMatch marker
+    await act(async () => {
+      grip.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(slot.style.getPropertyValue("--battlefield-aspect")).toBe("");
+    expect(slot.dataset.resizedMatch).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+

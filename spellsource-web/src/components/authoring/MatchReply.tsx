@@ -314,7 +314,7 @@ function MatchHeightGrip({slot}: {slot: {readonly current: HTMLDivElement | null
     }
     const width = frame.getBoundingClientRect().width;
     if (!width) return;
-    const next = Math.round(Math.min(width * 1.2, Math.max(width * 0.6, height)));
+    const next = Math.round(Math.min(width * 1.35, Math.max(width * 0.6, height)));
     frame.dataset.resizedMatch = "";
     frame.style.setProperty("--battlefield-aspect", width + " / " + next);
   }
