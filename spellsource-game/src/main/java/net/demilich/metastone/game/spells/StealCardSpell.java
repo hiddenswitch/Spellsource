@@ -11,8 +11,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Steals the {@code target} card and moves it to the caster's zone from {@link SpellArg#CARD_LOCATION}. Keeps card cost
- * modifiers.
+ * Steals the {@code target} card and moves it to the caster's zone from {@link SpellArg#CARD_LOCATION}, which defaults
+ * to {@link Zones#HAND} when omitted. Keeps card cost modifiers.
  * <p>
  * For example, to steal a card from the opponent's deck and put it into the caster's deck:
  * <pre>
@@ -34,6 +34,7 @@ public class StealCardSpell extends Spell {
 			return;
 		}
 
-		context.getLogic().stealCard(player, source, (Card) target, (Zones) desc.get(SpellArg.CARD_LOCATION));
+		var destination = (Zones) desc.getOrDefault(SpellArg.CARD_LOCATION, Zones.HAND);
+		context.getLogic().stealCard(player, source, (Card) target, destination);
 	}
 }

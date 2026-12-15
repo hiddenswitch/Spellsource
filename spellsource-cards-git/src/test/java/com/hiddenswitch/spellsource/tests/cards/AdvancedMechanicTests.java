@@ -15,11 +15,17 @@ import net.demilich.metastone.game.entities.minions.Minion;
 import net.demilich.metastone.game.events.GameEvent;
 import net.demilich.metastone.game.events.TurnEndEvent;
 import net.demilich.metastone.game.logic.GameLogic;
+import net.demilich.metastone.game.spells.DiscoverSpell;
 import net.demilich.metastone.game.spells.SetHpSpell;
 import net.demilich.metastone.game.spells.SilenceSpell;
+import net.demilich.metastone.game.spells.StealCardSpell;
+import net.demilich.metastone.game.spells.TargetPlayer;
 import net.demilich.metastone.game.spells.desc.SpellArg;
 import net.demilich.metastone.game.spells.desc.SpellDesc;
 import net.demilich.metastone.game.spells.desc.filter.*;
+import net.demilich.metastone.game.spells.desc.source.CardSourceArg;
+import net.demilich.metastone.game.spells.desc.source.CardSourceDesc;
+import net.demilich.metastone.game.spells.desc.source.DeckSource;
 import net.demilich.metastone.game.targeting.TargetSelection;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones;
 import net.demilich.metastone.tests.util.GymFactory;
@@ -745,6 +751,38 @@ public class AdvancedMechanicTests extends TestBase {
 			context.getLogic().drawCard(player.getId(), null);
 			assertEquals(player.getDeck().size(), 0);
 			assertEquals(opponent.getHero().getBaseHp(), opponent.getHero().getHp());
+		});
+	}
+
+	@Test
+	public void testStealCardSpellWithoutCardLocationStealsToHand() {
+		runGym((context, player, opponent) -> {
+			Card stolen = receiveCard(context, opponent, "minion_neutral_test");
+			SpellDesc steal = new SpellDesc(StealCardSpell.class);
+			context.getLogic().castSpell(player.getId(), steal, player.getReference(), stolen.getReference(), TargetSelection.NONE, false, null);
+			assertEquals(Zones.HAND, stolen.getZone());
+			assertEquals(player.getId(), stolen.getOwner());
+			assertEquals(1, player.getHand().size());
+			assertEquals(0, opponent.getHand().size());
+		});
+	}
+
+	@Test
+	public void testDiscoverExclusiveStealWithoutCardLocation() {
+		runGym((context, player, opponent) -> {
+			Card stolen = shuffleToDeck(context, opponent, "minion_neutral_test");
+			CardSourceDesc deckSource = new CardSourceDesc(DeckSource.class);
+			deckSource.put(CardSourceArg.TARGET_PLAYER, TargetPlayer.OPPONENT);
+			SpellDesc discover = new SpellDesc(DiscoverSpell.class);
+			discover.put(SpellArg.SPELL, new SpellDesc(StealCardSpell.class));
+			discover.put(SpellArg.CARD_SOURCE, deckSource.create());
+			discover.put(SpellArg.EXCLUSIVE, true);
+			overrideDiscover(context, player, discoverActions -> discoverActions.get(0));
+			context.getLogic().castSpell(player.getId(), discover, player.getReference(), null, TargetSelection.NONE, false, null);
+			assertEquals(1, player.getHand().size());
+			assertEquals("minion_neutral_test", player.getHand().get(0).getCardId());
+			assertEquals(player.getId(), player.getHand().get(0).getOwner());
+			assertEquals(0, opponent.getDeck().size());
 		});
 	}
 }
