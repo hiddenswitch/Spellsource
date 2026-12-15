@@ -73,11 +73,19 @@ class WorkspaceUtils {
     }
 
     // Preserve the complete workspace graph used by the immutable root lockfile.
-    // Unused workspaces need manifests only; application dependencies above include source.
+    // Unused workspaces need manifests (and any local file:./vendor tarballs) only;
+    // application dependencies above include source.
     workspaces.forEach { String workspace ->
       fs.copy { CopySpec c ->
         c.from new File(parentProjectDir, "$workspace/package.json")
         c.into "$distDir/$workspace/"
+      }
+      def vendorDir = new File(parentProjectDir, "$workspace/vendor")
+      if (vendorDir.exists()) {
+        fs.copy { CopySpec c ->
+          c.from vendorDir
+          c.into "$distDir/$workspace/vendor/"
+        }
       }
     }
 
