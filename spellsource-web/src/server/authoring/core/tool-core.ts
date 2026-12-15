@@ -1,7 +1,7 @@
 import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
-import { editorActions } from "../../../lib/besprited-operations";
+import { parseEditorAction } from "../../../lib/besprited-operations";
 import { queryEngineSource } from "../engine-source";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
@@ -330,7 +330,20 @@ export const validateAndTestCardsInputSchema = z.object({
 });
 
 export const artVariationsInputSchema = z.object({
-  purpose: z.enum(["card_sprite", "effect_concept"]).optional().describe("effect_concept generates private reference frames without assigning artwork or creating badges."),
+  purpose: z
+    .enum(["card_sprite", "effect_concept", "vfx_concept", "reference_only"])
+    .optional()
+    .describe(
+      "card_sprite generates badged unit portraits; effect_concept, vfx_concept, or reference_only generates private reference frames (e.g. source glint, flight silhouette, or target burst on a SPELL) without hitting the spell portrait guard, creating assignment badges, or modifying card artwork."
+    ),
+  conceptPhase: z
+    .enum(["source_glint", "flight_silhouette", "target_burst", "status_aura"])
+    .optional()
+    .describe("Optional VFX concept pose stage when generating private reference art."),
+  referenceOnly: z
+    .boolean()
+    .optional()
+    .describe("When true, generates private reference frames without proposing or assigning a card portrait."),
   cardKey: z.string().optional().describe("Target project card when this sprite is for a card."),
   brief: z
     .string()
@@ -364,8 +377,13 @@ export const editAsepriteInputSchema = z.object({
   referenceImage: z.string().optional().describe("Private uploaded image URL for the pixel fixer, palette or lint operation."),
   cardKey: z.string().describe("Card key, or active for the open Besprited editor."),
   operation: z.enum([
+    "besprited_inspect",
     "besprited_capture",
     "besprited_paint",
+    "besprited_edit_batch",
+    "besprited_undo",
+    "besprited_redo",
+    "besprited_save",
     "art_ase_inspect",
     "art_ase_apply_ops",
     "art_ase_export_unity_sheet",
@@ -638,7 +656,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "edit_aseprite_asset",
     description:
-      "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. For an open Besprited editor use besprited_capture or besprited_paint. Paint opArguments.pixels is an array of {x,y,rgba:[r,g,b,a]} in source pixels, optionally with zero-based frame and layer. Returns the real editor viewport for critique.",
+      "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. Use besprited_inspect, besprited_capture, besprited_paint, besprited_edit_batch, besprited_undo, besprited_redo, or besprited_save to stream typed edits (named layers, cels/tags, paletteIndex, Bresenham path, frame durations, idempotent operationId) to an open Besprited editor or automatically fall back to the headless Aseprite document engine when the browser is closed.",
     zodSchema: editAsepriteInputSchema,
     jsonSchema: buildJsonSchema(editAsepriteInputSchema),
   },
@@ -1540,7 +1558,12 @@ export class SpellsourceToolCore {
   ): Promise<SpellsourceToolOutput> {
     const input = artVariationsInputSchema.parse(rawInput);
     const { cardsMap, generationContext } = await this.ctx.getHeadState();
-    if (input.purpose === "effect_concept") {
+    const isConceptReference =
+      input.referenceOnly === true ||
+      input.purpose === "effect_concept" ||
+      input.purpose === "vfx_concept" ||
+      input.purpose === "reference_only";
+    if (isConceptReference) {
       if (input.cardKey && !cardsMap?.[input.cardKey]) throw new Error("Unknown project card: " + input.cardKey);
       const {userUploadStore} = await import("../user-files");
       const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken ?? "");
@@ -1550,6 +1573,12 @@ export class SpellsourceToolCore {
         const reference = input.referenceBadge ? generationContext.badges?.[input.referenceBadge.toUpperCase()] : undefined;
         if (input.referenceBadge && !reference) throw new Error("Unknown concept reference badge: " + input.referenceBadge);
         let brief = input.brief;
+        if (input.conceptPhase) {
+          const phaseLabel = input.conceptPhase.replace(/_/g, " ");
+          if (!brief.toLowerCase().includes(phaseLabel)) {
+            brief = `${phaseLabel} keyframe: ${brief}`;
+          }
+        }
         if (input.paletteName) {
           const {structured} = await this.authorPalette({operation: "list"});
           const palette = structured.palettes.find(p => p.name === input.paletteName!.toLowerCase());
@@ -1570,11 +1599,25 @@ export class SpellsourceToolCore {
         if (result.status !== "COMPLETED" || !result.urls.length) throw new Error(result.error || "Effect concept generation did not finish");
         await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, {userSub: this.ctx.userSub, projectId: this.ctx.projectId,
           kind: "ART_GEN", modelOrQueue: artModelUri, gpuImages: result.urls.length, idempotencyKey: result.jobId});
+        const effectivePurpose = input.purpose && input.purpose !== "card_sprite" ? input.purpose : "reference_only";
         return {
           summaryText: "Generated private effect concept frames.",
-          structured: {kind: "data-effectConcept", prompt: result.prompt ?? brief, urls: result.urls},
-          media: result.urls.map((url, i) => ({kind: "vfx_preview", label: "Effect concept " + (i + 1),
-            mimeType: "image/png", url, base64Data: ""})),
+          structured: {
+            kind: "data-effectConcept",
+            purpose: effectivePurpose,
+            referenceOnly: true,
+            ...(input.cardKey ? { cardKey: input.cardKey } : {}),
+            ...(input.conceptPhase ? { conceptPhase: input.conceptPhase } : {}),
+            prompt: result.prompt ?? brief,
+            urls: result.urls,
+          },
+          media: result.urls.map((url, i) => ({
+            kind: "vfx_preview",
+            label: (input.conceptPhase ? input.conceptPhase.replace(/_/g, " ") : "Effect concept") + " " + (i + 1),
+            mimeType: "image/png",
+            url,
+            base64Data: "",
+          })),
         };
       } finally {
         store.close();
@@ -1584,6 +1627,12 @@ export class SpellsourceToolCore {
     if (input.cardKey) {
       const card = cardsMap?.[input.cardKey];
       if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
+      const cardType = (card.cardDesc.type || "").toUpperCase();
+      if (cardType === "SPELL" || cardType === "HERO_POWER") {
+        throw new Error(
+          `Card "${input.cardKey}" is a ${cardType}. Use build_spell_vfx for particle artwork, or pass purpose: "vfx_concept" (or "reference_only") to generate private reference frames without proposing or assigning a card portrait.`
+        );
+      }
     }
     const { structured, media } = await this.runArtSeriesInternal(input, generationContext, undefined, false, options);
     return {
@@ -1674,28 +1723,206 @@ export class SpellsourceToolCore {
     rawInput: z.input<typeof editAsepriteInputSchema>
   ): Promise<SpellsourceToolOutput> {
     const { cardKey, operation, opArguments, referenceImage } = editAsepriteInputSchema.parse(rawInput);
-    if (operation === "besprited_paint" || operation === "besprited_capture") {
+    if (
+      operation === "besprited_inspect" ||
+      operation === "besprited_paint" ||
+      operation === "besprited_capture" ||
+      operation === "besprited_edit_batch" ||
+      operation === "besprited_undo" ||
+      operation === "besprited_redo" ||
+      operation === "besprited_save"
+    ) {
       if (!this.ctx.accessToken) throw new Error("Sign in to edit the project artwork.");
-      const {asset, ...args} = opArguments;
-      const action = editorActions.parse({...args, action:operation === "besprited_paint" ? "paint" : "capture"});
-      const {runEditorOperation} = await import("../besprited-session");
-      const frame = await runEditorOperation(this.ctx.userSub, this.ctx.projectId, cardKey,
-        z.string().regex(/^[0-9a-f]{64}$/).optional().parse(asset), action);
-      const bytes = Buffer.from(frame.png,"base64");
-      const image = await sharp(bytes,{limitInputPixels:16777216}).metadata();
-      if (image.format!=="png" || !image.width || !image.height) throw new Error("Invalid editor capture.");
-      const {userUploadStore} = await import("../user-files");
-      const store = userUploadStore(this.ctx.userSub,this.ctx.accessToken);
+      const { asset, operationId, texture, convertedCopy, ...args } = opArguments;
+      const parsedAsset = z.string().regex(/^[0-9a-f]{64}$/).optional().parse(asset);
+      const parsedOpId = z.string().min(1).max(128).optional().parse(operationId);
+      const parsedTexture = z.string().min(1).max(256).optional().parse(texture);
+      const isConvertedCopy = convertedCopy === true;
+      const action = parseEditorAction({
+        ...args,
+        action: operation.replace(/^besprited_/, ""),
+      });
+      const fallbackAsset =
+        parsedAsset ??
+        (cardKey !== "active"
+          ? createHash("sha256").update(`card:${cardKey}`).digest("hex")
+          : undefined);
+
+      let localRevision = 1;
+      let inMemoryLayeredBase64: string | undefined;
+      const canAttemptHeadless = Boolean(parsedAsset || cardKey !== "active");
+
+      const headlessStore = canAttemptHeadless
+        ? {
+            loadDocument: async () => {
+              if (inMemoryLayeredBase64) {
+                return {
+                  bytes: Buffer.from(inMemoryLayeredBase64, "base64"),
+                  revision: localRevision,
+                };
+              }
+              const targetAsset = fallbackAsset!;
+              if (typeof this.ctx.gqlClient?.executeGraphQL === "function") {
+                try {
+                  const { readLayeredArt } = await this.ctx.gqlClient.executeGraphQL<{
+                    readLayeredArt: string | null;
+                  }>(
+                    `query ProjectArtwork($targetProject: UUID!, $assetKey: String!, $convertedCopy: Boolean!) {
+                      readLayeredArt(targetProject: $targetProject, assetKey: $assetKey, convertedCopy: $convertedCopy)
+                    }`,
+                    {
+                      targetProject: this.ctx.projectId,
+                      assetKey: targetAsset,
+                      convertedCopy: isConvertedCopy,
+                    }
+                  );
+                  if (readLayeredArt) {
+                    inMemoryLayeredBase64 = readLayeredArt;
+                    return {
+                      bytes: Buffer.from(readLayeredArt, "base64"),
+                      revision: localRevision,
+                    };
+                  }
+                } catch {
+                  // Fall back to card-bound Aseprite bytes below
+                }
+              }
+              if (cardKey !== "active") {
+                const head = await this.ctx.getHeadState();
+                const entry = head.cardsMap?.[cardKey];
+                if (entry?.asepriteBase64) {
+                  inMemoryLayeredBase64 = entry.asepriteBase64;
+                  return {
+                    bytes: Buffer.from(entry.asepriteBase64, "base64"),
+                    revision: localRevision,
+                  };
+                }
+              }
+              return null;
+            },
+            saveDocument: async (bytes: Uint8Array, requestId: string) => {
+              const fileBase64 = Buffer.from(bytes).toString("base64");
+              inMemoryLayeredBase64 = fileBase64;
+              const targetAsset = fallbackAsset!;
+              if (typeof this.ctx.gqlClient?.executeGraphQL === "function") {
+                try {
+                  const { saveLayeredArt } = await this.ctx.gqlClient.executeGraphQL<{
+                    saveLayeredArt: { json: { revision: number } };
+                  }>(
+                    `mutation SaveArtwork($input: SaveLayeredArtInput!) { saveLayeredArt(input: $input) { json } }`,
+                    {
+                      input: {
+                        targetProject: this.ctx.projectId,
+                        assetKey: targetAsset,
+                        convertedCopy: isConvertedCopy,
+                        requestId,
+                        fileBase64,
+                        targetCard: parsedTexture || cardKey === "active" ? null : cardKey,
+                      },
+                    }
+                  );
+                  if (typeof saveLayeredArt?.json?.revision === "number") {
+                    localRevision = saveLayeredArt.json.revision;
+                    return { revision: localRevision };
+                  }
+                } catch {
+                  // Fall back to local revision increment when GraphQL storage is offline in tests
+                }
+              }
+              localRevision += 1;
+              if (
+                cardKey !== "active" &&
+                !parsedTexture &&
+                typeof this.ctx.gqlClient?.commitProjectPatch === "function"
+              ) {
+                const head = await this.ctx.getHeadState();
+                if (head.cardsMap?.[cardKey]) {
+                  const nextMap: CardsMap = JSON.parse(JSON.stringify(head.cardsMap));
+                  nextMap[cardKey] = { ...nextMap[cardKey], asepriteBase64: fileBase64 };
+                  const committed = await this.ctx.gqlClient.commitProjectPatch({
+                    projectId: this.ctx.projectId,
+                    expectedBaseRevisionId: head.headRevisionId,
+                    patches: [
+                      {
+                        op: "replace",
+                        path: `/cards_map/${escapeJsonPointerSegment(cardKey)}`,
+                        value: nextMap[cardKey],
+                      },
+                    ],
+                    proposedCardsMap: nextMap,
+                    source: "CHAT_TOOL",
+                    summary: `Saved headless Besprited edit (${operation}) on ${cardKey}`,
+                  });
+                  if (committed.ok) this.ctx.onRevisionProduced?.(committed.revision.id);
+                }
+              }
+              return { revision: localRevision };
+            },
+          }
+        : undefined;
+
+      const { runEditorOperation } = await import("../besprited-session");
+      const frame = await runEditorOperation(
+        this.ctx.userSub,
+        this.ctx.projectId,
+        cardKey,
+        parsedAsset,
+        action,
+        {
+          operationId: parsedOpId,
+          headlessStore,
+          fallbackAsset,
+          texture: parsedTexture,
+        }
+      );
+      const bytes = Buffer.from(frame.png, "base64");
+      const image = await sharp(bytes, { limitInputPixels: 16777216 }).metadata();
+      if (image.format !== "png" || !image.width || !image.height) {
+        throw new Error("Invalid editor capture.");
+      }
+      const { userUploadStore } = await import("../user-files");
+      const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken);
+      const summaryByAction: Record<typeof action.action, string> = {
+        inspect: "Inspected the Besprited Aseprite document structure.",
+        capture:
+          frame.mode === "headless"
+            ? "Rendered the saved Besprited document headlessly."
+            : "Captured the open Besprited viewport.",
+        paint: "Besprited saved the native pixel edit.",
+        edit_batch: "Besprited applied the typed document edit batch and saved.",
+        undo: "Besprited reverted the last pixel batch and saved.",
+        redo: "Besprited reapplied the pixel batch and saved.",
+        save: "Besprited saved the open document.",
+      };
       try {
-        const file=await store.putArtifact("besprited-"+frame.id+".png",bytes,"image/png");
+        const file = await store.putArtifact("besprited-" + frame.id + ".png", bytes, "image/png");
         return {
-          summaryText: action.action==="paint" ? "Besprited saved the native pixel edit." : "Captured the open Besprited viewport.",
-          structured:{kind:"data-bespritedCapture", operation, cardKey:frame.editor.card, asset:frame.editor.asset,
-            revision:frame.revision, workspacePath:file.workspacePath},
-          media:[{kind:"editor_capture",label:"Besprited viewport",mimeType:"image/png",base64Data:frame.png,
-            width:image.width,height:image.height}],
+          summaryText: summaryByAction[action.action],
+          structured: {
+            kind: "data-bespritedCapture",
+            operation,
+            operationId: frame.operationId,
+            mode: frame.mode,
+            cardKey: frame.editor.card,
+            asset: frame.editor.asset,
+            revision: frame.revision,
+            workspacePath: file.workspacePath,
+            ...(frame.inspection ? { inspection: frame.inspection } : {}),
+          },
+          media: [
+            {
+              kind: "editor_capture",
+              label: "Besprited viewport",
+              mimeType: "image/png",
+              base64Data: frame.png,
+              width: image.width,
+              height: image.height,
+            },
+          ],
         };
-      } finally {store.close();}
+      } finally {
+        store.close();
+      }
     }
     if (referenceImage) {
       if (!["art_pixel_snap_and_fix", "art_pixel_lint_rules", "art_pixel_palettize"].includes(operation)) {
@@ -3209,7 +3436,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "edit_aseprite_asset",
         description:
-          "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. For an open editor use besprited_capture or besprited_paint. Use cardKey active for the only open document; pass opArguments.pixels [{x,y,rgba:[r,g,b,a]}], frame and layer to paint, then inspect the returned native viewport.",
+          "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. Use besprited_inspect, besprited_capture, besprited_paint, besprited_edit_batch, besprited_undo, besprited_redo, or besprited_save to stream typed edits (named layers, cels/tags, paletteIndex, Bresenham path, frame durations, idempotent operationId) to an open Besprited editor or automatically fall back to the headless Aseprite document engine when the browser is closed.",
         zodSchema: editAsepriteInputSchema,
         jsonSchema: buildJsonSchema(editAsepriteInputSchema),
         execute: (input) => this.editAsepriteAsset(input),

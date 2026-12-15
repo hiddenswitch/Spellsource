@@ -6,13 +6,26 @@ import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutl
 import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
 import type { AuthoringLiveSession } from "../../lib/authoring-types";
 import {CurrentCards} from "./DeckReply";
+import BespritedArtwork from "./BespritedArtwork";
 import {EffectReview} from "./EffectReview";
 import studio from "./Studio.module.css";
 
 export type MatchSetup =
   | { kind?: "draft"; sourceMessageId?: string; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
       scenario?: unknown; fromSnapshotId?: string; compatibilityMode?: string }
-  | { kind: "effect"; cardKey?:string; hierarchy: string; previous?:string; target?: number; compare?:boolean }
+  | {
+      kind: "effect";
+      cardKey?: string;
+      hierarchy: string;
+      previous?: string;
+      target?: number;
+      compare?: boolean;
+      multiTarget?: boolean;
+      untargeted?: boolean;
+      statusKind?: "frozen" | "shield" | "ongoing" | (string & {});
+      stacks?: number;
+      primaryTexture?: { name: string; base64Png: string };
+    }
   | { kind: "shared-card"; projectId: string | null; cardKey: string }
   | { kind: "shared-snapshot"; token: string }
   | { kind: "constructed"; sourceMessageId?: string; projectId?: string; deckId: string; queueId?: string; botDeckId?: string };
@@ -45,7 +58,24 @@ interface MatchReplyProps {
 }
 
 type Reply = { identity: string; setup: MatchSetup; toolCallId?: string };
-type Seat = { key: string; connection: Connection | {serverGameMessage: Record<string, unknown>; recordedCast?: {sourceId: number; targetId?: number}}; reply: Reply; attempt: number };
+type Seat = {
+  key: string;
+  connection:
+    | Connection
+    | {
+        serverGameMessage: Record<string, unknown>;
+        recordedCast?: {
+          sourceId: number;
+          targetId?: number;
+          multiTarget?: boolean;
+          untargeted?: boolean;
+          statusKind?: string;
+          stacks?: number;
+        };
+      };
+  reply: Reply;
+  attempt: number;
+};
 type RequestKind = "start" | "resume";
 
 const MatchPlayerContext = createContext<{
@@ -109,11 +139,44 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
       try {
         const {default: fixture} = await import("../../lib/approved-actor-cast-battlefield.json");
         if (operation.signal.aborted) return;
-        const serverGameMessage = structuredClone(fixture);
-        const source = serverGameMessage.gameState.entities.find(e =>
-          e.cardId === "spell_review_arcane_missile" && e.location?.zone === "HAND")!;
-        source.art!.particleHierarchyJson = setup.compare && setup.previous ? setup.previous : setup.hierarchy;
-        showPlayer({serverGameMessage, recordedCast: {sourceId:source.id, targetId:setup.target}});
+        const serverGameMessage =
+          typeof structuredClone === "function"
+            ? structuredClone(fixture)
+            : JSON.parse(JSON.stringify(fixture));
+        const sourceId = setup.untargeted ? 3 : 9;
+        const source = serverGameMessage.gameState.entities.find((e: { id: number; cardId?: string; location?: { zone?: string } }) =>
+          setup.untargeted
+            ? e.id === 3
+            : e.cardId === "spell_review_arcane_missile" && e.location?.zone === "HAND")!;
+        const activeHierarchy = setup.compare && setup.previous ? setup.previous : setup.hierarchy;
+        source.art = { ...(source.art ?? {}), particleHierarchyJson: activeHierarchy };
+        let inferredStatusKind = setup.statusKind;
+        if (!inferredStatusKind) {
+          try {
+            const parsedSpec = JSON.parse(activeHierarchy) as { effectCategory?: string; root?: { name?: string } };
+            if (parsedSpec.effectCategory === "OngoingStatus") {
+              const lowerName = `${setup.cardKey ?? ""} ${parsedSpec.root?.name ?? ""}`.toLowerCase();
+              inferredStatusKind = lowerName.includes("frozen")
+                ? "frozen"
+                : lowerName.includes("shield") || lowerName.includes("aegis")
+                ? "shield"
+                : "ongoing";
+            }
+          } catch {
+            // Leave undefined when hierarchy JSON is opaque
+          }
+        }
+        showPlayer({
+          serverGameMessage,
+          recordedCast: {
+            sourceId: source.id ?? sourceId,
+            targetId: setup.target,
+            ...(setup.multiTarget ? { multiTarget: true } : {}),
+            ...(setup.untargeted ? { untargeted: true } : {}),
+            ...(inferredStatusKind ? { statusKind: inferredStatusKind } : {}),
+            ...(typeof setup.stacks === "number" ? { stacks: setup.stacks } : {}),
+          },
+        });
       } catch {
         setError({key, message:"Could not load the effect preview."});
       } finally {
@@ -314,17 +377,24 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
     </button>}
     {error?.key === key && <p role="alert">{error.message} {token &&
       <button type="button" disabled={Boolean(pending)} onClick={() => void request(reply, "resume")}>Reconnect to match</button>}</p>}
-    {(active || token) && <div className={studio.matchActions} role="group" aria-label={effect ? "Effect actions" : "Match actions"}>
+    {(active || token || (effect && (setup.previous || (setup.cardKey && setup.primaryTexture)))) && <div className={studio.matchActions} role="group" aria-label={effect ? "Effect actions" : "Match actions"}>
       {showing && <>
         {seat && "recordedCast" in seat.connection && seat.connection.recordedCast &&
           <EffectReview key={seat.attempt} slot={slot} card={showing.cardKey ?? "the preview spell"}
-            previous={!!showing.compare} sourceId={seat.connection.recordedCast.sourceId}/>}
-        {showing.previous && <button type="button" onClick={()=>void request({...reply,setup:{...showing,compare:!showing.compare}}, "start")}>
-          {showing.compare ? "Show current" : "Show previous"}
-        </button>}
+            previous={!!showing.compare} sourceId={seat.connection.recordedCast.sourceId}
+            statusKind={seat.connection.recordedCast.statusKind}/>}
       </>}
-      <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
-        onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>
+      {effect && (showing ?? setup).previous && <button type="button" onClick={() => {
+        const cur = showing ?? setup;
+        void request({...reply, setup: {...cur, compare: !cur.compare}}, "start");
+      }}>
+        {(showing ?? setup).compare ? "Show current" : "Show previous"}
+      </button>}
+      {effect && setup.cardKey && setup.primaryTexture &&
+        <BespritedArtwork card={setup.cardKey} texture={setup.primaryTexture.name}
+          src={"data:image/png;base64," + setup.primaryTexture.base64Png}/>}
+      {(active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
+        onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>}
       {active && !effect && <MatchHeightGrip slot={slot} />}
     </div>}
   </div>;

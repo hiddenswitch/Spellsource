@@ -1,3 +1,7 @@
+import {
+  type BespritedIframeConnection,
+  connectBespritedIframe,
+} from "@hiddenswitch/besprited-mcp/browser";
 import {FiEdit2} from "@react-icons/all-files/fi/FiEdit2";
 import MatchReply from "./MatchReply";
 import studio from "./Studio.module.css";
@@ -86,7 +90,7 @@ export function BespritedFrame({reference, initial, converted = false}: {
   reference: ArtworkRef; initial: ArrayBuffer; converted?: boolean
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const port = useRef<MessagePort | null>(null);
+  const connection = useRef<BespritedIframeConnection | null>(null);
   const [status, setStatus] = useState("Opening Besprited…");
   const [saved,setSaved] = useState<{png:string; head:string; bytes:ArrayBuffer; copy:boolean}>();
   const [effect,setEffect] = useState<{hierarchy:string;previous:string;revisionId:string}>();
@@ -122,48 +126,48 @@ export function BespritedFrame({reference, initial, converted = false}: {
     } finally { setAssigning(false); }
   }
   const operations = useRef<ReturnType<typeof connectEditorOperations> | null>(null);
-  useEffect(() => () => { operations.current?.close(); port.current?.close(); }, []);
+  useEffect(() => () => { operations.current?.close(); connection.current?.close(); }, []);
   function connect() {
     operations.current?.close();
-    port.current?.close();
-    const channel = new MessageChannel();
-    port.current = channel.port1;
-    channel.port1.onmessage = async ({data}) => {
-      if (data?.type === "ready") {
-        const bytes = initial.slice(0);
-        channel.port1.postMessage({type:"open", bytes}, [bytes]);
-        operations.current = connectEditorOperations(channel.port1, reference, setStatus);
+    connection.current?.close();
+    if (!frame.current) return;
+    const conn = connectBespritedIframe(frame.current, {
+      initial,
+      origin: location.origin,
+      onReady() {
+        operations.current = connectEditorOperations(conn, reference, setStatus);
         setStatus("");
-      } else if (data?.type === "conversion-required") {
+      },
+      onConversionRequired() {
         setStatus("Saving will create a converted copy of this asset.");
-      } else if (data?.type === "open-failed") {
-        setStatus(data.message || "This file could not be opened.");
-      } else if ((data?.type === "save" || data?.type === "save-copy") && data.bytes instanceof ArrayBuffer) {
-        const copy = converted || data.type === "save-copy";
+      },
+      onOpenFailed(msg) {
+        setStatus(msg || "This file could not be opened.");
+      },
+      async onSave({ kind, bytes }) {
+        const copy = converted || kind === "save-copy";
         const id = crypto.randomUUID();
         setSaved(undefined);
         setStatus("Saving…");
-        try {
-          const save = () => fetch(endpoint(reference,copy), {method:"POST", body:data.bytes,
-            headers: {"Content-Type":"application/octet-stream", "Idempotency-Key":id}});
-          let response: Response;
-          try { response = await save(); } catch { response = await save(); }
-          if (!response.ok) throw new Error((await response.json()).error || "Could not save artwork");
-          const {revision,head} = await response.json();
-          operations.current?.saved(revision);
-          channel.port1.postMessage({type:"saved", id:data.id});
-          setStatus(`${copy ? "Converted copy saved" : "Saved"} · Revision ${revision}`);
-          if (reference.card && head) {
-            try { setSaved({head,png:savedSprite(data.bytes),bytes:data.bytes,copy}); }
-            catch { setStatus("Saved revision "+revision+". First frame preview unavailable."); }
-          }
-        } catch (error) {
-          channel.port1.postMessage({type:"save-failed", id:data.id});
-          setStatus(error instanceof Error ? error.message : "Could not save artwork");
+        const save = () => fetch(endpoint(reference,copy), {method:"POST", body:bytes,
+          headers: {"Content-Type":"application/octet-stream", "Idempotency-Key":id}});
+        let response: Response;
+        try { response = await save(); } catch { response = await save(); }
+        if (!response.ok) throw new Error((await response.json()).error || "Could not save artwork");
+        const {revision,head} = await response.json();
+        operations.current?.saved(revision);
+        setStatus(`${copy ? "Converted copy saved" : "Saved"} · Revision ${revision}`);
+        if (reference.card && head) {
+          try { setSaved({head,png:savedSprite(bytes),bytes,copy}); }
+          catch { setStatus("Saved revision "+revision+". First frame preview unavailable."); }
         }
-      }
-    };
-    frame.current?.contentWindow?.postMessage({type:"besprited:connect"}, location.origin, [channel.port2]);
+        return { revision };
+      },
+      onSaveError(error) {
+        setStatus(error.message || "Could not save artwork");
+      },
+    });
+    connection.current = conn;
   }
   return <section aria-label="Artwork editor" style={{width:"100%", minWidth:0, maxWidth:"none", margin:0}}>
     <iframe title="Besprited artwork editor" ref={frame} onLoad={connect} src="/static/besprited/besprited.html"

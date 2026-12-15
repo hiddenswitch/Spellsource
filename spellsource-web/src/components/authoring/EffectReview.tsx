@@ -15,7 +15,19 @@ async function frameFile(frame:CastFrame) {
   return new File([blob], "battlefield-"+frame.ms+"ms.png", {type:"image/png"});
 }
 
-export function EffectReview({slot,card,previous,sourceId}: {slot:RefObject<HTMLDivElement | null>; card:string; previous:boolean; sourceId:number}) {
+export function EffectReview({
+  slot,
+  card,
+  previous,
+  sourceId,
+  statusKind,
+}: {
+  slot: RefObject<HTMLDivElement | null>;
+  card: string;
+  previous: boolean;
+  sourceId: number;
+  statusKind?: string;
+}) {
   const critique = useContext(CritiqueCast);
   const [sending,setSending] = useState(false);
   const attach = useContext(AttachCastFrame);
@@ -56,8 +68,24 @@ export function EffectReview({slot,card,previous,sourceId}: {slot:RefObject<HTML
           context.drawImage(video,0,0);
           const ms = Math.round(performance.now()-start);
           const state = window.__spellsourceInspectUnityGameState?.();
-          samples.push({ms,url:buffer.toDataURL("image/png"),target:state?.recordedCastTarget,
-            visible:state?.recordedCastVisible,completed:state?.completedRecordedCasts});
+          const status = state?.recordedStatusLifecycle;
+          samples.push({
+            ms,
+            url: buffer.toDataURL("image/png"),
+            sourceId: state?.recordedCastSource ?? state?.recordedLaunch?.sourceId ?? sourceId,
+            target: status?.hostEntityId ?? state?.recordedCastTarget,
+            targetIds: state?.recordedCastTargets ?? state?.recordedLaunch?.targetIds,
+            visible: status ? status.activeLoop !== false : state?.recordedCastVisible,
+            completed: state?.completedRecordedCasts,
+            phase: status?.stage ?? state?.recordedCastPhase,
+            targetDisappeared: state?.recordedTargetDisappeared,
+            statusKind: status?.statusKind ?? statusKind,
+            stacks: status?.stacks,
+            providers: status?.providers,
+            hostSlot: status?.hostSlotIndex,
+            hostSilhouette: status?.hostSpriteName,
+            rendered: state?.recordedRenderSample ?? undefined,
+          });
           if (samples.length === 20 || ms >= 2000) {
             setFrames(samples);
             setIndex(0);

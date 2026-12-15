@@ -164,7 +164,37 @@ export interface UnityInternalGameState {
   powerHistoryHoverSummary?: string | null;
   completedRecordedCasts?: number;
   recordedCastVisible?: boolean;
+  recordedCastSource?: number;
   recordedCastTarget?: number;
+  recordedCastTargets?: number[];
+  recordedCastPhase?: string;
+  recordedTargetDisappeared?: boolean;
+  recordedLaunch?: {
+    seed?: number;
+    sourceId?: number;
+    targetId?: number;
+    targetIds?: number[];
+    sourceWorld?: [number, number, number];
+    targetWorld?: [number, number, number];
+  } | null;
+  recordedRenderSample?: {
+    sourcePos?: [number, number, number];
+    targetPos?: [number, number, number];
+    effectPos?: [number, number, number];
+    effectFootprint?: [number, number];
+    targetFootprint?: [number, number];
+    tangentDeg?: number;
+  } | null;
+  recordedStatusLifecycle?: {
+    stage?: string;
+    hostEntityId?: number;
+    statusKind?: string;
+    stacks?: number;
+    providers?: string[];
+    activeLoop?: boolean;
+    hostSlotIndex?: number;
+    hostSpriteName?: string;
+  } | null;
   localPlayer: UnityInternalPlayerSnapshot;
   opposingPlayer: UnityInternalPlayerSnapshot;
   legalActions: UnityInternalLegalActionSnapshot[];
