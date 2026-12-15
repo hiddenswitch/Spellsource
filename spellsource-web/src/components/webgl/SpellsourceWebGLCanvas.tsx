@@ -294,11 +294,16 @@ export const SpellsourceWebGLCanvas = forwardRef<
     const fitFullscreen = () => {
       if (!isFullscreen) return;
       const frame = frameRef.current;
+      const rect = frame?.getBoundingClientRect();
       const style = frame ? getComputedStyle(frame) : undefined;
-      const horizontal = style ? parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) : 0;
-      const vertical = style ? parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) : 0;
-      canvas.style.width = `${Math.max(1, (window.visualViewport?.width ?? window.innerWidth) - horizontal)}px`;
-      canvas.style.height = `${Math.max(1, (window.visualViewport?.height ?? window.innerHeight) - vertical)}px`;
+      const horizontal = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
+      const vertical = style ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) : 0;
+      // Measure the fixed fullscreen container rather than visualViewport.height so
+      // Mobile Safari's soft keyboard overlays in place without squashing the canvas.
+      const baseWidth = rect && rect.width > 0 ? rect.width : (window.visualViewport?.width ?? window.innerWidth);
+      const baseHeight = rect && rect.height > 0 ? rect.height : window.innerHeight;
+      canvas.style.width = `${Math.max(1, baseWidth - horizontal)}px`;
+      canvas.style.height = `${Math.max(1, baseHeight - vertical)}px`;
     };
 
     const onSession = (event: Event) => {
@@ -330,9 +335,12 @@ export const SpellsourceWebGLCanvas = forwardRef<
     window.addEventListener("spellsource-session", onSession);
     canvas.addEventListener("webglcontextlost", onContextLost);
     if (isFullscreen) {
+      delete document.documentElement.dataset.unityWebInputHost;
       window.visualViewport?.addEventListener("resize", fitFullscreen);
       window.addEventListener("resize", fitFullscreen);
       fitFullscreen();
+    } else {
+      document.documentElement.dataset.unityWebInputHost = "embedded";
     }
 
     (async () => {
