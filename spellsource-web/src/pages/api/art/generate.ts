@@ -2,7 +2,7 @@ import { privateArtBytes, storePrivateArt } from "../../../server/authoring/art-
 import { z } from "zod";
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
-import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
+import { cancelComfyPrompt, ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
 import { pixelReports } from "../../../lib/comfy-graph";
 import { prepareReference, prepareReferencePixels, prepareUploadedStyle } from "../../../lib/art-reference";
 import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
@@ -135,8 +135,10 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
   const reservation = "submitting-" + randomUUID();
   const options = { accessToken: args.accessToken, signal: args.abortSignal, onProgress: args.onProgress };
   let unfollow: (() => void) | undefined;
+  let cancelListener: (() => void) | undefined;
   try {
     let id = "";
+    let ownedSubmission = false;
     if (setCard) {
       while (!(await redis.set(reuseKey, reservation, "EX", 300, "NX"))) {
         const prior = await redis.get(reuseKey);
@@ -151,12 +153,27 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
     }
     if (!id) {
       id = await submitComfyGraph(prompt, options);
+      ownedSubmission = true;
       await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: prompt.positive.inputs.text, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
       if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
     }
     if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
+    if (ownedSubmission && args.abortSignal) {
+      let cancelSent = false;
+      cancelListener = () => {
+        if (cancelSent) return;
+        cancelSent = true;
+        void cancelComfyPrompt(id, { accessToken: args.accessToken });
+      };
+      if (args.abortSignal.aborted) {
+        cancelListener();
+        args.abortSignal.throwIfAborted();
+      }
+      args.abortSignal.addEventListener("abort", cancelListener, { once: true });
+    }
     unfollow = followComfy(id, prompt, options);
     while (Date.now() < deadline) {
+      args.abortSignal?.throwIfAborted();
       const result = await readOwnedArtResult(id, args.userSub, privateSink, args.accessToken, args.abortSignal);
       if (!result) throw new Error("Art request expired");
       if (result.status !== "QUEUED") return result;
@@ -164,6 +181,10 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
     }
     throw new Error("Timed out waiting for generated art");
   } finally {
+    if (cancelListener) {
+      args.abortSignal?.removeEventListener("abort", cancelListener);
+      if (args.abortSignal?.aborted) cancelListener();
+    }
     unfollow?.();
     redis.disconnect();
   }

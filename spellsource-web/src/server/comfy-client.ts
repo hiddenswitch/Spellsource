@@ -33,11 +33,26 @@ function rejection(body: { node_errors?: NodeErrors; extra_info?: { node_errors?
   return lines.length ? lines.slice(0, 12).join("\n") : "ComfyUI rejected the workflow.";
 }
 
-function connectTimeout(error: unknown): boolean {
-  return error instanceof TypeError && (error.cause as {code?: string} | undefined)?.code === "UND_ERR_CONNECT_TIMEOUT";
+function errorCode(error: unknown): string | undefined {
+  const cause = (error as { cause?: { code?: string } } | null)?.cause;
+  return cause?.code ?? (typeof (error as { code?: unknown } | null)?.code === "string" ? (error as { code: string }).code : undefined);
 }
 
-class ArtOffline extends Error {
+function preAcceptFailure(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === "UND_ERR_CONNECT_TIMEOUT" || code === "ECONNREFUSED";
+}
+
+function transientReadFailure(error: unknown, callerSignal?: AbortSignal): boolean {
+  if (callerSignal?.aborted) return false;
+  if (preAcceptFailure(error)) return true;
+  const code = errorCode(error);
+  if (code === "ECONNRESET" || code === "UND_ERR_SOCKET" || code === "ETIMEDOUT") return true;
+  const err = error as { name?: string; code?: number } | null;
+  return err?.name === "TimeoutError" || err?.code === 23;
+}
+
+export class ArtOffline extends Error {
   constructor() { super("Workshop couldn't connect to the art service. Please try again shortly."); }
 }
 
@@ -61,22 +76,35 @@ async function waitForGateway(signal?: AbortSignal) {
   throw new ArtOffline();
 }
 
-// Only retry a connection timeout. A reset after sending a POST may mean the
-// gateway accepted it and the response was lost.
+// For POST, only retry failures confirmed before upstream accepted the graph
+// (connect timeout, ECONNREFUSED, or explicit 503 starting). Idempotent reads
+// also recover from socket resets, request timeouts and 502/503/504 gateways.
 async function artRequest(path: string, options: ComfyRequestOptions, init: RequestInit = {}) {
+  const method = (init.method ?? "GET").toUpperCase();
+  const isPost = method === "POST";
+  const maxRetries = isPost ? 2 : 3;
   for (let attempt = 0; ; attempt++) {
     options.signal?.throwIfAborted();
     const headers = { ...init.headers, ...await comfyHeaders(options.accessToken) };
     try {
       const signal = AbortSignal.timeout(path === "/object_info" ? CATALOGUE_REQUEST_MS : REQUEST_MS);
-      return await fetch(comfyUrl + path, {
+      const response = await fetch(comfyUrl + path, {
         ...init, headers, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
       });
+      const retryableStatus = isPost ? response.status === 503 : [502, 503, 504].includes(response.status);
+      if (!retryableStatus) return response;
+      await response.body?.cancel();
+      if (attempt >= maxRetries) throw new ArtOffline();
+      console.warn(`Workshop art service returned HTTP ${response.status}, waiting for gateway readiness`, method);
+      options.onProgress?.({ stage: "waiting" });
+      await waitForGateway(options.signal);
     } catch (error) {
       options.signal?.throwIfAborted();
-      if (!connectTimeout(error)) throw error;
-      if (attempt > 0) throw new ArtOffline();
-      console.warn("Workshop art connection timed out, waiting for gateway readiness", init.method ?? "GET");
+      if (error instanceof ArtOffline) throw error;
+      const retryable = isPost ? preAcceptFailure(error) : transientReadFailure(error, options.signal);
+      if (!retryable) throw error;
+      if (attempt >= maxRetries) throw new ArtOffline();
+      console.warn("Workshop art request interrupted transiently, waiting for gateway readiness", method);
       options.onProgress?.({stage: "waiting"});
       await waitForGateway(options.signal);
     }
@@ -93,7 +121,29 @@ export async function submitComfyGraph(graph: ComfyGraph, options: ComfyRequestO
   if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
   const id: unknown = (await response.json()).prompt_id;
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid ComfyUI prompt ID");
+  options.onProgress?.({ stage: "waiting", promptId: id });
   return id;
+}
+
+/** Best-effort upstream GPU prompt cancellation, independent of any already-aborted caller signal. */
+export async function cancelComfyPrompt(
+  id: string,
+  options: Pick<ComfyRequestOptions, "accessToken"> = {}
+): Promise<boolean> {
+  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) return false;
+  try {
+    const headers = { Accept: "application/json", ...(await comfyHeaders(options.accessToken)) };
+    const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, {
+      method: "DELETE",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** The outputs of a finished graph, or undefined while it waits or runs. */
@@ -107,13 +157,29 @@ export async function readComfyOutputs(id: string, options: ComfyRequestOptions 
 }
 
 export async function waitForComfy(id: string, deadline: number, options: ComfyRequestOptions = {}): Promise<ComfyOutputs> {
-  while (Date.now() < deadline) {
-    options.signal?.throwIfAborted();
-    const outputs = await readComfyOutputs(id, options);
-    if (outputs) return outputs;
-    await pause(POLL_MS, options.signal);
+  let cancelSent = false;
+  const sendCancel = () => {
+    if (cancelSent) return;
+    cancelSent = true;
+    void cancelComfyPrompt(id, { accessToken: options.accessToken });
+  };
+  if (options.signal?.aborted) {
+    sendCancel();
+    options.signal.throwIfAborted();
   }
-  throw new Error("Timed out waiting for generated art");
+  options.signal?.addEventListener("abort", sendCancel, { once: true });
+  try {
+    while (Date.now() < deadline) {
+      options.signal?.throwIfAborted();
+      const outputs = await readComfyOutputs(id, options);
+      if (outputs) return outputs;
+      await pause(POLL_MS, options.signal);
+    }
+    throw new Error("Timed out waiting for generated art");
+  } finally {
+    options.signal?.removeEventListener("abort", sendCancel);
+    if (options.signal?.aborted) sendCancel();
+  }
 }
 
 interface NodeProgress { value: number; max: number; state: "running" | "finished" | "error"; real_node_id?: string }

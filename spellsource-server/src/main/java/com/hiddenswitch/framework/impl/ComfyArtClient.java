@@ -38,6 +38,43 @@ final class ComfyArtClient {
 		return builder;
 	}
 
+	private static boolean waitForGateway() throws InterruptedException {
+		long deadline = System.currentTimeMillis() + 120_000L;
+		while (System.currentTimeMillis() < deadline) {
+			Thread.sleep(3_000L);
+			try {
+				var probe = HttpRequest.newBuilder(BASE.resolve("/health")).timeout(Duration.ofSeconds(4)).GET().build();
+				var res = HTTP.send(probe, HttpResponse.BodyHandlers.discarding());
+				if (res.statusCode() == 200) return true;
+			} catch (IOException ignored) {
+			}
+		}
+		return false;
+	}
+
+	private static <T> HttpResponse<T> sendWithRetry(HttpRequest req, HttpResponse.BodyHandler<T> handler, boolean isPost) throws IOException, InterruptedException {
+		int maxRetries = isPost ? 2 : 3;
+		for (int attempt = 0; ; attempt++) {
+			try {
+				var response = HTTP.send(req, handler);
+				int code = response.statusCode();
+				boolean retryableStatus = isPost ? code == 503 : (code == 502 || code == 503 || code == 504);
+				if (!retryableStatus) return response;
+				if (attempt >= maxRetries || !waitForGateway()) {
+					throw new IOException("Art service unavailable (HTTP " + code + ")");
+				}
+			} catch (HttpConnectTimeoutException | java.net.ConnectException connectErr) {
+				if (attempt >= maxRetries || !waitForGateway()) {
+					throw new IOException("Art service unavailable");
+				}
+			} catch (HttpTimeoutException | java.net.SocketException transientErr) {
+				if (isPost || attempt >= maxRetries || !waitForGateway()) {
+					throw new IOException("Art service request failed");
+				}
+			}
+		}
+	}
+
 	private static final Map<String, String> MATTES = Map.of("highlighter green", "#aaff00", "fuchsia", "#ff00ff");
 	private static final Pattern BACKGROUND = Pattern.compile("\\bbackground\\b", Pattern.CASE_INSENSITIVE);
 	private static final Pattern PINK = Pattern.compile("pink|magenta|fuchsia|purple|violet|plum", Pattern.CASE_INSENSITIVE);
@@ -101,7 +138,7 @@ final class ComfyArtClient {
 		var req = request("/api/v1/prompts")
 				.header("Prefer", "respond-async").header("Accept", "application/json").header("Content-Type", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString(graph.encode())).build();
-		var response = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+		var response = sendWithRetry(req, HttpResponse.BodyHandlers.ofString(), true);
 		if (response.statusCode() != 202) throw new IOException("Art submission returned HTTP " + response.statusCode());
 		return UUID.fromString(new JsonObject(response.body()).getString("prompt_id")).toString();
 	}
@@ -149,7 +186,7 @@ final class ComfyArtClient {
 
 	static List<String> results(String id, int count) throws Exception {
 		var request = request("/api/v1/prompts/" + id).build();
-		var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+		var response = sendWithRetry(request, HttpResponse.BodyHandlers.ofString(), false);
 		if (response.statusCode() == 204) return null;
 		if (response.statusCode() != 200) throw new IOException("Art status returned HTTP " + response.statusCode());
 		var files = new JsonObject(response.body()).getJsonObject("save").getJsonArray("images");
@@ -159,7 +196,7 @@ final class ComfyArtClient {
 			var file = (JsonObject) item;
 			var path = "/view?type=output&filename=" + URLEncoder.encode(file.getString("filename"), StandardCharsets.UTF_8)
 					+ "&subfolder=" + URLEncoder.encode(file.getString("subfolder", ""), StandardCharsets.UTF_8);
-			var image = HTTP.send(request(path).build(), HttpResponse.BodyHandlers.ofByteArray());
+			var image = sendWithRetry(request(path).build(), HttpResponse.BodyHandlers.ofByteArray(), false);
 			if (image.statusCode() != 200) throw new IOException("Art download returned HTTP " + image.statusCode());
 			var png = withoutPngText(image.body());
 			var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(png));

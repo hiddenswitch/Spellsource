@@ -170,6 +170,16 @@ export default async function authoringChatHandler(
     });
 
     let producedRevisionId: string | null = null;
+    const currentAssistantRow = assistantRow;
+    response.setPersistHandler(async (status, partsJson) => {
+      await gqlClient.upsertChatMessage({
+        ...currentAssistantRow,
+        partsJson,
+        status,
+        producedRevisionId,
+        modelId: choice.modelId,
+      });
+    });
 
     const consentFor = (message: UIMessage | undefined) => artworkConsentForTurn(message, async () => {
       if (message !== lastUserMessage) return undefined;

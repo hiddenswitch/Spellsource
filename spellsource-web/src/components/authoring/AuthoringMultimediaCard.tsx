@@ -5,6 +5,7 @@ import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
 import replyStyle from "./ToolReply.module.css";
 import inviteStyle from "./InviteReply.module.css";
 import {PendingArt} from "../../lib/card-face/hand-card-image";
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtworkReply} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
@@ -616,7 +617,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       {content?.kind === "data-comfyArt" ? urls.map(src =>
         <ArtworkReply key={src} src={src} alt={prompt || "Concept art"} prompt={prompt} painted/>) : (media.length ? media : urls.map(src => ({src, alt:"Generated artwork"}))).map(({src, alt}, i) =>
         <ArtworkReply key={src + i} src={src} alt={alt} prompt={prompt} nativeSource={source?.asepriteBase64}/>)}
-      {typeof content?.error === "string" && <p role="alert">{content.error}</p>}
+      {typeof content?.error === "string" && <p role="alert">{sanitizeWorkshopErrorText(content.error, toolName)}</p>}
     </div>;
     if (!result && ["generate_card_art_variations", "generate_card_set_art", "run_comfy_workflow"].includes(toolName)) {
       return isRunning ? <PendingArt label="Generating artwork…" /> : null;
@@ -646,7 +647,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     const game = structured ?? result;
     const operation = game?.operation ?? args?.operation;
     if (!game) return null;
-    if (typeof game.error === "string") return <p role="alert">{game.error}</p>;
+    if (typeof game.error === "string") return <p role="alert">{sanitizeWorkshopErrorText(game.error, toolName)}</p>;
     if (operation === "list_snapshots" && Array.isArray(game.snapshots)) {
       const snapshots = [...new Map((game.snapshots as AuthoringGameSnapshot[]).map(snapshot => [snapshot.id,snapshot])).values()];
       return snapshots.length ? <>{snapshots.map(snapshot => <MatchReply key={snapshot.id} toolCallId={toolCallId} replyId={toolCallId + ":" + snapshot.id} setup={{
@@ -747,12 +748,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
           role="alert"
           className={replyStyle.errorMessage}
         >
-          {(() => {
-            try {
-              const issue = JSON.parse(error);
-              return typeof issue.message === "string" ? issue.message.split("\n")[0].slice(0,240) : "The tool could not finish.";
-            } catch { return error.split("\n")[0].slice(0,240); }
-          })()}
+          {sanitizeWorkshopErrorText(error, toolName)}
           {Array.isArray(result?.remainingCardKeys) &&
             result.remainingCardKeys.length > 0 &&
             ` · ${result.remainingCardKeys.length} cards remaining`}
