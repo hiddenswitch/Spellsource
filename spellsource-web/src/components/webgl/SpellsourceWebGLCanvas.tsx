@@ -628,7 +628,14 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
-  recordedCast?: {sourceId: number; targetId?: number};
+  recordedCast?: {
+    sourceId: number;
+    targetId?: number;
+    multiTarget?: boolean;
+    untargeted?: boolean;
+    statusKind?: string;
+    stacks?: number;
+  };
   previewPointerMode?: UnitySessionConfiguration["pointerMode"];
   matchId?: string;
   resumeAttempt?: number;

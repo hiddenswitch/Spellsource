@@ -1166,3 +1166,476 @@ export function buildUnityInlineSpriteSheetMetadata(
     pivotY: unityPivot.y,
   };
 }
+
+function toHexByte(v: number): string {
+  return Math.max(0, Math.min(255, Math.round(v)))
+    .toString(16)
+    .padStart(2, "0");
+}
+
+export function cloneAsepriteDocument(doc: AsepriteDocument): AsepriteDocument {
+  return {
+    width: doc.width,
+    height: doc.height,
+    colorDepth: doc.colorDepth,
+    transparentPaletteIndex: doc.transparentPaletteIndex,
+    pixelsPerUnit: doc.pixelsPerUnit,
+    palette: doc.palette.map((p) => ({ ...p })),
+    layers: doc.layers.map((l) => ({ ...l })),
+    frames: doc.frames.map((f) => ({
+      durationMs: f.durationMs,
+      cels: f.cels.map((c) => ({
+        ...c,
+        rgba: new Uint8Array(c.rgba),
+      })),
+    })),
+    tags: doc.tags.map((t) => ({
+      ...t,
+      ...(t.color ? { color: [...t.color] as [number, number, number] } : {}),
+    })),
+    slices: doc.slices.map((s) => ({
+      name: s.name,
+      keys: s.keys.map((k) => ({
+        ...k,
+        ...(k.center ? { center: { ...k.center } } : {}),
+        ...(k.pivot ? { pivot: { ...k.pivot } } : {}),
+      })),
+    })),
+  };
+}
+
+export function inspectAsepriteDocument(doc: AsepriteDocument) {
+  return {
+    width: doc.width,
+    height: doc.height,
+    colorDepth: doc.colorDepth,
+    pixelsPerUnit: doc.pixelsPerUnit ?? 50,
+    transparentPaletteIndex: doc.transparentPaletteIndex,
+    layers: doc.layers.map((l, idx) => ({
+      index: idx,
+      name: l.name,
+      visible: l.visible,
+      editable: l.editable !== false,
+      isGroup: l.layerType !== undefined ? l.layerType === 1 : Boolean(l.isGroup),
+      childLevel: l.childLevel ?? 0,
+      opacity: l.opacity ?? 255,
+    })),
+    frames: doc.frames.map((f, idx) => ({
+      index: idx,
+      durationMs: f.durationMs || 100,
+      celLayerIndices: f.cels.map((c) => c.layerIndex),
+    })),
+    tags: doc.tags.map((t) => ({
+      name: t.name,
+      from: t.from,
+      to: t.to,
+      loopDirection: t.loopDirection,
+      ...(t.color ? { color: [...t.color] as [number, number, number] } : {}),
+    })),
+    palette: doc.palette.map((c, idx) => ({
+      index: idx,
+      r: c.r,
+      g: c.g,
+      b: c.b,
+      a: c.a,
+      hex: `#${toHexByte(c.r)}${toHexByte(c.g)}${toHexByte(c.b)}`,
+      ...(c.name ? { name: c.name } : {}),
+    })),
+    slices: doc.slices.map((s) => ({
+      name: s.name,
+      keys: s.keys.map((k) => ({
+        frameNumber: k.frameNumber,
+        x: k.x,
+        y: k.y,
+        width: k.width,
+        height: k.height,
+        ...(k.pivot ? { pivot: { ...k.pivot } } : {}),
+        normalizedPivot50Ppu: slicePivotToUnity50Ppu(k).normalizedPivot,
+      })),
+    })),
+  };
+}
+
+export function resolveDocumentLayerIndex(
+  doc: AsepriteDocument,
+  spec: { layer?: number; layerName?: string },
+  allowGroup = false
+): number {
+  const available = doc.layers.map((l, i) => `${i}:${l.name}`).join(", ") || "none";
+  let resolvedIdx: number;
+
+  if (spec.layerName !== undefined) {
+    const exactIdx = doc.layers.findIndex((l) => l.name === spec.layerName);
+    if (exactIdx >= 0) {
+      resolvedIdx = exactIdx;
+    } else {
+      const lower = spec.layerName.toLowerCase();
+      const ciMatches = doc.layers
+        .map((l, i) => ({ l, i }))
+        .filter(({ l }) => l.name.toLowerCase() === lower);
+      if (ciMatches.length === 1) {
+        resolvedIdx = ciMatches[0].i;
+      } else {
+        throw new Error(
+          `Layer "${spec.layerName}" was not found in the current document (available layers: ${available}).`
+        );
+      }
+    }
+  } else if (spec.layer !== undefined) {
+    if (spec.layer < 0 || spec.layer >= doc.layers.length) {
+      throw new Error(
+        `Layer index ${spec.layer} was not found in the current document (available layers: ${available}).`
+      );
+    }
+    resolvedIdx = spec.layer;
+  } else {
+    const firstDrawable = doc.layers.findIndex((l) =>
+      l.layerType !== undefined ? l.layerType === 0 : !l.isGroup
+    );
+    resolvedIdx = firstDrawable >= 0 ? firstDrawable : 0;
+    if (resolvedIdx >= doc.layers.length) {
+      throw new Error("The current document has no layers.");
+    }
+  }
+
+  const targetLayer = doc.layers[resolvedIdx];
+  const isGroup =
+    targetLayer.layerType !== undefined ? targetLayer.layerType === 1 : Boolean(targetLayer.isGroup);
+  if (isGroup && !allowGroup) {
+    throw new Error(`Layer "${targetLayer.name}" is a group layer and cannot hold pixel cels.`);
+  }
+  return resolvedIdx;
+}
+
+export function resolveDocumentFrameIndex(
+  doc: AsepriteDocument,
+  spec: { frame?: number; tag?: string; tagFrameOffset?: number }
+): number {
+  if (doc.frames.length === 0) {
+    throw new Error("The current document has no frames.");
+  }
+  if (spec.tag !== undefined) {
+    const availableTags = doc.tags.map((t) => `${t.name}[${t.from}..${t.to}]`).join(", ") || "none";
+    const foundTag =
+      doc.tags.find((t) => t.name === spec.tag) ??
+      doc.tags.find((t) => t.name.toLowerCase() === spec.tag!.toLowerCase());
+    if (!foundTag) {
+      throw new Error(
+        `Frame tag "${spec.tag}" was not found in the current document (available tags: ${availableTags}).`
+      );
+    }
+    const frameIdx = foundTag.from + (spec.tagFrameOffset ?? 0);
+    if (frameIdx < foundTag.from || frameIdx > foundTag.to || frameIdx >= doc.frames.length) {
+      throw new Error(
+        `Frame offset ${spec.tagFrameOffset ?? 0} in tag "${foundTag.name}" (${foundTag.from}..${foundTag.to}) is out of bounds.`
+      );
+    }
+    return frameIdx;
+  }
+  if (spec.frame !== undefined) {
+    if (spec.frame < 0 || spec.frame >= doc.frames.length) {
+      throw new Error(
+        `Frame ${spec.frame} was not found in the current document (frame count: ${doc.frames.length}).`
+      );
+    }
+    return spec.frame;
+  }
+  return 0;
+}
+
+function ensureFullCanvasCel(
+  doc: AsepriteDocument,
+  frameIdx: number,
+  layerIdx: number
+): AseCelSpec {
+  const frame = doc.frames[frameIdx];
+  const existingIdx = frame.cels.findIndex((c) => c.layerIndex === layerIdx);
+  if (existingIdx >= 0) {
+    const existing = frame.cels[existingIdx];
+    if (
+      existing.linkedFrame === undefined &&
+      existing.x === 0 &&
+      existing.y === 0 &&
+      existing.width === doc.width &&
+      existing.height === doc.height
+    ) {
+      return existing;
+    }
+    // Expand cropped or linked cel to full canvas coordinates before writing pixels
+    const expanded = new Uint8Array(doc.width * doc.height * 4);
+    for (let cy = 0; cy < existing.height; cy++) {
+      const dy = existing.y + cy;
+      if (dy < 0 || dy >= doc.height) continue;
+      for (let cx = 0; cx < existing.width; cx++) {
+        const dx = existing.x + cx;
+        if (dx < 0 || dx >= doc.width) continue;
+        const sOff = (cy * existing.width + cx) * 4;
+        const dOff = (dy * doc.width + dx) * 4;
+        expanded[dOff] = existing.rgba[sOff];
+        expanded[dOff + 1] = existing.rgba[sOff + 1];
+        expanded[dOff + 2] = existing.rgba[sOff + 2];
+        expanded[dOff + 3] = existing.rgba[sOff + 3];
+      }
+    }
+    const updated: AseCelSpec = {
+      layerIndex: layerIdx,
+      x: 0,
+      y: 0,
+      width: doc.width,
+      height: doc.height,
+      opacity: existing.opacity ?? 255,
+      rgba: expanded,
+    };
+    frame.cels[existingIdx] = updated;
+    return updated;
+  }
+
+  const created: AseCelSpec = {
+    layerIndex: layerIdx,
+    x: 0,
+    y: 0,
+    width: doc.width,
+    height: doc.height,
+    opacity: 255,
+    rgba: new Uint8Array(doc.width * doc.height * 4),
+  };
+  frame.cels.push(created);
+  return created;
+}
+
+function resolvePixelColor(
+  doc: AsepriteDocument,
+  px: { rgba: [number, number, number, number]; paletteIndex?: number },
+  fallbackPaletteIndex?: number
+): [number, number, number, number] {
+  const palIdx = px.paletteIndex ?? fallbackPaletteIndex;
+  if (palIdx !== undefined) {
+    if (palIdx < 0 || palIdx >= doc.palette.length) {
+      throw new Error(
+        `Palette index ${palIdx} is out of bounds for document palette (0..${Math.max(0, doc.palette.length - 1)}).`
+      );
+    }
+    if (doc.colorDepth === 8 && palIdx === doc.transparentPaletteIndex) {
+      return [0, 0, 0, 0];
+    }
+    const c = doc.palette[palIdx];
+    return [c.r, c.g, c.b, c.a];
+  }
+  return px.rgba;
+}
+
+export function applyStrokeToDocument(
+  doc: AsepriteDocument,
+  stroke: {
+    frame?: number;
+    tag?: string;
+    tagFrameOffset?: number;
+    layer?: number;
+    layerName?: string;
+    paletteIndex?: number;
+    pixels: Array<{
+      x: number;
+      y: number;
+      rgba: [number, number, number, number];
+      paletteIndex?: number;
+    }>;
+  }
+): { frameIndex: number; layerIndex: number; canonicalPixels: Array<{ x: number; y: number; rgba: [number, number, number, number] }> } {
+  const layerIndex = resolveDocumentLayerIndex(doc, stroke, false);
+  const frameIndex = resolveDocumentFrameIndex(doc, stroke);
+  const cel = ensureFullCanvasCel(doc, frameIndex, layerIndex);
+  const canonicalPixels: Array<{
+    x: number;
+    y: number;
+    rgba: [number, number, number, number];
+  }> = [];
+
+  for (const px of stroke.pixels) {
+    if (px.x < 0 || px.x >= doc.width || px.y < 0 || px.y >= doc.height) {
+      throw new Error(
+        `Pixel (${px.x}, ${px.y}) is outside canvas bounds (${doc.width}x${doc.height}).`
+      );
+    }
+    const rgba = resolvePixelColor(doc, px, stroke.paletteIndex);
+    const off = (px.y * cel.width + px.x) * 4;
+    cel.rgba[off] = rgba[0];
+    cel.rgba[off + 1] = rgba[1];
+    cel.rgba[off + 2] = rgba[2];
+    cel.rgba[off + 3] = rgba[3];
+    canonicalPixels.push({ x: px.x, y: px.y, rgba });
+  }
+
+  return { frameIndex, layerIndex, canonicalPixels };
+}
+
+export function applyTypedBatchOperations(
+  sourceDoc: AsepriteDocument,
+  operations: Array<Record<string, unknown>>
+): { doc: AsepriteDocument; activeFrame: number } {
+  const doc = cloneAsepriteDocument(sourceDoc);
+  let activeFrame = 0;
+
+  for (const rawOp of operations) {
+    const opType = String(rawOp.type);
+    if (opType === "stroke") {
+      const res = applyStrokeToDocument(
+        doc,
+        rawOp as Parameters<typeof applyStrokeToDocument>[1]
+      );
+      activeFrame = res.frameIndex;
+    } else if (opType === "set_frame_duration") {
+      const durationMs = Number(rawOp.durationMs);
+      if (typeof rawOp.tag === "string" && rawOp.frame === undefined) {
+        const foundTag =
+          doc.tags.find((t) => t.name === rawOp.tag) ??
+          doc.tags.find((t) => t.name.toLowerCase() === String(rawOp.tag).toLowerCase());
+        if (!foundTag) {
+          throw new Error(`Frame tag "${String(rawOp.tag)}" was not found in the current document.`);
+        }
+        for (let f = foundTag.from; f <= Math.min(foundTag.to, doc.frames.length - 1); f++) {
+          doc.frames[f].durationMs = durationMs;
+        }
+        activeFrame = foundTag.from;
+      } else {
+        const fIdx = resolveDocumentFrameIndex(doc, {
+          frame: typeof rawOp.frame === "number" ? rawOp.frame : undefined,
+          tag: typeof rawOp.tag === "string" ? rawOp.tag : undefined,
+        });
+        doc.frames[fIdx].durationMs = durationMs;
+        activeFrame = fIdx;
+      }
+    } else if (opType === "upsert_tag") {
+      const name = String(rawOp.name);
+      const from = Number(rawOp.from);
+      const to = Number(rawOp.to);
+      if (from < 0 || to < from || to >= doc.frames.length) {
+        throw new Error(
+          `Tag "${name}" range [${from}..${to}] is invalid for document with ${doc.frames.length} frame(s).`
+        );
+      }
+      const loopDirection = (rawOp.loopDirection as AseLoopDirection | undefined) ?? "Forward";
+      const color = rawOp.color as [number, number, number] | undefined;
+      const existingIdx = doc.tags.findIndex(
+        (t) => t.name === name || t.name.toLowerCase() === name.toLowerCase()
+      );
+      const nextTag: AseTagSpec = {
+        name,
+        from,
+        to,
+        loopDirection,
+        ...(color ? { color } : existingIdx >= 0 && doc.tags[existingIdx].color ? { color: doc.tags[existingIdx].color } : {}),
+      };
+      if (existingIdx >= 0) {
+        doc.tags[existingIdx] = nextTag;
+      } else {
+        doc.tags.push(nextTag);
+      }
+      activeFrame = from;
+    } else if (opType === "add_frame") {
+      const durationMs = typeof rawOp.durationMs === "number" ? rawOp.durationMs : 100;
+      const insertAt =
+        typeof rawOp.afterFrame === "number"
+          ? Math.min(doc.frames.length, Math.max(0, rawOp.afterFrame + 1))
+          : doc.frames.length;
+      const newFrame: AseFrameSpec = {
+        durationMs,
+        cels: doc.layers
+          .map((l, idx) => ({ l, idx }))
+          .filter(({ l }) => (l.layerType !== undefined ? l.layerType === 0 : !l.isGroup))
+          .map(({ idx }) => ({
+            layerIndex: idx,
+            x: 0,
+            y: 0,
+            width: doc.width,
+            height: doc.height,
+            opacity: 255,
+            rgba: new Uint8Array(doc.width * doc.height * 4),
+          })),
+      };
+      doc.frames.splice(insertAt, 0, newFrame);
+      activeFrame = insertAt;
+    } else if (opType === "duplicate_frame") {
+      const fromFrame = resolveDocumentFrameIndex(doc, { frame: Number(rawOp.fromFrame) });
+      const srcFrame = doc.frames[fromFrame];
+      const durationMs =
+        typeof rawOp.durationMs === "number" ? rawOp.durationMs : srcFrame.durationMs;
+      const insertAt =
+        typeof rawOp.afterFrame === "number"
+          ? Math.min(doc.frames.length, Math.max(0, rawOp.afterFrame + 1))
+          : doc.frames.length;
+      const clonedFrame: AseFrameSpec = {
+        durationMs,
+        cels: srcFrame.cels.map((c) => ({
+          ...c,
+          rgba: new Uint8Array(c.rgba),
+        })),
+      };
+      doc.frames.splice(insertAt, 0, clonedFrame);
+      activeFrame = insertAt;
+    } else if (opType === "add_layer") {
+      const name = String(rawOp.name);
+      if (doc.layers.some((l) => l.name === name)) {
+        throw new Error(`Layer "${name}" already exists in the current document.`);
+      }
+      const newLayerIdx = doc.layers.length;
+      doc.layers.push({
+        name,
+        visible: rawOp.visible !== false,
+        editable: true,
+        isGroup: false,
+        layerType: 0,
+        flags: (rawOp.visible !== false ? 1 : 0) | 2,
+        childLevel: 0,
+        blendMode: 0,
+        opacity: typeof rawOp.opacity === "number" ? rawOp.opacity : 255,
+      });
+      for (const frame of doc.frames) {
+        frame.cels.push({
+          layerIndex: newLayerIdx,
+          x: 0,
+          y: 0,
+          width: doc.width,
+          height: doc.height,
+          opacity: 255,
+          rgba: new Uint8Array(doc.width * doc.height * 4),
+        });
+      }
+    } else if (opType === "remove_layer") {
+      const removeIdx = resolveDocumentLayerIndex(
+        doc,
+        {
+          layer: typeof rawOp.layer === "number" ? rawOp.layer : undefined,
+          layerName: typeof rawOp.layerName === "string" ? rawOp.layerName : undefined,
+        },
+        true
+      );
+      if (doc.layers.length <= 1) {
+        throw new Error("Cannot remove the last remaining layer of an Aseprite document.");
+      }
+      doc.layers.splice(removeIdx, 1);
+      for (const frame of doc.frames) {
+        frame.cels = frame.cels
+          .filter((c) => c.layerIndex !== removeIdx)
+          .map((c) => ({
+            ...c,
+            layerIndex: c.layerIndex > removeIdx ? c.layerIndex - 1 : c.layerIndex,
+          }));
+      }
+    } else if (opType === "set_layer_visibility") {
+      const targetIdx = resolveDocumentLayerIndex(
+        doc,
+        {
+          layer: typeof rawOp.layer === "number" ? rawOp.layer : undefined,
+          layerName: typeof rawOp.layerName === "string" ? rawOp.layerName : undefined,
+        },
+        true
+      );
+      doc.layers[targetIdx].visible = Boolean(rawOp.visible);
+    } else {
+      throw new Error(`Unsupported batch operation type: ${opType}`);
+    }
+  }
+
+  return { doc, activeFrame };
+}
+

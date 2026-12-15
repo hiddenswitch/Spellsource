@@ -571,22 +571,68 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       style={{maxWidth:"100%", height:"auto", imageRendering:"pixelated"}}/> : null;
   }
   if (toolName === "build_spell_vfx" && vfxSpec && !isRunning && !proposed?.error) {
+    const primaryTexture =
+      vfxSpec.inlineTextures && vfxSpec.inlineTextures.length > 0
+        ? {
+            name: vfxSpec.inlineTextures[0].name,
+            base64Png: vfxSpec.inlineTextures[0].base64Png,
+          }
+        : undefined;
+    const referenceMedia = nonQrMediaItems.flatMap((item) => {
+      const src = resolveMultimediaImageSrc(item);
+      return src ? [{ src, title: item.title || item.kind || "Reference frame" }] : [];
+    });
+    const historyNotes = [
+      typeof result?.summaryText === "string" ? result.summaryText : summaryText,
+      revisionId ? `Revision ${revisionId}` : undefined,
+    ].filter((entry): entry is string => Boolean(entry));
+    const hasDisclosureContent =
+      (typeof proposed?.cardKey === "string" &&
+        proposed.kind !== "data-effectProposal" &&
+        (vfxSpec.inlineTextures?.length ?? 0) > 0) ||
+      referenceMedia.length > 0 ||
+      historyNotes.length > 0;
+
     return <div data-tool-call-id={toolCallId}>
       {proposed?.kind === "data-effectProposal" && proposed.cardDesc != null &&
         <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/>}
       <MatchReply replyId={toolCallId} label="Preview effect on the battlefield"
-        setup={{kind:"effect", hierarchy: JSON.stringify(vfxSpec),
-          cardKey:typeof proposed?.cardKey === "string" ? proposed.cardKey : undefined,
-          previous:typeof proposed?.previousHierarchy === "string" ? proposed.previousHierarchy : undefined}} />
-      {typeof proposed?.cardKey === "string" && proposed.kind !== "data-effectProposal" &&
-        vfxSpec.inlineTextures?.length > 0 && <details>
-          <summary>Effect textures</summary>
-          {vfxSpec.inlineTextures.map(texture=><div key={texture.name}>
-            <span>{texture.name} · {texture.gridCols} × {texture.gridRows} frames </span>
-            <BespritedArtwork card={String(proposed.cardKey)} texture={texture.name}
-              src={"data:image/png;base64,"+texture.base64Png}/>
-          </div>)}
-        </details>}
+        setup={{
+          kind: "effect",
+          hierarchy: JSON.stringify(vfxSpec),
+          cardKey: typeof proposed?.cardKey === "string" ? proposed.cardKey : undefined,
+          previous: typeof proposed?.previousHierarchy === "string" ? proposed.previousHierarchy : undefined,
+          primaryTexture:
+            typeof proposed?.cardKey === "string" && proposed.kind !== "data-effectProposal"
+              ? primaryTexture
+              : undefined,
+        }} />
+      {hasDisclosureContent && <details data-testid="effect-reference-disclosure">
+        <summary>Reference frames &amp; tool history</summary>
+        {historyNotes.length > 0 && <p>{historyNotes.join(" · ")}</p>}
+        {referenceMedia.map((frame, i) => (
+          <figure key={`${frame.title}-${i}`} style={{ margin: "6px 0" }}>
+            <figcaption style={{ fontSize: 11 }}>{frame.title}</figcaption>
+            <img
+              src={frame.src}
+              alt={frame.title}
+              style={{ maxWidth: "100%", height: "auto", imageRendering: "pixelated" }}
+            />
+          </figure>
+        ))}
+        {typeof proposed?.cardKey === "string" &&
+          proposed.kind !== "data-effectProposal" &&
+          vfxSpec.inlineTextures?.map((texture) => (
+            <div key={texture.name}>
+              <span>{texture.name} · {texture.gridCols} × {texture.gridRows} frames </span>
+              <BespritedArtwork
+                card={String(proposed.cardKey)}
+                texture={texture.name}
+                src={"data:image/png;base64," + texture.base64Png}
+              />
+            </div>
+          ))}
+      </details>}
     </div>;
   }
   if (proposed?.kind === "data-effectProposal" && proposed.cardDesc) return <div data-tool-call-id={toolCallId}>

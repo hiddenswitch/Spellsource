@@ -3623,6 +3623,24 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@hiddenswitch/besprited-mcp@file:./vendor/hiddenswitch-besprited-mcp-0.1.0.tgz::locator=spellsource-web%40workspace%3Aspellsource-web":
+  version: 0.1.0
+  resolution: "@hiddenswitch/besprited-mcp@file:./vendor/hiddenswitch-besprited-mcp-0.1.0.tgz#./vendor/hiddenswitch-besprited-mcp-0.1.0.tgz::hash=908f7b&locator=spellsource-web%40workspace%3Aspellsource-web"
+  dependencies:
+    fflate: "npm:^0.8.4"
+    zod: "npm:^4.6.7"
+  peerDependencies:
+    playwright-core: ">=1.49.0"
+  peerDependenciesMeta:
+    playwright-core:
+      optional: true
+  bin:
+    besprited-install: ./dist/install-cli.js
+    besprited-mcp: ./dist/cli.js
+  checksum: 10c0/257fac06b15a69031a807a54f65da03bb1b3a00ad1a497029382dca72009d0419ef66eeb1e779fe32cf95d4e1847a1f3df80de01dfdafe4fdfe3098bbf97fe84
+  languageName: node
+  linkType: hard
+
 "@hono/standard-validator@npm:^0.4.0":
   version: 0.4.1
   resolution: "@hono/standard-validator@npm:0.4.1"
@@ -25813,6 +25831,7 @@ __metadata:
     "@graphql-tools/utils": "npm:13.1.3"
     "@hey-api/client-fetch": "npm:^0.5.1"
     "@hey-api/openapi-ts": "npm:0.99.0"
+    "@hiddenswitch/besprited-mcp": "file:./vendor/hiddenswitch-besprited-mcp-0.1.0.tgz"
     "@improbable-eng/grpc-web": "npm:^0.15.0"
     "@mastra/ai-sdk": "npm:1.12.3"
     "@mastra/core": "npm:1.88.0"

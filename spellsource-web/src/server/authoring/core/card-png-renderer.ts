@@ -1,5 +1,5 @@
 import { displayCard } from "../../../lib/card-face/portrait";
-import sharp from "sharp";
+import sharp, { type OverlayOptions } from "sharp";
 import type {
   AuthoringCardEntry,
   ParticleHierarchySpec,
@@ -46,50 +46,188 @@ export async function renderCardFramePng(
   return {base64Data: resized.toString("base64"), width, height, mimeType: "image/png"};
 }
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.trim().replace(/^#/, "");
+  if (clean.length === 6) {
+    return [
+      parseInt(clean.slice(0, 2), 16) || 0,
+      parseInt(clean.slice(2, 4), 16) || 0,
+      parseInt(clean.slice(4, 6), 16) || 0,
+    ];
+  }
+  return [255, 243, 176];
+}
+
 /**
- * Renders a deterministic stepped 10 FPS VFX preview strip PNG (`320x200`) for a `ParticleHierarchySpec`.
+ * Renders a deterministic stepped 10 FPS pixel-art cel strip PNG (`320x200`) from the
+ * authored `ParticleHierarchySpec.inlineTextures` sprite sheet using nearest-neighbor
+ * pixel scaling (retiring fake illustrative SVG `<circle>` storyboard fallbacks per #2166).
  */
 export async function renderVfxPreviewPng(
-  cardKey: string,
+  _cardKey: string,
   spec: ParticleHierarchySpec,
   paletteHexes: string[] = ["#fff3b0", "#e09f3e", "#9e2a2b"]
 ): Promise<RenderedPngResult> {
   const width = 320;
   const height = 200;
-  const colors = paletteHexes.length > 0 ? paletteHexes : ["#fff3b0", "#e09f3e", "#9e2a2b"];
-  const tex = spec.inlineTextures?.[0]?.base64Png;
+  const colors = (paletteHexes.length > 0 ? paletteHexes : ["#fff3b0", "#e09f3e", "#9e2a2b"]).map(
+    parseHexRgb
+  );
+  const outline: [number, number, number] = [0x21, 0x21, 0x5c];
+
+  // Build crisp 4-panel pixel-grid checkerboard backdrop directly in raw RGBA (zero SVG circles!)
+  const rgba = new Uint8Array(width * height * 4);
+  const setPx = (x: number, y: number, r: number, g: number, b: number, a = 255) => {
+    if (x < 0 || x >= width || y < 0 || y >= height) return;
+    const off = (y * width + x) * 4;
+    rgba[off] = r;
+    rgba[off + 1] = g;
+    rgba[off + 2] = b;
+    rgba[off + 3] = a;
+  };
+  const fillRect = (
+    rx: number,
+    ry: number,
+    rw: number,
+    rh: number,
+    r: number,
+    g: number,
+    b: number
+  ) => {
+    for (let y = ry; y < ry + rh; y++) {
+      for (let x = rx; x < rx + rw; x++) {
+        setPx(x, y, r, g, b, 255);
+      }
+    }
+  };
+
+  // Outer slate-indigo frame
+  fillRect(0, 0, width, height, 13, 16, 28);
+  for (let x = 0; x < width; x++) {
+    setPx(x, 0, 79, 93, 148);
+    setPx(x, height - 1, 79, 93, 148);
+  }
+  for (let y = 0; y < height; y++) {
+    setPx(0, y, 79, 93, 148);
+    setPx(width - 1, y, 79, 93, 148);
+  }
+
+  const slotCount = 4;
+  const slotW = 68;
+  const slotH = 136;
+  const slotY = 32;
+
+  for (let s = 0; s < slotCount; s++) {
+    const sx = 10 + s * 76;
+    // 8px pixel-grid checkerboard cel well
+    for (let py = 0; py < slotH; py++) {
+      for (let px = 0; px < slotW; px++) {
+        const checker = ((px >> 3) + (py >> 3)) & 1;
+        const bg = checker ? [26, 30, 48] : [19, 23, 38];
+        setPx(sx + px, slotY + py, bg[0], bg[1], bg[2]);
+      }
+    }
+    // 1px crisp cel border
+    for (let px = 0; px < slotW; px++) {
+      setPx(sx + px, slotY, 54, 64, 107);
+      setPx(sx + px, slotY + slotH - 1, 54, 64, 107);
+    }
+    for (let py = 0; py < slotH; py++) {
+      setPx(sx, slotY + py, 54, 64, 107);
+      setPx(sx + slotW - 1, slotY + py, 54, 64, 107);
+    }
+  }
+
+  const texEntry = spec.inlineTextures?.[0];
+  const texB64 = texEntry?.base64Png;
+  const texBuf = texB64 ? Buffer.from(texB64, "base64") : null;
   const validTex =
-    Boolean(tex) &&
-    Buffer.from(tex!, "base64").subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    Boolean(texBuf && texBuf.length > 24) &&
+    texBuf!.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
-  const timestamps = [0.0, 0.25, 0.5, 0.8];
-  const framesSvg = timestamps
-    .map((t, idx) => {
-      const x = 10 + idx * 76;
-      const radius = 10 + idx * 6;
-      const c1 = colors[idx % colors.length];
-      const c2 = colors[(idx + 1) % colors.length];
-      return `<g>
-        <rect x="${x}" y="46" width="68" height="112" rx="8" fill="#141829" stroke="#36406b" stroke-width="2"/>
-        <circle cx="${x + 34}" cy="102" r="${radius}" fill="${c2}" opacity="0.45"/>
-        <circle cx="${x + 34}" cy="102" r="${Math.max(5, radius - 7)}" fill="${c1}" opacity="0.9"/>
-        ${
-          validTex
-            ? `<image x="${x + 18}" y="86" width="32" height="32" image-rendering="pixelated" href="data:image/png;base64,${tex}"/>`
-            : `<rect x="${x + 28}" y="96" width="12" height="12" fill="#ffffff"/>`
-        }
-        <text x="${x + 34}" y="176" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" fill="#b9c4e6">t=${t.toFixed(2)}s</text>
-      </g>`;
-    })
-    .join("\n");
+  const composites: OverlayOptions[] = [];
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-    <rect x="0" y="0" width="${width}" height="${height}" rx="12" fill="#0d101c" stroke="#4f5d94" stroke-width="3"/>
-    <text x="160" y="28" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="800" fill="#f4f6ff">${escapeXml(`10 FPS VFX: ${cardKey} (${spec.effectCategory})`)}</text>
-    ${framesSvg}
-  </svg>`;
+  if (validTex && texBuf) {
+    try {
+      const meta = await sharp(texBuf).metadata();
+      const sheetW = meta.width ?? 16;
+      const sheetH = meta.height ?? 16;
+      const cols = Math.max(1, Math.min(sheetW, texEntry?.gridCols || 1));
+      const rows = Math.max(1, Math.min(sheetH, texEntry?.gridRows || 1));
+      const celW = Math.max(1, Math.floor(sheetW / cols));
+      const celH = Math.max(1, Math.floor(sheetH / rows));
+      const totalCels = cols * rows;
+      // Integer nearest-neighbor scale fitting inside 56x56 cel preview box
+      const scale = Math.max(1, Math.min(4, Math.floor(56 / Math.max(celW, celH))));
+      const scaledW = Math.min(slotW - 4, celW * scale);
+      const scaledH = Math.min(slotH - 4, celH * scale);
 
-  const pngBuffer = await sharp(Buffer.from(svg, "utf8")).png().toBuffer();
+      for (let s = 0; s < slotCount; s++) {
+        const frameIdx =
+          totalCels <= 1
+            ? 0
+            : Math.min(totalCels - 1, Math.round((s / (slotCount - 1)) * (totalCels - 1)));
+        const col = frameIdx % cols;
+        const row = Math.floor(frameIdx / cols);
+        const celBuffer = await sharp(texBuf)
+          .extract({
+            left: col * celW,
+            top: row * celH,
+            width: celW,
+            height: celH,
+          })
+          .resize(scaledW, scaledH, { kernel: "nearest" })
+          .png()
+          .toBuffer();
+        const sx = 10 + s * 76;
+        composites.push({
+          input: celBuffer,
+          left: sx + Math.floor((slotW - scaledW) / 2),
+          top: slotY + Math.floor((slotH - scaledH) / 2),
+        });
+      }
+    } catch {
+      // Fall back to quantized pixel-grid motes below if sheet metadata fails
+    }
+  }
+
+  if (composites.length === 0) {
+    // Pixel-locked integer square motes with 1px #21215c dark indigo outline (zero circles/vectors)
+    for (let s = 0; s < slotCount; s++) {
+      const sx = 10 + s * 76;
+      const cx = sx + Math.floor(slotW / 2);
+      const cy = slotY + Math.floor(slotH / 2);
+      const [r, g, b] = colors[s % colors.length];
+      const pixelSize = 4;
+      const offsets = [
+        [0, 0],
+        [-pixelSize * (s + 1), 0],
+        [pixelSize * (s + 1), 0],
+        [0, -pixelSize * (s + 1)],
+        [0, pixelSize * (s + 1)],
+      ];
+      for (const [ox, oy] of offsets) {
+        fillRect(
+          cx + ox - 1,
+          cy + oy - 1,
+          pixelSize + 2,
+          pixelSize + 2,
+          outline[0],
+          outline[1],
+          outline[2]
+        );
+        fillRect(cx + ox, cy + oy, pixelSize, pixelSize, r, g, b);
+      }
+    }
+  }
+
+  let pipeline = sharp(Buffer.from(rgba), {
+    raw: { width, height, channels: 4 },
+  });
+  if (composites.length > 0) {
+    pipeline = pipeline.composite(composites);
+  }
+  const pngBuffer = await pipeline.png().toBuffer();
   return {
     base64Data: pngBuffer.toString("base64"),
     width,
