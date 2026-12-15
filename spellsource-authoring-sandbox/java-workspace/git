@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+tools=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+export GIT_EXEC_PATH="$tools/libexec/git-core"
+export GIT_TEMPLATE_DIR="$tools/share/git-core/templates"
+exec "$tools/bin/git.real" -c safe.directory=/workspace/spellsource -c safe.directory=/opt/spellsource-java/checkout "$@"

@@ -13,6 +13,7 @@ import {
 } from "@mastra/core/workspace";
 import {
   authoringSandboxNamespace,
+  buildJavaWorkspaceImageVolumeSpec,
   projectWorkspaceId,
   sandboxUploadLabels,
   authoringSandboxTemplate,
@@ -44,12 +45,14 @@ export function buildSpellsourceKubernetesSandbox(params: {
   const workspaceId = projectWorkspaceId(params.userSub, params.projectId);
   const kubeconfigPath =
     params.kubeconfigPath ?? process.env.MASTRA_K8S_KUBECONFIG_PATH?.trim() ?? undefined;
+  const javaVolumeSpec = buildJavaWorkspaceImageVolumeSpec();
   return new KubernetesSandbox({
     id: workspaceId,
     namespace: authoringSandboxNamespace(),
     sandboxTemplateName:
       params.templateName ??
       authoringSandboxTemplate(),
+    ...(javaVolumeSpec.enabled ? { extraVolumeMounts: javaVolumeSpec.volumeMounts } : {}),
     workingDir: "/workspace",
     idleTimeoutSeconds: params.idleTimeoutSeconds ?? 900,
     timeout: 60_000,

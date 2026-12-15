@@ -3,6 +3,7 @@ import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { editorActions } from "../../../lib/besprited-operations";
 import { queryEngineSource } from "../engine-source";
+import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
   readArtifactDescription, searchArtifactDescription, readWorkshopArtifact, searchWorkshopArtifacts, materializeWorkshopArtifact,
@@ -605,6 +606,10 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
     zodSchema: runComfyInputSchema, jsonSchema: buildJsonSchema(runComfyInputSchema),
   },
   {
+    name: "run_workspace_gradle", description: workspaceGradleDescription,
+    zodSchema: workspaceGradleInput, jsonSchema: buildJsonSchema(workspaceGradleInput),
+  },
+  {
     name: "run_workspace_python", description: workspacePythonDescription,
     zodSchema: workspacePythonInput, jsonSchema: buildJsonSchema(workspacePythonInput),
   },
@@ -714,7 +719,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
 ];
 
 export function getStaticCanonicalToolDescriptors(): StaticToolSchemaEntry[] {
-  return STATIC_TOOL_SCHEMA_ENTRIES;
+  return [...STATIC_TOOL_SCHEMA_ENTRIES].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ─── Composable SpellsourceToolCore Implementation ───────────────────────────
@@ -2816,6 +2821,17 @@ export class SpellsourceToolCore {
     return { summaryText: "Saved palette " + input.name, structured: {palettes: [data.saveAuthorPalette.json]} };
   }
 
+  async runWorkspaceGradle(input: z.input<typeof workspaceGradleInput>) {
+    const result = await this.ctx.sandboxClient.runWorkspaceGradle(input);
+    const summaryText =
+      result.available === false
+        ? "Offline Java workspace is not mounted in this sandbox; use compile_card_script or validate_and_test_cards."
+        : result.exitCode === 0
+        ? "Gradle build completed."
+        : "Gradle build failed.";
+    return { summaryText, structured: { ...result } };
+  }
+
   async runWorkspacePython(input: z.input<typeof workspacePythonInput>) {
     const result = await this.ctx.sandboxClient.runWorkspacePython(input);
     return {summaryText: result.exitCode === 0 ? "Workspace code completed." : "Workspace code failed.", structured: result};
@@ -3168,6 +3184,11 @@ export class SpellsourceToolCore {
         name: "run_comfy_workflow", description: runComfyDescription,
         zodSchema: runComfyInputSchema, jsonSchema: buildJsonSchema(runComfyInputSchema),
         execute: (input, opts) => this.runComfyWorkflow(input, opts),
+      }),
+      defineToolDescriptor({
+        name: "run_workspace_gradle", description: workspaceGradleDescription,
+        zodSchema: workspaceGradleInput, jsonSchema: buildJsonSchema(workspaceGradleInput),
+        execute: input => this.runWorkspaceGradle(input),
       }),
       defineToolDescriptor({
         name: "run_workspace_python", description: workspacePythonDescription,

@@ -1,0 +1,46 @@
+// The authoring worker builds Java. The upstream protobuf task also emits website and
+// Unity bindings; their independent Node and C# toolchains are outside this workspace.
+gradle.beforeProject { p ->
+  if (p.path != ':spellsource-protos') return
+  // Register before the protobuf plugin finalizes tasks, but after the project's
+  // own script has declared its generators.
+  p.afterEvaluate {
+    // Kubernetes image volumes are mounted noexec. Use the copies installed on
+    // the private writable volume for native code generators.
+    def tools = new File(gradle.gradleUserHomeDir, 'workspace-tools/bin')
+    if (new File(tools, 'protoc').isFile()) {
+      p.protobuf.protoc { locator -> locator.path = new File(tools, 'protoc').absolutePath }
+      p.protobuf.plugins { plugins ->
+        plugins.named('grpc_java').configure { locator -> locator.path = new File(tools, 'protoc-gen-grpc-java').absolutePath }
+      }
+    }
+    p.protobuf.generateProtoTasks {
+      all().configureEach { task ->
+        ['grpc_ts_client', 'grpc_ts_server', 'grpc_csharp'].each { name ->
+          def generator = task.plugins.findByName(name)
+          if (generator != null) task.plugins.remove(generator)
+        }
+        def csharp = task.builtins.findByName('csharp')
+        if (csharp != null) task.builtins.remove(csharp)
+      }
+    }
+  }
+}
+
+gradle.projectsEvaluated {
+  def protos = rootProject.findProject(':spellsource-protos')
+  if (protos == null) return
+  protos.tasks.named('generateProto').configure { task ->
+    def webTasks = [':spellsource-ts-proto:compileTypescript', ':yarnWorkspace']
+    task.setDependsOn(task.dependsOn.findAll { !webTasks.contains(it.toString()) })
+  }
+  rootProject.allprojects { p ->
+    p.tasks.withType(JavaCompile).configureEach {
+      options.forkOptions.memoryMaximumSize = '384m'
+    }
+    p.tasks.withType(Test).configureEach {
+      maxHeapSize = '384m'
+      maxParallelForks = 1
+    }
+  }
+}

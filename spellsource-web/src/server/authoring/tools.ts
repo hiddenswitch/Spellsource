@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import type { ArtProgress } from "../../lib/authoring-chat-stream";
 import {inspectComfyInputSchema, runComfyInputSchema} from "./comfy-tools";
+import {workspaceGradleInput} from "./workspace-gradle";
 import {workspacePythonInput} from "./workspace-python";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema } from "./workshop-artifact-tools";
 import { uploadedFile, uploadMediaTypes } from "../../lib/authoring-uploads";
@@ -523,6 +524,12 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         abortSignal, onProgress: progress => ctx.onToolProgress?.(toolCallId, progress),
       })),
       toModelOutput: formatArtOutput,
+    }),
+    run_workspace_gradle: tool({
+      description: byName.get("run_workspace_gradle")!,
+      inputSchema: workspaceGradleInput,
+      execute: async input => unwrapToolOutput(await core.runWorkspaceGradle(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     run_workspace_python: tool({
       description: byName.get("run_workspace_python")!,

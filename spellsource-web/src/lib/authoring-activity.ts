@@ -13,6 +13,12 @@ const ACTIVITIES: Record<string, Activity> = {
   read_spellsource_source: { icon: "file", running: "Reading source", done: "Read source", detail: fileName },
   search_workshop_artifacts: { icon: "search", running: "Searching your work", done: "Searched your work", detail: input => input?.query },
   read_workshop_artifact: { icon: "read", running: "Reading your work", done: "Read your work" },
+  run_workspace_gradle: {
+    icon: "terminal",
+    running: "Running Gradle",
+    done: "Ran Gradle",
+    detail: input => Array.isArray(input?.tasks) ? input.tasks.join(" ") : undefined,
+  },
   run_workspace_python: { icon: "terminal", running: "Running Python", done: "Ran Python" },
   inspect_comfy: { icon: "search", running: "Checking image nodes", done: "Checked image nodes", detail: input => input?.query },
   skill: { icon: "read", running: "Reading a guide", done: "Read a guide", detail: input => input?.name },

@@ -1,3 +1,8 @@
+import {
+  type WorkspaceGradleResult,
+  workspaceGradleInput,
+  workspaceGradleRunner,
+} from "./workspace-gradle";
 import sandboxRuntime from "./sandbox-runtime.json";
 import {workspacePythonRunner, workspacePythonInput} from "./workspace-python";
 import fs from "fs";
@@ -62,9 +67,123 @@ export function sandboxUploadLabels(userSub: string) {
     "spellsource.appmana.com/upload-owner": userSubjectPattern.test(userSub) ? userSub : `local-${hash}`};
 }
 
-export function authoringSandboxTemplate() {
-  const configured = process.env.AUTHORING_SANDBOX_TEMPLATE;
-  return configured && !["spellsource-authoring-sandbox", "spellsource-authoring-sandbox-files"].includes(configured) ? configured : "spellsource-authoring-sandbox-workspace";
+export const JAVA_WORKSPACE_VOLUME_NAME = "java-workspace";
+export const JAVA_WORKSPACE_MOUNT_PATH = "/opt/spellsource-java";
+export const JAVA_WORKSPACE_CHECKOUT_MOUNT_PATH = "/workspace/spellsource";
+
+export function javaWorkspaceImageVolume(env: NodeJS.ProcessEnv = process.env): string | null {
+  const configured = env.JAVA_WORKSPACE_IMAGE_VOLUME?.trim();
+  return configured ? configured : null;
+}
+
+export interface JavaWorkspaceImageVolumeSpec {
+  enabled: boolean;
+  imageReference: string | null;
+  volumes: Array<{
+    name: string;
+    image: {
+      reference: string;
+      pullPolicy: "IfNotPresent";
+    };
+  }>;
+  volumeMounts: Array<{
+    name: string;
+    mountPath: string;
+    subPath?: string;
+    readOnly: boolean;
+  }>;
+}
+
+export function buildJavaWorkspaceImageVolumeSpec(
+  env: NodeJS.ProcessEnv = process.env
+): JavaWorkspaceImageVolumeSpec {
+  const imageReference = javaWorkspaceImageVolume(env);
+  if (!imageReference) {
+    return {
+      enabled: false,
+      imageReference: null,
+      volumes: [],
+      volumeMounts: [],
+    };
+  }
+  return {
+    enabled: true,
+    imageReference,
+    volumes: [
+      {
+        name: JAVA_WORKSPACE_VOLUME_NAME,
+        image: {
+          reference: imageReference,
+          pullPolicy: "IfNotPresent",
+        },
+      },
+    ],
+    volumeMounts: [
+      {
+        name: JAVA_WORKSPACE_VOLUME_NAME,
+        mountPath: JAVA_WORKSPACE_MOUNT_PATH,
+        readOnly: true,
+      },
+      {
+        name: JAVA_WORKSPACE_VOLUME_NAME,
+        mountPath: JAVA_WORKSPACE_CHECKOUT_MOUNT_PATH,
+        subPath: "checkout",
+        readOnly: true,
+      },
+    ],
+  };
+}
+
+export function applyJavaWorkspaceImageVolumeToPodSpec<
+  TPodSpec extends {
+    volumes?: Array<Record<string, unknown> & { name?: string }>;
+    containers?: Array<
+      Record<string, unknown> & {
+        name?: string;
+        volumeMounts?: Array<Record<string, unknown> & { mountPath?: string }>;
+      }
+    >;
+  },
+>(podSpec: TPodSpec, env: NodeJS.ProcessEnv = process.env, containerName = "worker"): TPodSpec {
+  const spec = buildJavaWorkspaceImageVolumeSpec(env);
+  if (!spec.enabled) {
+    return podSpec;
+  }
+  const existingVolumes = (podSpec.volumes ?? []).filter(
+    (v) => v.name !== JAVA_WORKSPACE_VOLUME_NAME
+  );
+  const targetMountPaths = new Set(spec.volumeMounts.map((m) => m.mountPath));
+  const nextContainers = (podSpec.containers ?? []).map((c, idx) => {
+    const isTarget = c.name ? c.name === containerName : idx === 0;
+    if (!isTarget) return c;
+    const keptMounts = (c.volumeMounts ?? []).filter(
+      (m) => !m.mountPath || !targetMountPaths.has(m.mountPath)
+    );
+    return {
+      ...c,
+      volumeMounts: [...keptMounts, ...spec.volumeMounts],
+    };
+  });
+  return {
+    ...podSpec,
+    volumes: [...existingVolumes, ...spec.volumes],
+    ...(podSpec.containers ? { containers: nextContainers } : {}),
+  };
+}
+
+export function authoringSandboxTemplate(env: NodeJS.ProcessEnv = process.env) {
+  const configured = env.AUTHORING_SANDBOX_TEMPLATE?.trim();
+  if (
+    configured &&
+    !["spellsource-authoring-sandbox", "spellsource-authoring-sandbox-files"].includes(configured)
+  ) {
+    return configured;
+  }
+  const javaTemplate = env.AUTHORING_JAVA_WORKSPACE_TEMPLATE?.trim();
+  if (javaTemplate && javaWorkspaceImageVolume(env)) {
+    return javaTemplate;
+  }
+  return "spellsource-authoring-sandbox-workspace";
 }
 
 export function projectWorkspaceId(userSub: string, projectId: string): string {
@@ -329,7 +448,8 @@ export class KubernetesAuthoringSandboxClient {
     podName: string,
     tenantToken: string,
     cmd: string[],
-    stdinLine: string
+    stdinLine: string,
+    timeoutMs = 30_000
   ): Promise<string> {
     const origin = this.getApiServerOrigin().replace(/^http/, "ws");
     const query = new URLSearchParams();
@@ -359,8 +479,8 @@ export class KubernetesAuthoringSandboxClient {
 
       const timeout = setTimeout(() => {
         ws.terminate();
-        reject(new Error("Sandbox pods/exec timed out after 30s"));
-      }, 30_000);
+        reject(new Error(`Sandbox pods/exec timed out after ${timeoutMs / 1000}s`));
+      }, timeoutMs);
 
       ws.on("open", () => {
         // Channel 0 = stdin in Kubernetes v4.channel.k8s.io exec protocol
@@ -937,15 +1057,41 @@ export class KubernetesAuthoringSandboxClient {
     };
   }
 
-  async runWorkspacePython(input: {code: string}) {
-    const {code} = workspacePythonInput.parse(input);
-    if (!this.isKubernetesMode()) throw new Error("A tenant coding workspace is required to run Python.");
+  private async runWorkspaceCommand(runner: string, input: object, timeoutMs?: number) {
+    if (!this.isKubernetesMode()) throw new Error("A tenant coding workspace is required.");
     const namespace = authoringSandboxNamespace();
     const token = this.getSandboxClientBearerToken();
-    const pod = await this.ensureSandboxReady(namespace, projectSandboxName(this.userSub, this.projectId), token);
-    const line = await this.execInSandboxPod(namespace, pod, token,
-      ["python3", "-I", "-c", workspacePythonRunner], JSON.stringify({code}));
-    return JSON.parse(line) as {exitCode: number; timedOut: boolean; output: string; truncated: boolean};
+    const pod = await this.ensureSandboxReady(
+      namespace,
+      projectSandboxName(this.userSub, this.projectId),
+      token
+    );
+    const line = await this.execInSandboxPod(
+      namespace,
+      pod,
+      token,
+      ["python3", "-I", "-c", runner],
+      JSON.stringify(input),
+      timeoutMs
+    );
+    return JSON.parse(line);
+  }
+
+  async runWorkspacePython(input: {code: string}) {
+    return this.runWorkspaceCommand(workspacePythonRunner, workspacePythonInput.parse(input)) as Promise<{
+      exitCode: number; timedOut: boolean; output: string; truncated: boolean;
+    }>;
+  }
+
+  async runWorkspaceGradle(input: {
+    tasks: string[];
+    testFilter?: string;
+  }): Promise<WorkspaceGradleResult> {
+    return this.runWorkspaceCommand(
+      workspaceGradleRunner,
+      workspaceGradleInput.parse(input),
+      260_000
+    ) as Promise<WorkspaceGradleResult>;
   }
 
   async callInPodArtMcpTool<T = Record<string, unknown>>(
