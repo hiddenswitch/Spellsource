@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import type { ArtProgress } from "../../lib/authoring-chat-stream";
+import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
 import {inspectComfyInputSchema, runComfyInputSchema} from "./comfy-tools";
 import {workspacePythonInput} from "./workspace-python";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema } from "./workshop-artifact-tools";
@@ -393,7 +394,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     } finally { store.close(); }
   }
 
-  return {
+  const rawTools = {
     author_art_and_vfx: tool({
       description: byName.get("author_art_and_vfx")!,
       inputSchema: authorArtAndVfxInputSchema,
@@ -559,4 +560,21 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       toModelOutput: formatToolResultForModel,
     }),
   };
+
+  for (const [toolName, entry] of Object.entries(rawTools)) {
+    const originalExecute = entry.execute;
+    if (typeof originalExecute === "function") {
+      entry.execute = (async (input: never, options: never) => {
+        try {
+          return await originalExecute(input, options);
+        } catch (error) {
+          const signal = (options as { abortSignal?: AbortSignal } | undefined)?.abortSignal;
+          signal?.throwIfAborted();
+          throw sanitizeWorkshopToolError(error, toolName);
+        }
+      }) as typeof originalExecute;
+    }
+  }
+
+  return rawTools;
 }

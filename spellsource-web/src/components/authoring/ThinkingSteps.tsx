@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 import React, {useEffect, useId, useState} from "react";
 import {activityDetail, activitySpan, durationLabel, partTiming, progressLabels, thoughtTitle, toolActivity, type ActivityIcon} from "../../lib/authoring-activity";
 import type {ActivityTiming, AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import styles from "./ThinkingSteps.module.css";
 
 const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
@@ -77,7 +78,7 @@ function ToolStep({part, live}: {part: ToolPart; live: boolean}) {
   const running = live && part.result === undefined;
   const detail = activityDetail(activity, part.args as Record<string, unknown>);
   const error = part.isError && part.result && typeof part.result === "object" && "error" in part.result
-    ? String(part.result.error).split("\n")[0].slice(0, 240) : undefined;
+    ? sanitizeWorkshopErrorText(part.result.error, part.toolName) : undefined;
   const Icon = error ? FiAlertCircle : icons[activity.icon];
   return <div className={styles.step} data-tool-call-id={part.toolCallId}>
     <Icon aria-hidden/>

@@ -8,6 +8,7 @@ import {
   type ChatOutcome,
   type SavedPart,
 } from "../../lib/authoring-chat-stream";
+import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
 import type { AuthoringStreamEventRecord } from "../../lib/authoring-types";
 import type { AuthoringChatMessageRecord, AuthoringGraphQLDataClient } from "./graphql-data-client";
 
@@ -32,10 +33,15 @@ export interface ChatRunOptions {
   projectId: string;
   messageId: string;
   gqlClient: Pick<AuthoringGraphQLDataClient, "appendStreamEvents"> & Partial<Pick<AuthoringGraphQLDataClient, "getStreamEvents">> | null;
+  onPersist?: (status: Status, partsJson: SavedPart[]) => Promise<void>;
 }
 
 // Next.js can load a module once per API route. Runs belong to the process.
-const shared = globalThis as typeof globalThis & { spellsourceChatRuns?: Map<string, ChatRun>; spellsourceChatRedis?: Redis | null };
+const shared = globalThis as typeof globalThis & {
+  spellsourceChatRuns?: Map<string, ChatRun>;
+  spellsourceChatRedis?: Redis | null;
+  spellsourceChatSigtermRegistered?: boolean;
+};
 const runs = (shared.spellsourceChatRuns ??= new Map<string, ChatRun>());
 
 export function redis(): Redis | null {
@@ -59,8 +65,12 @@ export class ChatRun {
   private changed = Promise.withResolvers<void>();
   private finished = false;
   private settled = false;
+  private interrupted = false;
+  private persisted = false;
+  private persistHandler?: (status: Status, partsJson: SavedPart[]) => Promise<void>;
   private ending: UIMessageChunk = { type: "finish" };
   private readonly open = new Map<string, UIMessageChunk>();
+  private readonly toolNames = new Map<string, string>();
   private reasoningCount = 0;
   private readonly reasoning = new Map<string, string>();
   private pending: UIMessageChunk[] = [];
@@ -69,7 +79,9 @@ export class ChatRun {
   private flushing: Promise<void> = Promise.resolve();
   private heartbeat?: NodeJS.Timeout;
 
-  private constructor(readonly options: ChatRunOptions) {}
+  private constructor(readonly options: ChatRunOptions) {
+    this.persistHandler = options.onPersist;
+  }
 
   /** Claims the conversation, or throws when a response is already running in it. */
   static async claim(options: ChatRunOptions): Promise<ChatRun> {
@@ -92,8 +104,29 @@ export class ChatRun {
   get signal() { return this.controller.signal; }
   get messageId() { return this.options.messageId; }
   get isFinished() { return this.finished; }
+  get wasInterrupted() { return this.interrupted; }
+
+  setPersistHandler(handler: (status: Status, partsJson: SavedPart[]) => Promise<void>) {
+    this.persistHandler = handler;
+  }
 
   stop() { this.controller.abort(); }
+
+  /** Marks the run interrupted due to pod shutdown or lost writer lease, saves progress, and releases the lease. */
+  async interruptAndSave(): Promise<void> {
+    if (this.finished) return;
+    this.interrupted = true;
+    this.controller.abort();
+    this.settle("interrupted");
+    await this.flush();
+    if (!this.persisted && this.persistHandler) {
+      this.persisted = true;
+      await this.persistHandler("ERROR", this.savedParts()).catch(error =>
+        console.warn("Could not persist interrupted chat run:", error)
+      );
+    }
+    await this.finish();
+  }
 
   private async renew() {
     const client = redis();
@@ -102,43 +135,62 @@ export class ChatRun {
       const owned = await client.eval(
         "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('EXPIRE',KEYS[1],ARGV[2]) end return 0",
         1, runKey(this.options.threadId), this.messageId, LEASE_SECONDS);
-      if (!owned) return this.stop();
+      if (!owned) {
+        this.interrupted = true;
+        this.controller.abort();
+        return;
+      }
       if (await client.getdel(stopKey(this.messageId))) this.stop();
     } catch { /* The next heartbeat retries. */ }
   }
 
   append(chunk: UIMessageChunk) {
     if (this.finished) return;
-    this.push(withoutProviderMetadata(chunk));
-    switch (chunk.type) {
+    let normalized = withoutProviderMetadata(chunk);
+    if (
+      (normalized.type === "tool-input-error" || normalized.type === "tool-output-error") &&
+      normalized.errorText !== "Stopped" &&
+      normalized.errorText !== "Interrupted"
+    ) {
+      const toolName = "toolName" in normalized && typeof normalized.toolName === "string"
+        ? normalized.toolName
+        : this.toolNames.get(normalized.toolCallId);
+      normalized = {
+        ...normalized,
+        errorText: sanitizeWorkshopToolError(normalized.errorText, toolName).message,
+      };
+    }
+    this.push(normalized);
+    switch (normalized.type) {
       case "text-start":
-        this.open.set("text:" + chunk.id, { type: "text-end", id: chunk.id });
+        this.open.set("text:" + normalized.id, { type: "text-end", id: normalized.id });
         break;
       case "text-end":
-        this.open.delete("text:" + chunk.id);
+        this.open.delete("text:" + normalized.id);
         break;
       case "reasoning-start": {
         const key = reasoningKey(this.reasoningCount++);
-        this.reasoning.set(chunk.id, key);
-        this.open.set("reasoning:" + chunk.id, { type: "reasoning-end", id: chunk.id });
+        this.reasoning.set(normalized.id, key);
+        this.open.set("reasoning:" + normalized.id, { type: "reasoning-end", id: normalized.id });
         this.mark(key, { startedAt: Date.now() });
         break;
       }
       case "reasoning-end":
-        this.open.delete("reasoning:" + chunk.id);
-        this.mark(this.reasoning.get(chunk.id), { finishedAt: Date.now() });
+        this.open.delete("reasoning:" + normalized.id);
+        this.mark(this.reasoning.get(normalized.id), { finishedAt: Date.now() });
         break;
       case "tool-input-start":
       case "tool-input-available":
-        if (!this.open.has(chunk.toolCallId)) this.mark(chunk.toolCallId, { startedAt: Date.now() });
-        this.open.set(chunk.toolCallId, { type: "tool-output-error", toolCallId: chunk.toolCallId, errorText: "Stopped" });
+        this.toolNames.set(normalized.toolCallId, normalized.toolName);
+        if (!this.open.has(normalized.toolCallId)) this.mark(normalized.toolCallId, { startedAt: Date.now() });
+        this.open.set(normalized.toolCallId, { type: "tool-output-error", toolCallId: normalized.toolCallId, errorText: "Stopped" });
         break;
       case "tool-input-error":
       case "tool-output-available":
       case "tool-output-error":
-        if ("preliminary" in chunk && chunk.preliminary) break;
-        this.open.delete(chunk.toolCallId);
-        this.mark(chunk.toolCallId, { finishedAt: Date.now() });
+        if ("preliminary" in normalized && normalized.preliminary) break;
+        this.open.delete(normalized.toolCallId);
+        this.mark(normalized.toolCallId, { finishedAt: Date.now() });
         break;
     }
   }
@@ -227,13 +279,15 @@ export class ChatRun {
     }
     void reader.cancel().catch(() => undefined);
     if (finish) this.ending = finish;
-    const stopped = this.signal.aborted;
-    this.settle(stopped ? "stopped" : failed ? "failed" : undefined);
+    const interrupted = this.interrupted;
+    const stopped = !interrupted && this.signal.aborted;
+    this.settle(interrupted ? "interrupted" : stopped ? "stopped" : failed ? "failed" : undefined);
     await this.flush();
-    return stopped ? "ABORTED" : failed ? "ERROR" : "COMPLETE";
+    return interrupted ? "ERROR" : stopped ? "ABORTED" : failed ? "ERROR" : "COMPLETE";
   }
 
   private settle(outcome?: ChatOutcome) {
+    if (this.settled) return;
     this.settled = true;
     for (const chunk of [...this.open.values()]) {
       this.append(chunk.type === "tool-output-error" && outcome !== "stopped" ? { ...chunk, errorText: "Interrupted" } : chunk);
@@ -273,6 +327,20 @@ export class ChatRun {
       else await Promise.race([this.changed.promise, gone]);
     }
   }
+}
+
+/** Flushes, marks interrupted, persists, and releases leases for all active runs during pod shutdown. */
+export async function shutdownActiveRuns(): Promise<void> {
+  const active = [...runs.values()].filter(run => !run.isFinished);
+  if (!active.length) return;
+  await Promise.allSettled(active.map(run => run.interruptAndSave()));
+}
+
+if (typeof process !== "undefined" && typeof process.once === "function" && !shared.spellsourceChatSigtermRegistered) {
+  shared.spellsourceChatSigtermRegistered = true;
+  process.once("SIGTERM", () => {
+    void shutdownActiveRuns();
+  });
 }
 
 function withoutProviderMetadata(chunk: UIMessageChunk): UIMessageChunk {
@@ -318,8 +386,12 @@ async function savedChunks(client: Reader, threadId: string, messageId: string, 
 /** Saves what a lost server had streamed, so the chat does not wait for it forever. */
 async function saveInterrupted(client: Reader, row: AuthoringChatMessageRecord): Promise<AuthoringChatMessageRecord> {
   const { chunks } = await savedChunks(client, row.threadId, row.id);
+  const parts = savedPartsFromChunks(chunks);
+  const hasOutcome = parts.some(part => part.type === "outcome");
   const saved: AuthoringChatMessageRecord = {
-    ...row, status: "ERROR", partsJson: [...savedPartsFromChunks(chunks), { type: "outcome", outcome: "interrupted" }],
+    ...row,
+    status: "ERROR",
+    partsJson: hasOutcome ? parts : [...parts, { type: "outcome", outcome: "interrupted" }],
   };
   // A reader without write access still sees the recovered text.
   await client.upsertChatMessage(saved).catch(error => console.warn("Could not close an interrupted response:", error));
@@ -368,14 +440,38 @@ export async function followRun(client: Reader, threadId: string, messageId: str
 
 async function* followSaved(client: Reader, threadId: string, messageId: string, signal?: AbortSignal): AsyncGenerator<UIMessageChunk> {
   let afterSeq = 0;
+  const openClosers = new Map<string, UIMessageChunk>();
+  let sawOutcome = false;
   while (!signal?.aborted) {
     const row = (await client.getThreadMessages(threadId)).find(message => message.id === messageId);
     const ended = !row || row.status !== "STREAMING" || (await activeMessageId(threadId)) !== messageId;
     const { chunks, lastSeq } = await savedChunks(client, threadId, messageId, afterSeq);
     afterSeq = lastSeq;
-    yield* chunks;
+    for (const chunk of chunks) {
+      if (chunk.type === "text-start") openClosers.set("text:" + chunk.id, { type: "text-end", id: chunk.id });
+      else if (chunk.type === "text-end") openClosers.delete("text:" + chunk.id);
+      else if (chunk.type === "reasoning-start") openClosers.set("reasoning:" + chunk.id, { type: "reasoning-end", id: chunk.id });
+      else if (chunk.type === "reasoning-end") openClosers.delete("reasoning:" + chunk.id);
+      else if (chunk.type === "tool-input-start" || chunk.type === "tool-input-available") {
+        openClosers.set(chunk.toolCallId, { type: "tool-output-error", toolCallId: chunk.toolCallId, errorText: "Interrupted" });
+      } else if (chunk.type === "tool-input-error" || chunk.type === "tool-output-available" || chunk.type === "tool-output-error") {
+        if (!("preliminary" in chunk && chunk.preliminary)) openClosers.delete(chunk.toolCallId);
+      } else if (
+        chunk.type === "message-metadata" &&
+        chunk.messageMetadata &&
+        typeof chunk.messageMetadata === "object" &&
+        "outcome" in chunk.messageMetadata
+      ) {
+        sawOutcome = true;
+      }
+      yield chunk;
+    }
     if (ended) {
-      if (!row || row.status === "STREAMING") yield { type: "message-metadata", messageMetadata: { outcome: "interrupted" } };
+      if (!row || row.status === "STREAMING") {
+        if (row?.status === "STREAMING") await saveInterrupted(client, row);
+        for (const closer of openClosers.values()) yield closer;
+        if (!sawOutcome) yield { type: "message-metadata", messageMetadata: { outcome: "interrupted" } };
+      }
       yield { type: "finish" };
       return;
     }

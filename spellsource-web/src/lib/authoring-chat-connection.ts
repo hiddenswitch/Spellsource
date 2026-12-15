@@ -1,4 +1,5 @@
 import type { ResumableClientStorage } from "@assistant-ui/react-ai-sdk";
+import { sanitizeWorkshopErrorText } from "./authoring-error-display";
 
 /** Remembers the response this conversation is attached to. The server names it, so every tab can attach. */
 export function activeResponseStorage(initial?: string): ResumableClientStorage {
@@ -37,7 +38,7 @@ export async function stopResponse(threadId: string, attempts = 10): Promise<boo
 export function chatErrorMessage(error: Error): string {
   try {
     const body = JSON.parse(error.message) as { error?: unknown };
-    if (typeof body.error === "string") return body.error;
+    if (typeof body.error === "string") return sanitizeWorkshopErrorText(body.error);
   } catch { /* Not an API error. */ }
   return "Could not send the message. Try again.";
 }

@@ -10,6 +10,7 @@ export interface ArtProgress {
   steps?: number;
   done?: number;
   total?: number;
+  promptId?: string;
 }
 
 /** When a thought or tool call ran, in epoch milliseconds, and how far a long tool has progressed. */
@@ -103,7 +104,16 @@ export function savedPartsFromChunks(chunks: UIMessageChunk[]): SavedPart[] {
         break;
       case "message-metadata": {
         const metadata = chunk.messageMetadata as AuthoringMessageMetadata;
-        for (const [key, timing] of Object.entries(metadata.activity ?? {})) activity[key] = { ...activity[key], ...timing };
+        for (const [key, timing] of Object.entries(metadata.activity ?? {})) {
+          const priorPromptId = activity[key]?.progress?.promptId;
+          activity[key] = {
+            ...activity[key],
+            ...timing,
+            ...(timing.progress
+              ? { progress: { ...(priorPromptId ? { promptId: priorPromptId } : {}), ...timing.progress } }
+              : {}),
+          };
+        }
         outcome = metadata.outcome ?? outcome;
         break;
       }

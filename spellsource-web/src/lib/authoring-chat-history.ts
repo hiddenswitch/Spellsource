@@ -44,6 +44,9 @@ export function restoreAuthoringMessages(rows: SavedMessage[]): UIMessage<Author
         parts.push(saved as UIMessage["parts"][number]);
       }
     }
+    if (!parts.length && !outcome && row.role === "assistant" && row.status === "ERROR") {
+      outcome = "interrupted";
+    }
     const timed = Object.values(activity).some(entry => entry.startedAt);
     const metadata = { ...(timed && { activity }), ...(outcome && { outcome }) };
     if (parts.length || outcome) {
