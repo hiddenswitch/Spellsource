@@ -105,6 +105,29 @@ message ServerConfiguration {
     int32 port = 6;
   }
 
+  message ArtStorageConfiguration {
+    string endpoint_url = 1;
+    string bucket = 2;
+    string region = 3;
+    string access_key_id = 4;
+    string secret_access_key = 5;
+    string local_cache_dir = 6;
+  }
+
+  message ComfyConfiguration {
+    string url = 1;
+    string service_token_file = 2;
+  }
+
+  message SteamConfiguration {
+    string web_api_key = 1;
+  }
+
+  message TelemetryConfiguration {
+    string otlp_endpoint = 1;
+    string service_name = 2;
+  }
+
   PostgresConfiguration pg = 1;
   KeycloakConfiguration keycloak = 2;
   RedisConfiguration redis = 3;
@@ -120,6 +143,10 @@ message ServerConfiguration {
   VertxConfiguration vertx = 13;
   CardsConfiguration cards = 14;
   GraphQLConfiguration graphql = 15;
+  ArtStorageConfiguration artStorage = 16;
+  ComfyConfiguration comfy = 17;
+  SteamConfiguration steam = 18;
+  TelemetryConfiguration telemetry = 19;
 }
 
 message ClientConfiguration {

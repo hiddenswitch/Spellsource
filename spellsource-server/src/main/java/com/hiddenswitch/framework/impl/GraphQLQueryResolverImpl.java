@@ -167,14 +167,7 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	private GetCardsResponse protoToGraphqlCards(com.hiddenswitch.framework.rpc.Hiddenswitch.GetCardsResponse proto) {
 		var cards = proto.hasContent()
 			? proto.getContent().getCardsList().stream()
-				.map(cr -> new CardRecord.Builder()
-									 .setId(cr.getId())
-									 .setCardId(cr.getEntity().getCardId())
-									 .setUserId(cr.getUserId())
-									 .setCount(cr.getCount())
-									 .setCollectionIds(cr.getCollectionIdsList())
-									 .setEntity(protoToGraphqlEntity(cr.getEntity()))
-									 .build())
+				.map(GraphQLGameBridge::protoToGraphqlCardRecord)
 				.collect(Collectors.toList())
 			: Collections.<CardRecord>emptyList();
 		return new GetCardsResponse.Builder()
@@ -182,137 +175,6 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 			.setVersion(proto.getVersion())
 			.setCachedOk(proto.getCachedOk())
 			.build();
-	}
-
-	static Entity protoToGraphqlEntity(com.hiddenswitch.spellsource.rpc.Spellsource.Entity proto) {
-		return new Entity.Builder()
-			.setId(proto.getId())
-			.setName(proto.getName())
-			.setDescription(proto.getDescription())
-			.setCardId(proto.getCardId())
-			.setCardType(CardType.valueOf(proto.getCardType().name()))
-			.setEntityType(EntityType.valueOf(proto.getEntityType().name()))
-			.setRarity(Rarity.valueOf(proto.getRarity().name()))
-			.setOwner(proto.getOwner())
-			.setBoardPosition(proto.getBoardPosition())
-			.setAttack(proto.hasAttack() ? proto.getAttack() : null)
-			.setBaseAttack(proto.hasBaseAttack() ? proto.getBaseAttack() : null)
-			.setHp(proto.hasHp() ? proto.getHp() : null)
-			.setBaseHp(proto.hasBaseHp() ? proto.getBaseHp() : null)
-			.setMaxHp(proto.hasMaxHp() ? proto.getMaxHp() : null)
-			.setArmor(proto.hasArmor() ? proto.getArmor() : null)
-			.setManaCost(proto.hasManaCost() ? proto.getManaCost() : null)
-			.setBaseManaCost(proto.hasBaseManaCost() ? proto.getBaseManaCost() : null)
-			.setDurability(proto.hasDurability() ? proto.getDurability() : null)
-			.setMana(proto.getMana())
-			.setMaxMana(proto.getMaxMana())
-			.setLockedMana(proto.getLockedMana())
-			.setBattlecry(proto.getBattlecry())
-			.setCannotAttack(proto.getCannotAttack())
-			.setCharge(proto.getCharge())
-			.setChooseOne(proto.getChooseOne())
-			.setCollectible(proto.getCollectible())
-			.setCombo(proto.getCombo())
-			.setConditionMet(proto.getConditionMet())
-			.setDeathrattles(proto.getDeathrattles())
-			.setDeflect(proto.getDeflect())
-			.setDestroyed(proto.getDestroyed())
-			.setDiscarded(proto.getDiscarded())
-			.setDivineShield(proto.getDivineShield())
-			.setEnraged(proto.getEnraged())
-			.setFrozen(proto.getFrozen())
-			.setGameStarted(proto.getGameStarted())
-			.setGold(proto.getGold())
-			.setHostsTrigger(proto.getHostsTrigger())
-			.setImmune(proto.getImmune())
-			.setIsStartingTurn(proto.getIsStartingTurn())
-			.setLifesteal(proto.getLifesteal())
-			.setPermanent(proto.getPermanent())
-			.setPlayable(proto.getPlayable())
-			.setPoisonous(proto.getPoisonous())
-			.setRoasted(proto.getRoasted())
-			.setRush(proto.getRush())
-			.setSilenced(proto.getSilenced())
-			.setStealth(proto.getStealth())
-			.setSummoningSickness(proto.getSummoningSickness())
-			.setTaunt(proto.getTaunt())
-			.setUncensored(proto.getUncensored())
-			.setUnderAura(proto.getUnderAura())
-			.setUntargetableBySpells(proto.getUntargetableBySpells())
-			.setWindfury(proto.getWindfury())
-			.setHost(proto.getHost())
-			.setHeroClasses(proto.getHeroClassesList())
-			.setCardSet(proto.getCardSet())
-			.setCardSets(proto.getCardSetsList())
-			.setEnchantmentType(proto.getEnchantmentType())
-			.setTribes(proto.getTribesList())
-			.setNote(proto.getNote())
-			.setTooltips(proto.getTooltipsList().stream()
-				.map(t -> new Tooltip.Builder().setText(t.getText()).setKeywords(t.getKeywordsList()).build())
-				.collect(Collectors.toList()))
-			.setArt(protoToGraphqlArt(proto.getArt()))
-			.build();
-	}
-
-	private static Art protoToGraphqlArt(com.hiddenswitch.spellsource.rpc.Spellsource.Art proto) {
-		if (proto == null) {
-			return null;
-		}
-		var builder = new Art.Builder();
-		if (proto.hasPrimary()) {
-			builder.setPrimary(protoToGraphqlColor(proto.getPrimary()));
-		}
-		if (proto.hasSecondary()) {
-			builder.setSecondary(protoToGraphqlColor(proto.getSecondary()));
-		}
-		if (proto.hasShadow()) {
-			builder.setShadow(protoToGraphqlColor(proto.getShadow()));
-		}
-		if (proto.hasHighlight()) {
-			builder.setHighlight(protoToGraphqlColor(proto.getHighlight()));
-		}
-		if (proto.hasBody() && proto.getBody().hasVertex()) {
-			builder.setBody(new ArtFont.Builder()
-					.setVertex(protoToGraphqlColor(proto.getBody().getVertex()))
-					.build());
-		}
-		if (proto.hasSprite() && !proto.getSprite().getNamed().isEmpty()) {
-			builder.setSprite(new ArtSprite.Builder().setNamed(proto.getSprite().getNamed()).build());
-		}
-		if (proto.hasSpriteShadow() && !proto.getSpriteShadow().getNamed().isEmpty()) {
-			builder.setSpriteShadow(new ArtSprite.Builder().setNamed(proto.getSpriteShadow().getNamed()).build());
-		}
-		if (proto.hasSpell() && !proto.getSpell().getNamed().isEmpty()) {
-			builder.setSpell(new ArtPrefab.Builder().setNamed(proto.getSpell().getNamed()).build());
-		}
-		if (proto.hasMissile() && !proto.getMissile().getNamed().isEmpty()) {
-			builder.setMissile(new ArtPrefab.Builder().setNamed(proto.getMissile().getNamed()).build());
-		}
-		if (proto.hasOnHit() && !proto.getOnHit().getNamed().isEmpty()) {
-			builder.setOnHit(new ArtPrefab.Builder().setNamed(proto.getOnHit().getNamed()).build());
-		}
-		if (proto.hasOnCast() && !proto.getOnCast().getNamed().isEmpty()) {
-			builder.setOnCast(new ArtPrefab.Builder().setNamed(proto.getOnCast().getNamed()).build());
-		}
-		if (proto.hasLoop() && !proto.getLoop().getNamed().isEmpty()) {
-			builder.setLoop(new ArtPrefab.Builder().setNamed(proto.getLoop().getNamed()).build());
-		}
-		if (!proto.getStatusIcon().isEmpty()) {
-			builder.setStatusIcon(proto.getStatusIcon());
-		}
-		if (!proto.getParticleHierarchyJson().isEmpty()) {
-			builder.setParticleHierarchyJson(proto.getParticleHierarchyJson());
-		}
-		return builder.build();
-	}
-
-	private static ArtColor protoToGraphqlColor(com.hiddenswitch.spellsource.rpc.Spellsource.Color proto) {
-		return new ArtColor.Builder()
-				.setR(proto.getR())
-				.setG(proto.getG())
-				.setB(proto.getB())
-				.setA(proto.getA())
-				.build();
 	}
 
 	// ── account ──────────────────────────────────────────────
@@ -367,7 +229,7 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 			return Future.failedFuture("card catalogue not initialized");
 		}
 		return Legacy.getDeck(cardCatalogue, deckId, userId)
-			.map(this::protoToGraphqlDeck);
+			.map(GraphQLGameBridge::protoToGraphqlDeck);
 	}
 
 	@Override
@@ -381,48 +243,8 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 		}
 		return Legacy.getAllDecks(cardCatalogue, userId)
 			.map(proto -> proto.getDecksList().stream()
-				.map(this::protoToGraphqlDeck)
+				.map(GraphQLGameBridge::protoToGraphqlDeck)
 				.collect(Collectors.toList()));
-	}
-
-	private DecksGetResponse protoToGraphqlDeck(com.hiddenswitch.spellsource.rpc.Spellsource.DecksGetResponse proto) {
-		var coll = proto.getCollection();
-		var inventoryCollection = new InventoryCollection.Builder()
-			.setId(coll.getId())
-			.setName(coll.getName())
-			.setHeroClass(coll.getHeroClass())
-			.setFormat(coll.getFormat())
-			.setDeckType(DeckType.valueOf(coll.getDeckType().name()))
-			.setCollectionType(CollectionType.valueOf(coll.getType().name()))
-			.setUserId(coll.getUserId())
-			.setIsStandardDeck(coll.getIsStandardDeck())
-			.setInventory(coll.getInventoryList().stream()
-				.map(cr -> new CardRecord.Builder()
-					.setId(cr.getId())
-					.setCardId(cr.getEntity().getCardId())
-					.setUserId(cr.getUserId())
-					.setCount(cr.getCount())
-					.setCollectionIds(cr.getCollectionIdsList())
-					.setEntity(protoToGraphqlEntity(cr.getEntity()))
-					.build())
-				.collect(Collectors.toList()))
-			.setPlayerEntityAttributes(coll.getPlayerEntityAttributesList().stream()
-				.map(a -> new AttributeValueTuple.Builder()
-					.setAttribute(PlayerEntityAttribute.valueOf(a.getAttribute().name()))
-					.setStringValue(a.getStringValue())
-					.build())
-				.collect(Collectors.toList()))
-			.setValidationReport(coll.hasValidationReport()
-				? new ValidationReport.Builder()
-					.setValid(coll.getValidationReport().getValid())
-					.setErrors(coll.getValidationReport().getErrorsList())
-					.build()
-				: null)
-			.build();
-		return new DecksGetResponse.Builder()
-			.setCollection(inventoryCollection)
-			.setInventoryIdsSize(proto.getInventoryIdsSize())
-			.build();
 	}
 
 	// ── drafts ───────────────────────────────────────────────

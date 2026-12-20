@@ -1,0 +1,76 @@
+name: Hand Card Renderer
+
+on:
+  push:
+    branches: ['develop', 'master']
+    paths:
+      - 'spellsource-hand-renderer/**'
+      - 'spellsource-client/src/unity'
+      - '.github/workflows/hand-renderer.yaml'
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: 'Runner label with licensed Unity Editor installed'
+        required: false
+        default: 'self-hosted'
+        type: string
+
+concurrency:
+  group: hand-renderer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-hand-renderer-revision:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify unity-revision matches spellsource-client/src/unity submodule SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          PINNED_SHA="$(tr -d '[:space:]' < spellsource-hand-renderer/unity-revision)"
+          if [[ ! "${PINNED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error file=spellsource-hand-renderer/unity-revision::Expected 40-char lowercase hex commit SHA, got '${PINNED_SHA}'"
+            exit 1
+          fi
+          SUBMODULE_SHA="$(git ls-tree HEAD spellsource-client/src/unity | awk '$1 == "160000" {print $3}')"
+          if [[ "${PINNED_SHA}" != "${SUBMODULE_SHA}" ]]; then
+            echo "::error file=spellsource-hand-renderer/unity-revision::Pinned unity-revision (${PINNED_SHA}) drifted from spellsource-client/src/unity submodule (${SUBMODULE_SHA})"
+            exit 1
+          fi
+          echo "Verified unity-revision=${PINNED_SHA} (tag=${PINNED_SHA:0:8})"
+      - name: Byte-compile hand-renderer Python scripts
+        run: python3 -m py_compile spellsource-hand-renderer/build.py spellsource-hand-renderer/check_pixel_pitch.py
+
+  build-and-push-hand-renderer:
+    needs: verify-hand-renderer-revision
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ inputs.runner_label || 'self-hosted' }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+      - run: git lfs checkout
+      - name: Checkout Unity client submodule
+        run: git submodule update --init spellsource-client/src/unity
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push hand-renderer container image
+        shell: bash
+        run: |
+          set -euo pipefail
+          UNITY_REV="$(tr -d '[:space:]' < spellsource-hand-renderer/unity-revision)"
+          UNITY_SHA8="${UNITY_REV:0:8}"
+          IMAGE_REPO="ghcr.io/hiddenswitch/spellsource/hand-renderer"
+          python3 spellsource-hand-renderer/build.py "${IMAGE_REPO}:${UNITY_SHA8}"
+          docker tag "${IMAGE_REPO}:${UNITY_SHA8}" "${IMAGE_REPO}:latest"
+          docker push "${IMAGE_REPO}:${UNITY_SHA8}"
+          docker push "${IMAGE_REPO}:latest"

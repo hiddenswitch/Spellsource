@@ -1,5 +1,6 @@
 package com.hiddenswitch.framework.impl;
 
+import com.hiddenswitch.framework.rpc.Hiddenswitch.ServerConfiguration;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -23,7 +24,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.Locale;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -45,11 +45,14 @@ public final class S3ArtStorage {
 			@Nullable String secretAccessKey,
 			@Nullable Path localCacheDir
 	) {
-		public static @Nullable Config fromEnv(@NotNull Map<String, String> env) {
-			var bucket = firstNonBlank(env.get("S3_ART_BUCKET"), env.get("AWS_BUCKET_NAME"));
-			var endpoint = firstNonBlank(env.get("S3_ENDPOINT_URL"), env.get("AWS_ENDPOINT_URL"));
-			var region = firstNonBlank(env.get("AWS_REGION"), env.get("AWS_DEFAULT_REGION"), "us-east-1");
-			var cacheDirStr = firstNonBlank(env.get("SPELLSOURCE_ART_CACHE_DIR"));
+		public static @Nullable Config fromConfiguration(@Nullable ServerConfiguration.ArtStorageConfiguration artCfg) {
+			if (artCfg == null) {
+				return null;
+			}
+			var bucket = firstNonBlank(artCfg.getBucket());
+			var endpoint = firstNonBlank(artCfg.getEndpointUrl());
+			var region = firstNonBlank(artCfg.getRegion(), "us-east-1");
+			var cacheDirStr = firstNonBlank(artCfg.getLocalCacheDir());
 			var localCache = cacheDirStr != null ? Path.of(cacheDirStr) : null;
 
 			if (bucket == null && endpoint == null) {
@@ -64,8 +67,8 @@ public final class S3ArtStorage {
 			while (endpoint.endsWith("/")) {
 				endpoint = endpoint.substring(0, endpoint.length() - 1);
 			}
-			var accessKey = firstNonBlank(env.get("AWS_ACCESS_KEY_ID"), env.get("S3_ACCESS_KEY"));
-			var secretKey = firstNonBlank(env.get("AWS_SECRET_ACCESS_KEY"), env.get("S3_SECRET_KEY"));
+			var accessKey = firstNonBlank(artCfg.getAccessKeyId());
+			var secretKey = firstNonBlank(artCfg.getSecretAccessKey());
 			return new Config(endpoint, bucket, region, accessKey, secretKey, localCache);
 		}
 

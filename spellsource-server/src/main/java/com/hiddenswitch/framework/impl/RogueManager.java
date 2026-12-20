@@ -180,32 +180,7 @@ public class RogueManager {
 							new com.hiddenswitch.framework.graphql.EditableCard(cardId, userId, serializedForClient)));
 		}
 
-		var seedState = rogueRun.getSeedState();
-		var deckId = rogueRun.getDeck();
-		var deck = await(getDeck(deckId));
-
-		var context = new RogueChoiceGameContext(cardCatalogue, rogueRun.getHeroClass(), deck, userId, deckId,
-				rogueRun.getSeed());
-		context.init();
-		var player = context.getPlayer1();
-		context.setActivePlayerId(player.getId());
-		context.getLogic().getRandom().setState(seedState);
-
-		var card = cardCatalogue.getCardById(cardId);
-		card.setId(context.getLogic().generateId());
-		card.setOwner(PLAYER_1);
-		card.moveOrAddTo(context, player.getDiscoverZone().getZone());
-
-		if (card.getCardType() != CardType.ROGUE_CHOICE) {
-			context.getLogic().shuffleToDeck(player, card);
-		}
-		context.getLogic().fireGameEvent(new RogueChoiceEvent(context, player, card));
-		seedState = context.getLogic().getRandom().getState();
-
-		var newDeck = context.getPlayer1().getDeck().stream().map(Card::getCardId).toArray(String[]::new);
-		deck = new CardArrayList(Arrays.stream(newDeck).map(cardCatalogue::getCardById).toList());
-		await(Environment.callRoutine(Routines.setCardsInDeck(deckId, newDeck)).execute(RowMappers.getCardsInDeckMapper()));
-		Legacy.invalidateDeck(deckId);
+		var applied = applySelectedCardsToRogueRun(rogueRun, List.of(cardId));
 
 		if (!Boolean.TRUE.equals(choice.getRepopulate()) || choice.getCanPick() <= 1) {
 			await(Environment.withDslContext(dsl -> dsl.deleteFrom(ROGUE_CHOICE).where(ROGUE_CHOICE.ID.eq(choiceId))));
@@ -213,19 +188,74 @@ public class RogueManager {
 			await(updateRogueChoice(choiceId, c -> c.set(ROGUE_CHOICE.CAN_PICK, choice.getCanPick() - 1)));
 		}
 
-		var nextChoice = await(Environment.callRoutine(Routines.currentRogueChoice(rogueRun.getId()))
-				.execute(RowMappers.getRogueChoiceMapper()));
-		var finalSeedState = seedState;
-		await(updateRogueRun(rogueRun.getId(), r -> r.set(
-				ROGUE_RUN.STATE,
-				(nextChoice == null || nextChoice.getId() == null) ? RogueRunState.PRE_MATCH : RogueRunState.CHOICE)
-				.set(ROGUE_RUN.SEED_STATE, finalSeedState)));
+		advanceRogueRunAfterChoice(rogueRun.getId(), applied.seedState());
 
 		var clientCardJson = cardScript.copy().put("id", cardId).encode();
 		return Future.succeededFuture(new com.hiddenswitch.framework.graphql.AuthorRogueChoiceCardPayload(
 				new com.hiddenswitch.framework.graphql.RogueRun(rogueRun.getId()),
 				cardId,
 				clientCardJson));
+	}
+
+	private record AppliedRogueCardsResult(long seedState, CardList deck) {
+	}
+
+	private static AppliedRogueCardsResult applySelectedCardsToRogueRun(
+			RogueRun rogueRun,
+			List<String> selectedCardIds
+	) {
+		var seedState = rogueRun.getSeedState();
+		var deckId = rogueRun.getDeck();
+		var deck = await(getDeck(deckId));
+
+		if (!selectedCardIds.isEmpty()) {
+			var context = new RogueChoiceGameContext(
+					cardCatalogue,
+					rogueRun.getHeroClass(),
+					deck,
+					rogueRun.getPlayer(),
+					deckId,
+					rogueRun.getSeed());
+			context.init();
+			var player = context.getPlayer1();
+			context.setActivePlayerId(player.getId());
+			context.getLogic().getRandom().setState(seedState);
+
+			for (String cardId : selectedCardIds) {
+				var card = cardCatalogue.getCardById(cardId);
+				card.setId(context.getLogic().generateId());
+				card.setOwner(PLAYER_1);
+				card.moveOrAddTo(context, player.getDiscoverZone().getZone());
+
+				if (card.getCardType() != CardType.ROGUE_CHOICE) {
+					context.getLogic().shuffleToDeck(player, card);
+				}
+
+				if (card.getDesc().getRogueInfo() != null && card.getDesc().getRogueInfo().getChosenSpell() != null) {
+					context.getLogic().castSpell(PLAYER_1, card.getDesc().getRogueInfo().getChosenSpell(), card.getReference(),
+							null, TargetSelection.NONE, false, null);
+				}
+
+				context.getLogic().fireGameEvent(new RogueChoiceEvent(context, player, card));
+			}
+
+			seedState = context.getLogic().getRandom().getState();
+			var newDeck = context.getPlayer1().getDeck().stream().map(Card::getCardId).toArray(String[]::new);
+			deck = new CardArrayList(Arrays.stream(newDeck).map(cardCatalogue::getCardById).toList());
+			await(Environment.callRoutine(Routines.setCardsInDeck(deckId, newDeck)).execute(RowMappers.getCardsInDeckMapper()));
+		}
+
+		Legacy.invalidateDeck(deckId);
+		return new AppliedRogueCardsResult(seedState, deck);
+	}
+
+	private static void advanceRogueRunAfterChoice(long rogueRunId, long finalSeedState) {
+		var nextChoice = await(Environment.callRoutine(Routines.currentRogueChoice(rogueRunId))
+				.execute(RowMappers.getRogueChoiceMapper()));
+		await(updateRogueRun(rogueRunId, r -> r.set(
+				ROGUE_RUN.STATE,
+				(nextChoice == null || nextChoice.getId() == null) ? RogueRunState.PRE_MATCH : RogueRunState.CHOICE)
+				.set(ROGUE_RUN.SEED_STATE, finalSeedState)));
 	}
 
 	public static Future<Long> makeRogueChoice(long choiceId, List<Integer> choices) {
@@ -253,48 +283,10 @@ public class RogueManager {
 			return Future.failedFuture("Cannot make choice in current state");
 		}
 
-		var seedState = rogueRun.getSeedState();
-
-		var deck = await(getDeck(rogueRun.getDeck()));
-
-		if (!choices.isEmpty()) {
-			var userId = rogueRun.getPlayer();
-			var deckId = rogueRun.getDeck();
-			var context = new RogueChoiceGameContext(cardCatalogue, rogueRun.getHeroClass(), deck, userId, deckId,
-				rogueRun.getSeed());
-			context.init(); // TODO add info for rogue run id ?
-			var player = context.getPlayer1();
-
-			context.setActivePlayerId(player.getId());
-			context.getLogic().getRandom().setState(seedState);
-
-			for (String cardId : selectedRewardCards(choice, choices)) {
-				var card = cardCatalogue.getCardById(cardId);
-				card.setId(context.getLogic().generateId());
-				card.setOwner(PLAYER_1);
-				card.moveOrAddTo(context, player.getDiscoverZone().getZone());
-
-				if (card.getCardType() != CardType.ROGUE_CHOICE) {
-					context.getLogic().shuffleToDeck(player, card);
-				}
-
-				if (card.getDesc().getRogueInfo() != null && card.getDesc().getRogueInfo().getChosenSpell() != null) {
-					context.getLogic().castSpell(PLAYER_1, card.getDesc().getRogueInfo().getChosenSpell(), card.getReference(),
-						null, TargetSelection.NONE, false, null);
-				}
-
-				context.getLogic().fireGameEvent(new RogueChoiceEvent(context, player, card));
-			}
-
-			seedState = context.getLogic().getRandom().getState();
-
-			var newDeck = context.getPlayer1().getDeck().stream().map(Card::getCardId).toArray(String[]::new);
-			deck = new CardArrayList(Arrays.stream(newDeck).map(cardCatalogue::getCardById).toList());
-
-			await(Environment.callRoutine(Routines.setCardsInDeck(deckId, newDeck)).execute(RowMappers.getCardsInDeckMapper()));
-		}
-
-		Legacy.invalidateDeck(rogueRun.getDeck());
+		var selectedCards = choices.isEmpty() ? List.<String>of() : selectedRewardCards(choice, choices);
+		var applied = applySelectedCardsToRogueRun(rogueRun, selectedCards);
+		var seedState = applied.seedState();
+		var deck = applied.deck();
 
 		if (!choice.getRepopulate() || choices.size() >= choice.getCanPick() || choices.isEmpty()) {
 			if (choice.getType() == RogueChoiceType.EQUIPMENT && !choices.isEmpty()) {
@@ -305,7 +297,7 @@ public class RogueManager {
 					)
 					update spellsource.rogue_treasure_submissions s set picks = picks + 1
 					from consumed where s.reward_card_id = any($3::text[]) and s.reward_card_id = any(consumed.cards)
-					""").execute(Tuple.of(choiceId, choice.getCards(), selectedRewardCards(choice, choices).toArray(String[]::new))));
+					""").execute(Tuple.of(choiceId, choice.getCards(), selectedCards.toArray(String[]::new))));
 			} else {
 				await(Environment.withDslContext(dsl -> dsl.deleteFrom(ROGUE_CHOICE).where(ROGUE_CHOICE.ID.eq(choiceId))));
 			}
@@ -324,12 +316,7 @@ public class RogueManager {
 				choice.getCanPick() - choices.size())));
 		}
 
-		var newChoice =
-			await(Environment.callRoutine(Routines.currentRogueChoice(rogueRun.getId())).execute(RowMappers.getRogueChoiceMapper()));
-
-		var finalSeedState = seedState;
-		await(updateRogueRun(rogueRun.getId(), r -> r.set(ROGUE_RUN.STATE,
-			(newChoice == null || newChoice.getId() == null) ? RogueRunState.PRE_MATCH : RogueRunState.CHOICE).set(ROGUE_RUN.SEED_STATE, finalSeedState)));
+		advanceRogueRunAfterChoice(rogueRun.getId(), seedState);
 
 		return Future.succeededFuture(rogueRun.getId());
 	}

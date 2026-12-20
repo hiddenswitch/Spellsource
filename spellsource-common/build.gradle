@@ -11,6 +11,24 @@ dependencies {
     api "com.google.guava:guava:$guavaVersion"
     api 'org.jetbrains:annotations'
     api "com.fasterxml.jackson.core:jackson-databind:$jacksonDatabindVersion"
-    api "io.jaegertracing:jaeger-client:$jaegerVersion"
+    api "org.slf4j:slf4j-api:$slf4jVersion"
+    api 'io.opentracing:opentracing-api:0.33.0'
+    api 'io.opentracing:opentracing-noop:0.33.0'
+    api 'io.opentracing:opentracing-util:0.33.0'
+    api platform('io.opentelemetry:opentelemetry-bom:1.62.0')
+    api 'io.opentelemetry:opentelemetry-api'
+    api 'io.opentelemetry:opentelemetry-sdk'
+    api('io.opentelemetry:opentelemetry-exporter-otlp') {
+        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-sender-okhttp'
+    }
+    runtimeOnly 'io.opentelemetry:opentelemetry-exporter-sender-jdk'
+    api 'io.opentelemetry:opentelemetry-extension-trace-propagators'
+    api 'io.opentelemetry:opentelemetry-opentracing-shim'
     implementation "io.github.classgraph:classgraph:$classgraphVersion"
+    testImplementation "org.junit.jupiter:junit-jupiter:$junitVersion"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+test {
+    useJUnitPlatform()
 }

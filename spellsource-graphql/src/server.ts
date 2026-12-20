@@ -1,11 +1,13 @@
+import "./tracing";
 import "./config";
 import { createServer } from "node:http";
 import express from "express";
-import { graphqlHost, graphqlPort, spellsourceHost, spellsourcePort } from "./config";
+import { graphqlHost, graphqlPort, isProduction, spellsourceHost, spellsourcePort } from "./config";
 import { pgPool } from "./graphile.config";
 import { authenticate } from "./auth";
 import cors from "cors";
 import { setupApolloServer } from "./apollo-server";
+import { registerTracesProxyRoutes } from "./traces-proxy";
 
 (async () => {
   console.log("Starting express server");
@@ -22,7 +24,7 @@ import { setupApolloServer } from "./apollo-server";
     }
   });
 
-  if (process.env.NODE_ENV !== "production") {
+  if (!isProduction) {
     app.use(cors());
   }
 
@@ -65,6 +67,8 @@ import { setupApolloServer } from "./apollo-server";
       res.status(502).end();
     }
   });
+
+  registerTracesProxyRoutes(app);
 
   app.use(`/graphql`, authenticate);
 

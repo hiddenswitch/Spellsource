@@ -114,7 +114,7 @@ public final class GraphQLGameBridge {
 
 		if (proto.getStartingCardsCount() > 0) {
 			builder.setStartingCards(proto.getStartingCardsList().stream()
-					.map(GraphQLGameBridge::toGraphQLEntity)
+					.map(GraphQLGameBridge::protoToGraphqlEntity)
 					.collect(Collectors.toList()));
 		}
 
@@ -152,7 +152,7 @@ public final class GraphQLGameBridge {
 	private static GameState toGraphQLGameState(Spellsource.GameState proto) {
 		return new GameState.Builder()
 				.setEntities(proto.getEntitiesList().stream()
-						.map(GraphQLGameBridge::toGraphQLEntity)
+						.map(GraphQLGameBridge::protoToGraphqlEntity)
 						.collect(Collectors.toList()))
 				.setIsLocalPlayerTurn(proto.getIsLocalPlayerTurn())
 				.setTurnNumber(proto.getTurnNumber())
@@ -183,7 +183,7 @@ public final class GraphQLGameBridge {
 				.setChoices(proto.getChoicesList().stream()
 						.map(GraphQLGameBridge::toGraphQLSpellAction)
 						.collect(Collectors.toList()))
-				.setEntity(proto.hasEntity() ? toGraphQLEntity(proto.getEntity()) : null)
+				.setEntity(proto.hasEntity() ? protoToGraphqlEntity(proto.getEntity()) : null)
 				.setTargetKeyToActions(proto.getTargetKeyToActionsList().stream()
 						.map(t -> new TargetActionPair.Builder()
 								.setAction(t.getAction())
@@ -202,14 +202,14 @@ public final class GraphQLGameBridge {
 				.setIsPowerHistory(proto.getIsPowerHistory())
 				.setIsSourcePlayerLocal(proto.getIsSourcePlayerLocal())
 				.setIsTargetPlayerLocal(proto.getIsTargetPlayerLocal())
-				.setSource(proto.hasSource() ? toGraphQLEntity(proto.getSource()) : null)
-				.setTarget(proto.hasTarget() ? toGraphQLEntity(proto.getTarget()) : null)
+				.setSource(proto.hasSource() ? protoToGraphqlEntity(proto.getSource()) : null)
+				.setTarget(proto.hasTarget() ? protoToGraphqlEntity(proto.getTarget()) : null)
 				.setTargets(proto.getTargetsList().stream()
-						.map(GraphQLGameBridge::toGraphQLEntity)
+						.map(GraphQLGameBridge::protoToGraphqlEntity)
 						.collect(Collectors.toList()))
 				.setValue(proto.hasValue() ? proto.getValue() : null)
 				.setCardEvent(proto.hasCardEvent() ? new CardEvent.Builder()
-						.setCard(proto.getCardEvent().hasCard() ? toGraphQLEntity(proto.getCardEvent().getCard()) : null)
+						.setCard(proto.getCardEvent().hasCard() ? protoToGraphqlEntity(proto.getCardEvent().getCard()) : null)
 						.setShowLocal(proto.getCardEvent().getShowLocal())
 						.build() : null)
 				.setPerformedGameAction(proto.hasPerformedGameAction() ? new PerformedGameActionEvent.Builder()
@@ -220,7 +220,7 @@ public final class GraphQLGameBridge {
 				.build();
 	}
 
-	static Entity toGraphQLEntity(Spellsource.Entity proto) {
+	public static Entity protoToGraphqlEntity(Spellsource.Entity proto) {
 		return new Entity.Builder()
 				.setId(proto.getId())
 				.setName(proto.getName())
@@ -234,7 +234,7 @@ public final class GraphQLGameBridge {
 						.setZone(Zone.valueOf(proto.getLocation().getZone().name()))
 						.setPlayer(proto.getLocation().getPlayer())
 						.build() : null)
-				.setArt(proto.hasArt() ? toGraphQLArt(proto.getArt()) : null)
+				.setArt(proto.hasArt() ? protoToGraphqlArt(proto.getArt()) : null)
 				.setOwner(proto.getOwner())
 				.setBoardPosition(proto.getBoardPosition())
 				.setAttack(proto.hasAttack() ? proto.getAttack() : null)
@@ -301,33 +301,89 @@ public final class GraphQLGameBridge {
 				.build();
 	}
 
-	private static Art toGraphQLArt(Spellsource.Art proto) {
+	public static Art protoToGraphqlArt(Spellsource.Art proto) {
+		if (proto == null) {
+			return null;
+		}
 		return new Art.Builder()
 				.setBody(proto.hasBody() ? new ArtFont.Builder()
-						.setVertex(proto.getBody().hasVertex() ? toGraphQLColor(proto.getBody().getVertex()) : null)
+						.setVertex(proto.getBody().hasVertex() ? protoToGraphqlColor(proto.getBody().getVertex()) : null)
 						.build() : null)
-				.setHighlight(proto.hasHighlight() ? toGraphQLColor(proto.getHighlight()) : null)
-				.setLoop(proto.hasLoop() ? new ArtPrefab.Builder().setNamed(proto.getLoop().getNamed()).build() : null)
-				.setMissile(proto.hasMissile() ? new ArtPrefab.Builder().setNamed(proto.getMissile().getNamed()).build() : null)
-				.setOnCast(proto.hasOnCast() ? new ArtPrefab.Builder().setNamed(proto.getOnCast().getNamed()).build() : null)
-				.setOnHit(proto.hasOnHit() ? new ArtPrefab.Builder().setNamed(proto.getOnHit().getNamed()).build() : null)
-				.setPrimary(proto.hasPrimary() ? toGraphQLColor(proto.getPrimary()) : null)
-				.setSecondary(proto.hasSecondary() ? toGraphQLColor(proto.getSecondary()) : null)
-				.setShadow(proto.hasShadow() ? toGraphQLColor(proto.getShadow()) : null)
-				.setSpell(proto.hasSpell() ? new ArtPrefab.Builder().setNamed(proto.getSpell().getNamed()).build() : null)
-				.setSprite(proto.hasSprite() ? new ArtSprite.Builder().setNamed(proto.getSprite().getNamed()).build() : null)
-				.setSpriteShadow(proto.hasSpriteShadow() ? new ArtSprite.Builder().setNamed(proto.getSpriteShadow().getNamed()).build() : null)
+				.setHighlight(proto.hasHighlight() ? protoToGraphqlColor(proto.getHighlight()) : null)
+				.setLoop(proto.hasLoop() && !proto.getLoop().getNamed().isEmpty()
+						? new ArtPrefab.Builder().setNamed(proto.getLoop().getNamed()).build() : null)
+				.setMissile(proto.hasMissile() && !proto.getMissile().getNamed().isEmpty()
+						? new ArtPrefab.Builder().setNamed(proto.getMissile().getNamed()).build() : null)
+				.setOnCast(proto.hasOnCast() && !proto.getOnCast().getNamed().isEmpty()
+						? new ArtPrefab.Builder().setNamed(proto.getOnCast().getNamed()).build() : null)
+				.setOnHit(proto.hasOnHit() && !proto.getOnHit().getNamed().isEmpty()
+						? new ArtPrefab.Builder().setNamed(proto.getOnHit().getNamed()).build() : null)
+				.setPrimary(proto.hasPrimary() ? protoToGraphqlColor(proto.getPrimary()) : null)
+				.setSecondary(proto.hasSecondary() ? protoToGraphqlColor(proto.getSecondary()) : null)
+				.setShadow(proto.hasShadow() ? protoToGraphqlColor(proto.getShadow()) : null)
+				.setSpell(proto.hasSpell() && !proto.getSpell().getNamed().isEmpty()
+						? new ArtPrefab.Builder().setNamed(proto.getSpell().getNamed()).build() : null)
+				.setSprite(proto.hasSprite() && !proto.getSprite().getNamed().isEmpty()
+						? new ArtSprite.Builder().setNamed(proto.getSprite().getNamed()).build() : null)
+				.setSpriteShadow(proto.hasSpriteShadow() && !proto.getSpriteShadow().getNamed().isEmpty()
+						? new ArtSprite.Builder().setNamed(proto.getSpriteShadow().getNamed()).build() : null)
 				.setStatusIcon(proto.getStatusIcon().isEmpty() ? null : proto.getStatusIcon())
 				.setParticleHierarchyJson(proto.getParticleHierarchyJson().isEmpty() ? null : proto.getParticleHierarchyJson())
 				.build();
 	}
 
-	private static ArtColor toGraphQLColor(Spellsource.Color proto) {
+	public static ArtColor protoToGraphqlColor(Spellsource.Color proto) {
 		return new ArtColor.Builder()
 				.setR(proto.getR())
 				.setG(proto.getG())
 				.setB(proto.getB())
 				.setA(proto.getA())
+				.build();
+	}
+
+	public static CardRecord protoToGraphqlCardRecord(Spellsource.CardRecord cr) {
+		return new CardRecord.Builder()
+				.setId(cr.getId())
+				.setCardId(cr.getEntity().getCardId())
+				.setUserId(cr.getUserId())
+				.setCount(cr.getCount())
+				.setCollectionIds(cr.getCollectionIdsList())
+				.setEntity(protoToGraphqlEntity(cr.getEntity()))
+				.build();
+	}
+
+	public static InventoryCollection protoToGraphqlCollection(Spellsource.InventoryCollection coll) {
+		return new InventoryCollection.Builder()
+				.setId(coll.getId())
+				.setName(coll.getName())
+				.setHeroClass(coll.getHeroClass())
+				.setFormat(coll.getFormat())
+				.setDeckType(DeckType.valueOf(coll.getDeckType().name()))
+				.setCollectionType(CollectionType.valueOf(coll.getType().name()))
+				.setUserId(coll.getUserId())
+				.setIsStandardDeck(coll.getIsStandardDeck())
+				.setInventory(coll.getInventoryList().stream()
+						.map(GraphQLGameBridge::protoToGraphqlCardRecord)
+						.collect(Collectors.toList()))
+				.setPlayerEntityAttributes(coll.getPlayerEntityAttributesList().stream()
+						.map(a -> new AttributeValueTuple.Builder()
+								.setAttribute(PlayerEntityAttribute.valueOf(a.getAttribute().name()))
+								.setStringValue(a.getStringValue())
+								.build())
+						.collect(Collectors.toList()))
+				.setValidationReport(coll.hasValidationReport()
+						? new ValidationReport.Builder()
+								.setValid(coll.getValidationReport().getValid())
+								.setErrors(coll.getValidationReport().getErrorsList())
+								.build()
+						: null)
+				.build();
+	}
+
+	public static DecksGetResponse protoToGraphqlDeck(Spellsource.DecksGetResponse proto) {
+		return new DecksGetResponse.Builder()
+				.setCollection(protoToGraphqlCollection(proto.getCollection()))
+				.setInventoryIdsSize(proto.getInventoryIdsSize())
 				.build();
 	}
 

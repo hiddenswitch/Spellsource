@@ -53,7 +53,7 @@ public interface Clustered {
 
 		var properties = new Properties();
 		properties.putAll(System.getProperties());
-		properties.put(JGROUPS_BIND_ADDRESS, bindAddress);
+		properties.put(JGROUPS_BIND_ADDRESS, System.getProperty(JGROUPS_BIND_ADDRESS, bindAddress));
 		properties.put(JGROUPS_BIND_PORT, port);
 
 

@@ -63,17 +63,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		var finalEmail = email;
 		var finalPassword = password;
 		return createFut.compose(userEntity -> client.login(finalEmail, finalPassword)
-				.map(accessTokenResponse -> new LoginOrCreateReply.Builder()
-						.setAccessToken(new com.hiddenswitch.framework.graphql.AccessToken.Builder()
-								.setToken(accessTokenResponse.getToken())
-								.build())
-						.setUserEntity(new UserEntity.Builder()
-								.setId(userEntity.getId())
-								.setEmail(userEntity.getEmail())
-								.setUsername(userEntity.getUsername())
-								.setPrivacyToken("")
-								.build())
-						.build()));
+				.map(accessTokenResponse -> buildLoginReply(accessTokenResponse.getToken(), userEntity)));
 	}
 
 	@Override
@@ -86,21 +76,31 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 						var token = TokenVerifier.create(accessTokenResponse.getToken(), AccessToken.class);
 						var userId = token.getToken().getSubject();
 						var dao = new UserEntityDao(Environment.jooqAkaDaoConfiguration(), Environment.sqlClient());
-						return dao.findOneById(userId).map(userEntity -> new LoginOrCreateReply.Builder()
-								.setAccessToken(new com.hiddenswitch.framework.graphql.AccessToken.Builder()
-										.setToken(accessTokenResponse.getToken())
-										.build())
-								.setUserEntity(new UserEntity.Builder()
-										.setId(userEntity.getId())
-										.setEmail(userEntity.getEmail())
-										.setUsername(userEntity.getUsername())
-										.setPrivacyToken("")
-										.build())
-								.build());
+						return dao.findOneById(userId)
+								.map(userEntity -> buildLoginReply(accessTokenResponse.getToken(), userEntity));
 					} catch (Exception e) {
 						return Future.failedFuture(e);
 					}
 				});
+	}
+
+	private static LoginOrCreateReply buildLoginReply(
+			@org.jetbrains.annotations.Nullable String token,
+			com.hiddenswitch.framework.schema.keycloak.tables.pojos.UserEntity userEntity
+	) {
+		var builder = new LoginOrCreateReply.Builder()
+				.setUserEntity(new UserEntity.Builder()
+						.setId(userEntity.getId())
+						.setEmail(userEntity.getEmail())
+						.setUsername(userEntity.getUsername())
+						.setPrivacyToken("")
+						.build());
+		if (token != null) {
+			builder.setAccessToken(new com.hiddenswitch.framework.graphql.AccessToken.Builder()
+					.setToken(token)
+					.build());
+		}
+		return builder.build();
 	}
 
 	@Override
@@ -120,14 +120,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 					return null;
 				}))
 				.compose(v -> Accounts.user(userId))
-				.map(userEntity -> new LoginOrCreateReply.Builder()
-						.setUserEntity(new UserEntity.Builder()
-								.setId(userEntity.getId())
-								.setEmail(userEntity.getEmail())
-								.setUsername(userEntity.getUsername())
-								.setPrivacyToken("")
-								.build())
-						.build());
+				.map(userEntity -> buildLoginReply(null, userEntity));
 	}
 
 	@Override
@@ -164,7 +157,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 					var coll = proto.getCollection();
 					return new DecksPutResponse.Builder()
 							.setDeckId(proto.getDeckId())
-							.setCollection(protoToGraphqlCollection(coll))
+							.setCollection(GraphQLGameBridge.protoToGraphqlCollection(coll))
 							.build();
 				});
 	}
@@ -280,7 +273,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 					})
 					.compose(v -> Legacy.invalidateDeck(deckId))
 					.compose(v -> Legacy.getDeck(cardCatalogue, deckId, userId));
-		}).map(this::protoToGraphqlDeck);
+		}).map(GraphQLGameBridge::protoToGraphqlDeck);
 	}
 
 	@Override
@@ -357,7 +350,7 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 					return Legacy.createDeck(cardCatalogue, userId, createRequest);
 				})
 				.map(putResponse -> new DecksGetResponse.Builder()
-						.setCollection(protoToGraphqlCollection(putResponse.getCollection()))
+						.setCollection(GraphQLGameBridge.protoToGraphqlCollection(putResponse.getCollection()))
 						.build());
 	}
 
@@ -809,63 +802,5 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		}
 		return Environment.registerArtDurable(cardKey, ComfyArtClient.withoutPngText(pngBytes))
 				.map(hash -> new AuthoringArtUploadPayload(hash, "/art/" + hash + ".png"));
-	}
-
-	// ── helpers ──────────────────────────────────────────────
-
-	private DecksGetResponse protoToGraphqlDeck(com.hiddenswitch.spellsource.rpc.Spellsource.DecksGetResponse proto) {
-		var coll = proto.getCollection();
-		return new DecksGetResponse.Builder()
-				.setCollection(protoToGraphqlCollection(coll))
-				.setInventoryIdsSize(proto.getInventoryIdsSize())
-				.build();
-	}
-
-	private InventoryCollection protoToGraphqlCollection(com.hiddenswitch.spellsource.rpc.Spellsource.InventoryCollection coll) {
-		return new InventoryCollection.Builder()
-				.setId(coll.getId())
-				.setName(coll.getName())
-				.setHeroClass(coll.getHeroClass())
-				.setFormat(coll.getFormat())
-				.setDeckType(DeckType.valueOf(coll.getDeckType().name()))
-				.setCollectionType(CollectionType.valueOf(coll.getType().name()))
-				.setUserId(coll.getUserId())
-				.setIsStandardDeck(coll.getIsStandardDeck())
-				.setInventory(coll.getInventoryList().stream()
-						.map(cr -> new CardRecord.Builder()
-								.setId(cr.getId())
-								.setCardId(cr.getEntity().getCardId())
-								.setUserId(cr.getUserId())
-								.setCount(cr.getCount())
-								.setCollectionIds(cr.getCollectionIdsList())
-								.setEntity(new Entity.Builder()
-										.setId(cr.getEntity().getId())
-										.setName(cr.getEntity().getName())
-										.setCardId(cr.getEntity().getCardId())
-										.setDescription(cr.getEntity().getDescription())
-										.setCardType(CardType.valueOf(cr.getEntity().getCardType().name()))
-										.setEntityType(EntityType.valueOf(cr.getEntity().getEntityType().name()))
-										.setRarity(Rarity.valueOf(cr.getEntity().getRarity().name()))
-										.setOwner(0).setBoardPosition(0).setMana(0).setMaxMana(0).setLockedMana(0)
-										.setBattlecry(false).setCannotAttack(false).setCharge(false).setChooseOne(false)
-										.setCollectible(false).setCombo(false).setConditionMet(false).setDeathrattles(false)
-										.setDeflect(false).setDestroyed(false).setDiscarded(false).setDivineShield(false)
-										.setEnraged(false).setFrozen(false).setGameStarted(false).setGold(false)
-										.setHostsTrigger(false).setImmune(false).setIsStartingTurn(false).setLifesteal(false)
-										.setPermanent(false).setPlayable(false).setPoisonous(false).setRoasted(false)
-										.setRush(false).setSilenced(false).setStealth(false).setSummoningSickness(false)
-										.setTaunt(false).setUncensored(false).setUnderAura(false).setUntargetableBySpells(false)
-										.setWindfury(false).setHost(0).setHeroClasses(List.of()).setCardSet("").setCardSets(List.of())
-										.setEnchantmentType("").setTribes(List.of()).setNote("").setTooltips(List.of())
-										.build())
-								.build())
-						.collect(Collectors.toList()))
-				.setPlayerEntityAttributes(coll.getPlayerEntityAttributesList().stream()
-						.map(a -> new AttributeValueTuple.Builder()
-								.setAttribute(PlayerEntityAttribute.valueOf(a.getAttribute().name()))
-								.setStringValue(a.getStringValue())
-								.build())
-						.collect(Collectors.toList()))
-				.build();
 	}
 }

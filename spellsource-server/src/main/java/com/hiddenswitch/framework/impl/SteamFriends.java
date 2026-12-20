@@ -13,6 +13,10 @@ import java.util.List;
 
 /** Discover accounts using Steam's verified social graph. Sending a request still requires in-game consent. */
 final class SteamFriends {
+	static String webApiKey() {
+		return Environment.getConfiguration().getSteam().getWebApiKey();
+	}
+
 	static Future<List<Friend>> linkedFriends(String userId) {
 		return Environment.sqlClient().preparedQuery("""
 				select f.federated_user_id from keycloak.federated_identity f
@@ -22,7 +26,7 @@ final class SteamFriends {
 			if (rows.size() == 0) return Future.failedFuture("Link your Steam account first.");
 			String steamId = rows.iterator().next().getString(0);
 			if (!steamId.matches("[0-9]{17}")) return Future.failedFuture("Invalid linked Steam identity.");
-			String key = System.getenv("STEAM_WEB_API_KEY");
+			String key = webApiKey();
 			if (key == null || key.isBlank()) return Future.failedFuture("Steam friend discovery is unavailable.");
 			var http = WebClient.create(Vertx.currentContext().owner());
 			return http.getAbs("https://api.steampowered.com/ISteamUser/GetFriendList/v1/")

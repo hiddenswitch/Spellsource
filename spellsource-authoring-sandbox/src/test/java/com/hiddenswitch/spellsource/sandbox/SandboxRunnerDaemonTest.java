@@ -322,4 +322,24 @@ public class SandboxRunnerDaemonTest {
 		assertFalse(ClasspathCardCatalogue.INSTANCE.getCards().containsKey("spell_isolated_conflict_id"),
 				"Base ClasspathCardCatalogue.INSTANCE must never be mutated by draft projects");
 	}
+
+	@Test
+	void testUnixSocketPathDefaultsToEnvironmentWhenCliFlagOmitted() {
+		assertEquals(
+				java.nio.file.Path.of("/tmp/env-sandbox.sock"),
+				SandboxRunnerDaemon.resolveUnixSocketPath(new String[0], java.util.Map.of("SPELLSOURCE_SANDBOX_SOCK", "/tmp/env-sandbox.sock"))
+		);
+		assertEquals(
+				java.nio.file.Path.of("/tmp/cli-sandbox.sock"),
+				SandboxRunnerDaemon.resolveUnixSocketPath(
+						new String[]{"--unix-socket", "/tmp/cli-sandbox.sock"},
+						java.util.Map.of("SPELLSOURCE_SANDBOX_SOCK", "/tmp/env-sandbox.sock"))
+		);
+		assertNull(
+				SandboxRunnerDaemon.resolveUnixSocketPath(
+						new String[]{"--tcp-port", "9100"},
+						java.util.Map.of("SPELLSOURCE_SANDBOX_SOCK", "/tmp/env-sandbox.sock"))
+		);
+		assertNull(SandboxRunnerDaemon.resolveUnixSocketPath(new String[0], java.util.Map.of()));
+	}
 }

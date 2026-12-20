@@ -71,4 +71,47 @@ public class ConfigurationTests {
 			Assertions.assertEquals("http://keycloak.default.svc.cluster.local:9090/auth/admin", config.getKeycloak().getAuthUrl());
 		}
 	}
+
+	@Test
+	public void testCanonicalSubconfigurationsYamlAndDefaults() throws JsonProcessingException {
+		Serialization.configureSerialization();
+		var defaults = Environment.defaultConfiguration();
+		assertEquals("us-east-1", defaults.getArtStorage().getRegion());
+		assertEquals("", defaults.getArtStorage().getBucket());
+		assertEquals("http://127.0.0.1:8188", defaults.getComfy().getUrl());
+		assertEquals("", defaults.getComfy().getServiceTokenFile());
+		assertEquals("spellsource-server", defaults.getTelemetry().getServiceName());
+		assertEquals("", defaults.getTelemetry().getOtlpEndpoint());
+
+		var yaml = """
+				artStorage:
+				  endpointUrl: "http://seaweedfs:8333/"
+				  bucket: "spellsource-art-prod"
+				  region: "us-west-2"
+				  accessKeyId: "ak-test"
+				  secretAccessKey: "sk-test"
+				  localCacheDir: "/tmp/spellsource-art-cache"
+				comfy:
+				  url: "http://art-comfy-frontend:8188"
+				  serviceTokenFile: "/var/run/secrets/comfy/token"
+				steam:
+				  webApiKey: "steam-secret-key"
+				telemetry:
+				  otlpEndpoint: "http://otel-collector:4318"
+				  serviceName: "spellsource-server-canary"
+				""";
+
+		var parsed = Serialization.yamlMapper().readValue(yaml, Hiddenswitch.ServerConfiguration.class);
+		assertEquals("http://seaweedfs:8333/", parsed.getArtStorage().getEndpointUrl());
+		assertEquals("spellsource-art-prod", parsed.getArtStorage().getBucket());
+		assertEquals("us-west-2", parsed.getArtStorage().getRegion());
+		assertEquals("ak-test", parsed.getArtStorage().getAccessKeyId());
+		assertEquals("sk-test", parsed.getArtStorage().getSecretAccessKey());
+		assertEquals("/tmp/spellsource-art-cache", parsed.getArtStorage().getLocalCacheDir());
+		assertEquals("http://art-comfy-frontend:8188", parsed.getComfy().getUrl());
+		assertEquals("/var/run/secrets/comfy/token", parsed.getComfy().getServiceTokenFile());
+		assertEquals("steam-secret-key", parsed.getSteam().getWebApiKey());
+		assertEquals("http://otel-collector:4318", parsed.getTelemetry().getOtlpEndpoint());
+		assertEquals("spellsource-server-canary", parsed.getTelemetry().getServiceName());
+	}
 }

@@ -44,4 +44,4 @@ COPY build/libs/*-all.jar /opt/spellsource-sandbox/spellsource-authoring-sandbox
 USER 1000:1000
 WORKDIR /workspace
 
-ENTRYPOINT ["java", "--enable-preview", "--add-opens=java.base/java.lang=ALL-UNNAMED", "-Xms256m", "-Xmx1536m", "-XX:+UseZGC", "-jar", "/opt/spellsource-sandbox/spellsource-authoring-sandbox.jar", "--unix-socket", "/tmp/spellsource-sandbox.sock"]
+ENTRYPOINT ["java", "--enable-preview", "--add-opens=java.base/java.lang=ALL-UNNAMED", "-Xms256m", "-Xmx1536m", "-XX:+UseZGC", "-jar", "/opt/spellsource-sandbox/spellsource-authoring-sandbox.jar"]
