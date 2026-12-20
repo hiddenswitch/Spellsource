@@ -3,17 +3,33 @@ package com.hiddenswitch.diagnostics;
 import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableMap;
 import com.hiddenswitch.spellsource.core.Version;
-import io.jaegertracing.Configuration;
-import io.jaegertracing.internal.JaegerSpan;
-import io.jaegertracing.internal.JaegerSpanContext;
-import io.jaegertracing.internal.LogData;
-import io.jaegertracing.internal.Reference;
-import io.jaegertracing.internal.metrics.NoopMetricsFactory;
-import io.jaegertracing.internal.reporters.CompositeReporter;
-import io.jaegertracing.internal.samplers.ConstSampler;
-import io.jaegertracing.spi.Reporter;
+import io.opentelemetry.api.baggage.Baggage;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.propagation.ContextPropagators;
+import io.opentelemetry.context.propagation.TextMapPropagator;
+import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter;
+import io.opentelemetry.extension.trace.propagation.JaegerPropagator;
+import io.opentelemetry.opentracingshim.OpenTracingShim;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.trace.ReadWriteSpan;
+import io.opentelemetry.sdk.trace.ReadableSpan;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SpanProcessor;
+import io.opentelemetry.sdk.trace.data.EventData;
+import io.opentelemetry.sdk.trace.data.LinkData;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import io.opentelemetry.sdk.trace.samplers.Sampler;
+import io.opentelemetry.api.baggage.propagation.W3CBaggagePropagator;
 import io.opentracing.References;
 import io.opentracing.Scope;
+import io.opentracing.ScopeManager;
 import io.opentracing.Span;
 import io.opentracing.SpanContext;
 import io.opentracing.Tracer;
@@ -30,9 +46,11 @@ import io.vertx.core.eventbus.Message;
 import io.vertx.core.eventbus.MessageConsumer;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -43,6 +61,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -53,7 +72,9 @@ public class Tracing {
 	private static final Set<EventBus> INSTRUMENTED_BUSES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 	private static final int MAX_RECORDED_SPANS = 4096;
 	private static final Deque<RecordedSpan> RECORDED_SPANS = new ConcurrentLinkedDeque<>();
-	private static final ThreadLocal<Boolean> SUPPRESS_JAEGER_RECORDING = ThreadLocal.withInitial(() -> false);
+	private static final ThreadLocal<Boolean> SUPPRESS_SPAN_RECORDING = ThreadLocal.withInitial(() -> false);
+	private static final ConfigurableOtlpSpanProcessor OTLP_PROCESSOR = new ConfigurableOtlpSpanProcessor();
+	private static volatile OpenTelemetrySdk openTelemetrySdk;
 
 	public record RecordedReference(String type, String traceId, String spanId) {
 	}
@@ -75,8 +96,7 @@ public class Tracing {
 	}
 
 	public static Tracer tracing() {
-		// calls static constructor as a side effect
-		GlobalTracer.registerIfAbsent(() -> initialize("spellsource"));
+		GlobalTracer.registerIfAbsent(() -> initialize(resolveDefaultServiceName()));
 		return GlobalTracer.get();
 	}
 
@@ -91,6 +111,47 @@ public class Tracing {
 		} catch (NoClassDefFoundError compileOnlyDependency) {
 		}
 		return GlobalTracer.get();
+	}
+
+	public static OpenTelemetrySdk openTelemetry() {
+		tracing();
+		return openTelemetrySdk;
+	}
+
+	/**
+	 * Configures or updates the OTLP HTTP exporter endpoint from {@code ServerConfiguration.telemetry}
+	 * (falling back to {@code OTEL_EXPORTER_OTLP_TRACES_ENDPOINT} / {@code OTEL_EXPORTER_OTLP_ENDPOINT}).
+	 */
+	public static void configureTelemetry(@Nullable String configuredOtlpEndpoint) {
+		tracing();
+		String effective = resolveOtlpTracesEndpoint(configuredOtlpEndpoint);
+		OTLP_PROCESSOR.configureEndpoint(effective);
+	}
+
+	static String resolveOtlpTracesEndpoint(@Nullable String configuredEndpoint) {
+		String raw = configuredEndpoint;
+		if (raw == null || raw.isBlank()) {
+			raw = System.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
+		}
+		if (raw == null || raw.isBlank()) {
+			raw = System.getenv("OTEL_EXPORTER_OTLP_ENDPOINT");
+		}
+		if (raw == null || raw.isBlank()) {
+			return "";
+		}
+		String trimmed = raw.trim().replaceAll("/+$", "");
+		if (trimmed.endsWith("/v1/traces")) {
+			return trimmed;
+		}
+		return trimmed + "/v1/traces";
+	}
+
+	private static String resolveDefaultServiceName() {
+		String envName = System.getenv("OTEL_SERVICE_NAME");
+		if (envName != null && !envName.isBlank()) {
+			return envName.trim();
+		}
+		return "spellsource-server";
 	}
 
 	public static List<RecordedSpan> getRecordedSpans() {
@@ -108,49 +169,187 @@ public class Tracing {
 		}
 	}
 
-	private static void recordJaegerSpan(JaegerSpan span) {
-		if (Boolean.TRUE.equals(SUPPRESS_JAEGER_RECORDING.get())) {
+	private static void recordOtelSpan(SpanData spanData) {
+		if (Boolean.TRUE.equals(SUPPRESS_SPAN_RECORDING.get())) {
 			return;
 		}
-		var ctx = span.context();
-		var traceId = ctx.getTraceId();
-		var spanId = Long.toHexString(ctx.getSpanId());
-		var parentSpanId = ctx.getParentId() == 0L ? "0" : Long.toHexString(ctx.getParentId());
-		var tags = span.getTags() != null ? new LinkedHashMap<>(span.getTags()) : Map.<String, Object>of();
+		var traceId = spanData.getTraceId();
+		var spanId = spanData.getSpanId();
+		var parentCtx = spanData.getParentSpanContext();
+		var parentSpanId = parentCtx.isValid() ? spanData.getParentSpanId() : "0";
+
+		var tags = new LinkedHashMap<String, Object>();
+		spanData.getAttributes().forEach((key, value) -> tags.put(key.getKey(), value));
+		if (spanData.getStatus().getStatusCode() == StatusCode.ERROR) {
+			tags.putIfAbsent("error", Boolean.TRUE);
+		}
+
 		var logs = new ArrayList<Map<String, Object>>();
-		if (span.getLogs() != null) {
-			for (LogData logData : span.getLogs()) {
-				var map = new LinkedHashMap<String, Object>();
-				map.put("timestampMicros", logData.getTime());
-				if (logData.getFields() != null) {
-					map.putAll(logData.getFields());
-				} else if (logData.getMessage() != null) {
-					map.put(Fields.MESSAGE, logData.getMessage());
-				}
-				logs.add(Collections.unmodifiableMap(map));
+		for (EventData event : spanData.getEvents()) {
+			var map = new LinkedHashMap<String, Object>();
+			map.put("timestampMicros", event.getEpochNanos() / 1_000L);
+			if (event.getName() != null && !event.getName().isEmpty()) {
+				map.put(Fields.EVENT, event.getName());
 			}
+			event.getAttributes().forEach((k, v) -> map.put(k.getKey(), v));
+			logs.add(Collections.unmodifiableMap(map));
 		}
+
 		var refs = new ArrayList<RecordedReference>();
-		if (span.getReferences() != null) {
-			for (Reference ref : span.getReferences()) {
-				if (ref.getSpanContext() instanceof JaegerSpanContext refCtx) {
-					refs.add(new RecordedReference(
-							ref.getType(),
-							refCtx.getTraceId(),
-							Long.toHexString(refCtx.getSpanId())));
-				}
+		if (parentCtx.isValid()) {
+			refs.add(new RecordedReference(
+					References.CHILD_OF,
+					parentCtx.getTraceId(),
+					spanData.getParentSpanId()));
+		}
+		for (LinkData link : spanData.getLinks()) {
+			if (link.getSpanContext().isValid()) {
+				refs.add(new RecordedReference(
+						References.FOLLOWS_FROM,
+						link.getSpanContext().getTraceId(),
+						link.getSpanContext().getSpanId()));
 			}
 		}
+
+		long startMicros = spanData.getStartEpochNanos() / 1_000L;
+		long durationMicros = Math.max(0L, (spanData.getEndEpochNanos() - spanData.getStartEpochNanos()) / 1_000L);
+
 		addRecordedSpan(new RecordedSpan(
 				traceId,
 				spanId,
 				parentSpanId,
-				span.getOperationName(),
-				span.getStart(),
-				span.getDuration(),
+				spanData.getName(),
+				startMicros,
+				durationMicros,
 				Collections.unmodifiableMap(tags),
 				Collections.unmodifiableList(logs),
 				Collections.unmodifiableList(refs)));
+	}
+
+	private static boolean isPropagatedBaggageAttribute(String key) {
+		return "enduser.id".equals(key) || (key != null && key.startsWith("spellsource."));
+	}
+
+	private static final class BaggageAttributesSpanProcessor implements SpanProcessor {
+		@Override
+		public void onStart(Context parentContext, ReadWriteSpan span) {
+			Baggage baggage = Baggage.fromContext(parentContext);
+			if (baggage.isEmpty()) {
+				baggage = Baggage.current();
+			}
+			baggage.forEach((key, entry) -> {
+				if (isPropagatedBaggageAttribute(key)) {
+					String value = entry.getValue();
+					if (value != null && !value.isEmpty()) {
+						span.setAttribute(key, value);
+					}
+				}
+			});
+		}
+
+		@Override
+		public boolean isStartRequired() {
+			return true;
+		}
+
+		@Override
+		public void onEnd(ReadableSpan span) {
+		}
+
+		@Override
+		public boolean isEndRequired() {
+			return false;
+		}
+	}
+
+	private static final class RecordingSpanProcessor implements SpanProcessor {
+		@Override
+		public void onStart(Context parentContext, ReadWriteSpan span) {
+		}
+
+		@Override
+		public boolean isStartRequired() {
+			return false;
+		}
+
+		@Override
+		public void onEnd(ReadableSpan span) {
+			recordOtelSpan(span.toSpanData());
+		}
+
+		@Override
+		public boolean isEndRequired() {
+			return true;
+		}
+	}
+
+	private static final class ConfigurableOtlpSpanProcessor implements SpanProcessor {
+		private volatile String activeEndpoint = "";
+		private volatile SpanProcessor delegate;
+
+		synchronized void configureEndpoint(@Nullable String endpoint) {
+			String normalized = endpoint == null ? "" : endpoint.trim();
+			if (Objects.equals(normalized, activeEndpoint)) {
+				return;
+			}
+			SpanProcessor previous = delegate;
+			activeEndpoint = normalized;
+			if (normalized.isEmpty()) {
+				delegate = null;
+			} else {
+				var exporter = OtlpHttpSpanExporter.builder()
+						.setEndpoint(normalized)
+						.setTimeout(Duration.ofSeconds(5))
+						.build();
+				delegate = BatchSpanProcessor.builder(exporter)
+						.setMaxQueueSize(2048)
+						.setMaxExportBatchSize(512)
+						.build();
+			}
+			if (previous != null) {
+				previous.shutdown();
+			}
+		}
+
+		@Override
+		public void onStart(Context parentContext, ReadWriteSpan span) {
+			var current = delegate;
+			if (current != null) {
+				current.onStart(parentContext, span);
+			}
+		}
+
+		@Override
+		public boolean isStartRequired() {
+			return true;
+		}
+
+		@Override
+		public void onEnd(ReadableSpan span) {
+			var current = delegate;
+			if (current != null) {
+				current.onEnd(span);
+			}
+		}
+
+		@Override
+		public boolean isEndRequired() {
+			return true;
+		}
+
+		@Override
+		public CompletableResultCode forceFlush() {
+			var current = delegate;
+			return current != null ? current.forceFlush() : CompletableResultCode.ofSuccess();
+		}
+
+		@Override
+		public CompletableResultCode shutdown() {
+			var current = delegate;
+			delegate = null;
+			activeEndpoint = "";
+			return current != null ? current.shutdown() : CompletableResultCode.ofSuccess();
+		}
 	}
 
 	public static EventBus eventBus(Vertx vertx) {
@@ -272,7 +471,7 @@ public class Tracing {
 		if (context == null) {
 			return "";
 		}
-		var map = new HashMap<String, String>(2);
+		var map = new HashMap<String, String>(4);
 		tracing().inject(context, Format.Builtin.TEXT_MAP, new TextMap() {
 			@Override
 			public Iterator<Map.Entry<String, String>> iterator() {
@@ -284,7 +483,7 @@ public class Tracing {
 				map.put(key.toLowerCase(Locale.ROOT), value);
 			}
 		});
-		return map.getOrDefault("uber-trace-id", "");
+		return map.getOrDefault("traceparent", map.getOrDefault("uber-trace-id", ""));
 	}
 
 	public static void injectToHeaders(SpanContext context, BiConsumer<String, String> headerSetter) {
@@ -309,18 +508,11 @@ public class Tracing {
 			return null;
 		}
 		var trimmed = serialized.trim();
-		String uberTraceId = trimmed;
-		if (!trimmed.contains(":") && trimmed.contains("-")) {
-			uberTraceId = traceparentToUberTraceId(trimmed);
-			if (uberTraceId == null) {
-				return null;
-			}
-		}
-		var finalUberTraceId = uberTraceId;
+		String headerName = (!trimmed.contains(":") && trimmed.contains("-")) ? "traceparent" : "uber-trace-id";
 		return tracing().extract(Format.Builtin.TEXT_MAP, new TextMap() {
 			@Override
 			public Iterator<Map.Entry<String, String>> iterator() {
-				return Map.of("uber-trace-id", finalUberTraceId).entrySet().iterator();
+				return Map.of(headerName, trimmed).entrySet().iterator();
 			}
 
 			@Override
@@ -342,12 +534,6 @@ public class Tracing {
 		if (normalized.isEmpty()) {
 			return null;
 		}
-		if (!normalized.containsKey("uber-trace-id") && normalized.containsKey("traceparent")) {
-			var converted = traceparentToUberTraceId(normalized.get("traceparent"));
-			if (converted != null) {
-				normalized.put("uber-trace-id", converted);
-			}
-		}
 		return tracing().extract(Format.Builtin.HTTP_HEADERS, new TextMap() {
 			@Override
 			public Iterator<Map.Entry<String, String>> iterator() {
@@ -360,49 +546,43 @@ public class Tracing {
 		});
 	}
 
-	private static String traceparentToUberTraceId(String traceparent) {
-		if (traceparent == null) {
-			return null;
-		}
-		var parts = traceparent.trim().split("-");
-		if (parts.length < 3) {
-			return null;
-		}
-		var traceId = stripLeadingZeros(parts[1]);
-		var spanId = stripLeadingZeros(parts[2]);
-		var flags = parts.length >= 4 ? stripLeadingZeros(parts[3]) : "1";
-		return traceId + ":" + spanId + ":0:" + flags;
-	}
-
-	private static String stripLeadingZeros(String hex) {
-		int i = 0;
-		while (i < hex.length() - 1 && hex.charAt(i) == '0') {
-			i++;
-		}
-		return hex.substring(i).toLowerCase(Locale.ROOT);
-	}
-
 	public static String normalizeTraceId(String rawTraceId) {
 		if (rawTraceId == null || rawTraceId.isBlank()) {
 			return "";
 		}
-		var extracted = extractFromString(stripLeadingZeros(rawTraceId.trim()) + ":1:0:1");
-		if (extracted instanceof JaegerSpanContext jaegerCtx) {
-			return jaegerCtx.getTraceId();
+		String hex = rawTraceId.trim().toLowerCase(Locale.ROOT);
+		if (hex.chars().allMatch(c -> c == '0')) {
+			return "";
 		}
-		return stripLeadingZeros(rawTraceId.trim());
+		if (hex.length() < 32) {
+			return "0".repeat(32 - hex.length()) + hex;
+		}
+		if (hex.length() > 32) {
+			return hex.substring(hex.length() - 32);
+		}
+		return hex;
 	}
 
 	public static String normalizeSpanId(String rawSpanId) {
 		if (rawSpanId == null || rawSpanId.isBlank()) {
 			return "0";
 		}
-		return stripLeadingZeros(rawSpanId.trim());
+		String hex = rawSpanId.trim().toLowerCase(Locale.ROOT);
+		if (hex.chars().allMatch(c -> c == '0')) {
+			return "0";
+		}
+		if (hex.length() < 16) {
+			return "0".repeat(16 - hex.length()) + hex;
+		}
+		if (hex.length() > 16) {
+			return hex.substring(hex.length() - 16);
+		}
+		return hex;
 	}
 
 	/**
 	 * Ingests a batch of client OpenTracing spans (e.g. from the Unity client via {@code POST /traces})
-	 * into the server's OpenTracing collector and recorded span store.
+	 * into the server's OpenTelemetry collector and recorded span store.
 	 */
 	public static int ingestClientSpans(JsonObject payload) {
 		if (payload == null) {
@@ -431,6 +611,9 @@ public class Tracing {
 				continue;
 			}
 			var traceId = normalizeTraceId(rawTraceId);
+			if (traceId.isEmpty()) {
+				continue;
+			}
 			var spanId = normalizeSpanId(rawSpanId);
 			var parentSpanId = normalizeSpanId(rawParentSpanId);
 			long startTimeMicros = spanJson.getLong("startTimeMicros", System.currentTimeMillis() * 1000L);
@@ -440,7 +623,11 @@ public class Tracing {
 			tagsMap.put("component", "unity-client");
 			var tagsJson = spanJson.getJsonObject("tags");
 			if (tagsJson != null) {
-				tagsMap.putAll(tagsJson.getMap());
+				tagsJson.getMap().forEach((k, v) -> {
+					if (v != null) {
+						tagsMap.put(k, v);
+					}
+				});
 			}
 
 			var logsList = new ArrayList<Map<String, Object>>();
@@ -485,10 +672,11 @@ public class Tracing {
 					Collections.unmodifiableList(logsList),
 					Collections.unmodifiableList(refsList)));
 
-			// Also report to the underlying Jaeger tracer for external collector export
-			SUPPRESS_JAEGER_RECORDING.set(true);
+			// Also report to the underlying OTel tracer for external OTLP collector export
+			SUPPRESS_SPAN_RECORDING.set(true);
 			try {
-				var parentCtx = extractFromString(traceId + ":" + ("0".equals(parentSpanId) ? spanId : parentSpanId) + ":0:1");
+				String effectiveParentSpanId = "0".equals(parentSpanId) ? ("0".equals(spanId) ? "0000000000000001" : spanId) : parentSpanId;
+				var parentCtx = extractFromString("00-" + traceId + "-" + effectiveParentSpanId + "-01");
 				var builder = tracer.buildSpan(operationName)
 						.withStartTimestamp(startTimeMicros);
 				if (parentCtx != null) {
@@ -511,7 +699,7 @@ public class Tracing {
 				}
 				span.finish(startTimeMicros + durationMicros);
 			} finally {
-				SUPPRESS_JAEGER_RECORDING.set(false);
+				SUPPRESS_SPAN_RECORDING.set(false);
 			}
 			count++;
 		}
@@ -544,52 +732,181 @@ public class Tracing {
 		error(throwable, GlobalTracer.get().activeSpan(), true);
 	}
 
-	static Tracer initialize(String serviceName) {
-		return initialize(serviceName, ConstSampler.TYPE, 1);
+	static synchronized Tracer initialize(String serviceName) {
+		OTLP_PROCESSOR.configureEndpoint(resolveOtlpTracesEndpoint(null));
+		var resource = Resource.getDefault().merge(Resource.create(Attributes.of(
+				AttributeKey.stringKey("service.name"), serviceName,
+				AttributeKey.stringKey("service.version"), Version.version())));
+
+		var tracerProvider = SdkTracerProvider.builder()
+				.setResource(resource)
+				.setSampler(Sampler.parentBased(Sampler.alwaysOn()))
+				.addSpanProcessor(new BaggageAttributesSpanProcessor())
+				.addSpanProcessor(new RecordingSpanProcessor())
+				.addSpanProcessor(OTLP_PROCESSOR)
+				.build();
+
+		var propagators = ContextPropagators.create(TextMapPropagator.composite(
+				JaegerPropagator.getInstance(),
+				W3CTraceContextPropagator.getInstance(),
+				W3CBaggagePropagator.getInstance()));
+
+		openTelemetrySdk = OpenTelemetrySdk.builder()
+				.setTracerProvider(tracerProvider)
+				.setPropagators(propagators)
+				.build();
+
+		Runtime.getRuntime().addShutdownHook(new Thread(openTelemetrySdk::close, "spellsource-otel-shutdown"));
+		return new BaggageTaggingTracer(OpenTracingShim.createTracerShim(openTelemetrySdk));
 	}
 
-	static Tracer initialize(String serviceName, String samplerType, Number samplerParameter) {
-		var samplerConfig = Configuration.SamplerConfiguration.fromEnv()
-				.withType(samplerType)
-				.withParam(samplerParameter);
-
-		var senderConfiguration = Configuration.SenderConfiguration.fromEnv();
-		if (senderConfiguration.getAgentHost() == null) {
-			senderConfiguration.withAgentHost("localhost");
+	private static void applyBaggageTagsFromContext(@Nullable SpanContext ctx, Span target) {
+		if (ctx == null || target == null) {
+			return;
 		}
-		if (senderConfiguration.getAgentPort() == null) {
-			senderConfiguration.withAgentPort(6831);
+		var items = ctx.baggageItems();
+		if (items == null) {
+			return;
 		}
-		var reporterConfig = Configuration.ReporterConfiguration.fromEnv()
-				.withLogSpans(true)
-				.withSender(senderConfiguration);
+		for (var entry : items) {
+			String key = entry.getKey();
+			String val = entry.getValue();
+			if (isPropagatedBaggageAttribute(key) && val != null && !val.isEmpty()) {
+				target.setTag(key, val);
+			}
+		}
+	}
 
-		Map<String, String> map = new HashMap<>();
-		map.put("version", Version.version());
+	private static final class BaggageTaggingTracer implements Tracer {
+		private final Tracer delegate;
 
-		var config = new Configuration(serviceName)
-				.withTracerTags(map)
-				.withSampler(samplerConfig)
-				.withReporter(reporterConfig);
+		private BaggageTaggingTracer(Tracer delegate) {
+			this.delegate = delegate;
+		}
 
-		var compositeReporter = new CompositeReporter(
-				new io.jaegertracing.internal.reporters.LoggingReporter(),
-				new io.jaegertracing.internal.reporters.RemoteReporter.Builder()
-						.withSender(senderConfiguration.getSender())
-						.build(),
-				new Reporter() {
-					@Override
-					public void report(JaegerSpan span) {
-						recordJaegerSpan(span);
-					}
+		@Override
+		public ScopeManager scopeManager() {
+			return delegate.scopeManager();
+		}
 
-					@Override
-					public void close() {
-					}
-				});
+		@Override
+		public Span activeSpan() {
+			return delegate.activeSpan();
+		}
 
-		return config.getTracerBuilder()
-				.withReporter(compositeReporter)
-				.build();
+		@Override
+		public Scope activateSpan(Span span) {
+			return delegate.activateSpan(span);
+		}
+
+		@Override
+		public SpanBuilder buildSpan(String operationName) {
+			return new BaggageTaggingSpanBuilder(delegate, delegate.buildSpan(operationName));
+		}
+
+		@Override
+		public <C> void inject(SpanContext spanContext, Format<C> format, C carrier) {
+			delegate.inject(spanContext, format, carrier);
+		}
+
+		@Override
+		public <C> SpanContext extract(Format<C> format, C carrier) {
+			return delegate.extract(format, carrier);
+		}
+
+		@Override
+		public void close() {
+			delegate.close();
+		}
+	}
+
+	private static final class BaggageTaggingSpanBuilder implements Tracer.SpanBuilder {
+		private final Tracer tracer;
+		private final Tracer.SpanBuilder delegate;
+		private final List<SpanContext> explicitParents = new ArrayList<>(2);
+		private boolean ignoreActiveSpan;
+
+		private BaggageTaggingSpanBuilder(Tracer tracer, Tracer.SpanBuilder delegate) {
+			this.tracer = tracer;
+			this.delegate = delegate;
+		}
+
+		@Override
+		public Tracer.SpanBuilder asChildOf(SpanContext parent) {
+			if (parent != null) {
+				explicitParents.add(parent);
+			}
+			delegate.asChildOf(parent);
+			return this;
+		}
+
+		@Override
+		public Tracer.SpanBuilder asChildOf(Span parent) {
+			if (parent != null && parent.context() != null) {
+				explicitParents.add(parent.context());
+			}
+			delegate.asChildOf(parent);
+			return this;
+		}
+
+		@Override
+		public Tracer.SpanBuilder addReference(String referenceType, SpanContext referencedContext) {
+			if (referencedContext != null) {
+				explicitParents.add(referencedContext);
+			}
+			delegate.addReference(referenceType, referencedContext);
+			return this;
+		}
+
+		@Override
+		public Tracer.SpanBuilder ignoreActiveSpan() {
+			this.ignoreActiveSpan = true;
+			delegate.ignoreActiveSpan();
+			return this;
+		}
+
+		@Override
+		public Tracer.SpanBuilder withTag(String key, String value) {
+			delegate.withTag(key, value);
+			return this;
+		}
+
+		@Override
+		public Tracer.SpanBuilder withTag(String key, boolean value) {
+			delegate.withTag(key, value);
+			return this;
+		}
+
+		@Override
+		public Tracer.SpanBuilder withTag(String key, Number value) {
+			delegate.withTag(key, value);
+			return this;
+		}
+
+		@Override
+		public <T> Tracer.SpanBuilder withTag(io.opentracing.tag.Tag<T> tag, T value) {
+			delegate.withTag(tag, value);
+			return this;
+		}
+
+		@Override
+		public Tracer.SpanBuilder withStartTimestamp(long microseconds) {
+			delegate.withStartTimestamp(microseconds);
+			return this;
+		}
+
+		@Override
+		public Span start() {
+			Span activeBeforeStart = !ignoreActiveSpan ? tracer.activeSpan() : null;
+			Span started = delegate.start();
+			if (!explicitParents.isEmpty()) {
+				for (SpanContext parent : explicitParents) {
+					applyBaggageTagsFromContext(parent, started);
+				}
+			} else if (activeBeforeStart != null) {
+				applyBaggageTagsFromContext(activeBeforeStart.context(), started);
+			}
+			return started;
+		}
 	}
 }

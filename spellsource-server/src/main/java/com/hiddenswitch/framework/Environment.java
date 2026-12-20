@@ -426,11 +426,17 @@ public class Environment {
 	}
 
 	public static <T> Future<T> executeBlocking(Context context, Callable<T> blockingCallable) {
+		var parentSpan = GlobalTracer.get().activeSpan();
+		Callable<T> tracedCallable = () -> {
+			try (var ignored = parentSpan != null ? GlobalTracer.get().activateSpan(parentSpan) : null) {
+				return blockingCallable.call();
+			}
+		};
 		if (context != null) {
-			return context.executeBlocking(blockingCallable, false);
+			return context.executeBlocking(tracedCallable, false);
 		} else {
 			try {
-				return Future.succeededFuture(blockingCallable.call());
+				return Future.succeededFuture(tracedCallable.call());
 			} catch (Throwable t) {
 				return Future.failedFuture(t);
 			}
@@ -460,6 +466,11 @@ public class Environment {
 	public static void setConfiguration(ServerConfiguration configuration) {
 		cachedConfiguration.set(null);
 		programmaticConfiguration = configuration;
+		synchronized (Environment.class) {
+			s3ArtStorageInitialized = false;
+			s3ArtStorage = null;
+		}
+		Tracing.configureTelemetry(getConfiguration().getTelemetry().getOtlpEndpoint());
 	}
 
 	@NotNull
@@ -548,6 +559,21 @@ public class Environment {
 						.build())
 				.setGraphql(ServerConfiguration.GraphQLConfiguration.newBuilder()
 						.setPort(4000)
+						.build())
+				.setArtStorage(ServerConfiguration.ArtStorageConfiguration.newBuilder()
+						.setRegion("us-east-1")
+						.setBucket("")
+						.build())
+				.setComfy(ServerConfiguration.ComfyConfiguration.newBuilder()
+						.setUrl("http://127.0.0.1:8188")
+						.setServiceTokenFile("")
+						.build())
+				.setSteam(ServerConfiguration.SteamConfiguration.newBuilder()
+						.setWebApiKey("")
+						.build())
+				.setTelemetry(ServerConfiguration.TelemetryConfiguration.newBuilder()
+						.setServiceName("spellsource-server")
+						.setOtlpEndpoint("")
 						.build())
 				.build();
 	}
@@ -732,7 +758,7 @@ public class Environment {
 
 	public static synchronized @Nullable S3ArtStorage resolveS3ArtStorage() {
 		if (!s3ArtStorageInitialized) {
-			var cfg = S3ArtStorage.Config.fromEnv(System.getenv());
+			var cfg = S3ArtStorage.Config.fromConfiguration(getConfiguration().getArtStorage());
 			s3ArtStorage = cfg == null ? null : new S3ArtStorage(cfg);
 			s3ArtStorageInitialized = true;
 		}

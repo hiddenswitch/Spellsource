@@ -1,25 +1,51 @@
+import { context as otelContext, propagation } from "@opentelemetry/api";
 import { buildHTTPExecutor } from "@graphql-tools/executor-http";
 import { schemaFromExecutor, wrapSchema } from "@graphql-tools/wrap";
 import { Executor, observableToAsyncIterable } from "@graphql-tools/utils";
 import { GraphQLSchema, getOperationAST, print } from "graphql";
 import { createClient } from "graphql-ws";
 import WebSocket from "ws";
-import { spellsourceHost, spellsourcePort } from "../config";
+import {
+  schemaRetryAttempts,
+  schemaRetryDelayMs,
+  spellsourceHost,
+  spellsourcePort,
+} from "../config";
 import { AuthRequest } from "../auth";
 
 const spellsourceEndpoint = `http://${spellsourceHost}:${spellsourcePort}/graphql`;
-const schemaRetryAttempts = parseInt(process.env.SPELLSOURCE_SCHEMA_RETRY_ATTEMPTS || "60");
-const schemaRetryDelayMs = parseInt(process.env.SPELLSOURCE_SCHEMA_RETRY_DELAY_MS || "2000");
+
+export const buildUpstreamHeaders = (request?: {
+  context?: unknown;
+}): Record<string, string> => {
+  const req = request?.context as AuthRequest | undefined;
+  const out: Record<string, string> = {};
+  if (req?.token) {
+    out.Authorization = `Bearer ${req.token}`;
+  }
+  const rawHeaders = (
+    req as { headers?: Record<string, string | string[] | undefined> } | undefined
+  )?.headers;
+  if (rawHeaders) {
+    for (const name of ["traceparent", "tracestate", "baggage"] as const) {
+      const val = rawHeaders[name];
+      if (typeof val === "string" && val.trim()) {
+        out[name] = val;
+      } else if (Array.isArray(val) && val.length > 0 && val[0]) {
+        out[name] = name === "baggage" ? val.join(",") : val[0];
+      }
+    }
+  }
+  propagation.inject(otelContext.active(), out);
+  return out;
+};
 
 // HTTP executor — used for queries and mutations.
 const httpExecutor = buildHTTPExecutor({
   endpoint: spellsourceEndpoint,
   // Each upstream request must run with its caller's credentials.
   deduplicateInflightRequests: false,
-  headers: (request): Record<string, string> => {
-    const token = (request?.context as AuthRequest | undefined)?.token;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  },
+  headers: (request): Record<string, string> => buildUpstreamHeaders(request),
 });
 
 // WebSocket executor — used for subscriptions. Forwards subscription operations

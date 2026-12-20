@@ -170,11 +170,36 @@ public final class AuthoringMatchManager {
 		IN_MEMORY_PROJECT_SHARED.clear();
 	}
 
+	private static void tagActiveAuthoringSpan(
+			@Nullable String userId,
+			@Nullable String projectId,
+			@Nullable String sessionId,
+			@Nullable String gameId
+	) {
+		var span = io.opentracing.util.GlobalTracer.get().activeSpan();
+		if (span == null) {
+			return;
+		}
+		if (userId != null && !userId.isBlank()) {
+			span.setTag("enduser.id", userId);
+		}
+		if (projectId != null && !projectId.isBlank()) {
+			span.setTag("spellsource.project_id", projectId);
+		}
+		if (sessionId != null && !sessionId.isBlank()) {
+			span.setTag("spellsource.session.id", sessionId);
+		}
+		if (gameId != null && !gameId.isBlank()) {
+			span.setTag("spellsource.game_id", gameId);
+		}
+	}
+
 	public static Future<AuthoringMatchConnection> startAuthoringMatch(
 			@NotNull String userId,
 			@NotNull StartAuthoringMatchInput input,
 			@Nullable CardCatalogue baseCatalogue
 	) {
+		tagActiveAuthoringSpan(userId, input.getProjectId(), null, null);
 		ClasspathCardCatalogue.INSTANCE.loadCardsFromPackage();
 		final CardCatalogue effectiveBase = baseCatalogue != null ? baseCatalogue : ClasspathCardCatalogue.INSTANCE;
 
@@ -225,6 +250,7 @@ public final class AuthoringMatchManager {
 						SESSIONS_BY_OWNER.putIfAbsent(userId, session);
 						SESSIONS_BY_ID.put(sessionId, session);
 						SESSIONS_BY_GAME_ID.put(gameId, session);
+						tagActiveAuthoringSpan(userId, session.projectId, sessionId, gameId);
 						session.start(Vertx.currentContext() != null ? Vertx.currentContext().owner() : null, userId);
 						session.awaitQuiescent(10_000L);
 						return session;
@@ -395,6 +421,7 @@ public final class AuthoringMatchManager {
 		if (!secretValid && !ownerValid) {
 			return Future.failedFuture("Not authorized to act on authoring match session");
 		}
+		tagActiveAuthoringSpan(callerUserId != null ? callerUserId : session.ownerSub, session.projectId, session.sessionId, session.gameId);
 		return Environment.executeBlocking(() -> {
 			session.submitPlayerAction(actionIndex);
 			return session.toSteerResult(true, "Executed action #" + actionIndex + " (Turn " + session.getTurnNumber() + ")");
@@ -409,6 +436,7 @@ public final class AuthoringMatchManager {
 		if (session == null) {
 			return Future.failedFuture("Authoring match session not found or unauthorized");
 		}
+		tagActiveAuthoringSpan(userId, session.projectId, session.sessionId, session.gameId);
 		return Environment.executeBlocking(() -> session.steer(input))
 				.compose(result -> persistLiveSessionAsync(session).map(v -> result));
 	}
@@ -442,6 +470,7 @@ public final class AuthoringMatchManager {
 		if (!session.projectId.equals(input.getProjectId())) {
 			return Future.failedFuture("Session does not belong to project " + input.getProjectId());
 		}
+		tagActiveAuthoringSpan(userId, session.projectId, session.sessionId, session.gameId);
 		return Environment.executeBlocking(() -> {
 			var stored = session.captureSnapshot(
 					input.getParentSnapshotId(),

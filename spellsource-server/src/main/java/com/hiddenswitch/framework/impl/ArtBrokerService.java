@@ -68,7 +68,7 @@ public final class ArtBrokerService {
 	public static Future<AuthoringArtJobPayload> readJob(@NotNull String userId, @NotNull String jobId) {
 		var job = getJob(jobId);
 		if (job == null) return Future.succeededFuture();
-		return verifyProjectReadAccess(userId, job.getProjectId()).map(job);
+		return verifyProjectAccess(userId, job.getProjectId(), false).map(job);
 	}
 
 	public static Future<AuthoringArtJobPayload> requestArtGeneration(
@@ -118,7 +118,7 @@ public final class ArtBrokerService {
 			}
 		}
 
-		return verifyProjectWriteAccess(userId, input.getProjectId()).compose(v -> Environment.executeBlocking(() -> {
+		return verifyProjectAccess(userId, input.getProjectId(), true).compose(v -> Environment.executeBlocking(() -> {
 			ensureRedisEventsListener();
 
 			var jobId = UUID.randomUUID().toString();
@@ -256,21 +256,29 @@ public final class ArtBrokerService {
 
 	// ─── GraphQL Subscriptions (Art Jobs, Revision CAS, Thread Stream Events) ──
 
-	public static Publisher<AuthoringArtJobPayload> artJobUpdatedPublisher(
+	private static <T> Publisher<T> authorizedProjectPublisher(
 			@NotNull String userId,
-			@NotNull String projectId
+			@NotNull String projectId,
+			java.util.function.BiConsumer<Vertx, Subscriber<? super T>> onAuthorized
 	) {
 		var vertx = Vertx.currentContext().owner();
-		return subscriber -> verifyProjectReadAccess(userId, projectId)
+		return subscriber -> verifyProjectAccess(userId, projectId, false)
 				.onFailure(err -> {
 					subscriber.onSubscribe(noopSubscription());
 					subscriber.onError(err);
 				})
-				.onSuccess(v -> {
-					ensureRedisEventsListener();
-					MessageConsumer<JsonObject> consumer = vertx.eventBus().consumer("authoring.art." + projectId);
-					bindEventBusConsumer(subscriber, consumer, ArtBrokerService::decodeArtJobPayload);
-				});
+				.onSuccess(v -> onAuthorized.accept(vertx, subscriber));
+	}
+
+	public static Publisher<AuthoringArtJobPayload> artJobUpdatedPublisher(
+			@NotNull String userId,
+			@NotNull String projectId
+	) {
+		return authorizedProjectPublisher(userId, projectId, (vertx, subscriber) -> {
+			ensureRedisEventsListener();
+			MessageConsumer<JsonObject> consumer = vertx.eventBus().consumer("authoring.art." + projectId);
+			bindEventBusConsumer(subscriber, consumer, ArtBrokerService::decodeArtJobPayload);
+		});
 	}
 
 	private static AuthoringArtJobPayload decodeArtJobPayload(JsonObject json) {
@@ -304,14 +312,8 @@ public final class ArtBrokerService {
 			@NotNull String userId,
 			@NotNull String projectId
 	) {
-		var vertx = Vertx.currentContext().owner();
-		return subscriber -> verifyProjectReadAccess(userId, projectId)
-				.onFailure(err -> {
-					subscriber.onSubscribe(noopSubscription());
-					subscriber.onError(err);
-				})
-				.onSuccess(v -> {
-					var pgSub = PgSubscriber.subscriber(vertx, Environment.pgArgs().connectionOptions());
+		return authorizedProjectPublisher(userId, projectId, (vertx, subscriber) -> {
+			var pgSub = PgSubscriber.subscriber(vertx, Environment.pgArgs().connectionOptions());
 					var busConsumer = vertx.eventBus().<JsonObject>consumer("authoring.revision." + projectId);
 					var cancelled = new AtomicBoolean(false);
 
@@ -354,8 +356,8 @@ public final class ArtBrokerService {
 							LOGGER.warn("Failed to decode {} notification", PG_REVISION_CHANNEL, e);
 						}
 					});
-					pgSub.connect().onFailure(err -> LOGGER.debug("PgSubscriber {} connect failed: {}", PG_REVISION_CHANNEL, err.getMessage()));
-				});
+			pgSub.connect().onFailure(err -> LOGGER.debug("PgSubscriber {} connect failed: {}", PG_REVISION_CHANNEL, err.getMessage()));
+		});
 	}
 
 	public static Publisher<AuthoringThreadStreamEvent> authoringThreadEventsPublisher(
@@ -482,7 +484,7 @@ public final class ArtBrokerService {
 
 	// ─── Access Checks & Helpers ───────────────────────────────────────────────
 
-	private static Future<Void> verifyProjectWriteAccess(String userId, String projectId) {
+	private static Future<Void> verifyProjectAccess(String userId, String projectId, boolean requireWrite) {
 		if (customTransportForTesting != null || Vertx.currentContext() == null) {
 			return Future.succeededFuture();
 		}
@@ -492,34 +494,17 @@ public final class ArtBrokerService {
 		} catch (IllegalArgumentException e) {
 			return Future.failedFuture("Invalid projectId UUID: " + projectId);
 		}
-		return Environment.sqlClient().preparedQuery("""
-				SELECT 1 FROM spellsource.authoring_project_members
-				WHERE project_id = $1 AND user_sub = $2 AND role IN ('OWNER', 'EDITOR')
-				""")
+		String sql = requireWrite
+				? "SELECT 1 FROM spellsource.authoring_project_members WHERE project_id = $1 AND user_sub = $2 AND role IN ('OWNER', 'EDITOR')"
+				: "SELECT 1 FROM spellsource.authoring_project_members WHERE project_id = $1 AND user_sub = $2";
+		String deniedMessage = requireWrite
+				? "Not authorized to generate art in project " + projectId
+				: "Not authorized to subscribe to project " + projectId;
+		return Environment.sqlClient().preparedQuery(sql)
 				.execute(Tuple.of(projectUuid, userId))
 				.compose(rows -> rows.size() > 0
 						? Future.succeededFuture()
-						: Future.failedFuture("Not authorized to generate art in project " + projectId));
-	}
-
-	private static Future<Void> verifyProjectReadAccess(String userId, String projectId) {
-		if (customTransportForTesting != null || Vertx.currentContext() == null) {
-			return Future.succeededFuture();
-		}
-		UUID projectUuid;
-		try {
-			projectUuid = UUID.fromString(projectId);
-		} catch (IllegalArgumentException e) {
-			return Future.failedFuture("Invalid projectId UUID: " + projectId);
-		}
-		return Environment.sqlClient().preparedQuery("""
-				SELECT 1 FROM spellsource.authoring_project_members
-				WHERE project_id = $1 AND user_sub = $2
-				""")
-				.execute(Tuple.of(projectUuid, userId))
-				.compose(rows -> rows.size() > 0
-						? Future.succeededFuture()
-						: Future.failedFuture("Not authorized to subscribe to project " + projectId));
+						: Future.failedFuture(deniedMessage));
 	}
 
 	private static Future<String> verifyThreadReadAccess(String userId, String threadId) {

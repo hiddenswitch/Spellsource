@@ -123,7 +123,6 @@ dependencies {
   implementation "io.micrometer:micrometer-registry-jmx:$micrometerVersion"
   implementation 'com.be-hase.grpc-micrometer:grpc-micrometer:0.0.2'
   implementation 'io.opentracing.contrib:opentracing-grpc:0.2.3'
-  implementation "io.jaegertracing:jaeger-client:$jaegerVersion"
   implementation("com.github.marschall:micrometer-jfr:1.10.0") {
     exclude group: 'io.micrometer', module: 'micrometer-core'
   }
@@ -400,8 +399,9 @@ test {
   it.jvmArgs '-XX:+UseG1GC', '-XX:MinHeapFreeRatio=10', '-XX:MaxHeapFreeRatio=20', '-XX:-ShrinkHeapInSteps', '-XX:G1PeriodicGCInterval=10000'
   systemProperty("vertx.grpc.stack.traces", "true")
   // JGroups' default 46655 overlaps Linux ephemeral UDP ports used by the
-  // test clients. Reserve a non-ephemeral discovery port for clustered tests.
+  // test clients. Reserve a non-ephemeral discovery port and bind loopback for single-host clustered tests.
   systemProperty("jgroups.mcast_port", "26655")
+  systemProperty("jgroups.bind.address", "127.0.0.1")
   testLogging {
     showExceptions true
     exceptionFormat "full"

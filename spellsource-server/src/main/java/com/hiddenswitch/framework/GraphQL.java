@@ -124,7 +124,7 @@ public class GraphQL extends AbstractVirtualThreadVerticle {
 		io.vertx.core.Handler<io.vertx.ext.web.RoutingContext> tracesCorsHandler = ctx -> {
 			ctx.response()
 					.putHeader("Access-Control-Allow-Origin", "*")
-					.putHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, uber-trace-id, traceparent")
+					.putHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, uber-trace-id, traceparent, tracestate, baggage")
 					.putHeader("Access-Control-Allow-Methods", "POST, OPTIONS")
 					.setStatusCode(204)
 					.end();
@@ -132,7 +132,7 @@ public class GraphQL extends AbstractVirtualThreadVerticle {
 		io.vertx.core.Handler<io.vertx.ext.web.RoutingContext> tracesIngestHandler = ctx -> {
 			ctx.response()
 					.putHeader("Access-Control-Allow-Origin", "*")
-					.putHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, uber-trace-id, traceparent")
+					.putHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, uber-trace-id, traceparent, tracestate, baggage")
 					.putHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
 			JsonObject body;
 			try {

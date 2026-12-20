@@ -1,6 +1,14 @@
 import jwt, { JwtPayload } from "jsonwebtoken";
-import jwksRsa from "jwks-rsa";
-import { allowedIssuers, keycloakUrl, pgAuthoringRole, pgJwtSecret, realm } from "./config";
+import jwksRsa, { JwksClient } from "jwks-rsa";
+import {
+  allowedIssuers,
+  issuer as primaryIssuer,
+  keycloakJwksUrl,
+  keycloakUrl,
+  pgAuthoringRole,
+  pgJwtSecret,
+  realm,
+} from "./config";
 import { Request, RequestHandler } from "express-serve-static-core";
 
 export type AuthRequest = Request & {
@@ -11,39 +19,129 @@ export type AuthRequest = Request & {
 
 export type AuthoringRole = "website" | "spellsource_authoring_app";
 
-export const resolveAuthoringRole = (envRole = process.env.PG_AUTHORING_ROLE): AuthoringRole =>
-  envRole === "spellsource_authoring_app" ? "spellsource_authoring_app" : pgAuthoringRole;
+export function resolveAuthoringRole(
+  envRole: string | undefined = pgAuthoringRole
+): AuthoringRole {
+  return envRole === "spellsource_authoring_app"
+    ? "spellsource_authoring_app"
+    : "website";
+}
 
-const client = jwksRsa({
-  jwksUri: `${keycloakUrl}/realms/${realm}/protocol/openid-connect/certs`,
-  cache: true
-});
+export interface JwksResolutionConfig {
+  allowedIssuers: [string, ...string[]];
+  primaryIssuer: string;
+  keycloakUrl: string;
+  realm: string;
+  keycloakJwksUrl: string;
+}
 
-const getKey = (header: jwt.JwtHeader, callback: jwt.SigningKeyCallback) =>
-  client.getSigningKey(header.kid, (err, key) => {
-    if (err || !key) {
-      return callback(new Error("Unable to get the key"), undefined);
+export function resolveJwksUrisForIssuer(
+  tokenIssuer: string | undefined,
+  cfg: JwksResolutionConfig = {
+    allowedIssuers,
+    primaryIssuer,
+    keycloakUrl,
+    realm,
+    keycloakJwksUrl,
+  }
+): string[] {
+  const defaultRealmJwks = `${cfg.keycloakUrl.replace(/\/+$/, "")}/realms/${cfg.realm}/protocol/openid-connect/certs`;
+  const primaryJwks = cfg.keycloakJwksUrl || defaultRealmJwks;
+
+  if (!tokenIssuer || tokenIssuer === cfg.primaryIssuer) {
+    return [primaryJwks];
+  }
+  if (!cfg.allowedIssuers.includes(tokenIssuer)) {
+    return [];
+  }
+  const secondaryJwks = `${tokenIssuer.replace(/\/+$/, "")}/protocol/openid-connect/certs`;
+  if (cfg.keycloakJwksUrl && cfg.keycloakJwksUrl !== secondaryJwks) {
+    return [cfg.keycloakJwksUrl, secondaryJwks];
+  }
+  return secondaryJwks === primaryJwks ? [primaryJwks] : [secondaryJwks, primaryJwks];
+}
+
+const jwksClients = new Map<string, JwksClient>();
+
+const getJwksClient = (jwksUri: string): JwksClient => {
+  let client = jwksClients.get(jwksUri);
+  if (!client) {
+    client = jwksRsa({
+      jwksUri,
+      cache: true,
+    });
+    jwksClients.set(jwksUri, client);
+  }
+  return client;
+};
+
+const fetchSigningKeyFromUris = (
+  uris: string[],
+  kid: string | undefined,
+  callback: jwt.SigningKeyCallback
+): void => {
+  if (uris.length === 0) {
+    callback(new Error("Unable to get the key"), undefined);
+    return;
+  }
+  const [currentUri, ...remaining] = uris;
+  getJwksClient(currentUri).getSigningKey(kid, (err, key) => {
+    if (!err && key) {
+      callback(null, key.getPublicKey());
+      return;
     }
-    callback(null, key.getPublicKey());
+    if (remaining.length > 0) {
+      fetchSigningKeyFromUris(remaining, kid, callback);
+      return;
+    }
+    callback(new Error("Unable to get the key"), undefined);
   });
+};
 
-export const verifyBearerToken = (token: string): Promise<JwtPayload> =>
-  new Promise((resolve, reject) => {
-    jwt.verify(
-      token,
-      getKey,
-      {
-        issuer: allowedIssuers,
-        algorithms: ["RS256"]
-      },
-      (err, decoded) => {
-        if (err || !decoded) {
-          return reject(err ?? new Error("Invalid token"));
-        }
-        resolve(typeof decoded === "string" ? JSON.parse(decoded) : decoded);
+export const createBearerTokenVerifier = (
+  cfg: JwksResolutionConfig = {
+    allowedIssuers,
+    primaryIssuer,
+    keycloakUrl,
+    realm,
+    keycloakJwksUrl,
+  }
+) => {
+  return (token: string): Promise<JwtPayload> =>
+    new Promise((resolve, reject) => {
+      const unverified = jwt.decode(token);
+      const tokenIssuer =
+        unverified && typeof unverified === "object" && typeof unverified.iss === "string"
+          ? unverified.iss
+          : undefined;
+
+      if (tokenIssuer && !cfg.allowedIssuers.includes(tokenIssuer)) {
+        reject(new Error(`jwt issuer invalid. expected: ${cfg.allowedIssuers.join(", ")}`));
+        return;
       }
-    );
-  });
+
+      const candidateUris = resolveJwksUrisForIssuer(tokenIssuer, cfg);
+      const getKey = (header: jwt.JwtHeader, callback: jwt.SigningKeyCallback) =>
+        fetchSigningKeyFromUris(candidateUris, header.kid, callback);
+
+      jwt.verify(
+        token,
+        getKey,
+        {
+          issuer: cfg.allowedIssuers,
+          algorithms: ["RS256"],
+        },
+        (err, decoded) => {
+          if (err || !decoded) {
+            return reject(err ?? new Error("Invalid token"));
+          }
+          resolve(typeof decoded === "string" ? JSON.parse(decoded) : decoded);
+        }
+      );
+    });
+};
+
+export const verifyBearerToken = createBearerTokenVerifier();
 
 export const ensureAuthenticatedContext = async (
   ctx: Partial<Pick<AuthRequest, "admin" | "auth" | "token">> | undefined

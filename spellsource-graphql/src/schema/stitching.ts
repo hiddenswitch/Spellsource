@@ -3,6 +3,7 @@ import { stitchSchemas } from "@graphql-tools/stitch";
 import { printSchema } from "graphql/utilities";
 import { writeFile } from "node:fs/promises";
 import { createPostgraphileSchema } from "./postgraphile";
+import { isProduction } from "../config";
 
 export const createFullSchema = async () => {
   const postgraphile = await createPostgraphileSchema();
@@ -27,7 +28,7 @@ export const createFullSchema = async () => {
     ],
   });
 
-  if (process.env.NODE_ENV !== "production") {
+  if (!isProduction) {
     await writeFile("schema.graphql", printSchema(schema));
   }
 

@@ -107,14 +107,12 @@ public final class SandboxRunnerDaemon {
 		var daemon = new SandboxRunnerDaemon();
 
 		Integer tcpPort = null;
-		Path unixSocketPath = null;
 		for (int i = 0; i < args.length; i++) {
 			if ("--tcp-port".equals(args[i]) && i + 1 < args.length) {
 				tcpPort = Integer.parseInt(args[++i]);
-			} else if ("--unix-socket".equals(args[i]) && i + 1 < args.length) {
-				unixSocketPath = Path.of(args[++i]);
 			}
 		}
+		Path unixSocketPath = resolveUnixSocketPath(args, System.getenv());
 
 		if (unixSocketPath != null) {
 			daemon.serveUnixSocket(unixSocketPath);
@@ -123,6 +121,24 @@ public final class SandboxRunnerDaemon {
 		} else {
 			daemon.serveStream(System.in, protocolStdout);
 		}
+	}
+
+	static @Nullable Path resolveUnixSocketPath(@NotNull String[] args, @NotNull Map<String, String> env) {
+		boolean stdioOrTcpRequested = false;
+		for (int i = 0; i < args.length; i++) {
+			if ("--unix-socket".equals(args[i]) && i + 1 < args.length) {
+				String raw = args[++i];
+				return raw.isBlank() ? null : Path.of(raw.trim());
+			}
+			if ("--tcp-port".equals(args[i]) || "--stdio".equals(args[i])) {
+				stdioOrTcpRequested = true;
+			}
+		}
+		if (stdioOrTcpRequested) {
+			return null;
+		}
+		String envSock = env.get("SPELLSOURCE_SANDBOX_SOCK");
+		return (envSock == null || envSock.isBlank()) ? null : Path.of(envSock.trim());
 	}
 
 	public void serveStream(@NotNull InputStream in, @NotNull OutputStream out) throws IOException {

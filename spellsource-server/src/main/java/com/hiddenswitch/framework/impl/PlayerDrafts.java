@@ -85,7 +85,7 @@ final class PlayerDrafts {
 
 	private static Future<DraftState> view(SqlConnection conn, CardCatalogue catalogue, PublicDraftState state) {
 		var game = new GameContext(catalogue, catalogue.spellsource());
-		Function<Card, Entity> entity = card -> GraphQLQueryResolverImpl.protoToGraphqlEntity(ModelConversions.getEntity(game, card, 0).build());
+		Function<Card, Entity> entity = card -> GraphQLGameBridge.protoToGraphqlEntity(ModelConversions.getEntity(game, card, 0).build());
 		var heroChoices = state.getHeroClassChoices().stream().map(catalogue::getHeroCard).map(entity).toList();
 		var cardChoices = state.getCurrentCardChoices().stream().map(catalogue::getCardById).map(entity).toList();
 		var hero = state.getHeroClass() == null ? null : entity.apply(catalogue.getHeroCard(state.getHeroClass()));

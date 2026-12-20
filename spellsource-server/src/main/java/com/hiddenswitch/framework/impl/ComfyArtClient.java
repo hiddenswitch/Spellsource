@@ -24,14 +24,18 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 final class ComfyArtClient {
-	private static final URI BASE = URI.create(System.getenv().getOrDefault("COMFY_URL", "http://art-comfy-frontend:8188"));
 	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
-	private static HttpRequest.Builder request(String path) throws IOException {
-		var builder = HttpRequest.newBuilder(BASE.resolve(path)).timeout(Duration.ofSeconds(30));
-		var tokenFile = System.getenv("COMFY_SERVICE_TOKEN_FILE");
-		if (tokenFile != null) {
-			var token = Files.readString(Path.of(tokenFile)).strip();
+	static URI baseUri() {
+		var configured = Environment.getConfiguration().getComfy().getUrl();
+		return URI.create((configured == null || configured.isBlank()) ? "http://127.0.0.1:8188" : configured.trim());
+	}
+
+	static HttpRequest.Builder request(String path) throws IOException {
+		var builder = HttpRequest.newBuilder(baseUri().resolve(path)).timeout(Duration.ofSeconds(30));
+		var tokenFile = Environment.getConfiguration().getComfy().getServiceTokenFile();
+		if (tokenFile != null && !tokenFile.isBlank()) {
+			var token = Files.readString(Path.of(tokenFile.trim())).strip();
 			if (token.isEmpty()) throw new IOException("Missing ComfyUI service token");
 			builder.header("Authorization", "Bearer " + token);
 		}
@@ -43,7 +47,7 @@ final class ComfyArtClient {
 		while (System.currentTimeMillis() < deadline) {
 			Thread.sleep(3_000L);
 			try {
-				var probe = HttpRequest.newBuilder(BASE.resolve("/health")).timeout(Duration.ofSeconds(4)).GET().build();
+				var probe = HttpRequest.newBuilder(baseUri().resolve("/health")).timeout(Duration.ofSeconds(4)).GET().build();
 				var res = HTTP.send(probe, HttpResponse.BodyHandlers.discarding());
 				if (res.statusCode() == 200) return true;
 			} catch (IOException ignored) {

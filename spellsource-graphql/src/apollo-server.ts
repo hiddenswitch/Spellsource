@@ -7,6 +7,7 @@ import {
 import express, { Application, NextFunction, Request, Response } from "express";
 import { createFullSchema } from "./schema/stitching";
 import { AuthRequest } from "./auth";
+import { isMaintenanceMode, isProduction } from "./config";
 import { WebSocketServer } from "ws";
 import { Server } from "node:http";
 import { GRAPHQL_TRANSPORT_WS_PROTOCOL } from "graphql-ws";
@@ -92,7 +93,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
   const apolloServer = new ApolloServer({
     schema,
     plugins: [
-      process.env.NODE_ENV === "production"
+      isProduction
         ? ApolloServerPluginLandingPageProductionDefault()
         : ApolloServerPluginLandingPageLocalDefault({ embed: true }),
       ApolloServerPluginDrainHttpServer({ httpServer }),
@@ -100,7 +101,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
         async serverWillStart() {
           return {
             async drainServer() {
-              const reason = process.env.SPELLSOURCE_MAINTENANCE === "true" ? "maintenance" : "service restart";
+              const reason = isMaintenanceMode ? "maintenance" : "service restart";
               for (const server of [graphqlWsServer, legacyWsServer]) {
                 for (const client of server.clients) client.close(1012, reason);
               }
@@ -114,7 +115,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
 
   await apolloServer.start();
 
-  if (process.env.NODE_ENV === "production") {
+  if (isProduction) {
     app.use("/graphql", addGraphiqlHeaders);
   }
   app.use(

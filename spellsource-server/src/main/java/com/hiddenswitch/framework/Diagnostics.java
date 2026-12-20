@@ -80,6 +80,7 @@ public class Diagnostics {
 	}
 
 	public static Future<Void> tracing(Vertx vertx) {
+		Tracing.configureTelemetry(Environment.getConfiguration().getTelemetry().getOtlpEndpoint());
 		return Future.succeededFuture(Tracing.tracing(vertx)).mapEmpty();
 	}
 }

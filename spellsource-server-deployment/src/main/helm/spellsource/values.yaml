@@ -98,6 +98,21 @@ configmap:
   # redis connection: set one of `uri: redis://host:port` or
   # `sentinelServers: {masterName: x, sentinelAddresses: [...]}` via values override.
   redis: {}
+  artStorage:
+    endpointUrl: ""
+    bucket: ""
+    region: "us-east-1"
+    accessKeyId: ""
+    secretAccessKey: ""
+    localCacheDir: ""
+  comfy:
+    url: "http://art-comfy-frontend:8188"
+    serviceTokenFile: ""
+  steam:
+    webApiKey: ""
+  telemetry:
+    otlpEndpoint: ""
+    serviceName: "spellsource-server"
 extraJavaOptions: ""
 extraEnv: [ ]
 extraPorts: [ ]
