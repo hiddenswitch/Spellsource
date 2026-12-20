@@ -1,6 +1,6 @@
 {
   "name": "spellsource-web",
-  "version": "0.10.39",
+  "version": "0.10.40",
   "description": "Spellsource Internet presence, including documentation, wiki and editor",
   "main": "index.js",
   "private": true,
@@ -28,7 +28,7 @@
     "build-stories": "node scripts/prepare-stories.mjs && storybook build --output-dir build/storybook",
     "audit-battlefield": "node scripts/audit-battlefield.mjs",
     "audit-stories": "node scripts/audit-stories.mjs",
-    "lint:duplication": "node ../scripts/lint-duplication.mjs --scope web"
+    "lint-duplication": "node ../scripts/lint-duplication.mjs --scope web"
   },
   "author": "Benjamin Berman",
   "license": "AGPL-3.0-or-later",

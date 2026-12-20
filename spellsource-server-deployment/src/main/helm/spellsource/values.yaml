@@ -106,7 +106,7 @@ configmap:
     secretAccessKey: ""
     localCacheDir: ""
   comfy:
-    url: "http://art-comfy-frontend:8188"
+    url: "http://art-access.spellsource.svc.cluster.local:8188"
     serviceTokenFile: ""
   steam:
     webApiKey: ""

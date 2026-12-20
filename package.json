@@ -34,8 +34,8 @@
   },
   "packageManager": "yarn@4.18.1",
   "scripts": {
-    "lint:duplication": "node scripts/lint-duplication.mjs",
-    "lint:release": "bash scripts/lint-release",
+    "lint-duplication": "node scripts/lint-duplication.mjs",
+    "lint-release": "bash scripts/lint-release",
     "postinstall": "yarn run patch-package --patch-dir ./spellsource-web/patches"
   }
 }

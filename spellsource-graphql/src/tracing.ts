@@ -20,7 +20,7 @@ import {
   SamplingResult,
   Span,
   SpanProcessor,
-} from "@opentelemetry/sdk-trace";
+} from "@opentelemetry/sdk-trace-base";
 import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
 import { otelExporterEndpoint, otelServiceName } from "./config";
 
@@ -105,9 +105,9 @@ const spanProcessors: SpanProcessor[] = [new BaggageAttributesSpanProcessor()];
 const tracesUrl = resolveOtlpTracesUrl(otelExporterEndpoint);
 if (tracesUrl) {
   spanProcessors.push(
-    new BatchSpanProcessor({
-      exporter: new OTLPTraceExporter({ url: tracesUrl }),
-    })
+    new BatchSpanProcessor(
+      new OTLPTraceExporter({ url: tracesUrl })
+    )
   );
 }
 

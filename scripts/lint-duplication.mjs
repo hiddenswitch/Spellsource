@@ -47,10 +47,13 @@ const jsonReport = process.argv.includes("--json");
  */
 const INTENTIONAL_EXCLUSIONS = [
   {
-    description: "Generated GraphQL / OpenAPI / WebGL TypeScript clients and schemas",
+    description: "Generated GraphQL / OpenAPI / WebGL / jOOQ / StrawberryShake clients and schemas",
     matches: (file) =>
       file.startsWith("spellsource-web/src/__generated__/") ||
-      file.startsWith("spellsource-graphql/src/__generated__/"),
+      file.startsWith("spellsource-graphql/src/__generated__/") ||
+      file.startsWith("spellsource-server/src/main/java/com/hiddenswitch/framework/schema/") ||
+      file.startsWith("spellsource-server/src/main/java/com/hiddenswitch/framework/graphql/") ||
+      file.endsWith("/GraphQL.Client.cs"),
   },
   {
     description: "Typed SCSS module declaration outputs and ambient declarations",
@@ -111,7 +114,12 @@ const DOMAINS = [
     ],
     extensions: new Set([".java"]),
     formats: "java",
-    jscpdIgnore: ["**/build/**", "**/out/**"],
+    jscpdIgnore: [
+      "**/com/hiddenswitch/framework/schema/**",
+      "**/com/hiddenswitch/framework/graphql/**",
+      "**/build/**",
+      "**/out/**",
+    ],
   },
   {
     scope: "python",
@@ -134,6 +142,7 @@ const DOMAINS = [
     extensions: new Set([".cs"]),
     formats: "csharp",
     jscpdIgnore: [
+      "**/GraphQL.Client.cs",
       "**/Tests/**",
       "**/*Tests.cs",
       "**/*Test.cs",

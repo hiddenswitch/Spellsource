@@ -13,7 +13,6 @@ const configuredRepo = process.env.BESPRITED_RELEASE_REPO?.trim() || DEFAULT_BES
 const localCandidates = [
   process.env.BESPRITED_SOURCE_DIR?.trim(),
   path.resolve(scriptDir, `../../../worktrees-besprited/dist/besprited-browser-${BESPRITED_RELEASE_VERSION}`),
-  `/home/administrator/Documents/worktrees-besprited/dist/besprited-browser-${BESPRITED_RELEASE_VERSION}`,
 ].filter((candidate) => Boolean(candidate && existsSync(candidate)));
 
 await ensureBespritedBundle({
