@@ -15,19 +15,13 @@ import { AuthRequest } from "../auth";
 
 const spellsourceEndpoint = `http://${spellsourceHost}:${spellsourcePort}/graphql`;
 
-export const buildUpstreamHeaders = (
-  request?: {
-    context?: unknown;
-  },
-  options?: { skipTraceHeaders?: boolean }
-): Record<string, string> => {
+export const buildUpstreamHeaders = (request?: {
+  context?: unknown;
+}): Record<string, string> => {
   const req = request?.context as AuthRequest | undefined;
   const out: Record<string, string> = {};
   if (req?.token) {
     out.Authorization = `Bearer ${req.token}`;
-  }
-  if (options?.skipTraceHeaders) {
-    return out;
   }
   const rawHeaders = (
     req as { headers?: Record<string, string | string[] | undefined> } | undefined
@@ -51,13 +45,7 @@ const httpExecutor = buildHTTPExecutor({
   endpoint: spellsourceEndpoint,
   // Each upstream request must run with its caller's credentials.
   deduplicateInflightRequests: false,
-  headers: (request): Record<string, string> =>
-    buildUpstreamHeaders(request, {
-      skipTraceHeaders: Boolean(
-        (globalThis as { __spellsourceGraphqlUndiciActive?: boolean })
-          .__spellsourceGraphqlUndiciActive
-      ),
-    }),
+  headers: (request): Record<string, string> => buildUpstreamHeaders(request),
 });
 
 // WebSocket executor — used for subscriptions. Forwards subscription operations
