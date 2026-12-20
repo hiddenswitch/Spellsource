@@ -2,7 +2,7 @@ import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
 import { suppressTracing } from "@opentelemetry/core";
 import { comfyHeaders } from "./comfy-identity";
 import { getServerConfig } from "./config";
-import { injectActiveTraceHeaders } from "./telemetry/tracing";
+import { injectActiveTraceHeaders, isNativeFetchInstrumented } from "./telemetry/tracing";
 import type { ArtProgress } from "../lib/authoring-chat-stream";
 import { isTransientNetworkError } from "../lib/authoring-error-display";
 import type { ComfyCatalogue, ComfyGraph } from "../lib/comfy-graph";
@@ -84,7 +84,7 @@ async function artRequest(path: string, options: ComfyRequestOptions, init: Requ
       ...(init.headers as Record<string, string> | undefined),
       ...(await comfyHeaders(options.accessToken)),
     };
-    if (isPost || path.startsWith("/view")) {
+    if (!isNativeFetchInstrumented() && (isPost || path.startsWith("/view"))) {
       injectActiveTraceHeaders(headers);
     }
     try {
@@ -138,7 +138,9 @@ export async function cancelComfyPrompt(
       Accept: "application/json",
       ...(await comfyHeaders(options.accessToken)),
     };
-    injectActiveTraceHeaders(headers);
+    if (!isNativeFetchInstrumented()) {
+      injectActiveTraceHeaders(headers);
+    }
     const response = await fetch(`${getServerConfig().comfy.url}/api/v1/prompts/${id}`, {
       method: "DELETE",
       headers,

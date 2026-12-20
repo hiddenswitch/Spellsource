@@ -15,13 +15,19 @@ import { AuthRequest } from "../auth";
 
 const spellsourceEndpoint = `http://${spellsourceHost}:${spellsourcePort}/graphql`;
 
-export const buildUpstreamHeaders = (request?: {
-  context?: unknown;
-}): Record<string, string> => {
+export const buildUpstreamHeaders = (
+  request?: {
+    context?: unknown;
+  },
+  options?: { skipTraceHeaders?: boolean }
+): Record<string, string> => {
   const req = request?.context as AuthRequest | undefined;
   const out: Record<string, string> = {};
   if (req?.token) {
     out.Authorization = `Bearer ${req.token}`;
+  }
+  if (options?.skipTraceHeaders) {
+    return out;
   }
   const rawHeaders = (
     req as { headers?: Record<string, string | string[] | undefined> } | undefined
@@ -30,7 +36,7 @@ export const buildUpstreamHeaders = (request?: {
     for (const name of ["traceparent", "tracestate", "baggage"] as const) {
       const val = rawHeaders[name];
       if (typeof val === "string" && val.trim()) {
-        out[name] = val;
+        out[name] = name === "traceparent" && val.includes(",") ? (val.split(",").pop() || val).trim() : val;
       } else if (Array.isArray(val) && val.length > 0 && val[0]) {
         out[name] = name === "baggage" ? val.join(",") : val[0];
       }
@@ -45,7 +51,13 @@ const httpExecutor = buildHTTPExecutor({
   endpoint: spellsourceEndpoint,
   // Each upstream request must run with its caller's credentials.
   deduplicateInflightRequests: false,
-  headers: (request): Record<string, string> => buildUpstreamHeaders(request),
+  headers: (request): Record<string, string> =>
+    buildUpstreamHeaders(request, {
+      skipTraceHeaders: Boolean(
+        (globalThis as { __spellsourceGraphqlUndiciActive?: boolean })
+          .__spellsourceGraphqlUndiciActive
+      ),
+    }),
 });
 
 // WebSocket executor — used for subscriptions. Forwards subscription operations

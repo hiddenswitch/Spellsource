@@ -40,9 +40,24 @@ const SENSITIVE_HEADER_SUFFIXES = [
   "x-api-key",
 ] as const;
 
+class ResilientW3CTraceContextPropagator extends W3CTraceContextPropagator {
+  override extract(contextArg: Context, carrier: unknown, getter: Parameters<W3CTraceContextPropagator["extract"]>[2]): Context {
+    return super.extract(contextArg, carrier, {
+      keys: (c) => getter.keys(c),
+      get: (c, key) => {
+        const raw = getter.get(c, key);
+        if (key.toLowerCase() === "traceparent" && typeof raw === "string" && raw.includes(",")) {
+          return raw.split(",").at(-1)?.trim();
+        }
+        return raw;
+      },
+    });
+  }
+}
+
 export function createSpellsourcePropagator(): CompositePropagator {
   return new CompositePropagator({
-    propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()],
+    propagators: [new ResilientW3CTraceContextPropagator(), new W3CBaggagePropagator()],
   });
 }
 
@@ -296,6 +311,17 @@ const globalTracing = globalThis as typeof globalThis & {
 export interface SetupTracingOptions {
   env?: Record<string, string | undefined>;
   spanProcessors?: SpanProcessor[];
+}
+
+const initialNativeFetch = globalThis.fetch;
+
+export function isNativeFetchInstrumented(fetchFn: unknown = globalThis.fetch): boolean {
+  return (
+    Boolean(globalTracing.__spellsourceOtelSdk) &&
+    typeof fetchFn === "function" &&
+    fetchFn === initialNativeFetch &&
+    !("mock" in (fetchFn as unknown as Record<string, unknown>))
+  );
 }
 
 export function setupTracing(options?: SetupTracingOptions): NodeSDK | undefined {

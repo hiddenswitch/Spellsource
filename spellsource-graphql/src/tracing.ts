@@ -95,8 +95,28 @@ export class BaggageAttributesSpanProcessor implements SpanProcessor {
   }
 }
 
+class SingleTokenTraceParentPropagator extends W3CTraceContextPropagator {
+  override extract(
+    ctx: Context,
+    carrier: unknown,
+    getter: Parameters<W3CTraceContextPropagator["extract"]>[2]
+  ): Context {
+    return super.extract(ctx, carrier, {
+      keys: (target) => getter.keys(target),
+      get: (target, headerName) => {
+        const val = getter.get(target, headerName);
+        if (headerName === "traceparent" && typeof val === "string" && val.includes(",")) {
+          const parts = val.split(",");
+          return parts[parts.length - 1]?.trim();
+        }
+        return val;
+      },
+    });
+  }
+}
+
 export const textMapPropagator = new CompositePropagator({
-  propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()],
+  propagators: [new SingleTokenTraceParentPropagator(), new W3CBaggagePropagator()],
 });
 
 propagation.setGlobalPropagator(textMapPropagator);
@@ -133,3 +153,4 @@ export const sdk = new NodeSDK({
 });
 
 sdk.start();
+(globalThis as { __spellsourceGraphqlUndiciActive?: boolean }).__spellsourceGraphqlUndiciActive = true;

@@ -5,7 +5,11 @@ import { pngDimensions } from "../../lib/png-dimensions";
 import { randomUUID } from "crypto";
 import { getPublicCatalogue } from "../public-catalogue-card";
 import { getServerConfig } from "../config";
-import { injectActiveTraceHeaders, runWithChildSpan } from "../telemetry/tracing";
+import {
+  injectActiveTraceHeaders,
+  isNativeFetchInstrumented,
+  runWithChildSpan,
+} from "../telemetry/tracing";
 import type {
   ArtVariationBadgeEntry,
   AuthoringCardDesc,
@@ -646,7 +650,9 @@ export class AuthoringGraphQLDataClient {
           "Content-Type": "application/json",
           ...(this.auth.accessToken ? { Authorization: `Bearer ${this.auth.accessToken}` } : {}),
         };
-        injectActiveTraceHeaders(headers);
+        if (!isNativeFetchInstrumented(this.fetchImpl)) {
+          injectActiveTraceHeaders(headers);
+        }
 
         const response = await this.fetchImpl(this.endpoint, {
           method: "POST",
