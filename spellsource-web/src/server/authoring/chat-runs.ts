@@ -1,5 +1,6 @@
 import type { UIMessageChunk } from "ai";
-import Redis from "ioredis";
+import type Redis from "ioredis";
+import { getOptionalRedisClient } from "../../lib/redis-client";
 import {
   coalesceChunks,
   reasoningKey,
@@ -46,10 +47,7 @@ const runs = (shared.spellsourceChatRuns ??= new Map<string, ChatRun>());
 
 export function redis(): Redis | null {
   if (shared.spellsourceChatRedis !== undefined) return shared.spellsourceChatRedis;
-  const url = process.env.REDIS_URL || process.env.REDIS_URI;
-  const client = url && process.env.NODE_ENV !== "test" ? new Redis(url, { maxRetriesPerRequest: 1, connectTimeout: 1500 }) : null;
-  client?.on("error", error => console.warn("Chat run registry:", error.message));
-  return (shared.spellsourceChatRedis = client);
+  return (shared.spellsourceChatRedis = getOptionalRedisClient("chat"));
 }
 
 export const runKey = (threadId: string) => "spellsource:chat-run:" + threadId;
@@ -289,13 +287,19 @@ export class ChatRun {
   private settle(outcome?: ChatOutcome) {
     if (this.settled) return;
     this.settled = true;
-    for (const chunk of [...this.open.values()]) {
+    for (const chunk of Array.from(this.open.values())) {
       this.append(chunk.type === "tool-output-error" && outcome !== "stopped" ? { ...chunk, errorText: "Interrupted" } : chunk);
     }
     if (outcome) this.push({ type: "message-metadata", messageMetadata: { outcome } });
   }
 
   savedParts(): SavedPart[] { return savedPartsFromChunks(this.chunks); }
+
+  reasoningSummary(): string {
+    return this.savedParts()
+      .flatMap((part) => (part.type === "reasoning" && part.text ? [part.text] : []))
+      .join("\n\n");
+  }
 
   /**
    * Releases the conversation, then tells readers the response has ended. A browser can

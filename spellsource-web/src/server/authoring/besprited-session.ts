@@ -23,6 +23,7 @@ import type {
   BespritedDocumentInspection,
   EditorAction,
   editorReference,
+  PaintPixel,
 } from "../../lib/besprited-operations";
 import redis from "../../lib/redis-client";
 
@@ -104,6 +105,44 @@ interface HeadlessDocSessionState {
   idempotency: Map<string, BespritedExecutionOutcome>;
 }
 
+function stepHeadlessHistory(
+  direction: "undo" | "redo",
+  requestedSteps: number | undefined,
+  currentBytes: Uint8Array,
+  st: HeadlessDocSessionState
+): Uint8Array {
+  const sourceStack = direction === "undo" ? st.undoStack : st.redoStack;
+  const targetStack = direction === "undo" ? st.redoStack : st.undoStack;
+  if (sourceStack.length === 0) {
+    throw new Error(
+      direction === "undo"
+        ? "No headless Besprited edit batches are available to undo."
+        : "No undone Besprited edit batches are available to redo."
+    );
+  }
+  let nextBytes = currentBytes;
+  const actualSteps = Math.min(Math.max(1, requestedSteps ?? 1), sourceStack.length);
+  for (let i = 0; i < actualSteps; i++) {
+    targetStack.push(new Uint8Array(nextBytes));
+    if (targetStack.length > MAX_UNDO_HISTORY) targetStack.shift();
+    nextBytes = sourceStack.pop()!;
+  }
+  return nextBytes;
+}
+
+function toRawWirePaintAction(action: {
+  frame?: number;
+  layer?: number;
+  pixels: PaintPixel[];
+}): McpEditorAction {
+  return {
+    action: "paint",
+    ...(action.frame !== undefined ? { frame: action.frame } : {}),
+    ...(action.layer !== undefined ? { layer: action.layer } : {}),
+    pixels: action.pixels.map(({ x, y, rgba }) => ({ x, y, rgba })),
+  };
+}
+
 export function createHeadlessBespritedAdapter() {
   const docStates = new Map<string, HeadlessDocSessionState>();
 
@@ -151,6 +190,24 @@ export function createHeadlessBespritedAdapter() {
       let result!: BespritedExecutionOutcome;
       let failure: unknown;
 
+      const finishHeadless = (
+        editor: RegisteredEditor<Reference>,
+        png: string,
+        revision?: number,
+        inspection?: BespritedDocumentInspection
+      ) => {
+        result = {
+          editor,
+          id: operationId,
+          operationId,
+          png,
+          revision,
+          mode: "headless",
+          ...(inspection ? { inspection } : {}),
+        };
+        rememberIdempotent(st, operationId, result);
+      };
+
       const task = st.chain.then(async () => {
         const cached = st.idempotency.get(operationId);
         if (cached) {
@@ -164,7 +221,6 @@ export function createHeadlessBespritedAdapter() {
         }
 
         const currentBytes: Uint8Array = new Uint8Array(loaded.bytes);
-        let revision = loaded.revision;
         const editor: RegisteredEditor<Reference> = {
           project,
           asset,
@@ -177,24 +233,13 @@ export function createHeadlessBespritedAdapter() {
           const doc = readAsepriteDocument(currentBytes);
           const inspection = inspectAsepriteDocument(doc);
           const png = await renderAsepritePreviewPngBase64(currentBytes);
-          result = {
-            editor,
-            id: operationId,
-            operationId,
-            png,
-            revision,
-            mode: "headless",
-            inspection,
-          };
-          rememberIdempotent(st, operationId, result);
+          finishHeadless(editor, png, loaded.revision, inspection);
           return;
         }
 
         if (action.action === "capture") {
-          // Validate requested layer/frame/tag if specified so removed targets fail explicitly
           if (action.layer !== undefined || action.layerName !== undefined) {
             const doc = readAsepriteDocument(currentBytes);
-            // Triggers explicit missing-layer check
             applyTypedBatchOperations(doc, [
               {
                 type: "set_layer_visibility",
@@ -212,83 +257,22 @@ export function createHeadlessBespritedAdapter() {
             frame: action.frame,
             tag: action.tag,
           });
-          result = {
-            editor,
-            id: operationId,
-            operationId,
-            png,
-            revision,
-            mode: "headless",
-          };
-          rememberIdempotent(st, operationId, result);
+          finishHeadless(editor, png, loaded.revision);
           return;
         }
 
         if (action.action === "save") {
           const saved = await store.saveDocument(currentBytes, randomUUID());
-          revision = saved.revision;
           const png = await renderAsepritePreviewPngBase64(currentBytes);
-          result = {
-            editor,
-            id: operationId,
-            operationId,
-            png,
-            revision,
-            mode: "headless",
-          };
-          rememberIdempotent(st, operationId, result);
+          finishHeadless(editor, png, saved.revision);
           return;
         }
 
-        if (action.action === "undo") {
-          const steps = Math.max(1, action.steps ?? 1);
-          if (st.undoStack.length === 0) {
-            throw new Error("No headless Besprited edit batches are available to undo.");
-          }
-          let nextBytes = currentBytes;
-          const actualSteps = Math.min(steps, st.undoStack.length);
-          for (let i = 0; i < actualSteps; i++) {
-            st.redoStack.push(new Uint8Array(nextBytes));
-            if (st.redoStack.length > MAX_UNDO_HISTORY) st.redoStack.shift();
-            nextBytes = st.undoStack.pop()!;
-          }
+        if (action.action === "undo" || action.action === "redo") {
+          const nextBytes = stepHeadlessHistory(action.action, action.steps, currentBytes, st);
           const saved = await store.saveDocument(nextBytes, randomUUID());
           const png = await renderAsepritePreviewPngBase64(nextBytes);
-          result = {
-            editor,
-            id: operationId,
-            operationId,
-            png,
-            revision: saved.revision,
-            mode: "headless",
-          };
-          rememberIdempotent(st, operationId, result);
-          return;
-        }
-
-        if (action.action === "redo") {
-          const steps = Math.max(1, action.steps ?? 1);
-          if (st.redoStack.length === 0) {
-            throw new Error("No undone Besprited edit batches are available to redo.");
-          }
-          let nextBytes = currentBytes;
-          const actualSteps = Math.min(steps, st.redoStack.length);
-          for (let i = 0; i < actualSteps; i++) {
-            st.undoStack.push(new Uint8Array(nextBytes));
-            if (st.undoStack.length > MAX_UNDO_HISTORY) st.undoStack.shift();
-            nextBytes = st.redoStack.pop()!;
-          }
-          const saved = await store.saveDocument(nextBytes, randomUUID());
-          const png = await renderAsepritePreviewPngBase64(nextBytes);
-          result = {
-            editor,
-            id: operationId,
-            operationId,
-            png,
-            revision: saved.revision,
-            mode: "headless",
-          };
-          rememberIdempotent(st, operationId, result);
+          finishHeadless(editor, png, saved.revision);
           return;
         }
 
@@ -311,15 +295,7 @@ export function createHeadlessBespritedAdapter() {
 
         const saved = await store.saveDocument(encoded, randomUUID());
         const png = await renderAsepritePreviewPngBase64(encoded);
-        result = {
-          editor,
-          id: operationId,
-          operationId,
-          png,
-          revision: saved.revision,
-          mode: "headless",
-        };
-        rememberIdempotent(st, operationId, result);
+        finishHeadless(editor, png, saved.revision);
       });
 
       st.chain = task.catch((err) => {
@@ -335,6 +311,41 @@ export function createHeadlessBespritedAdapter() {
 const defaultHeadlessAdapter = createHeadlessBespritedAdapter();
 const liveIdempotencyCache = new Map<string, BespritedExecutionOutcome>();
 
+function cacheLiveOutcome(
+  cacheKey: string | undefined,
+  outcome: BespritedExecutionOutcome
+): BespritedExecutionOutcome {
+  if (cacheKey) {
+    if (liveIdempotencyCache.size >= IDEMPOTENCY_CACHE_MAX) {
+      const oldest = liveIdempotencyCache.keys().next().value;
+      if (oldest !== undefined) liveIdempotencyCache.delete(oldest);
+    }
+    liveIdempotencyCache.set(cacheKey, outcome);
+  }
+  return outcome;
+}
+
+function toLiveExecutionOutcome(
+  liveRes: {
+    editor: RegisteredEditor<Reference>;
+    id: string;
+    png: string;
+    revision?: number;
+  },
+  opId: string | undefined,
+  inspection?: BespritedDocumentInspection
+): BespritedExecutionOutcome {
+  return {
+    editor: liveRes.editor,
+    id: opId || liveRes.id,
+    operationId: opId || liveRes.id,
+    png: liveRes.png,
+    revision: liveRes.revision,
+    mode: "live",
+    ...(inspection ? { inspection } : {}),
+  };
+}
+
 export async function runEditorOperation(
   user: string,
   project: string,
@@ -349,8 +360,8 @@ export async function runEditorOperation(
   }
 ): Promise<BespritedExecutionOutcome> {
   const opId = options?.operationId?.trim();
-  if (opId) {
-    const cacheKey = `${user}:${project}:${asset ?? card}:${opId}`;
+  const cacheKey = opId ? `${user}:${project}:${asset ?? card}:${opId}` : undefined;
+  if (cacheKey) {
     const hit = liveIdempotencyCache.get(cacheKey);
     if (hit) return hit;
   }
@@ -372,10 +383,7 @@ export async function runEditorOperation(
       card !== "active" ? card : undefined,
       options.texture
     );
-    if (opId) {
-      liveIdempotencyCache.set(`${user}:${project}:${asset ?? card}:${opId}`, outcome);
-    }
-    return outcome;
+    return cacheLiveOutcome(cacheKey, outcome);
   }
 
   if (matches.length === 1) {
@@ -391,24 +399,10 @@ export async function runEditorOperation(
           inspection = inspectAsepriteDocument(readAsepriteDocument(snap.bytes));
         }
       }
-      const outcome: BespritedExecutionOutcome = {
-        editor: cap.editor,
-        id: opId || cap.id,
-        operationId: opId || cap.id,
-        png: cap.png,
-        revision: cap.revision,
-        mode: "live",
-        ...(inspection ? { inspection } : {}),
-      };
-      if (opId) {
-        liveIdempotencyCache.set(`${user}:${project}:${asset ?? card}:${opId}`, outcome);
-      }
-      return outcome;
+      return cacheLiveOutcome(cacheKey, toLiveExecutionOutcome(cap, opId, inspection));
     }
 
     if (action.action === "edit_batch") {
-      // Single-cel stroke batches can stream directly to the live WASM editor;
-      // structural frame/tag edits execute transactionally via the document store.
       if (
         action.operations.length === 1 &&
         action.operations[0].type === "stroke" &&
@@ -436,18 +430,7 @@ export async function runEditorOperation(
             liveTarget.asset,
             livePaint
           );
-          const outcome: BespritedExecutionOutcome = {
-            editor: liveRes.editor,
-            id: opId || liveRes.id,
-            operationId: opId || liveRes.id,
-            png: liveRes.png,
-            revision: liveRes.revision,
-            mode: "live",
-          };
-          if (opId) {
-            liveIdempotencyCache.set(`${user}:${project}:${asset ?? card}:${opId}`, outcome);
-          }
-          return outcome;
+          return cacheLiveOutcome(cacheKey, toLiveExecutionOutcome(liveRes, opId));
         }
       }
       if (options?.headlessStore) {
@@ -461,10 +444,7 @@ export async function runEditorOperation(
           liveTarget.card,
           liveTarget.texture
         );
-        if (opId) {
-          liveIdempotencyCache.set(`${user}:${project}:${asset ?? card}:${opId}`, outcome);
-        }
-        return outcome;
+        return cacheLiveOutcome(cacheKey, outcome);
       }
     }
 
@@ -488,20 +468,10 @@ export async function runEditorOperation(
             pixels: resolved.canonicalPixels,
           };
         } else {
-          wireAction = {
-            action: "paint",
-            ...(action.frame !== undefined ? { frame: action.frame } : {}),
-            ...(action.layer !== undefined ? { layer: action.layer } : {}),
-            pixels: action.pixels.map(({ x, y, rgba }) => ({ x, y, rgba })),
-          };
+          wireAction = toRawWirePaintAction(action);
         }
       } else {
-        wireAction = {
-          action: "paint",
-          ...(action.frame !== undefined ? { frame: action.frame } : {}),
-          ...(action.layer !== undefined ? { layer: action.layer } : {}),
-          pixels: action.pixels.map(({ x, y, rgba }) => ({ x, y, rgba })),
-        };
+        wireAction = toRawWirePaintAction(action);
       }
     } else if (action.action === "capture" || action.action === "edit_batch") {
       if (action.action === "edit_batch") {
@@ -515,18 +485,7 @@ export async function runEditorOperation(
     }
 
     const liveRes = await broker.runEditorOperation(user, project, card, asset, wireAction);
-    const outcome: BespritedExecutionOutcome = {
-      editor: liveRes.editor,
-      id: opId || liveRes.id,
-      operationId: opId || liveRes.id,
-      png: liveRes.png,
-      revision: liveRes.revision,
-      mode: "live",
-    };
-    if (opId) {
-      liveIdempotencyCache.set(`${user}:${project}:${asset ?? card}:${opId}`, outcome);
-    }
-    return outcome;
+    return cacheLiveOutcome(cacheKey, toLiveExecutionOutcome(liveRes, opId));
   }
 
   // Delegate 0-match (no headless store) or >1 ambiguous match error handling to canonical broker
@@ -545,12 +504,5 @@ export async function runEditorOperation(
     asset,
     fallbackAction
   );
-  return {
-    editor: fallbackRes.editor,
-    id: opId || fallbackRes.id,
-    operationId: opId || fallbackRes.id,
-    png: fallbackRes.png,
-    revision: fallbackRes.revision,
-    mode: "live",
-  };
+  return toLiveExecutionOutcome(fallbackRes, opId);
 }

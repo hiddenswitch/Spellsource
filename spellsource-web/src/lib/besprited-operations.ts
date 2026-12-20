@@ -2,6 +2,11 @@ import {
   BESPRITED_BUNDLE_FILES,
   BESPRITED_RELEASE_SHA256,
   BESPRITED_RELEASE_VERSION,
+  normalizePaintPixels as mcpNormalizePaintPixels,
+  paintPixelSchema as mcpPaintPixelSchema,
+  rgbaTupleSchema,
+  type BespritedSaveKind,
+  type RgbaTuple,
 } from "@hiddenswitch/besprited-mcp/operations";
 import { z } from "zod";
 import { DEFAULT_SPELLSOURCE_PALETTE } from "./aseprite-codec";
@@ -10,6 +15,9 @@ export {
   BESPRITED_BUNDLE_FILES,
   BESPRITED_RELEASE_SHA256,
   BESPRITED_RELEASE_VERSION,
+  rgbaTupleSchema,
+  type BespritedSaveKind,
+  type RgbaTuple,
 };
 
 const component = z.number().int().min(0).max(255);
@@ -20,13 +28,7 @@ const durationMsSchema = z.number().int().min(1).max(65535);
 const layerNameSchema = z.string().trim().min(1).max(128);
 const tagNameSchema = z.string().trim().min(1).max(128);
 
-export const rgbaTupleSchema = z.tuple([component, component, component, component]);
-export type RgbaTuple = z.infer<typeof rgbaTupleSchema>;
-
-export const paintPixelSchema = z.object({
-  x: index,
-  y: index,
-  rgba: rgbaTupleSchema,
+export const paintPixelSchema = mcpPaintPixelSchema.extend({
   paletteIndex: paletteIdxSchema.optional(),
 });
 export type PaintPixel = z.infer<typeof paintPixelSchema>;
@@ -143,7 +145,6 @@ export const editorActions = z.discriminatedUnion("action", [
 
 export type EditorAction = z.infer<typeof editorActions>;
 export type EditorCommand = EditorAction & { id: string; operationId?: string };
-export type BespritedSaveKind = "save" | "save-copy";
 
 export interface BespritedDocumentInspection {
   width: number;
@@ -280,7 +281,7 @@ function defaultRgbaForPaletteIndex(paletteIndex?: number): RgbaTuple {
 /**
  * Normalizes canonical `[{ x, y, rgba }]` objects, `{ x, y, paletteIndex }`, or shorthand
  * `[[x, y], ...]` coordinate pairs combined with a shared `defaultRgba` / `defaultPaletteIndex`
- * into validated `PaintPixel[]` (100% compatible with `@hiddenswitch/besprited-mcp`).
+ * into validated `PaintPixel[]` via `@hiddenswitch/besprited-mcp/operations`.
  */
 export function normalizePaintPixels(
   input: unknown,
@@ -295,15 +296,35 @@ export function normalizePaintPixels(
   if (!Array.isArray(input) || input.length < 1 || input.length > 4096) {
     throw new Error("Paint requires between 1 and 4096 pixels.");
   }
+
+  const hasPerEntryPalette = input.some(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      !Array.isArray(entry) &&
+      (entry as { paletteIndex?: unknown }).paletteIndex !== undefined
+  );
+  if (!hasPerEntryPalette) {
+    const basePixels = mcpNormalizePaintPixels(input, validatedDefault);
+    return validatedPaletteIdx === undefined
+      ? basePixels
+      : basePixels.map((pixel, idx) => {
+          const rawEntry = input[idx];
+          const explicitRgba =
+            rawEntry &&
+            typeof rawEntry === "object" &&
+            !Array.isArray(rawEntry) &&
+            (rawEntry as { rgba?: unknown }).rgba !== undefined;
+          return explicitRgba ? pixel : { ...pixel, paletteIndex: validatedPaletteIdx };
+        });
+  }
+
   return input.map((entry) => {
     if (Array.isArray(entry)) {
-      const [x, y] = shorthandCoordinatePairSchema.parse(entry);
-      return {
-        x,
-        y,
-        rgba: validatedDefault,
-        ...(validatedPaletteIdx !== undefined ? { paletteIndex: validatedPaletteIdx } : {}),
-      };
+      const [base] = mcpNormalizePaintPixels([entry], validatedDefault);
+      return validatedPaletteIdx !== undefined
+        ? { ...base!, paletteIndex: validatedPaletteIdx }
+        : base!;
     }
     if (entry && typeof entry === "object") {
       const rec = entry as {
@@ -333,40 +354,60 @@ export function normalizePaintPixels(
   });
 }
 
-function normalizeStrokePointsAndPixels(obj: {
+interface RawStrokeLikeInput {
+  frame?: unknown;
+  tag?: unknown;
+  tagFrameOffset?: unknown;
+  layer?: unknown;
+  layerName?: unknown;
+  paletteIndex?: unknown;
+  rgba?: unknown;
   pixels?: unknown;
   path?: unknown;
-  rgba?: unknown;
-  paletteIndex?: unknown;
-}): {
-  pixels: PaintPixel[];
+}
+
+export function normalizeStrokeFields(
+  raw: RawStrokeLikeInput,
+  options?: { includeRgba?: boolean }
+): {
+  frame?: unknown;
+  tag?: unknown;
+  tagFrameOffset?: unknown;
+  layer?: unknown;
+  layerName?: unknown;
   paletteIndex?: number;
   rgba?: RgbaTuple;
+  pixels: PaintPixel[];
 } {
   const palIdx =
-    obj.paletteIndex !== undefined ? paletteIdxSchema.parse(obj.paletteIndex) : undefined;
-  const fallbackRgba = obj.rgba !== undefined ? rgbaTupleSchema.parse(obj.rgba) : undefined;
+    raw.paletteIndex !== undefined ? paletteIdxSchema.parse(raw.paletteIndex) : undefined;
+  const fallbackRgba = raw.rgba !== undefined ? rgbaTupleSchema.parse(raw.rgba) : undefined;
 
   const combinedRaw: unknown[] = [];
-  if (obj.path !== undefined) {
-    for (const pt of rasterizeBresenhamPath(obj.path)) {
+  if (raw.path !== undefined) {
+    for (const pt of rasterizeBresenhamPath(raw.path)) {
       combinedRaw.push(pt);
     }
   }
-  if (obj.pixels !== undefined) {
-    if (!Array.isArray(obj.pixels)) {
+  if (raw.pixels !== undefined) {
+    if (!Array.isArray(raw.pixels)) {
       throw new Error("Paint pixels must be an array.");
     }
-    combinedRaw.push(...obj.pixels);
+    combinedRaw.push(...raw.pixels);
   }
   if (combinedRaw.length === 0) {
     throw new Error("Stroke requires pixels or a 2..512 waypoint path.");
   }
 
   return {
-    pixels: normalizePaintPixels(combinedRaw, fallbackRgba, palIdx),
+    ...(raw.frame !== undefined ? { frame: raw.frame } : {}),
+    ...(raw.tag !== undefined ? { tag: raw.tag } : {}),
+    ...(raw.tagFrameOffset !== undefined ? { tagFrameOffset: raw.tagFrameOffset } : {}),
+    ...(raw.layer !== undefined ? { layer: raw.layer } : {}),
+    ...(raw.layerName !== undefined ? { layerName: raw.layerName } : {}),
     ...(palIdx !== undefined ? { paletteIndex: palIdx } : {}),
-    ...(fallbackRgba !== undefined ? { rgba: fallbackRgba } : {}),
+    ...(options?.includeRgba && fallbackRgba !== undefined ? { rgba: fallbackRgba } : {}),
+    pixels: normalizePaintPixels(combinedRaw, fallbackRgba, palIdx),
   };
 }
 
@@ -374,30 +415,9 @@ export function parseEditorAction(raw: unknown): EditorAction {
   if (raw && typeof raw === "object") {
     const action = (raw as { action?: unknown }).action;
     if (action === "paint") {
-      const obj = raw as {
-        action: "paint";
-        frame?: unknown;
-        tag?: unknown;
-        tagFrameOffset?: unknown;
-        layer?: unknown;
-        layerName?: unknown;
-        paletteIndex?: unknown;
-        pixels?: unknown;
-        path?: unknown;
-        rgba?: unknown;
-      };
-      const normalized = normalizeStrokePointsAndPixels(obj);
       return editorActions.parse({
         action: "paint",
-        ...(obj.frame !== undefined ? { frame: obj.frame } : {}),
-        ...(obj.tag !== undefined ? { tag: obj.tag } : {}),
-        ...(obj.tagFrameOffset !== undefined ? { tagFrameOffset: obj.tagFrameOffset } : {}),
-        ...(obj.layer !== undefined ? { layer: obj.layer } : {}),
-        ...(obj.layerName !== undefined ? { layerName: obj.layerName } : {}),
-        ...(normalized.paletteIndex !== undefined
-          ? { paletteIndex: normalized.paletteIndex }
-          : {}),
-        pixels: normalized.pixels,
+        ...normalizeStrokeFields(raw as RawStrokeLikeInput),
       });
     }
 
@@ -408,31 +428,9 @@ export function parseEditorAction(raw: unknown): EditorAction {
       }
       const normalizedOps = obj.operations.map((sub) => {
         if (sub && typeof sub === "object" && (sub as { type?: unknown }).type === "stroke") {
-          const s = sub as {
-            type: "stroke";
-            frame?: unknown;
-            tag?: unknown;
-            tagFrameOffset?: unknown;
-            layer?: unknown;
-            layerName?: unknown;
-            paletteIndex?: unknown;
-            rgba?: unknown;
-            pixels?: unknown;
-            path?: unknown;
-          };
-          const normalized = normalizeStrokePointsAndPixels(s);
           return {
             type: "stroke",
-            ...(s.frame !== undefined ? { frame: s.frame } : {}),
-            ...(s.tag !== undefined ? { tag: s.tag } : {}),
-            ...(s.tagFrameOffset !== undefined ? { tagFrameOffset: s.tagFrameOffset } : {}),
-            ...(s.layer !== undefined ? { layer: s.layer } : {}),
-            ...(s.layerName !== undefined ? { layerName: s.layerName } : {}),
-            ...(normalized.paletteIndex !== undefined
-              ? { paletteIndex: normalized.paletteIndex }
-              : {}),
-            ...(normalized.rgba !== undefined ? { rgba: normalized.rgba } : {}),
-            pixels: normalized.pixels,
+            ...normalizeStrokeFields(sub as RawStrokeLikeInput, { includeRgba: true }),
           };
         }
         return sub;

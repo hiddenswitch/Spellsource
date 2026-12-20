@@ -3,18 +3,19 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { getArtById } from "../pages/api/art/[...name]";
-import { graphqlHost } from "../lib/config";
-import { getS3Object } from "../lib/s3-storage";
+import { decodePngDataUrlOrBase64, pngDimensions } from "../lib/png-dimensions";
+import { readContentAddressedArt } from "../lib/s3-storage";
 import type { AuthoringCardDesc } from "../lib/authoring-types";
 import { requestHandPng } from "./native-hand-worker";
 import { handEntity } from "../lib/card-face/hand-entity";
+import { getServerConfig } from "./config";
 
 async function resolvePortraitPngBuffer(named: string | undefined): Promise<Buffer | null> {
   if (!named || !named.trim()) return null;
   const trimmed = named.trim();
 
   if (trimmed.startsWith("data:image/png;base64,")) {
-    return Buffer.from(trimmed.slice("data:image/png;base64,".length), "base64");
+    return decodePngDataUrlOrBase64(trimmed);
   }
 
   // Content-addressed /art/<sha256>.png or /api/art/generated/<sha256>
@@ -22,39 +23,26 @@ async function resolvePortraitPngBuffer(named: string | undefined): Promise<Buff
 
   if (hashMatch) {
     const sha256 = hashMatch[1].toLowerCase();
-    // 1. Try upstream GraphQL / Spellsource server /art/:hash.png
-    const candidates = [`${graphqlHost.replace(/\/+$/, "")}/art/${sha256}.png`, process.env.SPELLSOURCE_SERVER_HTTP_URL ? `${process.env.SPELLSOURCE_SERVER_HTTP_URL.replace(/\/+$/, "")}/art/${sha256}.png` : null].filter((u): u is string => Boolean(u));
-
-    for (const url of candidates) {
-      try {
-        const resp = await fetch(url);
-        if (resp.ok) {
-          return Buffer.from(await resp.arrayBuffer());
-        }
-      } catch {
-        // Continue to S3 fallback
-      }
-    }
-
-    // 2. Try S3 storage directly
-    try {
-      const s3 = await getS3Object({ key: `sha256/${sha256}.png` });
-      return s3.body;
-    } catch {
-      try {
-        const s3Gen = await getS3Object({ key: `images/generated/${sha256}` });
-        return s3Gen.body;
-      } catch {
-        return null;
-      }
-    }
+    const cfg = getServerConfig();
+    const candidates = [
+      `${cfg.graphqlHost.replace(/\/+$/, "")}/art/${sha256}.png`,
+      cfg.authoring.spellsourceServerHttpUrl
+        ? `${cfg.authoring.spellsourceServerHttpUrl.replace(/\/+$/, "")}/art/${sha256}.png`
+        : "",
+    ].filter(Boolean);
+    const resolved = await readContentAddressedArt(sha256, {
+      includeLegacyKey: true,
+      upstreamFirst: true,
+      upstreamFallbackUrls: candidates,
+    });
+    return resolved?.status === "ok" ? resolved.body : null;
   }
 
   // Named sprites resolve against the packaged local index. Absolute art links from
-  // these hosts are handled by their catalogue path, never by fetching user URLs.
+  // spellsource.com are handled by their catalogue path, never by fetching user URLs.
   if (/^https?:\/\//i.test(trimmed)) {
     const url = new URL(trimmed);
-    if (!["spellsource.com", "playspellsource.com"].includes(url.hostname)) return null;
+    if (url.hostname !== "spellsource.com") return null;
     return resolvePortraitPngBuffer(url.pathname);
   }
   if (trimmed.startsWith("/api/art/")) {
@@ -117,10 +105,13 @@ function checkParticleHierarchy(json: string) {
     const sheet = value as Record<string, unknown>;
     if (sheet.base64Png) {
       if (typeof sheet.base64Png !== "string" || ++textures > 8) throw new PreviewInputError("Too many particle textures.");
-      const png = Buffer.from(sheet.base64Png.replace(/^data:image\/png;base64,/, ""), "base64");
-      if (png.length < 24 || !png.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw new PreviewInputError("Invalid particle texture.");
-      const width = png.readUInt32BE(16),
-        height = png.readUInt32BE(20);
+      let width: number;
+      let height: number;
+      try {
+        ({ width, height } = pngDimensions(decodePngDataUrlOrBase64(sheet.base64Png)));
+      } catch {
+        throw new PreviewInputError("Invalid particle texture.");
+      }
       const cols = Number(sheet.gridCols || 1),
         rows = Number(sheet.gridRows || 1);
       if (!Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) || cols < 1 || rows < 1 || cols > width || rows > height || width * height > 1024 * 1024) throw new PreviewInputError("Invalid particle sheet dimensions.");
@@ -148,7 +139,7 @@ async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOn
     spritePng = png.toString("base64");
     entity.art.sprite = { named: "/art/" + createHash("sha256").update(png).digest("hex") + ".png" };
   } else if (embeddedArt) {
-    const bytes = Buffer.from(embeddedArt.replace(/^data:image\/png;base64,/, ""), "base64");
+    const bytes = decodePngDataUrlOrBase64(embeddedArt);
     const png = await sharp(bytes, { limitInputPixels: 1024 * 1024 })
       .png()
       .toBuffer();

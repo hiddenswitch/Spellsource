@@ -1,4 +1,3 @@
-import type { GenerationContextJson } from "../../lib/authoring-types";
 import { renderCardFramePng } from "../authoring/core/card-png-renderer";
 import { renderQrCodePng } from "../authoring/core/qr-png-renderer";
 import {
@@ -8,6 +7,7 @@ import {
 import { canonicalJsonStringify } from "../authoring/core/types";
 import { AuthoringGraphQLDataClient } from "../authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../authoring/k8s-sandbox-client";
+import { createProjectHeadStateLoader } from "../authoring/project-head-state";
 import {
   type AuthoringQuotaManager,
   getAuthoringQuotaManager,
@@ -122,10 +122,11 @@ export class SpellsourceMcpServer {
       this.activeThreadId = thread.id;
     }
 
-    let generationContext: GenerationContextJson = thread.generationContextJson ?? {
-      nextSeriesIndex: 0,
-      badges: {},
-    };
+    const headState = createProjectHeadStateLoader({
+      gqlClient: this.gqlClient,
+      projectId,
+      initialGenerationContext: thread.generationContextJson,
+    });
 
     const core = new SpellsourceToolCore({
       accessToken: this.accessToken,
@@ -135,22 +136,8 @@ export class SpellsourceMcpServer {
       gqlClient: this.gqlClient,
       sandboxClient: this.sandboxClientFactory(this.userSub, projectId),
       quotaManager: this.quotaManager,
-      getHeadState: async () => {
-        const latest = await this.gqlClient.getProject(projectId!);
-        if (!latest) {
-          throw new Error(`Project ${projectId} not found or access denied.`);
-        }
-        return {
-          headRevisionId: latest.headRevisionId,
-          cardsMap: latest.headRevision?.cardsMap ?? {},
-          encounterSpec: latest.headRevision?.encounterSpec ?? null,
-          testsMap: latest.headRevision?.testsMap ?? {},
-          generationContext,
-        };
-      },
-      onGenerationContextUpdated: async (nextCtx) => {
-        generationContext = nextCtx;
-      },
+      getHeadState: headState.getHeadState,
+      onGenerationContextUpdated: headState.onGenerationContextUpdated,
     });
 
     return { projectId, threadId: thread.id, core };

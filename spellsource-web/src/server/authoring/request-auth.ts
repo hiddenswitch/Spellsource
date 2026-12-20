@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { issuer } from "../../lib/config";
+import { getServerConfig } from "../config";
 import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
 
 export interface ResolvedAuthoringAuth {
@@ -27,19 +27,20 @@ export async function resolveAuthoringCallerAuth(
   req: NextApiRequest,
   options?: { allowDevAnonymous?: boolean; allowBearerHeader?: boolean }
 ): Promise<ResolvedAuthoringAuth | null> {
+  const { auth } = getServerConfig();
   if (options?.allowBearerHeader) {
     const authHeader = req.headers?.authorization;
     if (typeof authHeader === "string" && authHeader.toLowerCase().startsWith("bearer ")) {
       const accessToken = authHeader.slice(7).trim();
       if (accessToken) {
-        if (process.env.NODE_ENV !== "production" && !process.env.KUBERNETES_SERVICE_HOST && process.env.AUTHORING_REQUIRE_GRAPHQL !== "true") {
+        if (auth.allowInsecureDevAuth) {
           const claims = decodeJwtClaimsUnverified(accessToken);
           return {userSub: claims.sub || `bearer:${accessToken.slice(0, 24)}`, accessToken, email: claims.email};
         }
         // A sandbox mount derives from this subject. Validate externally supplied bearer
         // tokens with the configured issuer before using any claims to select a workspace.
         try {
-          const response = await fetch(`${issuer}/protocol/openid-connect/userinfo`, {
+          const response = await fetch(`${auth.issuer}/protocol/openid-connect/userinfo`, {
             headers: {Authorization: `Bearer ${accessToken}`}, signal: AbortSignal.timeout(5000),
           });
           if (!response.ok) return null;
@@ -60,11 +61,7 @@ export async function resolveAuthoringCallerAuth(
     };
   }
 
-  const allowDevAnon =
-    Boolean(options?.allowDevAnonymous) &&
-    process.env.NODE_ENV !== "production" &&
-    !process.env.KUBERNETES_SERVICE_HOST &&
-    process.env.AUTHORING_REQUIRE_GRAPHQL !== "true";
+  const allowDevAnon = Boolean(options?.allowDevAnonymous) && auth.allowInsecureDevAuth;
   if (allowDevAnon) {
     const devHeader = req.headers?.["x-spellsource-dev-user"];
     const devUser =

@@ -1,4 +1,5 @@
 import { PassThrough, type Readable, type Writable } from "node:stream";
+import { getServerConfig } from "../config";
 import {
   type JsonRpcRequest,
   type JsonRpcResponse,
@@ -157,17 +158,14 @@ export function createInMemoryMcpStdioClient(server: SpellsourceMcpServer): {
 export function startSpellsourceMcpStdioCli(
   options?: Partial<SpellsourceMcpServerOptions> & { input?: Readable; output?: Writable }
 ): SpellsourceMcpStdioTransport {
-  const userSub =
-    options?.userSub ||
-    process.env.SPELLSOURCE_USER_SUB?.trim() ||
-    "mcp-local-designer";
-  const accessToken =
-    options?.accessToken || process.env.SPELLSOURCE_ACCESS_TOKEN?.trim() || "";
+  const { mcpCli } = getServerConfig().authoring;
+  const userSub = options?.userSub || mcpCli.userSub;
+  const accessToken = options?.accessToken || mcpCli.accessToken;
   const server = new SpellsourceMcpServer({
     ...options,
     userSub,
     accessToken,
-    defaultProjectId: options?.defaultProjectId ?? process.env.SPELLSOURCE_PROJECT_ID?.trim(),
+    defaultProjectId: options?.defaultProjectId ?? mcpCli.projectId,
   });
   const transport = new SpellsourceMcpStdioTransport({
     server,

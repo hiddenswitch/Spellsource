@@ -1,11 +1,12 @@
-import { graphqlHost, keycloakUrl } from "../../lib/config";
 import type { NextApiRequest, NextApiResponse } from "next";
+import { getServerConfig } from "../../server/config";
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  const keycloak = await fetch(keycloakUrl, { redirect: "follow" });
+export default async function handler(_req: NextApiRequest, res: NextApiResponse) {
+  const { auth, graphqlHost } = getServerConfig();
+  const keycloak = await fetch(auth.keycloakUrl, { redirect: "follow" });
 
   if (!keycloak.ok) {
-    console.error(`Tried to reach keycloak at ${keycloakUrl} but couldn't`);
+    console.error(`Tried to reach keycloak at ${auth.keycloakUrl} but couldn't`);
     res.status(500).send("Can't reach keycloak");
     return;
   }

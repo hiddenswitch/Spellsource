@@ -1,27 +1,30 @@
 import { createHash } from "node:crypto";
 import { uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
+import { getServerConfig } from "../config";
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 
 export async function generatedArtBytes(sha256: string): Promise<string> {
   if (!/^[a-f0-9]{64}$/i.test(sha256)) return "";
-  try {
-    const { getS3Object } = await import("../../lib/s3-storage");
-    const { body } = await getS3Object({ key: "sha256/" + sha256 + ".png" });
-    if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
-  } catch {
-    // Some workers serve the canonical image over the art route.
-  }
-  if (process.env.NODE_ENV === "test") return "";
-  try {
-    const res = await fetch("http://127.0.0.1:" + (process.env.PORT || "3000") + "/art/" + sha256 + ".png", {
-      signal: AbortSignal.timeout(8000),
+  const normalized = sha256.toLowerCase();
+  const cfg = getServerConfig();
+  const s3Module = await import("../../lib/s3-storage");
+  if (typeof s3Module.readContentAddressedArt === "function") {
+    const resolved = await s3Module.readContentAddressedArt(normalized, {
+      verifyChecksum: true,
+      upstreamFallbackUrls: cfg.isTestRuntime
+        ? []
+        : [`http://127.0.0.1:${cfg.serverPort}/art/${normalized}.png`],
+      upstreamTimeoutMs: 8000,
     });
-    if (res.ok) {
-      const body = Buffer.from(await res.arrayBuffer());
-      if (createHash("sha256").update(body).digest("hex") === sha256) return body.toString("base64");
+    return resolved?.status === "ok" ? resolved.body.toString("base64") : "";
+  }
+  try {
+    const { body } = await s3Module.getS3Object({ key: `sha256/${normalized}.png` });
+    if (createHash("sha256").update(body).digest("hex") === normalized) {
+      return body.toString("base64");
     }
   } catch {
-    // A checked URL remains available to the UI if the server cannot fetch the image.
+    // Fallback unavailable
   }
   return "";
 }

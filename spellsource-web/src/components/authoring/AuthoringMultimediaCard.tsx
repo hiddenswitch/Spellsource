@@ -238,10 +238,10 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
   bridgeController,
   onWebglCommands,
   onCardsPatched,
-  onAssignArtBadge,
-  onDeriveArtBadge,
+  onAssignArtBadge: _onAssignArtBadge,
+  onDeriveArtBadge: _onDeriveArtBadge,
   onRestoreRevision,
-  onOpenSnapshot,
+  onOpenSnapshot: _onOpenSnapshot,
   onLiveSessionStarted,
   onArtGridReceived,
 }) => {
@@ -867,7 +867,11 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
               const cardResource = key ? resources?.find(r => r.uri?.endsWith("/cards/" + encodeURIComponent(key) + ".json")) : undefined;
               let card = entry?.cardDesc ?? matches?.find(m => key === m.cardKey)?.cardDesc;
               if (!card && cardResource?.text) {
-                try { card = JSON.parse(cardResource.text) as AuthoringCardDesc; } catch {}
+                try {
+                  card = JSON.parse(cardResource.text) as AuthoringCardDesc;
+                } catch {
+                  // Ignore malformed resource preview JSON
+                }
               }
               if (!card && result?.cardDesc && typeof result.cardDesc === "object") card = result.cardDesc as AuthoringCardDesc;
               return card ? <LargeCardPreview key={key ?? idx} card={card} entry={entry}/> : <span key={key ?? idx}>{media.title ?? key ?? "Card preview"}</span>;

@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { normalizeGaMeasurementId } from "../../components/GoogleAnalytics";
+import { getServerConfig } from "../../server/config";
 
 export interface PublicRuntimeConfigResponse {
   gaMeasurementId: string | null;
@@ -16,10 +16,7 @@ export default function handler(
     return;
   }
 
-  const gaMeasurementId = normalizeGaMeasurementId(
-    process.env.GA_MEASUREMENT_ID || process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID
-  );
-  const baseUrl = process.env.BASE_URL || "https://spellsource.com";
+  const { gaMeasurementId, publicBaseUrl } = getServerConfig();
 
   res.setHeader(
     "Cache-Control",
@@ -27,6 +24,6 @@ export default function handler(
   );
   res.status(200).json({
     gaMeasurementId,
-    baseUrl,
+    baseUrl: publicBaseUrl,
   });
 }

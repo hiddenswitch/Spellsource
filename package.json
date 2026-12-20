@@ -20,7 +20,8 @@
     "@types/react-dom": "19.3.0",
     "typescript": "5.9.3",
     "postgraphile": "5.1.5",
-    "@hey-api/json-schema-ref-parser/js-yaml": "4.3.2"
+    "@hey-api/json-schema-ref-parser/js-yaml": "4.3.2",
+    "@opentelemetry/api": "1.9.1"
   },
   "dependencies": {
     "blockly": "10.0.0",
@@ -33,6 +34,8 @@
   },
   "packageManager": "yarn@4.18.1",
   "scripts": {
+    "lint:duplication": "node scripts/lint-duplication.mjs",
+    "lint:release": "bash scripts/lint-release",
     "postinstall": "yarn run patch-package --patch-dir ./spellsource-web/patches"
   }
 }

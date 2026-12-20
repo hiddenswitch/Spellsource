@@ -1520,6 +1520,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     expect((forkedOut.structured as any).project.forkedFromProjectId).toBe(ws1.project.id);
 
     // 4. HTTP /api/mcp endpoint (Bearer JWT, GET discovery, POST batch + notifications + errors)
+    process.env.AUTHORING_ALLOW_INSECURE_DEV_AUTH = "true";
     const fakeJwtPayload = Buffer.from(
       JSON.stringify({ sub: "scen10-architect", email: "arch@spellsource.com" })
     ).toString("base64url");
@@ -1590,6 +1591,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       expect(readyRes.getJson()).toEqual({ ok: true });
     } finally {
       global.fetch = origFetch;
+      delete process.env.AUTHORING_ALLOW_INSECURE_DEV_AUTH;
       mockSessionState.sub = "designer-alice";
     }
   });
@@ -1965,6 +1967,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     await spellsourceMcpApiHandler({ method: "PUT", headers: {} } as any, put405.res);
     expect(put405.getStatus()).toBe(405);
 
+    process.env.AUTHORING_ALLOW_INSECURE_DEV_AUTH = "true";
     const objNotif = createMockRes();
     await spellsourceMcpApiHandler(
       {
@@ -1991,6 +1994,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       expect(unauth401.getStatus()).toBe(401);
     } finally {
       delete process.env.AUTHORING_REQUIRE_GRAPHQL;
+      delete process.env.AUTHORING_ALLOW_INSECURE_DEV_AUTH;
       mockSessionState.sub = "designer-alice";
     }
 
@@ -2297,6 +2301,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     await notifyClient.close();
 
     // /api/mcp malformed JWT payload + array query/header branches
+    process.env.AUTHORING_ALLOW_INSECURE_DEV_AUTH = "true";
     mockSessionState.sub = "session-fallback-after-bad-jwt";
     mockSessionState.accessToken = "session-tok";
     mockSessionState.email = "";
@@ -2326,6 +2331,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     const emptyDevGet = createMockRes();
     await spellsourceMcpApiHandler({ method: "GET", headers: {} } as any, emptyDevGet.res);
     expect(emptyDevGet.getStatus()).toBe(200);
+    delete process.env.AUTHORING_ALLOW_INSECURE_DEV_AUTH;
     mockSessionState.sub = "designer-alice";
 
     // 8. Exercise remaining tool-core defaults (JAVA test, GROOVY customSpell, friend invite, default args, sandbox pixel op)

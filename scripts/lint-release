@@ -12,15 +12,7 @@ if [ -f spellsource-client/src/unity/Analyzers/Spellsource.Analyzers/Spellsource
   dotnet build spellsource-client/src/unity/Analyzers/Spellsource.Analyzers/Spellsource.Analyzers.csproj -c Release --nologo -v quiet
 fi
 
-npx --yes jscpd@4.0.5 \
-  spellsource-web/src/pages/api/authoring \
-  spellsource-web/src/pages/api/mcp.ts \
-  spellsource-web/src/server/authoring \
-  spellsource-web/src/components/authoring \
-  spellsource-web/src/components/webgl \
-  --min-lines 10 \
-  --min-tokens 65 \
-  --threshold 0
+node "$ROOT_DIR/scripts/lint-duplication.mjs"
 
 if [ -x /home/administrator/Documents/appmana/node_modules/.bin/oxlint ]; then
   /home/administrator/Documents/appmana/node_modules/.bin/oxlint --deny-warnings \

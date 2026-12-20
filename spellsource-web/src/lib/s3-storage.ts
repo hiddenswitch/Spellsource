@@ -5,7 +5,7 @@ import {
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
 import { createHash } from "crypto";
-import { awsAccessKeyId, awsBucketName, awsSecretAccessKey } from "./config";
+import { getServerConfig } from "../server/config";
 
 export interface S3StorageEnv {
   endpointUrl?: string;
@@ -19,19 +19,12 @@ export function resolveS3Config(overrides?: S3StorageEnv): {
   clientConfig: S3ClientConfig;
   bucketName: string;
 } {
-  const endpointUrl =
-    (overrides?.endpointUrl ?? process.env.S3_ENDPOINT_URL ?? "").trim() || undefined;
-  const region = (overrides?.region ?? process.env.AWS_REGION ?? "us-west-2").trim();
-  const accessKeyId = overrides?.accessKeyId ?? process.env.AWS_ACCESS_KEY_ID ?? awsAccessKeyId;
-  const secretAccessKey =
-    overrides?.secretAccessKey ?? process.env.AWS_SECRET_ACCESS_KEY ?? awsSecretAccessKey;
-  const bucketName =
-    (
-      overrides?.bucketName ??
-      process.env.S3_ART_BUCKET ??
-      process.env.AWS_BUCKET_NAME ??
-      awsBucketName
-    ).trim() || "spellsource-art";
+  const { art } = getServerConfig().s3;
+  const endpointUrl = (overrides?.endpointUrl ?? art.endpointUrl ?? "").trim() || undefined;
+  const region = (overrides?.region ?? art.region).trim();
+  const accessKeyId = overrides?.accessKeyId ?? art.accessKeyId;
+  const secretAccessKey = overrides?.secretAccessKey ?? art.secretAccessKey;
+  const bucketName = (overrides?.bucketName ?? art.bucket).trim() || "spellsource-art";
 
   const clientConfig: S3ClientConfig = {
     region,
@@ -139,4 +132,90 @@ export async function storeContentAddressedArt(
     legacyKey,
     artUrl: `/art/${sha256}.png`,
   };
+}
+
+export interface ReadContentAddressedArtOptions {
+  verifyChecksum?: boolean;
+  includeLegacyKey?: boolean;
+  upstreamFirst?: boolean;
+  upstreamFallbackUrls?: string[];
+  upstreamTimeoutMs?: number;
+  ifNoneMatch?: string;
+}
+
+export type ReadContentAddressedArtResult =
+  | { status: "ok"; body: Buffer; contentType: string; source: "s3" | "upstream" }
+  | { status: "not-modified" };
+
+export async function readContentAddressedArt(
+  sha256: string,
+  options?: ReadContentAddressedArtOptions
+): Promise<ReadContentAddressedArtResult | null> {
+  const normalized = sha256.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalized)) {
+    return null;
+  }
+
+  const verify = (body: Buffer): boolean =>
+    !options?.verifyChecksum ||
+    createHash("sha256").update(body).digest("hex").toLowerCase() === normalized;
+
+  const tryUpstream = async (): Promise<ReadContentAddressedArtResult | null> => {
+    for (const url of options?.upstreamFallbackUrls ?? []) {
+      if (!url) continue;
+      try {
+        const resp = await fetch(url, {
+          headers: options?.ifNoneMatch ? { "If-None-Match": options.ifNoneMatch } : undefined,
+          ...(options?.upstreamTimeoutMs
+            ? { signal: AbortSignal.timeout(options.upstreamTimeoutMs) }
+            : {}),
+        });
+        if (resp.status === 304) {
+          return { status: "not-modified" };
+        }
+        if (resp.ok) {
+          const body = Buffer.from(await resp.arrayBuffer());
+          if (verify(body)) {
+            return {
+              status: "ok",
+              body,
+              contentType: resp.headers.get("content-type") || "image/png",
+              source: "upstream",
+            };
+          }
+        }
+      } catch {
+        // Continue to next candidate
+      }
+    }
+    return null;
+  };
+
+  const tryS3 = async (): Promise<ReadContentAddressedArtResult | null> => {
+    const keys = [
+      `sha256/${normalized}.png`,
+      ...(options?.includeLegacyKey ? [`images/generated/${normalized}`] : []),
+    ];
+    for (const key of keys) {
+      try {
+        const s3 = await getS3Object({ key });
+        if (verify(s3.body)) {
+          return {
+            status: "ok",
+            body: s3.body,
+            contentType: s3.contentType || "image/png",
+            source: "s3",
+          };
+        }
+      } catch {
+        // Continue to fallback
+      }
+    }
+    return null;
+  };
+
+  if (options?.upstreamFirst) {
+    return (await tryUpstream()) ?? (await tryS3());
+  }
+  return (await tryS3()) ?? (await tryUpstream());
 }

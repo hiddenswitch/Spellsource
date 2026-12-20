@@ -1,5 +1,6 @@
 import { decode, encode } from "next-auth/jwt";
 import type { NextApiResponse } from "next";
+import { getServerConfig } from "../config";
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 
 type Seat = {
@@ -21,8 +22,9 @@ function viewer(accessToken: string) {
 }
 
 function secret() {
-  if (!process.env.NEXTAUTH_SECRET) throw new Error("Match receipts require the configured session secret.");
-  return process.env.NEXTAUTH_SECRET;
+  const { sessionSecret } = getServerConfig().auth;
+  if (!sessionSecret) throw new Error("Match receipts require the configured session secret.");
+  return sessionSecret;
 }
 
 export async function matchCredentials(accessToken: string, seat: Seat) {

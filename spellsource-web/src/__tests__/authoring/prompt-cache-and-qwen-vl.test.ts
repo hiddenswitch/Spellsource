@@ -23,6 +23,35 @@ import {
   serializeCanonicalPromptPrefix,
 } from "../../server/authoring/tools";
 
+jest.mock("../../server/native-hand-worker", () =>
+  process.env.HAND_CARD_RENDERER_URL
+    ? jest.requireActual("../../server/native-hand-worker")
+    : {
+        requestHandPng: async (payload: string) => {
+          const sharpMod = require("sharp") as {
+            default?: typeof import("sharp");
+          } & ((input: Buffer) => import("sharp").Sharp);
+          const sharpFn =
+            (sharpMod.default as unknown as (input: Buffer) => import("sharp").Sharp) ??
+            sharpMod;
+          const parsed = JSON.parse(payload) as {
+            entity?: { name?: string; description?: string; baseManaCost?: number };
+          };
+          const title = (parsed.entity?.name ?? "Card").replace(/[<>&"']/g, "");
+          const desc = (parsed.entity?.description ?? "").replace(/[<>&"']/g, "");
+          const svg = Buffer.from(
+            `<svg width="408" height="632" xmlns="http://www.w3.org/2000/svg">
+              <rect width="408" height="632" rx="20" fill="#181c30" stroke="#fab982" stroke-width="6"/>
+              <rect x="28" y="310" width="352" height="58" rx="8" fill="#2a2442" stroke="#fab982" stroke-width="2"/>
+              <text x="204" y="348" font-family="DejaVu Sans, sans-serif" font-size="28" font-weight="bold" fill="#ffffff" text-anchor="middle">${title}</text>
+              <text x="204" y="430" font-family="DejaVu Sans, sans-serif" font-size="20" fill="#e9ecf8" text-anchor="middle">${desc}</text>
+            </svg>`
+          );
+          return sharpFn(svg).png().toBuffer();
+        },
+      }
+);
+
 jest.setTimeout(240_000);
 
 const offlineFetch = (async () => {
@@ -215,7 +244,7 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
           "--dtype",
           "bfloat16",
           "--max-model-len",
-          "16384",
+          "32768",
           "--gpu-memory-utilization",
           "0.45",
           "--enable-prefix-caching",
@@ -278,7 +307,7 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
           providerId: "vllm",
           modelId: "qwen3-vl-2b",
           baseURL: vllmBaseUrl,
-          contextTokens: 16384,
+          contextTokens: 32768,
         },
       ]),
     });

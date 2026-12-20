@@ -1,11 +1,9 @@
 import Document, { Html, Head, Main, NextScript } from "next/document";
-import { normalizeGaMeasurementId } from "../components/GoogleAnalytics";
+import { getServerConfig } from "../server/config";
 
 export default class SpellsourceDocument extends Document {
   render() {
-    const gaMeasurementId = normalizeGaMeasurementId(
-      process.env.GA_MEASUREMENT_ID || process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID
-    );
+    const { gaMeasurementId } = getServerConfig();
 
     return (
       <Html lang="en">

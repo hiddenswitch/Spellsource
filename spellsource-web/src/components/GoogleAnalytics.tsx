@@ -1,9 +1,13 @@
 import Script from "next/script";
 import { useRouter } from "next/router";
 import { useEffect, useState, type FunctionComponent } from "react";
+import {
+  GA_MEASUREMENT_ID_PATTERN,
+  normalizeGaMeasurementId,
+  resolvePublicGaMeasurementId,
+} from "../lib/public-config";
 
-export const GA_MEASUREMENT_ID_PATTERN =
-  /^(G-[A-Z0-9]{6,16}|GT-[A-Z0-9]{6,16}|AW-[0-9]{6,16})$/;
+export { GA_MEASUREMENT_ID_PATTERN, normalizeGaMeasurementId };
 
 export type SpellsourceEventParams = Record<
   string,
@@ -21,19 +25,6 @@ declare global {
   }
 }
 
-export function normalizeGaMeasurementId(
-  raw?: string | null
-): string | null {
-  if (typeof raw !== "string") {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (!trimmed || !GA_MEASUREMENT_ID_PATTERN.test(trimmed)) {
-    return null;
-  }
-  return trimmed;
-}
-
 export function resolveInitialGaMeasurementId(
   propId?: string | null
 ): string | null {
@@ -42,9 +33,7 @@ export function resolveInitialGaMeasurementId(
     return fromProp;
   }
 
-  const fromEnv = normalizeGaMeasurementId(
-    process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || process.env.GA_MEASUREMENT_ID
-  );
+  const fromEnv = resolvePublicGaMeasurementId();
   if (fromEnv) {
     return fromEnv;
   }

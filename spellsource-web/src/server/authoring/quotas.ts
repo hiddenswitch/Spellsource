@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
-import Redis from "ioredis";
-import { redisUri } from "../../lib/config";
+import type Redis from "ioredis";
+import { getOptionalRedisClient } from "../../lib/redis-client";
+import { getServerConfig } from "../config";
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 
 export type QuotaResourceKind = "LLM_STREAM" | "BULK_RECODE" | "ART_JOB";
@@ -92,21 +93,23 @@ export class AuthoringQuotaManager {
   private async getRedis(): Promise<Redis | null> {
     if (this.redisDisabled) return null;
     if (this.redis) return this.redis;
-    const url = (process.env.REDIS_URL ?? process.env.REDIS_URI ?? redisUri ?? "").trim();
-    if (!url || process.env.NODE_ENV === "test") {
+    const client = getOptionalRedisClient("quota");
+    if (!client) {
       this.redisDisabled = true;
       return null;
     }
-    const client = new Redis(url, {
-      maxRetriesPerRequest: 1,
-      connectTimeout: 1500,
-      lazyConnect: true,
-    });
-    this.redis = client.connect().then(() => client, () => {
-      client.disconnect();
-      this.redisDisabled = true;
-      return null;
-    });
+    if (client.status === "ready" || client.status === "connecting" || client.status === "connect") {
+      this.redis = Promise.resolve(client);
+      return this.redis;
+    }
+    this.redis = client.connect().then(
+      () => client,
+      () => {
+        client.disconnect();
+        this.redisDisabled = true;
+        return null;
+      }
+    );
     return this.redis;
   }
 
@@ -260,8 +263,7 @@ export class AuthoringQuotaManager {
         });
     }
 
-    const lagoApiUrl = process.env.LAGO_API_URL?.trim();
-    const lagoApiKey = process.env.LAGO_API_KEY?.trim();
+    const { lagoApiUrl, lagoApiKey } = getServerConfig().authoring.billing;
     if (lagoApiUrl && lagoApiKey) {
       await fetch(`${lagoApiUrl.replace(/\/+$/, "")}/api/v1/events`, {
         method: "POST",

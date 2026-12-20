@@ -1,7 +1,9 @@
+import { SpanKind } from "@opentelemetry/api";
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
+import { runWithChildSpan } from "../telemetry/tracing";
 import {
   checkGraph,
   completeGraph,
@@ -15,12 +17,11 @@ import {
   type ComfyOutput,
 } from "../../lib/comfy-graph";
 import { getPrompt } from "../../lib/art-prompt";
+import { formatComfyReferenceDataUrl } from "../../lib/art-reference";
 import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
 import { followComfy, readComfyImage, submitComfyGraph, waitForComfy, WORKSHOP_ART_TIMEOUT_MS, type ComfyRequestOptions } from "../comfy-client";
 import { resolveSpellsourceSkillsDir } from "../mastra/skills-catalog";
 
-const SPRITE_PIXELS = 512;
-const REFERENCE_PIXELS = 2048;
 const GRAPH_BYTES = 256 * 1024;
 
 const WORKFLOWS = {
@@ -146,14 +147,11 @@ export function inspectComfy(catalogue: ComfyCatalogue, raw: z.input<typeof insp
 
 /** Sprites are enlarged on a flat matte so each art pixel stays an 8x8 block. Other pictures keep their size. */
 export async function comfyReference(bytes: Buffer, sprite: boolean): Promise<string> {
-  const image = sharp(bytes, { limitInputPixels: 16_777_216 }).rotate();
-  const { width = 0, height = 0 } = await sharp(bytes, { limitInputPixels: 16_777_216 }).metadata();
-  const enlarge = sprite && width <= SPRITE_PIXELS && height <= SPRITE_PIXELS;
-  const png = await (enlarge
-    ? image.flatten({ background: "#ff00ff" }).resize(width * 8, height * 8, { kernel: "nearest" })
-    : image.flatten({ background: "#898589" }).resize({ width: REFERENCE_PIXELS, height: REFERENCE_PIXELS, fit: "inside", withoutEnlargement: true })
-  ).png().toBuffer();
-  return "data:image/png;base64," + png.toString("base64");
+  return formatComfyReferenceDataUrl(bytes, {
+    sprite,
+    matteRole: sprite ? "prop" : "style",
+    autoOrient: true,
+  });
 }
 
 export interface ComfyPicture {
@@ -176,34 +174,46 @@ export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalo
 }
 
 export async function runComfyGraph(graph: ComfyGraph, images: Record<string, string>, outputs: ComfyOutput[], options: ComfyRequestOptions = {}) {
-  try {
-    const complete = completeGraph(graph, images, outputs);
-    const id = await submitComfyGraph(complete, options);
-    const unfollow = followComfy(id, complete, options);
-    const results = await waitForComfy(id, Date.now() + WORKSHOP_ART_TIMEOUT_MS, options).finally(unfollow);
-    options.onProgress?.({ stage: "saving", promptId: id });
-    const pictures: ComfyPicture[] = [];
-    const texts: string[] = [];
-    for (const [index, { kind, node }] of outputs.entries()) {
-      const result = results[SERVER_NODE + index];
-      if (kind === "text") {
-        const text = result?.text;
-        texts.push(String(Array.isArray(text) ? text[0] : text ?? ""));
-        continue;
-      }
-      if (!result?.images?.length) throw new Error(`Output ${node} returned no picture.`);
-      const reports = pixelReports(results[SERVER_NODE + index + "_report"]);
-      for (const [position, file] of result.images.entries()) {
-        const bytes = await readComfyImage(file, options);
-        const picture = sharp(bytes);
-        const { width = 0, height = 0 } = await picture.metadata();
-        pictures.push({ kind, bytes, width, height, rankScore: reports[position]?.rank_score,
-          ...(kind === "pixel_art" && graph[node].inputs.background_source !== "none" && (await picture.stats()).isOpaque ? { opaque: true } : {}) });
+  return runWithChildSpan(
+    "comfy.job",
+    {
+      kind: SpanKind.CLIENT,
+      attributes: {
+        "comfy.output_count": outputs.length,
+      },
+    },
+    async (span) => {
+      try {
+        const complete = completeGraph(graph, images, outputs);
+        const id = await submitComfyGraph(complete, options);
+        span.setAttribute("comfy.prompt_id", id);
+        const unfollow = followComfy(id, complete, options);
+        const results = await waitForComfy(id, Date.now() + WORKSHOP_ART_TIMEOUT_MS, options).finally(unfollow);
+        options.onProgress?.({ stage: "saving", promptId: id });
+        const pictures: ComfyPicture[] = [];
+        const texts: string[] = [];
+        for (const [index, { kind, node }] of outputs.entries()) {
+          const result = results[SERVER_NODE + index];
+          if (kind === "text") {
+            const text = result?.text;
+            texts.push(String(Array.isArray(text) ? text[0] : text ?? ""));
+            continue;
+          }
+          if (!result?.images?.length) throw new Error(`Output ${node} returned no picture.`);
+          const reports = pixelReports(results[SERVER_NODE + index + "_report"]);
+          for (const [position, file] of result.images.entries()) {
+            const bytes = await readComfyImage(file, options);
+            const picture = sharp(bytes);
+            const { width = 0, height = 0 } = await picture.metadata();
+            pictures.push({ kind, bytes, width, height, rankScore: reports[position]?.rank_score,
+              ...(kind === "pixel_art" && graph[node].inputs.background_source !== "none" && (await picture.stats()).isOpaque ? { opaque: true } : {}) });
+          }
+        }
+        return { id, pictures, texts };
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        throw sanitizeWorkshopToolError(error, "run_comfy_workflow");
       }
     }
-    return { id, pictures, texts };
-  } catch (error) {
-    options.signal?.throwIfAborted();
-    throw sanitizeWorkshopToolError(error, "run_comfy_workflow");
-  }
+  );
 }

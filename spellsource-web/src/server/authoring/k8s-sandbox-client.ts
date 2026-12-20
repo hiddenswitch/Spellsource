@@ -26,31 +26,18 @@ import {
   type AuthoringScriptLanguage,
   type CompiledScriptArtifactEnvelope,
 } from "./core/script-authoring";
+import { type Span, SpanKind } from "@opentelemetry/api";
+import {
+  getServerConfig,
+  resolveAuthoringSandboxNamespace,
+  resolveAuthoringSandboxTemplate,
+} from "../config";
+import { ENDUSER_ID_ATTR, runWithChildSpan } from "../telemetry/tracing";
 
 export const DEFAULT_AUTHORING_SANDBOX_NAMESPACE = "spellsource-users";
 
-const RESERVED_SYSTEM_NAMESPACES = new Set([
-  "default",
-  "kube-system",
-  "kube-public",
-  "kube-node-lease",
-  "spellsource",
-  "appmana",
-  "flux-system",
-  "agent-sandbox-system",
-]);
-
 export function authoringSandboxNamespace(): string {
-  const name = (
-    process.env.AUTHORING_SANDBOX_NAMESPACE?.trim() || DEFAULT_AUTHORING_SANDBOX_NAMESPACE
-  );
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) {
-    throw new Error("Authoring sandbox namespace must be a valid DNS label.");
-  }
-  if (RESERVED_SYSTEM_NAMESPACES.has(name)) {
-    throw new Error(`Refusing to run authoring sandboxes in reserved namespace ${name}.`);
-  }
-  return name;
+  return resolveAuthoringSandboxNamespace();
 }
 
 export function sandboxOwnerHash(userSub: string): string {
@@ -72,8 +59,7 @@ export const JAVA_WORKSPACE_MOUNT_PATH = "/opt/spellsource-java";
 export const JAVA_WORKSPACE_CHECKOUT_MOUNT_PATH = "/workspace/spellsource";
 
 export function javaWorkspaceImageVolume(env: NodeJS.ProcessEnv = process.env): string | null {
-  const configured = env.JAVA_WORKSPACE_IMAGE_VOLUME?.trim();
-  return configured ? configured : null;
+  return getServerConfig(env).authoring.sandbox.javaWorkspaceImageVolume;
 }
 
 export interface JavaWorkspaceImageVolumeSpec {
@@ -172,18 +158,7 @@ export function applyJavaWorkspaceImageVolumeToPodSpec<
 }
 
 export function authoringSandboxTemplate(env: NodeJS.ProcessEnv = process.env) {
-  const configured = env.AUTHORING_SANDBOX_TEMPLATE?.trim();
-  if (
-    configured &&
-    !["spellsource-authoring-sandbox", "spellsource-authoring-sandbox-files"].includes(configured)
-  ) {
-    return configured;
-  }
-  const javaTemplate = env.AUTHORING_JAVA_WORKSPACE_TEMPLATE?.trim();
-  if (javaTemplate && javaWorkspaceImageVolume(env)) {
-    return javaTemplate;
-  }
-  return "spellsource-authoring-sandbox-workspace";
+  return resolveAuthoringSandboxTemplate(env);
 }
 
 export function projectWorkspaceId(userSub: string, projectId: string): string {
@@ -301,27 +276,28 @@ export class KubernetesAuthoringSandboxClient {
   }
 
   public isKubernetesMode(): boolean {
+    const cfg = getServerConfig();
+    const { k8sApi, requireKubernetes } = cfg.authoring.sandbox;
     return (
-      Boolean(process.env.KUBERNETES_SERVICE_HOST) ||
-      Boolean(process.env.K8S_API_SERVER_URL && process.env.K8S_CONTROLLER_BEARER_TOKEN) ||
-      process.env.AUTHORING_REQUIRE_K8S_SANDBOX === "true"
+      cfg.inKubernetesCluster ||
+      Boolean(k8sApi.url && k8sApi.bearerToken) ||
+      requireKubernetes
     );
   }
 
   private getApiServerOrigin(): string {
-    if (process.env.K8S_API_SERVER_URL) {
-      return process.env.K8S_API_SERVER_URL.replace(/\/+$/, "");
+    const { k8sApi } = getServerConfig().authoring.sandbox;
+    if (k8sApi.url) {
+      return k8sApi.url.replace(/\/+$/, "");
     }
-    const host = process.env.KUBERNETES_SERVICE_HOST;
-    const port = process.env.KUBERNETES_SERVICE_PORT || "443";
-    if (!host) {
+    if (!k8sApi.serviceHost) {
       throw new Error("KUBERNETES_SERVICE_HOST is not set.");
     }
-    return `https://${host}:${port}`;
+    return `https://${k8sApi.serviceHost}:${k8sApi.servicePort}`;
   }
 
   private getCaCert(): Buffer | undefined {
-    const caPath = process.env.K8S_CA_CERT_PATH?.trim() || CONTROLLER_CA_CERT_PATH;
+    const caPath = getServerConfig().authoring.sandbox.k8sApi.caCertPath || CONTROLLER_CA_CERT_PATH;
     try {
       if (fs.existsSync(caPath)) {
         return fs.readFileSync(caPath);
@@ -334,7 +310,7 @@ export class KubernetesAuthoringSandboxClient {
 
   private getSandboxClientBearerToken(): string {
     return (
-      process.env.K8S_CONTROLLER_BEARER_TOKEN ??
+      getServerConfig().authoring.sandbox.k8sApi.bearerToken ??
       fs.readFileSync(CONTROLLER_SA_TOKEN_PATH, "utf8").trim()
     );
   }
@@ -443,7 +419,58 @@ export class KubernetesAuthoringSandboxClient {
     throw new Error(`Project sandbox ${namespace}/${sandboxName} did not become ready within two minutes.`);
   }
 
+  private traceSandboxExec<T>(
+    operation: string,
+    extraAttributes: Record<string, string | number | boolean | undefined>,
+    fn: (span: Span) => Promise<T>
+  ): Promise<T> {
+    return runWithChildSpan(
+      "sandbox.exec",
+      {
+        kind: SpanKind.CLIENT,
+        attributes: {
+          [ENDUSER_ID_ATTR]: this.userSub,
+          "spellsource.project_id": this.projectId,
+          "sandbox.claim_name": projectSandboxName(this.userSub, this.projectId),
+          "sandbox.operation": operation,
+          ...extraAttributes,
+        },
+      },
+      fn
+    );
+  }
+
   private async execInSandboxPod(
+    namespace: string,
+    podName: string,
+    tenantToken: string,
+    cmd: string[],
+    stdinLine: string,
+    timeoutMs = 30_000
+  ): Promise<string> {
+    return this.traceSandboxExec(
+      "pods/exec",
+      {
+        "sandbox.namespace": namespace,
+        "sandbox.pod_name": podName,
+        "sandbox.command": cmd[0] ?? "",
+      },
+      async (span) => {
+        const out = await this.execInSandboxPodRaw(
+          namespace,
+          podName,
+          tenantToken,
+          cmd,
+          stdinLine,
+          timeoutMs
+        );
+        span.setAttribute("sandbox.exit_status", "OK");
+        return out;
+      }
+    );
+  }
+
+  private async execInSandboxPodRaw(
     namespace: string,
     podName: string,
     tenantToken: string,
@@ -587,10 +614,7 @@ export class KubernetesAuthoringSandboxClient {
   private async resolveSandboxDaemonSender(): Promise<
     ((jsonLinePayload: string) => Promise<string>) | null
   > {
-    const localSocketPath =
-      process.env.SANDBOX_SOCKET_PATH?.trim() ||
-      process.env.AUTHORING_SANDBOX_UNIX_SOCKET?.trim() ||
-      "";
+    const localSocketPath = getServerConfig().authoring.sandbox.localUnixSocketPath;
     const hasLocalDaemonSocket =
       !this.isKubernetesMode() && Boolean(localSocketPath) && fs.existsSync(localSocketPath);
 
@@ -634,6 +658,26 @@ export class KubernetesAuthoringSandboxClient {
   }
 
   async validateAndTestCards(params: {
+    cardsMap: CardsMap;
+    testsMap?: TestsMap;
+    fuzzGames?: number;
+  }): Promise<SandboxValidationReport> {
+    return this.traceSandboxExec(
+      "validateAndTestCards",
+      {
+        "sandbox.card_count": Object.keys(params.cardsMap ?? {}).length,
+        "sandbox.test_count": Object.keys(params.testsMap ?? {}).length,
+      },
+      async (span) => {
+        const report = await this.validateAndTestCardsImpl(params);
+        span.setAttribute("sandbox.exit_status", report.status);
+        span.setAttribute("sandbox.backend", report.sandboxBackend);
+        return report;
+      }
+    );
+  }
+
+  private async validateAndTestCardsImpl(params: {
     cardsMap: CardsMap;
     testsMap?: TestsMap;
     fuzzGames?: number;
@@ -845,6 +889,31 @@ export class KubernetesAuthoringSandboxClient {
   }
 
   async compileCustomSpellExperiment(params: {
+    cardsMap?: CardsMap;
+    language?: "JAVA" | "GROOVY";
+    spellClassName: string;
+    spellSource: string;
+    testLanguage?: "JAVA" | "GROOVY";
+    testSource?: string;
+    testName?: string;
+    timeoutMs?: number;
+  }): Promise<CustomSpellExperimentResult> {
+    return this.traceSandboxExec(
+      "compileCustomSpellExperiment",
+      {
+        "sandbox.spell_class": params.spellClassName,
+        "sandbox.language": (params.language ?? "JAVA").toUpperCase(),
+      },
+      async (span) => {
+        const result = await this.compileCustomSpellExperimentImpl(params);
+        span.setAttribute("sandbox.exit_status", result.status);
+        span.setAttribute("sandbox.backend", result.sandboxBackend);
+        return result;
+      }
+    );
+  }
+
+  private async compileCustomSpellExperimentImpl(params: {
     cardsMap?: CardsMap;
     language?: "JAVA" | "GROOVY";
     spellClassName: string;
@@ -1095,6 +1164,20 @@ export class KubernetesAuthoringSandboxClient {
   }
 
   async callInPodArtMcpTool<T = Record<string, unknown>>(
+    call: McpArtToolCallParams
+  ): Promise<T> {
+    return this.traceSandboxExec(
+      "callInPodArtMcpTool",
+      { "sandbox.mcp_tool": call.toolName },
+      async (span) => {
+        const out = await this.callInPodArtMcpToolImpl<T>(call);
+        span.setAttribute("sandbox.exit_status", "OK");
+        return out;
+      }
+    );
+  }
+
+  private async callInPodArtMcpToolImpl<T = Record<string, unknown>>(
     call: McpArtToolCallParams
   ): Promise<T> {
     if (this.isKubernetesMode()) {

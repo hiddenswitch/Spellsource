@@ -3,6 +3,7 @@ import { AssumeRoleWithWebIdentityCommand, STSClient } from "@aws-sdk/nested-cli
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { uploadDocumentTypes, uploadLimit, uploadNamePattern, userSubjectPattern } from "../../lib/authoring-uploads";
+import { getServerConfig } from "../config";
 
 export class UserFilesError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
@@ -10,11 +11,9 @@ export class UserFilesError extends Error {
 
 export function userUploadStore(userSub: string, accessToken: string) {
   if (!userSubjectPattern.test(userSub) || !accessToken) throw new UserFilesError(401, "Sign in to use attachments.");
-  const bucket = process.env.AUTHORING_FILES_BUCKET || "spellsource-authoring-files";
-  const endpoint = process.env.AUTHORING_FILES_ENDPOINT || process.env.S3_ENDPOINT_URL;
+  const { bucket, endpointUrl: endpoint, region } = getServerConfig().s3.authoringFiles;
   if (!endpoint) throw new UserFilesError(503, "Attachment storage is unavailable.");
   const home = `users/${userSub}/`;
-  const region = "us-east-1";
   const client = new S3Client({
     endpoint, region, forcePathStyle: true, maxAttempts: 2,
     credentials: async () => {

@@ -1,9 +1,11 @@
-import { recordWorkshopMatchSpan } from "./workshop-match-trace";
+import { SpanKind, TraceFlags, trace as otelTrace } from "@opentelemetry/api";
+import { recordWorkshopMatchSpan, workshopMatchTraceId } from "./workshop-match-trace";
 import { allocateArtVariationBadges } from "./stream-buffer";
 import { pngDimensions } from "../../lib/png-dimensions";
 import { randomUUID } from "crypto";
-import {getPublicCatalogue} from "../public-catalogue-card";
-import { graphqlHost } from "../../lib/config";
+import { getPublicCatalogue } from "../public-catalogue-card";
+import { getServerConfig } from "../config";
+import { injectActiveTraceHeaders, runWithChildSpan } from "../telemetry/tracing";
 import type {
   ArtVariationBadgeEntry,
   AuthoringCardDesc,
@@ -572,15 +574,43 @@ export class AuthoringGraphQLDataClient {
       throw new Error("AuthoringGraphQLDataClient requires an authenticated userSub.");
     }
     this.auth = auth;
-    this.endpoint = options?.endpoint ?? `${graphqlHost.replace(/\/+$/, "")}/graphql`;
+    this.endpoint =
+      options?.endpoint ?? `${getServerConfig().graphqlHost.replace(/\/+$/, "")}/graphql`;
     this.fetchImpl = options?.fetchImpl ?? fetch;
   }
 
-  private canFallbackOffline(error: unknown): boolean {
-    if (process.env.KUBERNETES_SERVICE_HOST) {
-      return false;
+  private annotateActiveMatchSpan(
+    sessionId: string | undefined,
+    gameId?: string | number | null
+  ): void {
+    const span = otelTrace.getActiveSpan();
+    if (!span || !sessionId) return;
+    span.setAttribute("spellsource.session.id", sessionId);
+    if (gameId !== undefined && gameId !== null && String(gameId) !== "") {
+      span.setAttribute("spellsource.game_id", String(gameId));
     }
-    if (process.env.AUTHORING_REQUIRE_GRAPHQL === "true") {
+    try {
+      const linkedTraceId = workshopMatchTraceId(sessionId);
+      const spanWithAddLink = span as unknown as {
+        addLink?: (link: {
+          context: { traceId: string; spanId: string; traceFlags: number; isRemote: boolean };
+        }) => void;
+      };
+      spanWithAddLink.addLink?.({
+        context: {
+          traceId: linkedTraceId,
+          spanId: "0000000000000001",
+          traceFlags: TraceFlags.SAMPLED,
+          isRemote: true,
+        },
+      });
+    } catch {
+      // Non-UUID local fallback session IDs skip trace linking
+    }
+  }
+
+  private canFallbackOffline(error: unknown): boolean {
+    if (getServerConfig().auth.requireGraphql) {
       return false;
     }
     const msg = error instanceof Error ? error.message : String(error);
@@ -592,44 +622,67 @@ export class AuthoringGraphQLDataClient {
     variables?: Record<string, unknown>,
     allowAnonymous = false
   ): Promise<TData> {
-    if (!allowAnonymous && !this.auth.accessToken && process.env.KUBERNETES_SERVICE_HOST) {
+    if (!allowAnonymous && !this.auth.accessToken && getServerConfig().inKubernetesCluster) {
       throw new Error("Missing Keycloak Bearer accessToken for RLS-enforced GraphQL operation.");
     }
 
-    const response = await this.fetchImpl(this.endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(this.auth.accessToken ? { Authorization: `Bearer ${this.auth.accessToken}` } : {}),
+    const opMatch = /(?:^|\s)(query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(
+      query
+    );
+    const opKind = opMatch?.[1] ?? "query";
+    const opName = opMatch?.[2] ?? "Anonymous";
+
+    return runWithChildSpan(
+      `GraphQL ${opName}`,
+      {
+        kind: SpanKind.CLIENT,
+        attributes: {
+          "graphql.operation.type": opKind,
+          "graphql.operation.name": opName,
+        },
       },
-      body: JSON.stringify({
-        query,
-        variables: sanitizePgJson(variables ?? {}),
-      }),
-    });
+      async (span) => {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          ...(this.auth.accessToken ? { Authorization: `Bearer ${this.auth.accessToken}` } : {}),
+        };
+        injectActiveTraceHeaders(headers);
 
-    if (!response.ok) {
-      throw new Error(`GraphQL HTTP ${response.status}: ${await response.text()}`);
-    }
+        const response = await this.fetchImpl(this.endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            query,
+            variables: sanitizePgJson(variables ?? {}),
+          }),
+        });
 
-    const json = (await response.json()) as {
-      data?: TData;
-      errors?: { message: string; extensions?: Record<string, unknown> }[];
-    };
+        span.setAttribute("http.response.status_code", response.status);
 
-    if (json.errors && json.errors.length > 0) {
-      const combined = json.errors.map((e) => e.message).join("; ");
-      if (/Cannot query field|Unknown type/i.test(combined)) {
-        throw new Error(`GraphQL authoring schema not available: ${combined}`);
+        if (!response.ok) {
+          throw new Error(`GraphQL HTTP ${response.status}: ${await response.text()}`);
+        }
+
+        const json = (await response.json()) as {
+          data?: TData;
+          errors?: { message: string; extensions?: Record<string, unknown> }[];
+        };
+
+        if (json.errors && json.errors.length > 0) {
+          const combined = json.errors.map((e) => e.message).join("; ");
+          if (/Cannot query field|Unknown type/i.test(combined)) {
+            throw new Error(`GraphQL authoring schema not available: ${combined}`);
+          }
+          throw new Error(combined);
+        }
+
+        if (!json.data) {
+          throw new Error("Empty GraphQL data payload");
+        }
+
+        return json.data;
       }
-      throw new Error(combined);
-    }
-
-    if (!json.data) {
-      throw new Error("Empty GraphQL data payload");
-    }
-
-    return json.data;
+    );
   }
 
   async listProjects(): Promise<AuthoringProject[]> {
@@ -1805,6 +1858,7 @@ export class AuthoringGraphQLDataClient {
         }
       );
       const res = data.startAuthoringMatch;
+      this.annotateActiveMatchSpan(res.sessionId, res.gameId);
       void recordWorkshopMatchSpan(res.sessionId, "workshop.match.start", callStarted);
       return {
         id: res.sessionId ?? randomUUID(),
@@ -2057,6 +2111,10 @@ export class AuthoringGraphQLDataClient {
         }`,
         { input: steerInput }
       );
+      this.annotateActiveMatchSpan(
+        data.steerAuthoringMatch.sessionId,
+        data.steerAuthoringMatch.gameId
+      );
       void recordWorkshopMatchSpan(data.steerAuthoringMatch.sessionId, "workshop.match.steer", callStarted);
       return {
         ok: data.steerAuthoringMatch.applied,
@@ -2248,6 +2306,7 @@ export class AuthoringGraphQLDataClient {
           }
         );
         const s = data.saveAuthoringSnapshot;
+        this.annotateActiveMatchSpan(params.sessionId);
         void recordWorkshopMatchSpan(params.sessionId, "workshop.match.snapshot", callStarted);
         return {
           sourceSessionId: params.sessionId,
@@ -2852,6 +2911,10 @@ ${PLAYABLE_MATCH_FIELDS}
           actionIndex: params.actionIndex,
         },
         true
+      );
+      this.annotateActiveMatchSpan(
+        data.playAuthoringMatchAction.sessionId,
+        data.playAuthoringMatchAction.gameId
       );
       void recordWorkshopMatchSpan(data.playAuthoringMatchAction.sessionId, "workshop.match.action", callStarted);
       return {

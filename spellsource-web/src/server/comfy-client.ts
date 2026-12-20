@@ -1,6 +1,10 @@
-import {comfyHeaders} from "./comfy-identity";
-import { comfyUrl } from "../lib/config";
+import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
+import { suppressTracing } from "@opentelemetry/core";
+import { comfyHeaders } from "./comfy-identity";
+import { getServerConfig } from "./config";
+import { injectActiveTraceHeaders } from "./telemetry/tracing";
 import type { ArtProgress } from "../lib/authoring-chat-stream";
+import { isTransientNetworkError } from "../lib/authoring-error-display";
 import type { ComfyCatalogue, ComfyGraph } from "../lib/comfy-graph";
 
 // A cold worker can spend over 30 minutes queued and loading model weights.
@@ -33,23 +37,12 @@ function rejection(body: { node_errors?: NodeErrors; extra_info?: { node_errors?
   return lines.length ? lines.slice(0, 12).join("\n") : "ComfyUI rejected the workflow.";
 }
 
-function errorCode(error: unknown): string | undefined {
-  const cause = (error as { cause?: { code?: string } } | null)?.cause;
-  return cause?.code ?? (typeof (error as { code?: unknown } | null)?.code === "string" ? (error as { code: string }).code : undefined);
-}
-
 function preAcceptFailure(error: unknown): boolean {
-  const code = errorCode(error);
-  return code === "UND_ERR_CONNECT_TIMEOUT" || code === "ECONNREFUSED";
+  return isTransientNetworkError(error, { preAcceptOnly: true });
 }
 
 function transientReadFailure(error: unknown, callerSignal?: AbortSignal): boolean {
-  if (callerSignal?.aborted) return false;
-  if (preAcceptFailure(error)) return true;
-  const code = errorCode(error);
-  if (code === "ECONNRESET" || code === "UND_ERR_SOCKET" || code === "ETIMEDOUT") return true;
-  const err = error as { name?: string; code?: number } | null;
-  return err?.name === "TimeoutError" || err?.code === 23;
+  return isTransientNetworkError(error, { callerSignal });
 }
 
 export class ArtOffline extends Error {
@@ -59,21 +52,23 @@ export class ArtOffline extends Error {
 // /health checks the upstream ComfyUI frontend too. Wait for readiness without
 // submitting graphs, fetching private outputs or holding a stale credential.
 async function waitForGateway(signal?: AbortSignal) {
-  const deadline = Date.now() + 180_000;
-  while (Date.now() < deadline) {
-    await pause(5_000, signal);
-    try {
-      const probe = AbortSignal.timeout(4_000);
-      const response = await fetch(comfyUrl + "/health", {
-        redirect: "error", cache: "no-store", signal: signal ? AbortSignal.any([signal, probe]) : probe,
-      });
-      await response.body?.cancel();
-      if (response.ok) return;
-    } catch {
-      signal?.throwIfAborted();
+  return otelContext.with(suppressTracing(otelContext.active()), async () => {
+    const deadline = Date.now() + 180_000;
+    while (Date.now() < deadline) {
+      await pause(5_000, signal);
+      try {
+        const probe = AbortSignal.timeout(4_000);
+        const response = await fetch(getServerConfig().comfy.url + "/health", {
+          redirect: "error", cache: "no-store", signal: signal ? AbortSignal.any([signal, probe]) : probe,
+        });
+        await response.body?.cancel();
+        if (response.ok) return;
+      } catch {
+        signal?.throwIfAborted();
+      }
     }
-  }
-  throw new ArtOffline();
+    throw new ArtOffline();
+  });
 }
 
 // For POST, only retry failures confirmed before upstream accepted the graph
@@ -85,10 +80,16 @@ async function artRequest(path: string, options: ComfyRequestOptions, init: Requ
   const maxRetries = isPost ? 2 : 3;
   for (let attempt = 0; ; attempt++) {
     options.signal?.throwIfAborted();
-    const headers = { ...init.headers, ...await comfyHeaders(options.accessToken) };
+    const headers: Record<string, string> = {
+      ...(init.headers as Record<string, string> | undefined),
+      ...(await comfyHeaders(options.accessToken)),
+    };
+    if (isPost || path.startsWith("/view")) {
+      injectActiveTraceHeaders(headers);
+    }
     try {
       const signal = AbortSignal.timeout(path === "/object_info" ? CATALOGUE_REQUEST_MS : REQUEST_MS);
-      const response = await fetch(comfyUrl + path, {
+      const response = await fetch(getServerConfig().comfy.url + path, {
         ...init, headers, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
       });
       const retryableStatus = isPost ? response.status === 503 : [502, 503, 504].includes(response.status);
@@ -121,6 +122,7 @@ export async function submitComfyGraph(graph: ComfyGraph, options: ComfyRequestO
   if (response.status !== 202) throw new Error(`ComfyUI rejected the workflow (HTTP ${response.status})`);
   const id: unknown = (await response.json()).prompt_id;
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid ComfyUI prompt ID");
+  otelTrace.getActiveSpan()?.setAttribute("comfy.prompt_id", id);
   options.onProgress?.({ stage: "waiting", promptId: id });
   return id;
 }
@@ -132,8 +134,12 @@ export async function cancelComfyPrompt(
 ): Promise<boolean> {
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) return false;
   try {
-    const headers = { Accept: "application/json", ...(await comfyHeaders(options.accessToken)) };
-    const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}`, {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...(await comfyHeaders(options.accessToken)),
+    };
+    injectActiveTraceHeaders(headers);
+    const response = await fetch(`${getServerConfig().comfy.url}/api/v1/prompts/${id}`, {
       method: "DELETE",
       headers,
       redirect: "error",
@@ -148,27 +154,45 @@ export async function cancelComfyPrompt(
 
 /** The outputs of a finished graph, or undefined while it waits or runs. */
 export async function readComfyOutputs(id: string, options: ComfyRequestOptions = {}): Promise<ComfyOutputs | undefined> {
-  const response = await artRequest(`/api/v1/prompts/${id}`, options);
-  if (response.status === 204) return undefined;
-  if (response.status === 404) throw new ComfyRejection("Art request expired");
-  if (response.status === 500) throw new ComfyRejection("ComfyUI could not render this request");
-  if (!response.ok) throw new Error(`Art status service returned ${response.status}`);
-  return response.json();
+  return otelContext.with(suppressTracing(otelContext.active()), async () => {
+    const response = await artRequest(`/api/v1/prompts/${id}`, options);
+    if (response.status === 204) return undefined;
+    if (response.status === 404) throw new ComfyRejection("Art request expired");
+    if (response.status === 500) throw new ComfyRejection("ComfyUI could not render this request");
+    if (!response.ok) throw new Error(`Art status service returned ${response.status}`);
+    return response.json();
+  });
 }
 
-export async function waitForComfy(id: string, deadline: number, options: ComfyRequestOptions = {}): Promise<ComfyOutputs> {
+export async function withComfyPromptAbortCancel<T>(
+  id: string,
+  options: Pick<ComfyRequestOptions, "accessToken" | "signal">,
+  run: () => Promise<T>
+): Promise<T> {
+  if (!options.signal) {
+    return run();
+  }
   let cancelSent = false;
   const sendCancel = () => {
     if (cancelSent) return;
     cancelSent = true;
     void cancelComfyPrompt(id, { accessToken: options.accessToken });
   };
-  if (options.signal?.aborted) {
+  if (options.signal.aborted) {
     sendCancel();
     options.signal.throwIfAborted();
   }
-  options.signal?.addEventListener("abort", sendCancel, { once: true });
+  options.signal.addEventListener("abort", sendCancel, { once: true });
   try {
+    return await run();
+  } finally {
+    options.signal.removeEventListener("abort", sendCancel);
+    if (options.signal.aborted) sendCancel();
+  }
+}
+
+export async function waitForComfy(id: string, deadline: number, options: ComfyRequestOptions = {}): Promise<ComfyOutputs> {
+  return withComfyPromptAbortCancel(id, options, async () => {
     while (Date.now() < deadline) {
       options.signal?.throwIfAborted();
       const outputs = await readComfyOutputs(id, options);
@@ -176,10 +200,7 @@ export async function waitForComfy(id: string, deadline: number, options: ComfyR
       await pause(POLL_MS, options.signal);
     }
     throw new Error("Timed out waiting for generated art");
-  } finally {
-    options.signal?.removeEventListener("abort", sendCancel);
-    if (options.signal?.aborted) sendCancel();
-  }
+  });
 }
 
 interface NodeProgress { value: number; max: number; state: "running" | "finished" | "error"; real_node_id?: string }
@@ -220,10 +241,10 @@ export function followComfy(id: string, graph: ComfyGraph, options: ComfyRequest
     onProgress(next);
   };
   report({ stage: "waiting" });
-  void (async () => {
+  void otelContext.with(suppressTracing(otelContext.active()), async () => {
     while (!signal.aborted) {
       try {
-        const response = await fetch(`${comfyUrl}/api/v1/prompts/${id}/events`, { redirect:"error", headers: await comfyHeaders(options.accessToken), signal });
+        const response = await fetch(`${getServerConfig().comfy.url}/api/v1/prompts/${id}/events`, { redirect:"error", headers: await comfyHeaders(options.accessToken), signal });
         if (response.status === 404) return;
         if (response.ok && response.body) for await (const { event, data } of serverEvents(response.body)) {
           if (event === "execution_start") report({ stage: "loading" });
@@ -235,7 +256,7 @@ export function followComfy(id: string, graph: ComfyGraph, options: ComfyRequest
       }
       await pause(POLL_MS, signal).catch(() => undefined);
     }
-  })();
+  });
   return () => stop.abort();
 }
 
@@ -284,7 +305,7 @@ async function readCatalogue(options: ComfyRequestOptions, attempts = 3): Promis
 
 /** The nodes, inputs and model names the running ComfyUI accepts. An unreachable ComfyUI leaves the last list in use. */
 export function comfyCatalogue(options: ComfyRequestOptions = {}): Promise<ComfyCatalogue> {
-  if (options.accessToken || process.env.COMFY_AUTH_MODE) return readCatalogue(options);
+  if (options.accessToken || getServerConfig().comfy.authModeConfigured) return readCatalogue(options);
   if (cached && cached.expires > Date.now()) return cached.catalogue;
   const previous = cached?.catalogue;
   const catalogue = readCatalogue(options).catch(error => {

@@ -1,19 +1,20 @@
 import {createHash} from "node:crypto";
-import {clientId,clientSecret,issuer} from "../lib/config";
+import {getServerConfig} from "./config";
 
 type Credential = {authorization:string; expires:number};
 const credentials = new Map<string,Promise<Credential>>();
 const limit = 256;
 
 async function exchange(subject:string): Promise<Credential> {
+  const { auth } = getServerConfig();
   const started = Date.now();
-  const response = await fetch(issuer+"/protocol/openid-connect/token", {
+  const response = await fetch(auth.issuer+"/protocol/openid-connect/token", {
     method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(10000),
     body:new URLSearchParams({
       grant_type:"urn:ietf:params:oauth:grant-type:token-exchange",
       subject_token_type:"urn:ietf:params:oauth:token-type:access_token",
       requested_token_type:"urn:ietf:params:oauth:token-type:access_token",
-      audience:"comfyui",subject_token:subject,client_id:clientId,client_secret:clientSecret,
+      audience:"comfyui",subject_token:subject,client_id:auth.clientId,client_secret:auth.clientSecret,
     }),
   });
   if (!response.ok) throw new Error("The image service could not authorize this session. Sign in again.");
@@ -27,7 +28,7 @@ async function exchange(subject:string): Promise<Credential> {
 // Keep credentials in memory only. A renewed browser session has a different
 // subject token and must never reuse a previous session's exchange.
 export async function comfyHeaders(token?:string): Promise<Record<string,string>> {
-  const mode = process.env.COMFY_AUTH_MODE ?? "forward";
+  const { authMode: mode } = getServerConfig().comfy;
   if (mode==="forward") return token ? {Authorization:"Bearer "+token} : {};
   if (mode!=="exchange" || !token) throw new Error("A signed image service session is required.");
   const key = createHash("sha256").update(token).digest("hex");

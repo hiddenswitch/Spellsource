@@ -1,5 +1,5 @@
 import { NextApiRequest, NextApiResponse } from "next";
-import { getS3Object } from "../../../../lib/s3-storage";
+import { getS3Object, readContentAddressedArt } from "../../../../lib/s3-storage";
 
 export default async function generatedArtByHashHandler(req: NextApiRequest, res: NextApiResponse) {
   const hash = Array.isArray(req.query["hash"]) ? req.query["hash"][0] : req.query["hash"];
@@ -10,14 +10,20 @@ export default async function generatedArtByHashHandler(req: NextApiRequest, res
 
   const normalizedHash = hash.replace(/\.png$/i, "");
 
-  try {
-    let data: { body: Buffer; contentType: string };
-    try {
-      data = await getS3Object({ key: `sha256/${normalizedHash}.png` });
-    } catch {
-      data = await getS3Object({ key: `images/generated/${normalizedHash}` });
+  if (/^[0-9a-f]{64}$/i.test(normalizedHash)) {
+    const resolved = await readContentAddressedArt(normalizedHash, { includeLegacyKey: true });
+    if (resolved?.status === "ok") {
+      res
+        .status(200)
+        .setHeader("Content-Type", resolved.contentType || "image/png")
+        .setHeader("Cache-Control", "public, max-age=31536000, immutable")
+        .send(resolved.body);
+      return;
     }
+  }
 
+  try {
+    const data = await getS3Object({ key: `images/generated/${normalizedHash}` });
     res
       .status(200)
       .setHeader("Content-Type", data.contentType || "image/png")

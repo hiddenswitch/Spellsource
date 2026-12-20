@@ -1,8 +1,9 @@
-import { graphqlHost } from "../lib/config";
+import { getServerConfig } from "./config";
 import type { AuthoringCardDesc } from "../lib/authoring-types";
 
 type CatalogueEntry = { id: string; cardScript: AuthoringCardDesc };
 async function queryCatalogue<T>(query: string, variables?: Record<string, string>) {
+  const { graphqlHost } = getServerConfig();
   const response = await fetch(graphqlHost.replace(/\/$/, "") + "/graphql", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

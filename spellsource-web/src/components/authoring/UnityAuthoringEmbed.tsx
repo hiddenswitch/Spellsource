@@ -20,6 +20,7 @@ import { graphqlHost } from "../../lib/config";
 import SpellsourceWebGLCanvas, {
   BattlefieldAuthoring,
   CardAuthoring,
+  FALLBACK_1X1_PNG_DATA_URL,
   VfxAuthoring,
   type BattlefieldAuthoringProps,
   type CardAuthoringProps,
@@ -83,9 +84,6 @@ export interface UnityAuthoringCanvasHandle {
   inspectUnityGameState: () => UnityInternalGameState | null;
   inspectUnitySessionAuth: () => UnitySessionAuthSnapshot | null;
 }
-
-const FALLBACK_STAGE_PNG_DATA_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
 /**
  * Dispatches a normalized command to the active UnityBridgeController (queueing
@@ -238,6 +236,7 @@ export const UnityAuthoringEmbed = forwardRef<
   );
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const webglCanvasRef = useRef<SpellsourceWebGLCanvasHandle>(null);
   const consumedCommandKeysRef = useRef<Set<string>>(new Set());
   const onTelemetryChangeRef = useRef(onTelemetryChange);
   onTelemetryChangeRef.current = onTelemetryChange;
@@ -276,7 +275,9 @@ export const UnityAuthoringEmbed = forwardRef<
   const sendCommand = useCallback(
     (payload: Record<string, unknown>): boolean => {
       const normalized = normalizeUnityBridgeCommand(payload);
-      const sent = bridge.dispatchCommand(normalized);
+      const sent =
+        webglCanvasRef.current?.dispatchCommand(normalized) ??
+        bridge.dispatchCommand(normalized);
       pushLog(
         `${sent ? "Sent" : "Queued"} ${String(normalized.action)}${
           normalized.mode ? `: ${String(normalized.mode)}` : ""
@@ -288,20 +289,8 @@ export const UnityAuthoringEmbed = forwardRef<
   );
 
   const captureScreenshotDataUrl = useCallback((): string => {
-    const canvas = canvasRef.current;
-    paintFallbackStageTo2dCanvas(canvas, bridge.getStageState(), bridge.getTelemetry());
-    if (canvas && typeof canvas.toDataURL === "function") {
-      try {
-        const dataUrl = canvas.toDataURL("image/png");
-        if (typeof dataUrl === "string" && dataUrl.startsWith("data:image/")) {
-          return dataUrl;
-        }
-      } catch {
-        // Fallback below when canvas context restricts readback
-      }
-    }
-    return FALLBACK_STAGE_PNG_DATA_URL;
-  }, [bridge]);
+    return webglCanvasRef.current?.captureScreenshotDataUrl() ?? FALLBACK_1X1_PNG_DATA_URL;
+  }, []);
 
   useImperativeHandle(
     ref,
@@ -310,32 +299,27 @@ export const UnityAuthoringEmbed = forwardRef<
       dispatchBatch: (payloads: Record<string, unknown>[]) =>
         payloads.map((cmd) => sendCommand(cmd)),
       captureScreenshotDataUrl,
-      getTelemetry: () => bridge.getTelemetry(),
-      getQueuedCommands: () => bridge.getQueuedCommands(),
-      getStageState: () => bridge.getStageState(),
-      inspectUnityGameState: () => bridge.inspectUnityGameState(),
-      inspectUnitySessionAuth: () => bridge.inspectUnitySessionAuth(),
+      getTelemetry: () => webglCanvasRef.current?.getTelemetry() ?? bridge.getTelemetry(),
+      getQueuedCommands: () =>
+        webglCanvasRef.current?.getQueuedCommands() ?? bridge.getQueuedCommands(),
+      getStageState: () => webglCanvasRef.current?.getStageState() ?? bridge.getStageState(),
+      inspectUnityGameState: () =>
+        webglCanvasRef.current?.inspectUnityGameState() ?? bridge.inspectUnityGameState(),
+      inspectUnitySessionAuth: () =>
+        webglCanvasRef.current?.inspectUnitySessionAuth() ?? bridge.inspectUnitySessionAuth(),
     }),
     [bridge, captureScreenshotDataUrl, sendCommand]
   );
 
-  // Subscribe to bidirectional bridge telemetry & window events
-  useEffect(() => {
-    bridge.beginBootLifecycle();
-    const detachWindow = bridge.attachToWindow();
-    const unsubscribe = bridge.subscribe((nextTelemetry, nextStage) => {
+  const handleCanvasTelemetryChange = useCallback(
+    (nextTelemetry: UnityBridgeTelemetry, nextStage: UnityStageMirrorState) => {
       setTelemetry(nextTelemetry);
       setStageState(nextStage);
       setAuthoringMode(nextTelemetry.activeMode);
       onTelemetryChangeRef.current?.(nextTelemetry);
-    });
-
-    return () => {
-      unsubscribe();
-      detachWindow();
-      bridge.endBootLifecycle();
-    };
-  }, [bridge]);
+    },
+    []
+  );
 
   // Keep session configuration updated on controller so ready flush sends configure_session first
   useEffect(() => {
@@ -822,10 +806,13 @@ export const UnityAuthoringEmbed = forwardRef<
 
         {/* Persistent Single-Instance Unity 6 WebGL Canvas + Interactive 2D Stage Fallback */}
         <SpellsourceWebGLCanvas
+          ref={webglCanvasRef}
           layout="embedded"
           controller={bridge}
-          manageControllerWindowLifecycle={false}
+          manageControllerWindowLifecycle={true}
           canvasRefOut={canvasRef}
+          paintFallback2dCanvas={paintFallbackStageTo2dCanvas}
+          onTelemetryChange={handleCanvasTelemetryChange}
           showDefaultLoadingOverlay={false}
           showSessionRecoveryOverlay={false}
           unavailableErrorMessage="Unity WebGL build endpoint (/api/webgl/build) is currently offline."

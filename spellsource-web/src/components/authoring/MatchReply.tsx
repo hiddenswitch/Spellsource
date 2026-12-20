@@ -149,7 +149,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
             ? e.id === 3
             : e.cardId === "spell_review_arcane_missile" && e.location?.zone === "HAND")!;
         const activeHierarchy = setup.compare && setup.previous ? setup.previous : setup.hierarchy;
-        source.art = { ...(source.art ?? {}), particleHierarchyJson: activeHierarchy };
+        source.art = { ...source.art, particleHierarchyJson: activeHierarchy };
         let inferredStatusKind = setup.statusKind;
         if (!inferredStatusKind) {
           try {

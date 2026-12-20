@@ -139,3 +139,49 @@ export function sanitizeWorkshopToolError(error: unknown, toolName?: string): Er
   }
   return safe;
 }
+
+const PRE_ACCEPT_NETWORK_CODES = new Set(["UND_ERR_CONNECT_TIMEOUT", "ECONNREFUSED"]);
+const TRANSIENT_READ_NETWORK_CODES = new Set([
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "UND_ERR_SOCKET",
+  "ETIMEDOUT",
+]);
+const DNS_AND_HOST_NETWORK_CODES = new Set(["EHOSTUNREACH", "ENOTFOUND"]);
+
+export function extractNetworkErrorCode(error: unknown): string | undefined {
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+  if (typeof cause?.code === "string") {
+    return cause.code;
+  }
+  const topCode = (error as { code?: unknown } | null)?.code;
+  return typeof topCode === "string" ? topCode : undefined;
+}
+
+export function isTransientNetworkError(
+  error: unknown,
+  options?: {
+    callerSignal?: AbortSignal;
+    preAcceptOnly?: boolean;
+    includeDnsAndHostErrors?: boolean;
+  }
+): boolean {
+  if (options?.callerSignal?.aborted) {
+    return false;
+  }
+  const code = extractNetworkErrorCode(error);
+  if (options?.preAcceptOnly) {
+    return Boolean(code && PRE_ACCEPT_NETWORK_CODES.has(code));
+  }
+  if (code) {
+    if (TRANSIENT_READ_NETWORK_CODES.has(code)) {
+      return true;
+    }
+    if (options?.includeDnsAndHostErrors && DNS_AND_HOST_NETWORK_CODES.has(code)) {
+      return true;
+    }
+  }
+  const err = error as { name?: string; code?: number } | null;
+  return err?.name === "TimeoutError" || err?.code === 23;
+}

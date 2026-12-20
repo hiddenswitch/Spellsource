@@ -1,5 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { SEARCH_OFFLINE_MESSAGE, sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
+import {
+  isTransientNetworkError,
+  SEARCH_OFFLINE_MESSAGE,
+  sanitizeWorkshopToolError,
+} from "../../lib/authoring-error-display";
+import { getServerConfig } from "../config";
 import sandboxRuntime from "./sandbox-runtime.json";
 
 // A cold index download and the first embedding can take longer than 30 seconds.
@@ -13,24 +18,11 @@ export class SearchOffline extends Error {
   }
 }
 
-function transientConnectionError(error: unknown, callerSignal?: AbortSignal): boolean {
-  if (callerSignal?.aborted) return false;
-  const code =
-    (error as { cause?: { code?: string } } | null)?.cause?.code ??
-    (typeof (error as { code?: unknown } | null)?.code === "string" ? (error as { code: string }).code : undefined);
-  if (
-    code === "ECONNRESET" ||
-    code === "ECONNREFUSED" ||
-    code === "UND_ERR_SOCKET" ||
-    code === "UND_ERR_CONNECT_TIMEOUT" ||
-    code === "ETIMEDOUT" ||
-    code === "EHOSTUNREACH" ||
-    code === "ENOTFOUND"
-  ) {
-    return true;
-  }
-  const err = error as { name?: string; code?: number } | null;
-  return err?.name === "TimeoutError" || err?.code === 23;
+function isTransientSourceError(error: unknown, callerSignal?: AbortSignal): boolean {
+  return isTransientNetworkError(error, {
+    callerSignal,
+    includeDnsAndHostErrors: true,
+  });
 }
 
 async function fetchSource(url: URL, signal: AbortSignal, callerSignal?: AbortSignal) {
@@ -41,7 +33,7 @@ async function fetchSource(url: URL, signal: AbortSignal, callerSignal?: AbortSi
     if (![502, 503, 504].includes(response.status)) return response;
     await response.body?.cancel();
   } catch (error) {
-    if (signal.aborted || !transientConnectionError(error, callerSignal)) throw error;
+    if (signal.aborted || !isTransientSourceError(error, callerSignal)) throw error;
   }
   await delay(500, undefined, { signal });
   return request();
@@ -53,9 +45,9 @@ export async function queryEngineSource(
   revision?: string,
   abortSignal?: AbortSignal
 ) {
-  const commit = revision ?? (process.env.AUTHORING_ENGINE_COMMIT || sandboxRuntime.sourceRevision);
-  const origin = process.env.AUTHORING_SOURCE_URL || "http://spellsource-authoring-source.appmana.svc.cluster.local:8080";
-  const url = new URL("/api/authoring/source/" + operation, origin);
+  const { engineSource } = getServerConfig().authoring;
+  const commit = revision ?? (engineSource.commit || sandboxRuntime.sourceRevision);
+  const url = new URL("/api/authoring/source/" + operation, engineSource.url);
   url.search = new URLSearchParams({ ...params, commit }).toString();
   const deadline = AbortSignal.timeout(SOURCE_DEADLINE_MS);
   const signal = abortSignal ? AbortSignal.any([abortSignal, deadline]) : deadline;
@@ -67,12 +59,22 @@ export async function queryEngineSource(
     }
     const result = await response.json();
     const exactCommit = commit === "develop" ? result[0]?.commit : commit;
-    return { summaryText: exactCommit ? `Engine source at ${exactCommit}` : "No matching source", structured: { commit: exactCommit ?? null, result } };
+    return {
+      summaryText: exactCommit ? `Engine source at ${exactCommit}` : "No matching source",
+      structured: { commit: exactCommit ?? null, result },
+    };
   } catch (error) {
     abortSignal?.throwIfAborted();
-    if (deadline.aborted) throw new Error(`Engine source ${operation} timed out at ${commit}. Try again once the index is ready.`);
+    if (deadline.aborted) {
+      throw new Error(
+        `Engine source ${operation} timed out at ${commit}. Try again once the index is ready.`
+      );
+    }
     if (error instanceof SearchOffline) throw error;
-    if (transientConnectionError(error, abortSignal)) throw new SearchOffline();
-    throw sanitizeWorkshopToolError(error, operation === "search" ? "search_spellsource" : "read_spellsource_source");
+    if (isTransientSourceError(error, abortSignal)) throw new SearchOffline();
+    throw sanitizeWorkshopToolError(
+      error,
+      operation === "search" ? "search_spellsource" : "read_spellsource_source"
+    );
   }
 }

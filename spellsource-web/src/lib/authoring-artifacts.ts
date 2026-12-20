@@ -1,4 +1,5 @@
 import {uploadedFile, uploadUrl} from "./authoring-uploads";
+import { defaultPublicBaseUrl } from "./public-config";
 
 export const artifactKinds = ["Artwork", "Card", "Class", "Deck", "Effect", "Match", "Palette", "Script", "Snapshot"] as const;
 export type ArtifactKind = typeof artifactKinds[number];
@@ -38,8 +39,7 @@ export function messageUploads(message: WorkshopSourceMessage): WorkshopArtifact
     if (!part.url.startsWith("/api/authoring/uploads?")) {
       let origin: string;
       try { origin = new URL(part.url).origin; } catch { return []; }
-      if (!["https://spellsource.com", "https://playspellsource.com", process.env.NEXTAUTH_URL,
-        typeof window !== "undefined" ? location.origin : undefined].includes(origin)) return [];
+      if (![defaultPublicBaseUrl, typeof window !== "undefined" ? location.origin : undefined].includes(origin)) return [];
     }
     const file = uploadedFile(part.url);
     if (!file || file.owner !== message.authorSub) return [];

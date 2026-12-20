@@ -7,6 +7,7 @@ import {
   parseNextApiJsonBody,
   requireAuthoringApiAuth,
 } from "../../../server/authoring/request-auth";
+import { getServerConfig } from "../../../server/config";
 
 export default async function sandboxTestHandler(
   req: NextApiRequest,
@@ -30,10 +31,7 @@ export default async function sandboxTestHandler(
 
   const gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken });
   const project = await gqlClient.getProject(body.projectId);
-  if (
-    !project &&
-    (process.env.KUBERNETES_SERVICE_HOST || process.env.AUTHORING_REQUIRE_GRAPHQL === "true")
-  ) {
+  if (!project && getServerConfig().auth.requireGraphql) {
     res.status(404).json({ error: "Project not found" });
     return;
   }

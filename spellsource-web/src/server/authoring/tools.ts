@@ -1,6 +1,11 @@
+import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
 import sharp from "sharp";
 import type { ArtProgress } from "../../lib/authoring-chat-stream";
 import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
+import {
+  ENDUSER_ID_ATTR,
+  stampActiveSpanAndBaggage,
+} from "../telemetry/tracing";
 import {inspectComfyInputSchema, runComfyInputSchema} from "./comfy-tools";
 import {workspaceGradleInput} from "./workspace-gradle";
 import {workspacePythonInput} from "./workspace-python";
@@ -572,8 +577,21 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
     const originalExecute = entry.execute;
     if (typeof originalExecute === "function") {
       entry.execute = (async (input: never, options: never) => {
+        const toolCallId = (options as { toolCallId?: string } | undefined)?.toolCallId;
+        const activeSpan = otelTrace.getActiveSpan();
+        activeSpan?.setAttribute("gen_ai.tool.name", toolName);
+        if (toolCallId) {
+          activeSpan?.setAttribute("gen_ai.tool.call.id", toolCallId);
+        }
+        const toolContext = stampActiveSpanAndBaggage({
+          [ENDUSER_ID_ATTR]: ctx.userSub,
+          "spellsource.project_id": ctx.projectId,
+          "spellsource.thread_id": ctx.threadId,
+          ...(ctx.assistantMessageId ? { "spellsource.message_id": ctx.assistantMessageId } : {}),
+          ...(toolCallId ? { "spellsource.tool_call_id": toolCallId } : {}),
+        });
         try {
-          return await originalExecute(input, options);
+          return await otelContext.with(toolContext, () => originalExecute(input, options));
         } catch (error) {
           const signal = (options as { abortSignal?: AbortSignal } | undefined)?.abortSignal;
           signal?.throwIfAborted();

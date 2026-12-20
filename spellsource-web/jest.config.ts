@@ -14,6 +14,7 @@ const hoistedK8sProvider = path.resolve(
 export default {
   preset: "ts-jest/presets/js-with-ts",
   testEnvironment: "jsdom",
+  setupFiles: ["<rootDir>/jest.setup.cjs"],
   testMatch: ["<rootDir>/src/**/*.test.ts", "<rootDir>/src/**/*.test.tsx"],
   transform: {
     "^.+\\.[tj]sx?$": "ts-jest",
@@ -28,6 +29,6 @@ export default {
     "\\.(gif|ttf|eot|svg|png|jpg|jpeg|webp|woff|woff2)$": "<rootDir>/__mocks__/file-mock.js",
   },
   transformIgnorePatterns: [
-    "/node_modules/(?!(?:@ai-sdk|ai|zod|@workflow|@standard-schema|@vercel|@mastra|@appmana-public|@kubernetes|jsonpath-plus|@jsep-plugin|jsep|openid-client|jose|oauth4webapi|rfc4648|p-map|p-retry|aggregate-error|indent-string|clean-stack|is-network-error)/)",
+    "/node_modules/(?!(?:@ai-sdk|ai|zod|@workflow|@standard-schema|@vercel|@mastra|@opentelemetry|yaml|@aws-sdk|@smithy|uuid|@appmana-public|@kubernetes|jsonpath-plus|@jsep-plugin|jsep|openid-client|jose|oauth4webapi|rfc4648|p-map|p-retry|aggregate-error|indent-string|clean-stack|is-network-error)/)",
   ],
 } as JestConfigWithTsJest;

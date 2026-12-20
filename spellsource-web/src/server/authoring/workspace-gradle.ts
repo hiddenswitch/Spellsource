@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildBoundedSubprocessPythonScript } from "./workspace-subprocess";
 
 export const workspaceGradleInput = z.object({
   tasks: z
@@ -80,15 +81,7 @@ with log.open("xb") as output:
             logged += len(chunk)
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
-    timed_out = False
-    try:
-        child.wait(timeout=240)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    finally:
-        try: os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError: pass
-        child.wait()
+${buildBoundedSubprocessPythonScript({ timeoutSeconds: 240 })}
     reader.join(timeout=4)
     summary = b"".join(tail)
     if logged > 8 * 1024 * 1024:

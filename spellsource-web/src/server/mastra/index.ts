@@ -3,8 +3,11 @@ import { Agent, type MastraLanguageModel, type ToolsInput } from "@mastra/core/a
 import { RequestContext } from "@mastra/core/request-context";
 import { InMemoryStore } from "@mastra/core/storage";
 import type { Workspace } from "@mastra/core/workspace";
+import { Observability } from "@mastra/observability";
+import { OtelBridge } from "@mastra/otel-bridge";
 import { getAuthoringModelRegistry } from "../authoring/model-registry";
 import { AUTHORING_SYSTEM_PROMPT } from "../authoring/tools";
+import { getServerConfig } from "../config";
 import {
   createSpellsourceAuthoringWorkspace,
   MASTRA_CTX_MODEL,
@@ -77,6 +80,14 @@ export function createSpellsourceMastraBundle(options?: {
   const mastra = new Mastra({
     storage: new InMemoryStore(),
     workspace,
+    observability: new Observability({
+      configs: {
+        default: {
+          serviceName: getServerConfig().authoring.telemetry.serviceName,
+          bridge: new OtelBridge(),
+        },
+      },
+    }),
     agents: {
       [SPELLSOURCE_AUTHORING_AGENT_KEY]: agent,
     },

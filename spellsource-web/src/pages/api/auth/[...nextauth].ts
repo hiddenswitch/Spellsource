@@ -1,20 +1,22 @@
 import NextAuth, { getServerSession, NextAuthOptions } from "next-auth";
 import KeycloakProvider from "next-auth/providers/keycloak";
 import { JWT } from "next-auth/jwt";
-import { clientId, clientSecret, issuer } from "../../../lib/config";
+import { getServerConfig } from "../../../server/config";
 import { NextApiRequest, NextApiResponse } from "next";
 
+const initialAuthConfig = getServerConfig();
+
 export const NextOptions: NextAuthOptions = {
-  secret: process.env.NEXTAUTH_SECRET,
+  secret: initialAuthConfig.auth.sessionSecret,
   session: {
     strategy: "jwt",
   },
   providers: [
     KeycloakProvider({
-      clientId,
-      clientSecret,
-      issuer,
-      checks: process.env.NODE_ENV === "production" ? "pkce" : "none",
+      clientId: initialAuthConfig.auth.clientId,
+      clientSecret: initialAuthConfig.auth.clientSecret,
+      issuer: initialAuthConfig.auth.issuer,
+      checks: initialAuthConfig.isProduction ? "pkce" : "none",
       authorization: {
         params: { scope: "openid profile email offline_access" },
       },
@@ -27,13 +29,14 @@ export const NextOptions: NextAuthOptions = {
         httpOnly: true,
         sameSite: "none",
         path: "/",
-        secure: process.env.NODE_ENV === "production",
+        secure: initialAuthConfig.isProduction,
       },
     },
   },
   events: {
     signOut: async ({ token }) => {
-      await fetch(`${issuer}/protocol/openid-connect/logout?client_id=${clientId}&id_token_hint=${token.idToken}`);
+      const { auth } = getServerConfig();
+      await fetch(`${auth.issuer}/protocol/openid-connect/logout?client_id=${auth.clientId}&id_token_hint=${token.idToken}`);
     },
   },
   callbacks: {
@@ -88,16 +91,17 @@ export const getSessionDirect = async (req: NextApiRequest) => getServerSession(
 const refreshAccessToken = async (token: JWT): Promise<JWT> => {
   try {
     if (Date.now() > token.refreshTokenExpires!) throw Error("Refresh token has expired"); // Refetching is off the table
+    const { auth } = getServerConfig();
     const details = {
-      client_id: clientId,
-      client_secret: clientSecret,
+      client_id: auth.clientId,
+      client_secret: auth.clientSecret,
       grant_type: "refresh_token",
       refresh_token: token.refreshToken,
     };
     const body = Object.entries(details)
       .map(([key, value]) => encodeURIComponent(key) + "=" + encodeURIComponent(value!))
       .join("&");
-    const url = `${issuer}/protocol/openid-connect/token`;
+    const url = `${auth.issuer}/protocol/openid-connect/token`;
     const response = await fetch(url, {
       method: "POST",
       headers: {

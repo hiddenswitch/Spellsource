@@ -1,7 +1,19 @@
+import { SpanKind } from "@opentelemetry/api";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { generateObject } from "ai";
 import { z } from "zod";
-import type { AuthoringCardEntry, BulkRecodeRow, CardsMap } from "../../../lib/authoring-types";
+import type {
+  AuthoringCardEntry,
+  BulkRecodeRow,
+  CardsMap,
+  RevisionSource,
+  Rfc6902PatchOp,
+} from "../../../lib/authoring-types";
+import { getServerConfig } from "../../../server/config";
+import {
+  ENDUSER_ID_ATTR,
+  runWithChildSpan,
+} from "../../../server/telemetry/tracing";
 import {
   buildBatchApplyPatches,
   buildBatchRevertPatches,
@@ -128,6 +140,49 @@ function synthesizeFallbackCardDescFromText(
   return validateAndNormalizeCardDesc(row.cardKey, merged).normalizedCardDesc;
 }
 
+async function commitAndRecordBatchTransition(params: {
+  res: NextApiResponse;
+  gqlClient: AuthoringGraphQLDataClient;
+  projectId: string;
+  expectedBaseRevisionId: string;
+  patches: Rfc6902PatchOp[];
+  proposedCardsMap: CardsMap;
+  source: RevisionSource;
+  summary: string;
+  batchId?: string;
+  nextStatus: "APPLIED" | "REVERTED";
+  rows: BulkRecodeRow[];
+  appliedRevisionIdForBatch?: string;
+}): Promise<void> {
+  const committed = await params.gqlClient.commitProjectPatch({
+    projectId: params.projectId,
+    expectedBaseRevisionId: params.expectedBaseRevisionId,
+    patches: params.patches,
+    proposedCardsMap: params.proposedCardsMap,
+    source: params.source,
+    summary: params.summary,
+  });
+
+  if (!committed.ok) {
+    params.res.status(409).json({
+      error: "A reviewed card changed. Review the latest revision before retrying.",
+      conflict: committed.conflict,
+    });
+    return;
+  }
+
+  if (params.batchId) {
+    await params.gqlClient.updateBulkRecodeBatch({
+      batchId: params.batchId,
+      status: params.nextStatus,
+      rows: params.rows,
+      appliedRevisionId: params.appliedRevisionIdForBatch ?? committed.revision.id,
+    });
+  }
+
+  params.res.status(200).json({ revision: committed.revision });
+}
+
 export default async function bulkRecodeHandler(
   req: NextApiRequest,
   res: NextApiResponse
@@ -178,31 +233,19 @@ export default async function bulkRecodeHandler(
     const base = project.revisions?.find(revision => revision.id === baseId);
     if (!base) return res.status(409).json({ error: "The reviewed revision is unavailable." });
     const { patches, nextCardsMap } = buildBatchApplyPatches(base.cardsMap, rows, approvedSet);
-
-    const committed = await gqlClient.commitProjectPatch({
+    await commitAndRecordBatchTransition({
+      res,
+      gqlClient,
       projectId,
       expectedBaseRevisionId: baseId,
       patches,
       proposedCardsMap: nextCardsMap,
       source: "BULK_APPLY",
       summary: `Applied ${approvedSet.size} approved spreadsheet recoded card(s)`,
+      batchId: body.batchId,
+      nextStatus: "APPLIED",
+      rows,
     });
-
-    if (!committed.ok) {
-      res.status(409).json({ error: "A reviewed card changed. Review the latest revision before retrying.", conflict: committed.conflict });
-      return;
-    }
-
-    if (body.batchId) {
-      await gqlClient.updateBulkRecodeBatch({
-        batchId: body.batchId,
-        status: "APPLIED",
-        rows,
-        appliedRevisionId: committed.revision.id,
-      });
-    }
-
-    res.status(200).json({ revision: committed.revision });
     return;
   }
 
@@ -218,31 +261,20 @@ export default async function bulkRecodeHandler(
     }
     const keys = body.batchCardKeys ?? savedBatch?.rows.map(row => row.cardKey) ?? [];
     const { patches, revertedCardsMap } = buildBatchRevertPatches(applied.cardsMap, parent.cardsMap, keys);
-
-    const committed = await gqlClient.commitProjectPatch({
+    await commitAndRecordBatchTransition({
+      res,
+      gqlClient,
       projectId,
       expectedBaseRevisionId: applied.id,
       patches,
       proposedCardsMap: revertedCardsMap,
       source: "REVERT",
       summary: `Reverted bulk batch (${keys.length} card(s)) to prior state`,
+      batchId: body.batchId,
+      nextStatus: "REVERTED",
+      rows: savedBatch?.rows ?? body.rows ?? [],
+      appliedRevisionIdForBatch: applied.id,
     });
-
-    if (!committed.ok) {
-      res.status(409).json({ error: "A reviewed card changed. Review the latest revision before retrying.", conflict: committed.conflict });
-      return;
-    }
-
-    if (body.batchId) {
-      await gqlClient.updateBulkRecodeBatch({
-        batchId: body.batchId,
-        status: "REVERTED",
-        rows: savedBatch?.rows ?? body.rows ?? [],
-        appliedRevisionId: applied.id,
-      });
-    }
-
-    res.status(200).json({ revision: committed.revision });
     return;
   }
 
@@ -279,30 +311,67 @@ export default async function bulkRecodeHandler(
     let totalCachedPromptTokens = 0;
 
     if (rowsNeedingLlm.length > 0) {
-      const hasOpenAiKey = Boolean(process.env.OPENAI_API_KEY?.trim());
-      const hasCustomModels = Boolean(process.env.AUTHORING_MODELS_JSON?.trim());
+      const { models } = getServerConfig().authoring;
+      const registry = getAuthoringModelRegistry();
+      let resolvedModel: ReturnType<typeof registry.resolveModel> | null = null;
+      if (Boolean(models.openAiApiKey) || Boolean(models.modelsJson)) {
+        try {
+          resolvedModel = registry.resolveModel(body.modelId);
+        } catch {
+          resolvedModel = null;
+        }
+      }
 
-      if (hasOpenAiKey || hasCustomModels) {
-        const registry = getAuthoringModelRegistry();
-        const { choice, model } = registry.resolveModel();
+      if (resolvedModel) {
+        const { choice, model } = resolvedModel;
 
         // Process in chunks of up to 8 cards sharing project glossary & class context
         const chunkSize = 8;
         for (let offset = 0; offset < rowsNeedingLlm.length; offset += chunkSize) {
           const chunk = rowsNeedingLlm.slice(offset, offset + chunkSize);
-          const { object, usage } = await generateObject({
-            model,
-            schema: RecodedBatchSchema,
-            system: AUTHORING_SYSTEM_PROMPT,
-            providerOptions: { openai: { ...bulkProviderOptions.openai, reasoningEffort: "medium" } },
-            prompt: `Recode the following edited Spellsource card rows into valid, complete CardDesc JSON matching their updated description and stats.\n\nROWS:\n${canonicalJsonStringify(
-              chunk.map((r) => ({
-                cardKey: r.cardKey,
-                targetCardDesc: { ...r.originalCardDesc, ...r.editedFields },
-              })),
-              2
-            )}`,
-          });
+          const promptText = `Recode the following edited Spellsource card rows into valid, complete CardDesc JSON matching their updated description and stats.\n\nROWS:\n${canonicalJsonStringify(
+            chunk.map((r) => ({
+              cardKey: r.cardKey,
+              targetCardDesc: { ...r.originalCardDesc, ...r.editedFields },
+            })),
+            2
+          )}`;
+          const { object, usage } = await runWithChildSpan(
+            "workshop.bulk_recode",
+            {
+              kind: SpanKind.CLIENT,
+              attributes: {
+                [ENDUSER_ID_ATTR]: userSub,
+                "spellsource.project_id": projectId,
+                "gen_ai.operation.name": "chat",
+                "gen_ai.request.model": choice.modelId,
+                "gen_ai.system_instructions": AUTHORING_SYSTEM_PROMPT,
+                "gen_ai.input.messages": JSON.stringify([{ role: "user", content: promptText }]),
+              },
+            },
+            async (span) => {
+              const out = await generateObject({
+                model,
+                schema: RecodedBatchSchema,
+                system: AUTHORING_SYSTEM_PROMPT,
+                providerOptions: {
+                  openai: { ...bulkProviderOptions.openai, reasoningEffort: "medium" },
+                },
+                prompt: promptText,
+              });
+              span.setAttribute(
+                "gen_ai.output.messages",
+                JSON.stringify([{ role: "assistant", content: JSON.stringify(out.object) }])
+              );
+              if (typeof out.usage?.inputTokens === "number") {
+                span.setAttribute("gen_ai.usage.input_tokens", out.usage.inputTokens);
+              }
+              if (typeof out.usage?.outputTokens === "number") {
+                span.setAttribute("gen_ai.usage.output_tokens", out.usage.outputTokens);
+              }
+              return out;
+            }
+          );
 
           for (const rec of object.cards) {
             recodedByKey.set(

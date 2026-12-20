@@ -1,14 +1,17 @@
+import { SpanKind } from "@opentelemetry/api";
 import { privateArtBytes, storePrivateArt } from "../../../server/authoring/art-proposals";
+import { ENDUSER_ID_ATTR, runWithChildSpan } from "../../../server/telemetry/tracing";
 import { z } from "zod";
 import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
-import { cancelComfyPrompt, ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
+import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, withComfyPromptAbortCancel, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
 import { pixelReports } from "../../../lib/comfy-graph";
 import { prepareReference, prepareReferencePixels, prepareUploadedStyle } from "../../../lib/art-reference";
 import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
+import { pngDimensions } from "../../../lib/png-dimensions";
+import { getRequiredRedisClient } from "../../../lib/redis-client";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
 import { createHash, randomUUID } from "crypto";
-import Redis from "ioredis";
 
 export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
   backgroundSource?: "border" | "rect" | "none";
@@ -44,7 +47,7 @@ export interface ArtJobResult {
 type Request = ExtendedGenerateArtArgs & { userSub: string; timeoutMs?: number; abortSignal?: AbortSignal } & Pick<ComfyRequestOptions, "accessToken" | "onProgress">;
 const ttlSeconds = 86400;
 function stateClient() {
-  return new Redis(process.env.SPELLSOURCE_ART_REDIS_URL || process.env.REDIS_URL || process.env.REDIS_URI || "redis://localhost:6379", {maxRetriesPerRequest: 2});
+  return getRequiredRedisClient("art");
 }
 function stateKey(id: string, owner: string) {
   return "art:prompt:" + createHash("sha256").update(JSON.stringify([owner, id])).digest("hex");
@@ -107,8 +110,9 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
       const reports = pixelReports(outputs.report);
       result.items = await Promise.all(files.map(async (file, index) => {
         const png = await readComfyImage(file, {accessToken, signal});
+        const dims = pngDimensions(png);
         const {sha256,artUrl} = await (state.privateConcept ? privateSink! : storeContentAddressedArt)(png);
-        return {sha256, url: artUrl, seed: state.seed, width: png.readUInt32BE(16), height: png.readUInt32BE(20), scale: 8,
+        return {sha256, url: artUrl, seed: state.seed, width: dims.width, height: dims.height, scale: 8,
           rankScore: reports[index]?.rank_score};
       }));
       result.urls = result.items.map(item => item.url);
@@ -116,78 +120,81 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
     }
     await redis.set(key, JSON.stringify({...state, result}), "EX", ttlSeconds);
     return result;
-  } finally { redis.disconnect(); }
+  } finally {
+    // Shared HMR-safe art Redis singleton remains open across status polls.
+  }
 }
 
 export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, uploadedStyle?: Buffer, privateSink?: PrivateArtSink, privateProp?: Buffer): Promise<ArtJobResult> {
-  if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
-  const seed = resolveArtSeed(args.seed);
-  const references = await Promise.all([
-    ...(privateProp ? [prepareReferencePixels(privateProp, "prop")] : args.referenceArtHash ? [prepareReference(args.referenceArtHash, "prop")] : []),
-    ...(uploadedStyle ? [prepareUploadedStyle(uploadedStyle)] : args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
-  ]);
-  const prompt = getPrompt({...args, seed}, references);
-  const redis = stateClient();
-  const deadline = Date.now() + (args.timeoutMs ?? 90000);
-  const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
-    args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), privateProp ? createHash("sha256").update(privateProp).digest("hex") : args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
-  const reuseKey = `art:card-prompt:${fingerprint}`;
-  const reservation = "submitting-" + randomUUID();
-  const options = { accessToken: args.accessToken, signal: args.abortSignal, onProgress: args.onProgress };
-  let unfollow: (() => void) | undefined;
-  let cancelListener: (() => void) | undefined;
-  try {
-    let id = "";
-    let ownedSubmission = false;
-    if (setCard) {
-      while (!(await redis.set(reuseKey, reservation, "EX", 300, "NX"))) {
-        const prior = await redis.get(reuseKey);
-        if (prior && !prior.startsWith("submitting-")) {
-          const result = await readOwnedArtResult(prior, args.userSub, undefined, args.accessToken, args.abortSignal);
-          if (result && result.status !== "FAILED") { id = prior; break; }
-          await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end",1,reuseKey,prior);
+  return runWithChildSpan(
+    "comfy.job",
+    {
+      kind: SpanKind.CLIENT,
+      attributes: {
+        [ENDUSER_ID_ATTR]: args.userSub,
+        ...(args.projectId ? { "spellsource.project_id": args.projectId } : {}),
+        ...(setCard?.threadId ? { "spellsource.thread_id": setCard.threadId } : {}),
+        "comfy.batch_size": args.batchSize ?? 1,
+      },
+    },
+    async (span) => {
+      if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
+      const seed = resolveArtSeed(args.seed);
+      const references = await Promise.all([
+        ...(privateProp ? [prepareReferencePixels(privateProp, "prop")] : args.referenceArtHash ? [prepareReference(args.referenceArtHash, "prop")] : []),
+        ...(uploadedStyle ? [prepareUploadedStyle(uploadedStyle)] : args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
+      ]);
+      const prompt = getPrompt({...args, seed}, references);
+      const redis = stateClient();
+      const deadline = Date.now() + (args.timeoutMs ?? 90000);
+      const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
+        args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), privateProp ? createHash("sha256").update(privateProp).digest("hex") : args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
+      const reuseKey = `art:card-prompt:${fingerprint}`;
+      const reservation = "submitting-" + randomUUID();
+      const options = { accessToken: args.accessToken, signal: args.abortSignal, onProgress: args.onProgress };
+      let unfollow: (() => void) | undefined;
+      try {
+        let id = "";
+        let ownedSubmission = false;
+        if (setCard) {
+          while (!(await redis.set(reuseKey, reservation, "EX", 300, "NX"))) {
+            const prior = await redis.get(reuseKey);
+            if (prior && !prior.startsWith("submitting-")) {
+              const result = await readOwnedArtResult(prior, args.userSub, undefined, args.accessToken, args.abortSignal);
+              if (result && result.status !== "FAILED") { id = prior; break; }
+              await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end",1,reuseKey,prior);
+            }
+            if (Date.now() >= deadline) throw new Error("Timed out waiting for card art submission");
+            await pause(500, args.abortSignal);
+          }
         }
-        if (Date.now() >= deadline) throw new Error("Timed out waiting for card art submission");
-        await pause(500, args.abortSignal);
+        if (!id) {
+          id = await submitComfyGraph(prompt, options);
+          ownedSubmission = true;
+          await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: prompt.positive.inputs.text, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
+          if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
+        }
+        span.setAttribute("comfy.prompt_id", id);
+        if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
+        const pollUntilComplete = async (): Promise<ArtJobResult> => {
+          unfollow = followComfy(id, prompt, options);
+          while (Date.now() < deadline) {
+            args.abortSignal?.throwIfAborted();
+            const result = await readOwnedArtResult(id, args.userSub, privateSink, args.accessToken, args.abortSignal);
+            if (!result) throw new Error("Art request expired");
+            if (result.status !== "QUEUED") return result;
+            await pause(1500, args.abortSignal);
+          }
+          throw new Error("Timed out waiting for generated art");
+        };
+        return ownedSubmission
+          ? await withComfyPromptAbortCancel(id, options, pollUntilComplete)
+          : await pollUntilComplete();
+      } finally {
+        unfollow?.();
       }
     }
-    if (!id) {
-      id = await submitComfyGraph(prompt, options);
-      ownedSubmission = true;
-      await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: prompt.positive.inputs.text, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
-      if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
-    }
-    if (args.async) return { jobId: id, status: "QUEUED", statusUrl: `/api/art/generate?entry=${id}`, urls: [] };
-    if (ownedSubmission && args.abortSignal) {
-      let cancelSent = false;
-      cancelListener = () => {
-        if (cancelSent) return;
-        cancelSent = true;
-        void cancelComfyPrompt(id, { accessToken: args.accessToken });
-      };
-      if (args.abortSignal.aborted) {
-        cancelListener();
-        args.abortSignal.throwIfAborted();
-      }
-      args.abortSignal.addEventListener("abort", cancelListener, { once: true });
-    }
-    unfollow = followComfy(id, prompt, options);
-    while (Date.now() < deadline) {
-      args.abortSignal?.throwIfAborted();
-      const result = await readOwnedArtResult(id, args.userSub, privateSink, args.accessToken, args.abortSignal);
-      if (!result) throw new Error("Art request expired");
-      if (result.status !== "QUEUED") return result;
-      await pause(1500, args.abortSignal);
-    }
-    throw new Error("Timed out waiting for generated art");
-  } finally {
-    if (cancelListener) {
-      args.abortSignal?.removeEventListener("abort", cancelListener);
-      if (args.abortSignal?.aborted) cancelListener();
-    }
-    unfollow?.();
-    redis.disconnect();
-  }
+  );
 }
 
 export async function generateArt(args: Request, prop?: Buffer) {

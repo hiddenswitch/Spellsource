@@ -1,4 +1,5 @@
 import { displayCard } from "../../../lib/card-face/portrait";
+import { decodePngDataUrlOrBase64 } from "../../../lib/png-dimensions";
 import sharp, { type OverlayOptions } from "sharp";
 import type {
   AuthoringCardEntry,
@@ -140,10 +141,15 @@ export async function renderVfxPreviewPng(
 
   const texEntry = spec.inlineTextures?.[0];
   const texB64 = texEntry?.base64Png;
-  const texBuf = texB64 ? Buffer.from(texB64, "base64") : null;
-  const validTex =
-    Boolean(texBuf && texBuf.length > 24) &&
-    texBuf!.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  let texBuf: Buffer | null = null;
+  if (texB64) {
+    try {
+      texBuf = decodePngDataUrlOrBase64(texB64);
+    } catch {
+      texBuf = null;
+    }
+  }
+  const validTex = Boolean(texBuf);
 
   const composites: OverlayOptions[] = [];
 

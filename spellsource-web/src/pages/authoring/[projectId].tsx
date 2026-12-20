@@ -23,7 +23,6 @@ import { Buffer } from "buffer";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
 import ParticleTimelineEditor from "../../components/authoring/ParticleTimelineEditor";
 import PixelCanvasEditor from "../../components/authoring/PixelCanvasEditor";
-import RogueEncounterBuilder from "../../components/authoring/RogueEncounterBuilder";
 import SpreadsheetBulkEditor from "../../components/authoring/SpreadsheetBulkEditor";
 import StyleSheetBatchPanel from "../../components/authoring/StyleSheetBatchPanel";
 import UnityAuthoringEmbed, {
@@ -36,7 +35,6 @@ import {
   broadcastAuthoringProjectUpdate,
   useAuthoringProjectSync,
 } from "../../components/authoring/useAuthoringProjectSync";
-import CardDisplay from "../../components/collection/card-display";
 import type {
   ArtVariationBadgeEntry,
   AuthoringCardEntry,
@@ -77,12 +75,12 @@ const AuthoringWorkspacePage: React.FC = () => {
   );
   const webglCanvasRef = useRef<UnityAuthoringCanvasHandle>(null);
   const conversations = useConversationHistory();
-  const buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
+  const _buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
   const requestedThread = typeof router.query.threadId === "string" ? router.query.threadId : "";
   const projectRequest = useRef(0);
   const [selectedCardKey, setSelectedCardKey] = useState<string>("");
-  const [jsonDraft, setJsonDraft] = useState<string>("");
-  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [_jsonDraft, setJsonDraft] = useState<string>("");
+  const [_jsonError, setJsonError] = useState<string | null>(null);
   const [chatPrefill, setChatPrefill] = useState<string | null>(null);
 
   // Pixel Art & VFX Studio State
@@ -225,7 +223,7 @@ const AuthoringWorkspacePage: React.FC = () => {
       undefined, {shallow:true, scroll:false}).catch(cause => {if (!cause?.cancelled) setLoadError("Could not open the conversation.");});
   }, [router, requestedThread, project?.chatThread?.id, projectId]);
 
-  const syncState = useAuthoringProjectSync({
+  const _syncState = useAuthoringProjectSync({
     projectId,
     threadId: resolvedThreadId || null,
     headRevisionId: project?.headRevisionId ?? null,
@@ -320,7 +318,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
-  const blocklyHref = useMemo(() => {
+  const _blocklyHref = useMemo(() => {
     if (!activeEntry) return "/card-editor";
     return `/card-editor?card=${encodeURIComponent(
       JSON.stringify({
@@ -369,7 +367,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     }
   };
 
-  const submitTreasure = async () => {
+  const _submitTreasure = async () => {
     if (!project || !activeEntry || submittingTreasure) return;
     setSubmittingTreasure(true);
     try {
@@ -459,7 +457,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     project.threads?.find(t=>t.id===resolvedThreadId)?.title ?? project.chatThread?.title;
   if (!resolvedThreadId) return <p role="status">Start a new chat to continue authoring.</p>;
 
-  const isWeapon = (activeEntry?.cardDesc.type ?? "MINION").toUpperCase() === "WEAPON";
+  const _isWeapon = (activeEntry?.cardDesc.type ?? "MINION").toUpperCase() === "WEAPON";
   const effectiveDockMode: SideCanvasDockMode =
     activeTab === "play_webgl" ? "maximized" : sideCanvasPreference;
 

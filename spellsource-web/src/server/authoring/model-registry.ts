@@ -1,6 +1,7 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
+import { assertServerOnlyBundle, getServerConfig } from "../config";
 
 export type AuthoringProviderKind = "openai" | "openai-compatible";
 
@@ -318,6 +319,7 @@ export class AuthoringModelRegistry {
     if (typeof window !== "undefined") {
       throw new Error("AuthoringModelRegistry is strictly server-only and cannot run in browser bundles.");
     }
+    assertServerOnlyBundle();
     this.env = env;
     this.choices = parseAuthoringModelChoices(env);
     const selfHostedUrls = this.choices
@@ -390,10 +392,26 @@ export class AuthoringModelRegistry {
 }
 
 let defaultRegistry: AuthoringModelRegistry | null = null;
+let defaultRegistryKey = "";
 
-export function getAuthoringModelRegistry(): AuthoringModelRegistry {
-  if (!defaultRegistry) {
-    defaultRegistry = new AuthoringModelRegistry({ ...process.env, AUTHORING_MODELS_JSON: "", AUTHORING_OPENAI_MODEL: "gpt-6.2-sol" });
+export function resetAuthoringModelRegistryForTests(): void {
+  defaultRegistry?.healthTracker.stopPolling();
+  defaultRegistry = null;
+  defaultRegistryKey = "";
+}
+
+export function getAuthoringModelRegistry(
+  env: Record<string, string | undefined> = process.env
+): AuthoringModelRegistry {
+  const { models } = getServerConfig(env).authoring;
+  const cacheKey = `${models.modelsJson}\0${models.defaultOpenAiModel}`;
+  if (!defaultRegistry || defaultRegistryKey !== cacheKey || env !== process.env) {
+    if (env !== process.env) {
+      return new AuthoringModelRegistry(env);
+    }
+    defaultRegistry?.healthTracker.stopPolling();
+    defaultRegistry = new AuthoringModelRegistry(env);
+    defaultRegistryKey = cacheKey;
   }
   return defaultRegistry;
 }

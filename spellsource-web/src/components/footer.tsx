@@ -6,6 +6,7 @@ import * as styles from "./creative-layout.module.scss";
 import { Col, Container, Dropdown, Row } from "react-bootstrap";
 import cx from "classnames";
 import studio from "./authoring/Studio.module.css";
+import { resolveWebsiteVersion } from "../lib/public-config";
 
 const links = [
   ["/javadoc", "Developer API"],
@@ -26,7 +27,7 @@ function Footer({ compact = false }: { pages?: unknown; compact?: boolean }) {
 
   const copyright = <a href="https://hiddenswitch.com/">© {year} Hidden Switch, Inc.</a>;
   const versions = <>
-    <span className="text-nowrap">Website {process.env.NEXT_PUBLIC_WEBSITE_VERSION}</span>{" "}
+    <span className="text-nowrap">Website {resolveWebsiteVersion()}</span>{" "}
     <span className="text-nowrap">Backend {error ? "unavailable" : data?.backendVersion ?? "…"}</span>
   </>;
 

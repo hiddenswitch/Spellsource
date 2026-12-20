@@ -79,10 +79,14 @@ export interface SpellsourceWebGLCanvasProps {
   onProgress?: (progress: number, status: string) => void;
   onReady?: (build: UnityBuild, instance: SpellsourceUnityInstance) => void;
   onError?: (errorMessage: string) => void;
+  onTelemetryChange?: (
+    telemetry: UnityBridgeTelemetry,
+    stage: UnityStageMirrorState
+  ) => void;
   children?: ReactNode;
 }
 
-const FALLBACK_1X1_PNG_DATA_URL =
+export const FALLBACK_1X1_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
 async function resolveSpellsourceUnityBuild(
@@ -162,6 +166,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     onProgress,
     onReady,
     onError,
+    onTelemetryChange,
     children,
   },
   ref
@@ -180,9 +185,11 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const onProgressRef = useRef(onProgress);
   const onReadyRef = useRef(onReady);
   const onErrorRef = useRef(onError);
+  const onTelemetryChangeRef = useRef(onTelemetryChange);
   onProgressRef.current = onProgress;
   onReadyRef.current = onReady;
   onErrorRef.current = onError;
+  onTelemetryChangeRef.current = onTelemetryChange;
 
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState("Finding the latest build");
@@ -260,7 +267,11 @@ export const SpellsourceWebGLCanvas = forwardRef<
     if (!manageControllerWindowLifecycle) return;
     bridge.beginBootLifecycle();
     const detach = bridge.attachToWindow();
+    const unsubscribe = bridge.subscribe((nextTelemetry, nextStage) => {
+      onTelemetryChangeRef.current?.(nextTelemetry, nextStage);
+    });
     return () => {
+      unsubscribe();
       detach();
       bridge.endBootLifecycle();
     };

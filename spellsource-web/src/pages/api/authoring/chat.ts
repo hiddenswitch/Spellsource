@@ -6,6 +6,12 @@ import {artworkConsentForTurn, reviewArtworkRequest} from "../../../server/autho
 import {readWorkshopArtifact, readWorkshopArtifactInputSchema} from "../../../server/authoring/workshop-artifact-tools";
 import { prepareChatAttachments } from "../../../server/authoring/chat-attachments";
 import { UserFilesError } from "../../../server/authoring/user-files";
+import {
+  context as otelContext,
+  SpanKind,
+  SpanStatusCode,
+  trace as otelTrace,
+} from "@opentelemetry/api";
 import { toAISdkStream } from "@mastra/ai-sdk";
 import type { MastraLanguageModel, ToolsInput } from "@mastra/core/agent";
 import {
@@ -33,6 +39,12 @@ import {
   requireAuthoringApiAuth,
 } from "../../../server/authoring/request-auth";
 import { ChatRun, ChatRunActiveError, chunkStream } from "../../../server/authoring/chat-runs";
+import { createProjectHeadStateLoader } from "../../../server/authoring/project-head-state";
+import {
+  ENDUSER_ID_ATTR,
+  getSpellsourceTracer,
+  withBaggageEntries,
+} from "../../../server/telemetry/tracing";
 import {
   buildDeterministicProjectSummary,
   createAuthoringAgentTools,
@@ -123,10 +135,13 @@ export default async function authoringChatHandler(
     const assistantMessageId = randomUUID();
     run = await ChatRun.claim({ threadId: thread.id, projectId, messageId: assistantMessageId, gqlClient });
     const response = run;
-    let generationContext = thread.generationContextJson ?? {
-      nextSeriesIndex: 0,
-      badges: {},
-    };
+    const headState = createProjectHeadStateLoader({
+      gqlClient,
+      projectId,
+      initialGenerationContext: thread.generationContextJson,
+      fallbackProject: project,
+      monotonicSeriesIndex: true,
+    });
 
     const attachments = await prepareChatAttachments(expandFollowUps(uiMessages), userSub, accessToken, async ref => {
       const parsed = readWorkshopArtifactInputSchema.safeParse(ref);
@@ -212,28 +227,18 @@ export default async function authoringChatHandler(
       gqlClient,
       sandboxClient,
       quotaManager,
-      getHeadState: async () => {
-        const latest = (await gqlClient.getProject(projectId)) ?? project;
-        return {
-          headRevisionId: latest.headRevisionId,
-          cardsMap: latest.headRevision?.cardsMap ?? {},
-          encounterSpec: latest.headRevision?.encounterSpec ?? null,
-          testsMap: latest.headRevision?.testsMap ?? {},
-          generationContext,
-        };
-      },
-      onGenerationContextUpdated: async (nextCtx) => {
-        if (nextCtx.nextSeriesIndex >= (generationContext.nextSeriesIndex ?? 0)) {
-          generationContext = nextCtx;
-        }
-      },
+      getHeadState: headState.getHeadState,
+      onGenerationContextUpdated: headState.onGenerationContextUpdated,
       onToolProgress: (toolCallId, progress) => response.mark(toolCallId, { progress }),
       onRevisionProduced: (revId) => {
         producedRevisionId = revId;
       },
     });
 
-    const projectContextSummary = buildDeterministicProjectSummary(project, generationContext);
+    const projectContextSummary = buildDeterministicProjectSummary(
+      project,
+      headState.getGenerationContext()
+    );
     const providerOptions = buildPromptCacheProviderOptions("spellsource-authoring", project.id);
     const promptCacheKey = providerOptions.openai.promptCacheKey;
 
@@ -246,6 +251,32 @@ export default async function authoringChatHandler(
       model: model as unknown as MastraLanguageModel,
       tools: tools as unknown as ToolsInput,
     });
+
+    const incomingSpanCtx = otelTrace.getSpanContext(otelContext.active());
+    const turnAttributes = {
+      [ENDUSER_ID_ATTR]: userSub,
+      "spellsource.project_id": projectId,
+      "spellsource.thread_id": thread.id,
+      "spellsource.message_id": assistantMessageId,
+      "gen_ai.request.model": choice.modelId,
+    };
+    const baseTurnCtx = withBaggageEntries(otelContext.active(), {
+      [ENDUSER_ID_ATTR]: userSub,
+      "spellsource.project_id": projectId,
+      "spellsource.thread_id": thread.id,
+      "spellsource.message_id": assistantMessageId,
+    });
+    const turnSpan = getSpellsourceTracer().startSpan(
+      "workshop.chat.turn",
+      {
+        kind: SpanKind.SERVER,
+        attributes: turnAttributes,
+        links: incomingSpanCtx ? [{ context: incomingSpanCtx }] : [],
+      },
+      baseTurnCtx
+    );
+    const turnContext = otelTrace.setSpan(baseTurnCtx, turnSpan);
+    let turnLoopLaunched = false;
 
     let usage: { inputTokens?: number; outputTokens?: number } | undefined;
     const startTurn = async (input: UIMessage[]) => {
@@ -261,6 +292,9 @@ export default async function authoringChatHandler(
         modelMessages as unknown as Parameters<typeof authoringAgent.stream>[0],
         {
           requestContext,
+          tracingOptions: {
+            metadata: turnAttributes,
+          },
           prepareStep: steeringStep(queue, assistantMessageId, response.signal, deliver),
           maxSteps: 16,
           abortSignal: response.signal,
@@ -287,7 +321,18 @@ export default async function authoringChatHandler(
         },
       }) as unknown as ReadableStream<UIMessageChunk>;
     };
-    let stream = await startTurn(attachments.model);
+    let stream: ReadableStream<UIMessageChunk>;
+    try {
+      stream = await otelContext.with(turnContext, () => startTurn(attachments.model));
+    } catch (startErr) {
+      if (startErr instanceof Error) turnSpan.recordException(startErr);
+      turnSpan.setStatus({
+        code: SpanStatusCode.ERROR,
+        message: startErr instanceof Error ? startErr.message : String(startErr),
+      });
+      turnSpan.end();
+      throw startErr;
+    }
 
     res.setHeader("X-Spellsource-Agent-Engine", "mastra");
     res.setHeader("X-Spellsource-Thread-Id", thread.id);
@@ -296,7 +341,8 @@ export default async function authoringChatHandler(
     res.setHeader("X-Resumable-Stream-Id", assistantMessageId);
 
     const row = assistantRow;
-    void (async () => {
+    turnLoopLaunched = true;
+    void otelContext.with(turnContext, async () => {
       try {
         let promptTokens = 0, completionTokens = 0;
         // Keep one resumable stream and lease across turns. Each explicit
@@ -312,6 +358,12 @@ export default async function authoringChatHandler(
           });
           const next = status === "COMPLETE" && !response.signal.aborted ? await queue.nextTurn(assistantMessageId) : undefined;
           if (!next) {
+            if (status === "ERROR") {
+              turnSpan.setStatus({ code: SpanStatusCode.ERROR, message: "Chat stream ended with ERROR status" });
+            }
+            turnSpan.setAttribute("gen_ai.usage.input_tokens", promptTokens);
+            turnSpan.setAttribute("gen_ai.usage.output_tokens", completionTokens);
+            turnSpan.setAttribute("spellsource.turn_status", status);
             await gqlClient.upsertChatMessage({
               ...row, partsJson: response.savedParts(), status, producedRevisionId, modelId: choice.modelId, promptTokens, completionTokens,
             });
@@ -327,14 +379,26 @@ export default async function authoringChatHandler(
         }
       } catch (error) {
         console.error("Could not complete the chat response:", error);
+        if (error instanceof Error) turnSpan.recordException(error);
+        turnSpan.setStatus({
+          code: SpanStatusCode.ERROR,
+          message: error instanceof Error ? error.message : String(error),
+        });
         response.append({type:"message-metadata", messageMetadata:{outcome:"failed"}});
         await gqlClient.upsertChatMessage({...row, partsJson: response.savedParts(), status:"ERROR", producedRevisionId})
           .catch(saveError => console.error("Could not save failed response:", saveError));
       } finally {
+        const reasoningSummary = response.reasoningSummary();
+        if (reasoningSummary) {
+          turnSpan.setAttribute("spellsource.reasoning", reasoningSummary);
+        }
         await response.finish();
         await lease.release();
+        if (turnLoopLaunched) {
+          turnSpan.end();
+        }
       }
-    })();
+    });
 
     // This browser is one reader. Closing it leaves the response running.
     const closed = new AbortController();

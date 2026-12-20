@@ -3,11 +3,13 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { decode, encode } from "next-auth/jwt";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
+import { getServerConfig } from "../../../server/config";
 
 // Reuse a guest seat across explicit plays, including reloads. The browser
 // sends the encrypted cookie only to this endpoint.
 async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: AuthoringGraphQLDataClient, allowCreate = true) {
-  const secret = process.env.NEXTAUTH_SECRET;
+  const cfg = getServerConfig();
+  const secret = cfg.auth.sessionSecret;
   const cookie = "spellsource-play-guest";
   if (secret && req.cookies[cookie]) {
     const saved = await decode({ token: req.cookies[cookie], secret }).catch(() => null);
@@ -28,7 +30,7 @@ async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: Auth
     const { exp } = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString());
     const maxAge = Math.max(1, Math.floor(exp - Date.now() / 1000));
     const encrypted = await encode({ secret, maxAge, token: { accessToken, accessTokenExpires: exp * 1000 } });
-    res.setHeader("Set-Cookie", `${cookie}=${encrypted}; HttpOnly; SameSite=Lax; Path=/api/authoring/share-play; Max-Age=${maxAge}${process.env.NODE_ENV === "production" ? "; Secure" : ""}`);
+    res.setHeader("Set-Cookie", `${cookie}=${encrypted}; HttpOnly; SameSite=Lax; Path=/api/authoring/share-play; Max-Age=${maxAge}${cfg.isProduction ? "; Secure" : ""}`);
   }
   return accessToken;
 }

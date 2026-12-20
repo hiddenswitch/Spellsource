@@ -3233,10 +3233,10 @@ export class SpellsourceToolCore {
         targetSelection: input.targetSelection ?? prevTargetSelection,
         spell: scriptSpellDesc,
       };
-      baseDesc.attributes = { ...(baseDesc.attributes ?? {}), BATTLECRY: true };
+      baseDesc.attributes = { ...baseDesc.attributes, BATTLECRY: true };
     } else if (effectiveSlot === "deathrattle") {
       baseDesc.deathrattle = scriptSpellDesc;
-      baseDesc.attributes = { ...(baseDesc.attributes ?? {}), DEATHRATTLES: true };
+      baseDesc.attributes = { ...baseDesc.attributes, DEATHRATTLES: true };
     }
 
     const norm = validateAndNormalizeCardDesc(input.cardKey, baseDesc);

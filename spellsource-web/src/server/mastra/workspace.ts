@@ -18,6 +18,7 @@ import {
   sandboxUploadLabels,
   authoringSandboxTemplate,
 } from "../authoring/k8s-sandbox-client";
+import { getServerConfig } from "../config";
 import { resolveSpellsourceWebRoot } from "./skills-catalog";
 
 export const MASTRA_CTX_USER_SUB = "spellsource.userSub";
@@ -29,10 +30,8 @@ export const MASTRA_CTX_TOOLS = "spellsource.tools";
 const k8sSandboxMemo = new Map<string, KubernetesSandbox>();
 
 export function isKubernetesSandboxEnvironment(): boolean {
-  return (
-    Boolean(process.env.KUBERNETES_SERVICE_HOST) ||
-    process.env.AUTHORING_REQUIRE_K8S_SANDBOX === "true"
-  );
+  const cfg = getServerConfig();
+  return cfg.inKubernetesCluster || cfg.authoring.sandbox.requireKubernetes;
 }
 
 export function buildSpellsourceKubernetesSandbox(params: {
@@ -44,7 +43,7 @@ export function buildSpellsourceKubernetesSandbox(params: {
 }): KubernetesSandbox {
   const workspaceId = projectWorkspaceId(params.userSub, params.projectId);
   const kubeconfigPath =
-    params.kubeconfigPath ?? process.env.MASTRA_K8S_KUBECONFIG_PATH?.trim() ?? undefined;
+    params.kubeconfigPath ?? getServerConfig().authoring.sandbox.kubeconfigPath;
   const javaVolumeSpec = buildJavaWorkspaceImageVolumeSpec();
   return new KubernetesSandbox({
     id: workspaceId,
