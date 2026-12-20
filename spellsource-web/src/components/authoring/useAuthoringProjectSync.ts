@@ -116,7 +116,7 @@ export function deriveAuthoringSubscriptionsWsUrl(
 ): string {
   const rawBase =
     hostOrEndpoint ||
-    (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_GRAPHQL_HOST) ||
+    process.env.NEXT_PUBLIC_GRAPHQL_HOST ||
     graphqlHost;
   const fallbackOrigin =
     typeof window !== "undefined" && window.location?.origin

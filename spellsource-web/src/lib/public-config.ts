@@ -27,14 +27,19 @@ export function resolvePublicGaMeasurementId(): string | null {
 export const publicGaMeasurementId = resolvePublicGaMeasurementId() ?? "";
 
 export function resolvePublicGraphqlHost(
-  env: Record<string, string | undefined> = typeof process !== "undefined" && process.env
-    ? process.env
-    : {}
+  env?: Record<string, string | undefined>
 ): string {
+  const configuredHost = env
+    ? env.NEXT_PUBLIC_GRAPHQL_HOST
+    : process.env.NEXT_PUBLIC_GRAPHQL_HOST;
+  const nodeEnv = env ? env.NODE_ENV : process.env.NODE_ENV;
+  const configuredPort = env
+    ? env.NEXT_PUBLIC_GRAPHQL_PORT
+    : process.env.NEXT_PUBLIC_GRAPHQL_PORT;
   return (
-    env.NEXT_PUBLIC_GRAPHQL_HOST?.trim() ||
-    (env.NODE_ENV === "production"
+    configuredHost?.trim() ||
+    (nodeEnv === "production"
       ? "https://graphql.spellsource.com"
-      : `http://localhost:${env.NEXT_PUBLIC_GRAPHQL_PORT?.trim() || "5678"}`)
+      : `http://localhost:${configuredPort?.trim() || "5678"}`)
   );
 }

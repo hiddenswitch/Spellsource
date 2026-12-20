@@ -1,7 +1,10 @@
 /**
  * @jest-environment node
  */
+import fs from "node:fs";
+import path from "node:path";
 import type { NextApiRequest } from "next";
+import { resolvePublicGraphqlHost } from "../../lib/public-config";
 import {
   assertServerOnlyBundle,
   DEFAULT_HAND_CARD_RENDERER_URL,
@@ -124,5 +127,23 @@ describe("Canonical server config & AuthoringModelRegistry regression suite", ()
     expect(() =>
       userUploadStore("11111111-1111-4111-8111-111111111111", "valid-jwt")
     ).toThrow("Attachment storage is unavailable.");
+  });
+
+  test("resolvePublicGraphqlHost uses direct process.env.* member expressions for Next.js client bundle inlining", () => {
+    const publicConfigSource = fs.readFileSync(
+      path.join(__dirname, "../../lib/public-config.ts"),
+      "utf8"
+    );
+    expect(publicConfigSource).toContain("process.env.NEXT_PUBLIC_GRAPHQL_HOST");
+    expect(publicConfigSource).toContain("process.env.NODE_ENV");
+    expect(publicConfigSource).toContain("process.env.NEXT_PUBLIC_GRAPHQL_PORT");
+    expect(publicConfigSource).not.toContain("typeof process !== \"undefined\"");
+
+    delete process.env.NEXT_PUBLIC_GRAPHQL_HOST;
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    expect(resolvePublicGraphqlHost()).toBe("https://graphql.spellsource.com");
+    expect(resolvePublicGraphqlHost({ NODE_ENV: "development", NEXT_PUBLIC_GRAPHQL_PORT: "6001" })).toBe(
+      "http://localhost:6001"
+    );
   });
 });
