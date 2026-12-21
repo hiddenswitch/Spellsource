@@ -75,21 +75,27 @@ export function StepsView({parts, timings, live}: StepsViewProps) {
 
 function liveLabel(part: ThreadAssistantMessagePart | undefined) {
   if (part?.type === "reasoning") return thoughtTitle(part.text) ?? "Thinking";
-  const activity = part?.type === "tool-call" && part.result === undefined ? toolActivity(part.toolName) : undefined;
+  const activity =
+    part?.type === "tool-call" && part.result === undefined
+      ? toolActivity(part.toolName, part.args as Record<string, unknown> | undefined)
+      : undefined;
   return activity ? activity.running : "Thinking";
 }
 
 function finishedLabel(parts: readonly ThreadAssistantMessagePart[], timings: StepsViewProps["timings"]) {
   const span = activitySpan([...timings]);
   const thought = parts.some(part => part.type === "reasoning");
-  const only = parts.length === 1 && parts[0].type === "tool-call" ? toolActivity(parts[0].toolName) : undefined;
+  const only =
+    parts.length === 1 && parts[0].type === "tool-call"
+      ? toolActivity(parts[0].toolName, parts[0].args as Record<string, unknown> | undefined)
+      : undefined;
   if (only) return only.done;
   const verb = thought ? "Thought" : "Worked";
   return span === undefined ? verb : `${verb} for ${durationLabel(span)}`;
 }
 
 function ToolStep({part, live}: {part: ToolPart; live: boolean}) {
-  const activity = toolActivity(part.toolName);
+  const activity = toolActivity(part.toolName, part.args as Record<string, unknown> | undefined);
   if (!activity) return null;
   const running = live && part.result === undefined;
   const detail = activityDetail(activity, part.args as Record<string, unknown>);

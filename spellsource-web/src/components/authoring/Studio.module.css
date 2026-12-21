@@ -27,6 +27,7 @@
 
 .thread { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; min-width: 0; }
 .viewport {
+  position: relative;
   flex: 1; min-height: 0; width: 100%; overflow: auto; display: flex; flex-direction: column;
   gap: 18px; padding: 30px max(20px, calc((100% - 760px) / 2));
 }

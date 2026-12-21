@@ -13,6 +13,12 @@ const ACTIVITIES: Record<string, Activity> = {
   read_spellsource_source: { icon: "file", running: "Reading source", done: "Read source", detail: fileName },
   search_workshop_artifacts: { icon: "search", running: "Searching your work", done: "Searched your work", detail: input => input?.query },
   read_workshop_artifact: { icon: "read", running: "Reading your work", done: "Read your work" },
+  search_reference_art: {
+    icon: "search",
+    running: "Searching reference art",
+    done: "Searched reference art",
+    detail: input => input?.query ?? input?.subject,
+  },
   run_workspace_gradle: {
     icon: "terminal",
     running: "Running Gradle",
@@ -33,7 +39,18 @@ const ACTIVITIES: Record<string, Activity> = {
   mastra_workspace_grep: { icon: "search", running: "Searching files", done: "Searched files", detail: input => input?.pattern },
 };
 
-export function toolActivity(toolName: string): Activity | undefined {
+export function toolActivity(toolName: string, input?: Input): Activity | undefined {
+  if (
+    toolName === "generate_card_art_variations" &&
+    input?.purpose === "reference_only"
+  ) {
+    return {
+      icon: "search",
+      running: "Generating reference art",
+      done: "Generated reference art",
+      detail: (args) => args?.brief,
+    };
+  }
   return Object.hasOwn(ACTIVITIES, toolName) ? ACTIVITIES[toolName]
     : toolName.startsWith("mastra_workspace_") ? { icon: "tool", running: "Using the workspace", done: "Used the workspace" } : undefined;
 }

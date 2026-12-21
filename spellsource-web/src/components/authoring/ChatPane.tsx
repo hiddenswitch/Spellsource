@@ -128,7 +128,7 @@ export const UniversalMultimediaFallback: React.FC<{
   status?: { type: string };
 }> = ({ toolName, toolCallId, args, result, status }) => {
   const callbacks = useContext(ChatToolCallbacksContext);
-  if (toolActivity(toolName)) return null;
+  if (toolActivity(toolName, args)) return null;
   const typedResult =
     result && typeof result === "object" ? (result as Record<string, unknown>) : null;
   if (toolName === "author_palette" && Array.isArray(typedResult?.palettes)) {
@@ -812,7 +812,11 @@ function AutoScrollOnUserTurn() {
 const groupSteps = groupPartByType({reasoning: ["group-steps"]});
 /** Thoughts and behind-the-scenes tools form one group. Text and visible replies separate the groups. */
 const groupAssistantParts: typeof groupSteps = (part, context) =>
-  part.type === "tool-call" ? (toolActivity(part.toolName) ? ["group-steps"] : []) : groupSteps(part, context);
+  part.type === "tool-call"
+    ? toolActivity(part.toolName, part.args as Record<string, unknown> | undefined)
+      ? ["group-steps"]
+      : []
+    : groupSteps(part, context);
 
 function AssistantText({text}: {text: string}) {
   const content = useAuiState(state => state.message.content);

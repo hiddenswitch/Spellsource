@@ -1,5 +1,6 @@
 import { context, propagation, SpanKind } from "@opentelemetry/api";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -812,6 +813,13 @@ export async function connectAndSealSandboxBespritedWidget(params: {
     throw new Error("Besprited backend did not return a valid widget connection grant.");
   }
 
+  const stableWidgetSessionId =
+    params.preferredWidgetSessionId ??
+    `bwg_${createHash("sha256")
+      .update(`${params.userSub}:${params.projectId}:${grantPayload.document}`)
+      .digest("hex")
+      .slice(0, 32)}`;
+
   const widget = await sealBespritedWidgetGrant({
     userSub: params.userSub,
     projectId: params.projectId,
@@ -827,7 +835,7 @@ export async function connectAndSealSandboxBespritedWidget(params: {
     cardKey: params.cardKey,
     readOnly: Boolean(grantPayload.readOnly),
     isKubernetesSandbox,
-    preferredWidgetSessionId: params.preferredWidgetSessionId,
+    preferredWidgetSessionId: stableWidgetSessionId,
   });
 
   return { widget, relayedOtelSpanCount };

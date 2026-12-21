@@ -21,6 +21,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,6 +37,7 @@ import {
   activeResponseStorage,
 } from "../../lib/authoring-chat-connection";
 import ArtifactHistoryList from "./ArtifactHistoryList";
+import type { ArtifactVersionRecord } from "../../pages/api/authoring/artifact-history";
 import artworkStyles from "./ArtworkReply.module.css";
 import { connectEditorOperations } from "./besprited-session";
 import MatchReply from "./MatchReply";
@@ -621,6 +623,7 @@ interface BespritedWorkspaceContextValue {
   }) => void;
   unregisterSlot: (slotId: string) => void;
   activeSlotId: string | null;
+  portalHeight: number;
   chrome: WorkspaceChrome;
   activeGrant: ResolvedSharedGrant | null;
   isEditingSession: (widgetSessionId?: string) => boolean;
@@ -660,10 +663,21 @@ export function BespritedWorkspaceProvider({
   const [busy, setBusy] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const connectedIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const overlayHostRef = useRef<HTMLDivElement | null>(null);
   const [iframeReady, setIframeReady] = useState(false);
   const [workspaceConnected, setWorkspaceConnected] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
   const [preview8xUrl, setPreview8xUrl] = useState<string | null>(null);
+  const [portalViewportEl, setPortalViewportEl] = useState<HTMLElement | null>(null);
+  const [viewportResolved, setViewportResolved] = useState(false);
+  const [portalHeight, setPortalHeight] = useState(340);
+  const [portalFullscreen, setPortalFullscreen] = useState(false);
+  const [overlayCoords, setOverlayCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
   const workspaceHandleRef = useRef<
     Awaited<ReturnType<typeof connectSharedWorkspaceIframe>> | null
   >(null);
@@ -778,6 +792,41 @@ export function BespritedWorkspaceProvider({
   const ensureDocumentConnected = useCallback(
     async (widget: SharedWidgetDescriptor, activateTab = true) => {
       if (typeof window === "undefined" || !iframeRef.current) return null;
+
+      // Defensive guard: if the underlying <iframe> DOM node ever changed, drop stale handle before reconnecting
+      if (
+        workspaceHandleRef.current &&
+        connectedIframeRef.current &&
+        connectedIframeRef.current !== iframeRef.current
+      ) {
+        workspaceHandleRef.current.close();
+        workspaceHandleRef.current = null;
+        connectedIframeRef.current = null;
+        openedDocsRef.current.clear();
+        setWorkspaceConnected(false);
+      }
+
+      // Fast path: if this exact live document is already open in our persistent iframe, avoid redundant grant fetches!
+      const knownGrant =
+        grantsBySessionRef.current.get(widget.widgetSessionId) ??
+        (widget.document ? grantsByDocRef.current.get(widget.document) : undefined);
+      if (
+        knownGrant &&
+        workspaceHandleRef.current &&
+        connectedIframeRef.current === iframeRef.current &&
+        openedDocsRef.current.has(knownGrant.document)
+      ) {
+        if (activateTab) {
+          if (activeGrant?.document !== knownGrant.document) {
+            await workspaceHandleRef.current
+              .activateDocumentTab(knownGrant.document)
+              .catch(() => undefined);
+          }
+          setActiveGrant(knownGrant);
+        }
+        return knownGrant;
+      }
+
       let grant = await resolveGrant(widget, false);
       if (!grant) {
         setConnectionFailed(true);
@@ -795,8 +844,9 @@ export function BespritedWorkspaceProvider({
       }
 
       if (!workspaceHandleRef.current && iframeRef.current) {
+        const targetIframe = iframeRef.current;
         const tryConnect = async (g: ResolvedSharedGrant) =>
-          connectSharedWorkspaceIframe(iframeRef.current!, makeEndpoint(g), {
+          connectSharedWorkspaceIframe(targetIframe, makeEndpoint(g), {
             name: g.name,
             chrome: "minimal",
             onActiveDocumentChange(tab: WorkspaceTab) {
@@ -834,6 +884,7 @@ export function BespritedWorkspaceProvider({
             handle = await tryConnect(activeG);
           }
           workspaceHandleRef.current = handle;
+          connectedIframeRef.current = targetIframe;
           openedDocsRef.current.add(activeG.document);
           setActiveGrant(activeG);
           setConnectionFailed(false);
@@ -876,18 +927,23 @@ export function BespritedWorkspaceProvider({
       }
       return grant;
     },
-    [notifySavedEditToConversation, resolveGrant]
+    [activeGrant?.document, notifySavedEditToConversation, resolveGrant]
   );
 
-  // Sync newly registered slots as document tabs in chronological order
+  // Sync only the latest slot per unique document so historical expired sessions for the same sprite don't churn tabs!
   useEffect(() => {
     if (!iframeReady || !slots.length) return;
     let cancelled = false;
+    const latestByDoc = new Map<string, RegisteredSlot>();
+    for (const s of slots) {
+      latestByDoc.set(computeWidgetDocumentKey(s.widget), s);
+    }
+    const uniqueSlots = [...latestByDoc.values()];
     (async () => {
-      for (let i = 0; i < slots.length; i++) {
+      for (let i = 0; i < uniqueSlots.length; i++) {
         if (cancelled) return;
-        const isLatest = i === slots.length - 1;
-        await ensureDocumentConnected(slots[i].widget, isLatest && chrome === "minimal");
+        const isLatest = i === uniqueSlots.length - 1;
+        await ensureDocumentConnected(uniqueSlots[i].widget, isLatest && chrome === "minimal");
       }
     })();
     return () => {
@@ -895,10 +951,79 @@ export function BespritedWorkspaceProvider({
     };
   }, [slots, iframeReady, ensureDocumentConnected, chrome]);
 
+  // Discover the stable scroll viewport ONCE before first iframe mount so the Besprited <iframe> is NEVER unmounted or reloaded!
+  useLayoutEffect(() => {
+    const slotEl = activeSlot?.hostEl;
+    if (!slotEl) return;
+    const vp = slotEl.closest<HTMLElement>("[data-workshop-viewport]");
+    if (vp && vp !== portalViewportEl) {
+      setPortalViewportEl(vp);
+    }
+    if (!viewportResolved) {
+      setViewportResolved(true);
+    }
+  }, [activeSlot?.hostEl, portalViewportEl, viewportResolved]);
+
+  // Keep the single persistent overlay aligned pixel-for-pixel over activeSlot.hostEl in scroll-content coordinates!
+  useLayoutEffect(() => {
+    const slotEl = activeSlot?.hostEl;
+    const vp = portalViewportEl;
+    if (!slotEl || !vp) return;
+
+    let rafId = 0;
+    const syncPositionAndHeight = () => {
+      rafId = 0;
+      if (!slotEl.isConnected || !vp.isConnected) return;
+      const slotRect = slotEl.getBoundingClientRect();
+      const vpRect = vp.getBoundingClientRect();
+      const top = Math.round(slotRect.top - vpRect.top + vp.scrollTop);
+      const left = Math.round(slotRect.left - vpRect.left + vp.scrollLeft);
+      const width = Math.round(slotRect.width);
+      setOverlayCoords((prev) =>
+        prev && prev.top === top && prev.left === left && prev.width === width
+          ? prev
+          : { top, left, width }
+      );
+      const overlayEl = overlayHostRef.current;
+      if (overlayEl && !portalFullscreen) {
+        const measured = Math.ceil(overlayEl.getBoundingClientRect().height);
+        if (measured > 40) {
+          setPortalHeight((prev) => (Math.abs(prev - measured) >= 2 ? measured : prev));
+        }
+      }
+    };
+    const scheduleSync = () => {
+      if (!rafId) rafId = requestAnimationFrame(syncPositionAndHeight);
+    };
+
+    syncPositionAndHeight();
+
+    let resizeObserver: ResizeObserver | undefined;
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(scheduleSync);
+      resizeObserver.observe(slotEl);
+      resizeObserver.observe(vp);
+      if (overlayHostRef.current) resizeObserver.observe(overlayHostRef.current);
+    }
+    let mutationObserver: MutationObserver | undefined;
+    if (typeof MutationObserver === "function") {
+      mutationObserver = new MutationObserver(scheduleSync);
+      mutationObserver.observe(vp, { childList: true, subtree: true, characterData: true });
+    }
+    window.addEventListener("resize", scheduleSync);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener("resize", scheduleSync);
+    };
+  }, [activeSlot?.hostEl, portalViewportEl, portalFullscreen, chrome, workspaceConnected]);
+
   useEffect(
     () => () => {
       workspaceHandleRef.current?.close();
       workspaceHandleRef.current = null;
+      connectedIframeRef.current = null;
     },
     []
   );
@@ -1017,6 +1142,7 @@ export function BespritedWorkspaceProvider({
       registerSlot,
       unregisterSlot,
       activeSlotId,
+      portalHeight,
       chrome,
       activeGrant,
       isEditingSession,
@@ -1030,6 +1156,7 @@ export function BespritedWorkspaceProvider({
       registerSlot,
       unregisterSlot,
       activeSlotId,
+      portalHeight,
       chrome,
       activeGrant,
       isEditingSession,
@@ -1071,32 +1198,77 @@ export function BespritedWorkspaceProvider({
     return null;
   }, [activeSlot, activeSlotReplayFrames]);
 
-  const portalTarget = activeSlot?.hostEl ?? null;
+  // Keep the persistent Besprited <iframe> mounted across transient slot unmounts/re-groupings
+  // (e.g. assistant-ui MessagePrimitive.GroupedParts re-partitioning during streaming) so it NEVER reloads!
+  const lastActiveSlotRef = useRef<RegisteredSlot | null>(null);
+  if (activeSlot) {
+    lastActiveSlotRef.current = activeSlot;
+  }
+  const displaySlot = activeSlot ?? lastActiveSlotRef.current;
+  const hiddenWhileNoSlot = !activeSlot;
+
+  const workspaceNode = displaySlot ? (
+    <WorkspacePortalContent
+      iframeRef={iframeRef}
+      chrome={chrome}
+      workspaceConnected={workspaceConnected}
+      connectionFailed={connectionFailed}
+      preview8xUrl={latestSlotInlinePreviewUrl ?? preview8xUrl}
+      replayFrames={activeSlotReplayFrames}
+      activeGrant={activeGrant}
+      activeWidget={displaySlot.widget}
+      artifactTitle={displaySlot.artifactTitle}
+      projectId={projectId}
+      busy={busy}
+      fullscreen={portalFullscreen}
+      onFullscreenChange={setPortalFullscreen}
+      onIframeLoad={() => setIframeReady(true)}
+      onEdit={() => void beginEdit(displaySlot.widget, displaySlot.slotId)}
+      onSave={() => void saveEdit(displaySlot.widget)}
+      onCancel={() => void cancelEdit()}
+    />
+  ) : null;
 
   return (
     <BespritedWorkspaceContext.Provider value={value}>
       {children}
-      {portalTarget &&
-        createPortal(
-          <WorkspacePortalContent
-            iframeRef={iframeRef}
-            chrome={chrome}
-            workspaceConnected={workspaceConnected}
-            connectionFailed={connectionFailed}
-            preview8xUrl={latestSlotInlinePreviewUrl ?? preview8xUrl}
-            replayFrames={activeSlotReplayFrames}
-            activeGrant={activeGrant}
-            activeWidget={activeSlot!.widget}
-            artifactTitle={activeSlot!.artifactTitle}
-            projectId={projectId}
-            busy={busy}
-            onIframeLoad={() => setIframeReady(true)}
-            onEdit={() => void beginEdit(activeSlot!.widget, activeSlot!.slotId)}
-            onSave={() => void saveEdit(activeSlot!.widget)}
-            onCancel={() => void cancelEdit()}
-          />,
-          portalTarget
-        )}
+      {workspaceNode &&
+        viewportResolved &&
+        (portalViewportEl ? (
+          createPortal(
+            <div
+              ref={overlayHostRef}
+              className={artworkStyles.workspaceOverlayHost}
+              data-testid="besprited-workspace-overlay"
+              data-active-slot={activeSlot?.slotId ?? ""}
+              data-fullscreen={portalFullscreen ? "true" : "false"}
+              style={
+                hiddenWhileNoSlot
+                  ? { display: "none" }
+                  : overlayCoords
+                  ? {
+                      top: `${overlayCoords.top}px`,
+                      left: `${overlayCoords.left}px`,
+                      width: `${overlayCoords.width}px`,
+                    }
+                  : undefined
+              }
+            >
+              {workspaceNode}
+            </div>,
+            portalViewportEl
+          )
+        ) : (
+          <div
+            ref={overlayHostRef}
+            data-testid="besprited-workspace-overlay"
+            data-active-slot={activeSlot?.slotId ?? ""}
+            data-fullscreen={portalFullscreen ? "true" : "false"}
+            style={hiddenWhileNoSlot ? { display: "none" } : undefined}
+          >
+            {workspaceNode}
+          </div>
+        ))}
     </BespritedWorkspaceContext.Provider>
   );
 }
@@ -1113,6 +1285,8 @@ function WorkspacePortalContent({
   artifactTitle,
   projectId,
   busy,
+  fullscreen,
+  onFullscreenChange,
   onIframeLoad,
   onEdit,
   onSave,
@@ -1129,13 +1303,16 @@ function WorkspacePortalContent({
   artifactTitle: string;
   projectId: string;
   busy: boolean;
+  fullscreen: boolean;
+  onFullscreenChange: (next: boolean) => void;
   onIframeLoad: () => void;
   onEdit: () => void;
   onSave: () => void;
   onCancel: () => void;
 }) {
   const [showHistory, setShowHistory] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [selectedHistoryVersion, setSelectedHistoryVersion] =
+    useState<ArtifactVersionRecord | null>(null);
   const [replayIndex, setReplayIndex] = useState<number | null>(null);
   const [historyReplayFrames, setHistoryReplayFrames] = useState<string[]>([]);
   const editing = chrome === "full";
@@ -1188,6 +1365,7 @@ function WorkspacePortalContent({
 
   useEffect(() => {
     setReplayIndex(null);
+    setSelectedHistoryVersion(null);
   }, [effectiveFilePath, effectiveCardKey]);
 
   useEffect(() => {
@@ -1206,13 +1384,19 @@ function WorkspacePortalContent({
   }, [replayIndex, effectiveReplayFrames.length]);
 
   useEffect(() => {
-    if (!fullscreen) return;
+    if (!fullscreen && !selectedHistoryVersion) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFullscreen(false);
+      if (e.key === "Escape") {
+        if (selectedHistoryVersion) {
+          setSelectedHistoryVersion(null);
+        } else if (fullscreen) {
+          onFullscreenChange(false);
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen]);
+  }, [fullscreen, onFullscreenChange, selectedHistoryVersion]);
 
   // Never dump an empty standalone full-UI Besprited shell if historical rehydration found no sprite at all
   if (connectionFailed && !workspaceConnected && !preview8xUrl) {
@@ -1229,38 +1413,74 @@ function WorkspacePortalContent({
       data-replaying={replaying ? "true" : "false"}
     >
       <p className={artworkStyles.artifactName}>{artifactTitle}</p>
-      <div className={artworkStyles.workspaceShell} data-chrome={chrome}>
-        {!workspaceConnected && (
-          <div className={artworkStyles.workspaceStandby} data-testid="besprited-workspace-standby">
-            {preview8xUrl && <img src={preview8xUrl} alt={artifactTitle} />}
-          </div>
-        )}
-        <iframe
-          ref={iframeRef}
-          title={`Besprited ${artifactTitle}`}
-          src="/static/besprited/besprited.html?chrome=minimal"
-          data-chrome={chrome}
-          data-connected={workspaceConnected ? "true" : "false"}
-          className={artworkStyles.workspaceIframe}
-          onLoad={onIframeLoad}
-        />
-        {replaying && (
-          <div
-            className={artworkStyles.workspaceReplayOverlay}
-            data-testid="besprited-replay-overlay"
-            onClick={() => setReplayIndex(null)}
-          >
-            <img
-              src={effectiveReplayFrames[replayIndex!]}
-              alt={`${artifactTitle} (${replayIndex! + 1} / ${effectiveReplayFrames.length})`}
-            />
-            <span
-              className={artworkStyles.replayStepBadge}
-              data-testid="besprited-replay-step"
+      <div
+        className={artworkStyles.workspaceBody}
+        data-chrome={chrome}
+        data-history-open={showHistory && !editing ? "true" : "false"}
+      >
+        <div className={artworkStyles.workspaceShell} data-chrome={chrome}>
+          {!workspaceConnected && (
+            <div className={artworkStyles.workspaceStandby} data-testid="besprited-workspace-standby">
+              {preview8xUrl && <img src={preview8xUrl} alt={artifactTitle} />}
+            </div>
+          )}
+          <iframe
+            ref={iframeRef}
+            title={`Besprited ${artifactTitle}`}
+            src="/static/besprited/besprited.html?chrome=minimal"
+            data-chrome={chrome}
+            data-connected={workspaceConnected ? "true" : "false"}
+            className={artworkStyles.workspaceIframe}
+            onLoad={onIframeLoad}
+          />
+          {replaying && (
+            <div
+              className={artworkStyles.workspaceReplayOverlay}
+              data-testid="besprited-replay-overlay"
+              onClick={() => setReplayIndex(null)}
             >
-              {replayIndex! + 1} / {effectiveReplayFrames.length}
-            </span>
-          </div>
+              <img
+                src={effectiveReplayFrames[replayIndex!]}
+                alt={`${artifactTitle} (${replayIndex! + 1} / ${effectiveReplayFrames.length})`}
+              />
+              <span
+                className={artworkStyles.replayStepBadge}
+                data-testid="besprited-replay-step"
+              >
+                {replayIndex! + 1} / {effectiveReplayFrames.length}
+              </span>
+            </div>
+          )}
+          {!replaying && !editing && selectedHistoryVersion?.thumbnailUrl && (
+            <div
+              className={artworkStyles.workspaceReplayOverlay}
+              data-testid="besprited-history-preview-overlay"
+              onClick={() => setSelectedHistoryVersion(null)}
+            >
+              <img
+                src={selectedHistoryVersion.thumbnailUrl}
+                alt={`${artifactTitle} — ${selectedHistoryVersion.summary}`}
+              />
+              <span className={artworkStyles.replayStepBadge}>
+                {selectedHistoryVersion.summary}
+              </span>
+            </div>
+          )}
+        </div>
+        {showHistory && !editing && projectId && (
+          <ArtifactHistoryList
+            projectId={projectId}
+            kind="Artwork"
+            cardKey={effectiveCardKey}
+            filePath={effectiveFilePath}
+            layout="sideBuffer"
+            selectedVersionId={selectedHistoryVersion?.id ?? null}
+            onSelectVersion={(v) => {
+              setReplayIndex(null);
+              setSelectedHistoryVersion(v);
+            }}
+            onReverted={() => setSelectedHistoryVersion(null)}
+          />
         )}
       </div>
       <div className={artworkStyles.actions} data-testid="besprited-workspace-actions">
@@ -1295,6 +1515,7 @@ function WorkspacePortalContent({
                 disabled={busy || !workspaceConnected}
                 onClick={() => {
                   setReplayIndex(null);
+                  setSelectedHistoryVersion(null);
                   onEdit();
                 }}
               >
@@ -1307,9 +1528,10 @@ function WorkspacePortalContent({
                 aria-label={replaying ? "Stop replay" : "Replay edits"}
                 aria-pressed={replaying}
                 data-testid="besprited-replay-btn"
-                onClick={() =>
-                  setReplayIndex((cur) => (cur === null ? 0 : null))
-                }
+                onClick={() => {
+                  setSelectedHistoryVersion(null);
+                  setReplayIndex((cur) => (cur === null ? 0 : null));
+                }}
               >
                 {replaying ? <FiPause aria-hidden /> : <FiPlay aria-hidden />}
               </button>
@@ -1319,7 +1541,7 @@ function WorkspacePortalContent({
               aria-label={fullscreen ? "Exit full screen" : "Full screen"}
               aria-pressed={fullscreen}
               data-testid="besprited-fullscreen-btn"
-              onClick={() => setFullscreen((v) => !v)}
+              onClick={() => onFullscreenChange(!fullscreen)}
             >
               {fullscreen ? <FiMinimize2 aria-hidden /> : <FiMaximize2 aria-hidden />}
             </button>
@@ -1329,7 +1551,12 @@ function WorkspacePortalContent({
                 aria-label={showHistory ? "Hide history" : "History"}
                 aria-expanded={showHistory}
                 data-testid="besprited-history-btn"
-                onClick={() => setShowHistory((v) => !v)}
+                onClick={() => {
+                  setShowHistory((v) => {
+                    if (v) setSelectedHistoryVersion(null);
+                    return !v;
+                  });
+                }}
               >
                 <FiRotateCcw aria-hidden />
               </button>
@@ -1337,14 +1564,6 @@ function WorkspacePortalContent({
           </>
         )}
       </div>
-      {showHistory && !editing && projectId && (
-        <ArtifactHistoryList
-          projectId={projectId}
-          kind="Artwork"
-          cardKey={effectiveCardKey}
-          filePath={effectiveFilePath}
-        />
-      )}
     </figure>
   );
 }
@@ -1363,17 +1582,23 @@ export function BespritedWorkspaceSlot({
   multipleFrontends?: boolean;
 }) {
   const ctx = useBespritedWorkspace();
+  const registerSlot = ctx?.registerSlot;
+  const unregisterSlot = ctx?.unregisterSlot;
   const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
 
+  // Sync slot metadata whenever props update WITHOUT unregistering/unmounting the persistent Besprited <iframe>!
   useEffect(() => {
-    if (!ctx || multipleFrontends) return;
-    if (hostEl) {
-      ctx.registerSlot({ slotId, widget, artifactTitle, hostEl, stepFrame });
-    }
+    if (!registerSlot || multipleFrontends || !hostEl) return;
+    registerSlot({ slotId, widget, artifactTitle, hostEl, stepFrame });
+  }, [registerSlot, slotId, widget, artifactTitle, hostEl, stepFrame, multipleFrontends]);
+
+  // Only unregister on true unmount (or slotId / multipleFrontends change) using stable unregisterSlot callback.
+  useEffect(() => {
+    if (!unregisterSlot || multipleFrontends) return;
     return () => {
-      ctx.unregisterSlot(slotId);
+      unregisterSlot(slotId);
     };
-  }, [ctx, slotId, widget, artifactTitle, hostEl, stepFrame, multipleFrontends]);
+  }, [unregisterSlot, slotId, multipleFrontends]);
 
   if (!ctx || multipleFrontends) {
     return <BespritedSharedWidget widget={widget} artifactTitle={artifactTitle} />;
@@ -1385,7 +1610,11 @@ export function BespritedWorkspaceSlot({
       ref={setHostEl}
       data-testid="besprited-workspace-slot"
       data-slot-active={isActive ? "true" : "false"}
-      style={isActive ? undefined : { display: "none" }}
+      style={
+        isActive
+          ? { minHeight: `${ctx.portalHeight}px`, width: "100%" }
+          : { display: "none" }
+      }
     />
   );
 }

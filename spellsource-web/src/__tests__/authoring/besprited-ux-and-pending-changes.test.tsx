@@ -32,6 +32,7 @@ import {
   WORKSHOP_COMPOSER_PLACEHOLDER,
   scrollWorkshopViewportToBottom,
 } from "../../components/authoring/ChatPane";
+import { toolActivity } from "../../lib/authoring-activity";
 import PendingChangesSidebar from "../../components/authoring/PendingChangesSidebar";
 import MatchReply, { MatchPlayerProvider } from "../../components/authoring/MatchReply";
 import {
@@ -306,8 +307,16 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       );
       expect(slots).toHaveLength(1);
       expect(slots[0].getAttribute("data-slot-active")).toBe("true");
+      const firstIframeNode = container.querySelector<HTMLIFrameElement>("iframe")!;
+      expect(firstIframeNode).not.toBeNull();
+      // Load iframe on slot-1 before slot-2 arrives so we verify the live <iframe> is NEVER unmounted or reloaded on relocation!
+      await act(async () => {
+        firstIframeNode.dispatchEvent(new Event("load"));
+      });
+      await flushMicrotasks();
+      expect(firstIframeNode.getAttribute("data-connected")).toBe("true");
 
-      // Second Besprited MCP invocation arrives later in conversation -> relocates active viewer to slot-2 and hides slot-1
+      // Second Besprited MCP invocation arrives later in conversation -> relocates active viewer to slot-2 WITHOUT unmounting/reloading iframe!
       await act(async () => {
         root.render(
           <BespritedWorkspaceProvider
@@ -344,15 +353,10 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       const iframe = container.querySelector<HTMLIFrameElement>(
         'iframe[title="Besprited Minion Two"]'
       )!;
-      // Before iframe finishes connecting to shared document, iframe stays hidden (never exposing standalone full-UI empty shell!)
-      expect(iframe.getAttribute("data-connected")).toBe("false");
-
-      await act(async () => {
-        iframe.dispatchEvent(new Event("load"));
-      });
-      await flushMicrotasks();
-
+      // CRITICAL REGRESSION GUARD: exact same DOM <iframe> node persisted across slot-1 -> slot-2 (zero reload/blank flicker!)
+      expect(iframe).toBe(firstIframeNode);
       expect(iframe.getAttribute("data-connected")).toBe("true");
+      expect(mockOpenDocumentTab).toHaveBeenCalledTimes(1);
       const fullscreenBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="besprited-fullscreen-btn"]'
       )!;
@@ -887,5 +891,111 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     expect(
       container.querySelector("button")?.textContent
     ).toContain("Preview effect on the battlefield");
+  });
+
+  test("Reference-art searches group under Thinking/Working while user-facing art generation stays in gallery, and Besprited history is paged and viewable in right buffer", async () => {
+    expect(toolActivity("search_reference_art")?.running).toBe("Searching reference art");
+    expect(
+      toolActivity("generate_card_art_variations", { purpose: "reference_only" })?.running
+    ).toBe("Generating reference art");
+    expect(
+      toolActivity("generate_card_art_variations", { purpose: "card_sprite" })
+    ).toBeUndefined();
+    expect(toolActivity("generate_card_set_art")).toBeUndefined();
+    expect(toolActivity("run_comfy_workflow")).toBeUndefined();
+
+    const origFetch = global.fetch;
+    const versions = Array.from({ length: 7 }, (_, i) => ({
+      id: `v-${i + 1}`,
+      summary: `Pass ${7 - i}`,
+      createdAt: new Date(Date.now() - i * 60_000).toISOString(),
+      thumbnailUrl: `/uploads/pass-${7 - i}.png`,
+      isCurrent: i === 0,
+    }));
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/authoring/besprited-widget?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            session: {
+              widgetSessionId: "ws-hist",
+              projectId: "proj-1",
+              document: "doc-hist",
+              token: "tok-hist",
+              name: "minion_owl.aseprite",
+              filePath: "/workspace/artifacts/minion_owl.aseprite",
+              cardKey: "minion_owl",
+              readOnly: false,
+              wsPath: "/api/authoring/besprited-ws?session=ws-hist&ticket=t1",
+            },
+          }),
+        } as Response;
+      }
+      if (url.startsWith("/api/authoring/artifact-history?")) {
+        return { ok: true, json: async () => ({ versions }) } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(
+          <BespritedWorkspaceProvider projectId="proj-1" threadId="thread-hist">
+            <BespritedArtifactCard
+              slotId="slot-hist"
+              artifactTitle="Owl"
+              widget={{ widgetSessionId: "ws-hist", name: "minion_owl.aseprite" }}
+            />
+          </BespritedWorkspaceProvider>
+        );
+      });
+      await flushMicrotasks();
+
+      const historyBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="besprited-history-btn"]'
+      )!;
+      await act(async () => {
+        historyBtn.click();
+      });
+      await flushMicrotasks();
+
+      const listEl = container.querySelector('[data-testid="artifact-history-list"]')!;
+      expect(listEl.getAttribute("data-layout")).toBe("sideBuffer");
+      const pager = container.querySelector('[data-testid="artifact-history-pager"]')!;
+      expect(pager.textContent).toContain("1–5 of 7");
+
+      // Click page 2 -> shows 6–7 of 7
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('button[aria-label="Next history page"]')!
+          .click();
+      });
+      expect(pager.textContent).toContain("6–7 of 7");
+
+      // Click version v-6 to view it right inside the widget stage
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="history-view-v-6"]')!.click();
+      });
+      const previewOverlay = container.querySelector(
+        '[data-testid="besprited-history-preview-overlay"]'
+      )!;
+      expect(previewOverlay).not.toBeNull();
+      expect(previewOverlay.querySelector("img")?.getAttribute("src")).toBe(
+        "/uploads/pass-2.png"
+      );
+
+      // Click Live to return to the live Besprited canvas
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="history-return-live-btn"]')!
+          .click();
+      });
+      expect(
+        container.querySelector('[data-testid="besprited-history-preview-overlay"]')
+      ).toBeNull();
+    } finally {
+      global.fetch = origFetch;
+    }
   });
 });
