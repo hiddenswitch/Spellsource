@@ -1070,11 +1070,11 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     try {
       await act(async () => {
         root.render(
-          <BespritedWorkspaceProvider projectId="proj-replay">
+          <BespritedWorkspaceProvider projectId="proj-replay" threadId="thread-replay">
             <BespritedArtifactCard
               slotId="slot-native"
               artifactTitle="Brass Owl"
-              afterUrl="/uploads/owl_8x.png"
+              captureSrc="/uploads/owl_8x.png"
               widget={{
                 widgetSessionId: "bwg_native_replay",
                 document: "doc-native-replay",
