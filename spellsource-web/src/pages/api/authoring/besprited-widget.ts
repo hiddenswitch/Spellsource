@@ -8,6 +8,7 @@ import { storeContentAddressedArt } from "../../../lib/s3-storage";
 import { ensureBespritedWsUpgradeAttached } from "../../../server/authoring/besprited-ws-proxy";
 import {
   isValidWidgetSessionId,
+  mintBespritedWidgetWsTicket,
   readOwnedBespritedWidgetGrant,
 } from "../../../server/authoring/besprited-widget-grants";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
@@ -57,6 +58,7 @@ export default async function bespritedWidgetHandler(
     if (!grant) {
       return res.status(404).json({ error: "Besprited widget session expired or unavailable." });
     }
+    const wsTicket = await mintBespritedWidgetWsTicket(grant.widgetSessionId, userSub);
     return res.status(200).json({
       ok: true,
       session: {
@@ -68,7 +70,9 @@ export default async function bespritedWidgetHandler(
         filePath: grant.filePath,
         ...(grant.cardKey ? { cardKey: grant.cardKey } : {}),
         readOnly: grant.readOnly,
-        wsPath: `/api/authoring/besprited-ws?session=${encodeURIComponent(grant.widgetSessionId)}`,
+        wsPath: `/api/authoring/besprited-ws?session=${encodeURIComponent(
+          grant.widgetSessionId
+        )}&ticket=${encodeURIComponent(wsTicket)}`,
       },
     });
   }

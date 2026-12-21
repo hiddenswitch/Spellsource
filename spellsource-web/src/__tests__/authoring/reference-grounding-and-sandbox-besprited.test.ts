@@ -2,16 +2,20 @@
  * @jest-environment node
  */
 import { createHash } from "node:crypto";
+import http from "node:http";
 import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import sharp from "sharp";
+import WebSocket from "ws";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
 import { getPrompt } from "../../lib/art-prompt";
 import { prepareReferencePixels, prepareUploadedStyle } from "../../lib/art-reference";
 import {
+  mintBespritedWidgetWsTicket,
   readOwnedBespritedWidgetGrant,
 } from "../../server/authoring/besprited-widget-grants";
+import { ensureBespritedWsUpgradeAttached } from "../../server/authoring/besprited-ws-proxy";
 import {
   resetActiveSandboxAsepriteSessions,
   SpellsourceToolCore,
@@ -437,6 +441,56 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
             "other-user"
           );
           expect(intruderGrant).toBeNull();
+
+          // Verify raw HTTP Upgrade -> besprited-ws-proxy (without Next.js req.cookies pre-parsed!) -> live Besprited binary checkpoint handshake!
+          if (hasLocalBespritedWorkerBinary() && ownerGrant) {
+            const wsTicket = await mintBespritedWidgetWsTicket(
+              widgetSession.widgetSessionId,
+              "besprited-designer-1"
+            );
+            const testServer = http.createServer((_req, res) => res.end("ok"));
+            ensureBespritedWsUpgradeAttached(testServer);
+            await new Promise<void>((resolve) => testServer.listen(0, "127.0.0.1", () => resolve()));
+            const port = (testServer.address() as { port: number }).port;
+            try {
+              const joinedFrame = await new Promise<{ type: string; revision: number }>((resolve, reject) => {
+                const ws = new WebSocket(
+                  `ws://127.0.0.1:${port}/api/authoring/besprited-ws?session=${encodeURIComponent(
+                    widgetSession.widgetSessionId
+                  )}&ticket=${encodeURIComponent(wsTicket)}`,
+                  ["besprited.v1"]
+                );
+                ws.on("open", () => {
+                  ws.send(
+                    JSON.stringify({
+                      version: 1,
+                      document: ownerGrant.document,
+                      token: ownerGrant.token,
+                      verified: true,
+                      headless: false,
+                    })
+                  );
+                });
+                ws.on("message", (data, isBinary) => {
+                  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+                  if (isBinary) {
+                    const hdrLen = buf.readUInt32BE(0);
+                    const meta = JSON.parse(buf.subarray(4, 4 + hdrLen).toString("utf8"));
+                    ws.close();
+                    resolve(meta);
+                  } else {
+                    const meta = JSON.parse(buf.toString("utf8"));
+                    ws.close();
+                    resolve(meta);
+                  }
+                });
+                ws.on("error", reject);
+              });
+              expect(joinedFrame.type).toBe("joined");
+            } finally {
+              testServer.close();
+            }
+          }
 
           // (6a): Inspect at 8x nearest-neighbor scale (16x16 sprite -> >= 128x128 PNG!)
           const cap8x = await core.editAsepriteAsset({

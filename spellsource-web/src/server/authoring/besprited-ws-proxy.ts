@@ -6,6 +6,7 @@ import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
 import {
   isValidWidgetSessionId,
   readOwnedBespritedWidgetGrant,
+  verifyBespritedWidgetWsTicket,
 } from "./besprited-widget-grants";
 import { KubernetesAuthoringSandboxClient } from "./k8s-sandbox-client";
 
@@ -36,6 +37,24 @@ function rejectHttpUpgrade(socket: Duplex, statusCode: number, reason: string): 
   }
 }
 
+function parseRawCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    const rawVal = part.slice(eq + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(rawVal);
+    } catch {
+      out[key] = rawVal;
+    }
+  }
+  return out;
+}
+
 export function isBespritedWsUpgradeRequest(req: IncomingMessage): boolean {
   const rawUrl = req.url ?? "";
   const pathname = rawUrl.split("?")[0];
@@ -54,13 +73,27 @@ export async function handleBespritedWebSocketUpgrade(
   try {
     const parsedUrl = new URL(req.url ?? BESPRITED_WS_PATHNAME, "http://localhost");
     const widgetSessionId = parsedUrl.searchParams.get("session") ?? "";
+    const wsTicket = parsedUrl.searchParams.get("ticket") ?? "";
     if (!isValidWidgetSessionId(widgetSessionId)) {
       rejectHttpUpgrade(socket, 400, "Invalid Besprited widget session");
       return true;
     }
 
-    const session = await getSessionDirect(req as unknown as NextApiRequest);
-    const userSub = session?.token?.sub;
+    let userSub = wsTicket
+      ? await verifyBespritedWidgetWsTicket(widgetSessionId, wsTicket)
+      : null;
+
+    if (!userSub) {
+      const apiReq = req as unknown as NextApiRequest & {
+        cookies?: Record<string, string>;
+      };
+      if (!apiReq.cookies) {
+        apiReq.cookies = parseRawCookies(req.headers.cookie);
+      }
+      const session = await getSessionDirect(apiReq);
+      userSub = session?.token?.sub ?? null;
+    }
+
     if (!userSub) {
       rejectHttpUpgrade(socket, 401, "Authentication required");
       return true;

@@ -30,17 +30,94 @@ export interface PublicBespritedWidgetSession {
 }
 
 const WIDGET_GRANT_TTL_SECONDS = 12 * 3600;
+const WS_TICKET_TTL_SECONDS = 600;
 const WIDGET_KEY_PREFIX = "workshop:besprited:widget-grant:";
+const WS_TICKET_KEY_PREFIX = "workshop:besprited:ws-ticket:";
 const WIDGET_ID_PATTERN = /^bwg_[a-f0-9]{32}$/;
+const WS_TICKET_PATTERN = /^bwt_[a-f0-9]{32}$/;
 
 const fallbackGrants = new Map<string, { raw: string; expiresAt: number }>();
+const fallbackTickets = new Map<
+  string,
+  { widgetSessionId: string; userSub: string; expiresAt: number }
+>();
 
 function grantRedisKey(widgetSessionId: string): string {
   return `${WIDGET_KEY_PREFIX}${widgetSessionId}`;
 }
 
+function ticketRedisKey(ticket: string): string {
+  return `${WS_TICKET_KEY_PREFIX}${ticket}`;
+}
+
 export function isValidWidgetSessionId(id: unknown): id is string {
   return typeof id === "string" && WIDGET_ID_PATTERN.test(id);
+}
+
+export function isValidWidgetWsTicket(ticket: unknown): ticket is string {
+  return typeof ticket === "string" && WS_TICKET_PATTERN.test(ticket);
+}
+
+export async function mintBespritedWidgetWsTicket(
+  widgetSessionId: string,
+  userSub: string
+): Promise<string> {
+  if (!isValidWidgetSessionId(widgetSessionId) || !userSub) {
+    throw new Error("Cannot mint WebSocket ticket without valid session and user.");
+  }
+  const ticket = `bwt_${randomBytes(16).toString("hex")}`;
+  const record = {
+    widgetSessionId,
+    userSub,
+    expiresAt: Date.now() + WS_TICKET_TTL_SECONDS * 1000,
+  };
+  fallbackTickets.set(ticket, record);
+  if (getServerConfig().redis.enabled) {
+    try {
+      const client = getRequiredRedisClient("chat");
+      await client.set(
+        ticketRedisKey(ticket),
+        JSON.stringify({ widgetSessionId, userSub }),
+        "EX",
+        WS_TICKET_TTL_SECONDS
+      );
+    } catch {
+      // fallback map handles offline tests
+    }
+  }
+  return ticket;
+}
+
+export async function verifyBespritedWidgetWsTicket(
+  widgetSessionId: string,
+  ticket: string
+): Promise<string | null> {
+  if (!isValidWidgetSessionId(widgetSessionId) || !isValidWidgetWsTicket(ticket)) {
+    return null;
+  }
+  let raw: string | null = null;
+  if (getServerConfig().redis.enabled) {
+    try {
+      const client = getRequiredRedisClient("chat");
+      raw = await client.get(ticketRedisKey(ticket));
+    } catch {
+      raw = null;
+    }
+  }
+  if (raw) {
+    const parsed = JSON.parse(raw) as { widgetSessionId?: string; userSub?: string };
+    if (parsed.widgetSessionId === widgetSessionId && typeof parsed.userSub === "string") {
+      return parsed.userSub;
+    }
+    return null;
+  }
+  const mem = fallbackTickets.get(ticket);
+  if (!mem) return null;
+  if (mem.expiresAt <= Date.now()) {
+    fallbackTickets.delete(ticket);
+    return null;
+  }
+  return mem.widgetSessionId === widgetSessionId ? mem.userSub : null;
 }
 
 export async function sealBespritedWidgetGrant(input: {
