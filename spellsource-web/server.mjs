@@ -2,10 +2,10 @@ import http from "node:http";
 import next from "next";
 
 const dev = process.env.NODE_ENV !== "production";
-const hostname = process.env.HOSTNAME || "0.0.0.0";
+const listenHost = process.env.LISTEN_HOST || "0.0.0.0";
 const port = Number(process.env.PORT || 3000);
 
-const app = next({ dev, hostname, port });
+const app = next({ dev, hostname: listenHost, port });
 const handle = app.getRequestHandler();
 
 await app.prepare();
@@ -28,7 +28,7 @@ if (getUpgradeHandler) {
 
 await new Promise((resolve, reject) => {
   server.once("error", reject);
-  server.listen(port, hostname, () => resolve(undefined));
+  server.listen(port, listenHost, () => resolve(undefined));
 });
 
 // Warm the Next.js-compiled Besprited WebSocket upgrade listener on this HTTP server
@@ -40,4 +40,4 @@ try {
   console.warn("[spellsource-web] Warning: could not pre-warm besprited-ws upgrade listener:", err);
 }
 
-console.log(`[spellsource-web] Ready on http://${hostname}:${port} (dev=${dev})`);
+console.log(`[spellsource-web] Ready on http://${listenHost}:${port} (dev=${dev})`);
