@@ -1407,7 +1407,11 @@ export class KubernetesAuthoringSandboxClient {
       });
 
       ws.on("message", (raw: WebSocket.RawData) => {
-        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+        const buf = Buffer.isBuffer(raw)
+          ? raw
+          : Array.isArray(raw)
+          ? Buffer.concat(raw)
+          : Buffer.from(raw as ArrayBuffer);
         if (buf.length < 2) return;
         const channel = buf[0];
         const content = buf.subarray(1);

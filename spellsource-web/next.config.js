@@ -27,6 +27,7 @@ const nextConfig = {
     "@opentelemetry/semantic-conventions",
     "@appmana-public/mastra-provider-kubernetes",
     "@kubernetes/client-node",
+    "ws",
   ],
   webpack: (config) => {
     // camelCase style names from css modules

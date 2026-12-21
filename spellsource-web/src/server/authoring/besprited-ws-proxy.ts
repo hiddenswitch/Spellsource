@@ -236,18 +236,29 @@ export async function handleBespritedWebSocketUpgrade(
 }
 
 const ATTACHED_SYMBOL = Symbol.for("spellsource.bespritedWsUpgradeAttached");
+const HANDLER_SYMBOL = Symbol.for("spellsource.bespritedWsUpgradeHandler");
+const CUSTOM_DISPATCHER_SYMBOL = Symbol.for("spellsource.customUpgradeDispatcher");
+
+type BespritedTaggedServer = HttpServer & {
+  [ATTACHED_SYMBOL]?: boolean;
+  [CUSTOM_DISPATCHER_SYMBOL]?: boolean;
+  [HANDLER_SYMBOL]?: typeof handleBespritedWebSocketUpgrade;
+};
 
 export function ensureBespritedWsUpgradeAttached(server: HttpServer | undefined | null): boolean {
   if (!server) return false;
-  const tagged = server as HttpServer & { [ATTACHED_SYMBOL]?: boolean };
+  const tagged = server as BespritedTaggedServer;
+  tagged[HANDLER_SYMBOL] = handleBespritedWebSocketUpgrade;
   if (tagged[ATTACHED_SYMBOL]) {
     return true;
   }
   tagged[ATTACHED_SYMBOL] = true;
-  server.on("upgrade", (req, socket, head) => {
-    if (isBespritedWsUpgradeRequest(req)) {
-      void handleBespritedWebSocketUpgrade(req, socket, head);
-    }
-  });
+  if (!tagged[CUSTOM_DISPATCHER_SYMBOL]) {
+    server.on("upgrade", (req, socket, head) => {
+      if (isBespritedWsUpgradeRequest(req)) {
+        void handleBespritedWebSocketUpgrade(req, socket, head);
+      }
+    });
+  }
   return true;
 }
