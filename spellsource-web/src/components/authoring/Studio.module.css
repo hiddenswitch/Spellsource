@@ -153,10 +153,137 @@
 .followUp { margin:12px 0 12px auto; background:#36383b; width:fit-content; max-width:88%;
   border-radius:10px 10px 2px 10px; padding:8px 12px; overflow-wrap:anywhere; white-space:pre-wrap; }
 
-.artworkApproval { margin:8px 0; overflow-wrap:anywhere; font-size:14px; }
-.artworkApproval summary { cursor:pointer; }
-.artworkApproval ul { padding-left:20px; margin:8px 0; max-height:15em; line-height:1.5; overflow:auto; }
-.artworkApproval button { min-height:40px; padding:6px 12px; }
+.artworkApproval {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.artworkApproval summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+.artworkCompareList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+  max-height: 300px;
+  overflow-y: auto;
+}
+.artworkCompareHeader,
+.artworkCompareRow {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 72px 72px;
+  align-items: center;
+  gap: 12px;
+}
+.artworkSaveRow {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 72px;
+  align-items: center;
+  gap: 12px;
+}
+.artworkCompareHeader {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--chat-muted);
+  padding: 0 4px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.artworkCompareHeader span:nth-child(2),
+.artworkCompareHeader span:nth-child(3) {
+  text-align: center;
+}
+.artworkCompareRow,
+.artworkSaveRow {
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+}
+.artworkCompareCard {
+  font-size: 13px;
+  font-weight: 500;
+  color: #e5e7eb;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 4px;
+}
+.artworkCompareCell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.artworkThumbFrame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #141418;
+  cursor: zoom-in;
+  outline: none;
+}
+.artworkThumbFrame:hover,
+.artworkThumbFrame:focus-visible {
+  border-color: rgba(147, 197, 253, 0.75);
+}
+.artworkThumbImg {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  display: block;
+}
+.artworkEmptyBox {
+  display: inline-block;
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.02);
+}
+.artworkEffectBadge {
+  font-size: 12px;
+  color: #d1d5db;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+}
+.artworkApprovalActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.artworkApproval button { min-height: 36px; padding: 6px 12px; }
+.artworkHoverZoom {
+  position: fixed;
+  z-index: 9999;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: #111216;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+.artworkHoverZoomImg {
+  width: 192px;
+  height: 192px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  display: block;
+}
 
 .chatFooter {
   display: flex;

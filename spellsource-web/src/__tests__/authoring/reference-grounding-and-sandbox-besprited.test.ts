@@ -955,5 +955,52 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       operation: "besprited_capture",
       workspacePath: "/workspace/artifacts/alley_lookout_crouch_left.aseprite",
     });
+
+    // art_ase_export_unity_sheet automatically resolves missing `path` from active sandbox file / filePath + camelCase args
+    const artCalls: Array<{ toolName: string; arguments: Record<string, unknown> }> = [];
+    const exportCore = new SpellsourceToolCore({
+      userSub: "restart-user",
+      projectId: "restart-project",
+      threadId: "restart-thread",
+      gqlClient: {} as any,
+      sandboxClient: {
+        isKubernetesMode: () => true,
+        callInPodArtMcpTool: jest.fn(async (call: any) => {
+          artCalls.push(call);
+          return {
+            name: "alley_lookout_crouch_left",
+            frameCount: 1,
+            inlineSpriteSheetSpec: {
+              name: "alley_lookout_crouch_left",
+              base64Png: png1x1.toString("base64"),
+              gridCols: 1,
+              gridRows: 1,
+              pixelsPerUnit: 50,
+            },
+          };
+        }),
+      } as any,
+      quotaManager: {} as any,
+      getHeadState: async () => ({
+        headRevisionId: "rev-head",
+        cardsMap: {},
+        testsMap: {},
+        generationContext: { nextSeriesIndex: 0, badges: {} },
+      }),
+      onGenerationContextUpdated: jest.fn(),
+    });
+    const exported = await exportCore.editAsepriteAsset({
+      cardKey: "minion_alley_lookout",
+      operation: "art_ase_export_unity_sheet",
+      opArguments: { gridCols: 2, ppu: 50 },
+    });
+    expect(artCalls).toHaveLength(1);
+    expect(artCalls[0].arguments).toMatchObject({
+      path: "/workspace/artifacts/alley_lookout_crouch_left.aseprite",
+      workspace_root: "/workspace",
+      grid_cols: 2,
+      pixels_per_unit: 50,
+    });
+    expect(exported.media?.[0]?.mimeType).toBe("image/png");
   });
 });

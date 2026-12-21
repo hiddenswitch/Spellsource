@@ -81,9 +81,15 @@ def resolve_confined_path(path: str | Path, workspace_root: str | Path | None = 
         candidate = candidate_in.resolve()
 
     if candidate != root and root not in candidate.parents:
-        raise PathConfinementError(
-            f"Path {str(path)!r} resolves to {str(candidate)!r}, outside confined workspace root {str(root)!r}"
-        )
+        # Also allow sibling `/workspace/artifacts` when confined to `/workspace/art` (Besprited saves to `/workspace/artifacts`).
+        allowed_artifacts = (root.parent / "artifacts").resolve() if workspace_root is None and root.name == "art" else None
+        if not (
+            allowed_artifacts is not None
+            and (candidate == allowed_artifacts or allowed_artifacts in candidate.parents)
+        ):
+            raise PathConfinementError(
+                f"Path {str(path)!r} resolves to {str(candidate)!r}, outside confined workspace root {str(root)!r}"
+            )
     return candidate
 
 

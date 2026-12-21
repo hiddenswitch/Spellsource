@@ -1,18 +1,150 @@
 import {useArtReview} from "./ArtReview";
-import React from "react";
+import {CurrentCards} from "./DeckReply";
+import React, {useContext, useMemo, useState} from "react";
+import {createPortal} from "react-dom";
 import {useAui, useAuiState} from "@assistant-ui/react";
 import {approvalReply, artworkProposal, sameChange} from "../../lib/authoring-artwork-proposal";
 import type {AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
+import type {AuthoringCardEntry} from "../../lib/authoring-types";
 import studio from "./Studio.module.css";
+
+const HEX_HASH_RE = /^[0-9a-f]{64}$/i;
+
+function resolveSpriteUrl(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (
+    trimmed.startsWith("/art/") ||
+    trimmed.startsWith("/api/") ||
+    trimmed.startsWith("data:image/") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://")
+  ) {
+    return trimmed;
+  }
+  if (HEX_HASH_RE.test(trimmed)) {
+    return `/art/${encodeURIComponent(trimmed)}.png`;
+  }
+  return undefined;
+}
+
+function resolveCardArtUrl(entry?: AuthoringCardEntry): string | undefined {
+  if (!entry) return undefined;
+  const artHash = entry.artHash?.trim();
+  if (artHash) {
+    return resolveSpriteUrl(artHash) ?? `/art/${encodeURIComponent(artHash)}.png`;
+  }
+  return resolveSpriteUrl(entry.cardDesc?.art?.sprite?.named);
+}
+
+function formatTargetLabel(cardKey: string, entry?: AuthoringCardEntry): string {
+  const named = entry?.cardDesc?.name?.trim();
+  if (named) return named;
+  return cardKey
+    .replace(/^(?:minion|spell|weapon|hero|hero_power|class|token|secret)_/i, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+interface HoverZoomState {
+  url: string;
+  label: string;
+  left: number;
+  top: number;
+}
+
+function ApprovalThumb({
+  url,
+  alt,
+  emptyLabel,
+  onHover,
+  onLeave,
+}: {
+  url?: string;
+  alt: string;
+  emptyLabel: string;
+  onHover: (state: HoverZoomState) => void;
+  onLeave: () => void;
+}) {
+  if (!url) {
+    return (
+      <span
+        className={studio.artworkEmptyBox}
+        role="img"
+        aria-label={emptyLabel}
+        title={emptyLabel}
+      />
+    );
+  }
+  const showPreview = (target: HTMLElement) => {
+    const rect = target.getBoundingClientRect();
+    const previewSize = 192;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const left = Math.max(
+      12,
+      Math.min(vw - previewSize - 24, rect.left + rect.width / 2 - previewSize / 2)
+    );
+    const preferAbove = rect.top > previewSize + 28;
+    const top = preferAbove ? rect.top - previewSize - 24 : rect.bottom + 10;
+    onHover({url, label: alt, left, top});
+  };
+  return (
+    <span
+      className={studio.artworkThumbFrame}
+      tabIndex={0}
+      aria-label={alt}
+      onMouseEnter={(e) => showPreview(e.currentTarget)}
+      onMouseLeave={onLeave}
+      onFocus={(e) => showPreview(e.currentTarget)}
+      onBlur={onLeave}
+    >
+      <img src={url} alt={alt} className={studio.artworkThumbImg} />
+    </span>
+  );
+}
 
 /** Give the designer an explicit alternative to answering a confirmation
  * question in prose. The server verifies the tool ID and the whole change. */
 export function ArtworkApproval() {
   const session = useArtReview();
+  const currentCards = useContext(CurrentCards);
   const aui = useAui();
+  const [hovered, setHovered] = useState<HoverZoomState | null>(null);
   const current = useAuiState(s => s.message.isLast && !s.thread.isRunning &&
     !(s.message.metadata?.custom as AuthoringMessageMetadata | undefined)?.outcome);
   const content = useAuiState(s => s.message.content);
+  const threadMessages = useAuiState(s => s.thread.messages);
+
+  const badgeUrls = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const msg of threadMessages ?? []) {
+      const msgContent = Array.isArray(msg.content) ? msg.content : [];
+      for (const part of msgContent) {
+        if (!part || typeof part !== "object" || part.type !== "tool-call") continue;
+        const result = (part as {result?: unknown}).result;
+        if (!result || typeof result !== "object") continue;
+        const rec = result as Record<string, unknown>;
+        const structured =
+          rec.structured && typeof rec.structured === "object"
+            ? (rec.structured as Record<string, unknown>)
+            : rec;
+        const items = Array.isArray(structured.items) ? structured.items : [];
+        for (const item of items) {
+          if (!item || typeof item !== "object") continue;
+          const entry = item as Record<string, unknown>;
+          const badge = typeof entry.badge === "string" ? entry.badge.trim().toUpperCase() : "";
+          const url =
+            resolveSpriteUrl(typeof entry.artUrl === "string" ? entry.artUrl : undefined) ??
+            resolveSpriteUrl(typeof entry.url === "string" ? entry.url : undefined) ??
+            resolveSpriteUrl(typeof entry.sha256 === "string" ? entry.sha256 : undefined);
+          if (badge && url) map.set(badge, url);
+        }
+      }
+    }
+    return map;
+  }, [threadMessages]);
+
   if (!current) return null;
   const parts = content.slice(content.findLastIndex(part => part.type === "data" && part.name === "followUp") + 1);
   const proposals = parts.flatMap(part => {
@@ -26,19 +158,123 @@ export function ArtworkApproval() {
   if (!reply || session?.saved===proposal.toolCallId) return null;
   const change = proposal.change;
   const items = change.operation === "save" ? [{source:change.source, cardKey:change.filename}] : change.assignments;
-  return <details className={studio.artworkApproval}>
-    <summary>{change.operation === "save" ? "Review artwork save" :
-      items.length === 1 ? "Review artwork assignment" : "Review " + items.length + " artwork assignments"}</summary>
-    <ul>{items.map(({source,cardKey},i) => <li key={i}>{source} → {cardKey}</li>)}</ul>
-    {session && change.operation==="assign" && !items.some(item=>item.source.startsWith("particle effect ")) && <>
-      <button type="button" className={studio.artAction} disabled={session.busy || session.review?.proposal===proposal.toolCallId}
-        onClick={()=>session.stage(proposal.toolCallId!)}>{session.review?.proposal===proposal.toolCallId ? "Preview staged" : "Preview in game"}</button>{" "}
-      {!session.review && session.error && <p role="alert">{session.error}</p>}
-    </>}
-    {session?.review?.proposal!==proposal.toolCallId && <button type="button" className={studio.artAction} onClick={() => {
-      if (!aui.thread().getState().isRunning && aui.message().getState().isLast) {
-        aui.thread().append({role:"user",content:[{type:"text",text:reply}]});
-      }
-    }}>{change.operation === "save" ? "Save artwork" : items.length === 1 ? "Apply assignment" : "Apply all " + items.length}</button>}
-  </details>;
+  const isAssign = change.operation === "assign";
+  const resolveSourceUrl = (source: string) =>
+    resolveSpriteUrl(source) ?? badgeUrls.get(source.trim().toUpperCase());
+
+  return (
+    <details open className={studio.artworkApproval} data-testid="artwork-approval-review">
+      <summary>
+        {change.operation === "save"
+          ? "Review artwork save"
+          : items.length === 1
+          ? "Review artwork assignment"
+          : `Review ${items.length} artwork assignments`}
+      </summary>
+      <div className={studio.artworkCompareList} role="list">
+        {isAssign && (
+          <div className={studio.artworkCompareHeader} aria-hidden="true">
+            <span>Card</span>
+            <span>Old</span>
+            <span>New</span>
+          </div>
+        )}
+        {items.map(({source, cardKey}, i) => {
+          const cardEntry = isAssign ? currentCards[cardKey] : undefined;
+          const oldUrl = isAssign ? resolveCardArtUrl(cardEntry) : undefined;
+          const newUrl = resolveSourceUrl(source);
+          const isEffect = source.startsWith("particle effect ");
+          const label = isAssign ? formatTargetLabel(cardKey, cardEntry) : cardKey;
+          return (
+            <div
+              key={`${cardKey}-${i}`}
+              role="listitem"
+              className={
+                isAssign ? studio.artworkCompareRow : studio.artworkSaveRow
+              }
+            >
+              <span className={studio.artworkCompareCard} title={cardKey}>
+                {label}
+              </span>
+              {isAssign && (
+                <div className={studio.artworkCompareCell}>
+                  <ApprovalThumb
+                    url={oldUrl}
+                    alt={`${label} current artwork`}
+                    emptyLabel={`No current artwork for ${label}`}
+                    onHover={setHovered}
+                    onLeave={() => setHovered(null)}
+                  />
+                </div>
+              )}
+              <div className={studio.artworkCompareCell}>
+                {isEffect ? (
+                  <span className={studio.artworkEffectBadge}>{source}</span>
+                ) : (
+                  <ApprovalThumb
+                    url={newUrl}
+                    alt={`${label} proposed artwork`}
+                    emptyLabel={`Artwork preview unavailable for ${label}`}
+                    onHover={setHovered}
+                    onLeave={() => setHovered(null)}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className={studio.artworkApprovalActions}>
+        {session && isAssign && !items.some(item => item.source.startsWith("particle effect ")) && (
+          <>
+            <button
+              type="button"
+              className={studio.artAction}
+              disabled={session.busy || session.review?.proposal === proposal.toolCallId}
+              onClick={() => session.stage(proposal.toolCallId!)}
+            >
+              {session.review?.proposal === proposal.toolCallId
+                ? "Preview staged"
+                : "Preview in game"}
+            </button>
+            {!session.review && session.error && <p role="alert">{session.error}</p>}
+          </>
+        )}
+        {session?.review?.proposal !== proposal.toolCallId && (
+          <button
+            type="button"
+            className={studio.artAction}
+            onClick={() => {
+              if (!aui.thread().getState().isRunning && aui.message().getState().isLast) {
+                aui.thread().append({role: "user", content: [{type: "text", text: reply}]});
+              }
+            }}
+          >
+            {change.operation === "save"
+              ? "Save artwork"
+              : items.length === 1
+              ? "Apply assignment"
+              : `Apply all ${items.length}`}
+          </button>
+        )}
+      </div>
+      {hovered &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className={studio.artworkHoverZoom}
+            data-testid="artwork-approval-hover-zoom"
+            style={{left: hovered.left, top: hovered.top}}
+            aria-hidden="true"
+          >
+            <img
+              src={hovered.url}
+              alt={hovered.label}
+              className={studio.artworkHoverZoomImg}
+            />
+          </div>,
+          document.body
+        )}
+    </details>
+  );
 }

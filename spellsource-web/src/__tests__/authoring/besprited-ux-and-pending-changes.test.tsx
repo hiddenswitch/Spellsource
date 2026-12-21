@@ -1,10 +1,17 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
+let mockAuiStateOverride: Record<string, unknown> | null = null;
 jest.mock("@assistant-ui/react", () => ({
-  useAui: () => ({ composer: () => ({ setText: jest.fn() }), thread: () => ({ append: jest.fn(), getState: () => ({ isRunning: false }) }) }),
+  useAui: () => ({ composer: () => ({ setText: jest.fn() }), thread: () => ({ append: jest.fn(), getState: () => ({ isRunning: false }) }), message: () => ({ getState: () => ({ isLast: true }) }) }),
   useAuiState: (sel: (s: unknown) => unknown) =>
-    sel({ thread: { isRunning: false, messages: [] }, composer: { text: "", attachments: [] }, message: { id: "", content: [] } }),
+    sel(
+      mockAuiStateOverride ?? {
+        thread: { isRunning: false, messages: [] },
+        composer: { text: "", attachments: [] },
+        message: { id: "", isLast: true, content: [] },
+      }
+    ),
   groupPartByType: () => () => [],
   SimpleImageAttachmentAdapter: class {},
   AttachmentPrimitive: {},
@@ -22,6 +29,8 @@ jest.mock("@assistant-ui/react-ai-sdk", () => ({
 }));
 
 import { createBlankAsepriteDocument } from "../../lib/aseprite-codec";
+import { ArtworkApproval } from "../../components/authoring/ArtworkApproval";
+import { CurrentCards } from "../../components/authoring/DeckReply";
 import { ArtworkResults } from "../../components/authoring/ArtworkReply";
 import AuthoringMultimediaCard from "../../components/authoring/AuthoringMultimediaCard";
 import {
@@ -1330,6 +1339,125 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       expect(mockActivateDocumentTab).not.toHaveBeenCalled();
     } finally {
       global.fetch = origFetch;
+    }
+  });
+
+  test("ArtworkApproval renders Old/New pixel thumbnails (with empty box when unillustrated), zero arrows, and hover zoom preview", async () => {
+    mockAuiStateOverride = {
+      thread: {
+        isRunning: false,
+        messages: [
+          {
+            id: "m0",
+            content: [
+              {
+                type: "tool-call",
+                toolCallId: "gen-1",
+                result: {
+                  structured: {
+                    items: [{ badge: "E2", artUrl: "/art/e2hash.png" }],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      message: {
+        id: "m1",
+        isLast: true,
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "prop-1",
+            result: {
+              kind: "data-artworkConfirmation",
+              change: {
+                operation: "assign",
+                assignments: [
+                  {
+                    source: "/art/14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c.png",
+                    cardKey: "minion_alley_lookout",
+                  },
+                  {
+                    source: "E2",
+                    cardKey: "minion_rooftop_scout",
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <CurrentCards.Provider
+            value={{
+              minion_alley_lookout: {
+                artHash: "11".repeat(32),
+                cardDesc: {
+                  id: "minion_alley_lookout",
+                  name: "Alley Lookout",
+                  type: "MINION",
+                  baseManaCost: 2,
+                  heroClass: "ANY",
+                  rarity: "COMMON",
+                  description: "",
+                  fileFormatVersion: 1,
+                },
+              } as any,
+              minion_rooftop_scout: {
+                cardDesc: {
+                  id: "minion_rooftop_scout",
+                  name: "Rooftop Scout",
+                  type: "MINION",
+                  baseManaCost: 3,
+                  heroClass: "ANY",
+                  rarity: "COMMON",
+                  description: "",
+                  fileFormatVersion: 1,
+                },
+              } as any,
+            }}
+          >
+            <ArtworkApproval />
+          </CurrentCards.Provider>
+        );
+      });
+
+      expect(container.textContent).not.toContain("→");
+      expect(container.textContent).toContain("Alley Lookout");
+      expect(container.textContent).toContain("Rooftop Scout");
+
+      // Old art shown for Alley Lookout; empty dashed rectangle shown for Rooftop Scout
+      expect(container.querySelector('img[alt="Alley Lookout current artwork"]')?.getAttribute("src")).toBe(
+        `/art/${"11".repeat(32)}.png`
+      );
+      expect(container.querySelector('[aria-label="No current artwork for Rooftop Scout"]')).toBeTruthy();
+
+      // New art shown for both direct URL and badge E2
+      const newLookoutImg = container.querySelector<HTMLImageElement>('img[alt="Alley Lookout proposed artwork"]')!;
+      expect(newLookoutImg.getAttribute("src")).toBe(
+        "/art/14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c.png"
+      );
+      expect(container.querySelector('img[alt="Rooftop Scout proposed artwork"]')?.getAttribute("src")).toBe(
+        "/art/e2hash.png"
+      );
+
+      // Hovering shows enlarged 192x192 pixel-art preview portal
+      const thumbFrame = newLookoutImg.parentElement!;
+      await act(async () => {
+        thumbFrame.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      const zoomPortal = document.body.querySelector('[data-testid="artwork-approval-hover-zoom"]');
+      expect(zoomPortal).toBeTruthy();
+      expect(zoomPortal?.querySelector("img")?.getAttribute("src")).toBe(
+        "/art/14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c.png"
+      );
+    } finally {
+      mockAuiStateOverride = null;
     }
   });
 });

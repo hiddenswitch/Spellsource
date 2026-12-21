@@ -3602,16 +3602,70 @@ export class SpellsourceToolCore {
       throw new Error(`Unsupported art sandbox operation: ${operation}`);
     }
 
+    const artMcpArgs: Record<string, unknown> = {
+      card_key: cardKey,
+      ...opArguments,
+    };
+    if (
+      operation === "art_ase_inspect" ||
+      operation === "art_ase_apply_ops" ||
+      operation === "art_ase_export_unity_sheet"
+    ) {
+      const explicitPath =
+        typeof artMcpArgs.path === "string" && artMcpArgs.path.trim().length > 0
+          ? artMcpArgs.path.trim()
+          : typeof artMcpArgs.filePath === "string" && artMcpArgs.filePath.trim().length > 0
+          ? artMcpArgs.filePath.trim()
+          : typeof artMcpArgs.workspacePath === "string" &&
+            artMcpArgs.workspacePath.trim().length > 0
+          ? artMcpArgs.workspacePath.trim()
+          : undefined;
+      artMcpArgs.path =
+        explicitPath ??
+        activeSandboxAsepriteByCard.get(sessionSlotKey) ??
+        activeSandboxAsepriteByCard.get(activeSlotKey) ??
+        toSandboxWorkspaceAsepritePath(`${cardKey === "active" ? "sprite" : cardKey}.aseprite`)
+          .workspacePath;
+      if (
+        typeof artMcpArgs.outputPngPath === "string" &&
+        artMcpArgs.output_png_path === undefined
+      ) {
+        artMcpArgs.output_png_path = artMcpArgs.outputPngPath;
+      }
+      if (typeof artMcpArgs.gridCols === "number" && artMcpArgs.grid_cols === undefined) {
+        artMcpArgs.grid_cols = artMcpArgs.gridCols;
+      }
+      if (
+        typeof artMcpArgs.pixelsPerUnit === "number" &&
+        artMcpArgs.pixels_per_unit === undefined
+      ) {
+        artMcpArgs.pixels_per_unit = artMcpArgs.pixelsPerUnit;
+      } else if (typeof artMcpArgs.ppu === "number" && artMcpArgs.pixels_per_unit === undefined) {
+        artMcpArgs.pixels_per_unit = artMcpArgs.ppu;
+      }
+    }
+    if (
+      typeof artMcpArgs.path === "string" &&
+      artMcpArgs.path.startsWith("/workspace/") &&
+      artMcpArgs.workspace_root === undefined
+    ) {
+      artMcpArgs.workspace_root = "/workspace";
+    }
+
     const result = await this.ctx.sandboxClient.callInPodArtMcpTool<Record<string, unknown>>({
       toolName: operation,
-      arguments: {
-        card_key: cardKey,
-        ...opArguments,
-      },
+      arguments: artMcpArgs,
     });
 
-    const sheetBase64 = typeof result.base64Png === "string" && isRealPngBase64(result.base64Png)
-      ? result.base64Png : undefined;
+    const rawSheetBase64 =
+      typeof result.base64Png === "string"
+        ? result.base64Png
+        : typeof (result.inlineSpriteSheetSpec as { base64Png?: unknown } | undefined)
+            ?.base64Png === "string"
+        ? (result.inlineSpriteSheetSpec as { base64Png: string }).base64Png
+        : undefined;
+    const sheetBase64 =
+      rawSheetBase64 && isRealPngBase64(rawSheetBase64) ? rawSheetBase64 : undefined;
     const dimensions = sheetBase64 ? await sharp(Buffer.from(sheetBase64, "base64")).metadata() : undefined;
 
     return {

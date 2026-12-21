@@ -69,8 +69,8 @@ function instructionText(text: string) {
 }
 
 const verbs = {
-  save: /\b(?:save|keep|store|file|archive|guardar|enregistrer|speichern)\b/i,
-  assign: /\b(?:assign|attach|apply|use|set|give|put|make|change|edit|modify|asigna[r]?|utiliser|zuweisen)\b/i,
+  save: /\b(?:save|keep|store|file|archive|publish|guardar|enregistrer|speichern)\b/i,
+  assign: /\b(?:assign|attach|apply|use|set|give|put|make|change|edit|modify|publish|ship|replace|update|commit|finalize|asigna[r]?|utiliser|zuweisen)\b/i,
 };
 const affirmative = /^(?:yes|yeah|yep|sure|ok(?:ay)?|confirm(?:ed)?|please do|go ahead|do it|sí|oui|ja)(?:[,\s]+(?:please|go ahead|do it|thanks|thank you))*[.!\s]*$/i;
 
@@ -145,8 +145,8 @@ export function artworkConsentForTurn(
     if (!verbs[change.operation].test(directive)) return false;
     // A refusal always wins over a tool proposal. Scope mixed requests per operation.
     const refusal = change.operation === "save"
-      ? /\b(?:do(?:n['’]t| not)|never|without|avoid)\s+(?:(?:ever|please|automatically)\s+)*(?:sav(?:e|ing)|stor(?:e|ing)|keep(?:ing)?|archiv(?:e|ing))\b/i
-      : /\b(?:do(?:n['’]t| not)|never|without|avoid)\s+(?:(?:ever|please|automatically)\s+)*(?:assign(?:ing)?|attach(?:ing)?|apply(?:ing)?|us(?:e|ing)|set(?:ting)?)\b/i;
+      ? /\b(?:do(?:n['’]t| not)|never|without|avoid)\s+(?:(?:ever|please|automatically)\s+)*(?:sav(?:e|ing)|stor(?:e|ing)|keep(?:ing)?|archiv(?:e|ing)|publish(?:ing)?)\b/i
+      : /\b(?:do(?:n['’]t| not)|never|without|avoid)\s+(?:(?:ever|please|automatically)\s+)*(?:assign(?:ing)?|attach(?:ing)?|apply(?:ing)?|us(?:e|ing)|set(?:ting)?|publish(?:ing)?|replac(?:e|ing))\b/i;
     if (refusal.test(directive) || refusal.test(request)) return false;
     const verdict = await review({request, previousQuestion, pendingProposal, change});
     const quote = verdict.quote.trim();
