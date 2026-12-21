@@ -378,12 +378,22 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
       "besprited_open",
       "besprited_create",
       "besprited_snapshot",
+      "besprited_preview_patch",
+      "besprited_paint",
       "besprited_audit_outlines",
       "besprited_inspect_fills",
       "besprited_lua",
-      "besprited_preview_patch",
-      "besprited_paint",
     ]);
+    const drawingGuide = await (mcp.handlePayload({
+      jsonrpc: "2.0",
+      id: "besprited-drawing-rules",
+      method: "resources/read",
+      params: { uri: "spellsource://skills/pixel-art-and-spell-vfx/references/besprited-drawing.md" },
+    }) as Promise<any>);
+    const drawingText: string = drawingGuide.result.contents[0].text;
+    expect(drawingText).toContain("Never draw only an outer perimeter contour");
+    expect(drawingText).toContain("Never generate outlines with scripts");
+    expect(drawingText).toContain("Uncolored Line-Art Gate");
 
     const [edge] = await readDrawingExamples("besprited-dimetric.md");
     if (edge.action !== "paint") throw new Error("Expected a paint example for the receding edge");

@@ -732,7 +732,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "edit_aseprite_asset",
     description:
-      "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), connect the live browser Besprited widget (besprited_connect_widget), run live Lua 5.4 drawing transactions (besprited_lua), inspect full unchunked sprites at 8x nearest-neighbor zoom up to 1024x1024 for 128x128 sprites without chunking slices (besprited_capture, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview full 8x composite + magenta diff patches (besprited_preview_patch), and apply pixel/layer/frame edits (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save).",
+      "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), connect the live browser Besprited widget (besprited_connect_widget), inspect full unchunked sprites at 8x nearest-neighbor zoom up to 1024x1024 for 128x128 sprites without chunking slices (besprited_capture, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview full 8x composite + magenta diff 1x1 pixel batches (besprited_preview_patch), apply pixel/layer/frame edits (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save), and run live Lua 5.4 utility transactions for layers/frames/palettes/sel-out/seeded fills (besprited_lua — never for procedural outer-perimeter contour blobs).",
     zodSchema: editAsepriteInputSchema,
     jsonSchema: buildJsonSchema(editAsepriteInputSchema),
   },
