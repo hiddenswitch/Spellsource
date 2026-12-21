@@ -20,7 +20,7 @@
 .figure .actions > button { display: inline-grid; position: relative; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--chat-muted, #bcbcbc); cursor: pointer; }
 .figure .actions > button:is(:hover,:focus-visible) { background: var(--chat-panel, #282828); color: #fff; }
 .actions > button svg { width: 16px; height: 16px; }
-.actions > button:is(:hover,:focus-visible)::after { z-index: 2; position: absolute; bottom: 100%; left: 0; content: attr(aria-label); white-space: nowrap; border-radius: 6px; padding: 3px 7px; background: #181818; color: #fff; font-size: 12px; pointer-events: none; }
+.actions > button:is(:hover,:focus-visible)::after { z-index: 12; position: absolute; bottom: 100%; left: 0; content: attr(aria-label); white-space: nowrap; border-radius: 6px; padding: 3px 7px; background: #181818; color: #fff; font-size: 12px; pointer-events: none; }
 .artifactName { margin: 0 0 4px; color: #e7e7e7; font-size: 13px; font-weight: 500; line-height: 1.35; }
 .imageToggle { display: inline-block; padding: 0; border: 0; background: transparent; cursor: pointer; max-width: 100%; }
 .imageToggle:focus-visible { outline: 2px solid #9ec4f0; outline-offset: 2px; border-radius: 4px; }
@@ -34,12 +34,12 @@
 .workspaceShell { position: relative; flex: 0 1 min(100%, 34rem); width: 100%; max-width: min(100%, 34rem); border-radius: 8px; overflow: hidden; background: #181818; border: 1px solid #303030; }
 .workspaceShell[data-chrome="full"] { max-width: 100%; flex: 1 1 100%; }
 .workspaceFigure[data-fullscreen="true"] .workspaceShell { flex: 1; max-width: none; height: 100%; min-height: 0; }
-.workspaceStandby { display: grid; place-items: center; width: 100%; min-height: 220px; padding: 12px; box-sizing: border-box; background: repeating-conic-gradient(#1c1e24 0% 25%, #242730 0% 50%) 50% / 16px 16px; }
-.workspaceStandby img { display: block; max-width: 100%; max-height: 300px; height: auto; image-rendering: pixelated; }
+.workspaceStandby { display: flex; align-items: center; justify-content: center; width: 100%; height: clamp(232px, 34vh, 340px); padding: 12px; box-sizing: border-box; overflow: hidden; background: repeating-conic-gradient(#1c1e24 0% 25%, #242730 0% 50%) 50% / 16px 16px; }
+.workspaceStandby img { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; image-rendering: pixelated; }
 .workspaceFigure[data-fullscreen="true"] .workspaceStandby { height: 100%; }
-.workspaceFigure[data-fullscreen="true"] .workspaceStandby img { max-height: calc(100vh - 110px); }
-.workspaceReplayOverlay { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: 12px; box-sizing: border-box; cursor: pointer; background: repeating-conic-gradient(#1c1e24 0% 25%, #242730 0% 50%) 50% / 16px 16px; }
-.workspaceReplayOverlay img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; image-rendering: pixelated; }
+.workspaceFigure[data-fullscreen="true"] .workspaceStandby img { max-height: 100%; }
+.workspaceReplayOverlay { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; overflow: hidden; cursor: pointer; background: repeating-conic-gradient(#1c1e24 0% 25%, #242730 0% 50%) 50% / 16px 16px; }
+.workspaceReplayOverlay img { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; image-rendering: pixelated; }
 .replayStepBadge { position: absolute; right: 10px; bottom: 8px; padding: 2px 8px; border-radius: 999px; background: #141414d9; border: 1px solid #3c3c3c; color: #ededed; font-size: 11.5px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .workspaceIframe { display: block; width: 100%; height: clamp(232px, 34vh, 340px); border: 0; background: #181818; }
 .workspaceIframe[data-chrome="full"] { height: min(76vh, 720px); min-height: 440px; }

@@ -133,6 +133,17 @@ function createPresetLayers(preset: BespritedLayerPreset, hasBaseImage: boolean)
       opacity: 255,
     },
     {
+      name: "Interior outlines",
+      visible: true,
+      editable: true,
+      isGroup: false,
+      layerType: 0,
+      flags: 3,
+      childLevel: 0,
+      blendMode: 0,
+      opacity: 255,
+    },
+    {
       name: "Notes",
       visible: false,
       editable: true,

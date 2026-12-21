@@ -100,7 +100,7 @@ Draw foreground features complete first, then stop occluded background lines cle
 - **Small-sprite economy**: Keep primary structural seams (hood opening, face/eyes, props, collar, sleeves, lapels, belt, boots). Omit only sub-pixel micro-clutter (tiny finger gaps on a 3px hand, teeth, cloth weave).
 
 ### Place Deliberate `1x1` Runs (`besprited_preview_patch` -> `besprited_paint`)
-Preview each anatomical stroke batch at `zoom: 8` (which returns the full unchunked `8x` composite + `8x` magenta changed-pixel diff), inspect it visually, then commit via `previewId`:
+Preview each anatomical stroke batch at `zoom: 8` using `layerPath` + `rgba` + compact `[[x, y], ...]` coordinate tuples (or `batches: [{ layerPath, rgba, pixels: [[x, y], ...] }]` for multi-layer strokes). This returns a revision-bound **`previewId`** plus the full unchunked `8x` composite and `8x` magenta changed-pixel diff. Inspect it visually, then commit by passing the exact returned `previewId` to `besprited_paint` (or paint directly with `layerPath`/`batches` + `rgba` + `pixels`):
 
 ```json
 {
@@ -111,17 +111,11 @@ Preview each anatomical stroke batch at `zoom: 8` (which returns the full unchun
     "opArguments": {
       "layerPath": "Outline",
       "zoom": 8,
+      "rgba": [33, 33, 92, 255],
       "pixels": [
-        { "x": 28, "y": 10, "rgba": [33, 33, 92, 255] },
-        { "x": 29, "y": 10, "rgba": [33, 33, 92, 255] },
-        { "x": 30, "y": 10, "rgba": [33, 33, 92, 255] },
-        { "x": 31, "y": 10, "rgba": [33, 33, 92, 255] },
-        { "x": 26, "y": 11, "rgba": [33, 33, 92, 255] },
-        { "x": 27, "y": 11, "rgba": [33, 33, 92, 255] },
-        { "x": 32, "y": 11, "rgba": [33, 33, 92, 255] },
-        { "x": 33, "y": 11, "rgba": [33, 33, 92, 255] },
-        { "x": 25, "y": 12, "rgba": [33, 33, 92, 255] },
-        { "x": 34, "y": 12, "rgba": [33, 33, 92, 255] }
+        [28, 10], [29, 10], [30, 10], [31, 10],
+        [26, 11], [27, 11], [32, 11], [33, 11],
+        [25, 12], [34, 12]
       ]
     }
   }
@@ -134,7 +128,7 @@ Preview each anatomical stroke batch at `zoom: 8` (which returns the full unchun
   "arguments": {
     "cardKey": "minion_alley_lookout",
     "operation": "besprited_paint",
-    "opArguments": { "previewId": "<previewId-from-besprited_preview_patch>" }
+    "opArguments": { "previewId": "<exact-previewId-returned-by-besprited_preview_patch>" }
   }
 }
 ```

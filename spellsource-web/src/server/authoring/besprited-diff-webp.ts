@@ -175,8 +175,18 @@ export function simulatePreviewPatchCompositeRgba(
     return nonGroup >= 0 ? nonGroup : 0;
   };
 
+  const parseRgbaTuple = (raw: unknown): [number, number, number, number] | undefined =>
+    Array.isArray(raw) && raw.length >= 4
+      ? [Number(raw[0]) & 255, Number(raw[1]) & 255, Number(raw[2]) & 255, Number(raw[3]) & 255]
+      : undefined;
+
   const orderedPixels: OrderedPixelEdit[] = [];
-  const applyBatch = (layerRef: unknown, rawPixels: unknown, batchPaletteIdx?: unknown) => {
+  const applyBatch = (
+    layerRef: unknown,
+    rawPixels: unknown,
+    batchPaletteIdx?: unknown,
+    batchRgbaRaw?: unknown
+  ) => {
     if (!Array.isArray(rawPixels)) return;
     const layerIndex = resolveLayerIdx(layerRef);
     const frame = cloned.frames[frameIdx];
@@ -194,6 +204,7 @@ export function simulatePreviewPatchCompositeRgba(
       };
       frame.cels.push(cel);
     }
+    const batchRgba = parseRgbaTuple(batchRgbaRaw);
     for (const item of rawPixels) {
       let x = -1;
       let y = -1;
@@ -201,7 +212,16 @@ export function simulatePreviewPatchCompositeRgba(
       if (Array.isArray(item) && item.length >= 2) {
         x = Math.trunc(Number(item[0]));
         y = Math.trunc(Number(item[1]));
-        if (typeof batchPaletteIdx === "number") {
+        if (item.length >= 6) {
+          rgba = [
+            Number(item[2]) & 255,
+            Number(item[3]) & 255,
+            Number(item[4]) & 255,
+            Number(item[5]) & 255,
+          ];
+        } else if (batchRgba) {
+          rgba = batchRgba;
+        } else if (typeof batchPaletteIdx === "number") {
           const sw = cloned.palette[Math.trunc(batchPaletteIdx)];
           rgba = sw ? [sw.r, sw.g, sw.b, sw.a] : [0, 0, 0, 0];
         }
@@ -209,13 +229,9 @@ export function simulatePreviewPatchCompositeRgba(
         const rec = item as Record<string, unknown>;
         x = Math.trunc(Number(rec.x));
         y = Math.trunc(Number(rec.y));
-        if (Array.isArray(rec.rgba) && rec.rgba.length >= 4) {
-          rgba = [
-            Number(rec.rgba[0]) & 255,
-            Number(rec.rgba[1]) & 255,
-            Number(rec.rgba[2]) & 255,
-            Number(rec.rgba[3]) & 255,
-          ];
+        const pxRgba = parseRgbaTuple(rec.rgba) ?? batchRgba;
+        if (pxRgba) {
+          rgba = pxRgba;
         } else if (typeof (rec.paletteIndex ?? batchPaletteIdx) === "number") {
           const pIdx = Math.trunc(Number(rec.paletteIndex ?? batchPaletteIdx));
           const sw = cloned.palette[pIdx];
@@ -246,18 +262,29 @@ export function simulatePreviewPatchCompositeRgba(
     }
   };
 
-  if (Array.isArray(opArguments.batches)) {
-    for (const b of opArguments.batches) {
+  const batchList = Array.isArray(opArguments.batches)
+    ? opArguments.batches
+    : Array.isArray(opArguments.edits)
+    ? opArguments.edits
+    : null;
+  if (batchList) {
+    for (const b of batchList) {
       if (b && typeof b === "object") {
         const rec = b as Record<string, unknown>;
-        applyBatch(rec.layerPath ?? rec.layer, rec.pixels, rec.paletteIndex);
+        applyBatch(
+          rec.layerPath ?? rec.layer ?? opArguments.layerPath ?? opArguments.layer,
+          rec.pixels,
+          rec.paletteIndex ?? opArguments.paletteIndex,
+          rec.rgba ?? opArguments.rgba
+        );
       }
     }
   } else if (Array.isArray(opArguments.pixels)) {
     applyBatch(
       opArguments.layerPath ?? opArguments.layer,
       opArguments.pixels,
-      opArguments.paletteIndex
+      opArguments.paletteIndex,
+      opArguments.rgba
     );
   }
 

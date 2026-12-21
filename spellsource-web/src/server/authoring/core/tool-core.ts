@@ -829,6 +829,79 @@ function sandboxAsepriteSessionKey(userSub: string, projectId: string, cardKey: 
   return `${userSub}::${projectId}::${cardKey}`;
 }
 
+function normalizeBespritedPixelList(rawPixels: unknown, rawRuns: unknown): unknown[] | undefined {
+  const out: unknown[] = [];
+  if (Array.isArray(rawPixels)) {
+    for (const item of rawPixels) {
+      if (Array.isArray(item) && item.length >= 6) {
+        out.push({
+          x: Math.trunc(Number(item[0])),
+          y: Math.trunc(Number(item[1])),
+          rgba: [
+            Number(item[2]) & 255,
+            Number(item[3]) & 255,
+            Number(item[4]) & 255,
+            Number(item[5]) & 255,
+          ],
+        });
+      } else {
+        out.push(item);
+      }
+    }
+  }
+  if (Array.isArray(rawRuns)) {
+    for (const run of rawRuns) {
+      if (!run || typeof run !== "object") continue;
+      const r = run as Record<string, unknown>;
+      const x0 = Math.trunc(Number(r.x));
+      const y0 = Math.trunc(Number(r.y));
+      const len = Math.max(0, Math.min(4096, Math.trunc(Number(r.length ?? r.len ?? 0))));
+      const dx = r.dx !== undefined ? Math.trunc(Number(r.dx)) : 1;
+      const dy = r.dy !== undefined ? Math.trunc(Number(r.dy)) : 0;
+      if (!Number.isFinite(x0) || !Number.isFinite(y0) || len <= 0) continue;
+      for (let i = 0; i < len; i++) {
+        const px: Record<string, unknown> = { x: x0 + i * dx, y: y0 + i * dy };
+        if (Array.isArray(r.rgba) && r.rgba.length >= 4) px.rgba = r.rgba.slice(0, 4);
+        if (typeof r.paletteIndex === "number") px.paletteIndex = r.paletteIndex;
+        out.push(px);
+      }
+    }
+  }
+  return out.length > 0 ? out : Array.isArray(rawPixels) ? out : undefined;
+}
+
+export function normalizeBespritedPaintOrPreviewArgs(
+  operation: "besprited_preview_patch" | "besprited_paint",
+  args: Record<string, unknown>
+): Record<string, unknown> {
+  if (operation === "besprited_paint") {
+    delete args.zoom;
+    delete args.rect;
+  }
+  const normalizeBatch = (entry: unknown): unknown => {
+    if (!entry || typeof entry !== "object") return entry;
+    const rec = { ...(entry as Record<string, unknown>) };
+    const normalizedPixels = normalizeBespritedPixelList(rec.pixels, rec.runs);
+    if (normalizedPixels) rec.pixels = normalizedPixels;
+    delete rec.runs;
+    delete rec.rect;
+    delete rec.zoom;
+    return rec;
+  };
+  if (Array.isArray(args.edits) && !args.batches && !args.pixels && !args.variants) {
+    args.batches = args.edits.map(normalizeBatch);
+    delete args.edits;
+    delete args.rect;
+  } else if (Array.isArray(args.batches)) {
+    args.batches = args.batches.map(normalizeBatch);
+  } else if (Array.isArray(args.pixels) || Array.isArray(args.runs)) {
+    const normalizedPixels = normalizeBespritedPixelList(args.pixels, args.runs);
+    if (normalizedPixels) args.pixels = normalizedPixels;
+    delete args.runs;
+  }
+  return args;
+}
+
 export class SpellsourceToolCore {
   public readonly ctx: SpellsourceToolCoreContext;
 
@@ -2374,6 +2447,9 @@ export class SpellsourceToolCore {
         forwardArgs.source = forwardArgs.code;
         delete forwardArgs.code;
       }
+      delete forwardArgs.zoom;
+    } else if (operation === "besprited_preview_patch" || operation === "besprited_paint") {
+      normalizeBespritedPaintOrPreviewArgs(operation, forwardArgs);
     }
 
     let effectiveTool: BespritedSandboxMcpToolName = operation;
@@ -2538,7 +2614,7 @@ export class SpellsourceToolCore {
     if (operation === "besprited_preview_patch" && preAseBytes) {
       try {
         const preDoc = readAsepriteDocument(preAseBytes);
-        const sim = simulatePreviewPatchCompositeRgba(preDoc, opArguments);
+        const sim = simulatePreviewPatchCompositeRgba(preDoc, forwardArgs);
         if (sim.orderedPixels.length > 0) {
           strokeDiff = await buildStrokeDiffVisuals({
             ctx: this.ctx,

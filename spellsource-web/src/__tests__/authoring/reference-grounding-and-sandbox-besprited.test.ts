@@ -254,6 +254,7 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       "Fill",
       "Shading",
       "Outline",
+      "Interior outlines",
       "Notes",
     ]);
     const parsedDoc = readAsepriteDocument(converted.asepriteBytes);
@@ -715,5 +716,76 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
     } finally {
       s3Module.readContentAddressedArt = origReadArt;
     }
+  });
+
+  it("includes Interior outlines in derek_yu preset, normalizes edits/runs/6-tuples/zoom, and simulates shorthand batch rgba previews", async () => {
+    const { buildBlankLayeredAsepriteBytes } = await import(
+      "../../server/authoring/sandbox-besprited-client"
+    );
+    const { normalizeBespritedPaintOrPreviewArgs } = await import(
+      "../../server/authoring/core/tool-core"
+    );
+    const { simulatePreviewPatchCompositeRgba } = await import(
+      "../../server/authoring/besprited-diff-webp"
+    );
+    const { readAsepriteDocument } = await import("../../lib/aseprite-codec");
+
+    const blank = buildBlankLayeredAsepriteBytes({
+      width: 64,
+      height: 64,
+      frames: 1,
+      layerPreset: "derek_yu",
+    });
+    expect(blank.layerNames).toEqual([
+      "Sketch",
+      "Fill",
+      "Shading",
+      "Outline",
+      "Interior outlines",
+      "Notes",
+    ]);
+
+    const previewArgs: Record<string, unknown> = {
+      rect: { x: 0, y: 0, width: 64, height: 64 },
+      zoom: 8,
+      edits: [
+        {
+          layerPath: "Interior outlines",
+          rgba: [33, 33, 92, 255],
+          pixels: [[18, 9], [19, 10]],
+        },
+      ],
+    };
+    normalizeBespritedPaintOrPreviewArgs("besprited_preview_patch", previewArgs);
+    expect(previewArgs.edits).toBeUndefined();
+    expect(previewArgs.rect).toBeUndefined();
+    expect(Array.isArray(previewArgs.batches)).toBe(true);
+
+    const paintArgs: Record<string, unknown> = {
+      zoom: 8,
+      layerPath: "Outline",
+      runs: [{ x: 10, y: 12, length: 3, rgba: [33, 33, 92, 255] }],
+      pixels: [[14, 12, 33, 33, 92, 255]],
+    };
+    normalizeBespritedPaintOrPreviewArgs("besprited_paint", paintArgs);
+    expect(paintArgs.zoom).toBeUndefined();
+    expect(paintArgs.runs).toBeUndefined();
+    expect(paintArgs.pixels).toEqual([
+      { x: 14, y: 12, rgba: [33, 33, 92, 255] },
+      { x: 10, y: 12, rgba: [33, 33, 92, 255] },
+      { x: 11, y: 12, rgba: [33, 33, 92, 255] },
+      { x: 12, y: 12, rgba: [33, 33, 92, 255] },
+    ]);
+
+    const doc = readAsepriteDocument(blank.asepriteBytes);
+    const sim = simulatePreviewPatchCompositeRgba(doc, previewArgs);
+    expect(sim.orderedPixels).toEqual([
+      { x: 18, y: 9 },
+      { x: 19, y: 10 },
+    ]);
+    const off = (9 * 64 + 18) * 4;
+    expect([sim.afterRgba[off], sim.afterRgba[off + 1], sim.afterRgba[off + 2], sim.afterRgba[off + 3]]).toEqual([
+      33, 33, 92, 255,
+    ]);
   });
 });
