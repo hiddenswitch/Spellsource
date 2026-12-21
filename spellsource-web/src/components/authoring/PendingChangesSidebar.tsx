@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FiImage } from "@react-icons/all-files/fi/FiImage";
 import { FiSquare } from "@react-icons/all-files/fi/FiSquare";
 import { FiX } from "@react-icons/all-files/fi/FiX";
 import { FiZap } from "@react-icons/all-files/fi/FiZap";
 import type { PendingChangeItem } from "../../pages/api/authoring/pending-changes";
+import LargeCardPreview from "./LargeCardPreview";
+import MatchReply from "./MatchReply";
 import styles from "./artifact-sidebar.module.css";
 import { broadcastAuthoringProjectUpdate } from "./useAuthoringProjectSync";
 
@@ -55,8 +58,21 @@ export default function PendingChangesSidebar({
   const [items, setItems] = useState<PendingChangeItem[]>([]);
   const [busy, setBusy] = useState(true);
   const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<PendingChangeItem | null>(null);
   const [error, setError] = useState("");
   const closeButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!previewItem) return;
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setPreviewItem(null);
+      }
+    };
+    window.addEventListener("keydown", onWindowKeyDown, true);
+    return () => window.removeEventListener("keydown", onWindowKeyDown, true);
+  }, [previewItem]);
 
   const load = useCallback(async () => {
     if (!projectId) {
@@ -114,9 +130,16 @@ export default function PendingChangesSidebar({
         broadcastAuthoringProjectUpdate(projectId, json.revisionId);
       }
       if (Array.isArray(json.items)) {
-        setItems(json.items);
+        const nextItems = json.items as PendingChangeItem[];
+        setItems(nextItems);
+        setPreviewItem((cur) =>
+          cur ? nextItems.find((it) => it.id === cur.id) ?? null : null
+        );
       } else {
         await load();
+        if (action === "publish_all" || (itemId && previewItem?.id === itemId)) {
+          setPreviewItem(null);
+        }
       }
       window.dispatchEvent(new Event("spellsource-artifacts-updated"));
       window.dispatchEvent(new Event("spellsource-pending-changes-updated"));
@@ -180,22 +203,30 @@ export default function PendingChangesSidebar({
                 publishingId === "__all__" || publishingId === item.id;
               return (
                 <li key={item.id} className={styles.pendingRow}>
-                  {item.thumbnailUrl ? (
-                    <img
-                      src={item.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      style={{ imageRendering: "pixelated" }}
-                    />
-                  ) : (
-                    <Icon aria-hidden="true" />
-                  )}
-                  <div className={styles.pendingInfo}>
-                    <span className={styles.pendingTitle} title={item.title}>
-                      {item.title}
-                    </span>
-                    <small>{item.summary}</small>
-                  </div>
+                  <button
+                    type="button"
+                    className={styles.pendingPreviewBtn}
+                    data-testid={`preview-pending-${item.id}`}
+                    aria-label={`View ${item.title} full screen`}
+                    onClick={() => setPreviewItem(item)}
+                  >
+                    {item.thumbnailUrl ? (
+                      <img
+                        src={item.thumbnailUrl}
+                        alt=""
+                        loading="lazy"
+                        style={{ imageRendering: "pixelated" }}
+                      />
+                    ) : (
+                      <Icon aria-hidden="true" />
+                    )}
+                    <div className={styles.pendingInfo}>
+                      <span className={styles.pendingTitle} title={item.title}>
+                        {item.title}
+                      </span>
+                      <small>{item.summary}</small>
+                    </div>
+                  </button>
                   <button
                     type="button"
                     className={styles.publishItemBtn}
@@ -211,6 +242,103 @@ export default function PendingChangesSidebar({
           </ul>
         )}
       </div>
+      {previewItem &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${previewItem.title} full screen preview`}
+            data-testid="pending-change-fullscreen-modal"
+            className={styles.fullscreenOverlay}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPreviewItem(null);
+            }}
+          >
+            <div className={styles.fullscreenHeader}>
+              <div className={styles.fullscreenMeta}>
+                <strong>{previewItem.title}</strong>
+                <small>{previewItem.summary}</small>
+              </div>
+              <div className={styles.fullscreenActions}>
+                <button
+                  type="button"
+                  className={styles.publishAllBtn}
+                  data-testid="pending-fullscreen-publish-btn"
+                  disabled={Boolean(publishingId)}
+                  onClick={() => void publish("publish_one", previewItem.id)}
+                >
+                  {publishingId === previewItem.id || publishingId === "__all__"
+                    ? "Publishing…"
+                    : "Publish"}
+                </button>
+                <button
+                  type="button"
+                  className={styles.fullscreenCloseBtn}
+                  data-testid="pending-fullscreen-close-btn"
+                  aria-label="Close full screen preview"
+                  onClick={() => setPreviewItem(null)}
+                >
+                  <FiX />
+                </button>
+              </div>
+            </div>
+            <div
+              className={styles.fullscreenStage}
+              data-testid="pending-fullscreen-stage"
+            >
+              {previewItem.category === "artwork" && previewItem.thumbnailUrl ? (
+                <img
+                  src={previewItem.thumbnailUrl}
+                  alt={previewItem.title}
+                  data-testid="pending-fullscreen-artwork-img"
+                  className={styles.fullscreenPixelArt}
+                />
+              ) : previewItem.category === "effect" ? (
+                <div className={styles.fullscreenCardStage}>
+                  {previewItem.cardDesc && (
+                    <LargeCardPreview card={previewItem.cardDesc} />
+                  )}
+                  {(previewItem.effectHierarchyJson ||
+                    previewItem.cardDesc?.art?.particleHierarchyJson) && (
+                    <MatchReply
+                      replyId={`pending-preview-${previewItem.id}`}
+                      restored
+                      label="Preview effect on the battlefield"
+                      setup={{
+                        kind: "effect",
+                        cardKey: previewItem.cardKey,
+                        cardName: previewItem.cardDesc?.name || previewItem.title,
+                        cardDescription: previewItem.cardDesc?.description,
+                        manaCost: previewItem.cardDesc?.baseManaCost,
+                        hierarchy:
+                          previewItem.effectHierarchyJson ||
+                          previewItem.cardDesc?.art?.particleHierarchyJson ||
+                          "",
+                      }}
+                    />
+                  )}
+                </div>
+              ) : previewItem.cardDesc ? (
+                <div className={styles.fullscreenCardStage}>
+                  <LargeCardPreview card={previewItem.cardDesc} />
+                </div>
+              ) : previewItem.thumbnailUrl ? (
+                <img
+                  src={previewItem.thumbnailUrl}
+                  alt={previewItem.title}
+                  data-testid="pending-fullscreen-artwork-img"
+                  className={styles.fullscreenPixelArt}
+                />
+              ) : (
+                <div className={styles.fullscreenCardStage}>
+                  <p>{previewItem.summary}</p>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 }

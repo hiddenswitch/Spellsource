@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
+import { humanizeArtifactTitle } from "../../lib/authoring-artifact-title";
 import type { AuthoringLiveSession } from "../../lib/authoring-types";
 import {CurrentCards} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
@@ -16,6 +17,9 @@ export type MatchSetup =
   | {
       kind: "effect";
       cardKey?: string;
+      cardName?: string;
+      cardDescription?: string;
+      manaCost?: number;
       hierarchy: string;
       previous?: string;
       target?: number;
@@ -55,9 +59,10 @@ interface MatchReplyProps {
   label?: string;
   replyId?: string;
   toolCallId?: string;
+  restored?: boolean;
 }
 
-type Reply = { identity: string; setup: MatchSetup; toolCallId?: string };
+type Reply = { identity: string; setup: MatchSetup; toolCallId?: string; restored?: boolean };
 type Seat = {
   key: string;
   connection:
@@ -117,6 +122,17 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
   const selected = useRef(new Map<string, string>());
   const activeSeat = useRef<Seat | undefined>(undefined);
   const busy = useRef<AbortController | undefined>(undefined);
+  const previousScope = useRef(scope);
+  useEffect(() => {
+    if (previousScope.current === scope) return;
+    previousScope.current = scope;
+    busy.current?.abort();
+    busy.current = undefined;
+    activeSeat.current = undefined;
+    setSeat(undefined);
+    setPending(undefined);
+    setError(undefined);
+  }, [scope]);
   const keyFor = useCallback((reply: Reply) => "spellsource.match." + location.pathname + "." + reply.identity, []);
   const scopeKey = useCallback(() => "spellsource.active-match." + location.pathname + "." + scope, [scope]);
   const receipt = useCallback((reply: Reply) => receipts.current.get(keyFor(reply)) ?? stored(keyFor(reply)), [keyFor]);
@@ -143,13 +159,31 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
           typeof structuredClone === "function"
             ? structuredClone(fixture)
             : JSON.parse(JSON.stringify(fixture));
+        serverGameMessage.gameState.entities = serverGameMessage.gameState.entities.filter(
+          (e: { id?: number; cardId?: string }) =>
+            e.id !== 10 && e.cardId !== "spell_review_frost_lance"
+        );
         const sourceId = setup.untargeted ? 3 : 9;
         const source = serverGameMessage.gameState.entities.find((e: { id: number; cardId?: string; location?: { zone?: string } }) =>
           setup.untargeted
             ? e.id === 3
             : e.cardId === "spell_review_arcane_missile" && e.location?.zone === "HAND")!;
         const activeHierarchy = setup.compare && setup.previous ? setup.previous : setup.hierarchy;
-        source.art = { ...source.art, particleHierarchyJson: activeHierarchy };
+        if (!setup.untargeted) {
+          const resolvedTitle =
+            setup.cardName?.trim() ||
+            (setup.cardKey ? humanizeArtifactTitle(setup.cardKey) : "Preview Spell");
+          source.name = resolvedTitle;
+          source.description = setup.cardDescription ?? "";
+          source.cardId = setup.cardKey || "spell_effect_preview";
+          if (typeof setup.manaCost === "number") {
+            source.manaCost = setup.manaCost;
+            source.baseManaCost = setup.manaCost;
+          }
+          source.art = { particleHierarchyJson: activeHierarchy };
+        } else {
+          source.art = { ...source.art, particleHierarchyJson: activeHierarchy };
+        }
         let inferredStatusKind = setup.statusKind;
         if (!inferredStatusKind) {
           try {
@@ -261,6 +295,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     queueMicrotask(() => {
       if (!mounted || activeSeat.current?.key === key) return;
       if (reply.setup.kind === "effect") {
+        if (reply.restored) return;
         const curKind = activeSeat.current?.reply.setup.kind;
         if (!activeSeat.current || curKind === "effect") {
           void latestRequest.current(reply, "start");
@@ -358,10 +393,10 @@ function MatchHeightGrip({slot}: {slot: {readonly current: HTMLDivElement | null
   </button>;
 }
 
-function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(setup)}: MatchReplyProps) {
+function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(setup), restored}: MatchReplyProps) {
   const {keyFor, seat, pending, error, request, receipt, register} = useContext(MatchPlayerContext)!;
   const identity = replyId ?? JSON.stringify(setup);
-  const reply = {identity, setup, toolCallId};
+  const reply = {identity, setup, toolCallId, restored};
   const props = useRef(reply);
   props.current = reply;
   const slot = useRef<HTMLDivElement>(null);

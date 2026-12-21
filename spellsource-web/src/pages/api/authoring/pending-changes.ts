@@ -29,6 +29,7 @@ export interface PendingChangeItem {
   category: "artwork" | "gameplay" | "effect" | "new_card";
   summary: string;
   thumbnailUrl?: string;
+  cardDesc?: AuthoringCardDesc;
   proposalSource?: string;
   bespritedVersionId?: string;
   effectHierarchyJson?: string;
@@ -119,10 +120,18 @@ async function computePendingChanges(params: {
     }
   }
 
-  let badges: Record<string, ArtVariationBadgeEntry> = {};
+  const badges: Record<string, ArtVariationBadgeEntry> = {};
+  const allThreads = await gqlClient.listChatThreads(projectId).catch(() => []);
+  for (const t of [...allThreads].reverse()) {
+    for (const [k, v] of Object.entries(t.generationContextJson?.badges ?? {})) {
+      if (v) badges[k.toUpperCase()] = v;
+    }
+  }
   if (threadId) {
     const thread = await gqlClient.getChatThread(threadId).catch(() => null);
-    badges = thread?.generationContextJson?.badges ?? {};
+    for (const [k, v] of Object.entries(thread?.generationContextJson?.badges ?? {})) {
+      if (v) badges[k.toUpperCase()] = v;
+    }
   }
 
   // 1. Collect latest unapplied artwork / effect proposals from thread messages
@@ -203,6 +212,7 @@ async function computePendingChanges(params: {
               ? `Edited ${latestAse.frameCount}-frame sprite`
               : "Edited sprite in Besprited",
           thumbnailUrl: latestAse.thumbnailUrl,
+          cardDesc: entry.cardDesc,
           bespritedVersionId: latestAse.versionId,
         });
       } else if (pendingArtByCard.has(cardKey)) {
@@ -214,6 +224,7 @@ async function computePendingChanges(params: {
           category: "artwork",
           summary: `Assign artwork ${prop.source}`,
           thumbnailUrl: prop.thumb || spriteThumbnail(entry.cardDesc?.art?.sprite?.named),
+          cardDesc: entry.cardDesc,
           proposalSource: prop.source,
           messageId: prop.messageId,
           toolCallId: prop.toolCallId,
@@ -229,6 +240,7 @@ async function computePendingChanges(params: {
           category: "effect",
           summary: "Particle effect proposal",
           thumbnailUrl: spriteThumbnail(entry.cardDesc?.art?.sprite?.named),
+          cardDesc: entry.cardDesc,
           effectHierarchyJson: vfx.hierarchyJson,
           messageId: vfx.messageId,
           toolCallId: vfx.toolCallId,
@@ -244,6 +256,7 @@ async function computePendingChanges(params: {
           category: "new_card",
           summary: `Unpublished (${summarizeGameplayCard(entry.cardDesc)})`,
           thumbnailUrl: spriteThumbnail(entry.cardDesc?.art?.sprite?.named),
+          cardDesc: entry.cardDesc,
         });
       } else {
         const gameplayChanged =
@@ -271,6 +284,7 @@ async function computePendingChanges(params: {
             category,
             summary,
             thumbnailUrl: spriteThumbnail(entry.cardDesc?.art?.sprite?.named),
+            cardDesc: entry.cardDesc,
           });
         }
       }

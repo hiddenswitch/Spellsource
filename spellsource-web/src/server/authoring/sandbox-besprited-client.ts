@@ -777,6 +777,7 @@ export async function connectAndSealSandboxBespritedWidget(params: {
   projectId: string;
   cardKey?: string;
   readOnly?: boolean;
+  preferredWidgetSessionId?: string;
   sandboxClient: KubernetesAuthoringSandboxClient;
   otlpRelayOptions?: {
     endpointOverride?: string | null;
@@ -826,6 +827,7 @@ export async function connectAndSealSandboxBespritedWidget(params: {
     cardKey: params.cardKey,
     readOnly: Boolean(grantPayload.readOnly),
     isKubernetesSandbox,
+    preferredWidgetSessionId: params.preferredWidgetSessionId,
   });
 
   return { widget, relayedOtelSpanCount };

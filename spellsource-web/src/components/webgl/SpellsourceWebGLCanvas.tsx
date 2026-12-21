@@ -31,6 +31,17 @@ import {
   type UnityStageMirrorState,
 } from "../authoring/UnityBridgeController";
 
+export interface UnityBrowserPerfState {
+  mode: "unmounted" | "embedded" | "fullscreen";
+  isIntersecting: boolean;
+  isPageVisible: boolean;
+  targetFps: number;
+  renderedFrames: number;
+  throttledFrames: number;
+  suppressedKeyEvents: number;
+  suppressedPointerEvents: number;
+}
+
 declare global {
   interface Window {
     createUnityInstance?: (
@@ -38,7 +49,316 @@ declare global {
       config: Record<string, unknown>,
       onProgress?: (progress: number) => void
     ) => Promise<{ Quit: () => Promise<void> }>;
+    __spellsourceUnityPerfState?: UnityBrowserPerfState;
   }
+}
+
+export function isEditableDomTarget(target: EventTarget | null): boolean {
+  if (!target || typeof Element === "undefined" || !(target instanceof Element)) {
+    return false;
+  }
+  if (target.hasAttribute("data-unity-native-input")) {
+    return false;
+  }
+  const tag = target.tagName.toUpperCase();
+  if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT") {
+    return true;
+  }
+  if ((target as HTMLElement).isContentEditable) {
+    return true;
+  }
+  const closest = target.closest(
+    "[data-workshop-composer], textarea, input:not([data-unity-native-input]), select, [contenteditable='true']"
+  );
+  return Boolean(closest && !closest.hasAttribute("data-unity-native-input"));
+}
+
+interface ActiveUnityHostRuntimeState {
+  mounted: boolean;
+  isEmbedded: boolean;
+  canvas: HTMLCanvasElement | null;
+  isIntersecting: boolean;
+  isPageVisible: boolean;
+  activeUntilMs: number;
+  bootDepth: number;
+  lastFrameAtMs: number;
+  renderedFrames: number;
+  throttledFrames: number;
+  suppressedKeyEvents: number;
+  suppressedPointerEvents: number;
+}
+
+const unityRuntimeGuardState: ActiveUnityHostRuntimeState = {
+  mounted: false,
+  isEmbedded: false,
+  canvas: null,
+  isIntersecting: true,
+  isPageVisible: true,
+  activeUntilMs: 0,
+  bootDepth: 0,
+  lastFrameAtMs: 0,
+  renderedFrames: 0,
+  throttledFrames: 0,
+  suppressedKeyEvents: 0,
+  suppressedPointerEvents: 0,
+};
+
+function syncPerfStateOnWindow(): void {
+  if (typeof window === "undefined") return;
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  let targetFps = 60;
+  if (!unityRuntimeGuardState.mounted) {
+    targetFps = 0;
+  } else if (unityRuntimeGuardState.isEmbedded) {
+    if (!unityRuntimeGuardState.isPageVisible || !unityRuntimeGuardState.isIntersecting) {
+      targetFps = 1;
+    } else if (now <= unityRuntimeGuardState.activeUntilMs) {
+      targetFps = 30;
+    } else {
+      targetFps = 20;
+    }
+  }
+  window.__spellsourceUnityPerfState = {
+    mode: !unityRuntimeGuardState.mounted
+      ? "unmounted"
+      : unityRuntimeGuardState.isEmbedded
+      ? "embedded"
+      : "fullscreen",
+    isIntersecting: unityRuntimeGuardState.isIntersecting,
+    isPageVisible: unityRuntimeGuardState.isPageVisible,
+    targetFps,
+    renderedFrames: unityRuntimeGuardState.renderedFrames,
+    throttledFrames: unityRuntimeGuardState.throttledFrames,
+    suppressedKeyEvents: unityRuntimeGuardState.suppressedKeyEvents,
+    suppressedPointerEvents: unityRuntimeGuardState.suppressedPointerEvents,
+  };
+}
+
+function markEmbeddedUnityActivity(durationMs = 4000): void {
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  unityRuntimeGuardState.activeUntilMs = Math.max(
+    unityRuntimeGuardState.activeUntilMs,
+    now + durationMs
+  );
+  syncPerfStateOnWindow();
+}
+
+let domAndRafGuardsInstalled = false;
+const wrappedListenerMap = new WeakMap<
+  EventListenerOrEventListenerObject,
+  EventListenerOrEventListenerObject
+>();
+
+function isLikelyUnityEmscriptenListener(
+  type: string,
+  listener: EventListenerOrEventListenerObject
+): boolean {
+  if (
+    type !== "keydown" &&
+    type !== "keypress" &&
+    type !== "keyup" &&
+    type !== "mousedown" &&
+    type !== "mouseup" &&
+    type !== "wheel"
+  ) {
+    return false;
+  }
+  if (unityRuntimeGuardState.bootDepth > 0) return true;
+  if (typeof listener === "function") {
+    const src = Function.prototype.toString.call(listener);
+    if (src.includes("JSEvents") || src.includes("keyEventHandlerFunc") || src.includes("dynCall")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function ensureUnityBrowserGuardsInstalled(): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (domAndRafGuardsInstalled) return;
+  domAndRafGuardsInstalled = true;
+
+  const patchEventTarget = (target: Window | Document) => {
+    const origAdd = target.addEventListener.bind(target);
+    const origRemove = target.removeEventListener.bind(target);
+
+    target.addEventListener = function patchedAddEventListener(
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions
+    ): void {
+      if (!listener || !isLikelyUnityEmscriptenListener(type, listener)) {
+        origAdd(type, listener as EventListenerOrEventListenerObject, options);
+        return;
+      }
+      let wrapped = wrappedListenerMap.get(listener);
+      if (!wrapped) {
+        const invokeOriginal = (evt: Event) => {
+          if (typeof listener === "function") {
+            listener.call(target, evt);
+          } else if (typeof listener.handleEvent === "function") {
+            listener.handleEvent(evt);
+          }
+        };
+        wrapped = (evt: Event) => {
+          if (type === "keydown" || type === "keypress" || type === "keyup") {
+            const active = typeof document !== "undefined" ? document.activeElement : null;
+            if (isEditableDomTarget(evt.target) || isEditableDomTarget(active)) {
+              unityRuntimeGuardState.suppressedKeyEvents += 1;
+              syncPerfStateOnWindow();
+              return;
+            }
+            if (
+              unityRuntimeGuardState.mounted &&
+              unityRuntimeGuardState.isEmbedded &&
+              unityRuntimeGuardState.canvas &&
+              active !== unityRuntimeGuardState.canvas &&
+              evt.target !== unityRuntimeGuardState.canvas
+            ) {
+              unityRuntimeGuardState.suppressedKeyEvents += 1;
+              syncPerfStateOnWindow();
+              return;
+            }
+          } else if (type === "mousedown" || type === "wheel") {
+            if (
+              unityRuntimeGuardState.mounted &&
+              unityRuntimeGuardState.isEmbedded &&
+              unityRuntimeGuardState.canvas &&
+              evt.target instanceof Node &&
+              !unityRuntimeGuardState.canvas.contains(evt.target)
+            ) {
+              unityRuntimeGuardState.suppressedPointerEvents += 1;
+              syncPerfStateOnWindow();
+              return;
+            }
+          }
+          invokeOriginal(evt);
+        };
+        wrappedListenerMap.set(listener, wrapped);
+      }
+      origAdd(type, wrapped, options);
+    } as typeof target.addEventListener;
+
+    target.removeEventListener = function patchedRemoveEventListener(
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | EventListenerOptions
+    ): void {
+      const actual = (listener && wrappedListenerMap.get(listener)) || listener;
+      origRemove(type, actual as EventListenerOrEventListenerObject, options);
+    } as typeof target.removeEventListener;
+  };
+
+  patchEventTarget(window);
+  patchEventTarget(document);
+
+  if (typeof window.requestAnimationFrame === "function") {
+    const nativeRaf = window.requestAnimationFrame.bind(window);
+    const nativeCancelRaf =
+      typeof window.cancelAnimationFrame === "function"
+        ? window.cancelAnimationFrame.bind(window)
+        : (id: number) => window.clearTimeout(id);
+    let nextSyntheticId = 900_000_000;
+    const pendingTimers = new Map<
+      number,
+      { timeoutId?: ReturnType<typeof setTimeout>; rafId?: number; cancelled: boolean }
+    >();
+
+    window.requestAnimationFrame = function throttledUnityRequestAnimationFrame(
+      callback: FrameRequestCallback
+    ): number {
+      if (!unityRuntimeGuardState.mounted || !unityRuntimeGuardState.isEmbedded) {
+        return nativeRaf(callback);
+      }
+      const fnSource = Function.prototype.toString.call(callback);
+      const isFpsProbe = fnSource.includes("rafUpdateLoop");
+      const isUnityMainLoop =
+        isFpsProbe ||
+        fnSource.includes("MainLoop") ||
+        fnSource.includes("currentlyRunningMainloop");
+      if (!isUnityMainLoop) {
+        return nativeRaf(callback);
+      }
+
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      let intervalMs = 33;
+      if (!unityRuntimeGuardState.isPageVisible || !unityRuntimeGuardState.isIntersecting) {
+        intervalMs = isFpsProbe ? 2500 : 1000;
+      } else if (isFpsProbe) {
+        intervalMs = 500;
+      } else if (now <= unityRuntimeGuardState.activeUntilMs) {
+        intervalMs = 33; // ~30 FPS during interaction / command playback
+      } else {
+        intervalMs = 50; // ~20 FPS while visible and idle
+      }
+
+      const elapsed = now - unityRuntimeGuardState.lastFrameAtMs;
+      const waitMs = isFpsProbe ? intervalMs : Math.max(0, intervalMs - elapsed);
+      if (waitMs <= 4) {
+        if (!isFpsProbe) {
+          unityRuntimeGuardState.lastFrameAtMs = now;
+          unityRuntimeGuardState.renderedFrames += 1;
+          syncPerfStateOnWindow();
+        }
+        return nativeRaf(callback);
+      }
+
+      unityRuntimeGuardState.throttledFrames += 1;
+      syncPerfStateOnWindow();
+      const syntheticId = ++nextSyntheticId;
+      const record: {
+        timeoutId?: ReturnType<typeof setTimeout>;
+        rafId?: number;
+        cancelled: boolean;
+      } = { cancelled: false };
+      pendingTimers.set(syntheticId, record);
+      record.timeoutId = setTimeout(() => {
+        if (record.cancelled) {
+          pendingTimers.delete(syntheticId);
+          return;
+        }
+        record.rafId = nativeRaf((ts) => {
+          pendingTimers.delete(syntheticId);
+          if (record.cancelled) return;
+          if (!isFpsProbe) {
+            unityRuntimeGuardState.lastFrameAtMs = ts;
+            unityRuntimeGuardState.renderedFrames += 1;
+            syncPerfStateOnWindow();
+          }
+          callback(ts);
+        });
+      }, waitMs);
+      return syntheticId;
+    };
+
+    window.cancelAnimationFrame = function throttledUnityCancelAnimationFrame(id: number): void {
+      const record = pendingTimers.get(id);
+      if (record) {
+        record.cancelled = true;
+        if (record.timeoutId !== undefined) clearTimeout(record.timeoutId);
+        if (record.rafId !== undefined) nativeCancelRaf(record.rafId);
+        pendingTimers.delete(id);
+        return;
+      }
+      nativeCancelRaf(id);
+    };
+  }
+}
+
+export function resetUnityBrowserGuardsStateForTesting(): void {
+  unityRuntimeGuardState.mounted = false;
+  unityRuntimeGuardState.isEmbedded = false;
+  unityRuntimeGuardState.canvas = null;
+  unityRuntimeGuardState.isIntersecting = true;
+  unityRuntimeGuardState.isPageVisible = true;
+  unityRuntimeGuardState.activeUntilMs = 0;
+  unityRuntimeGuardState.bootDepth = 0;
+  unityRuntimeGuardState.lastFrameAtMs = 0;
+  unityRuntimeGuardState.renderedFrames = 0;
+  unityRuntimeGuardState.throttledFrames = 0;
+  unityRuntimeGuardState.suppressedKeyEvents = 0;
+  unityRuntimeGuardState.suppressedPointerEvents = 0;
+  syncPerfStateOnWindow();
 }
 
 export interface SpellsourceWebGLCanvasHandle {
@@ -249,10 +569,14 @@ export const SpellsourceWebGLCanvas = forwardRef<
     ref,
     () => ({
       getCanvas: () => canvasRef.current,
-      dispatchCommand: (payload: Record<string, unknown>) =>
-        bridge.dispatchCommand(normalizeUnityBridgeCommand(payload)),
-      dispatchBatch: (payloads: Record<string, unknown>[]) =>
-        payloads.map((cmd) => bridge.dispatchCommand(normalizeUnityBridgeCommand(cmd))),
+      dispatchCommand: (payload: Record<string, unknown>) => {
+        markEmbeddedUnityActivity(4500);
+        return bridge.dispatchCommand(normalizeUnityBridgeCommand(payload));
+      },
+      dispatchBatch: (payloads: Record<string, unknown>[]) => {
+        markEmbeddedUnityActivity(4500);
+        return payloads.map((cmd) => bridge.dispatchCommand(normalizeUnityBridgeCommand(cmd)));
+      },
       captureScreenshotDataUrl,
       getTelemetry: () => bridge.getTelemetry(),
       getQueuedCommands: () => bridge.getQueuedCommands(),
@@ -343,6 +667,53 @@ export const SpellsourceWebGLCanvas = forwardRef<
       onErrorRef.current?.(msg);
     };
 
+    ensureUnityBrowserGuardsInstalled();
+    unityRuntimeGuardState.mounted = true;
+    unityRuntimeGuardState.isEmbedded = !isFullscreen;
+    unityRuntimeGuardState.canvas = canvas;
+    unityRuntimeGuardState.isPageVisible = typeof document !== "undefined" ? !document.hidden : true;
+    unityRuntimeGuardState.isIntersecting = true;
+    markEmbeddedUnityActivity(5000);
+
+    const frameEl = frameRef.current;
+    let intersectionObserver: IntersectionObserver | undefined;
+    if (!isFullscreen && frameEl && typeof IntersectionObserver === "function") {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          unityRuntimeGuardState.isIntersecting =
+            entry.isIntersecting && entry.intersectionRatio > 0.05;
+          if (unityRuntimeGuardState.isIntersecting) {
+            markEmbeddedUnityActivity(2500);
+          } else {
+            syncPerfStateOnWindow();
+          }
+        },
+        { threshold: [0, 0.05, 0.25] }
+      );
+      intersectionObserver.observe(frameEl);
+    }
+
+    const onVisibilityChange = () => {
+      unityRuntimeGuardState.isPageVisible = !document.hidden;
+      if (unityRuntimeGuardState.isPageVisible) {
+        markEmbeddedUnityActivity(2500);
+      } else {
+        syncPerfStateOnWindow();
+      }
+    };
+    const onFramePointerActivity = () => {
+      markEmbeddedUnityActivity(4000);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!isFullscreen && frameEl) {
+      frameEl.addEventListener("pointerenter", onFramePointerActivity, { passive: true });
+      frameEl.addEventListener("pointermove", onFramePointerActivity, { passive: true });
+      frameEl.addEventListener("pointerdown", onFramePointerActivity, { passive: true });
+      frameEl.addEventListener("wheel", onFramePointerActivity, { passive: true });
+    }
+
     window.addEventListener("spellsource-session", onSession);
     canvas.addEventListener("webglcontextlost", onContextLost);
     if (isFullscreen) {
@@ -364,32 +735,43 @@ export const SpellsourceWebGLCanvas = forwardRef<
       }
       setStatus("Downloading");
       onProgressRef.current?.(0, "Downloading");
-      await loadUnityLoaderScriptOnce(build.loaderUrl);
-      if (cancelled || !window.createUnityInstance) return;
+      unityRuntimeGuardState.bootDepth += 1;
+      let rawInstance: { Quit: () => Promise<void> } | undefined;
+      try {
+        await loadUnityLoaderScriptOnce(build.loaderUrl);
+        if (cancelled || !window.createUnityInstance) return;
 
-      const rawInstance = await window.createUnityInstance(
-        canvas,
-        {
-          arguments: [],
-          devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-          dataUrl: build.dataUrl,
-          frameworkUrl: build.frameworkUrl,
-          codeUrl: build.codeUrl,
-          symbolsUrl: build.symbolsUrl,
-          streamingAssetsUrl: build.baseUrl + "StreamingAssets",
-          companyName: "Hidden Switch",
-          productName: "Spellsource",
-          productVersion: build.productVersion,
-          autoSyncPersistentDataPath: true,
-        },
-        (p) => {
-          if (cancelled) return;
-          const nextStatus = p < 0.9 ? "Downloading" : "Starting";
-          setProgress(p);
-          setStatus(nextStatus);
-          onProgressRef.current?.(p, nextStatus);
-        }
-      );
+        rawInstance = await window.createUnityInstance(
+          canvas,
+          {
+            arguments: [],
+            devicePixelRatio: isFullscreen ? Math.min(window.devicePixelRatio || 1, 2) : 1,
+            webglContextAttributes: {
+              preserveDrawingBuffer: false,
+              powerPreference: isFullscreen ? 2 : 1,
+            },
+            dataUrl: build.dataUrl,
+            frameworkUrl: build.frameworkUrl,
+            codeUrl: build.codeUrl,
+            symbolsUrl: build.symbolsUrl,
+            streamingAssetsUrl: build.baseUrl + "StreamingAssets",
+            companyName: "Hidden Switch",
+            productName: "Spellsource",
+            productVersion: build.productVersion,
+            autoSyncPersistentDataPath: true,
+          },
+          (p) => {
+            if (cancelled) return;
+            const nextStatus = p < 0.9 ? "Downloading" : "Starting";
+            setProgress(p);
+            setStatus(nextStatus);
+            onProgressRef.current?.(p, nextStatus);
+          }
+        );
+      } finally {
+        unityRuntimeGuardState.bootDepth = Math.max(0, unityRuntimeGuardState.bootDepth - 1);
+      }
+      if (!rawInstance) return;
 
       if (cancelled) {
         await rawInstance.Quit();
@@ -414,6 +796,19 @@ export const SpellsourceWebGLCanvas = forwardRef<
 
     return () => {
       cancelled = true;
+      intersectionObserver?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (!isFullscreen && frameEl) {
+        frameEl.removeEventListener("pointerenter", onFramePointerActivity);
+        frameEl.removeEventListener("pointermove", onFramePointerActivity);
+        frameEl.removeEventListener("pointerdown", onFramePointerActivity);
+        frameEl.removeEventListener("wheel", onFramePointerActivity);
+      }
+      if (unityRuntimeGuardState.canvas === canvas) {
+        unityRuntimeGuardState.mounted = false;
+        unityRuntimeGuardState.canvas = null;
+        syncPerfStateOnWindow();
+      }
       if (window.__spellsourceUnityInstance === instance || !isFullscreen) {
         window.__spellsourceUnityInstance = undefined;
       }

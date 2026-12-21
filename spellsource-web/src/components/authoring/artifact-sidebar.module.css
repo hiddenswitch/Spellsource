@@ -36,7 +36,23 @@
 .drawer .publishAllBtn:disabled,.drawer .publishItemBtn:disabled{opacity:.5;cursor:default}
 .drawer .publishItemBtn{background:#2c2c2c;color:#e8e8e8;font-weight:400}
 .drawer .publishItemBtn:hover:not(:disabled){background:#3d3d3d;color:#fff}
-.pendingRow{display:flex;align-items:center;gap:10px;padding:6px;border-radius:8px}
+.pendingRow{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:8px}
 .pendingRow:hover{background:#242424}
+.drawer .pendingPreviewBtn{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:4px 6px;text-align:start;border-radius:7px}
+.drawer .pendingPreviewBtn:hover{background:transparent}
 .pendingInfo{flex:1;min-width:0}
 .pendingTitle{display:block;font-size:13.5px;color:#f0f0f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fullscreenOverlay{position:fixed;inset:0;z-index:1400;display:flex;flex-direction:column;background:#121212f2;color:#f0f0f0;padding:16px 20px;box-sizing:border-box}
+.fullscreenHeader{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid #2f2f2f}
+.fullscreenMeta{min-width:0}
+.fullscreenMeta strong{display:block;font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fullscreenMeta small{display:block;font-size:12.5px;color:#b8b8be}
+.fullscreenActions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.fullscreenActions .publishAllBtn{border:0;border-radius:7px;padding:6px 14px;background:#2d5a3c;color:#f3faf5;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.fullscreenActions .publishAllBtn:hover:not(:disabled){background:#38724b}
+.fullscreenCloseBtn{display:inline-grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:8px;background:#262626;color:#eee;cursor:pointer}
+.fullscreenCloseBtn:hover{background:#383838;color:#fff}
+.fullscreenCloseBtn svg{width:18px;height:18px}
+.fullscreenStage{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:20px}
+.fullscreenPixelArt{display:block;width:min(78vmin,768px);max-width:100%;max-height:calc(100vh - 120px);height:auto;object-fit:contain;image-rendering:pixelated;border-radius:6px;background:repeating-conic-gradient(#1c1e24 0% 25%,#242730 0% 50%) 50%/20px 20px;padding:16px;box-sizing:border-box}
+.fullscreenCardStage{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(100%,780px)}

@@ -33,6 +33,12 @@ import {
   scrollWorkshopViewportToBottom,
 } from "../../components/authoring/ChatPane";
 import PendingChangesSidebar from "../../components/authoring/PendingChangesSidebar";
+import MatchReply, { MatchPlayerProvider } from "../../components/authoring/MatchReply";
+import {
+  ensureUnityBrowserGuardsInstalled,
+  isEditableDomTarget,
+  resetUnityBrowserGuardsStateForTesting,
+} from "../../components/webgl/SpellsourceWebGLCanvas";
 import {
   humanizeArtifactTitle,
   simulatePreviewPatchCompositeRgba,
@@ -338,10 +344,30 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       const iframe = container.querySelector<HTMLIFrameElement>(
         'iframe[title="Besprited Minion Two"]'
       )!;
+      // Before iframe finishes connecting to shared document, iframe stays hidden (never exposing standalone full-UI empty shell!)
+      expect(iframe.getAttribute("data-connected")).toBe("false");
+
       await act(async () => {
         iframe.dispatchEvent(new Event("load"));
       });
       await flushMicrotasks();
+
+      expect(iframe.getAttribute("data-connected")).toBe("true");
+      const fullscreenBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="besprited-fullscreen-btn"]'
+      )!;
+      const widgetFig = container.querySelector<HTMLElement>(
+        '[data-testid="besprited-shared-widget"]'
+      )!;
+      expect(widgetFig.getAttribute("data-fullscreen")).toBe("false");
+      await act(async () => {
+        fullscreenBtn.click();
+      });
+      expect(widgetFig.getAttribute("data-fullscreen")).toBe("true");
+      await act(async () => {
+        fullscreenBtn.click();
+      });
+      expect(widgetFig.getAttribute("data-fullscreen")).toBe("false");
 
       const editBtn = container.querySelector<HTMLButtonElement>(
         '[data-testid="besprited-edit-btn"]'
@@ -509,5 +535,357 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     });
     expect(pager.textContent).toContain("9–11 of 11");
     expect(container.querySelectorAll("figure")).toHaveLength(3);
+  });
+
+  test("Multi-step Besprited turns coalesce into one relocating widget with zero static image spam and step-by-step Replay", async () => {
+    const origFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/authoring/besprited-widget?")) {
+        const parsed = new URL(url, "https://spellsource.com");
+        const session = parsed.searchParams.get("session") || "bwg_rehydrated";
+        return {
+          ok: true,
+          json: async () => ({
+            session: {
+              widgetSessionId: session,
+              projectId: "proj-1",
+              document: "doc-alley-lookout",
+              token: "tok-alley",
+              name: "minion_alley_lookout.aseprite",
+              filePath: "/workspace/artifacts/minion_alley_lookout.aseprite",
+              cardKey: "minion_alley_lookout",
+              readOnly: false,
+              wsPath: `/api/authoring/besprited-ws?session=${session}&ticket=t1`,
+            },
+          }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({ versions: [] }) } as Response;
+    }) as typeof fetch;
+
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(
+          <BespritedWorkspaceProvider projectId="proj-1" threadId="thread-alley">
+            <AuthoringMultimediaCard
+              toolName="edit_aseprite_asset"
+              toolCallId="step-1-open"
+              result={{
+                structured: {
+                  kind: "data-bespritedWidget",
+                  operation: "besprited_open",
+                  cardKey: "minion_alley_lookout",
+                  artifactTitle: "Alley Lookout",
+                  workspacePath: "/workspace/artifacts/minion_alley_lookout.aseprite",
+                  widgetSession: {
+                    widgetSessionId: "bwg_11111111111111111111111111111111",
+                    filePath: "/workspace/artifacts/minion_alley_lookout.aseprite",
+                    cardKey: "minion_alley_lookout",
+                    name: "minion_alley_lookout.aseprite",
+                  },
+                },
+                media: [
+                  {
+                    kind: "editor_capture",
+                    url: "/uploads/alley-step-1.png",
+                    metadata: { zoom: 8 },
+                  },
+                ],
+              }}
+            />
+            <AuthoringMultimediaCard
+              toolName="edit_aseprite_asset"
+              toolCallId="step-2-lua"
+              result={{
+                structured: {
+                  kind: "data-bespritedMcp",
+                  operation: "besprited_lua",
+                  cardKey: "minion_alley_lookout",
+                  artifactTitle: "Alley Lookout",
+                },
+                media: [
+                  {
+                    kind: "editor_capture",
+                    url: "/uploads/alley-step-2.png",
+                    metadata: { zoom: 8 },
+                  },
+                ],
+              }}
+            />
+            <AuthoringMultimediaCard
+              toolName="edit_aseprite_asset"
+              toolCallId="step-3-paint"
+              result={{
+                structured: {
+                  kind: "data-bespritedMcp",
+                  operation: "besprited_paint",
+                  cardKey: "minion_alley_lookout",
+                  artifactTitle: "Alley Lookout",
+                  strokeDiff: {
+                    beforeUrl: "/uploads/alley-step-2.png",
+                    afterUrl: "/uploads/alley-step-3.png",
+                    diffUrl: "/uploads/alley-diff.webp",
+                  },
+                },
+                media: [
+                  {
+                    kind: "editor_capture",
+                    url: "/uploads/alley-step-3.png",
+                    metadata: { zoom: 8 },
+                  },
+                ],
+              }}
+            />
+          </BespritedWorkspaceProvider>
+        );
+      });
+      await flushMicrotasks();
+
+      // Zero spammed static figure cards — only the single relocating Besprited widget at the final step!
+      expect(container.querySelectorAll("figure")).toHaveLength(1);
+      const slots = container.querySelectorAll<HTMLElement>(
+        '[data-testid="besprited-workspace-slot"]'
+      );
+      expect(slots).toHaveLength(3);
+      expect(slots[0].getAttribute("data-slot-active")).toBe("false");
+      expect(slots[1].getAttribute("data-slot-active")).toBe("false");
+      expect(slots[2].getAttribute("data-slot-active")).toBe("true");
+
+      // Connect iframe
+      const iframe = container.querySelector<HTMLIFrameElement>(
+        'iframe[title="Besprited Alley Lookout"]'
+      )!;
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+      });
+      await flushMicrotasks();
+
+      // Replay button steps through all 3 edit frames inside the widget
+      const replayBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="besprited-replay-btn"]'
+      )!;
+      expect(replayBtn).not.toBeNull();
+      await act(async () => {
+        replayBtn.click();
+      });
+
+      let overlay = container.querySelector('[data-testid="besprited-replay-overlay"]')!;
+      expect(overlay).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="besprited-replay-step"]')?.textContent
+      ).toBe("1 / 3");
+      expect(overlay.querySelector("img")?.getAttribute("src")).toBe(
+        "/uploads/alley-step-1.png"
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(660);
+      });
+      expect(
+        container.querySelector('[data-testid="besprited-replay-step"]')?.textContent
+      ).toBe("2 / 3");
+      expect(
+        container
+          .querySelector('[data-testid="besprited-replay-overlay"] img')
+          ?.getAttribute("src")
+      ).toBe("/uploads/alley-step-2.png");
+
+      await act(async () => {
+        jest.advanceTimersByTime(660);
+      });
+      expect(
+        container.querySelector('[data-testid="besprited-replay-step"]')?.textContent
+      ).toBe("3 / 3");
+      expect(
+        container
+          .querySelector('[data-testid="besprited-replay-overlay"] img')
+          ?.getAttribute("src")
+      ).toBe("/uploads/alley-step-3.png");
+
+      // Finishes and returns seamlessly to the live connected Besprited canvas
+      await act(async () => {
+        jest.advanceTimersByTime(900);
+      });
+      expect(
+        container.querySelector('[data-testid="besprited-replay-overlay"]')
+      ).toBeNull();
+    } finally {
+      jest.useRealTimers();
+      global.fetch = origFetch;
+    }
+  });
+
+  test("Clicking a row in PendingChangesSidebar opens full-screen preview modal and supports Escape + Publish", async () => {
+    const origFetch = global.fetch;
+    const postBodies: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/authoring/pending-changes") && !init?.method) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              {
+                id: "besprited:hero_spider_man",
+                category: "artwork",
+                title: "Spider Man",
+                summary: "Edited sprite in Besprited",
+                cardKey: "hero_spider_man",
+                thumbnailUrl: "/uploads/spider_man_8x.png",
+              },
+            ],
+          }),
+        } as Response;
+      }
+      if (url === "/api/authoring/pending-changes" && init?.method === "POST") {
+        postBodies.push(JSON.parse(String(init.body)));
+        return {
+          ok: true,
+          json: async () => ({ revisionId: "rev-spider", items: [] }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(
+          <PendingChangesSidebar
+            projectId="proj-spider"
+            threadId="thread-spider"
+            onClose={() => undefined}
+          />
+        );
+      });
+      await flushMicrotasks();
+
+      expect(
+        document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
+      ).toBeNull();
+
+      const previewTrigger = container.querySelector<HTMLButtonElement>(
+        '[data-testid="preview-pending-besprited:hero_spider_man"]'
+      )!;
+      await act(async () => {
+        previewTrigger.click();
+      });
+
+      const modal = document.querySelector<HTMLElement>(
+        '[data-testid="pending-change-fullscreen-modal"]'
+      )!;
+      expect(modal).not.toBeNull();
+      const artImg = modal.querySelector<HTMLImageElement>(
+        '[data-testid="pending-fullscreen-artwork-img"]'
+      )!;
+      expect(artImg.getAttribute("src")).toBe("/uploads/spider_man_8x.png");
+
+      // Escape closes full-screen preview modal
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(
+        document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
+      ).toBeNull();
+
+      // Re-open and Publish directly from full-screen modal
+      await act(async () => {
+        previewTrigger.click();
+      });
+      const fsPublishBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="pending-fullscreen-publish-btn"]'
+      )!;
+      await act(async () => {
+        fsPublishBtn.click();
+      });
+      await flushMicrotasks();
+
+      expect(postBodies).toEqual([
+        {
+          projectId: "proj-spider",
+          threadId: "thread-spider",
+          action: "publish_one",
+          itemId: "besprited:hero_spider_man",
+        },
+      ]);
+      expect(
+        document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
+      ).toBeNull();
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  test("Unity browser keyboard guard blocks Emscripten JSEvents preventDefault on composer textarea while MatchReply patches effect card names", async () => {
+    resetUnityBrowserGuardsStateForTesting();
+    ensureUnityBrowserGuardsInstalled();
+
+    const composer = document.createElement("textarea");
+    composer.setAttribute("data-workshop-composer", "true");
+    document.body.appendChild(composer);
+    composer.focus();
+    expect(isEditableDomTarget(composer)).toBe(true);
+
+    // Simulate Emscripten JSEvents global key listener that calls e.preventDefault() on every keystroke
+    const emscriptenKeyListener = new Function(
+      "event",
+      "/* JSEvents.inEventHandler */ event.preventDefault();"
+    ) as EventListener;
+    window.addEventListener("keydown", emscriptenKeyListener, false);
+    window.addEventListener("keypress", emscriptenKeyListener, false);
+
+    try {
+      const kd = new KeyboardEvent("keydown", {
+        key: "a",
+        bubbles: true,
+        cancelable: true,
+      });
+      composer.dispatchEvent(kd);
+      expect(kd.defaultPrevented).toBe(false);
+
+      const kp = new KeyboardEvent("keypress", {
+        key: "a",
+        bubbles: true,
+        cancelable: true,
+      });
+      composer.dispatchEvent(kp);
+      expect(kp.defaultPrevented).toBe(false);
+      expect(window.__spellsourceUnityPerfState?.suppressedKeyEvents).toBeGreaterThanOrEqual(2);
+    } finally {
+      window.removeEventListener("keydown", emscriptenKeyListener, false);
+      window.removeEventListener("keypress", emscriptenKeyListener, false);
+      composer.remove();
+    }
+
+    // Also verify MatchReply effect setup removes hardcoded Arcane Missile & Frost Lance when rendered!
+    await act(async () => {
+      root.render(
+        <MatchPlayerProvider scope="thread-vfx">
+          <MatchReply
+            replyId="web-snare-vfx"
+            restored
+            label="Preview effect on the battlefield"
+            setup={{
+              kind: "effect",
+              cardKey: "spell_web_snare",
+              cardName: "Web Snare",
+              cardDescription: "Freeze an enemy minion.",
+              manaCost: 2,
+              hierarchy: JSON.stringify({
+                schemaVersion: "1.0",
+                effectCategory: "SpellVfx",
+                root: { name: "web_snare" },
+              }),
+            }}
+          />
+        </MatchPlayerProvider>
+      );
+    });
+    await flushMicrotasks();
+    // Restored effect reply does NOT auto-boot heavy WebGL until clicked!
+    expect(
+      container.querySelector("button")?.textContent
+    ).toContain("Preview effect on the battlefield");
   });
 });

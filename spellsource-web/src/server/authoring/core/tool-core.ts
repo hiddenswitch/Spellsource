@@ -842,8 +842,43 @@ export class SpellsourceToolCore {
       structured:{kind:"data-artworkConfirmation", change}};
   }
 
+  private async resolveMergedProjectGenerationContext(
+    threadContext?: GenerationContextJson | null
+  ): Promise<GenerationContextJson> {
+    const mergedBadges: Record<string, ArtVariationBadgeEntry> = {};
+    const listThreads = (
+      this.ctx.gqlClient as {
+        listChatThreads?: (
+          projectId: string
+        ) => Promise<Array<{ id: string; generationContextJson?: GenerationContextJson | null }>>;
+      }
+    ).listChatThreads;
+    if (typeof listThreads === "function") {
+      try {
+        const siblingThreads = await listThreads.call(this.ctx.gqlClient, this.ctx.projectId);
+        const chronological = [...(siblingThreads ?? [])].reverse();
+        for (const thread of chronological) {
+          if (thread.id === this.ctx.threadId) continue;
+          for (const [key, entry] of Object.entries(thread.generationContextJson?.badges ?? {})) {
+            if (entry) mergedBadges[key.toUpperCase()] = entry;
+          }
+        }
+      } catch {
+        // Offline or lightweight test mocks may omit listChatThreads
+      }
+    }
+    for (const [key, entry] of Object.entries(threadContext?.badges ?? {})) {
+      if (entry) mergedBadges[key.toUpperCase()] = entry;
+    }
+    return {
+      nextSeriesIndex: threadContext?.nextSeriesIndex ?? 0,
+      badges: mergedBadges,
+    };
+  }
+
   private async prepareArtChanges(previous: CardsMap, next: CardsMap, context: GenerationContextJson) {
-    const proposals = Object.values(context?.badges ?? {});
+    const mergedContext = await this.resolveMergedProjectGenerationContext(context);
+    const proposals = Object.values(mergedContext.badges ?? {});
     const changes = Object.entries(next).flatMap(([cardKey, entry]) => {
       const named = entry.cardDesc?.art?.sprite?.named;
       const prior = previous?.[cardKey];
@@ -1047,6 +1082,9 @@ export class SpellsourceToolCore {
       });
     }
 
+    const mergedInspectionContext = await this.resolveMergedProjectGenerationContext(
+      state.generationContext
+    );
     const structured = {
       kind: "data-projectInspection" as const,
       projectId: this.ctx.projectId,
@@ -1055,7 +1093,7 @@ export class SpellsourceToolCore {
       matchingProjectCards,
       encounterSpec: state.encounterSpec ?? null,
       testKeys: Object.keys(state.testsMap ?? {}),
-      availableArtBadges: Object.values(state.generationContext?.badges ?? {}).map((b) => ({
+      availableArtBadges: Object.values(mergedInspectionContext.badges ?? {}).map((b) => ({
         badge: b.badge,
         cardKey: b.cardKey,
         sha256: b.sha256,
@@ -1110,8 +1148,15 @@ export class SpellsourceToolCore {
       };
 
       if (item.assignBadgeOrArtHash) {
-        const badge = resolveSingleBadge(item.assignBadgeOrArtHash, state.generationContext);
-        const proposal = badge ?? Object.values(state.generationContext?.badges ?? {}).find(b => b.sha256 === item.assignBadgeOrArtHash);
+        const mergedBadgeContext = await this.resolveMergedProjectGenerationContext(
+          state.generationContext
+        );
+        const badge = resolveSingleBadge(item.assignBadgeOrArtHash, mergedBadgeContext);
+        const proposal =
+          badge ??
+          Object.values(mergedBadgeContext.badges ?? {}).find(
+            (b) => b.sha256 === item.assignBadgeOrArtHash
+          );
         updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
       }
       nextCardsMap[item.cardKey] = updatedEntry;
@@ -1437,12 +1482,13 @@ export class SpellsourceToolCore {
     styleBytes?: Buffer;
     groundedReferences: GroundedReferenceItem[];
   }> {
-    const proposals = Object.values(generationContext?.badges ?? {});
+    const mergedContext = await this.resolveMergedProjectGenerationContext(generationContext);
+    const proposals = Object.values(mergedContext.badges ?? {});
     const referenceHash = (reference?: string) => {
       if (!reference?.trim()) return undefined;
       const value = reference.trim();
       if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
-      const entry = generationContext?.badges?.[value.toUpperCase()];
+      const entry = mergedContext.badges?.[value.toUpperCase()];
       if (!entry) throw new Error(`Unknown art reference: ${value}`);
       return entry.sha256;
     };
@@ -1828,7 +1874,8 @@ export class SpellsourceToolCore {
     const confirmation = await this.confirmArtwork({operation:"save",source,filename});
     if (confirmation) return confirmation;
     const {generationContext} = await this.ctx.getHeadState();
-    const proposal = generationContext?.badges?.[source.toUpperCase()];
+    const mergedSaveContext = await this.resolveMergedProjectGenerationContext(generationContext);
+    const proposal = mergedSaveContext.badges?.[source.toUpperCase()];
     let bytes = await privateArtBytes(this.ctx, proposal?.artUrl ?? source);
     if (!bytes && proposal) bytes = Buffer.from(await generatedArtBytes(proposal.sha256), "base64");
     if (!bytes?.length) throw new Error("Choose a generated image from this conversation.");
@@ -1851,12 +1898,13 @@ export class SpellsourceToolCore {
   async runComfyWorkflow(raw: z.input<typeof runComfyInputSchema>, options?: ToolRunOptions): Promise<SpellsourceToolOutput> {
     const { graph, images = {}, outputs, brief } = prepareComfyRun(raw, await comfyCatalogue({accessToken: this.ctx.accessToken}));
     const { generationContext } = await this.ctx.getHeadState();
+    const mergedComfyContext = await this.resolveMergedProjectGenerationContext(generationContext);
     const references = Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
       if (reference === "attached") {
         if (!this.ctx.attachedImageReference) throw new Error("The designer has not attached a picture.");
         return [id, await comfyReference(Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64"), false)] as const;
       }
-      const proposal = generationContext?.badges?.[reference.toUpperCase()];
+      const proposal = mergedComfyContext.badges?.[reference.toUpperCase()];
       const bytes = await privateArtBytes(this.ctx, proposal?.artUrl ?? reference)
         ?? (proposal ? Buffer.from(await generatedArtBytes(proposal.sha256), "base64") : undefined);
       if (!bytes?.length) throw new Error(`Image ${id}: choose a variation badge or a picture from this chat.`);
@@ -1920,7 +1968,13 @@ export class SpellsourceToolCore {
       const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken ?? "");
       const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", input.batchSize, true);
       try {
-        if (input.referenceBadge && !generationContext.badges?.[input.referenceBadge.toUpperCase()]) {
+        const mergedConceptContext = await this.resolveMergedProjectGenerationContext(
+          generationContext
+        );
+        if (
+          input.referenceBadge &&
+          !mergedConceptContext.badges?.[input.referenceBadge.toUpperCase()]
+        ) {
           throw new Error("Unknown concept reference badge: " + input.referenceBadge);
         }
         const {
@@ -2138,7 +2192,8 @@ export class SpellsourceToolCore {
     cardKey: string
   ): Promise<{ asepriteBytes?: Buffer; pngBytes?: Buffer; sourceLabel: string }> {
     const state = await this.ctx.getHeadState();
-    const badges = state.generationContext?.badges ?? {};
+    const mergedContext = await this.resolveMergedProjectGenerationContext(state.generationContext);
+    const badges = mergedContext.badges ?? {};
 
     if (source && source.trim().length > 0) {
       const trimmed = source.trim();

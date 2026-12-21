@@ -4,6 +4,7 @@ import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
 import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
 import replyStyle from "./ToolReply.module.css";
 import inviteStyle from "./InviteReply.module.css";
+import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtworkResults, type ArtworkReplyItem} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
@@ -598,20 +599,39 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       referenceMedia.length > 0 ||
       historyNotes.length > 0;
 
+    const effectCardDesc = (
+      (proposed?.cardDesc && typeof proposed.cardDesc === "object" ? proposed.cardDesc : undefined) ??
+      (result?.cardDesc && typeof result.cardDesc === "object" ? result.cardDesc : undefined)
+    ) as AuthoringCardDesc | undefined;
+
     return <div data-tool-call-id={toolCallId}>
       {proposed?.kind === "data-effectProposal" && proposed.cardDesc != null &&
         <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/>}
-      <MatchReply replyId={toolCallId} label="Preview effect on the battlefield"
+      <MatchReply
+        replyId={toolCallId}
+        label="Preview effect on the battlefield"
+        restored={Boolean(restoredToolIds?.has(toolCallId))}
         setup={{
           kind: "effect",
           hierarchy: JSON.stringify(vfxSpec),
           cardKey: typeof proposed?.cardKey === "string" ? proposed.cardKey : undefined,
+          cardName:
+            effectCardDesc?.name ||
+            (typeof proposed?.cardKey === "string"
+              ? humanizeArtifactTitle(proposed.cardKey)
+              : undefined),
+          cardDescription: effectCardDesc?.description,
+          manaCost:
+            typeof effectCardDesc?.baseManaCost === "number"
+              ? effectCardDesc.baseManaCost
+              : undefined,
           previous: typeof proposed?.previousHierarchy === "string" ? proposed.previousHierarchy : undefined,
           primaryTexture:
             typeof proposed?.cardKey === "string" && proposed.kind !== "data-effectProposal"
               ? primaryTexture
               : undefined,
-        }} />
+        }}
+      />
       {hasDisclosureContent && <details data-testid="effect-reference-disclosure">
         <summary>Reference frames &amp; tool history</summary>
         {historyNotes.length > 0 && <p>{historyNotes.join(" — ")}</p>}
@@ -692,9 +712,11 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     );
     const artifactTitle =
       (typeof content?.artifactTitle === "string" && content.artifactTitle.trim()) ||
-      (typeof content?.cardKey === "string" && content.cardKey !== "active" && content.cardKey) ||
-      validWidget?.cardKey ||
-      validWidget?.name ||
+      (typeof content?.cardKey === "string" &&
+        content.cardKey !== "active" &&
+        humanizeArtifactTitle(content.cardKey)) ||
+      (validWidget?.cardKey && humanizeArtifactTitle(validWidget.cardKey)) ||
+      (validWidget?.name && humanizeArtifactTitle(validWidget.name)) ||
       "Sprite";
     const cardKey =
       typeof content?.cardKey === "string" && content.cardKey !== "active"
@@ -704,8 +726,14 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       typeof content?.workspacePath === "string"
         ? content.workspacePath
         : validWidget?.filePath;
+    const operationName =
+      typeof content?.operation === "string"
+        ? content.operation
+        : typeof args?.operation === "string"
+        ? args.operation
+        : undefined;
     const multipleFrontends = content?.multipleFrontends === true;
-    if (!captureSrc && !strokeDiffRaw && !validWidget) return null;
+    if (!captureSrc && !strokeDiffRaw && !validWidget && !cardKey && !filePath) return null;
     return (
       <div data-tool-call-id={toolCallId}>
         <BespritedArtifactCard
@@ -717,6 +745,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
           widget={validWidget}
           cardKey={cardKey}
           filePath={filePath}
+          operation={operationName}
           multipleFrontends={multipleFrontends}
         />
       </div>

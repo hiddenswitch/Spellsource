@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import sharp, { type WebpOptions } from "sharp";
 import { uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
+import { humanizeArtifactTitle } from "../../lib/authoring-artifact-title";
 import {
   type AsepriteDocument,
   compositeFrameToRgba,
@@ -41,17 +42,7 @@ export interface BespritedArtifactVersionEntry {
 const CHECKER_DARK: [number, number, number] = [28, 30, 36];
 const CHECKER_LIGHT: [number, number, number] = [40, 43, 52];
 
-export function humanizeArtifactTitle(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/^\/workspace\/artifacts\//i, "")
-    .replace(/\.(aseprite|ase|png|webp|json)$/i, "")
-    .replace(/^(minion|spell|weapon|hero_power|hero|token|card|class)_/i, "")
-    .replace(/[_-]+/g, " ")
-    .trim();
-  if (!cleaned) return "Artwork";
-  return cleaned.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
-}
+export { humanizeArtifactTitle };
 
 function sanitizeHistorySlug(raw: string): string {
   return (

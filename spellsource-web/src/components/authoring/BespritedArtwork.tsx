@@ -10,6 +10,10 @@ import {
 import { FiCheck } from "@react-icons/all-files/fi/FiCheck";
 import { FiDownload } from "@react-icons/all-files/fi/FiDownload";
 import { FiEdit2 } from "@react-icons/all-files/fi/FiEdit2";
+import { FiMaximize2 } from "@react-icons/all-files/fi/FiMaximize2";
+import { FiMinimize2 } from "@react-icons/all-files/fi/FiMinimize2";
+import { FiPause } from "@react-icons/all-files/fi/FiPause";
+import { FiPlay } from "@react-icons/all-files/fi/FiPlay";
 import { FiRotateCcw } from "@react-icons/all-files/fi/FiRotateCcw";
 import { FiX } from "@react-icons/all-files/fi/FiX";
 import React, {
@@ -513,6 +517,61 @@ export interface SharedWidgetDescriptor {
   wsPath?: string;
 }
 
+export interface BespritedStepFrame {
+  slotId: string;
+  documentKey: string;
+  imageUrl?: string | null;
+  beforeUrl?: string | null;
+  diffUrl?: string | null;
+  operation?: string;
+}
+
+function computeWidgetDocumentKey(input: {
+  filePath?: string;
+  cardKey?: string;
+  name?: string;
+  widgetSessionId?: string;
+}): string {
+  const base =
+    (input.filePath && input.filePath.split("/").pop()) ||
+    (input.cardKey && `${input.cardKey}.aseprite`) ||
+    input.name ||
+    input.widgetSessionId ||
+    "sprite.aseprite";
+  return base.trim().toLowerCase().replace(/\.(?:aseprite|ase)$/i, "");
+}
+
+export function synthesizeRehydratableWidgetDescriptor(params: {
+  projectId?: string;
+  cardKey?: string;
+  filePath?: string;
+}): SharedWidgetDescriptor | undefined {
+  const cleanFilePath =
+    params.filePath?.trim() ||
+    (params.cardKey && params.cardKey !== "active"
+      ? `/workspace/artifacts/${params.cardKey}.aseprite`
+      : "");
+  if (!cleanFilePath) return undefined;
+  const seed = `${params.projectId ?? ""}:${params.cardKey ?? ""}:${cleanFilePath}`;
+  const seeds = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
+    for (let lane = 0; lane < seeds.length; lane++) {
+      seeds[lane] ^= ch + lane * 31;
+      seeds[lane] = Math.imul(seeds[lane], 0x01000193) >>> 0;
+    }
+  }
+  const hex32 = seeds.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
+  const name = cleanFilePath.split("/").pop() || "sprite.aseprite";
+  return {
+    widgetSessionId: `bwg_${hex32}`,
+    ...(params.projectId ? { projectId: params.projectId } : {}),
+    filePath: cleanFilePath,
+    ...(params.cardKey ? { cardKey: params.cardKey } : {}),
+    name,
+  };
+}
+
 interface ResolvedSharedGrant {
   widgetSessionId: string;
   projectId: string;
@@ -523,6 +582,23 @@ interface ResolvedSharedGrant {
   cardKey?: string;
   readOnly: boolean;
   wsPath: string;
+  preview8xDataUrl?: string;
+}
+
+function buildWidgetGrantQueryUrl(
+  widget: SharedWidgetDescriptor,
+  fallbackProjectId: string,
+  forceRehydrate = false
+): string {
+  const q = new URLSearchParams({ session: widget.widgetSessionId });
+  const pid = widget.projectId || fallbackProjectId;
+  if (pid) q.set("projectId", pid);
+  if (widget.filePath) q.set("filePath", widget.filePath);
+  if (widget.cardKey) q.set("cardKey", widget.cardKey);
+  if (widget.name) q.set("name", widget.name);
+  if (widget.readOnly) q.set("readOnly", "1");
+  if (forceRehydrate) q.set("rehydrate", "1");
+  return `/api/authoring/besprited-widget?${q.toString()}`;
 }
 
 interface RegisteredSlot {
@@ -531,6 +607,7 @@ interface RegisteredSlot {
   widget: SharedWidgetDescriptor;
   artifactTitle: string;
   hostEl: HTMLElement | null;
+  stepFrame?: BespritedStepFrame;
 }
 
 interface BespritedWorkspaceContextValue {
@@ -540,6 +617,7 @@ interface BespritedWorkspaceContextValue {
     widget: SharedWidgetDescriptor;
     artifactTitle: string;
     hostEl: HTMLElement | null;
+    stepFrame?: BespritedStepFrame;
   }) => void;
   unregisterSlot: (slotId: string) => void;
   activeSlotId: string | null;
@@ -583,6 +661,9 @@ export function BespritedWorkspaceProvider({
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [iframeReady, setIframeReady] = useState(false);
+  const [workspaceConnected, setWorkspaceConnected] = useState(false);
+  const [connectionFailed, setConnectionFailed] = useState(false);
+  const [preview8xUrl, setPreview8xUrl] = useState<string | null>(null);
   const workspaceHandleRef = useRef<
     Awaited<ReturnType<typeof connectSharedWorkspaceIframe>> | null
   >(null);
@@ -612,25 +693,38 @@ export function BespritedWorkspaceProvider({
   const activeSlotId = activeSlot?.slotId ?? null;
 
   const resolveGrant = useCallback(
-    async (widgetSessionId: string): Promise<ResolvedSharedGrant | null> => {
-      const cached = grantsBySessionRef.current.get(widgetSessionId);
-      if (cached) return cached;
+    async (
+      widget: SharedWidgetDescriptor,
+      forceRehydrate = false
+    ): Promise<ResolvedSharedGrant | null> => {
+      if (!forceRehydrate) {
+        const cached = grantsBySessionRef.current.get(widget.widgetSessionId);
+        if (cached) return cached;
+      }
       try {
         const res = await fetch(
-          `/api/authoring/besprited-widget?session=${encodeURIComponent(widgetSessionId)}`,
+          buildWidgetGrantQueryUrl(widget, projectId, forceRehydrate),
           { cache: "no-store" }
         );
         const json = await res.json();
         if (!res.ok || !json?.session) return null;
-        const grant = json.session as ResolvedSharedGrant;
-        grantsBySessionRef.current.set(widgetSessionId, grant);
+        const grant = {
+          ...(json.session as ResolvedSharedGrant),
+          ...(typeof json.preview8xDataUrl === "string"
+            ? { preview8xDataUrl: json.preview8xDataUrl }
+            : {}),
+        };
+        if (grant.preview8xDataUrl) {
+          setPreview8xUrl(grant.preview8xDataUrl);
+        }
+        grantsBySessionRef.current.set(widget.widgetSessionId, grant);
         grantsByDocRef.current.set(grant.document, grant);
         return grant;
       } catch {
         return null;
       }
     },
-    []
+    [projectId]
   );
 
   const notifySavedEditToConversation = useCallback(
@@ -684,46 +778,73 @@ export function BespritedWorkspaceProvider({
   const ensureDocumentConnected = useCallback(
     async (widget: SharedWidgetDescriptor, activateTab = true) => {
       if (typeof window === "undefined" || !iframeRef.current) return null;
-      const grant = await resolveGrant(widget.widgetSessionId);
-      if (!grant) return null;
+      let grant = await resolveGrant(widget, false);
+      if (!grant) {
+        setConnectionFailed(true);
+        return null;
+      }
       const proto = window.location.protocol === "https:" ? "wss://" : "ws://";
-      const endpointObj = {
-        url: `${proto}${window.location.host}${grant.wsPath}`,
-        document: grant.document,
-        token: grant.token,
-      };
+      const makeEndpoint = (g: ResolvedSharedGrant) => ({
+        url: `${proto}${window.location.host}${g.wsPath}`,
+        document: g.document,
+        token: g.token,
+      });
 
-      if (!workspaceHandleRef.current) {
-        if (connectingFirstRef.current) {
-          await connectingFirstRef.current;
-        }
+      if (!workspaceHandleRef.current && connectingFirstRef.current) {
+        await connectingFirstRef.current.catch(() => undefined);
       }
 
       if (!workspaceHandleRef.current && iframeRef.current) {
-        const initPromise = connectSharedWorkspaceIframe(iframeRef.current, endpointObj, {
-          name: grant.name,
-          chrome: "minimal",
-          onActiveDocumentChange(tab: WorkspaceTab) {
-            const matched = grantsByDocRef.current.get(tab.document);
-            if (matched) setActiveGrant(matched);
-          },
-          onDocumentSaved(evt: WorkspaceSave) {
-            if (evt.trigger === "editor") {
-              const matched = grantsByDocRef.current.get(evt.document) ?? grant;
-              void workspaceHandleRef.current?.setChrome("minimal").catch(() => undefined);
-              setChromeState("minimal");
-              setPinnedSlotId(null);
-              void notifySavedEditToConversation(matched, evt.revision);
+        const tryConnect = async (g: ResolvedSharedGrant) =>
+          connectSharedWorkspaceIframe(iframeRef.current!, makeEndpoint(g), {
+            name: g.name,
+            chrome: "minimal",
+            onActiveDocumentChange(tab: WorkspaceTab) {
+              const matched = grantsByDocRef.current.get(tab.document);
+              if (matched) {
+                setActiveGrant(matched);
+                if (matched.preview8xDataUrl) setPreview8xUrl(matched.preview8xDataUrl);
+              }
+            },
+            onDocumentSaved(evt: WorkspaceSave) {
+              if (evt.trigger === "editor") {
+                const matched = grantsByDocRef.current.get(evt.document) ?? g;
+                void workspaceHandleRef.current?.setChrome("minimal").catch(() => undefined);
+                setChromeState("minimal");
+                setPinnedSlotId(null);
+                void notifySavedEditToConversation(matched, evt.revision);
+              }
+            },
+          });
+
+        const initPromise = (async () => {
+          let activeG = grant!;
+          let handle;
+          try {
+            handle = await tryConnect(activeG);
+          } catch {
+            // Stale pod port after idle sandbox scale-down: rehydrate fresh sandbox session once!
+            const fresh = await resolveGrant(widget, true);
+            if (!fresh) {
+              setConnectionFailed(true);
+              return;
             }
-          },
-        }).then((handle) => {
+            activeG = fresh;
+            grant = fresh;
+            handle = await tryConnect(activeG);
+          }
           workspaceHandleRef.current = handle;
-          openedDocsRef.current.add(grant.document);
-          setActiveGrant(grant);
-        });
+          openedDocsRef.current.add(activeG.document);
+          setActiveGrant(activeG);
+          setConnectionFailed(false);
+          setWorkspaceConnected(true);
+        })();
+
         connectingFirstRef.current = initPromise;
         try {
           await initPromise;
+        } catch {
+          setConnectionFailed(true);
         } finally {
           connectingFirstRef.current = null;
         }
@@ -734,14 +855,24 @@ export function BespritedWorkspaceProvider({
       if (!handle) return grant;
       if (!openedDocsRef.current.has(grant.document)) {
         openedDocsRef.current.add(grant.document);
-        await handle
-          .openDocumentTab(endpointObj, { name: grant.name, activate: activateTab })
-          .catch(() => undefined);
+        const opened = await handle
+          .openDocumentTab(makeEndpoint(grant), { name: grant.name, activate: activateTab })
+          .catch(async () => {
+            const fresh = await resolveGrant(widget, true);
+            if (!fresh) return undefined;
+            grant = fresh;
+            openedDocsRef.current.add(fresh.document);
+            return handle
+              .openDocumentTab(makeEndpoint(fresh), { name: fresh.name, activate: activateTab })
+              .catch(() => undefined);
+          });
+        if (opened) setWorkspaceConnected(true);
       } else if (activateTab) {
         await handle.activateDocumentTab(grant.document).catch(() => undefined);
       }
-      if (activateTab) {
+      if (activateTab && grant) {
         setActiveGrant(grant);
+        if (grant.preview8xDataUrl) setPreview8xUrl(grant.preview8xDataUrl);
       }
       return grant;
     },
@@ -778,6 +909,7 @@ export function BespritedWorkspaceProvider({
       widget: SharedWidgetDescriptor;
       artifactTitle: string;
       hostEl: HTMLElement | null;
+      stepFrame?: BespritedStepFrame;
     }) => {
       setSlots((prev) => {
         let order = slotOrderMapRef.current.get(entry.slotId);
@@ -791,7 +923,9 @@ export function BespritedWorkspaceProvider({
           if (
             existing.hostEl === entry.hostEl &&
             existing.widget.widgetSessionId === entry.widget.widgetSessionId &&
-            existing.artifactTitle === entry.artifactTitle
+            existing.artifactTitle === entry.artifactTitle &&
+            existing.stepFrame?.imageUrl === entry.stepFrame?.imageUrl &&
+            existing.stepFrame?.diffUrl === entry.stepFrame?.diffUrl
           ) {
             return prev;
           }
@@ -840,8 +974,7 @@ export function BespritedWorkspaceProvider({
         setPinnedSlotId(null);
         const targetGrant =
           (savedEvt?.document && grantsByDocRef.current.get(savedEvt.document)) ||
-          (widget?.widgetSessionId &&
-            (await resolveGrant(widget.widgetSessionId))) ||
+          (widget && (await resolveGrant(widget, false))) ||
           activeGrant;
         if (targetGrant) {
           await notifySavedEditToConversation(targetGrant, savedEvt?.revision);
@@ -907,6 +1040,37 @@ export function BespritedWorkspaceProvider({
     ]
   );
 
+  const activeSlotReplayFrames = useMemo<string[]>(() => {
+    if (!activeSlot) return [];
+    const activeDocKey = computeWidgetDocumentKey(activeSlot.widget);
+    const matching = slots.filter(
+      (s) =>
+        (s.stepFrame?.documentKey || computeWidgetDocumentKey(s.widget)) === activeDocKey
+    );
+    const urls: string[] = [];
+    const pushUnique = (u?: string | null) => {
+      if (!u) return;
+      if (urls[urls.length - 1] !== u) {
+        urls.push(u);
+      }
+    };
+    for (const s of matching) {
+      if (urls.length === 0 && s.stepFrame?.beforeUrl) {
+        pushUnique(s.stepFrame.beforeUrl);
+      }
+      pushUnique(s.stepFrame?.imageUrl);
+    }
+    return urls;
+  }, [activeSlot, slots]);
+
+  const latestSlotInlinePreviewUrl = useMemo<string | null>(() => {
+    if (activeSlot?.stepFrame?.imageUrl) return activeSlot.stepFrame.imageUrl;
+    if (activeSlotReplayFrames.length > 0) {
+      return activeSlotReplayFrames[activeSlotReplayFrames.length - 1];
+    }
+    return null;
+  }, [activeSlot, activeSlotReplayFrames]);
+
   const portalTarget = activeSlot?.hostEl ?? null;
 
   return (
@@ -917,6 +1081,10 @@ export function BespritedWorkspaceProvider({
           <WorkspacePortalContent
             iframeRef={iframeRef}
             chrome={chrome}
+            workspaceConnected={workspaceConnected}
+            connectionFailed={connectionFailed}
+            preview8xUrl={latestSlotInlinePreviewUrl ?? preview8xUrl}
+            replayFrames={activeSlotReplayFrames}
             activeGrant={activeGrant}
             activeWidget={activeSlot!.widget}
             artifactTitle={activeSlot!.artifactTitle}
@@ -936,6 +1104,10 @@ export function BespritedWorkspaceProvider({
 function WorkspacePortalContent({
   iframeRef,
   chrome,
+  workspaceConnected,
+  connectionFailed,
+  preview8xUrl,
+  replayFrames,
   activeGrant,
   activeWidget,
   artifactTitle,
@@ -948,6 +1120,10 @@ function WorkspacePortalContent({
 }: {
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   chrome: WorkspaceChrome;
+  workspaceConnected: boolean;
+  connectionFailed: boolean;
+  preview8xUrl: string | null;
+  replayFrames: string[];
   activeGrant: ResolvedSharedGrant | null;
   activeWidget: SharedWidgetDescriptor;
   artifactTitle: string;
@@ -959,27 +1135,133 @@ function WorkspacePortalContent({
   onCancel: () => void;
 }) {
   const [showHistory, setShowHistory] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [replayIndex, setReplayIndex] = useState<number | null>(null);
+  const [historyReplayFrames, setHistoryReplayFrames] = useState<string[]>([]);
   const editing = chrome === "full";
   const effectiveFilePath = activeGrant?.filePath ?? activeWidget.filePath;
   const effectiveCardKey = activeGrant?.cardKey ?? activeWidget.cardKey;
   const readOnly = activeGrant?.readOnly ?? activeWidget.readOnly ?? false;
 
+  // Supplement inline turn frames with saved artifact-history checkpoints when inline frames < 2
+  useEffect(() => {
+    if (replayFrames.length >= 2 || !projectId || (!effectiveCardKey && !effectiveFilePath)) {
+      setHistoryReplayFrames([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const q = new URLSearchParams({ projectId, kind: "Artwork" });
+        if (effectiveCardKey) q.set("cardKey", effectiveCardKey);
+        if (effectiveFilePath) q.set("filePath", effectiveFilePath);
+        const res = await fetch(`/api/authoring/artifact-history?${q.toString()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (cancelled || !Array.isArray(json?.versions)) return;
+        const chronological = [...json.versions]
+          .reverse()
+          .map((v: { thumbnailUrl?: string }) => v.thumbnailUrl)
+          .filter((u): u is string => typeof u === "string" && u.length > 0);
+        const deduped: string[] = [];
+        for (const u of chronological) {
+          if (deduped[deduped.length - 1] !== u) deduped.push(u);
+        }
+        setHistoryReplayFrames(deduped);
+      } catch {
+        // Ignore transient history fetch errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [replayFrames.length, projectId, effectiveCardKey, effectiveFilePath]);
+
+  const effectiveReplayFrames =
+    replayFrames.length >= 2 ? replayFrames : historyReplayFrames;
+  const replaying =
+    replayIndex !== null &&
+    effectiveReplayFrames.length >= 2 &&
+    replayIndex < effectiveReplayFrames.length;
+
+  useEffect(() => {
+    setReplayIndex(null);
+  }, [effectiveFilePath, effectiveCardKey]);
+
+  useEffect(() => {
+    if (replayIndex === null || effectiveReplayFrames.length < 2) return;
+    const isLast = replayIndex >= effectiveReplayFrames.length - 1;
+    const timer = window.setTimeout(
+      () => {
+        setReplayIndex((cur) => {
+          if (cur === null) return null;
+          return cur + 1 < effectiveReplayFrames.length ? cur + 1 : null;
+        });
+      },
+      isLast ? 850 : 650
+    );
+    return () => window.clearTimeout(timer);
+  }, [replayIndex, effectiveReplayFrames.length]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
+
+  // Never dump an empty standalone full-UI Besprited shell if historical rehydration found no sprite at all
+  if (connectionFailed && !workspaceConnected && !preview8xUrl) {
+    return null;
+  }
+
   return (
     <figure
-      className={artworkStyles.figure}
+      className={`${artworkStyles.figure} ${artworkStyles.workspaceFigure}`}
       data-testid="besprited-shared-widget"
       data-chrome={chrome}
+      data-connected={workspaceConnected ? "true" : "false"}
+      data-fullscreen={fullscreen ? "true" : "false"}
+      data-replaying={replaying ? "true" : "false"}
     >
       <p className={artworkStyles.artifactName}>{artifactTitle}</p>
-      <div className={artworkStyles.workspaceShell}>
+      <div className={artworkStyles.workspaceShell} data-chrome={chrome}>
+        {!workspaceConnected && (
+          <div className={artworkStyles.workspaceStandby} data-testid="besprited-workspace-standby">
+            {preview8xUrl && <img src={preview8xUrl} alt={artifactTitle} />}
+          </div>
+        )}
         <iframe
           ref={iframeRef}
           title={`Besprited ${artifactTitle}`}
           src="/static/besprited/besprited.html?chrome=minimal"
           data-chrome={chrome}
+          data-connected={workspaceConnected ? "true" : "false"}
           className={artworkStyles.workspaceIframe}
           onLoad={onIframeLoad}
         />
+        {replaying && (
+          <div
+            className={artworkStyles.workspaceReplayOverlay}
+            data-testid="besprited-replay-overlay"
+            onClick={() => setReplayIndex(null)}
+          >
+            <img
+              src={effectiveReplayFrames[replayIndex!]}
+              alt={`${artifactTitle} (${replayIndex! + 1} / ${effectiveReplayFrames.length})`}
+            />
+            <span
+              className={artworkStyles.replayStepBadge}
+              data-testid="besprited-replay-step"
+            >
+              {replayIndex! + 1} / {effectiveReplayFrames.length}
+            </span>
+          </div>
+        )}
       </div>
       <div className={artworkStyles.actions} data-testid="besprited-workspace-actions">
         {editing ? (
@@ -1010,12 +1292,37 @@ function WorkspacePortalContent({
                 type="button"
                 aria-label="Edit"
                 data-testid="besprited-edit-btn"
-                disabled={busy}
-                onClick={onEdit}
+                disabled={busy || !workspaceConnected}
+                onClick={() => {
+                  setReplayIndex(null);
+                  onEdit();
+                }}
               >
                 <FiEdit2 aria-hidden />
               </button>
             )}
+            {effectiveReplayFrames.length >= 2 && (
+              <button
+                type="button"
+                aria-label={replaying ? "Stop replay" : "Replay edits"}
+                aria-pressed={replaying}
+                data-testid="besprited-replay-btn"
+                onClick={() =>
+                  setReplayIndex((cur) => (cur === null ? 0 : null))
+                }
+              >
+                {replaying ? <FiPause aria-hidden /> : <FiPlay aria-hidden />}
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+              aria-pressed={fullscreen}
+              data-testid="besprited-fullscreen-btn"
+              onClick={() => setFullscreen((v) => !v)}
+            >
+              {fullscreen ? <FiMinimize2 aria-hidden /> : <FiMaximize2 aria-hidden />}
+            </button>
             {projectId && (
               <button
                 type="button"
@@ -1046,11 +1353,13 @@ export function BespritedWorkspaceSlot({
   slotId,
   widget,
   artifactTitle,
+  stepFrame,
   multipleFrontends = false,
 }: {
   slotId: string;
   widget: SharedWidgetDescriptor;
   artifactTitle: string;
+  stepFrame?: BespritedStepFrame;
   multipleFrontends?: boolean;
 }) {
   const ctx = useBespritedWorkspace();
@@ -1059,12 +1368,12 @@ export function BespritedWorkspaceSlot({
   useEffect(() => {
     if (!ctx || multipleFrontends) return;
     if (hostEl) {
-      ctx.registerSlot({ slotId, widget, artifactTitle, hostEl });
+      ctx.registerSlot({ slotId, widget, artifactTitle, hostEl, stepFrame });
     }
     return () => {
       ctx.unregisterSlot(slotId);
     };
-  }, [ctx, slotId, widget, artifactTitle, hostEl, multipleFrontends]);
+  }, [ctx, slotId, widget, artifactTitle, hostEl, stepFrame, multipleFrontends]);
 
   if (!ctx || multipleFrontends) {
     return <BespritedSharedWidget widget={widget} artifactTitle={artifactTitle} />;
@@ -1090,6 +1399,7 @@ export function BespritedArtifactCard({
   widget,
   cardKey,
   filePath,
+  operation,
   projectId: propProjectId,
   multipleFrontends = false,
 }: {
@@ -1101,11 +1411,42 @@ export function BespritedArtifactCard({
   widget?: SharedWidgetDescriptor;
   cardKey?: string;
   filePath?: string;
+  operation?: string;
   projectId?: string;
   multipleFrontends?: boolean;
 }) {
   const workspace = useBespritedWorkspace();
   const projectId = propProjectId || widget?.projectId || workspace?.projectId || "";
+  const effectiveWidget = useMemo<SharedWidgetDescriptor | undefined>(
+    () =>
+      widget ??
+      (workspace && !multipleFrontends
+        ? synthesizeRehydratableWidgetDescriptor({ projectId, cardKey, filePath })
+        : undefined),
+    [widget, workspace, multipleFrontends, projectId, cardKey, filePath]
+  );
+  const coalescedIntoWorkspace = Boolean(
+    workspace && effectiveWidget && !multipleFrontends
+  );
+  const stepFrame = useMemo<BespritedStepFrame | undefined>(() => {
+    if (!effectiveWidget) return undefined;
+    return {
+      slotId,
+      documentKey: computeWidgetDocumentKey(effectiveWidget),
+      imageUrl: strokeDiff?.afterUrl ?? captureSrc ?? null,
+      beforeUrl: strokeDiff?.beforeUrl ?? null,
+      diffUrl: strokeDiff?.diffUrl ?? null,
+      operation,
+    };
+  }, [
+    effectiveWidget,
+    slotId,
+    strokeDiff?.afterUrl,
+    strokeDiff?.beforeUrl,
+    strokeDiff?.diffUrl,
+    captureSrc,
+    operation,
+  ]);
   const [viewMode, setViewMode] = useState<"diff" | "after" | "before">("diff");
   const [showHistory, setShowHistory] = useState(false);
   const [intrinsic, setIntrinsic] = useState<{ src: string; width: number }>();
@@ -1123,12 +1464,12 @@ export function BespritedArtifactCard({
     : captureSrc ?? null;
 
   const isActiveSlot = Boolean(
-    workspace && widget && !multipleFrontends && workspace.activeSlotId === slotId
+    workspace && effectiveWidget && !multipleFrontends && workspace.activeSlotId === slotId
   );
   const editingHere = Boolean(
     workspace &&
-      widget &&
-      workspace.isEditingSession(widget.widgetSessionId) &&
+      effectiveWidget &&
+      workspace.isEditingSession(effectiveWidget.widgetSessionId) &&
       !isActiveSlot
   );
 
@@ -1173,6 +1514,20 @@ export function BespritedArtifactCard({
     } catch {
       setDownloadError("Download failed. Please try again.");
     }
+  }
+
+  if (coalescedIntoWorkspace && effectiveWidget) {
+    return (
+      <div data-testid="besprited-artifact-card" data-coalesced="true">
+        <BespritedWorkspaceSlot
+          slotId={slotId}
+          widget={effectiveWidget}
+          artifactTitle={artifactTitle}
+          stepFrame={stepFrame}
+          multipleFrontends={multipleFrontends}
+        />
+      </div>
+    );
   }
 
   return (
@@ -1289,11 +1644,12 @@ export function BespritedArtifactCard({
           {downloadError && <p role="alert">{downloadError}</p>}
         </figure>
       )}
-      {widget && (
+      {effectiveWidget && (
         <BespritedWorkspaceSlot
           slotId={slotId}
-          widget={widget}
+          widget={effectiveWidget}
           artifactTitle={artifactTitle}
+          stepFrame={stepFrame}
           multipleFrontends={multipleFrontends}
         />
       )}
@@ -1330,14 +1686,17 @@ export function BespritedSharedWidget({
     (async () => {
       try {
         const res = await fetch(
-          `/api/authoring/besprited-widget?session=${encodeURIComponent(
-            widget.widgetSessionId
-          )}`,
+          buildWidgetGrantQueryUrl(widget, widget.projectId ?? "", false),
           { cache: "no-store" }
         );
         const data = await res.json();
         if (res.ok && data?.session && !cancelled) {
-          setGrant(data.session as ResolvedSharedGrant);
+          setGrant({
+            ...(data.session as ResolvedSharedGrant),
+            ...(typeof data.preview8xDataUrl === "string"
+              ? { preview8xDataUrl: data.preview8xDataUrl }
+              : {}),
+          });
         }
       } catch {
         // Handled cleanly without noisy text
@@ -1346,7 +1705,7 @@ export function BespritedSharedWidget({
     return () => {
       cancelled = true;
     };
-  }, [widget.widgetSessionId]);
+  }, [widget]);
 
   useEffect(() => {
     if (!iframeLoaded || !grant || !frame.current) return;
@@ -1496,7 +1855,12 @@ export function BespritedSharedWidget({
       className={artworkStyles.figure}
     >
       <p className={artworkStyles.artifactName}>{title}</p>
-      <div className={artworkStyles.workspaceShell}>
+      <div className={artworkStyles.workspaceShell} data-chrome={chrome}>
+        {!online && !standalone && (
+          <div className={artworkStyles.workspaceStandby}>
+            {grant?.preview8xDataUrl && <img src={grant.preview8xDataUrl} alt={title} />}
+          </div>
+        )}
         <iframe
           title="Besprited shared artwork editor"
           ref={frame}
@@ -1505,6 +1869,7 @@ export function BespritedSharedWidget({
             standalone ? "full" : "minimal"
           }`}
           data-chrome={chrome}
+          data-connected={online || standalone ? "true" : "false"}
           className={artworkStyles.workspaceIframe}
         />
       </div>

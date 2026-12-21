@@ -450,6 +450,52 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
           expect(widgetSession.token).toBeUndefined();
           expect(JSON.stringify(opened)).not.toContain('"token"');
 
+          // Verify cross-thread badge resolution ("AX1" generated in thread 1, resolved in sibling thread 2 of same project!)
+          await gql.updateChatThread({
+            threadId: thread.id,
+            generationContextJson: {
+              ...genCtx,
+              badges: {
+                ...genCtx.badges,
+                AX1: {
+                  ...genCtx.badges.A1,
+                  badge: "AX1",
+                },
+              },
+            },
+          });
+          const siblingThread = await gql.createChatThread({
+            projectId: proj.id,
+            title: "Sibling Alley Lookout Thread",
+          });
+          const siblingCore = new SpellsourceToolCore({
+            userSub: "besprited-designer-1",
+            projectId: proj.id,
+            threadId: siblingThread.id,
+            gqlClient: gql,
+            sandboxClient,
+            quotaManager: new AuthoringQuotaManager({}, { forceInMemory: true }),
+            getHeadState: async () => ({
+              headRevisionId: proj.headRevisionId,
+              cardsMap: {},
+              testsMap: {},
+              // Active thread 2 has empty badges! Must resolve AX1 from thread 1 via listChatThreads(projectId)
+              generationContext: { nextSeriesIndex: 0, badges: {} },
+            }),
+            onGenerationContextUpdated: async () => undefined,
+          });
+          const crossThreadOpened = await siblingCore.editAsepriteAsset({
+            cardKey: "minion_alley_lookout",
+            operation: "besprited_open",
+            opArguments: {
+              source: "AX1",
+              layerPreset: "derek_yu",
+              connectWidget: false,
+            },
+          });
+          expect(crossThreadOpened.structured.kind).toBe("data-bespritedMcp");
+          expect(crossThreadOpened.summaryText.length).toBeGreaterThan(0);
+
           // Owner can unseal widget grant; another user cannot
           const ownerGrant = await readOwnedBespritedWidgetGrant(
             widgetSession.widgetSessionId,

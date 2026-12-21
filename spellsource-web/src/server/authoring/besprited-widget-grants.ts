@@ -132,6 +132,7 @@ export async function sealBespritedWidgetGrant(input: {
   cardKey?: string;
   readOnly: boolean;
   isKubernetesSandbox: boolean;
+  preferredWidgetSessionId?: string;
 }): Promise<PublicBespritedWidgetSession> {
   const parsedBackend = new URL(input.backendOrigin);
   const podPort = Number(parsedBackend.port || (parsedBackend.protocol === "https:" ? 443 : 80));
@@ -139,7 +140,9 @@ export async function sealBespritedWidgetGrant(input: {
     throw new Error(`Invalid Besprited backend port in ${input.backendOrigin}`);
   }
 
-  const widgetSessionId = `bwg_${randomBytes(16).toString("hex")}`;
+  const widgetSessionId = isValidWidgetSessionId(input.preferredWidgetSessionId)
+    ? input.preferredWidgetSessionId
+    : `bwg_${randomBytes(16).toString("hex")}`;
   const sealed: SealedBespritedWidgetGrant = {
     widgetSessionId,
     userSub: input.userSub,
