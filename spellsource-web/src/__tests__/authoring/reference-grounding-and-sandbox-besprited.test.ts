@@ -764,16 +764,22 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
     const paintArgs: Record<string, unknown> = {
       zoom: 8,
       layerPath: "Outline",
-      runs: [{ x: 10, y: 12, length: 3, rgba: [33, 33, 92, 255] }],
-      pixels: [[14, 12, 33, 33, 92, 255]],
+      runs: [
+        { x: 10, y: 12, length: 3, rgba: [33, 33, 92, 255] },
+        { x: 11, y: 12, length: 1, rgba: [255, 240, 180, 255] },
+      ],
+      pixels: [
+        [14, 12, 33, 33, 92, 255],
+        [14, 12, 100, 120, 140, 255],
+      ],
     };
     normalizeBespritedPaintOrPreviewArgs("besprited_paint", paintArgs);
     expect(paintArgs.zoom).toBeUndefined();
     expect(paintArgs.runs).toBeUndefined();
     expect(paintArgs.pixels).toEqual([
-      { x: 14, y: 12, rgba: [33, 33, 92, 255] },
+      { x: 14, y: 12, rgba: [100, 120, 140, 255] },
       { x: 10, y: 12, rgba: [33, 33, 92, 255] },
-      { x: 11, y: 12, rgba: [33, 33, 92, 255] },
+      { x: 11, y: 12, rgba: [255, 240, 180, 255] },
       { x: 12, y: 12, rgba: [33, 33, 92, 255] },
     ]);
 

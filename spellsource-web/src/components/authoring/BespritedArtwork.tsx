@@ -1,5 +1,7 @@
 import {
   type BespritedIframeConnection,
+  type ReplayHandle,
+  type ReplayState,
   type WorkspaceChrome,
   type WorkspaceSave,
   type WorkspaceTab,
@@ -681,6 +683,9 @@ export function BespritedWorkspaceProvider({
   const workspaceHandleRef = useRef<
     Awaited<ReturnType<typeof connectSharedWorkspaceIframe>> | null
   >(null);
+  const nativeReplayHandleRef = useRef<ReplayHandle | null>(null);
+  const [nativeReplayState, setNativeReplayState] = useState<ReplayState | null>(null);
+  const [nativeReplaySupported, setNativeReplaySupported] = useState(false);
   const grantsBySessionRef = useRef<Map<string, ResolvedSharedGrant>>(new Map());
   const grantsByDocRef = useRef<Map<string, ResolvedSharedGrant>>(new Map());
   const openedDocsRef = useRef<Set<string>>(new Set());
@@ -856,6 +861,14 @@ export function BespritedWorkspaceProvider({
                 if (matched.preview8xDataUrl) setPreview8xUrl(matched.preview8xDataUrl);
               }
             },
+            onReplayStateChange(state: ReplayState) {
+              if (state.state === "live") {
+                nativeReplayHandleRef.current = null;
+                setNativeReplayState(null);
+              } else {
+                setNativeReplayState(state);
+              }
+            },
             onDocumentSaved(evt: WorkspaceSave) {
               if (evt.trigger === "editor") {
                 const matched = grantsByDocRef.current.get(evt.document) ?? g;
@@ -884,6 +897,7 @@ export function BespritedWorkspaceProvider({
             handle = await tryConnect(activeG);
           }
           workspaceHandleRef.current = handle;
+          setNativeReplaySupported(typeof handle?.startReplay === "function");
           connectedIframeRef.current = targetIframe;
           openedDocsRef.current.add(activeG.document);
           setActiveGrant(activeG);
@@ -1021,12 +1035,69 @@ export function BespritedWorkspaceProvider({
 
   useEffect(
     () => () => {
+      void nativeReplayHandleRef.current?.stop().catch(() => undefined);
+      nativeReplayHandleRef.current = null;
       workspaceHandleRef.current?.close();
       workspaceHandleRef.current = null;
       connectedIframeRef.current = null;
     },
     []
   );
+
+  const stopNativeReplay = useCallback(async () => {
+    const replay = nativeReplayHandleRef.current;
+    nativeReplayHandleRef.current = null;
+    setNativeReplayState(null);
+    if (replay) {
+      await replay.stop().catch(() => undefined);
+    }
+  }, []);
+
+  const startNativeReplay = useCallback(async (): Promise<boolean> => {
+    const handle = workspaceHandleRef.current;
+    if (!handle || typeof handle.startReplay !== "function" || !activeGrant?.document) {
+      return false;
+    }
+    try {
+      if (nativeReplayHandleRef.current) {
+        await stopNativeReplay();
+        return true;
+      }
+      const replay = await handle.startReplay({
+        document: activeGrant.document,
+        fromRevision: 0,
+        toRevision: "head",
+        speed: 1,
+        autoplay: true,
+      });
+      nativeReplayHandleRef.current = replay;
+      return true;
+    } catch {
+      nativeReplayHandleRef.current = null;
+      setNativeReplayState(null);
+      return false;
+    }
+  }, [activeGrant?.document, stopNativeReplay]);
+
+  const stepNativeReplay = useCallback(async (delta: number) => {
+    await nativeReplayHandleRef.current?.step(delta).catch(() => undefined);
+  }, []);
+
+  const togglePauseNativeReplay = useCallback(async () => {
+    const replay = nativeReplayHandleRef.current;
+    if (!replay) return;
+    if (nativeReplayState?.state === "playing") {
+      await replay.pause().catch(() => undefined);
+    } else if (
+      nativeReplayState &&
+      nativeReplayState.revision >= nativeReplayState.endRevision
+    ) {
+      await replay.seek(nativeReplayState.startRevision).catch(() => undefined);
+      await replay.play().catch(() => undefined);
+    } else {
+      await replay.play().catch(() => undefined);
+    }
+  }, [nativeReplayState]);
 
   const registerSlot = useCallback(
     (entry: {
@@ -1073,6 +1144,7 @@ export function BespritedWorkspaceProvider({
     async (widget: SharedWidgetDescriptor, preferredSlotId?: string) => {
       setBusy(true);
       try {
+        await stopNativeReplay();
         if (preferredSlotId) {
           setPinnedSlotId(preferredSlotId);
         }
@@ -1084,13 +1156,14 @@ export function BespritedWorkspaceProvider({
         setBusy(false);
       }
     },
-    [ensureDocumentConnected]
+    [ensureDocumentConnected, stopNativeReplay]
   );
 
   const saveEdit = useCallback(
     async (widget?: SharedWidgetDescriptor) => {
       setBusy(true);
       try {
+        await stopNativeReplay();
         const savedEvt = await workspaceHandleRef.current
           ?.saveActiveDocument()
           .catch(() => undefined);
@@ -1108,12 +1181,13 @@ export function BespritedWorkspaceProvider({
         setBusy(false);
       }
     },
-    [activeGrant, notifySavedEditToConversation, resolveGrant]
+    [activeGrant, notifySavedEditToConversation, resolveGrant, stopNativeReplay]
   );
 
   const cancelEdit = useCallback(async () => {
     setBusy(true);
     try {
+      await stopNativeReplay();
       if (workspaceHandleRef.current?.revertActiveDocumentToSaved) {
         await workspaceHandleRef.current
           .revertActiveDocumentToSaved()
@@ -1125,7 +1199,7 @@ export function BespritedWorkspaceProvider({
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [stopNativeReplay]);
 
   const isEditingSession = useCallback(
     (widgetSessionId?: string) => {
@@ -1215,6 +1289,12 @@ export function BespritedWorkspaceProvider({
       connectionFailed={connectionFailed}
       preview8xUrl={latestSlotInlinePreviewUrl ?? preview8xUrl}
       replayFrames={activeSlotReplayFrames}
+      nativeReplaySupported={nativeReplaySupported}
+      nativeReplayState={nativeReplayState}
+      onStartNativeReplay={startNativeReplay}
+      onStopNativeReplay={stopNativeReplay}
+      onStepNativeReplay={stepNativeReplay}
+      onTogglePauseNativeReplay={togglePauseNativeReplay}
       activeGrant={activeGrant}
       activeWidget={displaySlot.widget}
       artifactTitle={displaySlot.artifactTitle}
@@ -1280,6 +1360,12 @@ function WorkspacePortalContent({
   connectionFailed,
   preview8xUrl,
   replayFrames,
+  nativeReplaySupported,
+  nativeReplayState,
+  onStartNativeReplay,
+  onStopNativeReplay,
+  onStepNativeReplay,
+  onTogglePauseNativeReplay,
   activeGrant,
   activeWidget,
   artifactTitle,
@@ -1298,6 +1384,12 @@ function WorkspacePortalContent({
   connectionFailed: boolean;
   preview8xUrl: string | null;
   replayFrames: string[];
+  nativeReplaySupported: boolean;
+  nativeReplayState: ReplayState | null;
+  onStartNativeReplay: () => Promise<boolean>;
+  onStopNativeReplay: () => Promise<void>;
+  onStepNativeReplay: (delta: number) => Promise<void>;
+  onTogglePauseNativeReplay: () => Promise<void>;
   activeGrant: ResolvedSharedGrant | null;
   activeWidget: SharedWidgetDescriptor;
   artifactTitle: string;
@@ -1358,10 +1450,16 @@ function WorkspacePortalContent({
 
   const effectiveReplayFrames =
     replayFrames.length >= 2 ? replayFrames : historyReplayFrames;
-  const replaying =
+  const nativeReplaying = Boolean(nativeReplayState && nativeReplayState.state !== "live");
+  const overlayReplaying =
+    !nativeReplaying &&
     replayIndex !== null &&
     effectiveReplayFrames.length >= 2 &&
     replayIndex < effectiveReplayFrames.length;
+  const replaying = nativeReplaying || overlayReplaying;
+  const canReplay =
+    (workspaceConnected && nativeReplaySupported && Boolean(activeGrant?.document)) ||
+    effectiveReplayFrames.length >= 2;
 
   useEffect(() => {
     setReplayIndex(null);
@@ -1411,6 +1509,7 @@ function WorkspacePortalContent({
       data-connected={workspaceConnected ? "true" : "false"}
       data-fullscreen={fullscreen ? "true" : "false"}
       data-replaying={replaying ? "true" : "false"}
+      data-replay-mode={nativeReplaying ? "native" : overlayReplaying ? "overlay" : "idle"}
     >
       <p className={artworkStyles.artifactName}>{artifactTitle}</p>
       <div
@@ -1433,7 +1532,47 @@ function WorkspacePortalContent({
             className={artworkStyles.workspaceIframe}
             onLoad={onIframeLoad}
           />
-          {replaying && (
+          {nativeReplaying && nativeReplayState && (
+            <div
+              className={artworkStyles.nativeReplayControls}
+              data-testid="besprited-native-replay-bar"
+            >
+              <button
+                type="button"
+                aria-label="Previous edit"
+                disabled={nativeReplayState.revision <= nativeReplayState.startRevision}
+                onClick={() => void onStepNativeReplay(-1)}
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                aria-label={nativeReplayState.state === "playing" ? "Pause replay" : "Play replay"}
+                onClick={() => void onTogglePauseNativeReplay()}
+              >
+                {nativeReplayState.state === "playing" ? "⏸" : "▶"}
+              </button>
+              <button
+                type="button"
+                aria-label="Next edit"
+                disabled={nativeReplayState.revision >= nativeReplayState.endRevision}
+                onClick={() => void onStepNativeReplay(1)}
+              >
+                ›
+              </button>
+              <span data-testid="besprited-replay-step">
+                {nativeReplayState.revision} / {nativeReplayState.endRevision}
+              </span>
+              <button
+                type="button"
+                className={artworkStyles.historyLiveBtn}
+                onClick={() => void onStopNativeReplay()}
+              >
+                Live
+              </button>
+            </div>
+          )}
+          {overlayReplaying && (
             <div
               className={artworkStyles.workspaceReplayOverlay}
               data-testid="besprited-replay-overlay"
@@ -1522,7 +1661,7 @@ function WorkspacePortalContent({
                 <FiEdit2 aria-hidden />
               </button>
             )}
-            {effectiveReplayFrames.length >= 2 && (
+            {canReplay && (
               <button
                 type="button"
                 aria-label={replaying ? "Stop replay" : "Replay edits"}
@@ -1530,7 +1669,25 @@ function WorkspacePortalContent({
                 data-testid="besprited-replay-btn"
                 onClick={() => {
                   setSelectedHistoryVersion(null);
-                  setReplayIndex((cur) => (cur === null ? 0 : null));
+                  if (nativeReplaying) {
+                    void onStopNativeReplay();
+                    return;
+                  }
+                  if (overlayReplaying) {
+                    setReplayIndex(null);
+                    return;
+                  }
+                  if (workspaceConnected && nativeReplaySupported) {
+                    void onStartNativeReplay().then((started) => {
+                      if (!started && effectiveReplayFrames.length >= 2) {
+                        setReplayIndex(0);
+                      }
+                    });
+                    return;
+                  }
+                  if (effectiveReplayFrames.length >= 2) {
+                    setReplayIndex(0);
+                  }
                 }}
               >
                 {replaying ? <FiPause aria-hidden /> : <FiPlay aria-hidden />}

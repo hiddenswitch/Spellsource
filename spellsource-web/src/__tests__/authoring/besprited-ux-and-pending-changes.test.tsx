@@ -998,4 +998,141 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       global.fetch = origFetch;
     }
   });
+
+  test("BespritedWorkspaceProvider uses v0.7.0 native startReplay() inside the live canvas without PNG overlay and stops cleanly on Live or Edit", async () => {
+    const browserMod = jest.requireMock("@hiddenswitch/besprited-mcp/browser") as {
+      connectSharedWorkspaceIframe: jest.Mock;
+    };
+    const replayStop = jest.fn().mockResolvedValue(undefined);
+    const replayStep = jest.fn().mockResolvedValue(undefined);
+    const replayPause = jest.fn().mockResolvedValue(undefined);
+    const replayPlay = jest.fn().mockResolvedValue(undefined);
+    const replaySeek = jest.fn().mockResolvedValue(undefined);
+    const replaySetSpeed = jest.fn().mockResolvedValue(undefined);
+    let capturedOnReplayStateChange: ((st: Record<string, unknown>) => void) | undefined;
+    const startReplayMock = jest.fn().mockImplementation(async () => {
+      capturedOnReplayStateChange?.({
+        document: "doc-native-replay",
+        state: "playing",
+        revision: 2,
+        startRevision: 0,
+        endRevision: 5,
+        liveRevision: 5,
+      });
+      return {
+        play: replayPlay,
+        pause: replayPause,
+        step: replayStep,
+        seek: replaySeek,
+        setSpeed: replaySetSpeed,
+        stop: replayStop,
+      };
+    });
+    browserMod.connectSharedWorkspaceIframe.mockImplementationOnce(
+      async (_iframe: unknown, _ep: unknown, opts?: { onReplayStateChange?: (st: Record<string, unknown>) => void }) => {
+        capturedOnReplayStateChange = opts?.onReplayStateChange;
+        return {
+          openDocumentTab: mockOpenDocumentTab,
+          activateDocumentTab: mockActivateDocumentTab,
+          listDocumentTabs: () => [],
+          setChrome: mockSetChrome,
+          saveActiveDocument: mockSaveActiveDocument,
+          revertActiveDocumentToSaved: mockRevertActiveDocumentToSaved,
+          startReplay: startReplayMock,
+          close: jest.fn(),
+        };
+      }
+    );
+
+    const origFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/authoring/besprited-widget")) {
+        return {
+          ok: true,
+          json: async () => ({
+            session: {
+              widgetSessionId: "bwg_native_replay",
+              wsPath: "/api/authoring/besprited-ws?session=bwg_native_replay",
+              document: "doc-native-replay",
+              token: "tok-native-replay",
+              name: "minion_brass_owl.aseprite",
+              filePath: "/workspace/artifacts/minion_brass_owl.aseprite",
+              cardKey: "minion_brass_owl",
+              readOnly: false,
+            },
+          }),
+        } as unknown as Response;
+      }
+      return { ok: true, json: async () => ({ versions: [] }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(
+          <BespritedWorkspaceProvider projectId="proj-replay">
+            <BespritedArtifactCard
+              slotId="slot-native"
+              artifactTitle="Brass Owl"
+              afterUrl="/uploads/owl_8x.png"
+              widget={{
+                widgetSessionId: "bwg_native_replay",
+                document: "doc-native-replay",
+                name: "minion_brass_owl.aseprite",
+                filePath: "/workspace/artifacts/minion_brass_owl.aseprite",
+                cardKey: "minion_brass_owl",
+              }}
+            />
+          </BespritedWorkspaceProvider>
+        );
+      });
+      await flushMicrotasks();
+
+      const iframe = container.querySelector<HTMLIFrameElement>("iframe")!;
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+      });
+      await flushMicrotasks();
+
+      const replayBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="besprited-replay-btn"]'
+      )!;
+      expect(replayBtn).not.toBeNull();
+      await act(async () => {
+        replayBtn.click();
+      });
+      await flushMicrotasks();
+
+      expect(startReplayMock).toHaveBeenCalledWith({
+        document: "doc-native-replay",
+        fromRevision: 0,
+        toRevision: "head",
+        speed: 1,
+        autoplay: true,
+      });
+      const sharedWidget = container.querySelector('[data-testid="besprited-shared-widget"]')!;
+      expect(sharedWidget.getAttribute("data-replay-mode")).toBe("native");
+      expect(container.querySelector('[data-testid="besprited-replay-overlay"]')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="besprited-native-replay-bar"]')?.textContent
+      ).toContain("2 / 5");
+
+      // Step backward inside native Besprited canvas
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('button[aria-label="Previous edit"]')!
+          .click();
+      });
+      expect(replayStep).toHaveBeenCalledWith(-1);
+
+      // Clicking Edit stops native replay before entering full editor mode
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="besprited-edit-btn"]')!.click();
+      });
+      await flushMicrotasks();
+      expect(replayStop).toHaveBeenCalled();
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
 });

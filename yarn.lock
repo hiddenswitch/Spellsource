@@ -3633,9 +3633,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@hiddenswitch/besprited-mcp@file:./vendor/hiddenswitch-besprited-mcp-0.6.0.tgz::locator=spellsource-web%40workspace%3Aspellsource-web":
-  version: 0.6.0
-  resolution: "@hiddenswitch/besprited-mcp@file:./vendor/hiddenswitch-besprited-mcp-0.6.0.tgz#./vendor/hiddenswitch-besprited-mcp-0.6.0.tgz::hash=d0f8da&locator=spellsource-web%40workspace%3Aspellsource-web"
+"@hiddenswitch/besprited-mcp@file:./vendor/hiddenswitch-besprited-mcp-0.7.0.tgz::locator=spellsource-web%40workspace%3Aspellsource-web":
+  version: 0.7.0
+  resolution: "@hiddenswitch/besprited-mcp@file:./vendor/hiddenswitch-besprited-mcp-0.7.0.tgz#./vendor/hiddenswitch-besprited-mcp-0.7.0.tgz::hash=9973d4&locator=spellsource-web%40workspace%3Aspellsource-web"
   dependencies:
     fflate: "npm:^0.8.4"
     pngjs: "npm:7.0.0"
@@ -3648,7 +3648,7 @@ __metadata:
   bin:
     besprited-install: ./dist/install-cli.js
     besprited-mcp: ./dist/cli.js
-  checksum: 10c0/50c9635f98defaaa542d5eab521727f8d18cd10b40c4afb77b3ce4899bc0a046e58fb86bbfbb767a6c13a1fcb0740e31a8aa623ac6318aee58a17fd139d11b72
+  checksum: 10c0/ddcaa0cd16475e71616210f9b8d7d72cbcb9f2102ca4c3c5eb76dc64919d813b1ef29d06ae83d3033440e0758cec0037b717d4557c6b900068edc621fe831374
   languageName: node
   linkType: hard
 
@@ -26573,7 +26573,7 @@ __metadata:
     "@graphql-tools/utils": "npm:13.1.3"
     "@hey-api/client-fetch": "npm:^0.5.1"
     "@hey-api/openapi-ts": "npm:0.99.0"
-    "@hiddenswitch/besprited-mcp": "file:./vendor/hiddenswitch-besprited-mcp-0.6.0.tgz"
+    "@hiddenswitch/besprited-mcp": "file:./vendor/hiddenswitch-besprited-mcp-0.7.0.tgz"
     "@improbable-eng/grpc-web": "npm:^0.15.0"
     "@mastra/ai-sdk": "npm:1.12.3"
     "@mastra/core": "npm:1.88.0"

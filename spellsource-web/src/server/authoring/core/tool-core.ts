@@ -831,10 +831,33 @@ function sandboxAsepriteSessionKey(userSub: string, projectId: string, cardKey: 
 
 function normalizeBespritedPixelList(rawPixels: unknown, rawRuns: unknown): unknown[] | undefined {
   const out: unknown[] = [];
+  const seen = new Map<string, number>();
+  const pushPixel = (px: unknown) => {
+    let key: string | null = null;
+    if (Array.isArray(px) && px.length >= 2) {
+      const x = Math.trunc(Number(px[0]));
+      const y = Math.trunc(Number(px[1]));
+      if (Number.isFinite(x) && Number.isFinite(y)) key = `${x},${y}`;
+    } else if (px && typeof px === "object") {
+      const rec = px as Record<string, unknown>;
+      const x = Math.trunc(Number(rec.x));
+      const y = Math.trunc(Number(rec.y));
+      if (Number.isFinite(x) && Number.isFinite(y)) key = `${x},${y}`;
+    }
+    if (key !== null) {
+      const existing = seen.get(key);
+      if (existing !== undefined) {
+        out[existing] = px;
+        return;
+      }
+      seen.set(key, out.length);
+    }
+    out.push(px);
+  };
   if (Array.isArray(rawPixels)) {
     for (const item of rawPixels) {
       if (Array.isArray(item) && item.length >= 6) {
-        out.push({
+        pushPixel({
           x: Math.trunc(Number(item[0])),
           y: Math.trunc(Number(item[1])),
           rgba: [
@@ -845,7 +868,7 @@ function normalizeBespritedPixelList(rawPixels: unknown, rawRuns: unknown): unkn
           ],
         });
       } else {
-        out.push(item);
+        pushPixel(item);
       }
     }
   }
@@ -863,7 +886,7 @@ function normalizeBespritedPixelList(rawPixels: unknown, rawRuns: unknown): unkn
         const px: Record<string, unknown> = { x: x0 + i * dx, y: y0 + i * dy };
         if (Array.isArray(r.rgba) && r.rgba.length >= 4) px.rgba = r.rgba.slice(0, 4);
         if (typeof r.paletteIndex === "number") px.paletteIndex = r.paletteIndex;
-        out.push(px);
+        pushPixel(px);
       }
     }
   }
