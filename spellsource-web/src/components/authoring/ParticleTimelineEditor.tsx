@@ -1246,7 +1246,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
       {/* Header & Save / WebGL Actions */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         <strong style={{ fontSize: 13 }}>
-          Animated Spell VFX Builder (`ParticleHierarchySpec` v1.0 · 10 FPS · 50 PPU)
+          Animated Spell VFX Builder (`ParticleHierarchySpec` v1.0, 10 FPS, 50 PPU)
         </strong>
         <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
           <button

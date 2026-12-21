@@ -155,7 +155,7 @@ export function ArtReviewBar() {
     <div className={styles.bar}>
       <details>
         <summary>
-          {review.items.length} {review.items.length === 1 ? "illustration" : "illustrations"} · Unsaved preview
+          {review.items.length} {review.items.length === 1 ? "illustration" : "illustrations"} (unsaved preview)
         </summary>
         <p>
           Only draft matches in this chat use these illustrations. The preview expires at{" "}

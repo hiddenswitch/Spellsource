@@ -1,4 +1,5 @@
 import { context, propagation, SpanKind } from "@opentelemetry/api";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -42,6 +43,7 @@ export const BESPRITED_SANDBOX_MCP_TOOLS = [
   "besprited_compare",
   "besprited_preview_patch",
   "besprited_paint",
+  "besprited_lua",
   "besprited_structure",
   "besprited_set_layer_visibility",
   "besprited_copy_region",
@@ -439,13 +441,18 @@ function findLocalBespritedRuntimePaths(): {
   const candidates = [
     process.env.BESPRITED_ROOT,
     "/opt/besprited/runtime",
-    "/home/administrator/Documents/worktrees-besprited/besprited-mcp/.local-runtime",
+    path.join(os.homedir(), ".cache", "besprited", "runtime"),
+    "/home/administrator/Documents/worktrees-besprited/.r74/v060/amd64/runtime",
     "/home/administrator/Documents/worktrees-besprited/Besprited",
+    "/home/administrator/Documents/worktrees-besprited/besprited-mcp/.local-runtime",
   ].filter((v): v is string => Boolean(v));
 
   let bespritedRoot: string | undefined;
   for (const cand of candidates) {
-    if (fs.existsSync(path.join(cand, "server", "documents.py"))) {
+    if (
+      fs.existsSync(path.join(cand, "server", "documents.py")) &&
+      fs.existsSync(path.join(cand, "server", "lua_runner.py"))
+    ) {
       bespritedRoot = cand;
       break;
     }
@@ -453,16 +460,25 @@ function findLocalBespritedRuntimePaths(): {
 
   const workerCandidates = [
     process.env.BESPRITED_WORKER,
+    bespritedRoot ? path.join(bespritedRoot, "bin", "besprited-document-server") : undefined,
     "/opt/besprited/runtime/bin/besprited-document-server",
-    "/home/administrator/Documents/worktrees-besprited/besprited-mcp/.local-runtime/besprited-document-server",
-    "/home/administrator/Documents/worktrees-besprited/besprited-mcp/.local-runtime/bin/besprited-document-server",
-    "/home/administrator/Documents/worktrees-besprited/.r74/native-tabs/native/bin/besprited-document-server",
+    path.join(os.homedir(), ".cache", "besprited", "runtime", "bin", "besprited-document-server"),
+    "/home/administrator/Documents/worktrees-besprited/.r74/v050/native/bin/besprited-document-server",
+    "/home/administrator/Documents/worktrees-besprited/.r74/v060/amd64/runtime/bin/besprited-document-server",
+    "/home/administrator/Documents/worktrees-besprited/.r74/v060/linux/bin/besprited-document-server",
     "/home/administrator/Documents/worktrees-besprited/Besprited/build-native/bin/besprited-document-server",
   ].filter((v): v is string => Boolean(v));
   const workerBinary = workerCandidates.find((p) => {
     try {
       const real = fs.realpathSync(p);
-      return fs.existsSync(real);
+      if (!fs.existsSync(real)) return false;
+      if (process.platform === "linux") {
+        const ldd = spawnSync("ldd", [real], { encoding: "utf8", timeout: 2000 });
+        if (ldd.status === 0 && typeof ldd.stdout === "string" && ldd.stdout.includes("not found")) {
+          return false;
+        }
+      }
+      return true;
     } catch {
       return false;
     }
@@ -504,6 +520,7 @@ async function getOrCreateLocalBespritedSession(
       const stateDir = path.join(baseDir, "state");
       fs.mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
       fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+      fs.chmodSync(stateDir, 0o700);
 
       const runtimePaths = findLocalBespritedRuntimePaths();
       if (!runtimePaths.workerBinary) {

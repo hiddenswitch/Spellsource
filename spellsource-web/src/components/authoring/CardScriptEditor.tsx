@@ -67,7 +67,7 @@ export default function CardScriptEditor({ projectId, cardKey, entry, revisionId
       <button disabled={pending || !stored || source !== stored.source || language !== stored.language ||
         !stored.exportedEntryPoints.includes(handler)} onClick={() => void submit(true)}>Publish card to collection</button>
     </div>
-    {stored && <small>Saved artifact · {stored.artifactKind} · {stored.sha256.slice(0, 12)}</small>}
+    {stored && <small>Saved {stored.artifactKind} ({stored.sha256.slice(0, 12)})</small>}
     <output role={failed ? "alert" : "status"} style={{ whiteSpace: "pre-wrap" }}>{pending ? "Working…" : message}</output>
   </section>;
 }

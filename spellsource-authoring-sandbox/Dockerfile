@@ -1,12 +1,12 @@
-# Purpose-built warm JDK 25 + Groovy 4 + Python 3 + Besprited Document Server + @hiddenswitch/besprited-mcp v0.4.0 sandbox image
+# Purpose-built warm JDK 25 + Groovy 4 + Python 3 + Besprited Document Server + Lua 5.4 + @hiddenswitch/besprited-mcp v0.6.0 sandbox image
 # Runs non-root (uid 1000) under zero-egress SandboxTemplate/spellsource-authoring-sandbox-workspace.
 FROM eclipse-temurin:25-jdk-noble AS jdk
 
 FROM node:26-bookworm AS besprited_mcp
 WORKDIR /opt/besprited/mcp
 RUN set -eux; \
-    curl --retry 3 -fsSL "https://github.com/hiddenswitch/besprited-mcp/releases/download/v0.4.0/hiddenswitch-besprited-mcp-0.4.0.tgz" -o /tmp/besprited-mcp.tgz; \
-    echo "e0d94f1705eb373c0814f944e0378b1fc1a8181bb297a21d9d78939c7f839b5e  /tmp/besprited-mcp.tgz" | sha256sum -c -; \
+    curl --retry 3 -fsSL "https://github.com/hiddenswitch/besprited-mcp/releases/download/v0.6.0/hiddenswitch-besprited-mcp-0.6.0.tgz" -o /tmp/besprited-mcp.tgz; \
+    echo "7e9a73560a800aeea3c0b661704db652f875de823629220befe94a83431d8c88  /tmp/besprited-mcp.tgz" | sha256sum -c -; \
     printf '{"name":"sandbox-besprited-mcp","private":true,"dependencies":{"@hiddenswitch/besprited-mcp":"file:/tmp/besprited-mcp.tgz"}}\n' > package.json; \
     npm install --omit=dev --no-audit --no-fund; \
     rm /tmp/besprited-mcp.tgz
@@ -15,23 +15,18 @@ FROM ubuntu:26.04
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ca-certificates curl python3 python3-venv python3-pip python3-websockets \
-    libatomic1 libarchive13t64 libjpeg-turbo8 libgif7 libpng16-16t64 \
+    liblua5.4-0 libatomic1 libarchive13t64 libjpeg-turbo8 libgif7 libpng16-16t64 \
     libwebpmux3 libwebpdemux2 libfreetype6 libssl3t64 libsdl3-image0 libpixman-1-0 libtinyxml2-11 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install pinned Besprited runtime-0efcc45f1 (native besprited-document-server + WASM web bundle)
-# plus the verified v0.4.0 OTel Python server overlay (57c822f1d).
+# Install pinned Besprited runtime-b17222b5c (native besprited-document-server + Lua 5.4 live-document runner + WASM web bundle + integrated OTel + revert/discard)
 RUN set -eux; \
     mkdir -p /opt/besprited; \
-    curl --retry 3 -fsSL "https://github.com/hiddenswitch/besprited-mcp/releases/download/runtime-0efcc45f18d377ad9f447ea587cd156f564fbac0/runtime-linux-amd64.tar.gz" -o /tmp/runtime.tar.gz; \
-    echo "a3e43a653a400abc912e664e46dd0f657ee28bbb4331fc6b6e397577488da184  /tmp/runtime.tar.gz" | sha256sum -c -; \
+    curl --retry 3 -fsSL "https://github.com/hiddenswitch/besprited-mcp/releases/download/runtime-b17222b5ce7eeb0678a0cc97f775dec9b79717bc/runtime-linux-amd64.tar.gz" -o /tmp/runtime.tar.gz; \
+    echo "79c66c6fda6b892227d70cf3842b80f4cc94b1f8fe1bb31f12ec33d020032873  /tmp/runtime.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/runtime.tar.gz -C /opt/besprited; \
     rm /tmp/runtime.tar.gz; \
-    test "$(cat /opt/besprited/runtime/REVISION)" = "0efcc45f18d377ad9f447ea587cd156f564fbac0"; \
-    curl --retry 3 -fsSL "https://github.com/hiddenswitch/besprited-mcp/releases/download/v0.4.0/besprited-server-57c822f1d.tar.gz" -o /tmp/server-overlay.tar.gz; \
-    echo "e694bb59ad32494e1c5b1df5049663d0c2b5e2db0f8e83bcbeae426d0465f46a  /tmp/server-overlay.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/server-overlay.tar.gz -C /opt/besprited/runtime; \
-    rm /tmp/server-overlay.tar.gz; \
+    test "$(cat /opt/besprited/runtime/REVISION)" = "b17222b5ce7eeb0678a0cc97f775dec9b79717bc"; \
     if ldd /opt/besprited/runtime/bin/besprited-document-server | grep "not found"; then exit 1; fi
 
 COPY --from=jdk /opt/java/openjdk /opt/java/openjdk

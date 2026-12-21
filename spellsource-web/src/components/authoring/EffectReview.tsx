@@ -1,8 +1,8 @@
 import {createContext, useContext, useEffect, useState, type RefObject} from "react";
-import {FiCamera} from "@react-icons/all-files/fi/FiCamera";
 import {FiDownload} from "@react-icons/all-files/fi/FiDownload";
 import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
 import {FiPaperclip} from "@react-icons/all-files/fi/FiPaperclip";
+import {FiVideo} from "@react-icons/all-files/fi/FiVideo";
 import {reviewFrames, reviewPrompt, type CastFrame} from "../../lib/cast-review";
 import studio from "./Studio.module.css";
 
@@ -139,7 +139,7 @@ export function EffectReview({
         }}>{sending ? "Sending…" : "Ask for critique"}</button>}
       <a download={`cast-${frame.ms}ms.png`} href={frame.url} aria-label="Download frame"><FiDownload/></a>
     </> : <button type="button" title="Record two seconds of the battlefield" aria-label="Record battlefield"
-      disabled={recording} onClick={()=>{setError(""); setRecording(true);}}><FiCamera/>{recording && "Recording…"}</button>}
+      disabled={recording} onClick={()=>{setError(""); setRecording(true);}}><FiVideo aria-hidden/>{recording && "Recording…"}</button>}
     {error && <span role="alert">{error}</span>}
   </>;
 }

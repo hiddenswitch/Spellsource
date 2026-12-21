@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerConfig } from "../config";
 import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
+import { AuthoringGraphQLDataClient } from "./graphql-data-client";
 
 export interface ResolvedAuthoringAuth {
   userSub: string;
@@ -103,4 +104,20 @@ export async function requireAuthoringApiAuth(
 
 export function parseNextApiJsonBody<T>(req: NextApiRequest): T {
   return (typeof req.body === "string" ? JSON.parse(req.body) : req.body ?? {}) as T;
+}
+
+export function queryText(req: NextApiRequest, key: string): string {
+  const val = req.query[key];
+  return typeof val === "string" ? val.trim() : "";
+}
+
+export async function requireAuthoringGqlContext(
+  req: NextApiRequest,
+  res: NextApiResponse,
+  allowedMethods: string[] = ["GET", "POST"]
+): Promise<{ auth: ResolvedAuthoringAuth; gqlClient: AuthoringGraphQLDataClient } | null> {
+  res.setHeader("Cache-Control", "private, no-store");
+  const auth = await requireAuthoringApiAuth(req, res, { allowedMethods });
+  if (!auth) return null;
+  return { auth, gqlClient: new AuthoringGraphQLDataClient(auth) };
 }

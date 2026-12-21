@@ -134,7 +134,42 @@ export async function storeContentAddressedArt(
   };
 }
 
+export async function storeContentAddressedAseprite(
+  aseBuffer: Buffer
+): Promise<{ sha256: string; s3Key: string; artUrl: string }> {
+  const sha256 = createHash("sha256").update(aseBuffer).digest("hex");
+  const s3Key = `sha256/${sha256}.aseprite`;
+  await putS3Object({
+    key: s3Key,
+    body: aseBuffer,
+    contentType: "application/octet-stream",
+  });
+  return {
+    sha256,
+    s3Key,
+    artUrl: `/art/${sha256}.aseprite`,
+  };
+}
+
+export async function storeContentAddressedWebp(
+  webpBuffer: Buffer
+): Promise<{ sha256: string; s3Key: string; artUrl: string }> {
+  const sha256 = createHash("sha256").update(webpBuffer).digest("hex");
+  const s3Key = `sha256/${sha256}.webp`;
+  await putS3Object({
+    key: s3Key,
+    body: webpBuffer,
+    contentType: "image/webp",
+  });
+  return {
+    sha256,
+    s3Key,
+    artUrl: `/art/${sha256}.webp`,
+  };
+}
+
 export interface ReadContentAddressedArtOptions {
+  extension?: "png" | "aseprite" | "webp";
   verifyChecksum?: boolean;
   includeLegacyKey?: boolean;
   upstreamFirst?: boolean;
@@ -191,10 +226,18 @@ export async function readContentAddressedArt(
     return null;
   };
 
+  const ext = options?.extension ?? "png";
+  const defaultMime =
+    ext === "aseprite"
+      ? "application/octet-stream"
+      : ext === "webp"
+      ? "image/webp"
+      : "image/png";
+
   const tryS3 = async (): Promise<ReadContentAddressedArtResult | null> => {
     const keys = [
-      `sha256/${normalized}.png`,
-      ...(options?.includeLegacyKey ? [`images/generated/${normalized}`] : []),
+      `sha256/${normalized}.${ext}`,
+      ...(ext === "png" && options?.includeLegacyKey ? [`images/generated/${normalized}`] : []),
     ];
     for (const key of keys) {
       try {
@@ -203,7 +246,7 @@ export async function readContentAddressedArt(
           return {
             status: "ok",
             body: s3.body,
-            contentType: s3.contentType || "image/png",
+            contentType: s3.contentType || defaultMime,
             source: "s3",
           };
         }

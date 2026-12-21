@@ -59,7 +59,7 @@ test("restored match inspection renders one turn summary and each distinct setup
       }} />
     </>));
     expect([...container.querySelectorAll("button")].map(b => b.textContent?.trim())).toEqual(["Test Index Spark", "Play the Spell deck"]);
-    expect(container.querySelector("p")?.textContent).toBe("Turn 2 · Your turn");
+    expect(container.querySelector("p")?.textContent).toBe("Turn 2 (Your turn)");
     expect(container.querySelector("img, canvas, [data-testid=multimedia-tool-card-manage_game_session]")).toBeNull();
   } finally {
     await act(async () => root.unmount());

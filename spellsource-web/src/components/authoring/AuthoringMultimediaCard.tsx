@@ -4,11 +4,14 @@ import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
 import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
 import replyStyle from "./ToolReply.module.css";
 import inviteStyle from "./InviteReply.module.css";
-import {PendingArt} from "../../lib/card-face/hand-card-image";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
-import {ArtworkReply} from "./ArtworkReply";
+import {ArtworkResults, type ArtworkReplyItem} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
-import BespritedArtwork, { BespritedSharedWidget, type SharedWidgetDescriptor } from "./BespritedArtwork";
+import BespritedArtwork, {
+  BespritedArtifactCard,
+  type BespritedStrokeDiffPayload,
+  type SharedWidgetDescriptor,
+} from "./BespritedArtwork";
 import MatchReply, {type MatchSetup} from "./MatchReply";
 import TestReply from "./TestReply";
 import LargeCardPreview from "./LargeCardPreview";
@@ -611,7 +614,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
         }} />
       {hasDisclosureContent && <details data-testid="effect-reference-disclosure">
         <summary>Reference frames &amp; tool history</summary>
-        {historyNotes.length > 0 && <p>{historyNotes.join(" · ")}</p>}
+        {historyNotes.length > 0 && <p>{historyNotes.join(" — ")}</p>}
         {referenceMedia.map((frame, i) => (
           <figure key={`${frame.title}-${i}`} style={{ margin: "6px 0" }}>
             <figcaption style={{ fontSize: 11 }}>{frame.title}</figcaption>
@@ -626,7 +629,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
           proposed.kind !== "data-effectProposal" &&
           vfxSpec.inlineTextures?.map((texture) => (
             <div key={texture.name}>
-              <span>{texture.name} · {texture.gridCols} × {texture.gridRows} frames </span>
+              <span>{texture.name} ({texture.gridCols} × {texture.gridRows} frames) </span>
               <BespritedArtwork
                 card={String(proposed.cardKey)}
                 texture={texture.name}
@@ -645,44 +648,116 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     if (typeof saved?.error === "string") return <p role="alert">{saved.error}</p>;
     return typeof saved?.filename === "string" ? <p data-tool-call-id={toolCallId}>Saved {saved.filename}</p> : null;
   }
-  const artReplies = artItems.length > 0 && <div data-testid="multimedia-art-variations-grid">
-    {artItems.map(item => <ArtworkReply key={item.badge} src={item.artUrl} card={item.cardKey} sha256={item.sha256}
-      alt={(typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork"} prompt={item.prompt}/>)}
-  </div>;
+  const artReplyItems: ArtworkReplyItem[] = artItems.map(item => ({
+    key: item.badge,
+    src: item.artUrl,
+    card: item.cardKey,
+    sha256: item.sha256,
+    title: artItems.length > 1 ? (item.cardKey ? `${item.badge} — ${item.cardKey}` : item.badge) : undefined,
+    alt: (typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork",
+    prompt: item.prompt,
+  }));
+  const artReplies = artReplyItems.length > 0 && <ArtworkResults items={artReplyItems} />;
   const content = structured ?? result;
   const widgetSessionRaw = (content?.widgetSession ?? result?.widgetSession) as
     | SharedWidgetDescriptor
     | undefined;
-  if (
+  const validWidget =
     widgetSessionRaw &&
     typeof widgetSessionRaw === "object" &&
     typeof widgetSessionRaw.widgetSessionId === "string"
-  ) {
+      ? widgetSessionRaw
+      : undefined;
+  const isBespritedToolResult =
+    content?.kind === "data-bespritedWidget" ||
+    content?.kind === "data-bespritedMcp" ||
+    Boolean(validWidget);
+  if (isBespritedToolResult) {
+    const strokeDiffRaw = (content?.strokeDiff ?? result?.strokeDiff) as
+      | BespritedStrokeDiffPayload
+      | undefined;
+    const captureFrame =
+      nonQrMediaItems.find(
+        (item) =>
+          item.kind === "editor_capture" &&
+          Number((item as unknown as { metadata?: { zoom?: number } }).metadata?.zoom ?? 8) >= 4
+      ) ??
+      nonQrMediaItems.find((item) => item.kind === "editor_capture") ??
+      nonQrMediaItems[0];
+    const captureSrc = captureFrame ? resolveMultimediaImageSrc(captureFrame) : null;
+    const captureZoom = Number(
+      (captureFrame as unknown as { metadata?: { zoom?: number } } | undefined)?.metadata?.zoom ??
+        (content?.result as { zoom?: number } | undefined)?.zoom ??
+        8
+    );
+    const artifactTitle =
+      (typeof content?.artifactTitle === "string" && content.artifactTitle.trim()) ||
+      (typeof content?.cardKey === "string" && content.cardKey !== "active" && content.cardKey) ||
+      validWidget?.cardKey ||
+      validWidget?.name ||
+      "Sprite";
+    const cardKey =
+      typeof content?.cardKey === "string" && content.cardKey !== "active"
+        ? content.cardKey
+        : validWidget?.cardKey;
+    const filePath =
+      typeof content?.workspacePath === "string"
+        ? content.workspacePath
+        : validWidget?.filePath;
+    const multipleFrontends = content?.multipleFrontends === true;
+    if (!captureSrc && !strokeDiffRaw && !validWidget) return null;
     return (
       <div data-tool-call-id={toolCallId}>
-        <BespritedSharedWidget widget={widgetSessionRaw} />
+        <BespritedArtifactCard
+          slotId={toolCallId}
+          artifactTitle={artifactTitle}
+          captureSrc={captureSrc}
+          captureZoom={captureZoom}
+          strokeDiff={strokeDiffRaw}
+          widget={validWidget}
+          cardKey={cardKey}
+          filePath={filePath}
+          multipleFrontends={multipleFrontends}
+        />
       </div>
     );
   }
-  if (["generate_card_art_variations", "generate_card_set_art", "run_comfy_workflow"].includes(toolName) ||
-      content?.kind === "data-proceduralSprite" || content?.kind === "data-effectStudy" || content?.kind === "data-asepriteOp") {
+  if (["generate_card_art_variations", "generate_card_set_art", "run_comfy_workflow", "search_reference_art"].includes(toolName) ||
+      content?.kind === "data-proceduralSprite" || content?.kind === "data-effectStudy" || content?.kind === "data-asepriteOp" || content?.kind === "data-groundedReferences") {
     const prompt = typeof content?.prompt === "string" ? content.prompt :
       content?.kind === "data-effectConcept" && typeof args?.brief === "string" && !args.paletteName ? args.brief : undefined;
     const source = content?.result as {asepriteBase64?: string} | undefined;
     const urls = Array.isArray(content?.urls) ? content.urls.filter((url): url is string => typeof url === "string") : [];
     const media = nonQrMediaItems.flatMap(item => {
       const src = resolveMultimediaImageSrc(item);
-      return src ? [{src, alt: item.title || item.cardKey || "Generated artwork"}] : [];
+      return src ? [{src, alt: item.title || item.cardKey || "Generated artwork", title: item.title, painted: item.kind === "reference_art" && !(item as unknown as {metadata?: {isPixelSprite?: boolean}}).metadata?.isPixelSprite}] : [];
     });
-    if (artReplies || urls.length || media.length || typeof content?.error === "string") return <div data-tool-call-id={toolCallId}>
-      {artReplies}
-      {content?.kind === "data-comfyArt" ? urls.map(src =>
-        <ArtworkReply key={src} src={src} alt={prompt || "Concept art"} prompt={prompt} painted/>) : (media.length ? media : urls.map(src => ({src, alt:"Generated artwork"}))).map(({src, alt}, i) =>
-        <ArtworkReply key={src + i} src={src} alt={alt} prompt={prompt} nativeSource={source?.asepriteBase64}/>)}
+    const extraReplyItems: ArtworkReplyItem[] = artReplyItems.length > 0
+      ? []
+      : content?.kind === "data-comfyArt"
+      ? urls.map((src, i) => ({
+          key: src + i,
+          src,
+          alt: prompt || "Concept art",
+          prompt,
+          painted: true,
+        }))
+      : (media.length ? media : urls.map(src => ({src, alt: "Generated artwork", title: undefined, painted: false}))).map(({src, alt, title, painted}, i) => ({
+          key: src + i,
+          src,
+          alt,
+          title: (media.length > 1 || urls.length > 1) ? title : undefined,
+          prompt,
+          nativeSource: source?.asepriteBase64,
+          painted,
+        }));
+    const combinedReplyItems = [...artReplyItems, ...extraReplyItems];
+    if (combinedReplyItems.length > 0 || typeof content?.error === "string") return <div data-tool-call-id={toolCallId}>
+      {combinedReplyItems.length > 0 && <ArtworkResults items={combinedReplyItems} />}
       {typeof content?.error === "string" && <p role="alert">{sanitizeWorkshopErrorText(content.error, toolName)}</p>}
     </div>;
     if (!result && ["generate_card_art_variations", "generate_card_set_art", "run_comfy_workflow"].includes(toolName)) {
-      return isRunning ? <PendingArt label="Generating artwork…" /> : null;
+      return null;
     }
   }
   const playUrl = result?.playUrl ?? structured?.playUrl;
@@ -723,7 +798,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       const active = state.gameState?.isLocalPlayerTurn;
       const position = state.gameOver ? (state.gameOver.localPlayerWon ? "Victory" : "Defeat")
         : active === true ? "Your turn" : active === false ? "Opponent’s turn" : undefined;
-      return <p>Turn {state.turnNumber}{position && ` · ${position}`}</p>;
+      return <p>Turn {state.turnNumber}{position ? ` (${position})` : ""}</p>;
     }
     if (operation === "inspect_state") return <p>No active playtest.</p>;
     const summary = outcome?.summary ?? game.summaryText ?? result?.summaryText;
@@ -813,7 +888,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
           {sanitizeWorkshopErrorText(error, toolName)}
           {Array.isArray(result?.remainingCardKeys) &&
             result.remainingCardKeys.length > 0 &&
-            ` · ${result.remainingCardKeys.length} cards remaining`}
+            ` (${result.remainingCardKeys.length} cards remaining)`}
         </div>
       )}
 
@@ -1005,7 +1080,7 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
             <strong style={{ color: "#d8b4f8" }}>
               ParticleHierarchySpec v{vfxSpec.schemaVersion} ({vfxSpec.effectCategory})
             </strong>{" "}
-            · {vfxSpec.inlineTextures?.length ?? 0} 50-PPU texture(s)
+            ({vfxSpec.inlineTextures?.length ?? 0} 50-PPU texture(s))
           </div>
           <button
             type="button"

@@ -36,19 +36,35 @@ export interface StepsViewProps {
   live: boolean;
 }
 
-/** A run of thoughts and behind-the-scenes tool calls, collapsed to one line. */
+/** A run of thoughts and behind-the-scenes tool calls, collapsed to one line with a unified progress bar. */
 export function StepsView({parts, timings, live}: StepsViewProps) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const shown = parts.filter(part => part.type === "tool-call" || (part.type === "reasoning" && part.text.trim()));
   if (!shown.length && !live) return null;
-  const label = live ? (open ? "Thinking…" : liveLabel(parts.at(-1))) : finishedLabel(shown, timings);
-  const text = <span className={live ? styles.live : undefined}>{label}</span>;
-  if (!shown.length) return <div className={styles.summary} role="status">{text}</div>;
+  const label = live ? (open ? "Thinking" : liveLabel(parts.at(-1))) : finishedLabel(shown, timings);
+  const text = <span>{label}</span>;
+  if (!shown.length) {
+    return (
+      <div className={styles.steps} role="status">
+        <div className={styles.summary}>{text}</div>
+        {live && (
+          <div className={styles.bar} data-indeterminate="true" role="progressbar" aria-label={label}>
+            <div />
+          </div>
+        )}
+      </div>
+    );
+  }
   return <div className={styles.steps}>
     <button type="button" className={styles.summary} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
       {text}<FiChevronRight className={styles.chevron} aria-hidden/>
     </button>
+    {live && (
+      <div className={styles.bar} data-indeterminate="true" role="progressbar" aria-label={label}>
+        <div />
+      </div>
+    )}
     {open && <div id={bodyId} className={styles.body}>
       {shown.map((part, index) => part.type === "reasoning"
         ? <div key={index} className={styles.thought}><ConversationMarkdown text={part.text}/></div>
@@ -58,9 +74,9 @@ export function StepsView({parts, timings, live}: StepsViewProps) {
 }
 
 function liveLabel(part: ThreadAssistantMessagePart | undefined) {
-  if (part?.type === "reasoning") return thoughtTitle(part.text) ?? "Thinking…";
+  if (part?.type === "reasoning") return thoughtTitle(part.text) ?? "Thinking";
   const activity = part?.type === "tool-call" && part.result === undefined ? toolActivity(part.toolName) : undefined;
-  return activity ? activity.running + "…" : "Thinking…";
+  return activity ? activity.running : "Thinking";
 }
 
 function finishedLabel(parts: readonly ThreadAssistantMessagePart[], timings: StepsViewProps["timings"]) {
@@ -82,7 +98,7 @@ function ToolStep({part, live}: {part: ToolPart; live: boolean}) {
   const Icon = error ? FiAlertCircle : icons[activity.icon];
   return <div className={styles.step} data-tool-call-id={part.toolCallId}>
     <Icon aria-hidden/>
-    <span className={running ? styles.live : undefined}>{running ? activity.running : activity.done}</span>
+    <span className={running ? styles.activeStep : undefined}>{running ? activity.running : activity.done}</span>
     {detail && <span className={styles.detail} title={detail}>{detail}</span>}
     {error && <span className={styles.error}>{error}</span>}
   </div>;
@@ -108,17 +124,46 @@ export function WaitingForResponse() {
 }
 
 export function ElapsedView({timing, now}: {timing: ActivityTiming; now: number}) {
-  const elapsed = timing.startedAt ? now - timing.startedAt : 0;
+  const elapsed = timing.startedAt ? Math.max(0, now - timing.startedAt) : 0;
   const {progress} = timing;
-  if (elapsed < 5000 && !progress) return null;
-  const label = [...(progress ? progressLabels(progress) : []), ...(elapsed >= 5000 ? [durationLabel(elapsed)] : [])].join(" · ");
-  const {step = 0, steps} = progress?.stage === "drawing" ? progress : {};
-  return <div className={styles.elapsed}>
-    {label}
-    {steps && <div className={styles.bar} role="progressbar" aria-label="Drawing" aria-valuemin={0} aria-valuemax={steps} aria-valuenow={step}>
-      <div style={{width: `${step / steps * 100}%`}}/>
-    </div>}
-  </div>;
+  if (elapsed < 800 && !progress) return null;
+  const segments = progress ? progressLabels(progress) : [];
+  const duration = elapsed >= 5000 ? durationLabel(elapsed) : undefined;
+  const drawingSteps = progress?.stage === "drawing" && progress.steps ? progress.steps : undefined;
+  const drawingStep = drawingSteps ? (progress?.step ?? 0) : undefined;
+  const batchTotal = !drawingSteps && progress?.total && progress.total > 1 ? progress.total : undefined;
+  const batchDone = batchTotal ? Math.min(batchTotal, progress?.done ?? 0) : undefined;
+  const isDeterminate = Boolean(drawingSteps || (batchTotal && (batchDone ?? 0) > 0));
+  const maxVal = drawingSteps ?? batchTotal;
+  const nowVal = drawingSteps ? drawingStep : batchDone;
+  const pct = isDeterminate && maxVal ? Math.max(4, Math.min(100, (Number(nowVal ?? 0) / maxVal) * 100)) : undefined;
+  const barLabel = progress?.stage === "drawing" ? "Drawing" : segments.at(-1) ?? "Progress";
+
+  return (
+    <div className={styles.elapsed}>
+      {(segments.length > 0 || duration) && (
+        <div className={styles.elapsedRow}>
+          {segments.map((seg, idx) => (
+            <span key={idx} className={idx === 0 && segments.length > 1 ? styles.batchCount : undefined}>
+              {seg}
+            </span>
+          ))}
+          {duration && <span className={styles.duration}>{duration}</span>}
+        </div>
+      )}
+      <div
+        className={styles.bar}
+        data-indeterminate={!isDeterminate ? "true" : undefined}
+        role="progressbar"
+        aria-label={barLabel}
+        {...(isDeterminate && maxVal !== undefined
+          ? { "aria-valuemin": 0, "aria-valuemax": maxVal, "aria-valuenow": nowVal }
+          : {})}
+      >
+        <div style={pct !== undefined ? { width: `${pct}%` } : undefined} />
+      </div>
+    </div>
+  );
 }
 
 /** How long a visible tool has been running. Image requests can wait for a free GPU. */

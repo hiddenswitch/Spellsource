@@ -1,0 +1,187 @@
+/**
+ * @jest-environment node
+ */
+import { convertToModelMessages, type UIMessage } from "ai";
+import type { GenerationContextJson } from "../../lib/authoring-types";
+import {
+  injectCompactedObservationsPrefix,
+  isContextLengthOverflowError,
+  prepareCachePreservingThreadWindow,
+} from "../../server/authoring/thread-compaction";
+import { formatToolResultForModel } from "../../server/authoring/tools";
+
+describe("Codex / Mastra Observational-Memory Cache-Boundary Thread Compaction", () => {
+  test("keeps earlier 8x vision turns 100% byte-identical below threshold for KV prompt caching, then compacts once via Mastra summarizeConversation and preserves the compacted prefix across subsequent turns", async () => {
+    const turn1Png8x = "iVBORw0KGgo" + "A".repeat(4000);
+    const turn2Png8x = "iVBORw0KGgo" + "B".repeat(4000);
+    const threadId = "11111111-2222-3333-4444-555555555555";
+    let genContext: GenerationContextJson = { nextSeriesIndex: 0, badges: {} };
+    const summarizeCalls: number[] = [];
+
+    const mockSummarize = (async ({ messages }: { messages: unknown[] }) => {
+      summarizeCalls.push(messages.length);
+      return {
+        summary: "- Created minion_brass_owl (2/3) and painted Outline pass rev 3 at 8x (1024x1024).",
+        extracted: {},
+        usage: { inputTokens: 420, outputTokens: 48, totalTokens: 468 },
+      };
+    }) as unknown as NonNullable<
+      Parameters<typeof prepareCachePreservingThreadWindow>[0]["summarizeFn"]
+    >;
+
+    const msgU1: UIMessage = {
+      id: "u1",
+      role: "user",
+      parts: [{ type: "text", text: "Open minion_brass_owl at 8x." }],
+    };
+    const msgA1: UIMessage = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolName: "edit_aseprite_asset",
+          toolCallId: "tc-1",
+          state: "output-available",
+          input: { cardKey: "minion_brass_owl", operation: "besprited_open" },
+          output: {
+            summaryText: "Opened minion_brass_owl.aseprite",
+            media: [{ kind: "editor_capture", mimeType: "image/png", base64Data: turn1Png8x }],
+          },
+        } as unknown as UIMessage["parts"][number],
+      ],
+    };
+    const msgU2: UIMessage = {
+      id: "u2",
+      role: "user",
+      parts: [{ type: "text", text: "Audit the outline junctions." }],
+    };
+    const msgA2: UIMessage = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+      role: "assistant",
+      parts: [
+        {
+          type: "dynamic-tool",
+          toolName: "edit_aseprite_asset",
+          toolCallId: "tc-2",
+          state: "output-available",
+          input: { cardKey: "minion_brass_owl", operation: "besprited_audit_outlines" },
+          output: {
+            summaryText: "Audited Outline at 8x",
+            media: [{ kind: "editor_capture", mimeType: "image/png", base64Data: turn2Png8x }],
+          },
+        } as unknown as UIMessage["parts"][number],
+      ],
+    };
+    const msgU3: UIMessage = {
+      id: "u3",
+      role: "user",
+      parts: [{ type: "text", text: "Now fill the wings." }],
+    };
+
+    // 1. Below threshold: Turn 2 and Turn 3 keep Turn 1's exact bytes (including turn1Png8x!) -> 100% KV cache hit!
+    const winTurn2 = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2],
+      threadId,
+      userSub: "designer-1",
+      generationContext: genContext,
+      model: "openai/gpt-4.1-mini",
+      maxActiveTokens: 80_000,
+      summarizeFn: mockSummarize,
+      onCheckpointPersisted: async (next) => {
+        genContext = next;
+      },
+    });
+    expect(winTurn2.compactedThisTurn).toBe(false);
+    expect(summarizeCalls).toHaveLength(0);
+
+    const winTurn3Below = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2, msgA2, msgU3],
+      threadId,
+      userSub: "designer-1",
+      generationContext: genContext,
+      model: "openai/gpt-4.1-mini",
+      maxActiveTokens: 80_000,
+      summarizeFn: mockSummarize,
+      onCheckpointPersisted: async (next) => {
+        genContext = next;
+      },
+    });
+    expect(winTurn3Below.compactedThisTurn).toBe(false);
+    const modelTurn2 = await convertToModelMessages(winTurn2.activeMessages);
+    const modelTurn3 = await convertToModelMessages(winTurn3Below.activeMessages);
+    expect(JSON.stringify(modelTurn3.slice(0, modelTurn2.length))).toBe(JSON.stringify(modelTurn2));
+    expect(JSON.stringify(winTurn3Below.activeMessages)).toContain(turn1Png8x);
+    expect(JSON.stringify(winTurn3Below.activeMessages)).toContain(turn2Png8x);
+
+    // formatToolResultForModel deterministically elides non-vision inlineTextures base64Png on EVERY turn while keeping vision media PNGs intact
+    const formattedVfx = formatToolResultForModel({
+      summaryText: "Built ember lance VFX",
+      particleHierarchySpec: {
+        inlineTextures: [{ name: "spark", base64Png: turn1Png8x }],
+      },
+      media: [{ mimeType: "image/png", base64Data: turn2Png8x }],
+    });
+    expect(formattedVfx.type).toBe("content");
+    expect(JSON.stringify(formattedVfx)).not.toContain(turn1Png8x);
+    expect(JSON.stringify(formattedVfx)).toContain(turn2Png8x);
+
+    // 2. Above threshold: Compacts older turns once via Mastra summarizeConversation and persists compactedUpToMessageId
+    const winCompacted = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2, msgA2, msgU3],
+      threadId,
+      userSub: "designer-1",
+      generationContext: genContext,
+      model: "openai/gpt-4.1-mini",
+      maxActiveTokens: 2_500,
+      targetRetainedTokens: 1_800,
+      summarizeFn: mockSummarize,
+      onCheckpointPersisted: async (next) => {
+        genContext = next;
+      },
+    });
+    expect(winCompacted.compactedThisTurn).toBe(true);
+    expect(summarizeCalls).toHaveLength(1);
+    expect(genContext.compaction?.compactionCount).toBe(1);
+    expect(winCompacted.observations).toContain("minion_brass_owl");
+    expect(winCompacted.activeMessages[0]?.role).toBe("user");
+
+    // 3. Subsequent turn after compaction: does NOT re-compact and keeps the compacted prefix 100% byte-identical!
+    const msgA3: UIMessage = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+      role: "assistant",
+      parts: [{ type: "text", text: "Filled the wings on Fill layer." }],
+    };
+    const msgU4: UIMessage = {
+      id: "u4",
+      role: "user",
+      parts: [{ type: "text", text: "Add top-left shading." }],
+    };
+    const winNextTurn = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2, msgA2, msgU3, msgA3, msgU4],
+      threadId,
+      userSub: "designer-1",
+      generationContext: genContext,
+      model: "openai/gpt-4.1-mini",
+      maxActiveTokens: 80_000,
+      summarizeFn: mockSummarize,
+      onCheckpointPersisted: async (next) => {
+        genContext = next;
+      },
+    });
+    expect(winNextTurn.compactedThisTurn).toBe(false);
+    expect(summarizeCalls).toHaveLength(1);
+    const compactedMsgs1 = injectCompactedObservationsPrefix(
+      await convertToModelMessages(winCompacted.activeMessages),
+      winCompacted.observations
+    );
+    const compactedMsgs2 = injectCompactedObservationsPrefix(
+      await convertToModelMessages(winNextTurn.activeMessages),
+      winNextTurn.observations
+    );
+    expect(JSON.stringify(compactedMsgs2.slice(0, compactedMsgs1.length))).toBe(
+      JSON.stringify(compactedMsgs1)
+    );
+    expect(isContextLengthOverflowError(new Error("400 context_length_exceeded"))).toBe(true);
+  });
+});

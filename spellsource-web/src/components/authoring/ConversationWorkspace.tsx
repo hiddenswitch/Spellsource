@@ -3,8 +3,10 @@ import {useRouter} from "next/router";
 import {useSession} from "next-auth/react";
 import ConversationSwitcherBar, {type AuthoringChatThreadSummary, conversationHref, useConversationSidebar} from "./ConversationSwitcherBar";
 import navigation from "./AuthoringNavigation.module.css";
+import {FiCheckCircle} from "@react-icons/all-files/fi/FiCheckCircle";
 import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
 import ArtifactSidebar, {useArtifactNavigation} from "./ArtifactSidebar";
+import PendingChangesSidebar, {usePendingChangesCount} from "./PendingChangesSidebar";
 import Footer from "../footer";
 import studio from "./Studio.module.css";
 
@@ -24,11 +26,17 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   const router = useRouter();
   const sidebar = useConversationSidebar();
   const [showArtifacts, setShowArtifacts] = useState(false);
+  const [showPendingChanges, setShowPendingChanges] = useState(false);
   const artifactToggle = useRef<HTMLButtonElement>(null);
+  const pendingToggle = useRef<HTMLButtonElement>(null);
   useArtifactNavigation();
   const closeArtifacts = () => {
     setShowArtifacts(false);
     artifactToggle.current?.focus();
+  };
+  const closePendingChanges = () => {
+    setShowPendingChanges(false);
+    pendingToggle.current?.focus();
   };
   const [threads, setThreads] = useState<Conversation[]>([]);
   const [ready, setReady] = useState(false);
@@ -40,6 +48,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   const projectId = typeof router.query.projectId === "string" ? router.query.projectId : "";
   const currentId = typeof router.query.threadId === "string" ? router.query.threadId : "";
   const buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
+  const pendingCount = usePendingChangesCount(owner ? projectId : "", currentId);
 
   const routeKey = projectId + "/" + currentId;
   const [draft, setDraft] = useState<{key: string; references: ChatArtifactReference[]}>({key: routeKey, references: []});
@@ -92,8 +101,39 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
     <div className={studio.workspace}><div className={navigation.frame}>
       {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
       <ConversationSwitcherBar owner={owner} threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
-        artifactAction={owner && <button ref={artifactToggle} type="button" className={navigation.iconButton} aria-label="Artifacts"
-          aria-expanded={showArtifacts} title="Artifacts" onClick={()=>{setShowArtifacts(open=>!open); sidebar.dismissMobile();}}><FiLayers /></button>}
+        artifactAction={owner && <>
+          <button
+            ref={pendingToggle}
+            type="button"
+            className={navigation.iconButton}
+            data-testid="pending-changes-toggle"
+            aria-label={pendingCount > 0 ? `Pending changes (${pendingCount})` : "Pending changes"}
+            aria-expanded={showPendingChanges}
+            title={pendingCount > 0 ? `Pending changes (${pendingCount})` : "Pending changes"}
+            onClick={() => {
+              setShowPendingChanges((open) => !open);
+              setShowArtifacts(false);
+              sidebar.dismissMobile();
+            }}
+          >
+            <FiCheckCircle />
+          </button>
+          <button
+            ref={artifactToggle}
+            type="button"
+            className={navigation.iconButton}
+            aria-label="Artifacts"
+            aria-expanded={showArtifacts}
+            title="Artifacts"
+            onClick={() => {
+              setShowArtifacts((open) => !open);
+              setShowPendingChanges(false);
+              sidebar.dismissMobile();
+            }}
+          >
+            <FiLayers />
+          </button>
+        </>}
         onNavigate={sidebar.dismissMobile} buildId={buildId}
         onNewInFolder={id=>{ sidebar.dismissMobile(); void mutate("create_thread", id, undefined, "New chat"); }}
         onCreateThread={async () => {
@@ -109,6 +149,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
         {children}
       </section>
       {showArtifacts && <ArtifactSidebar onReference={reference} onClose={closeArtifacts} buildId={buildId}/>}
+      {showPendingChanges && <PendingChangesSidebar projectId={projectId} threadId={currentId} onClose={closePendingChanges}/>}
     </div>
     <Footer compact />
     </div>

@@ -4,7 +4,15 @@ import sharp from "sharp";
 import { z } from "zod";
 import { compositeFrameToRgba, readAsepriteDocument } from "../../../lib/aseprite-codec";
 import type { CardsMap } from "../../../lib/authoring-types";
-import { storeContentAddressedArt } from "../../../lib/s3-storage";
+import {
+  storeContentAddressedArt,
+  storeContentAddressedAseprite,
+} from "../../../lib/s3-storage";
+import { storePrivateArt } from "../../../server/authoring/art-proposals";
+import {
+  humanizeArtifactTitle,
+  recordBespritedArtifactVersion,
+} from "../../../server/authoring/besprited-diff-webp";
 import { ensureBespritedWsUpgradeAttached } from "../../../server/authoring/besprited-ws-proxy";
 import {
   isValidWidgetSessionId,
@@ -21,8 +29,9 @@ import { getSessionDirect } from "../auth/[...nextauth]";
 
 const postBodySchema = z.object({
   session: z.string().min(1),
-  action: z.enum(["publish_to_card"]).default("publish_to_card"),
+  action: z.enum(["publish_to_card", "user_save"]).default("publish_to_card"),
   cardKey: z.string().trim().min(1).max(120).optional(),
+  revision: z.number().int().nonnegative().optional(),
 });
 
 function escapeJsonPointer(segment: string): string {
@@ -82,7 +91,7 @@ export default async function bespritedWidgetHandler(
       typeof req.body === "string" ? JSON.parse(req.body) : req.body
     );
     if (!parsed.success) {
-      return res.status(400).json({ error: "Invalid Besprited widget publish request." });
+      return res.status(400).json({ error: "Invalid Besprited widget request." });
     }
     if (!isValidWidgetSessionId(parsed.data.session)) {
       return res.status(400).json({ error: "Invalid widget session identifier." });
@@ -90,10 +99,6 @@ export default async function bespritedWidgetHandler(
     const grant = await readOwnedBespritedWidgetGrant(parsed.data.session, userSub);
     if (!grant) {
       return res.status(404).json({ error: "Besprited widget session expired or unavailable." });
-    }
-    const targetCardKey = parsed.data.cardKey ?? grant.cardKey;
-    if (!targetCardKey || targetCardKey === "active") {
-      return res.status(400).json({ error: "Choose a target cardKey to assign this sprite." });
     }
 
     try {
@@ -128,7 +133,53 @@ export default async function bespritedWidgetHandler(
         .png()
         .toBuffer();
 
-      const { sha256, artUrl } = await storeContentAddressedArt(pngBytes);
+      const artifactTitle = humanizeArtifactTitle(grant.cardKey || grant.name);
+      const versionEntry = await recordBespritedArtifactVersion({
+        userSub,
+        accessToken,
+        projectId: grant.projectId,
+        artifactNameOrPath: grant.filePath,
+        title: artifactTitle,
+        summary:
+          parsed.data.action === "user_save"
+            ? "Edited in Besprited"
+            : "Assigned to card",
+        asepriteBytes: aseBytes,
+      });
+
+      if (parsed.data.action === "user_save") {
+        const privatePreview = await storePrivateArt(
+          { userSub, accessToken },
+          pngBytes,
+          `${grant.name.replace(/\.(aseprite|ase)$/i, "")}-edited.png`
+        );
+        return res.status(200).json({
+          ok: true,
+          artifactTitle,
+          name: grant.name,
+          filePath: grant.filePath,
+          cardKey: grant.cardKey,
+          artUrl: privatePreview.artUrl,
+          sha256: privatePreview.sha256,
+          frameCount: doc.frames.length,
+          revision: parsed.data.revision,
+          versionId: versionEntry?.versionId,
+        });
+      }
+
+      const targetCardKey = parsed.data.cardKey ?? grant.cardKey;
+      if (!targetCardKey || targetCardKey === "active") {
+        return res.status(400).json({ error: "Choose a target cardKey to assign this sprite." });
+      }
+
+      const isAnimated = doc.frames.length > 1;
+      const [pngStored, aseStored] = await Promise.all([
+        storeContentAddressedArt(pngBytes),
+        isAnimated ? storeContentAddressedAseprite(aseBytes) : Promise.resolve(undefined),
+      ]);
+      const assignedSpriteUrl = aseStored ? aseStored.artUrl : pngStored.artUrl;
+      const assignedHash = aseStored ? aseStored.sha256 : pngStored.sha256;
+
       const gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken });
       const project = await gqlClient.getProject(grant.projectId);
       if (!project?.headRevision) {
@@ -145,7 +196,7 @@ export default async function bespritedWidgetHandler(
       const asepriteBase64 = aseBytes.toString("base64");
       nextCardsMap[targetCardKey] = {
         ...existingEntry,
-        artHash: sha256,
+        artHash: assignedHash,
         asepriteBase64,
         cardDesc: {
           ...existingEntry.cardDesc,
@@ -153,7 +204,7 @@ export default async function bespritedWidgetHandler(
             ...existingEntry.cardDesc.art,
             sprite: {
               ...existingEntry.cardDesc.art?.sprite,
-              named: artUrl,
+              named: assignedSpriteUrl,
             },
           },
         },
@@ -171,7 +222,7 @@ export default async function bespritedWidgetHandler(
         ],
         proposedCardsMap: nextCardsMap,
         source: "CHAT_TOOL",
-        summary: `Assigned Besprited sprite (${grant.name}) to ${targetCardKey}`,
+        summary: `Assigned Besprited sprite (${artifactTitle}) to ${targetCardKey}`,
       });
 
       if (!committed.ok) {
@@ -181,14 +232,16 @@ export default async function bespritedWidgetHandler(
       return res.status(200).json({
         ok: true,
         cardKey: targetCardKey,
-        sha256,
-        artUrl,
+        sha256: assignedHash,
+        artUrl: assignedSpriteUrl,
+        previewUrl: pngStored.artUrl,
+        animated: isAnimated,
         revisionId: committed.revision.id,
       });
     } catch (err) {
       return res
         .status(500)
-        .json({ error: err instanceof Error ? err.message : "Could not publish Besprited sprite." });
+        .json({ error: err instanceof Error ? err.message : "Could not process Besprited sprite." });
     }
   }
 

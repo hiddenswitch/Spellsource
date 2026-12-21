@@ -1,0 +1,216 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { FiImage } from "@react-icons/all-files/fi/FiImage";
+import { FiSquare } from "@react-icons/all-files/fi/FiSquare";
+import { FiX } from "@react-icons/all-files/fi/FiX";
+import { FiZap } from "@react-icons/all-files/fi/FiZap";
+import type { PendingChangeItem } from "../../pages/api/authoring/pending-changes";
+import styles from "./artifact-sidebar.module.css";
+import { broadcastAuthoringProjectUpdate } from "./useAuthoringProjectSync";
+
+export function usePendingChangesCount(projectId: string, threadId: string): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!projectId) {
+      setCount(0);
+      return;
+    }
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const q = new URLSearchParams({ projectId });
+        if (threadId) q.set("threadId", threadId);
+        const res = await fetch(`/api/authoring/pending-changes?${q.toString()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!cancelled && Array.isArray(json.items)) {
+          setCount(json.items.length);
+        }
+      } catch {
+        // Ignore transient network errors on badge count
+      }
+    };
+    void refresh();
+    window.addEventListener("spellsource-artifacts-updated", refresh);
+    window.addEventListener("spellsource-pending-changes-updated", refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("spellsource-artifacts-updated", refresh);
+      window.removeEventListener("spellsource-pending-changes-updated", refresh);
+    };
+  }, [projectId, threadId]);
+  return count;
+}
+
+export default function PendingChangesSidebar({
+  projectId,
+  threadId,
+  onClose,
+}: {
+  projectId: string;
+  threadId?: string;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<PendingChangeItem[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  const load = useCallback(async () => {
+    if (!projectId) {
+      setItems([]);
+      setBusy(false);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const q = new URLSearchParams({ projectId });
+      if (threadId) q.set("threadId", threadId);
+      const res = await fetch(`/api/authoring/pending-changes?${q.toString()}`, {
+        cache: "no-store",
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Could not load pending changes.");
+      setItems(Array.isArray(json.items) ? json.items : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load pending changes.");
+    } finally {
+      setBusy(false);
+    }
+  }, [projectId, threadId]);
+
+  useEffect(() => {
+    closeButton.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const refresh = () => {
+      void load();
+    };
+    window.addEventListener("spellsource-artifacts-updated", refresh);
+    window.addEventListener("spellsource-pending-changes-updated", refresh);
+    return () => {
+      window.removeEventListener("spellsource-artifacts-updated", refresh);
+      window.removeEventListener("spellsource-pending-changes-updated", refresh);
+    };
+  }, [load]);
+
+  async function publish(action: "publish_all" | "publish_one", itemId?: string) {
+    setPublishingId(action === "publish_all" ? "__all__" : itemId ?? null);
+    setError("");
+    try {
+      const res = await fetch("/api/authoring/pending-changes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId, threadId, action, itemId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Could not publish changes.");
+      if (json.revisionId) {
+        broadcastAuthoringProjectUpdate(projectId, json.revisionId);
+      }
+      if (Array.isArray(json.items)) {
+        setItems(json.items);
+      } else {
+        await load();
+      }
+      window.dispatchEvent(new Event("spellsource-artifacts-updated"));
+      window.dispatchEvent(new Event("spellsource-pending-changes-updated"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not publish changes.");
+    } finally {
+      setPublishingId(null);
+    }
+  }
+
+  return (
+    <aside
+      aria-label="Pending changes"
+      data-testid="pending-changes-sidebar"
+      className={styles.drawer}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      <header>
+        <h2>Pending changes</h2>
+        <div className={styles.headerActions}>
+          {items.length > 0 && (
+            <button
+              type="button"
+              className={styles.publishAllBtn}
+              data-testid="publish-all-pending-btn"
+              disabled={Boolean(publishingId)}
+              onClick={() => void publish("publish_all")}
+            >
+              {publishingId === "__all__" ? "Publishing…" : "Publish All"}
+            </button>
+          )}
+          <button
+            ref={closeButton}
+            type="button"
+            aria-label="Close pending changes"
+            title="Close pending changes"
+            onClick={onClose}
+          >
+            <FiX />
+          </button>
+        </div>
+      </header>
+      <div>
+        {error && <p role="alert">{error}</p>}
+        {busy && !items.length && <p role="status">Loading pending changes…</p>}
+        {!busy && !error && !items.length && (
+          <p>{projectId ? "No pending changes in this conversation." : "Open a conversation to review pending changes."}</p>
+        )}
+        {items.length > 0 && (
+          <ul>
+            {items.map((item) => {
+              const Icon =
+                item.category === "artwork"
+                  ? FiImage
+                  : item.category === "effect"
+                  ? FiZap
+                  : FiSquare;
+              const isPublishingThis =
+                publishingId === "__all__" || publishingId === item.id;
+              return (
+                <li key={item.id} className={styles.pendingRow}>
+                  {item.thumbnailUrl ? (
+                    <img
+                      src={item.thumbnailUrl}
+                      alt=""
+                      loading="lazy"
+                      style={{ imageRendering: "pixelated" }}
+                    />
+                  ) : (
+                    <Icon aria-hidden="true" />
+                  )}
+                  <div className={styles.pendingInfo}>
+                    <span className={styles.pendingTitle} title={item.title}>
+                      {item.title}
+                    </span>
+                    <small>{item.summary}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.publishItemBtn}
+                    data-testid={`publish-pending-${item.id}`}
+                    disabled={Boolean(publishingId)}
+                    onClick={() => void publish("publish_one", item.id)}
+                  >
+                    {isPublishingThis ? "Publishing…" : "Publish"}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+}

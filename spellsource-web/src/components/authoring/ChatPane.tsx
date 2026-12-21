@@ -1,4 +1,5 @@
 import {ArtworkApproval} from "./ArtworkApproval";
+import {BespritedWorkspaceProvider} from "./BespritedArtwork";
 import {isFollowUp, type FollowUp} from "../../lib/authoring-follow-up";
 import {AttachCastFrame,CritiqueCast} from "./EffectReview";
 import {MatchPlayerProvider} from "./MatchReply";
@@ -161,6 +162,44 @@ function FrameComposerBridge({children}: {children:React.ReactNode}) {
   return <AttachCastFrame.Provider value={file=>aui.composer().addAttachment(file)}>
     <CritiqueCast.Provider value={critique}>{children}</CritiqueCast.Provider>
   </AttachCastFrame.Provider>;
+}
+
+function BespritedChatWorkspaceBridge({
+  projectId,
+  threadId,
+  activeResponse,
+  children,
+}: {
+  projectId: string;
+  threadId: string;
+  activeResponse: ReturnType<typeof activeResponseStorage>;
+  children: React.ReactNode;
+}) {
+  const aui = useAui();
+  const sendEditedReference = useCallback(
+    (text: string) => {
+      try {
+        aui.thread().append({
+          role: "user",
+          content: [{ type: "text", text }],
+        });
+        scrollWorkshopViewportToBottom("smooth");
+      } catch {
+        // Ignore if runtime is unmounted
+      }
+    },
+    [aui]
+  );
+  return (
+    <BespritedWorkspaceProvider
+      projectId={projectId}
+      threadId={threadId}
+      activeResponse={activeResponse}
+      onSendUserMessage={sendEditedReference}
+    >
+      {children}
+    </BespritedWorkspaceProvider>
+  );
 }
 
 function ReferenceComposerBridge() {
@@ -555,17 +594,24 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
           <ToolUIComponent key={AUTHORING_MULTIMEDIA_TOOL_NAMES[idx]} />
         ))}
 
-        <ThreadPrimitive.Root className={studio.thread}>
-          <ThreadPrimitive.Viewport className={studio.viewport}>
-            <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
+        <BespritedChatWorkspaceBridge
+          projectId={projectId}
+          threadId={threadId}
+          activeResponse={activeResponse}
+        >
+          <ThreadPrimitive.Root className={studio.thread}>
+            <AutoScrollOnUserTurn />
+            <ThreadPrimitive.Viewport data-workshop-viewport className={studio.viewport}>
+              <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
 
-            <FrameComposerBridge><ThreadPrimitive.Messages components={conversationMessageComponents} /></FrameComposerBridge>
-            <ConnectionStatus activeResponse={activeResponse} />
-            {widget}
-          </ThreadPrimitive.Viewport>
+              <FrameComposerBridge><ThreadPrimitive.Messages components={conversationMessageComponents} /></FrameComposerBridge>
+              <ConnectionStatus activeResponse={activeResponse} />
+              {widget}
+            </ThreadPrimitive.Viewport>
 
-          <ConversationComposer threadId={threadId} activeResponse={activeResponse} tools={tools} />
-        </ThreadPrimitive.Root>
+            <ConversationComposer threadId={threadId} activeResponse={activeResponse} tools={tools} />
+          </ThreadPrimitive.Root>
+        </BespritedChatWorkspaceBridge>
       </AssistantRuntimeProvider>
     </ChatToolCallbacksContext.Provider>
   );
@@ -627,6 +673,7 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
       if (sending) {
         attempt.current = null;
         if (composer.getState().text === item.text) composer.setText("");
+        scrollWorkshopViewportToBottom("smooth");
       } else if (mode === "restore") {
         composer.setText([composer.getState().text, item.text].filter(Boolean).join("\n"));
       }
@@ -635,7 +682,15 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
   }
 
   return <ComposerPrimitive.AttachmentDropzone asChild><ComposerPrimitive.Root className={studio.composer}
-    onSubmitCapture={e => { if (running) { e.preventDefault(); e.stopPropagation(); void update("steer"); } }}>
+    onSubmitCapture={e => {
+      if (running) {
+        e.preventDefault();
+        e.stopPropagation();
+        void update("steer");
+      } else {
+        scrollWorkshopViewportToBottom("smooth");
+      }
+    }}>
     {pending.length > 0 && <div className={studio.pendingMessages} aria-live="polite">
       {pending.map(item => <div key={item.id} data-queue-id={item.id}>
         <strong>{!running || item.messageId !== activeId ? "Paused" : item.mode === "steer" ? "Steering" : "Queued"}</strong>
@@ -647,14 +702,23 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
     {error && <div role="alert">{error}</div>}
     <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />
     {running && files > 0 && <small>Send attachments when the response finishes.</small>}
-    <ComposerPrimitive.Input data-workshop-composer placeholder="Describe a card or ask for a change…" rows={2} aria-label="Message"
-      onKeyDownCapture={e => {
-        if (running && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-          e.preventDefault();
-          e.stopPropagation();
-          void update(e.ctrlKey || e.metaKey ? "queue" : "steer");
-        }
-      }} />
+      <ComposerPrimitive.Input
+        data-workshop-composer
+        placeholder={WORKSHOP_COMPOSER_PLACEHOLDER}
+        rows={2}
+        aria-label="Message"
+        onKeyDownCapture={e => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (running) {
+              e.preventDefault();
+              e.stopPropagation();
+              void update(e.ctrlKey || e.metaKey ? "queue" : "steer");
+            } else if (!e.ctrlKey && !e.metaKey) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }
+        }} />
     <div className={navigation.composerActions}>
       {tools}
       <ComposerPrimitive.AddAttachment aria-label="Attach file" title="Attach image or document"><FiImage /></ComposerPrimitive.AddAttachment>
@@ -703,6 +767,48 @@ function ConnectionStatus({activeResponse}: {activeResponse: ReturnType<typeof a
   return lost ? <p role="status" className={studio.status}>Reconnecting…</p> : <p role="alert" className={studio.status}>{chatErrorMessage(error)}</p>;
 }
 
+export const WORKSHOP_COMPOSER_PLACEHOLDER =
+  "Describe a card, ask for a change, start a game... (Shift+Enter for new line)";
+
+export function scrollWorkshopViewportToBottom(behavior: ScrollBehavior = "smooth"): void {
+  if (typeof document === "undefined") return;
+  const run = () => {
+    const el = document.querySelector<HTMLElement>("[data-workshop-viewport]");
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    }
+  };
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      run();
+      setTimeout(run, 90);
+    });
+  } else {
+    run();
+  }
+}
+
+function AutoScrollOnUserTurn() {
+  const messages = useAuiState((s) => s.thread?.messages ?? []);
+  const lastUserId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === "user") return messages[i]?.id ?? String(i);
+    }
+    return "";
+  }, [messages]);
+  const initialRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (initialRef.current === null) {
+      initialRef.current = lastUserId;
+      return;
+    }
+    if (lastUserId && lastUserId !== initialRef.current) {
+      initialRef.current = lastUserId;
+      scrollWorkshopViewportToBottom("smooth");
+    }
+  }, [lastUserId]);
+  return null;
+}
 const groupSteps = groupPartByType({reasoning: ["group-steps"]});
 /** Thoughts and behind-the-scenes tools form one group. Text and visible replies separate the groups. */
 const groupAssistantParts: typeof groupSteps = (part, context) =>
@@ -712,8 +818,37 @@ function AssistantText({text}: {text: string}) {
   const content = useAuiState(state => state.message.content);
   const images = useMemo(() => {
     const partsJson = content.filter(part=>part.type === "tool-call" && part.result !== undefined);
-    return messageArtifacts({projectId:"",threadId:"",partsJson}).flatMap(item =>
-      item.kind === "Artwork" && item.thumbnail ? [item.thumbnail] : []);
+    const urls = new Set<string>(
+      messageArtifacts({projectId:"",threadId:"",partsJson}).flatMap(item =>
+        item.kind === "Artwork" && item.thumbnail ? [item.thumbnail] : [])
+    );
+    for (const part of partsJson) {
+      const out = (part as {result?: Record<string, unknown>}).result;
+      if (!out || typeof out !== "object") continue;
+      const data = {...out, ...(out.structured as Record<string, unknown> | undefined)};
+      for (const u of Array.isArray(data.urls) ? data.urls : []) {
+        if (typeof u === "string") urls.add(u);
+      }
+      for (const it of Array.isArray(data.items) ? data.items : []) {
+        if (it && typeof it === "object") {
+          const rec = it as Record<string, unknown>;
+          if (typeof rec.artUrl === "string") urls.add(rec.artUrl);
+          if (typeof rec.url === "string") urls.add(rec.url);
+        }
+      }
+      for (const m of Array.isArray(out.media) ? out.media : []) {
+        if (m && typeof m === "object" && typeof (m as {url?: unknown}).url === "string") {
+          urls.add((m as {url: string}).url);
+        }
+      }
+      if (data.strokeDiff && typeof data.strokeDiff === "object") {
+        const sd = data.strokeDiff as Record<string, unknown>;
+        for (const k of ["diffUrl", "afterUrl", "beforeUrl"]) {
+          if (typeof sd[k] === "string") urls.add(sd[k] as string);
+        }
+      }
+    }
+    return [...urls];
   }, [content]);
   return <ConversationMarkdown text={text} displayedImages={images}/>;
 }

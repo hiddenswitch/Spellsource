@@ -1,0 +1,513 @@
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+jest.mock("@assistant-ui/react", () => ({
+  useAui: () => ({ composer: () => ({ setText: jest.fn() }), thread: () => ({ append: jest.fn(), getState: () => ({ isRunning: false }) }) }),
+  useAuiState: (sel: (s: unknown) => unknown) =>
+    sel({ thread: { isRunning: false, messages: [] }, composer: { text: "", attachments: [] }, message: { id: "", content: [] } }),
+  groupPartByType: () => () => [],
+  SimpleImageAttachmentAdapter: class {},
+  AttachmentPrimitive: {},
+  AssistantRuntimeProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  makeAssistantToolUI: () => () => null,
+  ThreadPrimitive: { Root: "div", Viewport: "div", Empty: "div", Messages: () => null },
+  ComposerPrimitive: { AttachmentDropzone: "div", Root: "form", Attachments: () => null, Input: "textarea", AddAttachment: "button", Send: "button" },
+  MessagePrimitive: { Root: "div", Attachments: () => null, Parts: () => null, GroupedParts: () => null },
+}));
+
+jest.mock("@assistant-ui/react-ai-sdk", () => ({
+  AssistantChatTransport: class {},
+  useChatRuntime: () => ({}),
+  useAISDKChat: () => undefined,
+}));
+
+import { createBlankAsepriteDocument } from "../../lib/aseprite-codec";
+import { ArtworkResults } from "../../components/authoring/ArtworkReply";
+import AuthoringMultimediaCard from "../../components/authoring/AuthoringMultimediaCard";
+import {
+  BespritedArtifactCard,
+  BespritedWorkspaceProvider,
+} from "../../components/authoring/BespritedArtwork";
+import {
+  WORKSHOP_COMPOSER_PLACEHOLDER,
+  scrollWorkshopViewportToBottom,
+} from "../../components/authoring/ChatPane";
+import PendingChangesSidebar from "../../components/authoring/PendingChangesSidebar";
+import {
+  humanizeArtifactTitle,
+  simulatePreviewPatchCompositeRgba,
+} from "../../server/authoring/besprited-diff-webp";
+
+const mockSetChrome = jest.fn().mockResolvedValue(undefined);
+const mockOpenDocumentTab = jest.fn().mockResolvedValue({
+  document: "doc-2",
+  name: "minion_two.aseprite",
+  revision: 1,
+  saved: 1,
+  writable: true,
+  active: true,
+});
+const mockActivateDocumentTab = jest.fn().mockResolvedValue({
+  document: "doc-1",
+  name: "minion_one.aseprite",
+  revision: 1,
+  saved: 1,
+  writable: true,
+  active: true,
+});
+const mockSaveActiveDocument = jest.fn().mockResolvedValue({
+  document: "doc-2",
+  name: "minion_two.aseprite",
+  revision: 2,
+  saved: 2,
+  trigger: "host" as const,
+});
+const mockRevertActiveDocumentToSaved = jest.fn().mockResolvedValue({
+  document: "doc-2",
+  name: "minion_two.aseprite",
+  revision: 1,
+  saved: 1,
+  writable: true,
+  active: true,
+});
+
+jest.mock("@hiddenswitch/besprited-mcp/browser", () => ({
+  connectBespritedIframe: jest.fn(),
+  connectSharedIframe: jest.fn(),
+  connectSharedWorkspaceIframe: jest.fn().mockImplementation(async () => ({
+    openDocumentTab: mockOpenDocumentTab,
+    activateDocumentTab: mockActivateDocumentTab,
+    listDocumentTabs: () => [],
+    setChrome: mockSetChrome,
+    saveActiveDocument: mockSaveActiveDocument,
+    revertActiveDocumentToSaved: mockRevertActiveDocumentToSaved,
+    close: jest.fn(),
+  })),
+}));
+
+async function flushMicrotasks(ticks = 6): Promise<void> {
+  for (let i = 0; i < ticks; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Changes", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
+    jest.clearAllMocks();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  test("simulatePreviewPatchCompositeRgba and humanizeArtifactTitle produce clean artifact names and ordered stroke deltas", () => {
+    expect(humanizeArtifactTitle("/workspace/artifacts/minion_clockwork_owl.aseprite")).toBe(
+      "Clockwork Owl"
+    );
+    expect(humanizeArtifactTitle("spell_index_spark")).toBe("Index Spark");
+
+    const doc = createBlankAsepriteDocument({
+      width: 16,
+      height: 16,
+      withFootPivotSlice: false,
+    });
+    const sim = simulatePreviewPatchCompositeRgba(doc, {
+      layer: "Outline",
+      pixels: [
+        { x: 4, y: 5, rgba: [20, 24, 36, 255] },
+        { x: 5, y: 5, rgba: [20, 24, 36, 255] },
+      ],
+    });
+    expect(sim.orderedPixels).toEqual([
+      { x: 4, y: 5 },
+      { x: 5, y: 5 },
+    ]);
+    const idx45 = (5 * 16 + 4) * 4;
+    expect(sim.beforeRgba[idx45 + 3]).toBe(0);
+    expect(sim.afterRgba[idx45]).toBe(20);
+    expect(sim.afterRgba[idx45 + 3]).toBe(255);
+  });
+
+  test("composer placeholder and scrollWorkshopViewportToBottom match Workshop specification", () => {
+    expect(WORKSHOP_COMPOSER_PLACEHOLDER).toBe(
+      "Describe a card, ask for a change, start a game... (Shift+Enter for new line)"
+    );
+
+    const viewport = document.createElement("div");
+    viewport.setAttribute("data-workshop-viewport", "true");
+    Object.defineProperty(viewport, "scrollHeight", { value: 940, configurable: true });
+    const scrollToMock = jest.fn();
+    viewport.scrollTo = scrollToMock;
+    document.body.appendChild(viewport);
+
+    const origRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    }) as typeof window.requestAnimationFrame;
+    try {
+      scrollWorkshopViewportToBottom("smooth");
+      expect(scrollToMock).toHaveBeenCalledWith({ top: 940, behavior: "smooth" });
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      viewport.remove();
+    }
+  });
+
+  test("BespritedArtifactCard displays only clean artifact title and tap-toggles animated WebP diff -> after -> before", async () => {
+    await act(async () => {
+      root.render(
+        <AuthoringMultimediaCard
+          toolName="edit_aseprite_asset"
+          toolCallId="tc-besprited-diff"
+          result={{
+            structured: {
+              kind: "data-bespritedMcp",
+              operation: "besprited_preview_patch",
+              cardKey: "minion_ember_fox",
+              artifactTitle: "Ember Fox",
+              strokeDiff: {
+                diffUrl: "/api/authoring/uploads?owner=u1&name=diff.webp",
+                afterUrl: "/api/authoring/uploads?owner=u1&name=after.png",
+                beforeUrl: "/api/authoring/uploads?owner=u1&name=before.png",
+              },
+            },
+          }}
+          status={{ type: "complete" }}
+        />
+      );
+    });
+
+    expect(container.textContent).toBe("Ember Fox");
+    expect(container.textContent).not.toMatch(/besprited_preview_patch/i);
+    expect(container.textContent).not.toMatch(/BEFORE/i);
+    expect(container.textContent).not.toMatch(/cross-origin isolated/i);
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="besprited-diff-toggle"]'
+    )!;
+    const img = toggleBtn.querySelector("img")!;
+    expect(toggleBtn.getAttribute("data-view-mode")).toBe("diff");
+    expect(img.getAttribute("src")).toContain("diff.webp");
+
+    await act(async () => {
+      toggleBtn.click();
+    });
+    expect(toggleBtn.getAttribute("data-view-mode")).toBe("after");
+    expect(img.getAttribute("src")).toContain("after.png");
+
+    await act(async () => {
+      toggleBtn.click();
+    });
+    expect(toggleBtn.getAttribute("data-view-mode")).toBe("before");
+    expect(img.getAttribute("src")).toContain("before.png");
+
+    await act(async () => {
+      toggleBtn.click();
+    });
+    expect(toggleBtn.getAttribute("data-view-mode")).toBe("diff");
+  });
+
+  test("BespritedWorkspaceProvider relocates single chrome-free frontend to latest slot and toggles Edit -> Save/Cancel with turn steering", async () => {
+    const origFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/authoring/besprited-widget?session=ws-1")) {
+        return {
+          ok: true,
+          json: async () => ({
+            session: {
+              widgetSessionId: "ws-1",
+              projectId: "proj-1",
+              document: "doc-1",
+              token: "tok-1",
+              name: "minion_one.aseprite",
+              filePath: "/workspace/artifacts/minion_one.aseprite",
+              cardKey: "minion_one",
+              readOnly: false,
+              wsPath: "/api/authoring/besprited-ws?session=ws-1&ticket=t1",
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes("/api/authoring/besprited-widget?session=ws-2")) {
+        return {
+          ok: true,
+          json: async () => ({
+            session: {
+              widgetSessionId: "ws-2",
+              projectId: "proj-1",
+              document: "doc-2",
+              token: "tok-2",
+              name: "minion_two.aseprite",
+              filePath: "/workspace/artifacts/minion_two.aseprite",
+              cardKey: "minion_two",
+              readOnly: false,
+              wsPath: "/api/authoring/besprited-ws?session=ws-2&ticket=t2",
+            },
+          }),
+        } as Response;
+      }
+      if (url === "/api/authoring/besprited-widget" && init?.method === "POST") {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            artifactTitle: "Minion Two",
+            filePath: "/workspace/artifacts/minion_two.aseprite",
+          }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({ versions: [] }) } as Response;
+    }) as typeof fetch;
+
+    const sentMessages: string[] = [];
+    try {
+      await act(async () => {
+        root.render(
+          <BespritedWorkspaceProvider
+            projectId="proj-1"
+            threadId="thread-1"
+            onSendUserMessage={(msg) => {
+              sentMessages.push(msg);
+            }}
+          >
+            <BespritedArtifactCard
+              slotId="slot-1"
+              artifactTitle="Minion One"
+              widget={{ widgetSessionId: "ws-1", name: "minion_one.aseprite" }}
+            />
+          </BespritedWorkspaceProvider>
+        );
+      });
+      await flushMicrotasks();
+
+      let slots = container.querySelectorAll<HTMLElement>(
+        '[data-testid="besprited-workspace-slot"]'
+      );
+      expect(slots).toHaveLength(1);
+      expect(slots[0].getAttribute("data-slot-active")).toBe("true");
+
+      // Second Besprited MCP invocation arrives later in conversation -> relocates active viewer to slot-2 and hides slot-1
+      await act(async () => {
+        root.render(
+          <BespritedWorkspaceProvider
+            projectId="proj-1"
+            threadId="thread-1"
+            onSendUserMessage={(msg) => {
+              sentMessages.push(msg);
+            }}
+          >
+            <BespritedArtifactCard
+              slotId="slot-1"
+              artifactTitle="Minion One"
+              widget={{ widgetSessionId: "ws-1", name: "minion_one.aseprite" }}
+            />
+            <p>Intervening assistant reasoning and reply</p>
+            <BespritedArtifactCard
+              slotId="slot-2"
+              artifactTitle="Minion Two"
+              widget={{ widgetSessionId: "ws-2", name: "minion_two.aseprite" }}
+            />
+          </BespritedWorkspaceProvider>
+        );
+      });
+      await flushMicrotasks();
+
+      slots = container.querySelectorAll<HTMLElement>(
+        '[data-testid="besprited-workspace-slot"]'
+      );
+      expect(slots).toHaveLength(2);
+      expect(slots[0].getAttribute("data-slot-active")).toBe("false");
+      expect(slots[0].style.display).toBe("none");
+      expect(slots[1].getAttribute("data-slot-active")).toBe("true");
+
+      const iframe = container.querySelector<HTMLIFrameElement>(
+        'iframe[title="Besprited Minion Two"]'
+      )!;
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+      });
+      await flushMicrotasks();
+
+      const editBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="besprited-edit-btn"]'
+      )!;
+      expect(container.querySelector('[data-testid="besprited-save-btn"]')).toBeNull();
+
+      await act(async () => {
+        editBtn.click();
+      });
+      await flushMicrotasks();
+
+      expect(mockSetChrome).toHaveBeenCalledWith("full");
+      expect(container.querySelector('[data-testid="besprited-edit-btn"]')).toBeNull();
+      expect(container.querySelector('[data-testid="besprited-history-btn"]')).toBeNull();
+      const saveBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="besprited-save-btn"]'
+      )!;
+      expect(container.querySelector('[data-testid="besprited-cancel-btn"]')).toBeTruthy();
+
+      await act(async () => {
+        saveBtn.click();
+      });
+      await flushMicrotasks();
+
+      expect(mockSaveActiveDocument).toHaveBeenCalled();
+      expect(sentMessages).toEqual([
+        "Saved edits to Minion Two in Besprited (/workspace/artifacts/minion_two.aseprite).",
+      ]);
+      expect(
+        container
+          .querySelector('[data-testid="besprited-shared-widget"]')
+          ?.getAttribute("data-chrome")
+      ).toBe("minimal");
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  test("PendingChangesSidebar renders pending items and triggers Publish All", async () => {
+    const origFetch = global.fetch;
+    const postBodies: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/authoring/pending-changes") && !init?.method) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              {
+                id: "art:minion_ember_fox",
+                category: "artwork",
+                title: "Ember Fox",
+                summary: "Pending art assignment",
+                cardKey: "minion_ember_fox",
+              },
+              {
+                id: "card:spell_index_spark",
+                category: "gameplay",
+                title: "Index Spark",
+                summary: "Unpublished gameplay changes",
+                cardKey: "spell_index_spark",
+              },
+            ],
+          }),
+        } as Response;
+      }
+      if (url === "/api/authoring/pending-changes" && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body));
+        postBodies.push(parsed);
+        return {
+          ok: true,
+          json: async () => ({
+            revisionId: "rev-published",
+            items: [],
+          }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    }) as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(
+          <PendingChangesSidebar
+            projectId="proj-1"
+            threadId="thread-1"
+            onClose={() => undefined}
+          />
+        );
+      });
+      await flushMicrotasks();
+
+      expect(container.textContent).toContain("Ember Fox");
+      expect(container.textContent).toContain("Index Spark");
+
+      const publishAllBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="publish-all-pending-btn"]'
+      )!;
+      await act(async () => {
+        publishAllBtn.click();
+      });
+      await flushMicrotasks();
+
+      expect(postBodies).toEqual([
+        {
+          projectId: "proj-1",
+          threadId: "thread-1",
+          action: "publish_all",
+        },
+      ]);
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  test("ArtworkResults uses individual view for <= 3 images, grid view for 4..8 images, and paged grid view for > 8 images", async () => {
+    const makeItems = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        key: `A${i + 1}`,
+        src: `/art/${String(i + 1).padStart(64, "0")}.png`,
+        title: `A${i + 1}`,
+        alt: `Sprite ${i + 1}`,
+      }));
+
+    // 1..3 images -> individual view, no toolbar
+    await act(async () => {
+      root.render(<ArtworkResults items={makeItems(3)} />);
+    });
+    let host = container.querySelector('[data-testid="multimedia-art-variations-grid"]')!;
+    expect(host.getAttribute("data-layout")).toBe("individual");
+    expect(host.getAttribute("data-paged")).toBe("false");
+    expect(container.querySelector('[data-testid="artwork-results-toolbar"]')).toBeNull();
+    expect(container.querySelectorAll("figure")).toHaveLength(3);
+
+    // 4..8 images -> grid view with Grid / Individual toggle, unpaged
+    await act(async () => {
+      root.render(<ArtworkResults items={makeItems(4)} />);
+    });
+    host = container.querySelector('[data-testid="multimedia-art-variations-grid"]')!;
+    expect(host.getAttribute("data-layout")).toBe("grid");
+    expect(host.getAttribute("data-paged")).toBe("false");
+    expect(container.querySelector('[data-testid="artwork-results-toolbar"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="artwork-results-pager"]')).toBeNull();
+    expect(container.querySelectorAll("figure")).toHaveLength(4);
+
+    // Toggle to Individual view
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Individual view"]')!.click();
+    });
+    expect(host.getAttribute("data-layout")).toBe("individual");
+
+    // > 8 images (e.g. 11 set sprites) -> paged grid view (8 per page + Next/Previous pager)
+    await act(async () => {
+      root.render(<ArtworkResults key="eleven" items={makeItems(11)} />);
+    });
+    host = container.querySelector('[data-testid="multimedia-art-variations-grid"]')!;
+    expect(host.getAttribute("data-layout")).toBe("grid");
+    expect(host.getAttribute("data-paged")).toBe("true");
+    const pager = container.querySelector('[data-testid="artwork-results-pager"]')!;
+    expect(pager.textContent).toContain("1–8 of 11");
+    expect(container.querySelectorAll("figure")).toHaveLength(8);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click();
+    });
+    expect(pager.textContent).toContain("9–11 of 11");
+    expect(container.querySelectorAll("figure")).toHaveLength(3);
+  });
+});

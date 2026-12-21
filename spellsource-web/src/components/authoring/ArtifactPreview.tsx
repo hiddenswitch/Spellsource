@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FiX } from "@react-icons/all-files/fi/FiX";
 import type { WorkshopArtifact } from "../../lib/authoring-artifacts";
 import type { AuthoringCardDesc } from "../../lib/authoring-types";
+import ArtifactHistoryList from "./ArtifactHistoryList";
 import LargeCardPreview from "./LargeCardPreview";
 import styles from "./artifact-preview.module.css";
 
@@ -145,7 +146,7 @@ export default function ArtifactPreview({
           <div>
             <small>
               {item.kind}
-              {size && " · " + size}
+              {size && ` (${size})`}
             </small>
             <h2 id="preview-title">{item.title}</h2>
           </div>
@@ -179,7 +180,7 @@ export default function ArtifactPreview({
             <>
               {src && (
                 <>
-                  <h3>Assigned cards{detail.project && " · " + detail.project}</h3>
+                  <h3>Assigned cards{detail.project && ` (${detail.project})`}</h3>
                   {!detail.assigned ? (
                     <p>Assignment information unavailable.</p>
                   ) : !detail.assigned.length ? (
@@ -201,7 +202,7 @@ export default function ArtifactPreview({
                         <option value="">Choose a card…</option>
                         {detail.cards.map(({ key, name }) => (
                           <option key={key} value={key}>
-                            {name} · {key}
+                            {name} ({key})
                           </option>
                         ))}
                       </select>
@@ -252,6 +253,18 @@ export default function ArtifactPreview({
                 <a href={item.fileUrl} download>
                   Download original
                 </a>
+              )}
+              {item.projectId && item.kind !== "Upload" && (
+                <section aria-label="Version history">
+                  <h3>Version history</h3>
+                  <ArtifactHistoryList
+                    projectId={item.projectId}
+                    kind={item.kind}
+                    cardKey={item.cardKey}
+                    filePath={item.filePath}
+                    onReverted={() => retry((n) => n + 1)}
+                  />
+                </section>
               )}
               {!src &&
                 !card &&

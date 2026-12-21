@@ -544,7 +544,7 @@ export const UnityAuthoringEmbed = forwardRef<
               }}
             >
               {telemetry.ready
-                ? `WASM Ready${telemetry.fps !== null ? ` · ${Math.round(telemetry.fps)} FPS` : ""}`
+                ? `WASM Ready${telemetry.fps !== null ? ` (${Math.round(telemetry.fps)} FPS)` : ""}`
                 : `2D Stage (${telemetry.queuedCommandCount} queued)`}
             </span>
             {(telemetry.matchConnected || stageState.match.connecting) && (
@@ -955,7 +955,7 @@ export const UnityAuthoringEmbed = forwardRef<
                     {stageState.opponentHero.armor > 0
                       ? ` (+${stageState.opponentHero.armor} Armor)`
                       : ""}{" "}
-                    · {stageState.opponentHero.mana}/{stageState.opponentHero.maxMana} Mana
+                    , {stageState.opponentHero.mana}/{stageState.opponentHero.maxMana} Mana
                   </span>
                 </div>
                 {opponentMinions.length > 0 && (
@@ -1154,7 +1154,7 @@ export const UnityAuthoringEmbed = forwardRef<
                 <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
                   <span>
                     Friendly: <strong>{stageState.friendlyHero.name}</strong> (
-                    {stageState.friendlyHero.hp} HP · {stageState.friendlyHero.mana}/
+                    {stageState.friendlyHero.hp} HP, {stageState.friendlyHero.mana}/
                     {stageState.friendlyHero.maxMana} Mana)
                   </span>
                   <span style={{ color: "#fab982" }}>

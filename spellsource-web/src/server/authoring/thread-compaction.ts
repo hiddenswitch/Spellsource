@@ -1,0 +1,433 @@
+import { MessageList, type MastraDBMessage } from "@mastra/core/agent";
+import { summarizeConversation, type SummarizeModel } from "@mastra/memory";
+import type { ModelMessage, UIMessage } from "ai";
+import type {
+  GenerationContextJson,
+  ThreadCompactionCheckpoint,
+} from "../../lib/authoring-types";
+import { authoringMessageId } from "./message-id";
+
+/**
+ * Default high-water token budget for active (uncompacted) messages in an authoring thread
+ * before triggering a single Codex / Mastra Observational-Memory compaction step.
+ *
+ * Below `DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS`, zero historical messages or binary/image parts
+ * are modified, preserving 100% byte-identical prefixes for KV prompt caching across turns.
+ */
+export const DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS = 80_000;
+export const DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS = 20_000;
+const ESTIMATED_TOKENS_PER_VISION_IMAGE = 1_500;
+const CHARS_PER_TEXT_TOKEN = 3.8;
+
+const OBSERVER_BINARY_KEYS = new Set([
+  "base64Data",
+  "base64Png",
+  "pngBase64",
+  "asepriteBase64",
+  "bytesBase64",
+  "diffWebpBase64",
+  "beforeBase64",
+  "afterBase64",
+]);
+
+const AUTHORING_OBSERVER_INSTRUCTIONS = [
+  "Distill these earlier Spellsource Workshop authoring turns into concise, factual observations.",
+  "Preserve exact identifiers needed to continue seamlessly:",
+  "- Card keys (`minion_*`, `spell_*`, `weapon_*`, `hero_*`, `class_*`), names, stats, mana costs, and rules text decisions.",
+  "- Generated artwork badges (`A1..An`, `B1..Bn`), reference URLs, and pending vs published assignments.",
+  "- Sandbox Besprited `.aseprite` file paths, layer names, last known document revision numbers, Lua scripts, and visual edits completed.",
+  "- Custom Groovy/Java/AssemblyScript scripts, JUnit test results, `ParticleHierarchySpec` VFX details, and active playtest session/snapshot IDs.",
+  "- Explicit designer preferences, constraints, and unresolved follow-ups.",
+].join("\n");
+
+function estimateStructuredTokens(value: unknown, depth = 0): number {
+  if (depth > 8 || value === null || value === undefined) return 0;
+  if (typeof value === "string") {
+    return Math.ceil(value.length / CHARS_PER_TEXT_TOKEN);
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return 2;
+  }
+  if (Array.isArray(value)) {
+    let sum = 2;
+    for (const item of value) sum += estimateStructuredTokens(item, depth + 1);
+    return sum;
+  }
+  if (typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    let sum = 4;
+    for (const [k, v] of Object.entries(rec)) {
+      sum += Math.ceil(k.length / CHARS_PER_TEXT_TOKEN);
+      if (k === "media" && Array.isArray(v)) {
+        // formatToolResultForModel converts `media` PNG entries into vision image blocks (~1,500 tokens each)
+        for (const item of v) {
+          if (item && typeof item === "object" && (item as { mimeType?: unknown }).mimeType === "image/png") {
+            sum += ESTIMATED_TOKENS_PER_VISION_IMAGE;
+          } else {
+            sum += estimateStructuredTokens(item, depth + 1);
+          }
+        }
+        continue;
+      }
+      sum += estimateStructuredTokens(v, depth + 1);
+    }
+    return sum;
+  }
+  return 0;
+}
+
+export function estimateUIMessageTokens(message: UIMessage): number {
+  let tokens = 8;
+  for (const part of message.parts ?? []) {
+    if (!part || typeof part !== "object") continue;
+    const rec = part as Record<string, unknown>;
+    if (rec.type === "text" && typeof rec.text === "string") {
+      tokens += Math.ceil(rec.text.length / CHARS_PER_TEXT_TOKEN);
+    } else if (rec.type === "file") {
+      const mediaType = typeof rec.mediaType === "string" ? rec.mediaType : "";
+      if (mediaType.startsWith("image/")) {
+        tokens += ESTIMATED_TOKENS_PER_VISION_IMAGE;
+      } else if (typeof rec.url === "string") {
+        tokens += Math.ceil(rec.url.length / CHARS_PER_TEXT_TOKEN);
+      }
+    } else if (rec.type === "reasoning") {
+      // Reasoning summaries are compact or omitted on historical turns
+      if (typeof rec.text === "string") {
+        tokens += Math.min(256, Math.ceil(rec.text.length / CHARS_PER_TEXT_TOKEN));
+      }
+    } else {
+      if ("toolName" in rec && typeof rec.toolName === "string") {
+        tokens += Math.ceil(rec.toolName.length / CHARS_PER_TEXT_TOKEN) + 12;
+      }
+      if ("input" in rec) tokens += estimateStructuredTokens(rec.input, 1);
+      if ("output" in rec) tokens += estimateStructuredTokens(rec.output, 1);
+      if ("errorText" in rec && typeof rec.errorText === "string") {
+        tokens += Math.ceil(rec.errorText.length / CHARS_PER_TEXT_TOKEN);
+      }
+    }
+  }
+  return tokens;
+}
+
+/**
+ * Scrubs raw base64 blobs ONLY inside the temporary copy passed to the compaction Observer
+ * (`summarizeConversation`) so the summarizer never overflows on multi-megabyte binary fields.
+ * Active thread messages sent to the main model are NEVER scrubbed per turn!
+ */
+function sanitizeValueForObserverOnly(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    if (
+      value.length > 512 &&
+      (/^(?:data:[^;]+;base64,)?[A-Za-z0-9+/=\s]+$/.test(value) ||
+        /(?:iVBORw0KGgo|\/9j\/|UklGR)[A-Za-z0-9+/=]{450,}/.test(value))
+    ) {
+      return `[binary:${value.length}chars]`;
+    }
+    return value.length > 4_000 ? `${value.slice(0, 4_000)}…` : value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 32).map((item) => sanitizeValueForObserverOnly(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (OBSERVER_BINARY_KEYS.has(k) && typeof v === "string" && v.length > 128) {
+        out[k] = `[binary:${v.length}chars]`;
+        continue;
+      }
+      out[k] = sanitizeValueForObserverOnly(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function toObserverMastraDbMessages(
+  messages: UIMessage[],
+  threadId: string,
+  userSub: string
+): MastraDBMessage[] {
+  const compactUi: UIMessage[] = messages.map((msg) => {
+    const textChunks: string[] = [];
+    for (const part of msg.parts ?? []) {
+      if (!part || typeof part !== "object") continue;
+      const rec = part as Record<string, unknown>;
+      if (rec.type === "text" && typeof rec.text === "string" && rec.text.trim()) {
+        textChunks.push(rec.text.trim());
+      } else if ("toolName" in rec && typeof rec.toolName === "string") {
+        const cleanIn = sanitizeValueForObserverOnly(rec.input ?? {});
+        const cleanOut =
+          "errorText" in rec && typeof rec.errorText === "string"
+            ? { error: rec.errorText }
+            : sanitizeValueForObserverOnly(rec.output ?? {});
+        textChunks.push(
+          `[Tool ${rec.toolName}] args=${JSON.stringify(cleanIn)} result=${JSON.stringify(cleanOut)}`
+        );
+      } else if (rec.type === "file") {
+        const filename = typeof rec.filename === "string" ? rec.filename : "attachment";
+        textChunks.push(`[Attached file: ${filename}]`);
+      }
+    }
+    return {
+      id: msg.id,
+      role: msg.role,
+      parts: [{ type: "text" as const, text: textChunks.join("\n") || "(empty)" }],
+    };
+  });
+
+  const list = new MessageList({ threadId, resourceId: userSub });
+  list.add(compactUi as unknown as Parameters<MessageList["add"]>[0], "memory");
+  return list.get.all.db();
+}
+
+function buildDeterministicFallbackSummary(messages: UIMessage[]): string {
+  const bullets: string[] = [];
+  for (const msg of messages) {
+    const pieces: string[] = [];
+    for (const part of msg.parts ?? []) {
+      if (!part || typeof part !== "object") continue;
+      const rec = part as Record<string, unknown>;
+      if (rec.type === "text" && typeof rec.text === "string" && rec.text.trim()) {
+        pieces.push(rec.text.trim().replace(/\s+/g, " ").slice(0, 260));
+      } else if ("toolName" in rec && typeof rec.toolName === "string") {
+        const outRec =
+          rec.output && typeof rec.output === "object"
+            ? (rec.output as Record<string, unknown>)
+            : undefined;
+        const summary =
+          typeof outRec?.summaryText === "string"
+            ? outRec.summaryText.slice(0, 200)
+            : typeof rec.errorText === "string"
+            ? `error: ${rec.errorText.slice(0, 140)}`
+            : "ok";
+        pieces.push(`${rec.toolName}(${summary})`);
+      }
+    }
+    if (pieces.length > 0) {
+      bullets.push(`- [${msg.role}] ${pieces.join(" | ")}`);
+    }
+  }
+  return bullets.slice(-40).join("\n");
+}
+
+function matchesCheckpointBoundary(
+  message: UIMessage,
+  threadId: string,
+  compactedUpToMessageId: string
+): boolean {
+  if (!message.id || !compactedUpToMessageId) return false;
+  if (message.id === compactedUpToMessageId) return true;
+  return authoringMessageId(threadId, message.id) === compactedUpToMessageId;
+}
+
+function canonicalPersistedMessageId(message: UIMessage, threadId: string): string {
+  // Assistant rows saved by chat.ts already have UUID `row.id`; client user messages map via `authoringMessageId`.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(message.id)) {
+    return message.id;
+  }
+  return authoringMessageId(threadId, message.id);
+}
+
+export function isContextLengthOverflowError(error: unknown): boolean {
+  const msg = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? "");
+  return /context_length_exceeded|maximum context length|prompt is too long|input.*too long|exceeds the context window|token limit/i.test(
+    msg
+  );
+}
+
+export interface PrepareThreadWindowOptions {
+  messages: UIMessage[];
+  threadId: string;
+  userSub: string;
+  generationContext: GenerationContextJson;
+  model: SummarizeModel;
+  maxActiveTokens?: number;
+  targetRetainedTokens?: number;
+  forceCompact?: boolean;
+  summarizeFn?: typeof summarizeConversation;
+  onCheckpointPersisted?: (nextContext: GenerationContextJson) => Promise<void>;
+  abortSignal?: AbortSignal;
+}
+
+export interface PreparedThreadWindowResult {
+  /** Verbatim suffix of UIMessages after the compaction boundary (untouched for KV prompt caching!). */
+  activeMessages: UIMessage[];
+  /** Distilled observations covering everything up to `checkpoint.compactedUpToMessageId`, if compacted. */
+  observations?: string;
+  checkpoint?: ThreadCompactionCheckpoint;
+  compactedThisTurn: boolean;
+  compactedMessageCount: number;
+  estimatedActiveTokens: number;
+  summarizerUsage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+  };
+}
+
+/**
+ * Manages thread context window via Codex / Mastra Observational-Memory cache-boundary compaction:
+ * - Below `maxActiveTokens`: zero historical messages or base64 parts are mutated, keeping the
+ *   prompt prefix 100% byte-identical turn after turn for full KV cache hits.
+ * - Above `maxActiveTokens` (or when `forceCompact` triggers on overflow recovery): compacts the
+ *   older prefix once via `@mastra/memory`'s `summarizeConversation()`, appends to the thread's
+ *   durable `observations` log, and advances `compactedUpToMessageId` monotonically.
+ */
+export async function prepareCachePreservingThreadWindow(
+  options: PrepareThreadWindowOptions
+): Promise<PreparedThreadWindowResult> {
+  const maxActiveTokens = options.maxActiveTokens ?? DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS;
+  const targetRetainedTokens =
+    options.targetRetainedTokens ??
+    Math.min(DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS, Math.floor(maxActiveTokens * 0.3));
+
+  const existingCheckpoint = options.generationContext.compaction;
+  let startIdx = 0;
+  if (existingCheckpoint?.compactedUpToMessageId) {
+    const foundIdx = options.messages.findIndex((m) =>
+      matchesCheckpointBoundary(m, options.threadId, existingCheckpoint.compactedUpToMessageId)
+    );
+    if (foundIdx >= 0 && foundIdx < options.messages.length - 1) {
+      startIdx = foundIdx + 1;
+    }
+  }
+
+  const activeSlice = options.messages.slice(startIdx);
+  const perMsgTokens = activeSlice.map(estimateUIMessageTokens);
+  const totalActiveTokens = perMsgTokens.reduce((a, b) => a + b, 0);
+
+  if (!options.forceCompact && totalActiveTokens <= maxActiveTokens) {
+    return {
+      activeMessages: activeSlice,
+      observations: existingCheckpoint?.observations || undefined,
+      checkpoint: existingCheckpoint,
+      compactedThisTurn: false,
+      compactedMessageCount: 0,
+      estimatedActiveTokens: totalActiveTokens,
+    };
+  }
+
+  // Need at least 2 messages in `activeSlice` so we can compact >= 1 older message while retaining the latest turn!
+  if (activeSlice.length < 2) {
+    return {
+      activeMessages: activeSlice,
+      observations: existingCheckpoint?.observations || undefined,
+      checkpoint: existingCheckpoint,
+      compactedThisTurn: false,
+      compactedMessageCount: 0,
+      estimatedActiveTokens: totalActiveTokens,
+    };
+  }
+
+  // Walk backwards from the end of `activeSlice`, always retaining at least the final message,
+  // and snapping `splitIdx` to a `role === "user"` turn boundary so user->assistant/tool pairs stay intact.
+  let retainedTokens = perMsgTokens[activeSlice.length - 1] ?? 0;
+  let splitIdx = activeSlice.length - 1;
+  for (let i = activeSlice.length - 2; i >= 1; i--) {
+    const nextTotal = retainedTokens + (perMsgTokens[i] ?? 0);
+    if (nextTotal > targetRetainedTokens) {
+      break;
+    }
+    retainedTokens = nextTotal;
+    splitIdx = i;
+  }
+  // Advance `splitIdx` forward to the nearest `user` turn start if we landed on an `assistant` message
+  while (splitIdx < activeSlice.length - 1 && activeSlice[splitIdx]?.role !== "user") {
+    retainedTokens -= perMsgTokens[splitIdx] ?? 0;
+    splitIdx++;
+  }
+  if (splitIdx <= 0) {
+    splitIdx = 1;
+  }
+
+  const toCompact = activeSlice.slice(0, splitIdx);
+  const retained = activeSlice.slice(splitIdx);
+  const boundaryMessage = toCompact[toCompact.length - 1]!;
+  const summarize = options.summarizeFn ?? summarizeConversation;
+
+  let newObservationBlock = "";
+  let summarizerUsage: { inputTokens?: number; outputTokens?: number } | undefined;
+  try {
+    const dbMessages = toObserverMastraDbMessages(toCompact, options.threadId, options.userSub);
+    const result = await summarize({
+      model: options.model,
+      messages: dbMessages,
+      threadId: options.threadId,
+      resourceId: options.userSub,
+      instructions: AUTHORING_OBSERVER_INSTRUCTIONS,
+      abortSignal: options.abortSignal,
+    });
+    newObservationBlock = result.summary?.trim() || buildDeterministicFallbackSummary(toCompact);
+    summarizerUsage = result.usage
+      ? {
+          inputTokens: result.usage.inputTokens,
+          outputTokens: result.usage.outputTokens,
+        }
+      : undefined;
+  } catch {
+    newObservationBlock = buildDeterministicFallbackSummary(toCompact);
+  }
+
+  const combinedObservations = existingCheckpoint?.observations
+    ? `${existingCheckpoint.observations}\n\n${newObservationBlock}`
+    : newObservationBlock;
+
+  // Bound accumulated observations if a thread compacts dozens of times over days
+  const boundedObservations =
+    combinedObservations.length > 36_000
+      ? `…${combinedObservations.slice(-34_000)}`
+      : combinedObservations;
+
+  const nextCheckpoint: ThreadCompactionCheckpoint = {
+    compactedUpToMessageId: canonicalPersistedMessageId(boundaryMessage, options.threadId),
+    observations: boundedObservations,
+    compactionCount: (existingCheckpoint?.compactionCount ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const nextGenContext: GenerationContextJson = {
+    ...options.generationContext,
+    compaction: nextCheckpoint,
+  };
+  await options.onCheckpointPersisted?.(nextGenContext);
+
+  const retainedEstimatedTokens =
+    retained.map(estimateUIMessageTokens).reduce((a, b) => a + b, 0) +
+    Math.ceil(boundedObservations.length / CHARS_PER_TEXT_TOKEN);
+
+  return {
+    activeMessages: retained,
+    observations: boundedObservations,
+    checkpoint: nextCheckpoint,
+    compactedThisTurn: true,
+    compactedMessageCount: toCompact.length,
+    estimatedActiveTokens: retainedEstimatedTokens,
+    summarizerUsage,
+  };
+}
+
+/**
+ * Prepends the immutable `[Compacted Thread Observations]` exchange at the front of `modelMessages`
+ * (never mutating `AUTHORING_SYSTEM_PROMPT`!) so both the static system+tools prefix AND the
+ * compacted thread prefix hit KV prompt cache on every subsequent turn.
+ */
+export function injectCompactedObservationsPrefix(
+  modelMessages: ModelMessage[],
+  observations: string | undefined
+): ModelMessage[] {
+  if (!observations || !observations.trim()) {
+    return modelMessages;
+  }
+  const prefix: ModelMessage[] = [
+    {
+      role: "user",
+      content: `[Compacted Thread Observations — Earlier Conversation History]\n${observations.trim()}`,
+    },
+    {
+      role: "assistant",
+      content:
+        "Understood. Continuing from the compacted thread observations and the recent conversation messages.",
+    },
+  ];
+  return [...prefix, ...modelMessages];
+}

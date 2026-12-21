@@ -30,3 +30,13 @@
 .typeMenu label:is(:hover,:focus-within){background:#383838}
 .typeMenu input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
 .typeMenu label svg{margin-inline-start:auto;width:15px;height:15px;flex:none}
+.headerActions{display:flex;align-items:center;gap:4px}
+.drawer .publishAllBtn,.drawer .publishItemBtn{padding:5px 10px;border-radius:7px;background:#2d5a3c;color:#f3faf5;font-size:12.5px;font-weight:500;white-space:nowrap}
+.drawer .publishAllBtn:hover:not(:disabled),.drawer .publishItemBtn:hover:not(:disabled){background:#38724b}
+.drawer .publishAllBtn:disabled,.drawer .publishItemBtn:disabled{opacity:.5;cursor:default}
+.drawer .publishItemBtn{background:#2c2c2c;color:#e8e8e8;font-weight:400}
+.drawer .publishItemBtn:hover:not(:disabled){background:#3d3d3d;color:#fff}
+.pendingRow{display:flex;align-items:center;gap:10px;padding:6px;border-radius:8px}
+.pendingRow:hover{background:#242424}
+.pendingInfo{flex:1;min-width:0}
+.pendingTitle{display:block;font-size:13.5px;color:#f0f0f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

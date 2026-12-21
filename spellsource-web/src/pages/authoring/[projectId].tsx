@@ -942,9 +942,9 @@ const AuthoringWorkspacePage: React.FC = () => {
                             }}
                           >
                             <div>
-                              <strong>Status: {sandboxReport.status}</strong> · Backend:{" "}
-                              <code>{sandboxReport.sandboxBackend}</code> ·{" "}
-                              {sandboxReport.durationMs}ms
+                              <strong>Status: {sandboxReport.status}</strong> (Backend:{" "}
+                              <code>{sandboxReport.sandboxBackend}</code>,{" "}
+                              {sandboxReport.durationMs}ms)
                             </div>
                             {sandboxReport.testAssertions.map((a, i) => (
                               <div

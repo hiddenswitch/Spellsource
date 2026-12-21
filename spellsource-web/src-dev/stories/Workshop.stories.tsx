@@ -129,10 +129,11 @@ export const ThinkingOpened: Story={...conversation("thinking"),play:async({canv
   await canvas.findByText("A 64 by 64 sprite needs one strong shape.");
 }};
 export const SearchingWhileThinking: Story={...conversation("searching"),play:async({canvasElement})=>{
-  await within(canvasElement).findByRole("button",{name:"Searching Spellsource…"});
+  await within(canvasElement).findByRole("button",{name:"Searching Spellsource"});
 }};
 export const PaintingASet: Story={...conversation("painting"),play:async({canvasElement})=>{
-  await within(canvasElement).findByText(/3 of 8 · 2m 1\ds/);
+  await within(canvasElement).findByText("3 of 8");
+  await within(canvasElement).findByText(/2m 1\ds/);
 }};
 export const ThoughtCollapsed: Story={...conversation("finished-thinking"),play:async({canvasElement})=>{
   await within(canvasElement).findByRole("button",{name:"Thought for 22 seconds"});

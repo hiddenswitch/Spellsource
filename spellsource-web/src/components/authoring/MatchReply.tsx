@@ -259,7 +259,15 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     const selection = scopeKey();
     let mounted = true;
     queueMicrotask(() => {
-      if (!mounted || activeSeat.current?.key === key || !receipt(reply)) return;
+      if (!mounted || activeSeat.current?.key === key) return;
+      if (reply.setup.kind === "effect") {
+        const curKind = activeSeat.current?.reply.setup.kind;
+        if (!activeSeat.current || curKind === "effect") {
+          void latestRequest.current(reply, "start");
+        }
+        return;
+      }
+      if (!receipt(reply)) return;
       const preferred = selected.current.get(selection) ?? stored(selection);
       // Older receipts predate the active-reply marker. Pick one reproducibly, once.
       if (preferred && preferred !== key) return;
@@ -371,7 +379,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   return <div className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
     <div ref={slot} />
     {!active && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
-      title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match · ${label}` : undefined}
+      title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match: ${label}` : undefined}
       onClick={() => void request(reply, token ? "resume" : "start")}>
       <IoPlayCircleOutline size={17} aria-hidden /> {waiting ? "Connecting…" : label}
     </button>}

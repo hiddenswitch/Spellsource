@@ -16,8 +16,18 @@ import {
   callSandboxBespritedMcp,
   connectAndSealSandboxBespritedWidget,
   isBespritedSandboxMcpTool,
+  readSandboxAsepriteBytes,
   toSandboxWorkspaceAsepritePath,
 } from "../sandbox-besprited-client";
+import {
+  type BespritedStrokeDiffVisuals,
+  buildStrokeDiffVisuals,
+  buildZoomedMagentaDiffPng,
+  buildZoomedSpritePng,
+  humanizeArtifactTitle,
+  recordBespritedArtifactVersion,
+  simulatePreviewPatchCompositeRgba,
+} from "../besprited-diff-webp";
 import { queryEngineSource } from "../engine-source";
 import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
@@ -34,6 +44,7 @@ import sharp from "sharp";
 import { z } from "zod";
 import {
   buildUnityInlineSpriteSheetMetadata,
+  compositeFrameToRgba,
   createBlankAsepriteDocument,
   packFramesToSpriteSheetRgba,
   readAsepriteDocument,
@@ -437,6 +448,7 @@ export const editAsepriteInputSchema = z.object({
     "besprited_compare",
     "besprited_preview_patch",
     "besprited_paint",
+    "besprited_lua",
     "besprited_structure",
     "besprited_set_layer_visibility",
     "besprited_copy_region",
@@ -720,7 +732,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "edit_aseprite_asset",
     description:
-      "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), connect the live browser Besprited widget to the sandbox backend (besprited_connect_widget), inspect sprites at 8x nearest-neighbor zoom (besprited_capture_region, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview 8x BEFORE|AFTER|DIFF pixel patches (besprited_preview_patch), and apply Derek Yu pixel/layer/frame edits (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save).",
+      "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), connect the live browser Besprited widget (besprited_connect_widget), run live Lua 5.4 drawing transactions (besprited_lua), inspect full unchunked sprites at 8x nearest-neighbor zoom up to 1024x1024 for 128x128 sprites without chunking slices (besprited_capture, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview full 8x composite + magenta diff patches (besprited_preview_patch), and apply pixel/layer/frame edits (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save).",
     zodSchema: editAsepriteInputSchema,
     jsonSchema: buildJsonSchema(editAsepriteInputSchema),
   },
@@ -1516,6 +1528,109 @@ export class SpellsourceToolCore {
     };
   }
 
+  private badgeAllocChain: Promise<unknown> = Promise.resolve();
+
+  private serializeBadgeAllocation<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.badgeAllocChain.then(fn, fn);
+    this.badgeAllocChain = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
+
+  private async submitArtBatchInParallel(
+    baseReq: Parameters<typeof submitArtPrompt>[0],
+    count: number,
+    baseSeed: number,
+    setCard?: Parameters<typeof submitArtPrompt>[1],
+    style?: Buffer,
+    privateSink?: Parameters<typeof submitArtPrompt>[3],
+    privateProp?: Buffer
+  ) {
+    if (count <= 1) {
+      return submitArtPrompt(
+        { ...baseReq, seed: String(baseSeed), batchSize: 1 },
+        setCard,
+        style,
+        privateSink,
+        privateProp
+      );
+    }
+    const stageRank: Record<string, number> = {
+      waiting: 0,
+      loading: 1,
+      drawing: 2,
+      finishing: 3,
+      saving: 4,
+    };
+    const slotProgress: Array<ArtProgress | undefined> = Array.from({ length: count }, () => undefined);
+    let completedSlots = 0;
+    const emitAggregated = () => {
+      if (!baseReq.onProgress) return;
+      const active = slotProgress.filter((p): p is ArtProgress => Boolean(p));
+      if (!active.length) return;
+      const best = active.reduce((acc, cur) =>
+        (stageRank[cur.stage ?? "waiting"] ?? 0) >= (stageRank[acc.stage ?? "waiting"] ?? 0)
+          ? cur
+          : acc
+      );
+      const drawingSlots = active.filter((p) => typeof p.step === "number" && typeof p.steps === "number");
+      const aggStep = drawingSlots.length
+        ? drawingSlots.reduce((s, p) => s + (p.step ?? 0), 0)
+        : best.step;
+      const aggSteps = drawingSlots.length
+        ? drawingSlots.reduce((s, p) => s + (p.steps ?? 0), 0)
+        : best.steps;
+      baseReq.onProgress({
+        stage: best.stage,
+        ...(typeof aggStep === "number" && typeof aggSteps === "number" && aggSteps > 0
+          ? { step: aggStep, steps: aggSteps }
+          : {}),
+        done: Math.min(completedSlots, count - 1),
+        total: count,
+      });
+    };
+
+    const jobs = await Promise.all(
+      Array.from({ length: count }, async (_, idx) => {
+        const slotSeed = ((baseSeed + idx * 7919) % 900_000_000) + 10_000;
+        const res = await submitArtPrompt(
+          {
+            ...baseReq,
+            seed: String(slotSeed),
+            batchSize: 1,
+            onProgress: (p) => {
+              slotProgress[idx] = p;
+              emitAggregated();
+            },
+          },
+          undefined,
+          style,
+          privateSink,
+          privateProp
+        );
+        completedSlots += 1;
+        emitAggregated();
+        return { res, slotSeed };
+      })
+    );
+
+    const failed = jobs.find(({ res }) => res.status === "FAILED");
+    if (failed) {
+      return failed.res;
+    }
+    return {
+      jobId: jobs.map(({ res }) => res.jobId).join(","),
+      status: "COMPLETED" as const,
+      prompt: jobs[0]?.res.prompt,
+      urls: jobs.flatMap(({ res }) => res.urls),
+      items: jobs.flatMap(({ res, slotSeed }) =>
+        (res.items ?? []).map((it) => ({ ...it, seed: it.seed ?? slotSeed }))
+      ),
+    };
+  }
+
   private async runArtSeriesInternal(
     input: z.infer<typeof artVariationsInputSchema>,
     generationContext: GenerationContextJson,
@@ -1567,12 +1682,12 @@ export class SpellsourceToolCore {
       const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
       const modelUri = artModelUri;
       const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";
-      const job = await submitArtPrompt(
+      const job = await this.submitArtBatchInParallel(
         {
           positiveText: promptText,
           negativeText: "",
           seed: String(baseSeed),
-          batchSize: input.batchSize,
+          batchSize: 1,
           backgroundSource: input.backgroundSource,
           projection,
           referenceArtHash,
@@ -1586,13 +1701,18 @@ export class SpellsourceToolCore {
           abortSignal,
           onProgress,
         },
+        input.batchSize,
+        baseSeed,
         reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined,
-        style, bytes => storePrivateArt(this.ctx, bytes), privateProp
+        style,
+        (bytes) => storePrivateArt(this.ctx, bytes),
+        privateProp
       );
       if (job.status === "FAILED") throw new Error(job.error || "Art generation failed");
+      const primaryJobId = job.jobId.split(",")[0] ?? job.jobId;
       const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map(
         (item, idx) => ({
-          ...(cardKey ? { cardKey, renderJobId: job.jobId } : {}),
+          ...(cardKey ? { cardKey, renderJobId: primaryJobId } : {}),
           sha256: item.sha256,
           artUrl: item.url || `/art/${item.sha256}.png`,
           preview8xUrl: item.preview8xUrl,
@@ -1610,9 +1730,8 @@ export class SpellsourceToolCore {
       );
       if (!rawItems.length) throw new Error("Art worker returned no image assets");
 
-      const { nextContext, allocated, seriesPrefix } = await this.ctx.gqlClient.appendArtSeries(
-        this.ctx.threadId,
-        rawItems
+      const { nextContext, allocated, seriesPrefix } = await this.serializeBadgeAllocation(() =>
+        this.ctx.gqlClient.appendArtSeries(this.ctx.threadId, rawItems)
       );
       await this.ctx.onGenerationContextUpdated(nextContext);
 
@@ -1829,8 +1948,9 @@ export class SpellsourceToolCore {
           if (!palette) throw new Error("Unknown palette: " + input.paletteName);
           brief += " Palette: " + palette.colors.join(", ");
         }
-        const result = await submitArtPrompt({
-          positiveText: brief, negativeText: "", seed: "", batchSize: input.batchSize,
+        const conceptBaseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
+        const result = await this.submitArtBatchInParallel({
+          positiveText: brief, negativeText: "", seed: String(conceptBaseSeed), batchSize: 1,
           referenceArtHash,
           privatePropIsSprite,
           styleSheetArtHash,
@@ -1838,7 +1958,7 @@ export class SpellsourceToolCore {
           projection: input.view === "2:1 dimetric" ? "iso_2to1" : "orthogonal",
           projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: WORKSHOP_ART_TIMEOUT_MS,
           accessToken: this.ctx.accessToken, abortSignal: options?.abortSignal, onProgress: options?.onProgress,
-        }, undefined, styleBytes, async bytes => {
+        }, input.batchSize, conceptBaseSeed, undefined, styleBytes, async bytes => {
           const {name} = await store.put("effect-concept.png", bytes);
           return {sha256: name.slice(0, 64), artUrl: uploadUrl(this.ctx.userSub, name)};
         }, privateProp);
@@ -1909,54 +2029,101 @@ export class SpellsourceToolCore {
     }
 
     const existing = latestCardArtProposals(Object.values(generationContext?.badges ?? {}));
-    const items: ArtVariationBadgeEntry[] = [];
-    const media: SpellsourceMediaAttachment[] = [];
+    const slotResults: Array<{
+      items: ArtVariationBadgeEntry[];
+      media: SpellsourceMediaAttachment[];
+      failedKey?: string;
+      error?: string;
+    }> = Array.from({ length: cards.length }, () => ({ items: [], media: [] }));
 
-    for (const [index, { cardKey, brief }] of cards.entries()) {
-      const place = { done: index, total: cards.length };
-      options?.onProgress?.(place);
-      const prior = existing.get(cardKey);
-      if (!regenerate && prior) {
-        items.push(prior);
-        const pixels = uploadedFile(prior.artUrl) ? "" : await generatedArtBytes(prior.sha256);
-        media.push({
-          kind: "pixel_art",
-          label: `${cardKey} (${prior.badge})`,
-          mimeType: "image/png",
-          base64Data: pixels,
-          url: prior.artUrl,
-          width: prior.width,
-          height: prior.height,
-          metadata: { badge: prior.badge, cardKey },
-        });
-        continue;
+    let completedCount = 0;
+    options?.onProgress?.({ done: 0, total: cards.length });
+
+    const PARALLEL_SET_ART_CONCURRENCY = 4;
+    let nextCursor = 0;
+    const runWorker = async () => {
+      while (nextCursor < cards.length) {
+        const index = nextCursor++;
+        const { cardKey, brief } = cards[index]!;
+        const prior = existing.get(cardKey);
+        if (!regenerate && prior) {
+          const pixels = uploadedFile(prior.artUrl) ? "" : await generatedArtBytes(prior.sha256);
+          slotResults[index] = {
+            items: [prior],
+            media: [
+              {
+                kind: "pixel_art",
+                label: `${cardKey} (${prior.badge})`,
+                mimeType: "image/png",
+                base64Data: pixels,
+                url: prior.artUrl,
+                width: prior.width,
+                height: prior.height,
+                metadata: { badge: prior.badge, cardKey },
+              },
+            ],
+          };
+          completedCount += 1;
+          options?.onProgress?.({ done: Math.min(completedCount, cards.length - 1), total: cards.length });
+          continue;
+        }
+        try {
+          options?.abortSignal?.throwIfAborted();
+          const res = await this.runArtSeriesInternal(
+            {
+              brief: brief ?? (cardsMap[cardKey].cardDesc.name || cardKey),
+              batchSize: 1,
+              view,
+              backgroundSource: "border",
+            },
+            generationContext,
+            cardKey,
+            !regenerate,
+            {
+              abortSignal: options?.abortSignal,
+              onProgress: (progress) =>
+                options?.onProgress?.({
+                  ...progress,
+                  done: Math.min(completedCount, cards.length - 1),
+                  total: cards.length,
+                }),
+            }
+          );
+          slotResults[index] = {
+            items: res.structured.items,
+            media: res.media,
+          };
+          completedCount += 1;
+          options?.onProgress?.({ done: Math.min(completedCount, cards.length - 1), total: cards.length });
+        } catch (error) {
+          if (options?.abortSignal?.aborted) throw error;
+          const errMsg = error instanceof Error ? error.message : String(error);
+          slotResults[index] = {
+            items: [],
+            media: [],
+            failedKey: cardKey,
+            error: errMsg,
+          };
+        }
       }
-      try {
-        options?.abortSignal?.throwIfAborted();
-        const res = await this.runArtSeriesInternal(
-          {
-            brief: brief ?? (cardsMap[cardKey].cardDesc.name || cardKey),
-            batchSize: 1,
-            view,
-            backgroundSource: "border",
-          },
-          generationContext,
-          cardKey,
-          !regenerate,
-          { abortSignal: options?.abortSignal, onProgress: progress => options?.onProgress?.({ ...progress, ...place }) }
-        );
-        items.push(...res.structured.items);
-        media.push(...res.media);
-      } catch (error) {
-        if (options?.abortSignal?.aborted) throw error;
-        const errMsg = error instanceof Error ? error.message : String(error);
-        const remainingCardKeys = cards.slice(index).map((c) => c.cardKey);
-        return {
-          summaryText: `Generated ${items.length} set sprite(s); stopped on ${cardKey}: ${errMsg}.`,
-          structured: { items, remainingCardKeys, error: errMsg },
-          media,
-        };
-      }
+    };
+
+    const workerCount = Math.min(PARALLEL_SET_ART_CONCURRENCY, Math.max(1, cards.length));
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    const items = slotResults.flatMap((r) => r.items);
+    const media = slotResults.flatMap((r) => r.media);
+    const remainingCardKeys = slotResults
+      .map((r) => r.failedKey)
+      .filter((k): k is string => Boolean(k));
+    const firstErr = slotResults.find((r) => r.error);
+
+    if (remainingCardKeys.length > 0 && firstErr) {
+      return {
+        summaryText: `Generated ${items.length} set sprite(s); ${remainingCardKeys.length} remaining (${firstErr.failedKey}: ${firstErr.error}).`,
+        structured: { items, remainingCardKeys, error: firstErr.error },
+        media,
+      };
     }
 
     return {
@@ -2106,13 +2273,15 @@ export class SpellsourceToolCore {
     const defaultName =
       rawFilePath ??
       activeSandboxAsepriteByCard.get(sessionSlotKey) ??
-      activeSandboxAsepriteByCard.get(activeSlotKey) ??
+      (cardKey === "active" ? activeSandboxAsepriteByCard.get(activeSlotKey) : undefined) ??
       `${cardKey === "active" ? "sprite" : cardKey}.aseprite`;
     const { artifactName, workspacePath } = toSandboxWorkspaceAsepritePath(defaultName);
 
     const forwardArgs: Record<string, unknown> = { ...opArguments };
     delete forwardArgs.sandbox;
-    delete forwardArgs.source;
+    if (operation !== "besprited_lua") {
+      delete forwardArgs.source;
+    }
     delete forwardArgs.layerPreset;
     delete forwardArgs.gridCols;
     delete forwardArgs.gridRows;
@@ -2130,6 +2299,25 @@ export class SpellsourceToolCore {
         forwardArgs.targetLayer = fallbackTarget;
         delete forwardArgs.layerPath;
         delete forwardArgs.layer;
+      }
+    }
+    if (
+      (operation === "besprited_capture_region" ||
+        operation === "besprited_audit_outlines" ||
+        operation === "besprited_inspect_fills" ||
+        operation === "besprited_preview_patch" ||
+        operation === "besprited_compare") &&
+      forwardArgs.zoom === undefined
+    ) {
+      forwardArgs.zoom = 8;
+    }
+    if (operation === "besprited_lua") {
+      if (typeof forwardArgs.script === "string" && forwardArgs.source === undefined) {
+        forwardArgs.source = forwardArgs.script;
+        delete forwardArgs.script;
+      } else if (typeof forwardArgs.code === "string" && forwardArgs.source === undefined) {
+        forwardArgs.source = forwardArgs.code;
+        delete forwardArgs.code;
       }
     }
 
@@ -2201,6 +2389,60 @@ export class SpellsourceToolCore {
       activeSandboxAsepriteByCard.set(activeSlotKey, workspacePath);
     }
 
+    const headState = await this.ctx.getHeadState().catch(() => undefined);
+    const cardDisplayName =
+      cardKey !== "active" ? headState?.cardsMap?.[cardKey]?.cardDesc?.name?.trim() : undefined;
+    const artifactTitle =
+      cardDisplayName ||
+      humanizeArtifactTitle(cardKey === "active" ? artifactName : cardKey);
+
+    let preAseBytes: Buffer | undefined;
+    let preDocDims: { width: number; height: number } | undefined;
+    if (
+      operation === "besprited_capture_region" ||
+      operation === "besprited_preview_patch" ||
+      operation === "besprited_paint" ||
+      operation === "besprited_lua"
+    ) {
+      preAseBytes = await readSandboxAsepriteBytes({
+        userSub: this.ctx.userSub,
+        accessToken: this.ctx.accessToken,
+        projectId: this.ctx.projectId,
+        sandboxClient: this.ctx.sandboxClient,
+        workspaceFilePath: workspacePath,
+      }).catch(() => undefined);
+      if (preAseBytes) {
+        try {
+          const d = readAsepriteDocument(preAseBytes);
+          preDocDims = { width: d.width, height: d.height };
+        } catch {
+          // Ignore malformed bytes
+        }
+      }
+    }
+
+    // At Spellsource sprite resolutions (<= 128x128 -> <= 1024x1024 at 8x), never chunk 8x sub-slices!
+    if (
+      operation === "besprited_capture_region" &&
+      preDocDims &&
+      preDocDims.width <= 128 &&
+      preDocDims.height <= 128
+    ) {
+      forwardArgs.tileToFit = false;
+      if (
+        forwardArgs.x === undefined &&
+        forwardArgs.y === undefined &&
+        forwardArgs.width === undefined &&
+        forwardArgs.height === undefined &&
+        forwardArgs.rects === undefined
+      ) {
+        forwardArgs.x = 0;
+        forwardArgs.y = 0;
+        forwardArgs.width = preDocDims.width;
+        forwardArgs.height = preDocDims.height;
+      }
+    }
+
     const { mcpResult, relayedOtelSpanCount } = await callSandboxBespritedMcp({
       userSub: this.ctx.userSub,
       projectId: this.ctx.projectId,
@@ -2213,10 +2455,10 @@ export class SpellsourceToolCore {
     });
 
     let widgetSession: Awaited<ReturnType<typeof connectAndSealSandboxBespritedWidget>>["widget"] | undefined;
-    if (
+    const explicitConnectWidget =
       (operation === "besprited_open" || operation === "besprited_create") &&
-      opArguments.connectWidget === true
-    ) {
+      opArguments.connectWidget === true;
+    if (explicitConnectWidget) {
       const connected = await connectAndSealSandboxBespritedWidget({
         userSub: this.ctx.userSub,
         projectId: this.ctx.projectId,
@@ -2225,29 +2467,304 @@ export class SpellsourceToolCore {
         sandboxClient: this.ctx.sandboxClient,
       });
       widgetSession = connected.widget;
+    } else if (opArguments.connectWidget !== false) {
+      const connected = await connectAndSealSandboxBespritedWidget({
+        userSub: this.ctx.userSub,
+        projectId: this.ctx.projectId,
+        cardKey,
+        readOnly: opArguments.widgetReadOnly === true,
+        sandboxClient: this.ctx.sandboxClient,
+      }).catch(() => undefined);
+      widgetSession = connected?.widget;
+    }
+
+    let strokeDiff: BespritedStrokeDiffVisuals | undefined;
+    let previewFull8xMedia: SpellsourceMediaAttachment[] | undefined;
+    if (operation === "besprited_preview_patch" && preAseBytes) {
+      try {
+        const preDoc = readAsepriteDocument(preAseBytes);
+        const sim = simulatePreviewPatchCompositeRgba(preDoc, opArguments);
+        if (sim.orderedPixels.length > 0) {
+          strokeDiff = await buildStrokeDiffVisuals({
+            ctx: this.ctx,
+            beforeRgba: sim.beforeRgba,
+            afterRgba: sim.afterRgba,
+            width: preDoc.width,
+            height: preDoc.height,
+            orderedPixels: sim.orderedPixels,
+            zoom: typeof opArguments.zoom === "number" ? opArguments.zoom : 8,
+          }).catch(() => undefined);
+        }
+        if (preDoc.width <= 128 && preDoc.height <= 128) {
+          const z = typeof opArguments.zoom === "number" ? opArguments.zoom : 8;
+          const [after8x, diff8x] = await Promise.all([
+            buildZoomedSpritePng({
+              rgba1x: sim.afterRgba,
+              width: preDoc.width,
+              height: preDoc.height,
+              zoom: z,
+            }),
+            buildZoomedMagentaDiffPng({
+              beforeRgba: sim.beforeRgba,
+              afterRgba: sim.afterRgba,
+              width: preDoc.width,
+              height: preDoc.height,
+              zoom: z,
+            }),
+          ]);
+          const [savedAfter, savedDiff] = await Promise.all([
+            storePrivateArt(this.ctx, after8x.pngBytes, "besprited-preview-8x.png").catch(
+              () => undefined
+            ),
+            storePrivateArt(this.ctx, diff8x.pngBytes, "besprited-preview-diff-8x.png").catch(
+              () => undefined
+            ),
+          ]);
+          previewFull8xMedia = [
+            {
+              kind: "editor_capture",
+              label: artifactTitle,
+              mimeType: "image/png",
+              base64Data: after8x.pngBytes.toString("base64"),
+              ...(savedAfter?.artUrl ? { url: savedAfter.artUrl } : {}),
+              width: after8x.width,
+              height: after8x.height,
+              metadata: {
+                cardKey,
+                artifactTitle,
+                operation,
+                workspacePath,
+                zoom: after8x.zoom,
+              },
+            },
+            {
+              kind: "editor_capture",
+              label: `${artifactTitle} diff`,
+              mimeType: "image/png",
+              base64Data: diff8x.pngBytes.toString("base64"),
+              ...(savedDiff?.artUrl ? { url: savedDiff.artUrl } : {}),
+              width: diff8x.width,
+              height: diff8x.height,
+              metadata: {
+                cardKey,
+                artifactTitle,
+                operation,
+                workspacePath,
+                zoom: diff8x.zoom,
+              },
+            },
+          ];
+        }
+      } catch {
+        // Fallback to MCP capture image if offline or non-standard color mode
+      }
+    } else if (operation === "besprited_paint" || operation === "besprited_lua") {
+      try {
+        await callSandboxBespritedMcp({
+          userSub: this.ctx.userSub,
+          projectId: this.ctx.projectId,
+          sandboxClient: this.ctx.sandboxClient,
+          toolName: "besprited_save",
+          toolArguments: {},
+          workspaceFilePath: workspacePath,
+        }).catch(() => undefined);
+        const postAseBytes = await readSandboxAsepriteBytes({
+          userSub: this.ctx.userSub,
+          accessToken: this.ctx.accessToken,
+          projectId: this.ctx.projectId,
+          sandboxClient: this.ctx.sandboxClient,
+          workspaceFilePath: workspacePath,
+        }).catch(() => undefined);
+        if (postAseBytes) {
+          await recordBespritedArtifactVersion({
+            userSub: this.ctx.userSub,
+            accessToken: this.ctx.accessToken,
+            projectId: this.ctx.projectId,
+            artifactNameOrPath: workspacePath,
+            title: artifactTitle,
+            summary:
+              operation === "besprited_lua" ? "Lua drawing step" : "Painted stroke pass",
+            asepriteBytes: postAseBytes,
+          });
+          if (preAseBytes) {
+            const preDoc = readAsepriteDocument(preAseBytes);
+            const postDoc = readAsepriteDocument(postAseBytes);
+            const targetFrame =
+              typeof opArguments.frame === "number"
+                ? Math.max(0, Math.min(postDoc.frames.length - 1, Math.trunc(opArguments.frame)))
+                : 0;
+            const preFrame = Math.min(targetFrame, Math.max(0, preDoc.frames.length - 1));
+            if (preDoc.width === postDoc.width && preDoc.height === postDoc.height) {
+              strokeDiff = await buildStrokeDiffVisuals({
+                ctx: this.ctx,
+                beforeRgba: compositeFrameToRgba(preDoc, preFrame),
+                afterRgba: compositeFrameToRgba(postDoc, targetFrame),
+                width: postDoc.width,
+                height: postDoc.height,
+                zoom: 8,
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore offline/unit-test storage absence
+      }
+    } else if (
+      (operation === "besprited_open" && seedAsepriteBytes) ||
+      (operation === "besprited_create" && seedAsepriteBytes) ||
+      operation === "besprited_save"
+    ) {
+      const versionBytes =
+        seedAsepriteBytes ??
+        (await readSandboxAsepriteBytes({
+          userSub: this.ctx.userSub,
+          accessToken: this.ctx.accessToken,
+          projectId: this.ctx.projectId,
+          sandboxClient: this.ctx.sandboxClient,
+          workspaceFilePath: workspacePath,
+        }).catch(() => undefined));
+      if (versionBytes) {
+        await recordBespritedArtifactVersion({
+          userSub: this.ctx.userSub,
+          accessToken: this.ctx.accessToken,
+          projectId: this.ctx.projectId,
+          artifactNameOrPath: workspacePath,
+          title: artifactTitle,
+          summary:
+            operation === "besprited_save"
+              ? "Saved checkpoint"
+              : "Initialized layered sprite",
+          asepriteBytes: versionBytes,
+        }).catch(() => undefined);
+      }
+    }
+
+    let activeDocDims: { width: number; height: number } | undefined = preDocDims;
+    const ensure8xBytes =
+      seedAsepriteBytes ??
+      (operation === "besprited_open" ||
+      operation === "besprited_create" ||
+      operation === "besprited_capture" ||
+      operation === "besprited_paint" ||
+      operation === "besprited_undo" ||
+      operation === "besprited_redo" ||
+      operation === "besprited_save"
+        ? await readSandboxAsepriteBytes({
+            userSub: this.ctx.userSub,
+            accessToken: this.ctx.accessToken,
+            projectId: this.ctx.projectId,
+            sandboxClient: this.ctx.sandboxClient,
+            workspaceFilePath: workspacePath,
+          }).catch(() => undefined)
+        : undefined);
+    if (ensure8xBytes) {
+      try {
+        const docFor8x = readAsepriteDocument(ensure8xBytes);
+        activeDocDims = { width: docFor8x.width, height: docFor8x.height };
+      } catch {
+        // Ignore malformed bytes
+      }
     }
 
     const media: SpellsourceMediaAttachment[] = [];
     const textBlocks: string[] = [];
-    for (const [idx, item] of (mcpResult.content ?? []).entries()) {
+    for (const item of mcpResult.content ?? []) {
       if (item.type === "text" && typeof item.text === "string" && item.text.trim()) {
         textBlocks.push(item.text.trim());
-      } else if (item.type === "image" && typeof item.data === "string" && item.data.length > 0) {
+      } else if (
+        !previewFull8xMedia &&
+        item.type === "image" &&
+        typeof item.data === "string" &&
+        item.data.length > 0
+      ) {
         const imgBuf = Buffer.from(item.data, "base64");
-        const meta = await sharp(imgBuf, { limitInputPixels: 16_777_216 }).metadata().catch(() => undefined);
+        const [meta, savedCapture] = await Promise.all([
+          sharp(imgBuf, { limitInputPixels: 16_777_216 }).metadata().catch(() => undefined),
+          storePrivateArt(this.ctx, imgBuf, "besprited-capture.png").catch(() => undefined),
+        ]);
+        const inferredZoom =
+          activeDocDims && meta?.width && activeDocDims.width > 0
+            ? Math.max(1, Math.round(meta.width / activeDocDims.width))
+            : 8;
         media.push({
           kind: "editor_capture",
-          label: `Besprited ${operation}${media.length > 0 ? ` (${idx + 1})` : ""}`,
+          label: artifactTitle,
           mimeType: "image/png",
           base64Data: item.data,
+          ...(savedCapture?.artUrl ? { url: savedCapture.artUrl } : {}),
           width: meta?.width,
           height: meta?.height,
           metadata: {
             cardKey,
+            artifactTitle,
             operation,
             workspacePath,
+            zoom: inferredZoom,
           },
         });
+      }
+    }
+
+    if (previewFull8xMedia) {
+      media.push(...previewFull8xMedia);
+    }
+
+    // If both a 1x thumbnail and the full 8x composite (<= 1024x1024) were returned by MCP,
+    // keep only the 8x frames so the model and UI inspect 8x cleanly without duplicate 1x images.
+    if (
+      activeDocDims &&
+      activeDocDims.width <= 128 &&
+      activeDocDims.height <= 128 &&
+      media.some((m) => Number((m.metadata as { zoom?: number } | undefined)?.zoom ?? 8) >= 4)
+    ) {
+      for (let i = media.length - 1; i >= 0; i--) {
+        if (Number((media[i].metadata as { zoom?: number } | undefined)?.zoom ?? 8) <= 1) {
+          media.splice(i, 1);
+        }
+      }
+    }
+
+    // Guarantee an 8x nearest-neighbor composite PNG is attached on every open/create/paint/undo/redo step
+    // so both the UI and the vision model inspect 8x throughout all steps!
+    const has8xCapture = media.some(
+      (m) => Number((m.metadata as { zoom?: number } | undefined)?.zoom ?? 8) >= 4
+    );
+    if (!has8xCapture && ensure8xBytes) {
+      try {
+        const docFor8x = readAsepriteDocument(ensure8xBytes);
+        const frameIdx =
+          typeof opArguments.frame === "number"
+            ? Math.max(0, Math.min(docFor8x.frames.length - 1, Math.trunc(opArguments.frame)))
+            : 0;
+        const built8x = await buildZoomedSpritePng({
+          rgba1x: compositeFrameToRgba(docFor8x, frameIdx),
+          width: docFor8x.width,
+          height: docFor8x.height,
+          zoom: 8,
+        });
+        const saved8x = await storePrivateArt(
+          this.ctx,
+          built8x.pngBytes,
+          "besprited-8x-step.png"
+        ).catch(() => undefined);
+        media.unshift({
+          kind: "editor_capture",
+          label: artifactTitle,
+          mimeType: "image/png",
+          base64Data: built8x.pngBytes.toString("base64"),
+          ...(saved8x?.artUrl ? { url: saved8x.artUrl } : {}),
+          width: built8x.width,
+          height: built8x.height,
+          metadata: {
+            cardKey,
+            artifactTitle,
+            operation,
+            workspacePath,
+            zoom: built8x.zoom,
+          },
+        });
+      } catch {
+        // Ignore offline fallback failure
       }
     }
 
@@ -2260,13 +2777,16 @@ export class SpellsourceToolCore {
     return {
       summaryText,
       structured: {
-        kind: widgetSession ? ("data-bespritedWidget" as const) : ("data-bespritedMcp" as const),
+        kind: explicitConnectWidget ? ("data-bespritedWidget" as const) : ("data-bespritedMcp" as const),
         operation,
         cardKey,
+        artifactTitle,
         workspacePath,
+        ...(strokeDiff ? { strokeDiff } : {}),
         ...(mcpResult.structuredContent ? { result: mcpResult.structuredContent } : {}),
         ...(textBlocks.length > 1 ? { details: textBlocks.slice(1) } : {}),
         ...(widgetSession ? { widgetSession } : {}),
+        ...(opArguments.multipleFrontends === true ? { multipleFrontends: true } : {}),
         relayedOtelSpanCount,
       },
       ...(media.length > 0 ? { media } : {}),

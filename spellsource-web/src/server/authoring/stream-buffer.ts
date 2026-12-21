@@ -33,6 +33,7 @@ export function allocateArtVariationBadges(
     ? {
         nextSeriesIndex: existing.nextSeriesIndex ?? 0,
         badges: { ...existing.badges },
+        ...(existing.compaction ? { compaction: existing.compaction } : {}),
       }
     : {
         nextSeriesIndex: 0,

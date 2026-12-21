@@ -2,12 +2,39 @@
 .image { display: block; width: auto; max-width: min(100%, 24rem); height: auto;
   /* Keep small pixel canvases on an integer grid, including when the chat column narrows. */
   width: min(100%, max(var(--pixel-width), round(down, min(100%, 24rem, var(--four-times)), var(--pixel-width)))); image-rendering: pixelated; }
+.image8x { display: block; width: auto; max-width: min(100%, 1024px); height: auto;
+  /* Visualize Besprited steps at crisp 8x nearest-neighbor scale up to full 1024x1024 (128x128 @ 8x) without slice chunking. */
+  width: min(100%, max(var(--pixel-width), round(down, min(100%, 1024px, var(--eight-times, var(--pixel-width))), var(--pixel-width)))); image-rendering: pixelated; }
 .painting { display: block; width: auto; max-width: min(100%, 32rem); max-height: 32rem; height: auto; border-radius: 8px; }
+.replyToolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-block: .3rem; }
+.replyToolbar button { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 4px 7px; color: #bcbcbc; background: transparent; border: 1px solid transparent; border-radius: 5px; font-size: 12.5px; cursor: pointer; }
+.replyToolbar button[aria-pressed="true"], .replyToolbar button:hover:not(:disabled), .replyToolbar button:focus-visible { color: #fff; background: #353535; border-color: #6d6d6d; }
+.replyToolbar button:disabled { opacity: .38; cursor: default; }
+.replyPager { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: auto; color: #bdbbc4; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.artworkGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(184px, 100%), 1fr)); gap: .75rem; align-items: start; width: 100%; }
+.artworkGrid .figure { margin: 0; }
+.artworkGrid .image, .artworkGrid .painting { max-width: 100%; max-height: 16rem; }
+.artworkGrid > figure:has(iframe) { grid-column: 1 / -1; }
+.badgeLabel { margin: 0 0 3px; color: #cfcfd6; font-size: 12px; font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding-top: 4px; }
 .figure .actions > button { display: inline-grid; position: relative; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--chat-muted, #bcbcbc); cursor: pointer; }
 .figure .actions > button:is(:hover,:focus-visible) { background: var(--chat-panel, #282828); color: #fff; }
 .actions > button svg { width: 16px; height: 16px; }
-.actions > button:is(:hover,:focus-visible)::after { z-index: 1; position: absolute; bottom: 100%; left: 0; content: attr(aria-label); white-space: nowrap; border-radius: 6px; padding: 3px 7px; background: #181818; color: #fff; font-size: 12px; pointer-events: none; }
+.actions > button:is(:hover,:focus-visible)::after { z-index: 2; position: absolute; bottom: 100%; left: 0; content: attr(aria-label); white-space: nowrap; border-radius: 6px; padding: 3px 7px; background: #181818; color: #fff; font-size: 12px; pointer-events: none; }
+.artifactName { margin: 0 0 4px; color: #e7e7e7; font-size: 13px; font-weight: 500; line-height: 1.35; }
+.imageToggle { display: inline-block; padding: 0; border: 0; background: transparent; cursor: pointer; max-width: 100%; }
+.imageToggle:focus-visible { outline: 2px solid #9ec4f0; outline-offset: 2px; border-radius: 4px; }
+.workspaceShell { margin: 6px 0 4px; width: 100%; }
+.workspaceIframe { display: block; width: 100%; height: min(62vh, 520px); min-height: 320px; border: 1px solid #343434; border-radius: 8px; background: #181818; }
+.workspaceIframe[data-chrome="full"] { height: min(76vh, 720px); min-height: 440px; }
+.historyStrip { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-width: min(100%, 26rem); padding: 6px 0; border-top: 1px solid #303030; font-size: 12.5px; color: #d4d4d4; }
+.historyRow { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.historyRow img { width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated; flex-shrink: 0; }
+.historyMeta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.historyMeta small { display: inline; margin-inline-start: 6px; color: #9a9a9a; font-size: 11.5px; }
+.historyRevertBtn { border: 0; border-radius: 6px; padding: 3px 8px; background: #2b2b2b; color: #eee; font-size: 12px; cursor: pointer; }
+.historyRevertBtn:hover:not(:disabled) { background: #3b3b3b; color: #fff; }
+.historyRevertBtn:disabled { opacity: .5; cursor: default; }
 .figure figcaption {
   box-sizing: border-box;
   max-width: min(100%, 70ch);

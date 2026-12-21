@@ -44,6 +44,7 @@ function atomicWriteBytes(filePath, bytes) {
 
 async function runDaemon() {
   fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+  fs.chmodSync(STATE_DIR, 0o700);
   fs.mkdirSync(ARTIFACTS_ROOT, { recursive: true });
   try {
     fs.unlinkSync(DAEMON_SOCK);

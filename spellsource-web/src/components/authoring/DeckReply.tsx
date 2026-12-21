@@ -125,7 +125,7 @@ function DeckReply({deck, initiallyOpen, tile}: {deck: ReplyDeck; initiallyOpen:
   return <details className={styles.deck} open={open} onToggle={e => setOpen(e.currentTarget.open)}
     onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setHovered(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setHovered(false); }}
     data-testid="multimedia-deck-card">
-    <summary><strong>{deck.name}</strong><small>{total} {total === 1 ? "card" : "cards"}{deck.heroClass && ` · ${deck.heroClass}`}</small>
+    <summary><strong>{deck.name}</strong><small>{total} {total === 1 ? "card" : "cards"}{deck.heroClass && ` (${deck.heroClass})`}</small>
       {!open && (hovered || tile) && faces.length > 0 && <span className={styles.deckDeckPreview}>{faces.map(r => <DeckPortrait key={r.cardId} card={r.card!} draft={r.draft} />)}</span>}
     </summary>
     {open && rows.length > 0 && <>

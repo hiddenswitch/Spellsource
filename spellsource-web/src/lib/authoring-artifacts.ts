@@ -18,6 +18,7 @@ export interface WorkshopArtifact {
   thumbnail?: string;
   fileUrl?: string;
   cardKey?: string;
+  filePath?: string;
 }
 
 type RecordValue = Record<string, unknown>;
@@ -28,7 +29,9 @@ function array(value: unknown): unknown[] { return Array.isArray(value) ? value 
 function label(value: unknown): string { return typeof value === "string" ? value.trim().slice(0, 120) : ""; }
 function thumbnail(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 2048) return;
-  if (/^\/art\/[a-f0-9]{64}\.png$/i.test(value) || value.startsWith("/api/authoring/uploads?")) return value;
+  if (/^\/art\/[a-f0-9]{64}\.(?:png|webp)$/i.test(value) || value.startsWith("/api/authoring/uploads?")) return value;
+  const aseMatch = value.match(/^\/art\/([a-f0-9]{64})\.(?:aseprite|ase)$/i);
+  if (aseMatch) return `/art/${aseMatch[1]}.webp`;
 }
 
 export function messageUploads(message: WorkshopSourceMessage): WorkshopArtifact[] {
@@ -60,10 +63,28 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
     const out = record(part.output ?? part.result);
     const data = {...out, ...record(out.structured)};
     if (data.status === "CONFLICT" || data.error) continue;
-    const add = (kind: WorkshopArtifact["kind"], key: string, title: string, src?: unknown, cardKey?: string) => {
+    const add = (
+      kind: WorkshopArtifact["kind"],
+      key: string,
+      title: string,
+      src?: unknown,
+      cardKey?: string,
+      filePath?: string
+    ) => {
       const id = JSON.stringify([message.projectId, kind, key]);
-      if (!results.has(id)) results.set(id, {id, kind, title, messageId:message.id || "", projectId: message.projectId,
-        threadId: message.threadId, toolCallId, thumbnail: thumbnail(src), cardKey});
+      if (!results.has(id))
+        results.set(id, {
+          id,
+          kind,
+          title,
+          messageId: message.id || "",
+          projectId: message.projectId,
+          threadId: message.threadId,
+          toolCallId,
+          thumbnail: thumbnail(src),
+          cardKey,
+          ...(filePath ? { filePath } : {}),
+        });
     };
     if (data.kind === "data-savedArtwork" && typeof data.url === "string" && thumbnail(data.url)) {
       add("Artwork",data.url,label(data.filename) || "Saved artwork",data.url);
@@ -108,6 +129,26 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
       for (const obj of array(data.palettes)) {
         const name = label(record(obj).name);
         if (name) add("Palette", name, name);
+      }
+    }
+    if (data.kind === "data-bespritedWidget" || data.kind === "data-bespritedMcp") {
+      const wsPath = label(data.workspacePath);
+      const card = label(data.cardKey);
+      const diffRec = record(data.strokeDiff);
+      const firstMedia = record(array(out.media ?? data.media)[0]);
+      const thumb =
+        thumbnail(diffRec.afterUrl) ||
+        thumbnail(diffRec.diffUrl) ||
+        thumbnail(firstMedia.url);
+      if (wsPath || thumb) {
+        add(
+          "Artwork",
+          wsPath || thumb || toolCallId,
+          label(data.artifactTitle) || card || "Sprite",
+          thumb,
+          card && card !== "active" ? card : undefined,
+          wsPath || undefined
+        );
       }
     }
     for (const [i, m] of array(out.media ?? data.media).entries()) {

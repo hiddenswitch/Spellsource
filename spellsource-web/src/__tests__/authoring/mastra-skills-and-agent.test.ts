@@ -376,12 +376,13 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     const drawing = await readDrawingExamples("besprited-drawing.md");
     expect(drawing.map(command => command.action)).toEqual([
       "besprited_open",
-      "besprited_capture_region",
+      "besprited_create",
+      "besprited_snapshot",
       "besprited_audit_outlines",
+      "besprited_inspect_fills",
+      "besprited_lua",
       "besprited_preview_patch",
       "besprited_paint",
-      "capture",
-      "paint",
     ]);
 
     const [edge] = await readDrawingExamples("besprited-dimetric.md");

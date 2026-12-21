@@ -376,9 +376,20 @@ export interface ArtVariationBadgeEntry {
   createdAt: string;
 }
 
+export interface ThreadCompactionCheckpoint {
+  /** Authoring message ID (inclusive) up to which earlier history has been compacted into `observations`. */
+  compactedUpToMessageId: string;
+  /** Append-only distilled observation log (Mastra Observational Memory / Codex compact boundary). */
+  observations: string;
+  /** Monotonic count of compaction passes applied to this thread. */
+  compactionCount: number;
+  updatedAt: string;
+}
+
 export interface GenerationContextJson {
   nextSeriesIndex: number;
   badges: Record<string, ArtVariationBadgeEntry>;
+  compaction?: ThreadCompactionCheckpoint;
 }
 
 export interface AuthoringStreamEventRecord {

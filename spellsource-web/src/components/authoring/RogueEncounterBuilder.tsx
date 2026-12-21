@@ -758,7 +758,7 @@ export const RogueEncounterBuilder: React.FC<RogueEncounterBuilderProps> = ({
             Rogue Run Boss Encounter &amp; Treasure Builder (`ROGUE_ENCOUNTER`)
           </strong>
           <div style={{ fontSize: 11, opacity: 0.75 }}>
-            Project `{projectId}` · Base Rev `{headRevisionId.slice(0, 8)}`
+            Project `{projectId}` (Base Rev `{headRevisionId.slice(0, 8)}`)
           </div>
         </div>
 
@@ -874,7 +874,7 @@ export const RogueEncounterBuilder: React.FC<RogueEncounterBuilderProps> = ({
             <option value="">-- Select Boss Hero --</option>
             {heroEntries.map((h) => (
               <option key={h.cardKey} value={h.cardKey}>
-                {h.cardDesc.name || h.cardKey} ({h.cardKey} · {h.cardDesc.baseHp ?? 30} HP)
+                {h.cardDesc.name || h.cardKey} ({h.cardKey}, {h.cardDesc.baseHp ?? 30} HP)
               </option>
             ))}
           </select>

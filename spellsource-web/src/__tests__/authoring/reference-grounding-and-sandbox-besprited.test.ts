@@ -351,6 +351,26 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
               },
             };
           }
+          if (tool === "besprited_lua") {
+            return {
+              ok: true,
+              result: {
+                structuredContent: {
+                  revision: 3,
+                  stdout: "Lua 5.4",
+                  changedPixels: 4,
+                  zoom: 8,
+                },
+                content: [
+                  { type: "text", text: "Composite 8×" },
+                  { type: "image", mimeType: "image/png", data: preview8xPng },
+                  { type: "text", text: "Changed composite pixels 8× (magenta)" },
+                  { type: "image", mimeType: "image/png", data: preview8xPng },
+                ],
+                _meta: { otelSpans },
+              },
+            };
+          }
           if (tool === "besprited_preview_patch") {
             return {
               ok: true,
@@ -545,11 +565,69 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
             operation: "besprited_redo",
             opArguments: {},
           });
+          const luaEdited = await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_lua",
+            opArguments: {
+              source:
+                "local im = app.activeImage; for x = 4, 7 do im:drawPixel(x, 3, Color(33, 33, 92, 255)) end; print(_VERSION)",
+              save: true,
+            },
+          });
+          expect(luaEdited.structured.kind).toBe("data-bespritedMcp");
+          expect(luaEdited.media?.length).toBeGreaterThanOrEqual(2);
+          expect(luaEdited.media![0].width).toBeGreaterThanOrEqual(128);
           await core.editAsepriteAsset({
             cardKey: "minion_brass_owl",
             operation: "besprited_save",
             opArguments: {},
           });
+
+          // Verify 128x128 sprites render in full at 1024x1024 (8x) across open, preview_patch, paint, and lua WITHOUT chunking 8x slices!
+          const created128 = await core.editAsepriteAsset({
+            cardKey: "minion_colossus_128",
+            operation: "besprited_create",
+            opArguments: {
+              width: 128,
+              height: 128,
+              frames: 1,
+              layerPreset: "derek_yu",
+              connectWidget: false,
+            },
+          });
+          expect(created128.media?.[0]?.width).toBe(1024);
+          expect(created128.media?.[0]?.height).toBe(1024);
+
+          const preview128 = await core.editAsepriteAsset({
+            cardKey: "minion_colossus_128",
+            operation: "besprited_preview_patch",
+            opArguments: {
+              layerPath: "Outline",
+              pixels: [
+                { x: 10, y: 10, rgba: [33, 33, 92, 255] },
+                { x: 11, y: 10, rgba: [33, 33, 92, 255] },
+              ],
+            },
+          });
+          // Full unchunked 1024x1024 composite + 1024x1024 magenta diff (NOT a tiny cropped slice!)
+          expect(preview128.media?.length).toBe(2);
+          expect(preview128.media![0].width).toBe(1024);
+          expect(preview128.media![0].height).toBe(1024);
+          expect(preview128.media![1].width).toBe(1024);
+          expect(preview128.media![1].height).toBe(1024);
+
+          const lua128 = await core.editAsepriteAsset({
+            cardKey: "minion_colossus_128",
+            operation: "besprited_lua",
+            opArguments: {
+              source:
+                "local im = app.activeImage; for x = 40, 88 do im:drawPixel(x, 64, Color(33, 33, 92, 255)) end",
+            },
+          });
+          expect(lua128.media![0].width).toBe(1024);
+          expect(lua128.media![0].height).toBe(1024);
+          expect(lua128.media![1].width).toBe(1024);
+          expect(lua128.media![1].height).toBe(1024);
         });
 
         rootSpan.end();

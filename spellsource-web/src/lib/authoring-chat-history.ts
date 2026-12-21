@@ -49,7 +49,7 @@ export function restoreAuthoringMessages(rows: SavedMessage[]): UIMessage<Author
     }
     const timed = Object.values(activity).some(entry => entry.startedAt);
     const metadata = { ...(timed && { activity }), ...(outcome && { outcome }) };
-    if (parts.length || outcome) {
+      if (parts.length || outcome) {
       messages.push({ id: row.id, role: row.role, parts, ...(Object.keys(metadata).length && { metadata }) });
     }
   }

@@ -8,10 +8,10 @@ export default function TestReply({ report }: { report: SandboxValidationReport 
     (result.errors ?? []).map(message => ({card, message}))
   );
   return <details open={report.status === "FAILED"} data-testid="multimedia-junit-assertions">
-    <summary>{status}{assertions.length > 0 && ` · ${passed}/${assertions.length}`}</summary>
+    <summary>{status}{assertions.length > 0 && ` (${passed}/${assertions.length})`}</summary>
     {assertions.length > 0 && <ul>{assertions.map((assertion, index) => <li key={index}>
-      <strong>{assertion.passed ? "Passed" : "Failed"}</strong> · {assertion.name}{assertion.message && ` — ${assertion.message}`}
+      <strong>{assertion.passed ? "Passed" : "Failed"}</strong> {assertion.name}{assertion.message && ` — ${assertion.message}`}
     </li>)}</ul>}
-    {errors.length > 0 && <ul>{errors.map(({card, message}, index) => <li key={index}><strong>{card}</strong> · {message}</li>)}</ul>}
+    {errors.length > 0 && <ul>{errors.map(({card, message}, index) => <li key={index}><strong>{card}</strong>: {message}</li>)}</ul>}
   </details>;
 }

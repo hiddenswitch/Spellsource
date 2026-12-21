@@ -190,7 +190,7 @@ SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 - For SPELL and HERO_POWER artwork call build_spell_vfx with the actual card key and choose its effect category, timing and colors. Generate sprite proposals for units, champions and items. Include cardKey for card-specific requests.
 - Generate card illustrations on a canvas at least 512x512 pixels. Preserve the native pixel grid and use colored edges without a solid black outline.
 - Use search_reference_art (or autoGroundReference: true on generate_card_art_variations) to automatically retrieve real-world visual grounding and canonical Spellsource pixel-art references and condition the art model on them.
-- Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, import generated art into a sandbox .aseprite file with zero token burn (besprited_open with connectWidget: true), inspect and refine pixels at 8x nearest-neighbor zoom via Besprited MCP (besprited_capture_region, besprited_audit_outlines, besprited_preview_patch, besprited_paint), edit 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
+- Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, import generated art into a sandbox .aseprite file with zero token burn (besprited_open with connectWidget: true), execute multi-step Lua 5.4 live-document drawing scripts (besprited_lua) or direct 1x1 MCP tools (besprited_capture, besprited_audit_outlines, besprited_inspect_fills, besprited_preview_patch, besprited_paint, besprited_undo) while inspecting the full unchunked 8x nearest-neighbor sprite (up to 1024x1024 for 128x128 sprites—never chunk 8x sub-slices at our sprite resolution) and magenta diff PNGs after every step, edit 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
 - Use run_comfy_workflow for concept art, picture edits and unusual image pipelines, after inspect_comfy shows the nodes and models. Finished pixel art always comes from PixelArtFixSprite. Use a concept picture as the reference for a sprite when the designer wants both.
 - Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
 - Use manage_collection_decks_and_invites to publish custom cards, build or import 30-card constructed decks (cardIds or community multiline deckList), and generate scannable PvP match invite QR code PNGs.
@@ -294,6 +294,32 @@ export function computePromptPrefixSha256(core?: SpellsourceToolCore): string {
   return createHash("sha256").update(serializeCanonicalPromptPrefix(core), "utf8").digest("hex");
 }
 
+const NON_VISION_JSON_BINARY_KEYS = new Set([
+  "asepriteBase64",
+  "base64Png",
+  "bytesBase64",
+  "pngBase64",
+]);
+
+function elideJsonBinaryStringsDeterministically(value: unknown, depth = 0): unknown {
+  if (depth > 10 || value === null || value === undefined) return value;
+  if (Array.isArray(value)) {
+    return value.map((v) => elideJsonBinaryStringsDeterministically(v, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (NON_VISION_JSON_BINARY_KEYS.has(k) && typeof v === "string" && v.length > 256) {
+        out[k] = `[inline-binary:${v.length}chars]`;
+      } else {
+        out[k] = elideJsonBinaryStringsDeterministically(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 export function formatToolResultForModel(argument: unknown) {
   // The AI SDK passes a tool-call envelope. Mastra also invokes this hook with the raw result.
   const output = argument && typeof argument === "object" && "output" in argument
@@ -306,9 +332,10 @@ export function formatToolResultForModel(argument: unknown) {
     media?: SpellsourceMediaAttachment[];
   };
   const { media, ...restWithoutMedia } = obj;
+  const cleanRest = elideJsonBinaryStringsDeterministically(restWithoutMedia);
   const textPayload = obj.summaryText
-    ? `${obj.summaryText}\n${canonicalJsonStringify(restWithoutMedia)}`
-    : canonicalJsonStringify(restWithoutMedia);
+    ? `${obj.summaryText}\n${canonicalJsonStringify(cleanRest)}`
+    : canonicalJsonStringify(cleanRest);
 
   if (Array.isArray(media) && media.length > 0) {
     return {
@@ -346,10 +373,21 @@ function unwrapToolOutput<TStructured extends Record<string, unknown>>(
   };
 }
 
-/** Concept art can be several megapixels. The model reviews it at 1024 pixels. */
+/**
+ * Native Spellsource sprites (<= 128x128) scale by 8x nearest-neighbor up to 1024x1024 without chunking;
+ * multi-megapixel concept art resizes inside 1024x1024.
+ */
 async function modelSizedPng(bytes: Buffer): Promise<Buffer> {
-  const {width = 0, height = 0} = await sharp(bytes).metadata();
-  return Math.max(width, height) <= 1024 ? bytes : sharp(bytes).resize({width: 1024, height: 1024, fit: "inside"}).png().toBuffer();
+  const { width = 0, height = 0 } = await sharp(bytes).metadata();
+  if (width > 0 && height > 0 && width <= 128 && height <= 128) {
+    return sharp(bytes)
+      .resize({ width: width * 8, height: height * 8, kernel: sharp.kernel.nearest })
+      .png()
+      .toBuffer();
+  }
+  return Math.max(width, height) <= 1024
+    ? bytes
+    : sharp(bytes).resize({ width: 1024, height: 1024, fit: "inside" }).png().toBuffer();
 }
 
 /**
@@ -361,22 +399,65 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
 
   async function formatArtOutput(argument: unknown) {
     const output = argument && typeof argument === "object" && "output" in argument ? argument.output : argument;
-    if (!output || typeof output !== "object" || !ctx.accessToken) return formatToolResultForModel(argument);
-    const urls = [..."urls" in output && Array.isArray(output.urls) ? output.urls : [],
-      ..."items" in output && Array.isArray(output.items) ? output.items.map(item => item?.artUrl) : []];
-    const refs = urls.flatMap(url => {
-      const file = typeof url === "string" && uploadedFile(url);
-      return file && file.owner === ctx.userSub ? [file] : [];
-    });
-    if (!refs.length) return formatToolResultForModel(output);
-    const {userUploadStore} = await import("./user-files");
-    const store = userUploadStore(ctx.userSub, ctx.accessToken);
+    if (!output || typeof output !== "object") return formatToolResultForModel(argument);
+    const outRec = output as Record<string, unknown>;
+    const existingMedia = Array.isArray(outRec.media)
+      ? (outRec.media as SpellsourceMediaAttachment[]).filter(
+          (m) => m.mimeType === "image/png" && Boolean(m.base64Data)
+        )
+      : [];
+    const urls = [
+      ...("urls" in outRec && Array.isArray(outRec.urls) ? outRec.urls : []),
+      ...("items" in outRec && Array.isArray(outRec.items)
+        ? outRec.items.map((item: { artUrl?: unknown } | undefined) => item?.artUrl)
+        : []),
+    ];
+    const refs = ctx.accessToken
+      ? urls.flatMap((url) => {
+          const file = typeof url === "string" && uploadedFile(url);
+          return file && file.owner === ctx.userSub ? [file] : [];
+        })
+      : [];
+    if (!refs.length) {
+      if (existingMedia.length > 0 || !ctx.accessToken) {
+        return formatToolResultForModel(output);
+      }
+      const mediaRefs = Array.isArray(outRec.media)
+        ? (outRec.media as SpellsourceMediaAttachment[]).flatMap((m) => {
+            const file = typeof m.url === "string" && uploadedFile(m.url);
+            return file && file.owner === ctx.userSub ? [file] : [];
+          })
+        : [];
+      if (!mediaRefs.length) return formatToolResultForModel(output);
+      const { userUploadStore } = await import("./user-files");
+      const store = userUploadStore(ctx.userSub, ctx.accessToken);
+      try {
+        const media = await Promise.all(
+          mediaRefs.map(async (ref) => ({
+            mimeType: "image/png",
+            base64Data: (await modelSizedPng((await store.get(ref.name)).bytes)).toString("base64"),
+          }))
+        );
+        return formatToolResultForModel({ ...outRec, media });
+      } catch {
+        return formatToolResultForModel(output);
+      } finally {
+        store.close();
+      }
+    }
+    const { userUploadStore } = await import("./user-files");
+    const store = userUploadStore(ctx.userSub, ctx.accessToken!);
     try {
-      const media = await Promise.all(refs.map(async ref => ({
-        mimeType: "image/png", base64Data: (await modelSizedPng((await store.get(ref.name)).bytes)).toString("base64"),
-      })));
-      return formatToolResultForModel({...output, media});
-    } finally { store.close(); }
+      const media = await Promise.all(
+        refs.map(async (ref) => ({
+          mimeType: "image/png",
+          base64Data: (await modelSizedPng((await store.get(ref.name)).bytes)).toString("base64"),
+        }))
+      );
+      return formatToolResultForModel({ ...outRec, media });
+    } finally {
+      store.close();
+    }
   }
 
   async function formatArtifactOutput(argument: unknown) {

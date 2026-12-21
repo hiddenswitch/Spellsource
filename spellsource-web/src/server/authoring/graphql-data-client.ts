@@ -1389,6 +1389,7 @@ export class AuthoringGraphQLDataClient {
     title?: string;
     activeRevisionId?: string | null;
     activeSessionId?: string | null;
+    generationContextJson?: GenerationContextJson;
     isArchived?: boolean;
     touchUpdatedAt?: boolean;
   }): Promise<AuthoringChatThreadRecord> {
@@ -1399,6 +1400,9 @@ export class AuthoringGraphQLDataClient {
       if (params.title !== undefined) patch.title = params.title.trim() || "Card Design Thread";
       if (params.activeRevisionId !== undefined) patch.activeRevisionId = params.activeRevisionId;
       if (params.activeSessionId !== undefined) patch.activeSessionId = params.activeSessionId;
+      if (params.generationContextJson !== undefined) {
+        patch.generationContextJson = params.generationContextJson;
+      }
       if (params.isArchived !== undefined) patch.isArchived = params.isArchived;
 
       const data = await this.executeGraphQL<{
@@ -1438,6 +1442,9 @@ export class AuthoringGraphQLDataClient {
       if (params.title !== undefined) thread.title = params.title.trim() || "Card Design Thread";
       if (params.activeRevisionId !== undefined) thread.activeRevisionId = params.activeRevisionId;
       if (params.activeSessionId !== undefined) thread.activeSessionId = params.activeSessionId;
+      if (params.generationContextJson !== undefined) {
+        thread.generationContextJson = params.generationContextJson;
+      }
       if (params.isArchived !== undefined) thread.isArchived = params.isArchived;
       if (params.touchUpdatedAt !== false) {
         const latestMs = Math.max(

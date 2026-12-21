@@ -7,6 +7,7 @@ import navigation from "../../components/authoring/AuthoringNavigation.module.cs
 import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
 import {useConversationHistory} from "../../components/authoring/ConversationWorkspace";
+import {WORKSHOP_COMPOSER_PLACEHOLDER} from "../../components/authoring/ChatPane";
 import { signIn, useSession } from "next-auth/react";
 import studio from "../../components/authoring/Studio.module.css";
 import Seo from "../../components/seo";
@@ -88,7 +89,24 @@ const AuthoringHubPage: React.FC = () => {
             <button type="button" className={navigation.iconButton} aria-label={"Remove "+file.name} title="Remove file" disabled={creating}
               onClick={()=>setFiles(current=>current.filter((_,i)=>i!==index))}><FiX /></button>
           </span>)}
-          <textarea data-workshop-composer ref={composer} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Message Spellsource" aria-label="Message Spellsource" />
+          <textarea
+            data-workshop-composer
+            ref={composer}
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (status === "unauthenticated") {
+                  void signIn("keycloak");
+                } else {
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }
+            }}
+            placeholder={WORKSHOP_COMPOSER_PLACEHOLDER}
+            aria-label="Message Spellsource"
+          />
           <div className={navigation.composerActions}>
             {status==="authenticated" && <>
               <input hidden type="file" multiple ref={picker} accept={acceptedUploads.join(",")} onChange={e=>{
