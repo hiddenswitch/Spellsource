@@ -7,9 +7,12 @@ Distilled from Derek Yu’s [Pixel Art Tutorial: Basics](https://www.derekyu.com
 1. **Never trace, downscale, quantize, or threshold a generated concept image into production pixels.**
    - Concept images (from `search_reference_art`, `Ideogram 4` T2I via `run_comfy_workflow` `"ideogram-4"`, `Ideogram 4.6` ref+T2I edits via `"ideogram-4.6-edit"`, or `generate_card_art_variations`) and native `1x1` pixel art are separate mediums.
    - Use concept references to lock silhouette proportions, pose asymmetry, color ramps, and focal landmarks—or import a generated `-cv3` sprite (`source: "A1"`) only as a rough block-in whose outlines, fills, shading, and sel-out seams you actively clean on the native `1x1` grid.
-2. **Never use `2x2` strokes or dump naive geometric/Bezier/SDF rasterizations into MCP.**
-   - Subtracted or rasterized ellipses create doubled diagonal walls, tetromino clumps, and uneven thicknesses. Place every `1x1` run deliberately.
-3. **Never jump ahead to fills or shading while the `1px` outline still has jaggies, `2x2` L-corners, or T-junction clumps.**
+2. **Never draw ONLY an outer perimeter silhouette or fill a hull with horizontal `y`-band stripes.**
+   - An outer `[x1:x2]` scanline contour with an empty interior produces a flat potato blob, not a drawing. Stage 1 line art MUST include **both** the exterior silhouette **and** every primary interior structural line (head/hood opening, face/eyes/visor, held props & hands, neck/collar, shoulder & sleeve seams, coat lapels/belt, legs/boots).
+   - Never hide a usable generated `-cv3` sprite (`Generated base`) and rewrite the entire character from blind scanline integer spans unless explicitly asked for a scratch redraw; refine and sculpt the existing forms or build a complete articulated structural sketch first.
+   - Never use `2x2` strokes or dump naive geometric/Bezier/SDF rasterizations into MCP. Subtracted or rasterized ellipses create doubled diagonal walls, tetromino clumps, and uneven thicknesses. Place every `1x1` run deliberately.
+3. **Never jump ahead to fills or shading while the `1px` line drawing still lacks interior form structure or has jaggies, `2x2` L-corners, or T-junction clumps.**
+   - **Uncolored Line-Art Test**: Before painting a single fill pixel, view the uncolored `8x` line drawing alone — you must immediately recognize the character's pose, face/focal landmarks, held props, limbs, and garment boundaries (not just an empty outer potato contour).
 4. **Always check for human annotations first (`besprited_list_layers` + `besprited_review_notes`)** when editing an existing `.aseprite` document so circled notes on `"Notes"` are honored and never overwritten blindly.
 
 ---
@@ -65,17 +68,25 @@ Open an existing variation/card sprite or create a fresh layered canvas in the s
 
 ## The Ordered 6-Stage Dinky Diner Small-Pixel-Art Pipeline
 
-### Stage 1: Outlines First (`Outline` Layer — `1x1` Silhouette Construction)
-1. **Monotonic Curve Run-Length Easing**:
+### Stage 1: Structural Line Art First (`Outline` + `Interior outlines` — Complete Drawing, NOT Just Outer Perimeter)
+1. **Draw the Full Sketch — Exterior Contour AND Interior Form Boundaries**:
+   - A pixel-art outline pass is a **complete structural drawing**, never just a hollow outer boundary hull.
+   - Draw the exterior `#21215c` silhouette on `"Outline"` **and** draw every major internal form boundary on `"Interior outlines"` (or sketch all primary lines first, then move/recolor interior seams in Stage 5):
+     - Head/hood/helmet opening, brow, jaw, and face plane
+     - Focal landmarks & held props (eyes, binoculars/weapons/staves, hands gripping props, ears/horns)
+     - Neck, collar, shoulders, sleeves, cuffs, and arms separated clearly from the torso
+     - Coat lapels, tunic hem, belt/waist, straps, legs, knees, and boots
+   - **Pass the Uncolored Line-Art Test at `8x`**: Inspect the `8x` line drawing before any fills. If hiding fills leaves an unrecognizable outer blob, keep sketching interior structural forms until the drawing reads cleanly as black-and-white line art.
+2. **Monotonic Curve Run-Length Easing**:
    - Around any curve or arc, change pixel run lengths monotonically (`5 -> 3 -> 2 -> 1 -> 1 -> 2 -> 3 -> 5`).
    - Never invert run lengths mid-curve (e.g. `3 -> 1 -> 2 -> 1`), which creates an unmistakable jaggy bump.
-2. **Diagonal `1px` Corner Turns (Zero L-Elbows)**:
+3. **Diagonal `1px` Corner Turns (Zero L-Elbows)**:
    - Turn corners diagonally without filling the inside elbow pixel. If `(7,3)` steps to `(6,4)`, leave `(7,4)` to the interior fill/shade rather than forming a `2x2` ink block.
-3. **Projection Strides**:
+4. **Projection Strides**:
    - Use clean horizontal (`dy = 0`), vertical (`dx = 0`), or `2:1` dimetric (`2 across, 1 up/down`, `(x + 2*i, y ± i)`) runs for straight structural edges (see [besprited-dimetric.md](besprited-dimetric.md)).
-4. **Small-Sprite Economy**:
-   - At `32x32`–`64x64`, every pixel counts. Drop noisy interior divider ink lines (finger-gap black lines, tiny mouth outlines); use pupil-less `1x2` dark vertical eye bars (or `1px` dot + glint) and separate limbs from the torso with a `1px` negative-space gap or clear value contrast.
-   - Stop occluded background lines cleanly at the foreground silhouette instead of running two outlines parallel.
+5. **Small-Sprite Economy (Drop Micro-Clutter Only — Keep Structural Seams!)**:
+   - At `32x32`–`64x64`, omit only *micro-clutter* that turns muddy at `1x` (individual finger-gap lines on a 3px hand, individual teeth, tiny cloth weave); use pupil-less `1x2` dark vertical eye bars (or `1px` dot + glint).
+   - **Keep** primary anatomical and garment linework (hood opening, face/props, collar, sleeves/arms, coat opening/belt, boots), and stop occluded background lines cleanly at the foreground silhouette instead of running two outlines parallel.
 
 ### Stage 2: Fix Jaggies, `2x2` Doubles & T/X Junctions (`besprited_audit_outlines` + `besprited_probe_pixels`)
 Before painting fills, audit the outline mechanically and visually at `zoom: 8`:
@@ -97,9 +108,10 @@ Before painting fills, audit the outline mechanically and visually at `zoom: 8`:
 - **T/Y/X Junction Cleanup**: Where an interior seam meets the exterior `#21215c` perimeter, separate layers often form a `2x2` clump when composited together. Probe junction coordinates with `besprited_probe_pixels` (`points: [[x, y], ...]`) and **keep only ONE ink pixel at the shared elbow** by stopping the subordinate seam `1px` short or shifting its join by `1px`.
 - Walk every curve visually on the full unchunked `8x` composite PNG (`1024x1024` for `128x128` sprites, `512x512` for `64x64` sprites—never chunk `8x` scale sub-slices at Spellsource sprite resolutions) to catch `3-1-2` stair-step kinks that `2x2` clump detectors do not flag.
 
-### Stage 3: Flat Fills (`Fill` Layer + `besprited_inspect_fills`)
-1. **Extend Fills Completely Underneath Outlines**:
-   - Paint solid basecoats on `"Fill"` underneath `"Outline"` (and `"Interior outlines"`), extending adjoining material colors under shared interior seams so recoloring or toggling outlines never reveals transparent pinholes.
+### Stage 3: Region-Bounded Flat Fills (`Fill` Layer + `besprited_inspect_fills`)
+1. **Fill Distinct Anatomical & Material Regions (Never Crude `y`-Band Stripes!)**:
+   - Paint solid basecoats on `"Fill"` **by anatomical and garment region** bounded by your Stage 1 line drawing (hood/hat, face/skin, binoculars/prop metal & lenses, coat body, lapels/lining, sleeves, gloves, pants, boots)—never flood-fill an outer hull with horizontal `y`-threshold color stripes.
+   - Extend adjoining material basecoats underneath `"Outline"` and `"Interior outlines"` seams so recoloring or toggling outlines never reveals transparent pinholes.
 2. **Audit Fills for Pinholes & Orphan Specks**:
    ```json
    {
