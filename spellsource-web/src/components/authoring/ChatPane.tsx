@@ -652,18 +652,18 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
     if (busy) return;
     if (!row && (!text.trim() || files)) return;
     const sending = mode === "steer" || mode === "queue";
-    if (sending && !activeId) { setError("Waiting for the response to start. Try again in a moment."); return; }
     if (sending && (attempt.current?.text !== text || attempt.current.mode !== mode)) {
       attempt.current = {id: crypto.randomUUID(), mode, text};
     }
     const item = row ?? attempt.current!;
+    const streamId = activeResponse.getStreamId();
     setBusy(true);
     setError("");
     try {
       const res = await fetch(endpoint, {
         method: sending ? "POST" : "DELETE",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({threadId, ...(sending ? {...item, messageId: activeResponse.getStreamId()} : {id:item.id})}),
+        body: JSON.stringify({threadId, ...(sending ? {...item, ...(streamId ? {messageId: streamId} : {})} : {id:item.id})}),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error ?? "Could not update the queue."); return; }
@@ -692,12 +692,15 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
       }
     }}>
     {pending.length > 0 && <div className={studio.pendingMessages} aria-live="polite">
-      {pending.map(item => <div key={item.id} data-queue-id={item.id}>
-        <strong>{!running || item.messageId !== activeId ? "Paused" : item.mode === "steer" ? "Steering" : "Queued"}</strong>
-        <span title={item.text}>{item.text}</span>
-        {(!running || item.messageId !== activeId) && <button type="button" disabled={busy} onClick={() => void update("restore", item)}>Edit</button>}
-        <button type="button" aria-label="Remove message" disabled={busy} onClick={() => void update("remove", item)}><FiX /></button>
-      </div>)}
+      {pending.map(item => {
+        const active = running && (item.messageId === activeId || item.messageId === "");
+        return <div key={item.id} data-queue-id={item.id}>
+          <strong>{!active ? "Paused" : item.mode === "steer" ? "Steering" : "Queued"}</strong>
+          <span title={item.text}>{item.text}</span>
+          {!active && <button type="button" disabled={busy} onClick={() => void update("restore", item)}>Edit</button>}
+          <button type="button" aria-label="Remove message" disabled={busy} onClick={() => void update("remove", item)}><FiX /></button>
+        </div>;
+      })}
     </div>}
     {error && <div role="alert">{error}</div>}
     <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />

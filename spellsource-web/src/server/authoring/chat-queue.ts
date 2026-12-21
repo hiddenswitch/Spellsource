@@ -64,7 +64,7 @@ export class ChatQueue {
   add(messageId: string, item: FollowUp) {
     return this.change(messageId, state => {
       if (state.received.includes(item.id)) return;
-      if (!messageId || state.closed === messageId) throw new QueueError("The response has ended. Send your message again.");
+      if (messageId && state.closed === messageId) throw new QueueError("The response has ended. Send your message again.");
       if (state.pending.length >= 16) throw new QueueError("The queue is full. Remove a message first.");
       state.pending.push({...item, messageId});
       state.received = [...state.received.slice(-127), item.id];
@@ -79,9 +79,12 @@ export class ChatQueue {
     });
   }
 
-  takeSteers(messageId: string) {
+  takeSteers(messageId: string, options?: {unboundOnly?: boolean}) {
     return this.change(messageId, state => {
-      const ready = state.pending.filter(item => item.messageId === messageId && item.mode === "steer");
+      const ready = state.pending.filter(item =>
+        item.mode === "steer" &&
+        (options?.unboundOnly ? item.messageId === "" : item.messageId === messageId || item.messageId === "")
+      );
       state.pending = state.pending.filter(item => !ready.includes(item));
       return ready;
     });
@@ -91,7 +94,7 @@ export class ChatQueue {
    * responses retain their own pending entries until edited or removed. */
   nextTurn(messageId: string) {
     return this.change(messageId, state => {
-      const index = state.pending.findIndex(item => item.messageId === messageId);
+      const index = state.pending.findIndex(item => item.messageId === messageId || item.messageId === "");
       if (index >= 0) return state.pending.splice(index, 1)[0];
       state.closed = messageId;
       return undefined;
@@ -100,11 +103,12 @@ export class ChatQueue {
 }
 
 /** Mastra calls prepareStep once before generation and again after executing
- * the preceding step's tools. Add user input only at the latter boundary. */
+ * the preceding step's tools. Deliver pre-start unbound steers immediately on
+ * step 0 and bound steers at each tool boundary. */
 export function steeringStep(queue: ChatQueue, messageId: string, signal: AbortSignal, deliver: (item: FollowUp) => void) {
   return async ({stepNumber, messageList}: import("@mastra/core/processors").ProcessInputStepArgs) => {
-    if (!stepNumber || signal.aborted) return;
-    const ready = await queue.takeSteers(messageId);
+    if (signal.aborted) return;
+    const ready = await queue.takeSteers(messageId, {unboundOnly: !stepNumber});
     for (const item of ready) {
       messageList.add({role:"user", content:item.text}, "input");
       deliver(item);

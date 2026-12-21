@@ -39,5 +39,11 @@ it("defaults to steer, guards ownership and rejects malformed, stale, and unauth
     expect((await send("DELETE",{id:item.id})).body.pending).toEqual([]);
     await run.finish();
     expect((await send("POST",{...item,id:randomUUID()})).status).toBe(409);
+    // Omitting messageId queues an unbound steer immediately without waiting for the response to start
+    const preStart = {id:randomUUID(),text:"queue before start"};
+    const preStartRes = await send("POST", preStart);
+    expect(preStartRes.status).toBe(200);
+    expect(preStartRes.body.pending).toEqual([{...preStart, messageId:"", mode:"steer"}]);
+    expect((await send("DELETE",{id:preStart.id})).body.pending).toEqual([]);
   } finally {await run.finish();}
 });

@@ -96,3 +96,18 @@ it("restores steering as user input between assistant outputs after reload", asy
     {role:"assistant",content:[{text:"one"}]}, {role:"user",content:[{text:"input now"}]}, {role:"assistant",content:[{text:"two"}]},
   ]);
 });
+
+it("accepts unbound pre-start steers before a response ID exists and delivers them on step 0", async () => {
+  await queue.add("", item("early-steer"));
+  await queue.add("", item("early-queue", "queue"));
+  const delivered: FollowUp[] = [];
+  const added: unknown[] = [];
+  const step = steeringStep(queue, messageId, run.signal, entry => delivered.push(entry));
+  await step({
+    stepNumber: 0,
+    messageList: { add: (msg: unknown) => added.push(msg) },
+  } as unknown as import("@mastra/core/processors").ProcessInputStepArgs);
+  expect(delivered.map(e => e.id)).toEqual(["early-steer"]);
+  expect(added).toHaveLength(1);
+  expect((await queue.nextTurn(messageId))?.id).toBe("early-queue");
+});

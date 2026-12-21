@@ -8,7 +8,7 @@ import {parseNextApiJsonBody, requireAuthoringApiAuth} from "../../../server/aut
 const thread = z.object({threadId: z.string().min(1).max(128)});
 const remove = thread.extend({id: z.string().uuid()});
 const add = remove.extend({
-  messageId: z.string().min(1).max(128),
+  messageId: z.string().min(1).max(128).nullable().optional(),
   text: z.string().trim().min(1).max(16000),
   mode: z.enum(["steer", "queue"]).default("steer"),
 });
@@ -30,13 +30,28 @@ export default async function chatQueueHandler(req: NextApiRequest, res: NextApi
   const client = new AuthoringGraphQLDataClient({userSub: auth.userSub, accessToken: auth.accessToken});
   const queue = new ChatQueue(threadId, auth.userSub);
   try {
-    if ("messageId" in input.data) {
+    if (input.data.method === "POST") {
       const {id, messageId, mode, text} = input.data;
-      const row = (await client.getThreadMessages(threadId)).find(row => row.id === messageId);
-      if (!row || row.authorSub !== auth.userSub || row.role !== "assistant") {
-        return res.status(403).json({error:"You can only steer your own response."});
+      let targetMessageId = messageId ?? "";
+      if (targetMessageId) {
+        const row = (await client.getThreadMessages(threadId)).find(row => row.id === targetMessageId);
+        if (!row || row.authorSub !== auth.userSub || row.role !== "assistant") {
+          return res.status(403).json({error:"You can only steer your own response."});
+        }
+      } else {
+        if (!(await client.canReadThread(threadId))) return res.status(404).json({error:"Thread not found"});
+        const currentActiveId = await activeMessageId(threadId);
+        if (currentActiveId) {
+          const row = (await client.getThreadMessages(threadId)).find(row => row.id === currentActiveId);
+          if (row) {
+            if (row.authorSub !== auth.userSub || row.role !== "assistant") {
+              return res.status(403).json({error:"You can only steer your own response."});
+            }
+            targetMessageId = currentActiveId;
+          }
+        }
       }
-      await queue.add(messageId, {id, mode, text});
+      await queue.add(targetMessageId, {id, mode, text});
     } else {
       if (!(await client.canReadThread(threadId))) return res.status(404).json({error:"Thread not found"});
       if ("id" in input.data) await queue.remove(input.data.id);
