@@ -32,6 +32,7 @@ import {
   WORKSHOP_COMPOSER_PLACEHOLDER,
   scrollWorkshopViewportToBottom,
 } from "../../components/authoring/ChatPane";
+import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { toolActivity } from "../../lib/authoring-activity";
 import PendingChangesSidebar from "../../components/authoring/PendingChangesSidebar";
 import MatchReply, { MatchPlayerProvider } from "../../components/authoring/MatchReply";
@@ -1134,5 +1135,101 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     } finally {
       global.fetch = origFetch;
     }
+  });
+
+  test("groupAssistantRenderBlocks batches A1..A3 + B1..B2 across intervening thinking into one grid and preserves single-image badges like D1/C1", async () => {
+    const blocks = groupAssistantRenderBlocks([
+      { type: "reasoning", text: "Searching style references" },
+      {
+        type: "tool-call",
+        toolCallId: "tc-art-a",
+        toolName: "generate_card_art_variations",
+        args: { brief: "Alley Lookout" },
+        argsText: "{}",
+        result: {
+          structured: {
+            kind: "data-artGrid",
+            items: [
+              { badge: "A1", artUrl: "/art/a1.png", sha256: "a1", cardKey: "minion_alley_lookout" },
+              { badge: "A2", artUrl: "/art/a2.png", sha256: "a2", cardKey: "minion_alley_lookout" },
+              { badge: "A3", artUrl: "/art/a3.png", sha256: "a3", cardKey: "minion_alley_lookout" },
+            ],
+          },
+        },
+      },
+      { type: "reasoning", text: "Refining geometry" },
+      {
+        type: "tool-call",
+        toolCallId: "tc-ref",
+        toolName: "search_reference_art",
+        args: { query: "rogue" },
+        argsText: "{}",
+        result: { structured: { kind: "data-referenceArt", items: [] } },
+      },
+      {
+        type: "tool-call",
+        toolCallId: "tc-art-b",
+        toolName: "generate_card_art_variations",
+        args: { brief: "Alley Lookout slim" },
+        argsText: "{}",
+        result: {
+          structured: {
+            kind: "data-artGrid",
+            items: [
+              { badge: "B1", artUrl: "/art/b1.png", sha256: "b1", cardKey: "minion_alley_lookout" },
+              { badge: "B2", artUrl: "/art/b2.png", sha256: "b2", cardKey: "minion_alley_lookout" },
+            ],
+          },
+        },
+      },
+      { type: "reasoning", text: "Comparing batches" },
+      { type: "text", text: "Here are all five options." },
+    ] as unknown as readonly import("@assistant-ui/react").ThreadAssistantMessagePart[]);
+
+    expect(blocks.map((b) => b.type)).toEqual(["thinking", "art-batch", "part"]);
+    if (blocks[0].type !== "thinking" || blocks[1].type !== "art-batch") throw new Error("unexpected blocks");
+    expect(blocks[0].indices).toEqual([0, 2, 3, 5]);
+    expect(blocks[1].items.map((i) => i.title)).toEqual(["A1", "A2", "A3", "B1", "B2"]);
+
+    // Render single-image variation D1 and verify its badge label "D1" is shown
+    const singleBlocks = groupAssistantRenderBlocks([
+      {
+        type: "tool-call",
+        toolCallId: "tc-d1",
+        toolName: "generate_card_art_variations",
+        args: { brief: "Standing cleanup" },
+        argsText: "{}",
+        result: {
+          structured: {
+            kind: "data-artGrid",
+            items: [{ badge: "D1", artUrl: "/art/d1.png", sha256: "d1", cardKey: "minion_alley_lookout" }],
+          },
+        },
+      },
+      {
+        type: "tool-call",
+        toolCallId: "tc-c1",
+        toolName: "generate_card_art_variations",
+        args: { brief: "Crouching alternative" },
+        argsText: "{}",
+        result: {
+          structured: {
+            kind: "data-artGrid",
+            items: [{ badge: "C1", artUrl: "/art/c1.png", sha256: "c1", cardKey: "minion_alley_lookout" }],
+          },
+        },
+      },
+    ] as unknown as readonly import("@assistant-ui/react").ThreadAssistantMessagePart[]);
+
+    expect(singleBlocks).toHaveLength(1);
+    const firstSingle = singleBlocks[0];
+    if (firstSingle.type !== "art-batch") throw new Error("expected art-batch");
+    expect(firstSingle.items.map((i) => i.title)).toEqual(["D1", "C1"]);
+
+    await act(async () => {
+      root.render(<ArtworkResults items={firstSingle.items} />);
+    });
+    expect(container.textContent).toContain("D1");
+    expect(container.textContent).toContain("C1");
   });
 });

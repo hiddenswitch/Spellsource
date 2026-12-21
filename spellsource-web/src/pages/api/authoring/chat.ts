@@ -6,7 +6,8 @@ import {
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
 } from "../../../server/authoring/thread-compaction";
-import {ChatQueue, steeringStep} from "../../../server/authoring/chat-queue";
+import { AuthoringAgentController } from "../../../server/authoring/agent-controller";
+import { ChatQueue } from "../../../server/authoring/chat-queue";
 import {artworkConsentForTurn, reviewArtworkRequest} from "../../../server/authoring/artwork-consent";
 import {readWorkshopArtifact, readWorkshopArtifactInputSchema} from "../../../server/authoring/workshop-artifact-tools";
 import { prepareChatAttachments } from "../../../server/authoring/chat-attachments";
@@ -17,7 +18,6 @@ import {
   SpanStatusCode,
   trace as otelTrace,
 } from "@opentelemetry/api";
-import { toAISdkStream } from "@mastra/ai-sdk";
 import type { MastraLanguageModel, ToolsInput } from "@mastra/core/agent";
 import {
   convertToModelMessages,
@@ -293,85 +293,85 @@ export default async function authoringChatHandler(
           .catch(() => undefined);
       };
 
-      const windowed = await prepareCachePreservingThreadWindow({
-        messages: input,
+      const buildWindowedMessages = async (compact: boolean) => {
+        const windowed = await prepareCachePreservingThreadWindow({
+          messages: input,
+          threadId: thread.id,
+          userSub,
+          generationContext: headState.getGenerationContext(),
+          model: model as unknown as Parameters<typeof prepareCachePreservingThreadWindow>[0]["model"],
+          forceCompact: compact,
+          onCheckpointPersisted: persistCompaction,
+          abortSignal: response.signal,
+        });
+
+        if (windowed.compactedThisTurn) {
+          turnSpan.setAttribute("spellsource.compaction.triggered", true);
+          turnSpan.setAttribute("spellsource.compaction.compacted_messages", windowed.compactedMessageCount);
+          turnSpan.setAttribute(
+            "spellsource.compaction.count",
+            windowed.checkpoint?.compactionCount ?? 1
+          );
+          if (windowed.summarizerUsage) {
+            await quotaManager
+              .recordUsage(gqlClient, {
+                userSub,
+                projectId,
+                kind: "LLM_TURN",
+                modelOrQueue: choice.modelId,
+                promptTokens: windowed.summarizerUsage.inputTokens ?? 0,
+                completionTokens: windowed.summarizerUsage.outputTokens ?? 0,
+                cachedTokens: 0,
+              })
+              .catch(() => undefined);
+          }
+        }
+        turnSpan.setAttribute("spellsource.compaction.active_tokens_est", windowed.estimatedActiveTokens);
+
+        const converted = await convertToModelMessages(windowed.activeMessages, { tools });
+        const nextMessages = injectCompactedObservationsPrefix(converted, windowed.observations);
+        const latestProjectSummary = buildDeterministicProjectSummary(
+          project,
+          headState.getGenerationContext()
+        );
+        const user = nextMessages.findLast(msg => msg.role === "user");
+        if (user) {
+          const suffix = `\n\n[Active Project Summary]\n${latestProjectSummary}`;
+          if (typeof user.content === "string") user.content += suffix;
+          else user.content = [...user.content, {type: "text", text: suffix}];
+        }
+        return nextMessages;
+      };
+
+      const modelMessages = await buildWindowedMessages(forceCompact);
+      const controller = new AuthoringAgentController({
+        agent: authoringAgent,
+        queue,
         threadId: thread.id,
-        userSub,
-        generationContext: headState.getGenerationContext(),
-        model: model as unknown as Parameters<typeof prepareCachePreservingThreadWindow>[0]["model"],
-        forceCompact,
-        onCheckpointPersisted: persistCompaction,
-        abortSignal: response.signal,
+        messageId: assistantMessageId,
+        signal: response.signal,
+        deliver,
+        maxSteps: 32,
       });
 
-      if (windowed.compactedThisTurn) {
-        turnSpan.setAttribute("spellsource.compaction.triggered", true);
-        turnSpan.setAttribute("spellsource.compaction.compacted_messages", windowed.compactedMessageCount);
-        turnSpan.setAttribute(
-          "spellsource.compaction.count",
-          windowed.checkpoint?.compactionCount ?? 1
-        );
-        if (windowed.summarizerUsage) {
-          await quotaManager
-            .recordUsage(gqlClient, {
-              userSub,
-              projectId,
-              kind: "LLM_TURN",
-              modelOrQueue: choice.modelId,
-              promptTokens: windowed.summarizerUsage.inputTokens ?? 0,
-              completionTokens: windowed.summarizerUsage.outputTokens ?? 0,
-              cachedTokens: 0,
-            })
-            .catch(() => undefined);
-        }
-      }
-      turnSpan.setAttribute("spellsource.compaction.active_tokens_est", windowed.estimatedActiveTokens);
-
-      const converted = await convertToModelMessages(windowed.activeMessages, { tools });
-      const modelMessages = injectCompactedObservationsPrefix(converted, windowed.observations);
-      const latestProjectSummary = buildDeterministicProjectSummary(
-        project,
-        headState.getGenerationContext()
-      );
-      const user = modelMessages.findLast(msg => msg.role === "user");
-      if (user) {
-        const suffix = `\n\n[Active Project Summary]\n${latestProjectSummary}`;
-        if (typeof user.content === "string") user.content += suffix;
-        else user.content = [...user.content, {type: "text", text: suffix}];
-      }
-      let mastraStream;
-      try {
-        mastraStream = await authoringAgent.stream(
-          modelMessages as unknown as Parameters<typeof authoringAgent.stream>[0],
-          {
-            requestContext,
-            tracingOptions: {
-              metadata: turnAttributes,
-            },
-            prepareStep: steeringStep(queue, assistantMessageId, response.signal, deliver),
-            maxSteps: 32,
-            abortSignal: response.signal,
-            providerOptions: {
-              openai: {
-                ...providerOptions.openai,
-                reasoningEffort: "medium",
-                reasoningSummary: "concise",
-                truncation: "auto",
-              },
-            },
-          }
-        );
-      } catch (streamErr) {
-        if (!forceCompact && input.length >= 2 && isContextLengthOverflowError(streamErr)) {
-          return startTurn(input, true);
-        }
-        throw streamErr;
-      }
-
-      return toAISdkStream(mastraStream, {
-        from: "agent",
-        version: "v7",
-        sendReasoning: true,
+      return controller.stream({
+        modelMessages,
+        requestContext,
+        tracingOptions: {
+          metadata: turnAttributes,
+        },
+        providerOptions: {
+          openai: {
+            ...providerOptions.openai,
+            reasoningEffort: "medium",
+            reasoningSummary: "concise",
+            truncation: "auto",
+          },
+        },
+        onRetryCompaction: async (streamErr) => {
+          if (forceCompact || input.length < 2 || !isContextLengthOverflowError(streamErr)) return null;
+          return buildWindowedMessages(true);
+        },
         messageMetadata: ({ part }) => {
           if (part.type !== "finish") return undefined;
           usage = part.totalUsage;
@@ -383,7 +383,7 @@ export default async function authoringChatHandler(
             completionTokens: part.totalUsage?.outputTokens ?? 0,
           };
         },
-      }) as unknown as ReadableStream<UIMessageChunk>;
+      });
     };
     let stream: ReadableStream<UIMessageChunk>;
     try {

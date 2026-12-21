@@ -2527,6 +2527,73 @@ export class SpellsourceToolCore {
 
     let effectiveTool: BespritedSandboxMcpToolName = operation;
 
+    if (operation === "besprited_structure") {
+      const normalizedKind = String(forwardArgs.kind ?? "").trim().toLowerCase().replace(/_/g, "-");
+      if (
+        normalizedKind === "flip-horizontal" ||
+        normalizedKind === "mirror-horizontal" ||
+        normalizedKind === "flip-vertical" ||
+        normalizedKind === "mirror-vertical"
+      ) {
+        const flipHorizontal = normalizedKind.includes("horizontal");
+        const targetLayer =
+          typeof forwardArgs.layerPath === "string"
+            ? forwardArgs.layerPath
+            : typeof forwardArgs.layer === "string"
+            ? forwardArgs.layer
+            : "";
+        const targetFrame =
+          typeof forwardArgs.frame === "number" ? Math.max(0, Math.trunc(forwardArgs.frame)) : 0;
+        const expectedRevision =
+          typeof forwardArgs.expectedRevision === "number" ? forwardArgs.expectedRevision : undefined;
+        effectiveTool = "besprited_lua";
+        for (const k of Object.keys(forwardArgs)) delete forwardArgs[k];
+        forwardArgs.frame = targetFrame;
+        if (expectedRevision !== undefined) forwardArgs.expectedRevision = expectedRevision;
+        forwardArgs.params = {
+          axis: flipHorizontal ? "horizontal" : "vertical",
+          layerName: targetLayer,
+        };
+        forwardArgs.source = [
+          "local s = app.activeSprite",
+          "local p = app.params",
+          "local frameIdx = (app.activeFrame and app.activeFrame.frameNumber) or 1",
+          "local function walk(layers, out)",
+          "  for _, l in ipairs(layers) do",
+          "    if l.isGroup then walk(l.layers, out)",
+          "    elseif (p.layerName ~= '' and l.name == p.layerName) or (p.layerName == '' and l.isVisible) then table.insert(out, l) end",
+          "  end",
+          "end",
+          "local targets = {}",
+          "walk(s.layers, targets)",
+          "if #targets == 0 then error('No matching image layer found to flip: ' .. tostring(p.layerName)) end",
+          "local flipped = 0",
+          "for _, l in ipairs(targets) do",
+          "  local cel = l:cel(frameIdx)",
+          "  if cel and cel.image then",
+          "    local src = cel.image",
+          "    local w, h = src.width, src.height",
+          "    local dst = Image(w, h, src.colorMode)",
+          "    for y = 0, h - 1 do",
+          "      for x = 0, w - 1 do",
+          "        local dx = (p.axis == 'horizontal') and (w - 1 - x) or x",
+          "        local dy = (p.axis == 'vertical') and (h - 1 - y) or y",
+          "        dst:drawPixel(dx, dy, src:getPixel(x, y))",
+          "      end",
+          "    end",
+          "    local pos = cel.position",
+          "    local nx = (p.axis == 'horizontal') and (s.width - pos.x - w) or pos.x",
+          "    local ny = (p.axis == 'vertical') and (s.height - pos.y - h) or pos.y",
+          "    cel.image = dst",
+          "    cel.position = Point(nx, ny)",
+          "    flipped = flipped + 1",
+          "  end",
+          "end",
+          "print('flipped ' .. flipped .. ' cel(s) ' .. p.axis)",
+        ].join("\n");
+      }
+    }
+
     if (operation === "besprited_open") {
       const hasSource = typeof opArguments.source === "string" && opArguments.source.trim().length > 0;
       if (hasSource || !rawFilePath) {

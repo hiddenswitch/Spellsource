@@ -5,6 +5,7 @@ import {FiAlertCircle} from "@react-icons/all-files/fi/FiAlertCircle";
 import replyStyle from "./ToolReply.module.css";
 import inviteStyle from "./InviteReply.module.css";
 import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
+import {toolActivity} from "../../lib/authoring-activity";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtworkResults, type ArtworkReplyItem} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
@@ -232,6 +233,84 @@ async function copyTextSafe(text: string): Promise<boolean> {
     return false;
   }
   return false;
+}
+
+export function formatArtBadgeTitle(
+  badge: string | undefined,
+  cardKey: string | undefined,
+  showCardName: boolean
+): string | undefined {
+  const cleanBadge = badge?.trim();
+  if (!cleanBadge) return undefined;
+  if (showCardName && cardKey && cardKey !== "active") {
+    return `${cleanBadge} · ${humanizeArtifactTitle(cardKey)}`;
+  }
+  return cleanBadge;
+}
+
+/**
+ * Extracts completed, batchable user-facing ArtworkReplyItem entries from a
+ * generation tool result (`generate_card_art_variations`, `generate_card_set_art`,
+ * `run_comfy_workflow`) so multiple calls in one assistant turn can be batched
+ * together into a single grid without thinking/working steps splitting them up.
+ */
+export function extractBatchableArtReplyItems(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  rawResult: unknown
+): ArtworkReplyItem[] | null {
+  if (
+    toolName !== "generate_card_art_variations" &&
+    toolName !== "generate_card_set_art" &&
+    toolName !== "run_comfy_workflow"
+  ) {
+    return null;
+  }
+  if (toolActivity(toolName, args)) return null;
+  if (!rawResult || typeof rawResult !== "object") return null;
+  const result = rawResult as Record<string, unknown>;
+  const structured =
+    result.structured && typeof result.structured === "object"
+      ? (result.structured as Record<string, unknown>)
+      : null;
+  const content = structured ?? result;
+  if (typeof content.error === "string" || typeof result.error === "string") return null;
+
+  const rawItems = result.items ?? structured?.items;
+  const artItems = Array.isArray(rawItems) ? (rawItems as ArtVariationBadgeEntry[]) : [];
+  if (artItems.length > 0) {
+    const distinctCards = new Set(artItems.map((i) => i.cardKey).filter(Boolean)).size;
+    return artItems.map((item, idx) => ({
+      key: `${item.badge || "art"}-${item.sha256 || idx}`,
+      src: item.artUrl,
+      card: item.cardKey,
+      sha256: item.sha256,
+      title: formatArtBadgeTitle(item.badge, item.cardKey, distinctCards > 1),
+      alt:
+        (typeof args?.brief === "string" && args.brief) ||
+        item.cardKey ||
+        item.prompt ||
+        "Generated artwork",
+      prompt: item.prompt,
+    }));
+  }
+
+  if (content.kind === "data-comfyArt") {
+    const urls = Array.isArray(content.urls)
+      ? content.urls.filter((u): u is string => typeof u === "string")
+      : [];
+    const prompt = typeof content.prompt === "string" ? content.prompt : undefined;
+    if (urls.length > 0) {
+      return urls.map((src, i) => ({
+        key: `${src}-${i}`,
+        src,
+        alt: prompt || "Concept art",
+        prompt,
+        painted: true,
+      }));
+    }
+  }
+  return null;
 }
 
 export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
@@ -668,12 +747,13 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
     if (typeof saved?.error === "string") return <p role="alert">{saved.error}</p>;
     return typeof saved?.filename === "string" ? <p data-tool-call-id={toolCallId}>Saved {saved.filename}</p> : null;
   }
+  const distinctArtCards = new Set(artItems.map(item => item.cardKey).filter(Boolean)).size;
   const artReplyItems: ArtworkReplyItem[] = artItems.map(item => ({
     key: item.badge,
     src: item.artUrl,
     card: item.cardKey,
     sha256: item.sha256,
-    title: artItems.length > 1 ? (item.cardKey ? `${item.badge} — ${item.cardKey}` : item.badge) : undefined,
+    title: formatArtBadgeTitle(item.badge, item.cardKey, distinctArtCards > 1),
     alt: (typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork",
     prompt: item.prompt,
   }));

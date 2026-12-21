@@ -27,7 +27,6 @@ import {
   SimpleImageAttachmentAdapter,
   MessagePrimitive,
   ThreadPrimitive,
-  groupPartByType,
   makeAssistantToolUI,
   useAui,
   useAuiState,
@@ -40,7 +39,9 @@ import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} fr
 import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import { toolActivity } from "../../lib/authoring-activity";
+import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { activeResponseStorage, chatErrorMessage, chatStreamUrl, stopResponse } from "../../lib/authoring-chat-connection";
+import { ArtworkResults } from "./ArtworkReply";
 import { ResponseOutcome, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
@@ -812,14 +813,64 @@ function AutoScrollOnUserTurn() {
   }, [lastUserId]);
   return null;
 }
-const groupSteps = groupPartByType({reasoning: ["group-steps"]});
-/** Thoughts and behind-the-scenes tools form one group. Text and visible replies separate the groups. */
-const groupAssistantParts: typeof groupSteps = (part, context) =>
-  part.type === "tool-call"
-    ? toolActivity(part.toolName, part.args as Record<string, unknown> | undefined)
-      ? ["group-steps"]
-      : []
-    : groupSteps(part, context);
+function AssistantMessageContent() {
+  const content = useAuiState(state => state.message.content);
+  const blocks = useMemo(
+    () =>
+      groupAssistantRenderBlocks(
+        content as readonly import("@assistant-ui/react").ThreadAssistantMessagePart[]
+      ),
+    [content]
+  );
+  return (
+    <>
+      {blocks.map((block) => {
+        if (block.type === "thinking") {
+          return <ThinkingSteps key={block.key} indices={block.indices} />;
+        }
+        if (block.type === "art-batch") {
+          return (
+            <div key={block.key} data-tool-call-id={block.toolCallIds[0]}>
+              <ArtworkResults items={block.items} />
+            </div>
+          );
+        }
+        const { part } = block;
+        switch (part.type) {
+          case "data":
+            return part.name === "followUp" && isFollowUp(part.data) ? (
+              <div key={block.key} className={studio.followUp} data-follow-up-id={part.data.id}>
+                {part.data.text}
+              </div>
+            ) : null;
+          case "text":
+            return <AssistantText key={block.key} text={part.text} />;
+          case "tool-call": {
+            const toolStatus = part.isError
+              ? ({ type: "incomplete", reason: "error" } as const)
+              : part.result !== undefined
+              ? ({ type: "complete" } as const)
+              : ({ type: "running" } as const);
+            return (
+              <React.Fragment key={block.key}>
+                <UniversalMultimediaFallback
+                  toolName={part.toolName}
+                  toolCallId={part.toolCallId}
+                  args={part.args as Record<string, unknown>}
+                  result={part.result}
+                  status={toolStatus}
+                />
+                <ToolElapsed toolCallId={part.toolCallId} />
+              </React.Fragment>
+            );
+          }
+          default:
+            return null;
+        }
+      })}
+    </>
+  );
+}
 
 function AssistantText({text}: {text: string}) {
   const content = useAuiState(state => state.message.content);
@@ -889,22 +940,7 @@ const conversationMessageComponents = {
         fontSize: 15,
       }}
     >
-      <MessagePrimitive.GroupedParts groupBy={groupAssistantParts} indicator="never">
-        {({part}) => {
-          switch (part.type) {
-            case "data": return part.name === "followUp" && isFollowUp(part.data)
-              ? <div className={studio.followUp} data-follow-up-id={part.data.id}>{part.data.text}</div> : null;
-            case "group-steps": return <ThinkingSteps indices={part.indices} />;
-            case "text": return <AssistantText text={part.text} />;
-            case "tool-call": return <>
-              {part.toolUI ?? <UniversalMultimediaFallback toolName={part.toolName} toolCallId={part.toolCallId}
-                args={part.args as Record<string, unknown>} result={part.result} status={part.status} />}
-              <ToolElapsed toolCallId={part.toolCallId} />
-            </>;
-            default: return null;
-          }
-        }}
-      </MessagePrimitive.GroupedParts>
+      <AssistantMessageContent />
       <ArtworkApproval />
       <WaitingForResponse />
       <ResponseOutcome />

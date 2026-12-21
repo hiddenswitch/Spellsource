@@ -1,3 +1,4 @@
+import {EventEmitter} from "node:events";
 import type {FollowUp} from "../../lib/authoring-follow-up";
 import {activeMessageId, redis, runKey} from "./chat-runs";
 
@@ -8,8 +9,57 @@ interface State {
   closed?: string;
 }
 
-const shared = globalThis as typeof globalThis & {spellsourceQueues?: Map<string, string>};
+const shared = globalThis as typeof globalThis & {
+  spellsourceQueues?: Map<string, string>;
+  spellsourceSteerEvents?: EventEmitter;
+};
 const local = shared.spellsourceQueues ??= new Map<string, string>();
+const steerEvents = (shared.spellsourceSteerEvents ??= (() => {
+  const em = new EventEmitter();
+  em.setMaxListeners(200);
+  return em;
+})());
+
+export const steerChannel = (threadId: string) => "spellsource:chat-steer:" + threadId;
+
+export function notifyThreadSteer(threadId: string): void {
+  steerEvents.emit(threadId);
+  void redis()?.publish(steerChannel(threadId), "1").catch(() => undefined);
+}
+
+/**
+ * Subscribe to real-time steering notifications for `threadId` across both local
+ * process and multi-replica Redis pub/sub. Returns an idempotent unsubscribe handle.
+ */
+export function subscribeThreadSteers(threadId: string, onSteer: () => void): () => void {
+  let closed = false;
+  const handler = () => {
+    if (!closed) onSteer();
+  };
+  steerEvents.on(threadId, handler);
+
+  const baseClient = redis();
+  const sub = baseClient ? baseClient.duplicate() : null;
+  const channel = steerChannel(threadId);
+  if (sub) {
+    sub.on("error", () => undefined);
+    sub.on("message", (ch: string) => {
+      if (ch === channel) handler();
+    });
+    void sub.subscribe(channel).catch(() => undefined);
+  }
+
+  return () => {
+    if (closed) return;
+    closed = true;
+    steerEvents.off(threadId, handler);
+    if (sub) {
+      void sub.unsubscribe(channel).catch(() => undefined).finally(() => {
+        sub.disconnect();
+      });
+    }
+  };
+}
 
 export class QueueError extends Error {}
 
@@ -61,14 +111,19 @@ export class ChatQueue {
 
   async list() { return (await this.read()).state.pending; }
 
-  add(messageId: string, item: FollowUp) {
-    return this.change(messageId, state => {
+  async add(messageId: string, item: FollowUp) {
+    let added = false;
+    await this.change(messageId, state => {
       if (state.received.includes(item.id)) return;
       if (messageId && state.closed === messageId) throw new QueueError("The response has ended. Send your message again.");
       if (state.pending.length >= 16) throw new QueueError("The queue is full. Remove a message first.");
       state.pending.push({...item, messageId});
       state.received = [...state.received.slice(-127), item.id];
+      added = true;
     });
+    if (added && item.mode === "steer") {
+      notifyThreadSteer(this.threadId);
+    }
   }
 
   remove(id: string) {
