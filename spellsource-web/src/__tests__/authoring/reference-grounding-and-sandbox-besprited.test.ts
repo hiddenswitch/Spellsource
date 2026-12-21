@@ -783,6 +783,22 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       { x: 12, y: 12, rgba: [33, 33, 92, 255] },
     ]);
 
+    // Cross-batch same-layer deduplication (last batch wins, preventing worker "Duplicate pixel" errors)
+    const multiBatchArgs: Record<string, unknown> = {
+      zoom: 8,
+      batches: [
+        { layerPath: "Lookout Seams", rgba: [57, 65, 96, 255], pixels: [[22, 20], [23, 20], [24, 20]] },
+        { layerPath: "Lookout Seams", rgba: [106, 132, 154, 255], pixels: [[22, 20], [23, 20]] },
+        { layerPath: "Lookout Contour", rgba: [33, 33, 92, 255], pixels: [[22, 20]] },
+      ],
+    };
+    normalizeBespritedPaintOrPreviewArgs("besprited_preview_patch", multiBatchArgs);
+    expect(multiBatchArgs.batches).toEqual([
+      { layerPath: "Lookout Seams", rgba: [57, 65, 96, 255], pixels: [[24, 20]] },
+      { layerPath: "Lookout Seams", rgba: [106, 132, 154, 255], pixels: [[22, 20], [23, 20]] },
+      { layerPath: "Lookout Contour", rgba: [33, 33, 92, 255], pixels: [[22, 20]] },
+    ]);
+
     const doc = readAsepriteDocument(blank.asepriteBytes);
     const sim = simulatePreviewPatchCompositeRgba(doc, previewArgs);
     expect(sim.orderedPixels).toEqual([

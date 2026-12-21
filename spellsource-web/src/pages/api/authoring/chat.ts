@@ -349,7 +349,7 @@ export default async function authoringChatHandler(
               metadata: turnAttributes,
             },
             prepareStep: steeringStep(queue, assistantMessageId, response.signal, deliver),
-            maxSteps: 16,
+            maxSteps: 32,
             abortSignal: response.signal,
             providerOptions: {
               openai: {

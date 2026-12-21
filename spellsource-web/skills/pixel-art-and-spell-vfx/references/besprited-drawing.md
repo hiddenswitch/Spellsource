@@ -2,13 +2,16 @@
 
 Grounded in Derek Yu’s [Pixel Art Tutorial: Basics](https://www.derekyu.com/makegames/pixelart.html) & [Common Mistakes](https://www.derekyu.com/makegames/pixelart2.html) and Dinky Diner’s production `besprited-mcp` craft workflow.
 
-## 1. Choose the Right Mode First: Refine vs. Redraw
+## 1. Choose the Right Mode First: Fix Generated Art vs. Re-Generate vs. Draw From Scratch
 
-- **Refining an existing or generated sprite (`besprited_open`)**:
+- **Default — Surgically fix the generated `-cv3` sprite (`besprited_open`)**:
+  - Generated `-cv3` sprites almost always have stronger proportions, pose, and lighting than a hand-plotted scratch redraw. Start by opening the generated sprite (`source: "A1"`, `layerPreset: "derek_yu"`, `connectWidget: true`).
   - Check for human annotations first (`besprited_list_layers` + `besprited_review_notes`) so notes on `"Notes"` are honored and never overwritten.
-  - Keep `"Generated base"` visible. Inspect the full `8x` image and list the concrete defects (mushy eyes, jaggy shoulder arc, unreadable prop, muddy interior seam, stray off-palette pixels).
-  - Fix those specific regions cleanly on editable layers. **Do not hide a usable generated sprite and redraw a worse blob from scratch** unless the designer explicitly asks for a redesign or the base composition is unusable.
-- **Drawing a new or redesigned sprite (`besprited_create` or deliberate redraw)**:
+  - **Keep `"Generated base"` visible.** Inspect the full `8x` image and `1x` readability, list the exact local defects (mushy `1x2` eyes, jaggy shoulder arc, unreadable prop edge, uneven soles, stray off-palette noise, harsh interior ink), and apply **surgical `1x1` pixel edits directly on `"Generated base"` (or thin local override layers on top of it)** while preserving everything that already works.
+  - **Never hide `"Generated base"` and hand-plot a whole character from scratch on blank layers** unless the designer explicitly asks to draw from scratch.
+- **Major pose, angle, or style changes** (e.g., turning 3/4 left, changing a costume/prop silhouette, or pushing to a sharper angular style):
+  - Generate a fresh `-cv3` candidate first (`generate_card_art_variations` conditioned on `referenceBadge`/`referenceUrl`, or `ideogram-4.6-edit` → `flux3-pixel` via `run_comfy_workflow`), pick the strongest result, and then open *that* generated sprite in Besprited for surgical pixel polish.
+- **Drawing a brand-new small sprite from scratch (`besprited_create`, only when explicitly requested or for tiny icons/props)**:
   - Use a separate concept image (from `search_reference_art`, Ideogram 4, or Ideogram 4.6) to settle pose, silhouette, and prop placement if needed. **Never sample, trace, downscale, quantize, or threshold a concept image into production pixels.**
   - Draw the sprite in strict passes: complete monochrome line drawing -> clean jaggies & junctions -> region-bounded flat fills -> directional shading -> selective interior outlines (sel-out).
 

@@ -829,21 +829,25 @@ function sandboxAsepriteSessionKey(userSub: string, projectId: string, cardKey: 
   return `${userSub}::${projectId}::${cardKey}`;
 }
 
+function extractBespritedPixelCoordKey(px: unknown): string | null {
+  if (Array.isArray(px) && px.length >= 2) {
+    const x = Math.trunc(Number(px[0]));
+    const y = Math.trunc(Number(px[1]));
+    if (Number.isFinite(x) && Number.isFinite(y)) return `${x},${y}`;
+  } else if (px && typeof px === "object") {
+    const rec = px as Record<string, unknown>;
+    const x = Math.trunc(Number(rec.x));
+    const y = Math.trunc(Number(rec.y));
+    if (Number.isFinite(x) && Number.isFinite(y)) return `${x},${y}`;
+  }
+  return null;
+}
+
 function normalizeBespritedPixelList(rawPixels: unknown, rawRuns: unknown): unknown[] | undefined {
   const out: unknown[] = [];
   const seen = new Map<string, number>();
   const pushPixel = (px: unknown) => {
-    let key: string | null = null;
-    if (Array.isArray(px) && px.length >= 2) {
-      const x = Math.trunc(Number(px[0]));
-      const y = Math.trunc(Number(px[1]));
-      if (Number.isFinite(x) && Number.isFinite(y)) key = `${x},${y}`;
-    } else if (px && typeof px === "object") {
-      const rec = px as Record<string, unknown>;
-      const x = Math.trunc(Number(rec.x));
-      const y = Math.trunc(Number(rec.y));
-      if (Number.isFinite(x) && Number.isFinite(y)) key = `${x},${y}`;
-    }
+    const key = extractBespritedPixelCoordKey(px);
     if (key !== null) {
       const existing = seen.get(key);
       if (existing !== undefined) {
@@ -893,6 +897,51 @@ function normalizeBespritedPixelList(rawPixels: unknown, rawRuns: unknown): unkn
   return out.length > 0 ? out : Array.isArray(rawPixels) ? out : undefined;
 }
 
+function deduplicateBatchesAcrossLayers(
+  batches: unknown[],
+  fallbackLayer: unknown
+): unknown[] {
+  // Walk in reverse so later batches win (painter's order) when multiple color batches target the same layer.
+  const claimedByLayer = new Map<string, Set<string>>();
+  const dedupedReversed: unknown[] = [];
+  for (let i = batches.length - 1; i >= 0; i--) {
+    const entry = batches[i];
+    if (!entry || typeof entry !== "object") {
+      dedupedReversed.push(entry);
+      continue;
+    }
+    const rec = { ...(entry as Record<string, unknown>) };
+    if (!Array.isArray(rec.pixels)) {
+      dedupedReversed.push(rec);
+      continue;
+    }
+    const layerRef = rec.layerPath ?? rec.layer ?? fallbackLayer ?? "__active__";
+    const layerKey =
+      typeof layerRef === "string"
+        ? `path:${layerRef.trim().toLowerCase()}`
+        : `idx:${String(layerRef)}`;
+    let claimed = claimedByLayer.get(layerKey);
+    if (!claimed) {
+      claimed = new Set<string>();
+      claimedByLayer.set(layerKey, claimed);
+    }
+    const kept: unknown[] = [];
+    for (const px of rec.pixels) {
+      const coord = extractBespritedPixelCoordKey(px);
+      if (coord !== null) {
+        if (claimed.has(coord)) continue;
+        claimed.add(coord);
+      }
+      kept.push(px);
+    }
+    if (kept.length > 0) {
+      rec.pixels = kept;
+      dedupedReversed.push(rec);
+    }
+  }
+  return dedupedReversed.reverse();
+}
+
 export function normalizeBespritedPaintOrPreviewArgs(
   operation: "besprited_preview_patch" | "besprited_paint",
   args: Record<string, unknown>
@@ -911,12 +960,13 @@ export function normalizeBespritedPaintOrPreviewArgs(
     delete rec.zoom;
     return rec;
   };
+  const fallbackLayer = args.layerPath ?? args.layer;
   if (Array.isArray(args.edits) && !args.batches && !args.pixels && !args.variants) {
-    args.batches = args.edits.map(normalizeBatch);
+    args.batches = deduplicateBatchesAcrossLayers(args.edits.map(normalizeBatch), fallbackLayer);
     delete args.edits;
     delete args.rect;
   } else if (Array.isArray(args.batches)) {
-    args.batches = args.batches.map(normalizeBatch);
+    args.batches = deduplicateBatchesAcrossLayers(args.batches.map(normalizeBatch), fallbackLayer);
   } else if (Array.isArray(args.pixels) || Array.isArray(args.runs)) {
     const normalizedPixels = normalizeBespritedPixelList(args.pixels, args.runs);
     if (normalizedPixels) args.pixels = normalizedPixels;
