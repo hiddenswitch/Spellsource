@@ -3,7 +3,6 @@ import {
   BESPRITED_RELEASE_SHA256,
   BESPRITED_RELEASE_VERSION,
   normalizePaintPixels as mcpNormalizePaintPixels,
-  paintPixelSchema as mcpPaintPixelSchema,
   rgbaTupleSchema,
   type BespritedSaveKind,
   type RgbaTuple,
@@ -28,7 +27,10 @@ const durationMsSchema = z.number().int().min(1).max(65535);
 const layerNameSchema = z.string().trim().min(1).max(128);
 const tagNameSchema = z.string().trim().min(1).max(128);
 
-export const paintPixelSchema = mcpPaintPixelSchema.extend({
+export const paintPixelSchema = z.object({
+  x: index,
+  y: index,
+  rgba: rgbaTupleSchema,
   paletteIndex: paletteIdxSchema.optional(),
 });
 export type PaintPixel = z.infer<typeof paintPixelSchema>;
@@ -305,7 +307,12 @@ export function normalizePaintPixels(
       (entry as { paletteIndex?: unknown }).paletteIndex !== undefined
   );
   if (!hasPerEntryPalette) {
-    const basePixels = mcpNormalizePaintPixels(input, validatedDefault);
+    const basePixels = mcpNormalizePaintPixels(input, validatedDefault).map((p) => ({
+      x: p.x,
+      y: p.y,
+      rgba: p.rgba ?? defaultRgbaForPaletteIndex(p.paletteIndex),
+      ...(p.paletteIndex !== undefined ? { paletteIndex: p.paletteIndex } : {}),
+    }));
     return validatedPaletteIdx === undefined
       ? basePixels
       : basePixels.map((pixel, idx) => {
@@ -321,10 +328,15 @@ export function normalizePaintPixels(
 
   return input.map((entry) => {
     if (Array.isArray(entry)) {
-      const [base] = mcpNormalizePaintPixels([entry], validatedDefault);
+      const [rawBase] = mcpNormalizePaintPixels([entry], validatedDefault);
+      const base: PaintPixel = {
+        x: rawBase!.x,
+        y: rawBase!.y,
+        rgba: rawBase!.rgba ?? validatedDefault,
+      };
       return validatedPaletteIdx !== undefined
-        ? { ...base!, paletteIndex: validatedPaletteIdx }
-        : base!;
+        ? { ...base, paletteIndex: validatedPaletteIdx }
+        : base;
     }
     if (entry && typeof entry === "object") {
       const rec = entry as {

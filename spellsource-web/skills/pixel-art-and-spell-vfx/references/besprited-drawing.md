@@ -31,7 +31,101 @@ S.......    SSHMMSSS
 S.......    ..HMMS..
 ```
 
-## Apply one change and inspect it
+## Six-step grounded generation + sandbox Besprited `8x` loop
+
+When turning a visual brief into finished sprite or animation art (or fixing a generated variation), follow Dinky Diner's distilled Derek Yu + `8x` vision workflow:
+
+1. **Ground with reference art (`search_reference_art` or `autoGroundReference: true`)**:
+   - Retrieve real-world open-licensed substance references (Wikimedia Commons / Openverse) plus canonical Spellsource pixel-art style references so the generator and your own vision passes lock onto accurate silhouette proportions, anatomy, and material construction.
+2. **Generate starting pixel art (`generate_card_art_variations`)**:
+   - Condition on the retrieved reference (`autoGroundReference: true` or `referenceUrl`). Treat the best generated badge (e.g. `"A1"`) as a fast block-in starting point—not final shippable art until audited at `8x`.
+3. **Import into a sandbox `.aseprite` file with zero token burn + start Besprited backend + connect browser widget**:
+   - Call `edit_aseprite_asset` once with `operation: "besprited_open"` and `opArguments: { source: "A1", layerPreset: "derek_yu", connectWidget: true }` (add `gridCols`, `gridRows`, `frameDurationMs` when slicing an animation sheet).
+   - Server-side binary conversion writes `/workspace/artifacts/<cardKey>.aseprite` into the code execution sandbox with five Derek Yu layers (`"Generated base"`, `"Fill"`, `"Shading"`, `"Outline"`, and hidden `"Notes"` + 50-PPU foot pivot slice), starts `besprited-document-server` for that file, and connects the live `BespritedSharedWidget` in the browser chat (`besprited_connect_widget`).
+4. **Inspect at `8x` nearest-neighbor scale (`besprited_capture_region`)**:
+   - Vision models cannot reliably count 1px jaggies or doubled corners on a raw `64x64` PNG. `besprited_capture_region` defaults to `zoom: 8` (`512x512` crisp nearest-neighbor pixels for a `64x64` sprite) while keeping all `(x, y)` coordinates on the native `1x` pixel grid!
+   - Pair `besprited_capture_region` (`zoom: 8`) with `besprited_list_layers`, `besprited_audit_outlines` (automatically flags `2x2` solid corner blocks, unintended 1px pinholes, and isolated stray pixels!), `besprited_inspect_fills`, and `besprited_probe_pixels`.
+5. **Apply Derek Yu refinement passes (`besprited_preview_patch` -> `besprited_paint({ previewId })`)**:
+   - **Pass A — Lineart & Silhouette Cleanup (`Outline` / `Generated base`)**:
+     - Trim `2x2` L-corners so curves progress smoothly (`4 -> 2 -> 1 -> 1 -> 2 -> 4` run lengths, never `3 -> 1 -> 3` jaggies).
+     - Separate touching limbs, weapons, or props from the torso using a 1px negative-space gap or clear value jump.
+     - Keep `#21215c` (`[33, 33, 92, 255]`) on the outer 1px silhouette and use selective outlining (`sel-out` — darker material shadow rather than heavy dark ink) along interior seams.
+   - **Pass B — Value Clustering & Top-Left Plane Shading (`Fill` / `Shading`)**:
+     - Generated art often scatters 8–15 noisy micro-shades or concentric "pillow shading." Merge noisy shades into deliberate **3-step ramps** (highlight, midtone, shadow) per material, lit consistently from the **top-left**.
+     - Re-establish crisp 1–2px focal landmarks (pupil-less `1x2` vertical eye bars, weapon edge glints, buckle/gem speculars).
+   - **Pass C — Multi-Frame Animation (`besprited_structure` + `besprited_copy_region`)**:
+     - Keep every frame on the **fixed full canvas** (never tight-crop individual frames, which causes pivot/anchor drift!).
+     - Use `besprited_structure` (`kind: "insert-frame"` or `"duplicate-frame"`, `duration: 100`) and `besprited_copy_region` to carry invariant torso/prop masses across frames while animating follow-through and sub-pixel color shifts.
+6. **Preview at `8x`, Commit Atomically, and Save**:
+   - Always preview non-trivial pixel batches with `besprited_preview_patch` first: inspect the `8x` `BEFORE | AFTER | DIFF` sheet and verify `changedPixelCount` and `changedBounds`.
+   - Commit the verified preview with `besprited_paint` (`opArguments: { previewId }`) so both the sandbox `.aseprite` file and the designer's live browser widget update in real time. Revert any misstep immediately with `besprited_undo`, and persist checkpoints with `besprited_save`.
+
+```json
+{
+  "name": "edit_aseprite_asset",
+  "arguments": {
+    "cardKey": "minion_brass_owl",
+    "operation": "besprited_open",
+    "opArguments": {
+      "source": "A1",
+      "layerPreset": "derek_yu",
+      "connectWidget": true
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "edit_aseprite_asset",
+  "arguments": {
+    "cardKey": "minion_brass_owl",
+    "operation": "besprited_capture_region",
+    "opArguments": { "zoom": 8 }
+  }
+}
+```
+
+```json
+{
+  "name": "edit_aseprite_asset",
+  "arguments": {
+    "cardKey": "minion_brass_owl",
+    "operation": "besprited_audit_outlines",
+    "opArguments": { "targetLayer": "Generated base", "zoom": 8 }
+  }
+}
+```
+
+```json
+{
+  "name": "edit_aseprite_asset",
+  "arguments": {
+    "cardKey": "minion_brass_owl",
+    "operation": "besprited_preview_patch",
+    "opArguments": {
+      "layerPath": "Outline",
+      "pixels": [
+        { "x": 14, "y": 9, "rgba": [33, 33, 92, 255] },
+        { "x": 15, "y": 9, "rgba": [0, 0, 0, 0] }
+      ]
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "edit_aseprite_asset",
+  "arguments": {
+    "cardKey": "minion_brass_owl",
+    "operation": "besprited_paint",
+    "opArguments": { "previewId": "<previewId-from-besprited_preview_patch>" }
+  }
+}
+```
+
+## Legacy live viewport fallback
 
 Use the signed MCP connection for the target project with its artwork open in Besprited. The examples below are `tools/call` parameters. With a single open document, start with a capture.
 

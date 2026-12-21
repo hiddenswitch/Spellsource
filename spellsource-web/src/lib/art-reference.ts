@@ -2,6 +2,7 @@ import sharp from "sharp";
 import type { ArtReference } from "./art-prompt";
 
 export const MAX_SPRITE_REFERENCE_DIMENSION = 512;
+export const AUTO_SPRITE_UPSCALE_MAX_DIMENSION = 192;
 export const DEFAULT_MAX_REFERENCE_DIMENSION = 2048;
 
 export async function formatComfyReferenceDataUrl(
@@ -9,6 +10,7 @@ export async function formatComfyReferenceDataUrl(
   options: {
     sprite?: boolean;
     matteRole?: ArtReference["role"];
+    matteHexOverride?: string;
     requireSpriteDimensions?: boolean;
     maxReferenceDimension?: number;
     limitInputPixels?: number;
@@ -40,13 +42,20 @@ export async function formatComfyReferenceDataUrl(
     Boolean(options.sprite) &&
     effectiveWidth <= MAX_SPRITE_REFERENCE_DIMENSION &&
     effectiveHeight <= MAX_SPRITE_REFERENCE_DIMENSION;
-  const matteHex = (options.matteRole ?? "prop") === "prop" ? "#ff00ff" : "#898589";
+  const defaultMatteHex = enlargeAsSprite
+    ? (options.matteRole ?? "prop") === "prop"
+      ? "#ff00ff"
+      : "#898589"
+    : (options.matteRole ?? "prop") === "prop"
+      ? "#ffffff"
+      : "#898589";
+  const matteHex = options.matteHexOverride ?? defaultMatteHex;
 
   const png = await (enlargeAsSprite
     ? base
         .flatten({ background: matteHex })
         .resize(effectiveWidth * 8, effectiveHeight * 8, { kernel: "nearest" })
-    : base.flatten({ background: "#898589" }).resize({
+    : base.flatten({ background: matteHex }).resize({
         width: options.maxReferenceDimension ?? DEFAULT_MAX_REFERENCE_DIMENSION,
         height: options.maxReferenceDimension ?? DEFAULT_MAX_REFERENCE_DIMENSION,
         fit: "inside",
@@ -66,31 +75,46 @@ export async function prepareReference(
   if (!/^[0-9a-f]{64}$/i.test(hash)) throw new Error("Invalid art reference hash");
   const { getS3Object } = await import("./s3-storage");
   const { body } = await getS3Object({ key: `sha256/${hash.toLowerCase()}.png` });
-  return prepareReferencePixels(body, role);
+  return prepareReferencePixels(body, role, { isPixelSprite: true });
 }
 
 export async function prepareUploadedStyle(body: Buffer): Promise<ArtReference> {
-  const png = await sharp(body, { limitInputPixels: 16_777_216 })
-    .rotate()
-    .resize({
-      width: MAX_SPRITE_REFERENCE_DIMENSION,
-      height: MAX_SPRITE_REFERENCE_DIMENSION,
-      fit: "inside",
-      withoutEnlargement: true,
-    })
-    .png()
-    .toBuffer();
-  return prepareReferencePixels(png, "style");
+  const meta = await sharp(body, { limitInputPixels: 16_777_216 }).metadata();
+  const isNativeSprite =
+    Boolean(meta.width && meta.height) &&
+    meta.width! <= AUTO_SPRITE_UPSCALE_MAX_DIMENSION &&
+    meta.height! <= AUTO_SPRITE_UPSCALE_MAX_DIMENSION;
+  if (isNativeSprite) {
+    return prepareReferencePixels(body, "style", { isPixelSprite: true });
+  }
+  const url = await formatComfyReferenceDataUrl(body, {
+    sprite: false,
+    matteRole: "style",
+    maxReferenceDimension: 1024,
+    autoOrient: true,
+  });
+  return { role: "style", url };
 }
 
 export async function prepareReferencePixels(
   body: Buffer,
-  role: ArtReference["role"]
+  role: ArtReference["role"],
+  options?: { isPixelSprite?: boolean }
 ): Promise<ArtReference> {
+  const meta = await sharp(body, { limitInputPixels: 16_777_216 }).metadata();
+  if (!meta.width || !meta.height) {
+    throw new Error("Invalid sprite dimensions");
+  }
+  const treatAsSprite =
+    options?.isPixelSprite ??
+    (meta.width <= AUTO_SPRITE_UPSCALE_MAX_DIMENSION &&
+      meta.height <= AUTO_SPRITE_UPSCALE_MAX_DIMENSION);
   const url = await formatComfyReferenceDataUrl(body, {
-    sprite: true,
+    sprite: treatAsSprite,
     matteRole: role,
-    requireSpriteDimensions: true,
+    requireSpriteDimensions: treatAsSprite,
+    maxReferenceDimension: 1024,
+    autoOrient: !treatAsSprite,
   });
   return { role, url };
 }

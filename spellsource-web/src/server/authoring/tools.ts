@@ -10,6 +10,7 @@ import {inspectComfyInputSchema, runComfyInputSchema} from "./comfy-tools";
 import {workspaceGradleInput} from "./workspace-gradle";
 import {workspacePythonInput} from "./workspace-python";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema } from "./workshop-artifact-tools";
+import { searchReferenceArtInputSchema } from "./reference-art-grounding";
 import { uploadedFile, uploadMediaTypes } from "../../lib/authoring-uploads";
 import { createHash } from "node:crypto";
 import { tool } from "ai";
@@ -188,7 +189,8 @@ SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 - Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.
 - For SPELL and HERO_POWER artwork call build_spell_vfx with the actual card key and choose its effect category, timing and colors. Generate sprite proposals for units, champions and items. Include cardKey for card-specific requests.
 - Generate card illustrations on a canvas at least 512x512 pixels. Preserve the native pixel grid and use colored edges without a solid black outline.
-- Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, edit .aseprite layers and 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
+- Use search_reference_art (or autoGroundReference: true on generate_card_art_variations) to automatically retrieve real-world visual grounding and canonical Spellsource pixel-art references and condition the art model on them.
+- Use generate_card_art_variations, generate_card_set_art, edit_aseprite_asset, build_spell_vfx, and author_art_and_vfx to produce -cv3 pixel art, import generated art into a sandbox .aseprite file with zero token burn (besprited_open with connectWidget: true), inspect and refine pixels at 8x nearest-neighbor zoom via Besprited MCP (besprited_capture_region, besprited_audit_outlines, besprited_preview_patch, besprited_paint), edit 50 PPU pivots, and attach 10 FPS stepped ParticleHierarchySpec v1.0 VFX with live Unity WebGL preview commands.
 - Use run_comfy_workflow for concept art, picture edits and unusual image pipelines, after inspect_comfy shows the nodes and models. Finished pixel art always comes from PixelArtFixSprite. Use a concept picture as the reference for a sprite when the designer wants both.
 - Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
 - Use manage_collection_decks_and_invites to publish custom cards, build or import 30-card constructed decks (cardIds or community multiline deckList), and generate scannable PvP match invite QR code PNGs.
@@ -546,6 +548,12 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("save_generated_art")!,
       inputSchema: saveGeneratedArtInputSchema,
       execute: async input => unwrapToolOutput(await core.saveGeneratedArt(input)),
+    }),
+    search_reference_art: tool({
+      description: byName.get("search_reference_art")!,
+      inputSchema: searchReferenceArtInputSchema,
+      execute: async input => unwrapToolOutput(await core.searchReferenceArt(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     search_spellsource: tool({
       description: byName.get("search_spellsource")!,

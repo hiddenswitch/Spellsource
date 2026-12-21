@@ -21,6 +21,7 @@ export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
   projectId?: string;
   styleSheetArtHash?: string;
   referenceArtHash?: string;
+  privatePropIsSprite?: boolean;
   paletteHexes?: string[];
   async?: boolean;
 }
@@ -141,7 +142,11 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
       if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
       const seed = resolveArtSeed(args.seed);
       const references = await Promise.all([
-        ...(privateProp ? [prepareReferencePixels(privateProp, "prop")] : args.referenceArtHash ? [prepareReference(args.referenceArtHash, "prop")] : []),
+        ...(privateProp
+          ? [prepareReferencePixels(privateProp, "prop", { isPixelSprite: args.privatePropIsSprite })]
+          : args.referenceArtHash
+          ? [prepareReference(args.referenceArtHash, "prop")]
+          : []),
         ...(uploadedStyle ? [prepareUploadedStyle(uploadedStyle)] : args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
       ]);
       const prompt = getPrompt({...args, seed}, references);

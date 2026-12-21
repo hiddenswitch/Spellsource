@@ -8,7 +8,7 @@ description: >-
   Activate whenever generating or refining card pixel art, editing sprites, or building spell particle effects.
 ---
 
-# Spellsource `-cv3` Pixel Art, Aseprite Editing & Stepped Spell VFX
+# Spellsource `-cv3` Pixel Art, Besprited Editing & Stepped Spell VFX
 
 Follow this workflow whenever generating card art variations, batch-generating cohesive set art, touching up `.aseprite` sprites, or building 10-FPS stepped `ParticleHierarchySpec v1.0` spell particle effects.
 
@@ -34,21 +34,32 @@ For generated card illustrations, use a generation canvas of at least `512x512`.
 3. **Projection & Background**:
    - Use `view: "front-facing"` for portraits or `view: "2:1 dimetric"` for the battlefield. Describe a three-quarter pose in the brief.
 
-### Stage 2: Generate Badged Variations & Reference Conditioning
-1. **Single Card Exploration**:
-   - Call `generate_card_art_variations` (e.g. `batchSize: 2`). It dispatches `flux3-workflow.json` (`flux3-image-klein-int8-convrot` + `flux3-pixel-v56` LoRA + `qwen3vl_4b` + `PixelArtFixSprite` at `8x` scale), keeps proposals in private conversation history under variation badges (`A1..An`, `B1..Bn`).
+### Stage 2: Grounding Reference Retrieval & Badged Variation Generation
+1. **Automatic Reference Art Grounding (`search_reference_art` & `autoGroundReference`)**:
+   - When the subject depicts a real-world creature, garment, weapon, prop, or architectural form (or needs Spellsource pixel-art style anchoring), retrieve visual grounding first via `search_reference_art({ query: "<concrete subject>", source: "auto", view })` **or** pass `autoGroundReference: true` (and optional `groundingQuery`) directly on `generate_card_art_variations`.
+   - `search_reference_art` retrieves open-licensed real-world visual references (Wikimedia Commons & Openverse, stored privately in the designer's workspace) plus matching canonical sprites from the 693-sprite Spellsource pixel-art corpus, attaching PNGs for vision inspection and conditioning `ReferenceMultiLatent` (`ref0` substance/prop + `ref1` style) with explicit `"Use the first image as the prop reference. Use the second image as the style reference."` instructions.
+2. **Single Card Exploration**:
+   - Call `generate_card_art_variations` (e.g. `batchSize: 2`, `autoGroundReference: true` or `referenceUrl` / `referenceBadge`). It dispatches `flux3-workflow.json` (`flux3-image-klein-int8-convrot` + `flux3-pixel-v56` LoRA + `qwen3vl_4b` + `PixelArtFixSprite` at `8x` scale) and keeps proposals in private conversation history under variation badges (`A1..An`, `B1..Bn`).
    - For iterative pose/palette consistency, pass `referenceBadge` (e.g., `"A2"`) so ComfyUI `ReferenceMultiLatent` conditions on the prior sprite!
-2. **Multi-Card Set Cohesion**:
+3. **Multi-Card Set Cohesion**:
    - Call `generate_card_set_art` with the same class color ramp and material motifs in each `cards[].brief` for consistency across the set.
-3. **Bind Chosen Badge to Card**:
+4. **Bind Chosen Badge to Card**:
    - Wait for the designer to request assignment and identify the destination. Use `upsert_cards` with `cards: [{ cardKey, assignBadgeOrArtHash: "A2" }]`. For an explicit request to save an image independently, call `save_generated_art` with its badge or private URL and filename.
 
-### Stage 3: Pixel-Perfect `.aseprite` Layer, Outline & 50-PPU Pivot Edits
-For live drawing or critique, read [Drawing from references in Besprited](references/besprited-drawing.md). It adapts Derek Yu’s two pixel art tutorials to Spellsource, with runnable MCP examples for capture and paint. For props, scenes or projected ground markings, use [1x1 pencil work and 2:1 dimetric construction](references/besprited-dimetric.md).
+### Stage 3: Zero-Token Sandbox `.aseprite` Import, Live Browser Widget & Derek Yu `8x` Besprited Refinement
+For live drawing, fixing generated sprites, multi-frame sprite animations, or pixel critique, read [Drawing from references in Besprited](references/besprited-drawing.md) (distilling Derek Yu's pixel-art steps with `8x` nearest-neighbor vision inspection). For props, scenes, or projected ground markings, also read [1x1 pencil work and 2:1 dimetric construction](references/besprited-dimetric.md).
 
-With a single document open, call `edit_aseprite_asset` with `operation: "besprited_capture", cardKey: "active", opArguments: {}` before choosing source pixels. For critique alone, stop after inspection. For an edit, send one undoable `besprited_paint` batch at a time and check the returned viewport against the reference. Saving a layered document leaves the card assignment unchanged.
-
-For a separate sandbox file, use `edit_aseprite_asset` with `operation` set to `art_ase_inspect`, `art_ase_apply_ops`, `art_pixel_lint_rules` or `art_ase_export_unity_sheet` as appropriate. Pass the file and operation parameters in `opArguments`. The sandbox supports `draw_pixels`, `replace_color`, `outline_1px`, `set_slice_pivot`, `undo` and `redo` through `art_ase_apply_ops`. Verify the outline, binary alpha and bottom-center foot pivot before exporting at 50 PPU.
+Follow the 6-step zero-token-burn sandbox Besprited loop via `edit_aseprite_asset`:
+1. **Generate Starting Art**: Generate variations (`A1..An`) with `generate_card_art_variations` (using `autoGroundReference: true` or `search_reference_art`).
+2. **Zero-Token-Burn `.aseprite` Import + Sandbox Backend + Live Browser Widget**:
+   - Never burn tokens writing Python scripts or raw pixel arrays just to create an `.aseprite` file!
+   - Call `edit_aseprite_asset` with `operation: "besprited_open"` and `opArguments: { source: "A1", layerPreset: "derek_yu", connectWidget: true }` (or `gridCols` / `gridRows` / `frameDurationMs` for multi-frame animation sheets, or `operation: "besprited_create"` with `{ width, height, frames, layerPreset: "derek_yu", connectWidget: true }` for scratch animations).
+   - This converts the PNG server-side into `/workspace/artifacts/<cardKey>.aseprite` (with `"Generated base"`, `"Fill"`, `"Shading"`, `"Outline"`, and hidden `"Notes"` layers + 50-PPU foot pivot slice), starts `besprited-document-server` inside the code execution sandbox, and returns a live `BespritedSharedWidget` in the Workshop chat connected over WebSocket to that sandbox backend!
+3. **Inspect at `8x` Nearest-Neighbor Vision Scale (`zoom: 8`)**:
+   - Vision models misread raw `1x` `32x32`–`64x64` sprites. Always inspect with `operation: "besprited_capture_region"` (`opArguments: { zoom: 8 }`, default `8x` nearest-neighbor sheet while all `(x, y)` coordinates remain native `1x`!), `besprited_list_layers`, `besprited_audit_outlines`, `besprited_inspect_fills`, and `besprited_probe_pixels`.
+4. **Derek Yu Refinement Loop (`besprited_preview_patch` -> `besprited_paint`)**:
+   - Fix generated-art defects systematically: smooth contour stair-step run lengths (removing `2x2` corner L-blocks/jaggies), separate touching silhouette shapes with 1px gaps or value jumps, merge noisy generated shades into crisp 3-step top-left cel-shaded planes (replacing concentric pillow shading), and apply `#21215c` perimeter + selective outline (`sel-out`) on interior seams.
+   - Preview each localized pass at `8x` (`BEFORE | AFTER | DIFF`) via `operation: "besprited_preview_patch"` (`opArguments: { layerPath: "Outline", pixels: [...] }`), inspect the returned `8x` sheet, and commit the exact reviewed patch via `operation: "besprited_paint"` (`opArguments: { previewId }`). Use `besprited_undo` / `besprited_redo` for atomic rollback, `besprited_structure` (`insert-frame`, `duplicate-frame`) for animations, and `besprited_save` to persist to `/workspace/artifacts/`.
 
 ### Stage 4: Design and review the spell effect
 

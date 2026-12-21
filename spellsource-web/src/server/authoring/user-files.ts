@@ -68,6 +68,22 @@ export function userUploadStore(userSub: string, accessToken: string) {
       await client.send(new PutObjectCommand({Bucket: bucket, Key: home + "artifacts/" + name, Body: bytes, ContentType: mediaType}));
       return {name, workspacePath: "/workspace/artifacts/" + name};
     },
+    async putNamedArtifact(exactName: string, bytes: Buffer, mediaType: string) {
+      if (!bytes.length || bytes.length > 32 * 1024 * 1024) throw new UserFilesError(413, "Artifact must be between 1 byte and 32 MB.");
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,140}\.[a-z0-9]{1,12}$/.test(exactName) || exactName.includes("..")) {
+        throw new UserFilesError(400, "Invalid artifact filename.");
+      }
+      await client.send(new PutObjectCommand({Bucket: bucket, Key: home + "artifacts/" + exactName, Body: bytes, ContentType: mediaType}));
+      return {name: exactName, workspacePath: "/workspace/artifacts/" + exactName};
+    },
+    async getArtifact(exactName: string) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,140}\.[a-z0-9]{1,12}$/.test(exactName) || exactName.includes("..")) {
+        throw new UserFilesError(404, "Artifact unavailable.");
+      }
+      const result = await client.send(new GetObjectCommand({Bucket: bucket, Key: home + "artifacts/" + exactName}));
+      if (!result.Body || (result.ContentLength ?? 0) > 32 * 1024 * 1024) throw new UserFilesError(404, "Artifact unavailable.");
+      return {bytes: Buffer.from(await result.Body.transformToByteArray()), mediaType: result.ContentType || "application/octet-stream"};
+    },
     async get(name: string) {
       if (!uploadNamePattern.test(name)) throw new UserFilesError(404, "Attachment unavailable.");
       const result = await client.send(new GetObjectCommand({Bucket: bucket, Key: home + "uploads/" + name}));

@@ -1,0 +1,541 @@
+/**
+ * @jest-environment node
+ */
+import { createHash } from "node:crypto";
+import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import sharp from "sharp";
+import { readAsepriteDocument } from "../../lib/aseprite-codec";
+import { getPrompt } from "../../lib/art-prompt";
+import { prepareReferencePixels, prepareUploadedStyle } from "../../lib/art-reference";
+import {
+  readOwnedBespritedWidgetGrant,
+} from "../../server/authoring/besprited-widget-grants";
+import {
+  resetActiveSandboxAsepriteSessions,
+  SpellsourceToolCore,
+} from "../../server/authoring/core/tool-core";
+import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
+import { KubernetesAuthoringSandboxClient } from "../../server/authoring/k8s-sandbox-client";
+import { AuthoringQuotaManager } from "../../server/authoring/quotas";
+import {
+  retrieveGroundedReferences,
+  searchSpellsourceCorpusMetadata,
+} from "../../server/authoring/reference-art-grounding";
+import {
+  buildAsepriteFromPngBytes,
+  closeAllLocalBespritedSessions,
+  hasLocalBespritedWorkerBinary,
+  relaySandboxBespritedOtelSpans,
+} from "../../server/authoring/sandbox-besprited-client";
+import { allocateArtVariationBadges } from "../../server/authoring/stream-buffer";
+import {
+  ENDUSER_ID_ATTR,
+  SanitizingSpanProcessor,
+  stampActiveSpanAndBaggage,
+} from "../../server/telemetry/tracing";
+
+jest.setTimeout(60_000);
+
+const offlineFetch = (async () => {
+  throw new Error("ECONNREFUSED offline local test");
+}) as unknown as typeof fetch;
+
+async function makeSolidPng(width: number, height: number, rgba: { r: number; g: number; b: number; alpha: number }) {
+  return sharp({
+    create: {
+      width,
+      height,
+      channels: 4,
+      background: rgba,
+    },
+  })
+    .png()
+    .toBuffer();
+}
+
+describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.0 8x Workflow", () => {
+  const exporter = new InMemorySpanExporter();
+  const provider = new BasicTracerProvider({
+    spanProcessors: [new SanitizingSpanProcessor(new SimpleSpanProcessor(exporter))],
+  });
+
+  const contextManager = new AsyncLocalStorageContextManager();
+
+  beforeAll(() => {
+    otelContext.setGlobalContextManager(contextManager.enable());
+    otelTrace.setGlobalTracerProvider(provider);
+  });
+
+  afterEach(async () => {
+    resetActiveSandboxAsepriteSessions();
+    exporter.reset();
+  });
+
+  afterAll(async () => {
+    await closeAllLocalBespritedSessions();
+    await provider.shutdown();
+    contextManager.disable();
+  });
+
+  test("Searches 693-sprite Spellsource corpus, retrieves SSRF-checked dual references, and conditions ReferenceMultiLatent ref0+ref1 cleanly", async () => {
+    const hits = searchSpellsourceCorpusMetadata("armored knight sword", {
+      view: "front-facing",
+      limit: 5,
+    });
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].sprite.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // Large real-world photographic prop reference (800x600) + native 64x64 pixel-art style sprite
+    const photoPng = await makeSolidPng(800, 600, { r: 180, g: 90, b: 40, alpha: 1 });
+    const spritePng = await makeSolidPng(64, 64, { r: 33, g: 33, b: 92, alpha: 1 });
+
+    const mockWebFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://commons.wikimedia.org/w/api.php")) {
+        return new Response(
+          JSON.stringify({
+            query: {
+              pages: {
+                "101": {
+                  title: "File:Fiddler_Crab_Study.jpg",
+                  index: 1,
+                  imageinfo: [
+                    {
+                      thumburl: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/crab.png",
+                      mime: "image/png",
+                      width: 800,
+                      height: 600,
+                      extmetadata: {
+                        LicenseShortName: { value: "CC BY-SA 4.0" },
+                        Artist: { value: "<b>Marine Biologist</b>" },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.startsWith("https://api.openverse.org/")) {
+        return new Response(JSON.stringify({ results: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/crab.png") {
+        return new Response(photoPng, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as typeof fetch;
+
+    const grounded = await retrieveGroundedReferences(
+      { userSub: "designer-grounding-1" },
+      {
+        query: "fiddler crab",
+        source: "both",
+        view: "front-facing",
+        limit: 2,
+        fetchImpl: mockWebFetch,
+        loadSpellsourceBytes: async () => spritePng,
+        storePrivateFn: async () => ({
+          sha256: "a".repeat(64),
+          artUrl: `/api/authoring/uploads/designer-grounding-1/${"a".repeat(64)}-crab.png`,
+        }),
+      }
+    );
+
+    expect(grounded).toHaveLength(2);
+    expect(grounded[0].source).toBe("wikimedia");
+    expect(grounded[0].role).toBe("prop");
+    expect(grounded[0].isPixelSprite).toBe(false);
+    expect(grounded[0].attribution).toBe("Marine Biologist");
+    expect(grounded[1].source).toBe("spellsource");
+    expect(grounded[1].role).toBe("style");
+    expect(grounded[1].isPixelSprite).toBe(true);
+
+    // Verify prepareReferencePixels does NOT throw or 8x-blow-up 800x600 photographs, while 8x-upscaling 64x64 sprites
+    const propRef = await prepareReferencePixels(grounded[0].bytes, "prop", {
+      isPixelSprite: grounded[0].isPixelSprite,
+    });
+    const styleRef = await prepareUploadedStyle(grounded[1].bytes);
+    const propDecoded = await sharp(
+      Buffer.from(propRef.url.split(",")[1], "base64")
+    ).metadata();
+    const styleDecoded = await sharp(
+      Buffer.from(styleRef.url.split(",")[1], "base64")
+    ).metadata();
+    expect(propDecoded.width).toBe(800);
+    expect(propDecoded.height).toBe(600);
+    expect(styleDecoded.width).toBe(512);
+    expect(styleDecoded.height).toBe(512);
+
+    const comfyGraph = getPrompt(
+      {
+        positiveText: "64x64-pixel sprite of a brass fiddler crab guardian",
+        negativeText: "",
+        seed: 42,
+        batchSize: 2,
+      },
+      [propRef, styleRef]
+    );
+    expect(comfyGraph.positive.inputs.text).toContain(
+      "Use the first image as the prop reference. Use the second image as the style reference."
+    );
+    expect(comfyGraph.ref0.inputs.value).toBe(propRef.url);
+    expect(comfyGraph.ref1.inputs.value).toBe(styleRef.url);
+
+    // Verify SSRF redirect to non-allowlisted domain is rejected
+    const ssrfRedirectFetch = (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://169.254.169.254/latest/meta-data/" },
+      })) as unknown as typeof fetch;
+    const rejected = await retrieveGroundedReferences(
+      { userSub: "designer-grounding-1" },
+      {
+        query: "fiddler crab",
+        source: "web",
+        limit: 1,
+        fetchImpl: ssrfRedirectFetch,
+        storePrivateFn: async () => ({ sha256: "b".repeat(64), artUrl: "/unused.png" }),
+      }
+    );
+    expect(rejected).toHaveLength(0);
+  });
+
+  test("Zero-token-burn Aseprite import + live Besprited MCP v0.4.0 8x workflow + sealed widget grant + OTel inline child span relay", async () => {
+    // Create a 32x16 2-frame sprite sheet PNG (two 16x16 frames)
+    const twoFramePng = await sharp({
+      create: {
+        width: 32,
+        height: 16,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .composite([
+        {
+          input: await makeSolidPng(8, 8, { r: 33, g: 33, b: 92, alpha: 1 }),
+          left: 4,
+          top: 4,
+        },
+        {
+          input: await makeSolidPng(8, 8, { r: 224, g: 122, b: 95, alpha: 1 }),
+          left: 20,
+          top: 4,
+        },
+      ])
+      .png()
+      .toBuffer();
+
+    const converted = await buildAsepriteFromPngBytes(twoFramePng, {
+      layerPreset: "derek_yu",
+      gridCols: 2,
+      gridRows: 1,
+      frameDurationMs: 100,
+      tagName: "idle",
+    });
+    expect(converted.width).toBe(16);
+    expect(converted.height).toBe(16);
+    expect(converted.frameCount).toBe(2);
+    expect(converted.layerNames).toEqual([
+      "Generated base",
+      "Fill",
+      "Shading",
+      "Outline",
+      "Notes",
+    ]);
+    const parsedDoc = readAsepriteDocument(converted.asepriteBytes);
+    expect(parsedDoc.frames).toHaveLength(2);
+    expect(parsedDoc.slices[0]?.keys[0]?.pivot).toBeDefined();
+
+    // Now test the full SpellsourceToolCore -> Sandbox/Local Besprited MCP v0.4.0 loop + OTel span relay!
+    const gql = new AuthoringGraphQLDataClient(
+      { userSub: "besprited-designer-1", accessToken: "" },
+      { fetchImpl: offlineFetch }
+    );
+    const proj = await gql.createProject({
+      title: "Besprited 8x Refinement Project",
+      scope: "SINGLE_CARD",
+    });
+    const thread = await gql.ensureChatThread(proj.id);
+    const singleSpritePng = await sharp({
+      create: {
+        width: 16,
+        height: 16,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .composite([
+        {
+          input: await makeSolidPng(6, 6, { r: 33, g: 33, b: 92, alpha: 1 }),
+          left: 5,
+          top: 5,
+        },
+      ])
+      .png()
+      .toBuffer();
+    const spriteSha = createHash("sha256").update(singleSpritePng).digest("hex");
+    let genCtx = allocateArtVariationBadges(thread.generationContextJson, [
+      {
+        sha256: spriteSha,
+        artUrl: `/art/${spriteSha}.png`,
+        cardKey: "minion_brass_owl",
+        prompt: "brass owl guardian",
+        seed: 7,
+        modelUri: "models:/flux3-pixel/56",
+        createdAt: "2026-12-20T00:00:00Z",
+      },
+    ]).nextContext;
+
+    const s3Module = require("../../lib/s3-storage") as {
+      readContentAddressedArt: (hash: string) => Promise<{ status: string; body: Buffer }>;
+    };
+    const origReadArt = s3Module.readContentAddressedArt;
+    s3Module.readContentAddressedArt = async () => ({ status: "ok", body: singleSpritePng });
+
+    const relayedBatches: Array<Record<string, unknown>> = [];
+    try {
+      const sandboxClient = new KubernetesAuthoringSandboxClient({
+        userSub: "besprited-designer-1",
+        projectId: proj.id,
+      });
+
+      // If running on a CI host without Ubuntu 26.04 native libs on the host OS, drive the Kubernetes sandbox RPC path;
+      // when local besprited-document-server is installed, run the real native Besprited worker + Python document service!
+      if (!hasLocalBespritedWorkerBinary()) {
+        const preview8xPng = (
+          await makeSolidPng(128, 128, { r: 33, g: 33, b: 92, alpha: 1 })
+        ).toString("base64");
+        jest.spyOn(sandboxClient, "isKubernetesMode").mockReturnValue(true);
+        jest.spyOn(sandboxClient, "callInPodBespritedMcp").mockImplementation(async (payload) => {
+          const tool = String(payload.toolName);
+          const meta = (payload._meta as { traceparent?: string }) ?? {};
+          const tid = meta.traceparent?.split("-")[1] ?? "11111111111111111111111111111111";
+          const otelSpans = [
+            {
+              traceId: tid,
+              spanId: "4aea62955697b77f",
+              name: `besprited.mcp.${tool.replace(/^besprited_/, "")}`,
+              startTimeUnixNano: "1797832229100484886",
+              endTimeUnixNano: "1797832229370841806",
+            },
+          ];
+          if (tool === "besprited_connect_widget") {
+            return {
+              ok: true,
+              result: {
+                structuredContent: {
+                  backend: "http://127.0.0.1:48871",
+                  wsPath: "/documents",
+                  document: "doc-owl-1",
+                  token: "secret-pod-widget-token",
+                  name: "minion_brass_owl.aseprite",
+                  filePath: "/workspace/artifacts/minion_brass_owl.aseprite",
+                  readOnly: false,
+                },
+                content: [{ type: "text", text: "Issued widget grant." }],
+                _meta: { otelSpans },
+              },
+            };
+          }
+          if (tool === "besprited_preview_patch") {
+            return {
+              ok: true,
+              result: {
+                structuredContent: { previewId: "preview_mock_1", changedPixelCount: 2 },
+                content: [
+                  { type: "text", text: "Previewed 2 pixels (preview_mock_1)." },
+                  { type: "image", mimeType: "image/png", data: preview8xPng },
+                ],
+                _meta: { otelSpans },
+              },
+            };
+          }
+          return {
+            ok: true,
+            result: {
+              structuredContent: { ok: true, revision: 1 },
+              content: [
+                { type: "text", text: `Completed ${tool}.` },
+                ...(tool === "besprited_capture_region" || tool === "besprited_audit_outlines"
+                  ? [{ type: "image", mimeType: "image/png", data: preview8xPng }]
+                  : []),
+              ],
+              _meta: { otelSpans },
+            },
+          };
+        });
+      }
+
+      const core = new SpellsourceToolCore({
+        userSub: "besprited-designer-1",
+        projectId: proj.id,
+        threadId: thread.id,
+        gqlClient: gql,
+        sandboxClient,
+        quotaManager: new AuthoringQuotaManager({}, { forceInMemory: true }),
+        getHeadState: async () => ({
+          headRevisionId: proj.headRevisionId,
+          cardsMap: {},
+          testsMap: {},
+          generationContext: genCtx,
+        }),
+        onGenerationContextUpdated: async (next) => {
+          genCtx = next;
+        },
+      });
+
+      const tracer = otelTrace.getTracer("test-besprited-otel");
+      await tracer.startActiveSpan("workshop.turn", async (rootSpan) => {
+        const rootTraceId = rootSpan.spanContext().traceId;
+        const ctxWithBaggage = stampActiveSpanAndBaggage({
+          [ENDUSER_ID_ATTR]: "besprited-designer-1",
+          "spellsource.project_id": proj.id,
+          "spellsource.thread_id": thread.id,
+          "spellsource.message_id": "msg-test-42",
+        });
+
+        await otelContext.with(ctxWithBaggage, async () => {
+          // (2)-(5): Zero-token import of A1 into .aseprite + start Besprited backend + connect widget!
+          const opened = await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_open",
+            opArguments: {
+              source: "A1",
+              layerPreset: "derek_yu",
+              connectWidget: true,
+            },
+          });
+          expect(opened.structured.kind).toBe("data-bespritedWidget");
+          const widgetSession = opened.structured.widgetSession as {
+            widgetSessionId: string;
+            wsPath: string;
+            token?: string;
+          };
+          expect(widgetSession.widgetSessionId).toMatch(/^bwg_[0-9a-f]{32}$/);
+          // Raw bearer token MUST NEVER leak into LLM structured output!
+          expect(widgetSession.token).toBeUndefined();
+          expect(JSON.stringify(opened)).not.toContain('"token"');
+
+          // Owner can unseal widget grant; another user cannot
+          const ownerGrant = await readOwnedBespritedWidgetGrant(
+            widgetSession.widgetSessionId,
+            "besprited-designer-1"
+          );
+          expect(ownerGrant?.token).toBeTruthy();
+          const intruderGrant = await readOwnedBespritedWidgetGrant(
+            widgetSession.widgetSessionId,
+            "other-user"
+          );
+          expect(intruderGrant).toBeNull();
+
+          // (6a): Inspect at 8x nearest-neighbor scale (16x16 sprite -> >= 128x128 PNG!)
+          const cap8x = await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_capture_region",
+            opArguments: { zoom: 8 },
+          });
+          expect(cap8x.media?.length).toBeGreaterThanOrEqual(1);
+          expect(cap8x.media![0].width).toBeGreaterThanOrEqual(128);
+          expect(cap8x.media![0].height).toBeGreaterThanOrEqual(128);
+
+          // (6b): Audit outlines at 8x
+          const audit = await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_audit_outlines",
+            opArguments: { targetLayer: "Generated base", zoom: 8 },
+          });
+          expect(audit.summaryText.length).toBeGreaterThan(0);
+
+          // (6c): Preview patch at 8x (BEFORE | AFTER | DIFF) -> apply via previewId -> undo -> redo -> save!
+          const preview = await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_preview_patch",
+            opArguments: {
+              layerPath: "Outline",
+              pixels: [
+                { x: 5, y: 4, rgba: [33, 33, 92, 255] },
+                { x: 6, y: 4, rgba: [255, 230, 153, 255] },
+              ],
+            },
+          });
+          expect(preview.media?.length).toBeGreaterThanOrEqual(1);
+          const previewResult = preview.structured.result as { previewId?: string } | undefined;
+          const previewIdFromText = preview.summaryText.match(/preview_[a-zA-Z0-9_-]+|[0-9a-f-]{16,}/)?.[0];
+          const previewId = previewResult?.previewId ?? previewIdFromText;
+          expect(previewId).toBeTruthy();
+
+          const painted = await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_paint",
+            opArguments: { previewId },
+          });
+          expect(painted.structured.kind).toBe("data-bespritedMcp");
+
+          await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_undo",
+            opArguments: {},
+          });
+          await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_redo",
+            opArguments: {},
+          });
+          await core.editAsepriteAsset({
+            cardKey: "minion_brass_owl",
+            operation: "besprited_save",
+            opArguments: {},
+          });
+        });
+
+        rootSpan.end();
+
+        // Verify spellsource-web emitted sandbox.besprited.mcp spans with matching rootTraceId AND besprited.child_span_count > 0!
+        const finished = exporter.getFinishedSpans();
+        const bespritedClientSpans = finished.filter((s) => s.name === "sandbox.besprited.mcp");
+        expect(bespritedClientSpans.length).toBeGreaterThanOrEqual(6);
+        for (const sp of bespritedClientSpans) {
+          expect(sp.spanContext().traceId).toBe(rootTraceId);
+          expect(sp.attributes[ENDUSER_ID_ATTR]).toBe("besprited-designer-1");
+          expect(sp.attributes["spellsource.project_id"]).toBe(proj.id);
+          expect(Number(sp.attributes["besprited.child_span_count"] ?? 0)).toBeGreaterThan(0);
+        }
+      });
+
+      // Verify relaySandboxBespritedOtelSpans forwards OTLP resourceSpans under service.name="besprited-mcp"
+      const count = await relaySandboxBespritedOtelSpans(
+        [
+          {
+            traceId: "11111111111111111111111111111111",
+            spanId: "2222222222222222",
+            name: "besprited.mcp.paint",
+            startTimeUnixNano: "1797832229100484886",
+            endTimeUnixNano: "1797832229370841806",
+          },
+        ],
+        {
+          endpointOverride: "http://otlp-collector.local/v1/traces",
+          fetchImpl: (async (_url, init) => {
+            relayedBatches.push(JSON.parse(String(init?.body)));
+            return new Response("{}", { status: 200 });
+          }) as typeof fetch,
+        }
+      );
+      expect(count).toBe(1);
+      expect(relayedBatches).toHaveLength(1);
+      expect(JSON.stringify(relayedBatches[0])).toContain('"besprited-mcp"');
+    } finally {
+      s3Module.readContentAddressedArt = origReadArt;
+    }
+  });
+});

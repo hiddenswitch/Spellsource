@@ -2,6 +2,22 @@ import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { parseEditorAction } from "../../../lib/besprited-operations";
+import {
+  type GroundedReferenceItem,
+  retrieveGroundedReferences,
+  searchReferenceArtDescription,
+  searchReferenceArtInputSchema,
+} from "../reference-art-grounding";
+import {
+  type BespritedLayerPreset,
+  type BespritedSandboxMcpToolName,
+  buildAsepriteFromPngBytes,
+  buildBlankLayeredAsepriteBytes,
+  callSandboxBespritedMcp,
+  connectAndSealSandboxBespritedWidget,
+  isBespritedSandboxMcpTool,
+  toSandboxWorkspaceAsepritePath,
+} from "../sandbox-besprited-client";
 import { queryEngineSource } from "../engine-source";
 import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
@@ -359,6 +375,32 @@ export const artVariationsInputSchema = z.object({
     .string()
     .optional()
     .describe("Optional prior badge like 'A2' to derive variations from"),
+  referenceUrl: z
+    .string()
+    .trim()
+    .max(512)
+    .optional()
+    .describe(
+      "Optional reference image URL returned by search_reference_art (/art/<sha256>.png or private upload URL) to use as the model prop reference."
+    ),
+  autoGroundReference: z
+    .boolean()
+    .optional()
+    .describe(
+      "When true, automatically searches and retrieves visual reference art (real-world Wikimedia/Openverse prop reference + canonical Spellsource pixel-art style reference) and conditions the model on them."
+    ),
+  groundingQuery: z
+    .string()
+    .trim()
+    .max(240)
+    .optional()
+    .describe(
+      "Optional explicit visual subject query for automatic reference art grounding (e.g. 'fiddler crab', 'brass owl lantern'); defaults to extracting the concrete subject from brief."
+    ),
+  groundingSource: z
+    .enum(["auto", "both", "web", "spellsource"])
+    .optional()
+    .describe("Reference art search corpus when autoGroundReference or groundingQuery is set."),
 });
 
 export const cardSetArtInputSchema = z.object({
@@ -378,9 +420,26 @@ export const editAsepriteInputSchema = z.object({
   referenceImage: z.string().optional().describe("Private uploaded image URL for the pixel fixer, palette or lint operation."),
   cardKey: z.string().describe("Card key, or active for the open Besprited editor."),
   operation: z.enum([
+    "besprited_open",
+    "besprited_create",
+    "besprited_connect_widget",
+    "besprited_status",
+    "besprited_list_layers",
     "besprited_inspect",
     "besprited_capture",
+    "besprited_capture_region",
+    "besprited_probe_pixels",
+    "besprited_audit_outlines",
+    "besprited_inspect_fills",
+    "besprited_validate_groups",
+    "besprited_review_notes",
+    "besprited_snapshot",
+    "besprited_compare",
+    "besprited_preview_patch",
     "besprited_paint",
+    "besprited_structure",
+    "besprited_set_layer_visibility",
+    "besprited_copy_region",
     "besprited_edit_batch",
     "besprited_undo",
     "besprited_redo",
@@ -661,7 +720,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "edit_aseprite_asset",
     description:
-      "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. Use besprited_inspect, besprited_capture, besprited_paint, besprited_edit_batch, besprited_undo, besprited_redo, or besprited_save to stream typed edits (named layers, cels/tags, paletteIndex, Bresenham path, frame durations, idempotent operationId) to an open Besprited editor or automatically fall back to the headless Aseprite document engine when the browser is closed.",
+      "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), connect the live browser Besprited widget to the sandbox backend (besprited_connect_widget), inspect sprites at 8x nearest-neighbor zoom (besprited_capture_region, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview 8x BEFORE|AFTER|DIFF pixel patches (besprited_preview_patch), and apply Derek Yu pixel/layer/frame edits (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save).",
     zodSchema: editAsepriteInputSchema,
     jsonSchema: buildJsonSchema(editAsepriteInputSchema),
   },
@@ -679,9 +738,15 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
     jsonSchema: buildJsonSchema(saveGeneratedArtInputSchema),
   },
   {
+    name: "search_reference_art",
+    description: searchReferenceArtDescription,
+    zodSchema: searchReferenceArtInputSchema,
+    jsonSchema: buildJsonSchema(searchReferenceArtInputSchema),
+  },
+  {
     name: "generate_card_art_variations",
     description:
-      "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
+      "Generate pixel-art variations or edit an existing sprite by supplying its reference badge, a search_reference_art referenceUrl, or autoGroundReference: true for automatic visual reference retrieval and conditioning. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
     zodSchema: artVariationsInputSchema,
     jsonSchema: buildJsonSchema(artVariationsInputSchema),
   },
@@ -741,6 +806,16 @@ export function getStaticCanonicalToolDescriptors(): StaticToolSchemaEntry[] {
 }
 
 // ─── Composable SpellsourceToolCore Implementation ───────────────────────────
+
+const activeSandboxAsepriteByCard = new Map<string, string>();
+
+export function resetActiveSandboxAsepriteSessions(): void {
+  activeSandboxAsepriteByCard.clear();
+}
+
+function sandboxAsepriteSessionKey(userSub: string, projectId: string, cardKey: string): string {
+  return `${userSub}::${projectId}::${cardKey}`;
+}
 
 export class SpellsourceToolCore {
   public readonly ctx: SpellsourceToolCoreContext;
@@ -1330,6 +1405,117 @@ export class SpellsourceToolCore {
     };
   }
 
+  private async resolveConditioningReferences(
+    input: Pick<
+      z.infer<typeof artVariationsInputSchema>,
+      | "brief"
+      | "referenceBadge"
+      | "referenceUrl"
+      | "autoGroundReference"
+      | "groundingQuery"
+      | "groundingSource"
+    >,
+    generationContext: GenerationContextJson,
+    view: "front-facing" | "2:1 dimetric"
+  ): Promise<{
+    referenceArtHash?: string;
+    privateProp?: Buffer;
+    privatePropIsSprite?: boolean;
+    styleSheetArtHash?: string;
+    styleBytes?: Buffer;
+    groundedReferences: GroundedReferenceItem[];
+  }> {
+    const proposals = Object.values(generationContext?.badges ?? {});
+    const referenceHash = (reference?: string) => {
+      if (!reference?.trim()) return undefined;
+      const value = reference.trim();
+      if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
+      const entry = generationContext?.badges?.[value.toUpperCase()];
+      if (!entry) throw new Error(`Unknown art reference: ${value}`);
+      return entry.sha256;
+    };
+
+    let referenceArtHash = referenceHash(input.referenceBadge);
+    let privateProp = await privateArtBytes(
+      this.ctx,
+      proposals.find((p) => p.sha256 === referenceArtHash)?.artUrl
+    );
+    let privatePropIsSprite: boolean | undefined = privateProp ? true : undefined;
+
+    if (!referenceArtHash && !privateProp && input.referenceUrl) {
+      const hashFromUrl = contentAddressedArtHash(input.referenceUrl);
+      if (hashFromUrl) {
+        referenceArtHash = hashFromUrl;
+      } else {
+        privateProp = await privateArtBytes(this.ctx, input.referenceUrl);
+        if (!privateProp) {
+          throw new Error(`Reference image URL unavailable: ${input.referenceUrl}`);
+        }
+        const meta = await sharp(privateProp, { limitInputPixels: 16_777_216 }).metadata();
+        privatePropIsSprite = Boolean(
+          meta.width && meta.height && meta.width <= 192 && meta.height <= 192
+        );
+      }
+    }
+
+    const uploadedStyle = this.ctx.attachedImageReference
+      ? Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64")
+      : undefined;
+    let styleSheetArtHash = uploadedStyle ? undefined : referenceHash(this.ctx.styleSheetReference);
+    const styleBytes =
+      uploadedStyle ??
+      (await privateArtBytes(
+        this.ctx,
+        proposals.find((p) => p.sha256 === styleSheetArtHash)?.artUrl
+      ));
+
+    const groundedReferences: GroundedReferenceItem[] = [];
+    if (
+      !referenceArtHash &&
+      !privateProp &&
+      (input.autoGroundReference === true || Boolean(input.groundingQuery?.trim()))
+    ) {
+      const grounded = await retrieveGroundedReferences(this.ctx, {
+        query: input.groundingQuery?.trim() || input.brief,
+        source: input.groundingSource ?? "auto",
+        view,
+        limit: 2,
+      });
+      for (const item of grounded) {
+        const { bytes, ...publicMeta } = item;
+        groundedReferences.push(publicMeta);
+        if (!privateProp && !referenceArtHash && item.role === "prop") {
+          if (item.source === "spellsource") {
+            referenceArtHash = item.sha256;
+          } else {
+            privateProp = Buffer.from(bytes);
+            privatePropIsSprite = item.isPixelSprite;
+          }
+        } else if (!styleBytes && !styleSheetArtHash && item.source === "spellsource") {
+          styleSheetArtHash = item.sha256;
+        }
+      }
+      if (!privateProp && !referenceArtHash && grounded[0]) {
+        const first = grounded[0];
+        if (first.source === "spellsource") {
+          referenceArtHash = first.sha256;
+        } else {
+          privateProp = Buffer.from(first.bytes);
+          privatePropIsSprite = first.isPixelSprite;
+        }
+      }
+    }
+
+    return {
+      referenceArtHash,
+      privateProp,
+      privatePropIsSprite,
+      styleSheetArtHash,
+      styleBytes,
+      groundedReferences,
+    };
+  }
+
   private async runArtSeriesInternal(
     input: z.infer<typeof artVariationsInputSchema>,
     generationContext: GenerationContextJson,
@@ -1345,17 +1531,14 @@ export class SpellsourceToolCore {
       true
     );
     try {
-      const referenceHash = (reference?: string) => {
-        if (!reference?.trim()) return undefined;
-        const value = reference.trim();
-        if (/^[a-f0-9]{64}$/i.test(value)) return value.toLowerCase();
-        const entry = generationContext?.badges?.[value.toUpperCase()];
-        if (!entry) throw new Error(`Unknown art reference: ${value}`);
-        return entry.sha256;
-      };
-      const referenceArtHash = referenceHash(input.referenceBadge);
-      const proposals = Object.values(generationContext?.badges ?? {});
-      const privateProp = await privateArtBytes(this.ctx, proposals.find(p => p.sha256 === referenceArtHash)?.artUrl);
+      const {
+        referenceArtHash,
+        privateProp,
+        privatePropIsSprite,
+        styleSheetArtHash,
+        styleBytes: style,
+        groundedReferences,
+      } = await this.resolveConditioningReferences(input, generationContext, view);
       let paletteColors: string[] = [];
       if (input.paletteName) {
         const {structured} = await this.authorPalette({operation: "list"});
@@ -1363,10 +1546,6 @@ export class SpellsourceToolCore {
         if (!palette) throw new Error("Unknown palette: " + input.paletteName);
         paletteColors = palette.colors;
       }
-      const uploadedStyle = this.ctx.attachedImageReference
-        ? Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64") : undefined;
-      const styleSheetArtHash = uploadedStyle ? undefined : referenceHash(this.ctx.styleSheetReference);
-      const style = uploadedStyle ?? await privateArtBytes(this.ctx, proposals.find(p => p.sha256 === styleSheetArtHash)?.artUrl);
 
       const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
         enhancedPrompt: string;
@@ -1397,6 +1576,7 @@ export class SpellsourceToolCore {
           backgroundSource: input.backgroundSource,
           projection,
           referenceArtHash,
+          privatePropIsSprite,
           styleSheetArtHash,
           modelUri,
           projectId: this.ctx.projectId,
@@ -1469,12 +1649,59 @@ export class SpellsourceToolCore {
           view,
           backgroundSource: input.backgroundSource,
           items: allocated,
+          ...(groundedReferences.length > 0 ? { groundedReferences } : {}),
         },
         media,
       };
     } finally {
       await lease.release();
     }
+  }
+
+  async searchReferenceArt(
+    raw: z.input<typeof searchReferenceArtInputSchema>
+  ): Promise<SpellsourceToolOutput> {
+    const input = searchReferenceArtInputSchema.parse(raw);
+    const view = this.ctx.dimetricView ? "2:1 dimetric" : input.view;
+    const grounded = await retrieveGroundedReferences(this.ctx, {
+      query: input.query,
+      source: input.source,
+      view,
+      limit: input.limit,
+    });
+    const items: GroundedReferenceItem[] = grounded.map(({ bytes: _bytes, ...meta }) => meta);
+    const media: SpellsourceMediaAttachment[] =
+      input.includeImages === false
+        ? []
+        : grounded.map((item) => ({
+            kind: item.isPixelSprite ? "pixel_art" : "vfx_preview",
+            label: `${item.title} (${item.source} ${item.role} reference)`,
+            mimeType: "image/png",
+            base64Data: item.bytes.toString("base64"),
+            url: item.artUrl,
+            width: item.width,
+            height: item.height,
+            metadata: {
+              source: item.source,
+              role: item.role,
+              sha256: item.sha256,
+              artUrl: item.artUrl,
+            },
+          }));
+    return {
+      summaryText: items.length
+        ? `Retrieved ${items.length} visual reference(s) for "${input.query}": ${items
+            .map((i) => `${i.title} [${i.source}/${i.role}]`)
+            .join(", ")}.`
+        : `No visual references matched "${input.query}".`,
+      structured: {
+        kind: "data-referenceArt" as const,
+        query: input.query,
+        source: input.source,
+        items,
+      },
+      ...(media.length > 0 ? { media } : {}),
+    };
   }
 
   async saveGeneratedArt(raw: z.input<typeof saveGeneratedArtInputSchema>): Promise<SpellsourceToolOutput> {
@@ -1574,9 +1801,21 @@ export class SpellsourceToolCore {
       const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken ?? "");
       const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", input.batchSize, true);
       try {
-        const uploaded = this.ctx.attachedImageReference;
-        const reference = input.referenceBadge ? generationContext.badges?.[input.referenceBadge.toUpperCase()] : undefined;
-        if (input.referenceBadge && !reference) throw new Error("Unknown concept reference badge: " + input.referenceBadge);
+        if (input.referenceBadge && !generationContext.badges?.[input.referenceBadge.toUpperCase()]) {
+          throw new Error("Unknown concept reference badge: " + input.referenceBadge);
+        }
+        const {
+          referenceArtHash,
+          privateProp,
+          privatePropIsSprite,
+          styleSheetArtHash,
+          styleBytes,
+          groundedReferences,
+        } = await this.resolveConditioningReferences(
+          input,
+          generationContext,
+          this.ctx.dimetricView ? "2:1 dimetric" : input.view
+        );
         let brief = input.brief;
         if (input.conceptPhase) {
           const phaseLabel = input.conceptPhase.replace(/_/g, " ");
@@ -1592,15 +1831,17 @@ export class SpellsourceToolCore {
         }
         const result = await submitArtPrompt({
           positiveText: brief, negativeText: "", seed: "", batchSize: input.batchSize,
-          referenceArtHash: reference?.sha256,
+          referenceArtHash,
+          privatePropIsSprite,
+          styleSheetArtHash,
           backgroundSource: input.backgroundSource, modelUri: artModelUri,
           projection: input.view === "2:1 dimetric" ? "iso_2to1" : "orthogonal",
           projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: WORKSHOP_ART_TIMEOUT_MS,
           accessToken: this.ctx.accessToken, abortSignal: options?.abortSignal, onProgress: options?.onProgress,
-        }, undefined, uploaded ? Buffer.from(uploaded.split(",")[1], "base64") : undefined, async bytes => {
+        }, undefined, styleBytes, async bytes => {
           const {name} = await store.put("effect-concept.png", bytes);
           return {sha256: name.slice(0, 64), artUrl: uploadUrl(this.ctx.userSub, name)};
-        }, await privateArtBytes(this.ctx, reference?.artUrl));
+        }, privateProp);
         if (result.status !== "COMPLETED" || !result.urls.length) throw new Error(result.error || "Effect concept generation did not finish");
         await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, {userSub: this.ctx.userSub, projectId: this.ctx.projectId,
           kind: "ART_GEN", modelOrQueue: artModelUri, gpuImages: result.urls.length, idempotencyKey: result.jobId});
@@ -1613,6 +1854,7 @@ export class SpellsourceToolCore {
             referenceOnly: true,
             ...(input.cardKey ? { cardKey: input.cardKey } : {}),
             ...(input.conceptPhase ? { conceptPhase: input.conceptPhase } : {}),
+            ...(groundedReferences.length > 0 ? { groundedReferences } : {}),
             prompt: result.prompt ?? brief,
             urls: result.urls,
           },
@@ -1724,10 +1966,343 @@ export class SpellsourceToolCore {
     };
   }
 
+  private async resolveSourceArtworkBytesForAseprite(
+    source: string | undefined,
+    cardKey: string
+  ): Promise<{ asepriteBytes?: Buffer; pngBytes?: Buffer; sourceLabel: string }> {
+    const state = await this.ctx.getHeadState();
+    const badges = state.generationContext?.badges ?? {};
+
+    if (source && source.trim().length > 0) {
+      const trimmed = source.trim();
+      const proposal = badges[trimmed.toUpperCase()];
+      if (proposal) {
+        const priv = await privateArtBytes(this.ctx, proposal.artUrl);
+        if (priv?.length) return { pngBytes: priv, sourceLabel: proposal.badge };
+        const s3B64 = await generatedArtBytes(proposal.sha256);
+        if (!s3B64) throw new Error(`Artwork bytes for badge ${proposal.badge} are unavailable.`);
+        return { pngBytes: Buffer.from(s3B64, "base64"), sourceLabel: proposal.badge };
+      }
+      const hash = contentAddressedArtHash(trimmed);
+      if (hash) {
+        const byHash = Object.values(badges).find((b) => b.sha256 === hash);
+        const priv = await privateArtBytes(this.ctx, byHash?.artUrl);
+        if (priv?.length) return { pngBytes: priv, sourceLabel: hash.slice(0, 12) };
+        const s3B64 = await generatedArtBytes(hash);
+        if (!s3B64) throw new Error(`Artwork bytes for ${hash.slice(0, 12)} are unavailable.`);
+        return { pngBytes: Buffer.from(s3B64, "base64"), sourceLabel: hash.slice(0, 12) };
+      }
+      const priv = await privateArtBytes(this.ctx, trimmed);
+      if (priv?.length) return { pngBytes: priv, sourceLabel: "uploaded-art" };
+      const cardEntry = state.cardsMap?.[trimmed];
+      if (cardEntry?.asepriteBase64) {
+        return {
+          asepriteBytes: Buffer.from(cardEntry.asepriteBase64, "base64"),
+          sourceLabel: trimmed,
+        };
+      }
+      const cardHash =
+        cardEntry?.artHash || contentAddressedArtHash(cardEntry?.cardDesc?.art?.sprite?.named);
+      if (cardHash) {
+        const s3B64 = await generatedArtBytes(cardHash);
+        if (!s3B64) throw new Error(`Artwork bytes for ${trimmed} are unavailable.`);
+        return { pngBytes: Buffer.from(s3B64, "base64"), sourceLabel: trimmed };
+      }
+      throw new Error(`Could not resolve artwork source "${trimmed}" for Besprited import.`);
+    }
+
+    if (cardKey !== "active") {
+      const entry = state.cardsMap?.[cardKey];
+      if (entry?.asepriteBase64) {
+        return {
+          asepriteBytes: Buffer.from(entry.asepriteBase64, "base64"),
+          sourceLabel: cardKey,
+        };
+      }
+      const latestForCard = latestCardArtProposals(Object.values(badges)).get(cardKey);
+      if (latestForCard) {
+        const priv = await privateArtBytes(this.ctx, latestForCard.artUrl);
+        if (priv?.length) return { pngBytes: priv, sourceLabel: latestForCard.badge };
+        const s3B64 = await generatedArtBytes(latestForCard.sha256);
+        if (!s3B64) throw new Error(`Artwork bytes for ${latestForCard.badge} are unavailable.`);
+        return { pngBytes: Buffer.from(s3B64, "base64"), sourceLabel: latestForCard.badge };
+      }
+      const cardHash =
+        entry?.artHash || contentAddressedArtHash(entry?.cardDesc?.art?.sprite?.named);
+      if (cardHash) {
+        const s3B64 = await generatedArtBytes(cardHash);
+        if (!s3B64) throw new Error(`Artwork bytes for ${cardKey} are unavailable.`);
+        return { pngBytes: Buffer.from(s3B64, "base64"), sourceLabel: cardKey };
+      }
+    }
+
+    throw new Error(
+      "Supply opArguments.source (e.g. variation badge 'A1' or artUrl) or an existing opArguments.filePath to open in Besprited."
+    );
+  }
+
+  private async persistSandboxAsepriteArtifact(
+    artifactName: string,
+    asepriteBytes: Buffer
+  ): Promise<string> {
+    if (this.ctx.accessToken) {
+      try {
+        const { userUploadStore } = await import("../user-files");
+        const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken);
+        try {
+          const stored = await store.putNamedArtifact(
+            artifactName,
+            asepriteBytes,
+            "application/octet-stream"
+          );
+          return stored.workspacePath;
+        } finally {
+          store.close();
+        }
+      } catch {
+        // Offline / unit-test environments fall back to seedAsepriteBytes in sandbox RPC
+      }
+    }
+    return `/workspace/artifacts/${artifactName}`;
+  }
+
+  private async executeSandboxBespritedAssetOp(
+    cardKey: string,
+    operation: BespritedSandboxMcpToolName,
+    opArguments: Record<string, unknown>
+  ): Promise<SpellsourceToolOutput> {
+    const sessionSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, cardKey);
+    const activeSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, "active");
+
+    if (operation === "besprited_connect_widget") {
+      const readOnly = opArguments.readOnly === true;
+      const { widget, relayedOtelSpanCount } = await connectAndSealSandboxBespritedWidget({
+        userSub: this.ctx.userSub,
+        projectId: this.ctx.projectId,
+        cardKey,
+        readOnly,
+        sandboxClient: this.ctx.sandboxClient,
+      });
+      return {
+        summaryText: `Connected live Besprited browser widget to sandbox document ${widget.name}${
+          widget.readOnly ? " (read-only)" : ""
+        }.`,
+        structured: {
+          kind: "data-bespritedWidget" as const,
+          operation,
+          cardKey,
+          widgetSession: widget,
+          relayedOtelSpanCount,
+        },
+      };
+    }
+
+    let seedAsepriteBytes: Buffer | undefined;
+    let overwriteSeed = false;
+    const rawFilePath =
+      typeof opArguments.filePath === "string" && opArguments.filePath.trim().length > 0
+        ? opArguments.filePath.trim()
+        : undefined;
+    const defaultName =
+      rawFilePath ??
+      activeSandboxAsepriteByCard.get(sessionSlotKey) ??
+      activeSandboxAsepriteByCard.get(activeSlotKey) ??
+      `${cardKey === "active" ? "sprite" : cardKey}.aseprite`;
+    const { artifactName, workspacePath } = toSandboxWorkspaceAsepritePath(defaultName);
+
+    const forwardArgs: Record<string, unknown> = { ...opArguments };
+    delete forwardArgs.sandbox;
+    delete forwardArgs.source;
+    delete forwardArgs.layerPreset;
+    delete forwardArgs.gridCols;
+    delete forwardArgs.gridRows;
+    delete forwardArgs.frameDurationMs;
+    delete forwardArgs.tagName;
+    delete forwardArgs.connectWidget;
+    delete forwardArgs.widgetReadOnly;
+
+    if (
+      (operation === "besprited_audit_outlines" || operation === "besprited_inspect_fills") &&
+      forwardArgs.targetLayer === undefined
+    ) {
+      const fallbackTarget = forwardArgs.layerPath ?? forwardArgs.layer;
+      if (fallbackTarget !== undefined) {
+        forwardArgs.targetLayer = fallbackTarget;
+        delete forwardArgs.layerPath;
+        delete forwardArgs.layer;
+      }
+    }
+
+    let effectiveTool: BespritedSandboxMcpToolName = operation;
+
+    if (operation === "besprited_open") {
+      const hasSource = typeof opArguments.source === "string" && opArguments.source.trim().length > 0;
+      if (hasSource || !rawFilePath) {
+        const resolvedSource = await this.resolveSourceArtworkBytesForAseprite(
+          typeof opArguments.source === "string" ? opArguments.source : undefined,
+          cardKey
+        );
+        if (resolvedSource.asepriteBytes) {
+          seedAsepriteBytes = resolvedSource.asepriteBytes;
+        } else if (resolvedSource.pngBytes) {
+          const built = await buildAsepriteFromPngBytes(resolvedSource.pngBytes, {
+            layerPreset:
+              opArguments.layerPreset === "single" ? "single" : ("derek_yu" as BespritedLayerPreset),
+            gridCols: typeof opArguments.gridCols === "number" ? opArguments.gridCols : undefined,
+            gridRows: typeof opArguments.gridRows === "number" ? opArguments.gridRows : undefined,
+            frameDurationMs:
+              typeof opArguments.frameDurationMs === "number"
+                ? opArguments.frameDurationMs
+                : undefined,
+            tagName: typeof opArguments.tagName === "string" ? opArguments.tagName : undefined,
+          });
+          seedAsepriteBytes = built.asepriteBytes;
+        }
+        if (seedAsepriteBytes) {
+          overwriteSeed = true;
+          await this.persistSandboxAsepriteArtifact(artifactName, seedAsepriteBytes);
+        }
+      }
+      forwardArgs.filePath = workspacePath;
+      activeSandboxAsepriteByCard.set(sessionSlotKey, workspacePath);
+      activeSandboxAsepriteByCard.set(activeSlotKey, workspacePath);
+    } else if (operation === "besprited_create") {
+      const width = typeof opArguments.width === "number" ? opArguments.width : 64;
+      const height = typeof opArguments.height === "number" ? opArguments.height : 64;
+      const frames = typeof opArguments.frames === "number" ? opArguments.frames : 1;
+      const preset: BespritedLayerPreset =
+        opArguments.layerPreset === "single" ? "single" : "derek_yu";
+      delete forwardArgs.frames;
+
+      if (preset === "derek_yu" || frames > 1) {
+        const built = buildBlankLayeredAsepriteBytes({
+          width,
+          height,
+          frames,
+          frameDurationMs:
+            typeof opArguments.frameDurationMs === "number"
+              ? opArguments.frameDurationMs
+              : undefined,
+          layerPreset: preset,
+        });
+        seedAsepriteBytes = built.asepriteBytes;
+        overwriteSeed = true;
+        await this.persistSandboxAsepriteArtifact(artifactName, seedAsepriteBytes);
+        effectiveTool = "besprited_open";
+        delete forwardArgs.width;
+        delete forwardArgs.height;
+        forwardArgs.filePath = workspacePath;
+      } else {
+        forwardArgs.filePath = workspacePath;
+        forwardArgs.width = width;
+        forwardArgs.height = height;
+      }
+      activeSandboxAsepriteByCard.set(sessionSlotKey, workspacePath);
+      activeSandboxAsepriteByCard.set(activeSlotKey, workspacePath);
+    }
+
+    const { mcpResult, relayedOtelSpanCount } = await callSandboxBespritedMcp({
+      userSub: this.ctx.userSub,
+      projectId: this.ctx.projectId,
+      sandboxClient: this.ctx.sandboxClient,
+      toolName: effectiveTool,
+      toolArguments: forwardArgs,
+      workspaceFilePath: workspacePath,
+      seedAsepriteBytes,
+      overwriteSeed,
+    });
+
+    let widgetSession: Awaited<ReturnType<typeof connectAndSealSandboxBespritedWidget>>["widget"] | undefined;
+    if (
+      (operation === "besprited_open" || operation === "besprited_create") &&
+      opArguments.connectWidget === true
+    ) {
+      const connected = await connectAndSealSandboxBespritedWidget({
+        userSub: this.ctx.userSub,
+        projectId: this.ctx.projectId,
+        cardKey,
+        readOnly: opArguments.widgetReadOnly === true,
+        sandboxClient: this.ctx.sandboxClient,
+      });
+      widgetSession = connected.widget;
+    }
+
+    const media: SpellsourceMediaAttachment[] = [];
+    const textBlocks: string[] = [];
+    for (const [idx, item] of (mcpResult.content ?? []).entries()) {
+      if (item.type === "text" && typeof item.text === "string" && item.text.trim()) {
+        textBlocks.push(item.text.trim());
+      } else if (item.type === "image" && typeof item.data === "string" && item.data.length > 0) {
+        const imgBuf = Buffer.from(item.data, "base64");
+        const meta = await sharp(imgBuf, { limitInputPixels: 16_777_216 }).metadata().catch(() => undefined);
+        media.push({
+          kind: "editor_capture",
+          label: `Besprited ${operation}${media.length > 0 ? ` (${idx + 1})` : ""}`,
+          mimeType: "image/png",
+          base64Data: item.data,
+          width: meta?.width,
+          height: meta?.height,
+          metadata: {
+            cardKey,
+            operation,
+            workspacePath,
+          },
+        });
+      }
+    }
+
+    const summaryText =
+      textBlocks[0] ??
+      `Executed ${operation} on ${workspacePath}${
+        widgetSession ? " and connected the live Besprited browser widget" : ""
+      }.`;
+
+    return {
+      summaryText,
+      structured: {
+        kind: widgetSession ? ("data-bespritedWidget" as const) : ("data-bespritedMcp" as const),
+        operation,
+        cardKey,
+        workspacePath,
+        ...(mcpResult.structuredContent ? { result: mcpResult.structuredContent } : {}),
+        ...(textBlocks.length > 1 ? { details: textBlocks.slice(1) } : {}),
+        ...(widgetSession ? { widgetSession } : {}),
+        relayedOtelSpanCount,
+      },
+      ...(media.length > 0 ? { media } : {}),
+    };
+  }
+
   async editAsepriteAsset(
     rawInput: z.input<typeof editAsepriteInputSchema>
   ): Promise<SpellsourceToolOutput> {
     const { cardKey, operation, opArguments, referenceImage } = editAsepriteInputSchema.parse(rawInput);
+    const sessionSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, cardKey);
+    const activeSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, "active");
+    const hasActiveSandboxSession =
+      activeSandboxAsepriteByCard.has(sessionSlotKey) ||
+      (cardKey === "active" && activeSandboxAsepriteByCard.has(activeSlotKey));
+    const isLegacySharedBespritedOp =
+      operation === "besprited_paint" ||
+      operation === "besprited_capture" ||
+      operation === "besprited_undo" ||
+      operation === "besprited_redo" ||
+      operation === "besprited_save";
+
+    if (isBespritedSandboxMcpTool(operation)) {
+      if (
+        !isLegacySharedBespritedOp ||
+        hasActiveSandboxSession ||
+        opArguments.sandbox === true ||
+        typeof opArguments.filePath === "string" ||
+        typeof opArguments.previewId === "string" ||
+        typeof opArguments.layerPath === "string" ||
+        Array.isArray(opArguments.batches)
+      ) {
+        return this.executeSandboxBespritedAssetOp(cardKey, operation, opArguments);
+      }
+    }
+
     if (
       operation === "besprited_inspect" ||
       operation === "besprited_paint" ||
@@ -1930,7 +2505,11 @@ export class SpellsourceToolCore {
       }
     }
     if (referenceImage) {
-      if (!["art_pixel_snap_and_fix", "art_pixel_lint_rules", "art_pixel_palettize"].includes(operation)) {
+      if (
+        operation !== "art_pixel_snap_and_fix" &&
+        operation !== "art_pixel_lint_rules" &&
+        operation !== "art_pixel_palettize"
+      ) {
         throw new Error("Choose a pixel operation for a reference image.");
       }
       const ref = uploadedFile(referenceImage);
@@ -2094,6 +2673,17 @@ export class SpellsourceToolCore {
           },
         ],
       };
+    }
+
+    if (
+      operation !== "art_ase_inspect" &&
+      operation !== "art_ase_apply_ops" &&
+      operation !== "art_ase_export_unity_sheet" &&
+      operation !== "art_pixel_snap_and_fix" &&
+      operation !== "art_pixel_palettize" &&
+      operation !== "art_pixel_lint_rules"
+    ) {
+      throw new Error(`Unsupported art sandbox operation: ${operation}`);
     }
 
     const result = await this.ctx.sandboxClient.callInPodArtMcpTool<Record<string, unknown>>({
@@ -3457,7 +4047,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "edit_aseprite_asset",
         description:
-          "Inspect or apply localized pixel, layer, 50-PPU slice pivot, palette ramp, or style-lint edits on a card's .aseprite asset and render a PNG sprite sheet preview. Use besprited_inspect, besprited_capture, besprited_paint, besprited_edit_batch, besprited_undo, besprited_redo, or besprited_save to stream typed edits (named layers, cels/tags, paletteIndex, Bresenham path, frame durations, idempotent operationId) to an open Besprited editor or automatically fall back to the headless Aseprite document engine when the browser is closed.",
+          "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), connect the live browser Besprited widget to the sandbox backend (besprited_connect_widget), inspect sprites at 8x nearest-neighbor zoom (besprited_capture_region, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview 8x BEFORE|AFTER|DIFF pixel patches (besprited_preview_patch), and apply Derek Yu pixel/layer/frame edits (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save).",
         zodSchema: editAsepriteInputSchema,
         jsonSchema: buildJsonSchema(editAsepriteInputSchema),
         execute: (input) => this.editAsepriteAsset(input),
@@ -3478,9 +4068,16 @@ export class SpellsourceToolCore {
         execute: input => this.saveGeneratedArt(input),
       }),
       defineToolDescriptor({
+        name: "search_reference_art",
+        description: searchReferenceArtDescription,
+        zodSchema: searchReferenceArtInputSchema,
+        jsonSchema: buildJsonSchema(searchReferenceArtInputSchema),
+        execute: (input) => this.searchReferenceArt(input),
+      }),
+      defineToolDescriptor({
         name: "generate_card_art_variations",
         description:
-          "Generate pixel-art variations or edit an existing sprite by supplying its reference badge. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
+          "Generate pixel-art variations or edit an existing sprite by supplying its reference badge, a search_reference_art referenceUrl, or autoGroundReference: true for automatic visual reference retrieval and conditioning. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
         zodSchema: artVariationsInputSchema,
         jsonSchema: buildJsonSchema(artVariationsInputSchema),
         execute: (input, opts) => this.generateCardArtVariations(input, opts),

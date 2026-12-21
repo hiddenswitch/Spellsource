@@ -8,7 +8,7 @@ import {PendingArt} from "../../lib/card-face/hand-card-image";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtworkReply} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
-import BespritedArtwork from "./BespritedArtwork";
+import BespritedArtwork, { BespritedSharedWidget, type SharedWidgetDescriptor } from "./BespritedArtwork";
 import MatchReply, {type MatchSetup} from "./MatchReply";
 import TestReply from "./TestReply";
 import LargeCardPreview from "./LargeCardPreview";
@@ -41,6 +41,7 @@ export const AUTHORING_MULTIMEDIA_TOOL_NAMES = [
   "generate_card_art_variations",
   "generate_card_set_art",
   "run_comfy_workflow",
+  "search_reference_art",
   "edit_aseprite_asset",
   "build_spell_vfx",
   "author_art_and_vfx",
@@ -139,8 +140,9 @@ const TOOL_TITLES: Record<string, string> = {
   execute_sandbox_check: "Sandbox Verification & Design Check",
   generate_card_art_variations: "Artwork",
   run_comfy_workflow: "Artwork",
+  search_reference_art: "Reference Art Grounding",
   generate_card_set_art: "Card Set Artwork",
-  edit_aseprite_asset: "Aseprite Pixel & 50-PPU Pivot Asset Op",
+  edit_aseprite_asset: "Besprited Pixel & 50-PPU Pivot",
   build_spell_vfx: "Spell VFX Hierarchy (10 FPS Stepped)",
   author_art_and_vfx: "Pixel Art & Spell VFX Studio",
   manage_game_session: "Live Battlefield Session & Snapshots",
@@ -648,6 +650,20 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       alt={(typeof args?.brief === "string" && args.brief) || item.cardKey || item.prompt || "Generated artwork"} prompt={item.prompt}/>)}
   </div>;
   const content = structured ?? result;
+  const widgetSessionRaw = (content?.widgetSession ?? result?.widgetSession) as
+    | SharedWidgetDescriptor
+    | undefined;
+  if (
+    widgetSessionRaw &&
+    typeof widgetSessionRaw === "object" &&
+    typeof widgetSessionRaw.widgetSessionId === "string"
+  ) {
+    return (
+      <div data-tool-call-id={toolCallId}>
+        <BespritedSharedWidget widget={widgetSessionRaw} />
+      </div>
+    );
+  }
   if (["generate_card_art_variations", "generate_card_set_art", "run_comfy_workflow"].includes(toolName) ||
       content?.kind === "data-proceduralSprite" || content?.kind === "data-effectStudy" || content?.kind === "data-asepriteOp") {
     const prompt = typeof content?.prompt === "string" ? content.prompt :

@@ -1,33 +1,31 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureBespritedBundle } from "@hiddenswitch/besprited-mcp/install";
-import { BESPRITED_RELEASE_VERSION } from "@hiddenswitch/besprited-mcp/operations";
+import { ensureBespritedRuntimeWebBundle } from "@hiddenswitch/besprited-mcp/install";
+import {
+  BESPRITED_RUNTIME_LINUX_AMD64_SHA256,
+  BESPRITED_RUNTIME_REVISION,
+} from "@hiddenswitch/besprited-mcp/operations";
 
-export const DEFAULT_BESPRITED_RELEASE_REPO = "hiddenswitch/forks-besprited";
+export const DEFAULT_BESPRITED_RUNTIME_REPO = "hiddenswitch/besprited-mcp";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const directory = path.resolve(scriptDir, "../public/static/besprited");
-const configuredRepo = process.env.BESPRITED_RELEASE_REPO?.trim() || DEFAULT_BESPRITED_RELEASE_REPO;
+const configuredRepo =
+  process.env.BESPRITED_RUNTIME_REPO?.trim() || DEFAULT_BESPRITED_RUNTIME_REPO;
 
-const localCandidates = [
-  process.env.BESPRITED_SOURCE_DIR?.trim(),
-  path.resolve(scriptDir, `../../../worktrees-besprited/dist/besprited-browser-${BESPRITED_RELEASE_VERSION}`),
+const localTarballCandidates = [
+  process.env.BESPRITED_RUNTIME_TARBALL?.trim(),
+  path.resolve(
+    scriptDir,
+    "../../../worktrees-besprited/besprited-mcp/.local-runtime/tab-release/runtime-linux-amd64.tar.gz"
+  ),
 ].filter((candidate) => Boolean(candidate && existsSync(candidate)));
 
-await ensureBespritedBundle({
+await ensureBespritedRuntimeWebBundle({
   directory,
-  ...(localCandidates[0] ? { sourceDirectory: localCandidates[0] } : {}),
-  fetchImpl: async (input, init) => {
-    const rawUrl = String(input);
-    const rewritten = rawUrl.replace(
-      /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//,
-      `https://github.com/${configuredRepo}/releases/download/`
-    );
-    const primary = await fetch(rewritten, init);
-    if (primary.ok || rewritten === rawUrl) {
-      return primary;
-    }
-    return fetch(rawUrl, init);
-  },
+  revision: BESPRITED_RUNTIME_REVISION,
+  checksum: BESPRITED_RUNTIME_LINUX_AMD64_SHA256,
+  releaseRepo: configuredRepo,
+  ...(localTarballCandidates[0] ? { tarballPath: localTarballCandidates[0] } : {}),
 });

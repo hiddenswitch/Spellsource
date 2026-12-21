@@ -358,16 +358,31 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
       })) as any;
       const guide = guideRead.result.contents[0];
       expect(guide.mimeType).toBe("text/markdown");
-      // Check the documented calls against both the public tool and the native editor contracts.
+      // Check the documented calls against both the public tool and the native/sandbox Besprited contracts.
       return Array.from((guide.text as string).matchAll(/```json\s+([\s\S]*?)```/g), match => {
         const call = JSON.parse(match[1]);
         expect(call.name).toBe("edit_aseprite_asset");
         const { operation, opArguments } = editAsepriteInputSchema.parse(call.arguments);
-        return editorActions.parse({ ...opArguments, action: operation.replace(/^besprited_/, "") });
+        const stripped = operation.replace(/^besprited_/, "");
+        if (
+          ["inspect", "capture", "edit_batch", "undo", "redo", "save"].includes(stripped) ||
+          (stripped === "paint" && Array.isArray(opArguments.pixels))
+        ) {
+          return editorActions.parse({ ...opArguments, action: stripped });
+        }
+        return { action: operation, opArguments };
       });
     };
     const drawing = await readDrawingExamples("besprited-drawing.md");
-    expect(drawing.map(command => command.action)).toEqual(["capture", "paint"]);
+    expect(drawing.map(command => command.action)).toEqual([
+      "besprited_open",
+      "besprited_capture_region",
+      "besprited_audit_outlines",
+      "besprited_preview_patch",
+      "besprited_paint",
+      "capture",
+      "paint",
+    ]);
 
     const [edge] = await readDrawingExamples("besprited-dimetric.md");
     if (edge.action !== "paint") throw new Error("Expected a paint example for the receding edge");

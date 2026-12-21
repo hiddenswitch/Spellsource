@@ -1257,4 +1257,186 @@ export class KubernetesAuthoringSandboxClient {
       child.stdin?.end(request + "\n");
     });
   }
+
+  async callInPodBespritedMcp(
+    payload: Record<string, unknown>,
+    timeoutMs = 45_000
+  ): Promise<Record<string, unknown>> {
+    return this.traceSandboxExec(
+      "callInPodBespritedMcp",
+      {
+        "sandbox.mcp_tool": String(payload.toolName ?? "besprited"),
+      },
+      async (span) => {
+        if (!this.isKubernetesMode()) {
+          throw new Error("callInPodBespritedMcp requires Kubernetes sandbox mode.");
+        }
+        const namespace = authoringSandboxNamespace();
+        const sandboxName = projectSandboxName(this.userSub, this.projectId);
+        const bearerToken = this.getSandboxClientBearerToken();
+        const podName = await this.ensureSandboxReady(namespace, sandboxName, bearerToken);
+        const rawOut = await this.execInSandboxPod(
+          namespace,
+          podName,
+          bearerToken,
+          ["/usr/local/bin/sandbox-besprited-mcp"],
+          JSON.stringify(payload),
+          timeoutMs
+        );
+        const parsed = JSON.parse(rawOut.split("\n")[0]) as Record<string, unknown>;
+        if (parsed.ok === false) {
+          span.setAttribute("sandbox.exit_status", "ERROR");
+          throw new Error(String(parsed.error || "Sandbox Besprited MCP operation failed."));
+        }
+        span.setAttribute("sandbox.exit_status", "OK");
+        return parsed;
+      }
+    );
+  }
+
+  async openPodBespritedWebSocketTunnel(podPort: number): Promise<{
+    sendToPod: (payload: Buffer, isBinary: boolean) => void;
+    onPodMessage: (cb: (payload: Buffer, isBinary: boolean) => void) => void;
+    onClose: (cb: (reason?: string) => void) => void;
+    close: () => void;
+  }> {
+    if (!Number.isInteger(podPort) || podPort < 1024 || podPort > 65535) {
+      throw new Error("Invalid sandbox Besprited port.");
+    }
+    if (!this.isKubernetesMode()) {
+      throw new Error("openPodBespritedWebSocketTunnel requires Kubernetes sandbox mode.");
+    }
+    const namespace = authoringSandboxNamespace();
+    const sandboxName = projectSandboxName(this.userSub, this.projectId);
+    const bearerToken = this.getSandboxClientBearerToken();
+    const podName = await this.ensureSandboxReady(namespace, sandboxName, bearerToken);
+
+    const origin = this.getApiServerOrigin().replace(/^http/, "ws");
+    const query = new URLSearchParams();
+    query.set("stdin", "true");
+    query.set("stdout", "true");
+    query.set("stderr", "true");
+    query.set("tty", "false");
+    query.append("command", "/usr/local/bin/sandbox-besprited-ws-tunnel");
+    query.append("command", String(podPort));
+
+    const wsUrl = `${origin}/api/v1/namespaces/${encodeURIComponent(
+      namespace
+    )}/pods/${encodeURIComponent(podName)}/exec?${query.toString()}`;
+    const ca = this.getCaCert();
+
+    return await new Promise((resolve, reject) => {
+      const ws = new WebSocket(wsUrl, ["v4.channel.k8s.io"], {
+        headers: { Authorization: `Bearer ${bearerToken}` },
+        maxPayload: 36 * 1024 * 1024,
+        ...(ca ? { ca } : {}),
+      });
+
+      let opened = false;
+      let closed = false;
+      let messageCb: ((payload: Buffer, isBinary: boolean) => void) | undefined;
+      let closeCb: ((reason?: string) => void) | undefined;
+      let stdoutAcc: Buffer = Buffer.alloc(0);
+      const stderrChunks: Buffer[] = [];
+
+      const startupTimer = setTimeout(() => {
+        if (!opened) {
+          ws.terminate();
+          reject(new Error("Timed out opening sandbox Besprited WebSocket tunnel"));
+        }
+      }, 15_000);
+
+      const drainFrames = () => {
+        while (stdoutAcc.length >= 5) {
+          const frameType = stdoutAcc[0];
+          const frameLen = stdoutAcc.readUInt32BE(1);
+          if (frameType !== 1 && frameType !== 2) {
+            ws.close();
+            return;
+          }
+          if (frameLen > 34 * 1024 * 1024) {
+            ws.close();
+            return;
+          }
+          if (stdoutAcc.length < 5 + frameLen) {
+            return;
+          }
+          const body = stdoutAcc.subarray(5, 5 + frameLen);
+          stdoutAcc = stdoutAcc.subarray(5 + frameLen);
+          messageCb?.(Buffer.from(body), frameType === 2);
+        }
+      };
+
+      ws.on("open", () => {
+        opened = true;
+        clearTimeout(startupTimer);
+        resolve({
+          sendToPod: (payload: Buffer, isBinary: boolean) => {
+            if (closed || ws.readyState !== WebSocket.OPEN) return;
+            const header = Buffer.allocUnsafe(6);
+            header[0] = 0; // v4.channel.k8s.io channel 0 = stdin
+            header[1] = isBinary ? 2 : 1;
+            header.writeUInt32BE(payload.length, 2);
+            // K8s apiserver v4.channel.k8s.io limits individual exec frames cleanly at ~256 KiB chunks
+            const combined = Buffer.concat([header.subarray(1), payload]);
+            const CHUNK = 128 * 1024;
+            for (let off = 0; off < combined.length; off += CHUNK) {
+              const slice = combined.subarray(off, Math.min(off + CHUNK, combined.length));
+              ws.send(Buffer.concat([Buffer.from([0]), slice]));
+            }
+          },
+          onPodMessage: (cb) => {
+            messageCb = cb;
+            if (stdoutAcc.length >= 5) {
+              drainFrames();
+            }
+          },
+          onClose: (cb) => {
+            closeCb = cb;
+          },
+          close: () => {
+            if (closed) return;
+            closed = true;
+            try {
+              ws.close();
+            } catch {
+              ws.terminate();
+            }
+          },
+        });
+      });
+
+      ws.on("message", (raw: WebSocket.RawData) => {
+        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+        if (buf.length < 2) return;
+        const channel = buf[0];
+        const content = buf.subarray(1);
+        if (channel === 1) {
+          stdoutAcc = stdoutAcc.length === 0 ? Buffer.from(content) : Buffer.concat([stdoutAcc, content]);
+          drainFrames();
+        } else if (channel === 2 || channel === 3) {
+          if (stderrChunks.length < 16) stderrChunks.push(Buffer.from(content));
+        }
+      });
+
+      ws.on("close", () => {
+        clearTimeout(startupTimer);
+        if (!closed) {
+          closed = true;
+          const reason = Buffer.concat(stderrChunks).toString("utf8").trim() || undefined;
+          closeCb?.(reason);
+        }
+      });
+
+      ws.on("error", (err) => {
+        clearTimeout(startupTimer);
+        if (!opened) {
+          reject(err);
+        } else if (!closed) {
+          closed = true;
+          closeCb?.(err.message);
+        }
+      });
+    });
+  }
 }
