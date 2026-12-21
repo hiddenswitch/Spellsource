@@ -1,13 +1,29 @@
 process.env.NEXT_RUNTIME = process.env.NEXT_RUNTIME || "nodejs";
 
-import http from "node:http";
-import next from "next";
+const dev = process.env.NODE_ENV !== "production";
+
+// Register OpenTelemetry NodeSDK (HttpInstrumentation / UndiciInstrumentation) BEFORE
+// importing node:http or next so incoming requests to our custom HTTP server produce
+// true root SPAN_KIND_SERVER spans and flush promptly through tail-sampling.
+if (!dev) {
+  try {
+    const instrumentation = await import("./.next/server/instrumentation.js");
+    const registerFn = instrumentation.register ?? instrumentation.default?.register;
+    if (typeof registerFn === "function") {
+      await registerFn();
+    }
+  } catch (err) {
+    console.warn("[spellsource-web] Warning: pre-http instrumentation register skipped:", err);
+  }
+}
+
+const { default: http } = await import("node:http");
+const { default: next } = await import("next");
 
 const BESPRITED_WS_PATHNAME = "/api/authoring/besprited-ws";
 const HANDLER_SYMBOL = Symbol.for("spellsource.bespritedWsUpgradeHandler");
 const CUSTOM_DISPATCHER_SYMBOL = Symbol.for("spellsource.customUpgradeDispatcher");
 
-const dev = process.env.NODE_ENV !== "production";
 const listenHost = process.env.LISTEN_HOST || "0.0.0.0";
 const port = Number(process.env.PORT || 3000);
 

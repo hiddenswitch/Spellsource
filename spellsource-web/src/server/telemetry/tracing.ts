@@ -117,15 +117,20 @@ export function sanitizeTelemetryString(value: string): string {
         /data:image\/[^;"'\\,\s]+;base64,([A-Za-z0-9+/=]{1024,})/g,
         (_match, payload: string) => `[base64 image redacted, ${payload.length} chars]`
       )
-      // 2. JSON or escaped-JSON `"base64Data" | "base64Png" | "pngBase64": "<1024+ base64 chars>"`
+      // 2. JSON or escaped-JSON `"base64Data" | "base64Png" | "pngBase64" | "asepriteBase64" | "bytesBase64" | "base64" | "data" | "image": "<1024+ base64 chars>"`
       .replace(
-        /(\\*?"(?:base64Data|base64Png|pngBase64)\\*?"\s*:\s*\\*?")([A-Za-z0-9+/=]{1024,})(\\*?")/g,
+        /(\\*?"(?:base64Data|base64Png|pngBase64|asepriteBase64|bytesBase64|base64|data|image)\\*?"\s*:\s*\\*?")([A-Za-z0-9+/=]{1024,})(\\*?")/g,
         (_match, prefix: string, payload: string, suffix: string) =>
           `${prefix}[base64 image redacted, ${payload.length} chars]${suffix}`
       )
-      // 3. Bearer JWTs / tokens
+      // 3. Raw PNG/JPEG/WebP magic-header base64 blobs >= 1024 chars anywhere in serialized messages
+      .replace(
+        /(?:iVBORw0KGgo|\/9j\/|UklGR)[A-Za-z0-9+/=]{1020,}/g,
+        (payload: string) => `[base64 image redacted, ${payload.length} chars]`
+      )
+      // 4. Bearer JWTs / tokens
       .replace(/\bBearer\s+(?!\[REDACTED\])[^\s"'<>;,\\}]+/gi, "Bearer [REDACTED]")
-      // 4. JSON or escaped-JSON `"accessToken" | "playerSecret" | "playerKey": "..."`
+      // 5. JSON or escaped-JSON `"accessToken" | "playerSecret" | "playerKey": "..."`
       .replace(
         /(\\*?"(?:accessToken|playerSecret|playerKey)\\*?"\s*:\s*\\*?")(?!\[REDACTED\])[^"\\]*(\\*?")/g,
         "$1[REDACTED]$2"

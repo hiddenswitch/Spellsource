@@ -97,6 +97,8 @@ describe("Spellsource Workshop End-to-End OpenTelemetry + Mastra OtelBridge", ()
               playerKey: "secret-player-key",
               inlineUrl: `data:image/png;base64,${bigBase64}`,
               media: [{ mimeType: "image/png", base64Data: bigBase64 }],
+              mcpContent: [{ type: "image", mimeType: "image/png", data: `iVBORw0KGgo${bigBase64}` }],
+              asepriteBase64: bigBase64,
               smallThumb: `data:image/png;base64,${smallBase64}`,
               authEcho: "Bearer eyJhbGciOiJSUzI1NiJ9.payload.sig",
             }),
