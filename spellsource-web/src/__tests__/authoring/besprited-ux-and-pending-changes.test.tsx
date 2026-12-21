@@ -1232,4 +1232,104 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     expect(container.textContent).toContain("D1");
     expect(container.textContent).toContain("C1");
   });
+
+  test("BespritedWorkspaceProvider allows clicking between tabs without forcing the latest tab back", async () => {
+    const browserMod = jest.requireMock("@hiddenswitch/besprited-mcp/browser") as {
+      connectSharedWorkspaceIframe: jest.Mock;
+    };
+    let onTabChange: ((tab: { document: string; name: string; revision: number; saved: number; writable: boolean; active: boolean }) => void) | undefined;
+    browserMod.connectSharedWorkspaceIframe.mockImplementationOnce(
+      async (_iframe: unknown, _ep: unknown, opts?: { onActiveDocumentChange?: typeof onTabChange }) => {
+        onTabChange = opts?.onActiveDocumentChange;
+        return {
+          openDocumentTab: mockOpenDocumentTab,
+          activateDocumentTab: mockActivateDocumentTab,
+          listDocumentTabs: () => [],
+          setChrome: mockSetChrome,
+          saveActiveDocument: mockSaveActiveDocument,
+          revertActiveDocumentToSaved: mockRevertActiveDocumentToSaved,
+          close: jest.fn(),
+        };
+      }
+    );
+
+    const origFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/authoring/besprited-widget")) {
+        const isSecond = url.includes("bwg_tab_2");
+        return {
+          ok: true,
+          json: async () => ({
+            session: {
+              widgetSessionId: isSecond ? "bwg_tab_2" : "bwg_tab_1",
+              wsPath: `/api/authoring/besprited-ws?session=${isSecond ? "bwg_tab_2" : "bwg_tab_1"}`,
+              document: isSecond ? "doc-tab-2" : "doc-tab-1",
+              token: "tok",
+              name: isSecond ? "alley_crouch.aseprite" : "alley_stand.aseprite",
+              filePath: isSecond ? "/workspace/artifacts/alley_crouch.aseprite" : "/workspace/artifacts/alley_stand.aseprite",
+              cardKey: "minion_alley_lookout",
+              readOnly: false,
+            },
+          }),
+        } as unknown as Response;
+      }
+      return { ok: true, json: async () => ({ versions: [] }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    try {
+      await act(async () => {
+        root.render(
+          <BespritedWorkspaceProvider projectId="proj-tabs" threadId="thread-tabs">
+            <BespritedArtifactCard
+              slotId="slot-tab-1"
+              artifactTitle="Alley Stand"
+              widget={{
+                widgetSessionId: "bwg_tab_1",
+                document: "doc-tab-1",
+                name: "alley_stand.aseprite",
+                filePath: "/workspace/artifacts/alley_stand.aseprite",
+              }}
+            />
+            <BespritedArtifactCard
+              slotId="slot-tab-2"
+              artifactTitle="Alley Crouch"
+              widget={{
+                widgetSessionId: "bwg_tab_2",
+                document: "doc-tab-2",
+                name: "alley_crouch.aseprite",
+                filePath: "/workspace/artifacts/alley_crouch.aseprite",
+              }}
+            />
+          </BespritedWorkspaceProvider>
+        );
+      });
+      await flushMicrotasks();
+
+      const iframe = container.querySelector<HTMLIFrameElement>("iframe")!;
+      await act(async () => {
+        iframe.dispatchEvent(new Event("load"));
+      });
+      await flushMicrotasks(10);
+
+      mockActivateDocumentTab.mockClear();
+
+      // User clicks tab 1 inside Besprited -> provider must NOT force tab 2 back!
+      await act(async () => {
+        onTabChange?.({
+          document: "doc-tab-1",
+          name: "alley_stand.aseprite",
+          revision: 1,
+          saved: 1,
+          writable: true,
+          active: true,
+        });
+      });
+      await flushMicrotasks(10);
+
+      expect(mockActivateDocumentTab).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
 });

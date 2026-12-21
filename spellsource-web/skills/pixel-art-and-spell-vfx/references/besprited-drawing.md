@@ -7,7 +7,8 @@ Grounded in Derek Yu’s [Pixel Art Tutorial: Basics](https://www.derekyu.com/ma
 - **Default — Surgically fix the generated `-cv3` sprite (`besprited_open`)**:
   - Generated `-cv3` sprites almost always have stronger proportions, pose, and lighting than a hand-plotted scratch redraw. Start by opening the generated sprite (`source: "A1"`, `layerPreset: "derek_yu"`, `connectWidget: true`).
   - Check for human annotations first (`besprited_list_layers` + `besprited_review_notes`) so notes on `"Notes"` are honored and never overwritten.
-  - **Keep `"Generated base"` visible.** Inspect the full `8x` image and `1x` readability, list the exact local defects (mushy `1x2` eyes, jaggy shoulder arc, unreadable prop edge, uneven soles, stray off-palette noise, harsh interior ink), and apply **surgical `1x1` pixel edits directly on `"Generated base"` (or thin local override layers on top of it)** while preserving everything that already works.
+  - **Keep `"Generated base"` visible and edit it directly in place.** Inspect the full `8x` image and `1x` readability, list the exact local defects (mushy `1x2` eyes, jaggy shoulder arc, curvy trash-can walls, unreadable prop edge, uneven soles, stray off-palette noise, harsh interior ink), and apply **surgical `1x1` pixel edits directly on `"Generated base"`**! When replacing a curvy edge or unwanted detail on `"Generated base"`, **explicitly erase the old pixels on `"Generated base"` with `rgba: [0, 0, 0, 0]`** before painting the replacement pixels—if you paint on `"Outline"` on top of `"Generated base"` without clearing `"Generated base"`, the old curvy pixels will bleed out from underneath!
+  - **Bring another generated image directly into a layer with `besprited_import_layer`**: When switching to a new candidate (`E2`, `C1`, etc.) or compositing a reference/generated image into the currently open `.aseprite` file, call `besprited_import_layer` (`{ source: "E2", layerName: "Generated base", mode: "replace_layer" }` or `mode: "new_layer"` / `"overlay"`). It copies the exact raw pixel bytes directly into the open Besprited layer in one atomic undoable step with zero token burn—no redrawing from scratch and no spawning extra `.aseprite` tabs!
   - **Never hide `"Generated base"` and hand-plot a whole character from scratch on blank layers** unless the designer explicitly asks to draw from scratch.
 - **Major pose, angle, or style changes** (e.g., turning 3/4 left, changing a costume/prop silhouette, or pushing to a sharper angular style):
   - Generate a fresh `-cv3` candidate first (`generate_card_art_variations` conditioned on `referenceBadge`/`referenceUrl`, or `ideogram-4.6-edit` → `flux3-pixel` via `run_comfy_workflow`), pick the strongest result, and then open *that* generated sprite in Besprited for surgical pixel polish.
@@ -99,8 +100,9 @@ Draw foreground features complete first, then stop occluded background lines cle
 - **Straight edges**: Keep axis-aligned (horizontal/vertical) or repeating `2:1` dimetric steps (`(x + 2i, y ± i)`; see [besprited-dimetric.md](besprited-dimetric.md)).
 - **Curve easing**: Change pixel run lengths monotonically around every curve (`5 -> 3 -> 2 -> 1 -> 1 -> 2 -> 3 -> 5`). Never invert run lengths mid-curve (`3 -> 1 -> 2 -> 1`), which creates an obvious jaggy kink.
 - **Diagonal corners**: Step corners diagonally without filling the inside elbow pixel. If `(24, 14)` steps to `(23, 15)`, leave `(24, 15)` to interior fill/shading so you never form a `2x2` ink block.
-- **Symmetric ovals & rims**: Place one clean quadrant by hand, mirror it across the center, and inspect the four joins at `8x`.
+- **Symmetric ovals, goggles, lenses & simple primitives first**: For round or symmetric sub-parts (goggles, lenses, shields, medallions, wheels), start with literal, clean geometric primitives—two crisp circles or ovals side by side—before adding chamfers, bevels, or perspective tweaks. Place one clean quadrant by hand, mirror it across the center, and inspect the four joins at `8x`.
 - **Small-sprite economy**: Keep primary structural seams (hood opening, face/eyes, props, collar, sleeves, lapels, belt, boots). Omit only sub-pixel micro-clutter (tiny finger gaps on a 3px hand, teeth, cloth weave).
+- **Reuse one `.aseprite` file per card**: Iterate in `/workspace/artifacts/<cardKey>.aseprite` (using `besprited_snapshot` and undo history) rather than spawning multiple differently-named `.aseprite` files unless the designer explicitly asks for a separate side-by-side draft.
 
 ### Place Deliberate `1x1` Runs (`besprited_preview_patch` -> `besprited_paint`)
 Preview each anatomical stroke batch at `zoom: 8` using `layerPath` + `rgba` + compact `[[x, y], ...]` coordinate tuples (or `batches: [{ layerPath, rgba, pixels: [[x, y], ...] }]` for multi-layer strokes). This returns a revision-bound **`previewId`** plus the full unchunked `8x` composite and `8x` magenta changed-pixel diff. Inspect it visually, then commit by passing the exact returned `previewId` to `besprited_paint` (or paint directly with `layerPath`/`batches` + `rgba` + `pixels`):
@@ -164,7 +166,7 @@ Before painting a single fill pixel, audit `"Outline"` (and `"Interior outlines"
 - **Monochrome readability check**: Inspect the full unchunked `8x` line drawing (and mentally squint at `1x`):
   - Walk every curve by eye to catch `3-1-2` stair-step kinks that `2x2` detectors miss.
   - Confirm that the character's pose, head/face, held prop, arms/sleeves, coat/belt, and boots all read unmistakably **with zero color**.
-  - When collaborating step-by-step on a new or redesigned sprite, show the clean line drawing to the designer before filling.
+  - When collaborating step-by-step on a new or redesigned sprite—and ALWAYS when the designer asks to **"just show me the outlines"** or pause at a stage—**stop right after the clean monochrome line drawing** and present it for approval instead of continuing into fills or shading in the same turn.
 
 ---
 

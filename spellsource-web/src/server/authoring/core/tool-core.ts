@@ -12,6 +12,7 @@ import {
   type BespritedLayerPreset,
   type BespritedSandboxMcpToolName,
   buildAsepriteFromPngBytes,
+  buildBespritedImportLayerLuaPayload,
   buildBlankLayeredAsepriteBytes,
   callSandboxBespritedMcp,
   connectAndSealSandboxBespritedWidget,
@@ -433,6 +434,7 @@ export const editAsepriteInputSchema = z.object({
   operation: z.enum([
     "besprited_open",
     "besprited_create",
+    "besprited_import_layer",
     "besprited_connect_widget",
     "besprited_status",
     "besprited_list_layers",
@@ -732,7 +734,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "edit_aseprite_asset",
     description:
-      "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), connect the live browser Besprited widget (besprited_connect_widget), inspect full unchunked sprites at 8x nearest-neighbor zoom up to 1024x1024 for 128x128 sprites without chunking slices (besprited_capture, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview full 8x composite + magenta diff 1x1 pixel batches (besprited_preview_patch), apply pixel/layer/frame edits (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save), and run live Lua 5.4 utility transactions for layers/frames/palettes/sel-out/seeded fills (besprited_lua — never for procedural outer-perimeter contour blobs).",
+      "Import generated or blank art into a sandbox .aseprite file with zero token burn (besprited_open / besprited_create), copy raw image bytes directly from any badge (A1..E2), URL, or card into a new or existing layer of the open .aseprite file in one atomic undoable step (besprited_import_layer), connect the live browser Besprited widget (besprited_connect_widget), inspect full unchunked sprites at 8x nearest-neighbor zoom up to 1024x1024 for 128x128 sprites without chunking slices (besprited_capture, besprited_list_layers, besprited_audit_outlines, besprited_inspect_fills, besprited_probe_pixels), preview full 8x composite + magenta diff 1x1 pixel batches (besprited_preview_patch), apply pixel/layer/frame edits directly on Generated base or custom layers (besprited_paint, besprited_structure, besprited_undo, besprited_redo, besprited_save), and run live Lua 5.4 utility transactions for layers/frames/palettes/sel-out/seeded fills (besprited_lua — never for procedural outer-perimeter contour blobs).",
     zodSchema: editAsepriteInputSchema,
     jsonSchema: buildJsonSchema(editAsepriteInputSchema),
   },
@@ -947,6 +949,15 @@ export function normalizeBespritedPaintOrPreviewArgs(
   args: Record<string, unknown>
 ): Record<string, unknown> {
   if (operation === "besprited_paint") {
+    if (typeof args.previewId === "string" && args.previewId.trim().length > 0) {
+      const previewId = args.previewId.trim();
+      const expectedRevision =
+        typeof args.expectedRevision === "number" ? args.expectedRevision : undefined;
+      for (const k of Object.keys(args)) delete args[k];
+      args.previewId = previewId;
+      if (expectedRevision !== undefined) args.expectedRevision = expectedRevision;
+      return args;
+    }
     delete args.zoom;
     delete args.rect;
   }
@@ -2673,7 +2684,8 @@ export class SpellsourceToolCore {
       operation === "besprited_capture_region" ||
       operation === "besprited_preview_patch" ||
       operation === "besprited_paint" ||
-      operation === "besprited_lua"
+      operation === "besprited_lua" ||
+      operation === "besprited_import_layer"
     ) {
       preAseBytes = await readSandboxAsepriteBytes({
         userSub: this.ctx.userSub,
@@ -2690,6 +2702,77 @@ export class SpellsourceToolCore {
           // Ignore malformed bytes
         }
       }
+    }
+
+    if (operation === "besprited_import_layer") {
+      const sourceRef =
+        typeof opArguments.source === "string" && opArguments.source.trim().length > 0
+          ? opArguments.source.trim()
+          : undefined;
+      const resolved = await this.resolveSourceArtworkBytesForAseprite(sourceRef, cardKey);
+      let importPngBytes = resolved.pngBytes;
+      if (!importPngBytes && resolved.asepriteBytes) {
+        const srcDoc = readAsepriteDocument(resolved.asepriteBytes);
+        const srcFrame =
+          typeof opArguments.sourceFrame === "number"
+            ? Math.max(0, Math.min(srcDoc.frames.length - 1, Math.trunc(opArguments.sourceFrame)))
+            : 0;
+        const rgba = compositeFrameToRgba(srcDoc, srcFrame);
+        importPngBytes = await sharp(rgba, {
+          raw: { width: srcDoc.width, height: srcDoc.height, channels: 4 },
+        })
+          .png()
+          .toBuffer();
+      }
+      if (!importPngBytes) {
+        throw new Error(
+          "Supply opArguments.source (e.g. badge 'E2', 'A1', uploaded artUrl, or cardKey) for besprited_import_layer."
+        );
+      }
+      const layerName =
+        typeof opArguments.layerName === "string" && opArguments.layerName.trim().length > 0
+          ? opArguments.layerName.trim()
+          : typeof opArguments.layerPath === "string" && opArguments.layerPath.trim().length > 0
+          ? opArguments.layerPath.trim()
+          : `Imported (${resolved.sourceLabel})`;
+      const mode =
+        opArguments.mode === "new_layer" ||
+        opArguments.mode === "overlay" ||
+        opArguments.mode === "replace_layer"
+          ? opArguments.mode
+          : "replace_layer";
+      const fit =
+        opArguments.fit === "native" ||
+        opArguments.fit === "contain" ||
+        opArguments.fit === "stretch" ||
+        opArguments.fit === "auto"
+          ? opArguments.fit
+          : "auto";
+      const payload = await buildBespritedImportLayerLuaPayload(importPngBytes, {
+        layerName,
+        mode,
+        x: typeof opArguments.x === "number" ? opArguments.x : 0,
+        y: typeof opArguments.y === "number" ? opArguments.y : 0,
+        targetWidth:
+          typeof opArguments.width === "number" ? opArguments.width : preDocDims?.width ?? 64,
+        targetHeight:
+          typeof opArguments.height === "number" ? opArguments.height : preDocDims?.height ?? 64,
+        fit,
+        visible: opArguments.visible === false ? false : true,
+        opacity: typeof opArguments.opacity === "number" ? opArguments.opacity : undefined,
+      });
+      const targetFrame =
+        typeof opArguments.frame === "number" ? Math.max(0, Math.trunc(opArguments.frame)) : 0;
+      const expectedRevision =
+        typeof opArguments.expectedRevision === "number"
+          ? opArguments.expectedRevision
+          : undefined;
+      effectiveTool = "besprited_lua";
+      for (const k of Object.keys(forwardArgs)) delete forwardArgs[k];
+      forwardArgs.frame = targetFrame;
+      if (expectedRevision !== undefined) forwardArgs.expectedRevision = expectedRevision;
+      forwardArgs.params = payload.params;
+      forwardArgs.source = payload.source;
     }
 
     // At Spellsource sprite resolutions (<= 128x128 -> <= 1024x1024 at 8x), never chunk 8x sub-slices!
@@ -2724,6 +2807,29 @@ export class SpellsourceToolCore {
       seedAsepriteBytes,
       overwriteSeed,
     });
+    let reportedFilePath =
+      typeof (mcpResult.structuredContent as { filePath?: unknown } | undefined)?.filePath ===
+        "string" &&
+      String((mcpResult.structuredContent as { filePath?: string }).filePath).trim().length > 0
+        ? String((mcpResult.structuredContent as { filePath: string }).filePath).trim()
+        : undefined;
+    if (!reportedFilePath) {
+      const firstText = mcpResult.content?.find((item) => item.type === "text" && item.text)?.text;
+      if (firstText && firstText.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(firstText) as { filePath?: unknown };
+          if (typeof parsed.filePath === "string" && parsed.filePath.trim().length > 0) {
+            reportedFilePath = parsed.filePath.trim();
+          }
+        } catch {
+          // Non-JSON text
+        }
+      }
+    }
+    if (reportedFilePath) {
+      activeSandboxAsepriteByCard.set(sessionSlotKey, reportedFilePath);
+      activeSandboxAsepriteByCard.set(activeSlotKey, reportedFilePath);
+    }
 
     let widgetSession: Awaited<ReturnType<typeof connectAndSealSandboxBespritedWidget>>["widget"] | undefined;
     const explicitConnectWidget =
@@ -2829,7 +2935,11 @@ export class SpellsourceToolCore {
       } catch {
         // Fallback to MCP capture image if offline or non-standard color mode
       }
-    } else if (operation === "besprited_paint" || operation === "besprited_lua") {
+    } else if (
+      operation === "besprited_paint" ||
+      operation === "besprited_lua" ||
+      operation === "besprited_import_layer"
+    ) {
       try {
         await callSandboxBespritedMcp({
           userSub: this.ctx.userSub,
@@ -2854,7 +2964,11 @@ export class SpellsourceToolCore {
             artifactNameOrPath: workspacePath,
             title: artifactTitle,
             summary:
-              operation === "besprited_lua" ? "Lua drawing step" : "Painted stroke pass",
+              operation === "besprited_import_layer"
+                ? "Imported image into layer"
+                : operation === "besprited_lua"
+                ? "Lua drawing step"
+                : "Painted stroke pass",
             asepriteBytes: postAseBytes,
           });
           if (preAseBytes) {
@@ -3039,11 +3153,15 @@ export class SpellsourceToolCore {
       }
     }
 
-    const summaryText =
+    const baseSummaryText =
       textBlocks[0] ??
       `Executed ${operation} on ${workspacePath}${
         widgetSession ? " and connected the live Besprited browser widget" : ""
       }.`;
+    const summaryText =
+      operation === "besprited_open" && typeof opArguments.source === "string" && opArguments.source.trim()
+        ? `${baseSummaryText} Imported pixels live on layer "Generated base": edit pixels directly on "Generated base" (using rgba [0,0,0,0] to erase unwanted edges) instead of redrawing from scratch, or use besprited_import_layer to copy another image into a layer of this same file.`
+        : baseSummaryText;
 
     return {
       summaryText,
@@ -3080,15 +3198,22 @@ export class SpellsourceToolCore {
       operation === "besprited_redo" ||
       operation === "besprited_save";
 
+    const hasExplicitLegacyAsset =
+      typeof opArguments.asset === "string" && /^[0-9a-f]{64}$/i.test(opArguments.asset.trim());
+    const hasSandboxBespritedClient =
+      typeof this.ctx.sandboxClient?.callInPodBespritedMcp === "function";
+
     if (isBespritedSandboxMcpTool(operation)) {
       if (
-        !isLegacySharedBespritedOp ||
-        hasActiveSandboxSession ||
-        opArguments.sandbox === true ||
-        typeof opArguments.filePath === "string" ||
-        typeof opArguments.previewId === "string" ||
-        typeof opArguments.layerPath === "string" ||
-        Array.isArray(opArguments.batches)
+        !hasExplicitLegacyAsset &&
+        (hasSandboxBespritedClient ||
+          !isLegacySharedBespritedOp ||
+          hasActiveSandboxSession ||
+          opArguments.sandbox === true ||
+          typeof opArguments.filePath === "string" ||
+          typeof opArguments.previewId === "string" ||
+          typeof opArguments.layerPath === "string" ||
+          Array.isArray(opArguments.batches))
       ) {
         return this.executeSandboxBespritedAssetOp(cardKey, operation, opArguments);
       }

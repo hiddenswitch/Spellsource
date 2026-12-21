@@ -25,16 +25,19 @@ function resolveUriForPurpose(purpose: RedisClientPurpose): string {
 }
 
 function defaultOptionsForPurpose(purpose: RedisClientPurpose, lazy: boolean): RedisOptions {
+  const haFailover: Pick<RedisOptions, "reconnectOnError"> = {
+    reconnectOnError: (err) => /READONLY/i.test(err.message),
+  };
   if (purpose === "art") {
-    return { maxRetriesPerRequest: 2, ...(lazy ? { lazyConnect: true } : {}) };
+    return { ...haFailover, maxRetriesPerRequest: 2, ...(lazy ? { lazyConnect: true } : {}) };
   }
   if (purpose === "chat") {
-    return { maxRetriesPerRequest: 1, connectTimeout: 1500, ...(lazy ? { lazyConnect: true } : {}) };
+    return { ...haFailover, maxRetriesPerRequest: 1, connectTimeout: 1500, ...(lazy ? { lazyConnect: true } : {}) };
   }
   if (purpose === "quota") {
-    return { maxRetriesPerRequest: 1, connectTimeout: 1500, lazyConnect: true };
+    return { ...haFailover, maxRetriesPerRequest: 1, connectTimeout: 1500, lazyConnect: true };
   }
-  return lazy ? { lazyConnect: true } : {};
+  return { ...haFailover, ...(lazy ? { lazyConnect: true } : {}) };
 }
 
 export function getRequiredRedisClient(purpose: RedisClientPurpose = "default"): Redis {

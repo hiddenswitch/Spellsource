@@ -662,6 +662,9 @@ export function BespritedWorkspaceProvider({
   const [pinnedSlotId, setPinnedSlotId] = useState<string | null>(null);
   const [chrome, setChromeState] = useState<WorkspaceChrome>("minimal");
   const [activeGrant, setActiveGrant] = useState<ResolvedSharedGrant | null>(null);
+  const activeGrantDocRef = useRef<string | null>(null);
+  activeGrantDocRef.current = activeGrant?.document ?? null;
+  const lastAutoActivatedDocRef = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -822,7 +825,7 @@ export function BespritedWorkspaceProvider({
         openedDocsRef.current.has(knownGrant.document)
       ) {
         if (activateTab) {
-          if (activeGrant?.document !== knownGrant.document) {
+          if (activeGrantDocRef.current !== knownGrant.document) {
             await workspaceHandleRef.current
               .activateDocumentTab(knownGrant.document)
               .catch(() => undefined);
@@ -941,10 +944,11 @@ export function BespritedWorkspaceProvider({
       }
       return grant;
     },
-    [activeGrant?.document, notifySavedEditToConversation, resolveGrant]
+    [notifySavedEditToConversation, resolveGrant]
   );
 
   // Sync only the latest slot per unique document so historical expired sessions for the same sprite don't churn tabs!
+  // Only auto-activate the latest tab when a genuinely NEW document arrives—never override a tab the user clicked!
   useEffect(() => {
     if (!iframeReady || !slots.length) return;
     let cancelled = false;
@@ -953,11 +957,17 @@ export function BespritedWorkspaceProvider({
       latestByDoc.set(computeWidgetDocumentKey(s.widget), s);
     }
     const uniqueSlots = [...latestByDoc.values()];
+    const latestDocKey = computeWidgetDocumentKey(uniqueSlots[uniqueSlots.length - 1].widget);
+    const shouldAutoActivateLatest =
+      chrome === "minimal" && latestDocKey !== lastAutoActivatedDocRef.current;
+    if (shouldAutoActivateLatest) {
+      lastAutoActivatedDocRef.current = latestDocKey;
+    }
     (async () => {
       for (let i = 0; i < uniqueSlots.length; i++) {
         if (cancelled) return;
         const isLatest = i === uniqueSlots.length - 1;
-        await ensureDocumentConnected(uniqueSlots[i].widget, isLatest && chrome === "minimal");
+        await ensureDocumentConnected(uniqueSlots[i].widget, isLatest && shouldAutoActivateLatest);
       }
     })();
     return () => {
@@ -1526,7 +1536,7 @@ function WorkspacePortalContent({
           <iframe
             ref={iframeRef}
             title={`Besprited ${artifactTitle}`}
-            src="/static/besprited/besprited.html?chrome=minimal"
+            src="/static/besprited/besprited.html?chrome=minimal&uiScale=compact"
             data-chrome={chrome}
             data-connected={workspaceConnected ? "true" : "false"}
             className={artworkStyles.workspaceIframe}

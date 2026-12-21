@@ -810,4 +810,150 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       33, 33, 92, 255,
     ]);
   });
+
+  it("routes besprited_capture to sandbox Besprited after pod restart, supports besprited_import_layer, and strips extra keys on previewId paint", async () => {
+    const { normalizeBespritedPaintOrPreviewArgs } = await import(
+      "../../server/authoring/core/tool-core"
+    );
+    const { buildBespritedImportLayerLuaPayload } = await import(
+      "../../server/authoring/sandbox-besprited-client"
+    );
+
+    // Reviewed paint with previewId strips extraneous keys like deduplicate
+    const reviewedPaint: Record<string, unknown> = {
+      previewId: "preview-abc",
+      expectedRevision: 1,
+      deduplicate: "last",
+      zoom: 8,
+    };
+    normalizeBespritedPaintOrPreviewArgs("besprited_paint", reviewedPaint);
+    expect(reviewedPaint).toEqual({ previewId: "preview-abc", expectedRevision: 1 });
+
+    // Lossless RLE Lua payload for besprited_import_layer (auto nearest-neighbor downscale 512x512 -> 64x64)
+    const png8x = await sharp({
+      create: { width: 512, height: 512, channels: 4, background: { r: 33, g: 33, b: 92, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+    const luaPayload = await buildBespritedImportLayerLuaPayload(png8x, {
+      layerName: "Generated base",
+      mode: "replace_layer",
+      targetWidth: 64,
+      targetHeight: 64,
+    });
+    expect(luaPayload.width).toBe(64);
+    expect(luaPayload.height).toBe(64);
+    expect(luaPayload.colorCount).toBe(1);
+    expect(luaPayload.params.palette).toBe("21215cff");
+    expect(luaPayload.params.rle).toBe("4096:1");
+
+    const calls: Array<{ tool: string; filePath?: string; layerName?: string }> = [];
+    const png1x1 = await sharp({
+      create: { width: 8, height: 8, channels: 4, background: { r: 33, g: 33, b: 92, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+
+    const core = new SpellsourceToolCore({
+      userSub: "restart-user",
+      projectId: "restart-project",
+      threadId: "restart-thread",
+      gqlClient: {} as any,
+      sandboxClient: {
+        isKubernetesMode: () => true,
+        callInPodBespritedMcp: jest.fn(async (params: any) => {
+          const tool = params.toolName ?? params.tool ?? params.action;
+          const filePath = params.workspaceFilePath ?? params.filePath;
+          if (tool) {
+            calls.push({
+              tool,
+              filePath,
+              ...(params.toolArguments?.params?.layerName
+                ? { layerName: params.toolArguments.params.layerName }
+                : {}),
+            });
+          }
+          if (tool === "besprited_status") {
+            return {
+              result: {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      open: true,
+                      filePath: "/workspace/artifacts/alley_lookout_crouch_left.aseprite",
+                    }),
+                  },
+                ],
+                structuredContent: {
+                  open: true,
+                  filePath: "/workspace/artifacts/alley_lookout_crouch_left.aseprite",
+                },
+              },
+              otelSpans: [],
+            };
+          }
+          return {
+            result: {
+              content: [
+                { type: "text", text: "8x composite" },
+                { type: "image", mimeType: "image/png", data: png1x1.toString("base64") },
+              ],
+              structuredContent: { ok: true },
+            },
+            otelSpans: [],
+          };
+        }),
+      } as any,
+      quotaManager: {} as any,
+      getHeadState: async () => ({
+        headRevisionId: "rev-head",
+        cardsMap: {},
+        testsMap: {},
+        generationContext: {
+          nextSeriesIndex: 1,
+          badges: {
+            E2: {
+              badge: "E2",
+              sha256: "a".repeat(64),
+              artUrl: "/api/authoring/uploads?owner=restart-user&name=e2.png",
+              cardKey: "minion_alley_lookout",
+              prompt: "alley lookout",
+              seed: 1,
+              modelUri: "flux3-pixel",
+              createdAt: new Date().toISOString(),
+            },
+          },
+        },
+      }),
+      onGenerationContextUpdated: jest.fn(),
+    });
+
+    // Cold pod: no prior besprited_open in activeSandboxAsepriteByCard!
+    await core.editAsepriteAsset({
+      cardKey: "minion_alley_lookout",
+      operation: "besprited_status",
+      opArguments: { connectWidget: false },
+    });
+    const cap = await core.editAsepriteAsset({
+      cardKey: "minion_alley_lookout",
+      operation: "besprited_capture",
+      opArguments: { zoom: 8, connectWidget: false },
+    });
+    expect(calls.slice(0, 2)).toEqual([
+      {
+        tool: "besprited_status",
+        filePath: "/workspace/artifacts/minion_alley_lookout.aseprite",
+      },
+      {
+        tool: "besprited_capture",
+        filePath: "/workspace/artifacts/alley_lookout_crouch_left.aseprite",
+      },
+    ]);
+    expect(cap.structured).toMatchObject({
+      kind: "data-bespritedMcp",
+      operation: "besprited_capture",
+      workspacePath: "/workspace/artifacts/alley_lookout_crouch_left.aseprite",
+    });
+  });
 });

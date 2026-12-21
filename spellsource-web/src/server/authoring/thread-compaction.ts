@@ -14,8 +14,8 @@ import { authoringMessageId } from "./message-id";
  * Below `DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS`, zero historical messages or binary/image parts
  * are modified, preserving 100% byte-identical prefixes for KV prompt caching across turns.
  */
-export const DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS = 80_000;
-export const DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS = 20_000;
+export const DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS = 120_000;
+export const DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS = 40_000;
 const ESTIMATED_TOKENS_PER_VISION_IMAGE = 1_500;
 const CHARS_PER_TEXT_TOKEN = 3.8;
 
@@ -30,12 +30,25 @@ const OBSERVER_BINARY_KEYS = new Set([
   "afterBase64",
 ]);
 
+/** UI-only tool output keys stripped by `toModelOutput` (never sent to the LLM). */
+const UI_ONLY_OMITTED_ESTIMATE_KEYS = new Set([
+  ...OBSERVER_BINARY_KEYS,
+  "strokeDiff",
+  "widgetSession",
+  "details",
+  "diffWebpUrl",
+  "beforeUrl",
+  "afterUrl",
+  "grantToken",
+]);
+
 const AUTHORING_OBSERVER_INSTRUCTIONS = [
   "Distill these earlier Spellsource Workshop authoring turns into concise, factual observations.",
   "Preserve exact identifiers needed to continue seamlessly:",
   "- Card keys (`minion_*`, `spell_*`, `weapon_*`, `hero_*`, `class_*`), names, stats, mana costs, and rules text decisions.",
   "- Generated artwork badges (`A1..An`, `B1..Bn`), reference URLs, and pending vs published assignments.",
-  "- Sandbox Besprited `.aseprite` file paths, layer names, last known document revision numbers, Lua scripts, and visual edits completed.",
+  "- Sandbox Besprited `.aseprite` file paths, layer names, last known document revision numbers, active editing mode (in-place fix on Generated base vs scratch), Lua scripts, and visual edits completed.",
+  "- Workspace skills/guides already read in this thread (so the agent does not waste turns re-reading them unnecessarily).",
   "- Custom Groovy/Java/AssemblyScript scripts, JUnit test results, `ParticleHierarchySpec` VFX details, and active playtest session/snapshot IDs.",
   "- Explicit designer preferences, constraints, and unresolved follow-ups.",
 ].join("\n");
@@ -57,6 +70,9 @@ function estimateStructuredTokens(value: unknown, depth = 0): number {
     const rec = value as Record<string, unknown>;
     let sum = 4;
     for (const [k, v] of Object.entries(rec)) {
+      if (UI_ONLY_OMITTED_ESTIMATE_KEYS.has(k)) {
+        continue;
+      }
       sum += Math.ceil(k.length / CHARS_PER_TEXT_TOKEN);
       if (k === "media" && Array.isArray(v)) {
         // formatToolResultForModel converts `media` PNG entries into vision image blocks (~1,500 tokens each)

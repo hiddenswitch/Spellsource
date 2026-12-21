@@ -321,7 +321,7 @@ export default async function authoringChatHandler(
                 modelOrQueue: choice.modelId,
                 promptTokens: windowed.summarizerUsage.inputTokens ?? 0,
                 completionTokens: windowed.summarizerUsage.outputTokens ?? 0,
-                cachedTokens: 0,
+                cachedTokens: extractCacheReadTokens(windowed.summarizerUsage),
               })
               .catch(() => undefined);
           }

@@ -1,6 +1,6 @@
 {
   "name": "spellsource-web",
-  "version": "0.10.58",
+  "version": "0.10.59",
   "description": "Spellsource Internet presence, including documentation, wiki and editor",
   "main": "index.js",
   "private": true,
@@ -49,7 +49,7 @@
     "@codemirror/view": "^6.44.2",
     "@graphql-tools/utils": "13.1.3",
     "@hey-api/client-fetch": "^0.5.1",
-    "@hiddenswitch/besprited-mcp": "file:./vendor/hiddenswitch-besprited-mcp-0.7.0.tgz",
+    "@hiddenswitch/besprited-mcp": "file:./vendor/hiddenswitch-besprited-mcp-0.7.1.tgz",
     "@improbable-eng/grpc-web": "^0.15.0",
     "@mastra/ai-sdk": "1.12.3",
     "@mastra/core": "1.88.0",

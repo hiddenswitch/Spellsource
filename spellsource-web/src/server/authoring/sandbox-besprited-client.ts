@@ -30,6 +30,7 @@ import {
 export const BESPRITED_SANDBOX_MCP_TOOLS = [
   "besprited_open",
   "besprited_create",
+  "besprited_import_layer",
   "besprited_connect_widget",
   "besprited_status",
   "besprited_list_layers",
@@ -155,6 +156,194 @@ function createPresetLayers(preset: BespritedLayerPreset, hasBaseImage: boolean)
       opacity: 255,
     },
   ];
+}
+
+export interface BespritedImportLayerLuaOptions {
+  layerName: string;
+  mode?: "replace_layer" | "new_layer" | "overlay";
+  x?: number;
+  y?: number;
+  targetWidth?: number;
+  targetHeight?: number;
+  fit?: "auto" | "native" | "contain" | "stretch";
+  visible?: boolean;
+  opacity?: number;
+}
+
+export async function buildBespritedImportLayerLuaPayload(
+  pngBytes: Buffer,
+  options: BespritedImportLayerLuaOptions
+): Promise<{
+  source: string;
+  params: Record<string, string>;
+  width: number;
+  height: number;
+  colorCount: number;
+}> {
+  const meta = await sharp(pngBytes, { limitInputPixels: 16_777_216 }).metadata();
+  const srcW = meta.width ?? 0;
+  const srcH = meta.height ?? 0;
+  if (!srcW || !srcH) {
+    throw new Error("Could not decode PNG dimensions for besprited_import_layer.");
+  }
+
+  let pipeline = sharp(pngBytes, { limitInputPixels: 16_777_216 });
+  const fit = options.fit ?? "auto";
+  const tw = options.targetWidth && options.targetWidth > 0 ? Math.trunc(options.targetWidth) : srcW;
+  const th = options.targetHeight && options.targetHeight > 0 ? Math.trunc(options.targetHeight) : srcH;
+
+  if (fit === "stretch" && (srcW !== tw || srcH !== th)) {
+    pipeline = pipeline.resize({ width: tw, height: th, kernel: sharp.kernel.nearest });
+  } else if ((fit === "auto" || fit === "contain") && (srcW > tw || srcH > th)) {
+    const exactIntegerDownscale =
+      srcW % tw === 0 && srcH % th === 0 && srcW / tw === srcH / th;
+    pipeline = pipeline.resize({
+      width: tw,
+      height: th,
+      fit: "inside",
+      kernel: exactIntegerDownscale ? sharp.kernel.nearest : sharp.kernel.lanczos3,
+    });
+  }
+
+  const decoded = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const w = decoded.info.width;
+  const h = decoded.info.height;
+  const data = decoded.data;
+
+  const paletteMap = new Map<string, number>();
+  const paletteHex: string[] = [];
+  const rleChunks: string[] = [];
+  let prevIdx = -1;
+  let runLen = 0;
+
+  const flushRun = () => {
+    if (runLen > 0) {
+      rleChunks.push(`${runLen}:${prevIdx}`);
+      runLen = 0;
+    }
+  };
+
+  for (let i = 0; i < w * h; i++) {
+    const off = i * 4;
+    const a = data[off + 3];
+    let idx = 0;
+    if (a > 0) {
+      const hex =
+        data[off].toString(16).padStart(2, "0") +
+        data[off + 1].toString(16).padStart(2, "0") +
+        data[off + 2].toString(16).padStart(2, "0") +
+        a.toString(16).padStart(2, "0");
+      const existing = paletteMap.get(hex);
+      if (existing !== undefined) {
+        idx = existing;
+      } else {
+        idx = paletteHex.length + 1;
+        paletteMap.set(hex, idx);
+        paletteHex.push(hex);
+      }
+    }
+    if (idx === prevIdx) {
+      runLen += 1;
+    } else {
+      flushRun();
+      prevIdx = idx;
+      runLen = 1;
+    }
+  }
+  flushRun();
+
+  const source = [
+    "local s = app.activeSprite",
+    "local p = app.params",
+    "local frameIdx = (app.activeFrame and app.activeFrame.frameNumber) or 1",
+    "local targetName = p.layerName",
+    "local mode = p.mode",
+    "local ox = tonumber(p.x) or 0",
+    "local oy = tonumber(p.y) or 0",
+    "local w = tonumber(p.w)",
+    "local h = tonumber(p.h)",
+    "local layer",
+    "if mode ~= 'new_layer' then",
+    "  local function findLayer(layers)",
+    "    for _, l in ipairs(layers) do",
+    "      if l.isGroup then",
+    "        local found = findLayer(l.layers)",
+    "        if found then return found end",
+    "      elseif l.name == targetName then",
+    "        return l",
+    "      end",
+    "    end",
+    "    return nil",
+    "  end",
+    "  layer = findLayer(s.layers)",
+    "end",
+    "if not layer then",
+    "  layer = s:newLayer()",
+    "  layer.name = targetName",
+    "end",
+    "if p.visible == 'false' then layer.isVisible = false elseif p.visible == 'true' then layer.isVisible = true end",
+    "if p.opacity ~= '' then layer.opacity = math.max(0, math.min(255, math.floor(tonumber(p.opacity) or 255))) end",
+    "local pal = {}",
+    "local palIdx = 0",
+    "for hex in p.palette:gmatch('[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]') do",
+    "  palIdx = palIdx + 1",
+    "  pal[palIdx] = app.pixelColor.rgba(tonumber(hex:sub(1,2),16), tonumber(hex:sub(3,4),16), tonumber(hex:sub(5,6),16), tonumber(hex:sub(7,8),16))",
+    "end",
+    "local img",
+    "local posX, posY = ox, oy",
+    "if mode == 'overlay' then",
+    "  local existing = layer:cel(frameIdx)",
+    "  img = Image(s.width, s.height, ColorMode.RGB)",
+    "  if existing and existing.image then img:drawImage(existing.image, existing.position) end",
+    "  posX, posY = 0, 0",
+    "else",
+    "  img = Image(w, h, ColorMode.RGB)",
+    "end",
+    "local i = 0",
+    "local written = 0",
+    "for cntStr, idxStr in p.rle:gmatch('(%d+):(%d+)') do",
+    "  local cnt = tonumber(cntStr)",
+    "  local cIdx = tonumber(idxStr)",
+    "  if cIdx > 0 then",
+    "    local px = pal[cIdx]",
+    "    for _ = 1, cnt do",
+    "      local pxX = (i % w) + (mode == 'overlay' and ox or 0)",
+    "      local pxY = math.floor(i / w) + (mode == 'overlay' and oy or 0)",
+    "      if pxX >= 0 and pxY >= 0 and pxX < img.width and pxY < img.height then",
+    "        img:drawPixel(pxX, pxY, px)",
+    "        written = written + 1",
+    "      end",
+    "      i = i + 1",
+    "    end",
+    "  else",
+    "    i = i + cnt",
+    "  end",
+    "end",
+    "s:newCel(layer, frameIdx, img, Point(posX, posY))",
+    "print('imported ' .. written .. ' pixels (' .. w .. 'x' .. h .. ') into layer ' .. layer.name)",
+  ].join("\n");
+
+  return {
+    source,
+    params: {
+      layerName: options.layerName,
+      mode: options.mode ?? "replace_layer",
+      x: String(Math.trunc(options.x ?? 0)),
+      y: String(Math.trunc(options.y ?? 0)),
+      w: String(w),
+      h: String(h),
+      visible: options.visible === false ? "false" : "true",
+      opacity:
+        typeof options.opacity === "number"
+          ? String(Math.max(0, Math.min(255, Math.trunc(options.opacity))))
+          : "",
+      palette: paletteHex.join(""),
+      rle: rleChunks.join(","),
+    },
+    width: w,
+    height: h,
+    colorCount: paletteHex.length,
+  };
 }
 
 /**
