@@ -40,3 +40,11 @@ const hidden = {...combat, gameState: {...combat.gameState, entities: combat.gam
     ? {...entity, stealth: true, frozen: false, taunt: false, summoningSickness: false}
     : entity)}};
 export const HiddenSilhouettes: Story = {render: () => <NativeViewport message={hidden} />};
+
+// Verify the protective rims share the actor's pivot even when the playable tile is outlined.
+const protections = {...combat, gameState: {...combat.gameState, entities: combat.gameState.entities.map(entity =>
+  entity.location.zone === "BATTLEFIELD"
+    ? {...entity, divineShield: entity.location.index !== 1, deflect: entity.location.index !== 0,
+      stealth: entity.location.index === 2, frozen: false, taunt: false}
+    : entity)}};
+export const ProtectiveOutlines: Story = {render: () => <NativeViewport message={protections} />};
