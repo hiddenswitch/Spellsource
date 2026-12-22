@@ -23,11 +23,27 @@ public final class CardScriptRegistry {
 	private final Map<String, Map<String, String>> moduleAliases = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, LongAdder> callCountersByModule = new ConcurrentHashMap<>();
 
+	// A match inherits only pinned artifact suppliers and aliases. Executable modules,
+	// backend state and invocation counters are always local to the match.
+	private final CardScriptRegistry bindings;
+
 	public CardScriptRegistry() {
+		this(null);
+	}
+
+	private CardScriptRegistry(CardScriptRegistry bindings) {
+		this.bindings = bindings;
+	}
+
+	public CardScriptRegistry newMatchRegistry() {
+		return standard(new CardScriptRegistry(this));
 	}
 
 	public static CardScriptRegistry createWithStandardBackends() {
-		CardScriptRegistry registry = new CardScriptRegistry();
+		return standard(new CardScriptRegistry());
+	}
+
+	private static CardScriptRegistry standard(CardScriptRegistry registry) {
 		registry.registerBackend(new JvmBytecodeScriptBackend());
 		registry.registerBackend(new WasmChicoryScriptBackend());
 		return registry;
@@ -84,13 +100,20 @@ public final class CardScriptRegistry {
 		int slash = uri.lastIndexOf('/');
 		if (slash < 0) return owner + "/" + uri;
 		String logicalId = uri.substring(0, slash);
+		if (bindings != null && !moduleAliases.containsKey(owner)) return bindings.resolveCallback(owner, uri);
 		return moduleAliases.getOrDefault(owner, Map.of()).getOrDefault(logicalId, logicalId) + uri.substring(slash);
+	}
+
+	private java.util.function.Supplier<CompiledScriptArtifact> storedArtifact(String id) {
+		var local = storedArtifacts.get(id);
+		return local == null && bindings != null ? bindings.storedArtifact(id) : local;
 	}
 
 	public CompiledCardModule requireModule(String moduleId) {
 		CompiledCardModule module = modulesById.computeIfAbsent(moduleId, id -> {
-			var stored = storedArtifacts.get(id);
+			var stored = storedArtifact(id);
 			if (stored == null) return null;
+			callCountersByModule.computeIfAbsent(id, ignored -> new LongAdder());
 			var artifact = stored.get();
 			return backends.get(artifact.kind()).loadModule(artifact);
 		});

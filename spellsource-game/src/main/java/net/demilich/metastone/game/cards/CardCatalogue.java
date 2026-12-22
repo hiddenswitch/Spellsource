@@ -152,6 +152,11 @@ public interface CardCatalogue {
 	 */
 	@NotNull Card getCardById(@NotNull String id);
 
+	/** Resolve a read-only definition without exposing the catalogue's storage or copying a playable card. */
+	default @NotNull CardDesc getCardDescription(@NotNull String id) {
+		return getCardById(id).getDesc();
+	}
+
 	/**
 	 * Gets all the {@link CardCatalogueRecordImpl} objects specified in the {@code cards} module.
 	 *

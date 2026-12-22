@@ -18,6 +18,7 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.sqlclient.Tuple;
 import net.demilich.metastone.game.GameContext;
+import net.demilich.metastone.game.GameScope;
 import net.demilich.metastone.game.Player;
 import net.demilich.metastone.game.actions.EndTurnAction;
 import net.demilich.metastone.game.actions.GameAction;
@@ -2040,9 +2041,19 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		StoredSnapshot captureSnapshot(@Nullable String parentSnapshotId, String label) {
+		// Snapshot requests also run on GraphQL threads. Transformed cards resolve their
+		// overridden descriptions from the match catalogue through GameContext.current().
+		private <T> T withSnapshotContext(java.util.function.Supplier<T> snapshot) {
 			stateLock.lock();
 			try {
+				return ScopedValue.where(GameScope.CURRENT_CONTEXT, context).call(snapshot::get);
+			} finally {
+				stateLock.unlock();
+			}
+		}
+
+		StoredSnapshot captureSnapshot(@Nullable String parentSnapshotId, String label) {
+			return withSnapshotContext(() -> {
 				var snapId = UUID.randomUUID().toString();
 				var traceJson = context.getTrace() != null ? context.getTrace().toJson() : new JsonObject();
 				var gameStateJson = AuthoringGameStateSerializer.serialize(context);
@@ -2064,17 +2075,14 @@ public final class AuthoringMatchManager {
 						context.getTurn(),
 						context.getActivePlayerId()
 				);
-			} finally {
-				stateLock.unlock();
-			}
+			});
 		}
 
 		private record SnapshotGraphQLBundle(GameState gameState, @Nullable GameActions actions, @Nullable GameOver gameOver) {
 		}
 
 		private SnapshotGraphQLBundle toGraphQLBundle() {
-			stateLock.lock();
-			try {
+			return withSnapshotContext(() -> {
 				var stateCopy = context.getGameStateCopy();
 				var msgBuilder = context.updateAndGetGameOver() ? messages.gameEnd(stateCopy, context.getWinner())
 						: context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()
@@ -2083,9 +2091,7 @@ public final class AuthoringMatchManager {
 				messages.includeHistory(msgBuilder);
 				var gqlMsg = GraphQLGameBridge.toGraphQL(msgBuilder.build());
 				return new SnapshotGraphQLBundle(gqlMsg.getGameState(), gqlMsg.getActions(), gqlMsg.getGameOver());
-			} finally {
-				stateLock.unlock();
-			}
+			});
 		}
 
 		AuthoringMatchConnection toConnectionPayload() {
@@ -2190,22 +2196,18 @@ public final class AuthoringMatchManager {
 			if (!isSelected()) {
 				return;
 			}
-			stateLock.lock();
-			try {
+			withSnapshotContext(() -> {
 				var stateCopy = context.getGameStateCopy();
 				if (context.updateAndGetGameOver()) {
 					messages.onGameOver(stateCopy, context.getWinner());
-					return;
+					return null;
 				}
 				messages.onUpdate(stateCopy);
 				if (context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()) {
 					messages.onRequestAction(sessionId + ":" + callbackSeq.getAndIncrement(), stateCopy, player0Behaviour.getPendingActions());
 				}
-			} catch (Exception e) {
-				LOGGER.debug("Failed to push client update for authoring session {}", sessionId, e);
-			} finally {
-				stateLock.unlock();
-			}
+				return null;
+			});
 		}
 
 		void close() {

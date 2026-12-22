@@ -51,6 +51,45 @@ class PublishedCardCatalogueTests {
 	}
 
 	@Test
+	void draftSharesUnchangedDefinitionsAndReplacesOnlyItsOwnIds() {
+		var base = new PackagedCardCatalogue(PackagedCardCatalogue.releasePayload(), "cards-owner");
+		var release = new PublishedCardCatalogue(base);
+		var change = base.getCardDescription("minion_abholos").clone();
+		change.setName("Published version");
+		release.loadCards(List.of(change));
+		var a = new PublishedCardCatalogue(release);
+		var b = new PublishedCardCatalogue(release);
+		var draft = change.clone();
+		draft.setName("Private revision");
+		a.loadCards(List.of(draft));
+
+		assertSame(base.getCardDescription("hero_abraham"), a.getCardDescription("hero_abraham"));
+		assertSame(release.getCardDescription(change.getId()), b.getCardDescription(change.getId()));
+		assertNotSame(a.getCardById(change.getId()), a.getCardById(change.getId()));
+		assertEquals("Private revision", a.getCardById(change.getId()).getName());
+		assertEquals("Published version", b.getCardById(change.getId()).getName());
+		assertNull(a.getCardByName("Published version"));
+		assertNull(b.getCardByName("Private revision"));
+		assertEquals(change.getId(), a.getCardByName("Private revision").getCardId());
+		assertEquals(List.copyOf(base.getCards().keySet()), List.copyOf(a.getCards().keySet()));
+		assertEquals(1, a.stream().filter(card -> change.getId().equals(card.getCardId())).count());
+		assertThrows(UnsupportedOperationException.class, () -> a.getCards().clear());
+	}
+
+	@Test
+	void scriptBindingsAreSharedButExecutionStateIsLocal() throws Exception {
+		var release = new PublishedCardCatalogue(new ListCardCatalogue());
+		release.bind("published_fire", new JsonObject(), envelope(First.class), new JsonObject());
+		var a = new PublishedCardCatalogue(release).scriptRegistry();
+		var b = new PublishedCardCatalogue(release).scriptRegistry();
+		assertEquals("published_fire/onCast", a.resolveCallback("published_fire", "work.fire/onCast"));
+		assertNotSame(a.requireModule("published_fire"), b.requireModule("published_fire"));
+		a.recordInvocation("published_fire");
+		assertEquals(1, a.resetAndReadInvocations("published_fire"));
+		assertEquals(0, b.resetAndReadInvocations("published_fire"));
+	}
+
+	@Test
 	void publishedClassesCanReplaceEveryPackagedClassInOneRelease() {
 		var payload = PackagedCardCatalogue.releasePayload();
 		var base = new PackagedCardCatalogue(payload, "cards-owner");

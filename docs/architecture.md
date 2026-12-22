@@ -17,6 +17,18 @@ JSON files → `CardParser` → `CardDesc` (Java object) → `Card` entity → `
 
 The `CardDesc` class at `spellsource-game/src/main/java/net/demilich/metastone/game/cards/desc/CardDesc.java` defines every field a card JSON can have. Each JSON key maps directly to a field in `CardDesc`.
 
+### Match catalogues and replay
+
+At game creation, the server pins a content version in the trace. `SqlCachedCardCatalogue.atContentVersion` resolves that cutoff to a package digest and the last publication version at or before the cutoff. A withdrawal counts as a publication change. Private Workshop starts advance the content clock but can reuse the same public release.
+
+1. The package holds the frozen built-in definitions and indexes.
+2. A shared release applies the latest published row for each ID. A withdrawal drops that override and reveals the package definition if one exists.
+3. A match adds its own draft definitions and script bindings. Script instances and counters belong to that match. Replacing a card hides its inherited name and generated enchantments and preserves its iteration position for seeded draws.
+
+Each layer looks up IDs through its parent. Changing a release creates a new view over the package. Old games retain their view even after cache eviction. The number of lookups per ID stays bounded as publications accumulate.
+
+Use `CardCatalogue.getCardDescription` for a read-only definition and `getCardById` for a playable copy. In-memory game states keep the same catalogue reference. Persisted Workshop snapshots use the saved draft and its collection cutoff. Bind the match's `GameScope` when building a snapshot on another thread so transformed cards resolve against that match.
+
 ## Key Paths
 
 | What | Path |
@@ -33,7 +45,7 @@ The `CardDesc` class at `spellsource-game/src/main/java/net/demilich/metastone/g
 
 ## Hero Classes
 
-Hero classes are user-authored. Each class is a directory under `cards/collectible/` with a `class_{color}.json` file of `"type": "CLASS"`. The `heroClass` field is a free-form uppercase string like `"AMBER"` or `"NAVY"`. Use `"ANY"` for neutral cards.
+Workshop classes use a stable uppercase UUID string in `heroClass`. Use the same ID across the class, hero, power, cards and tests. `"ANY"` identifies neutral cards. Legacy packaged classes retain identifiers such as `"AMBER"` and `"NAVY"` in their `class_{color}.json` files.
 
 To discover existing classes:
 ```

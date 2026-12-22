@@ -8,13 +8,15 @@ import net.demilich.metastone.game.scripting.CompiledScriptArtifact;
 
 import java.util.Set;
 
-/** A match owns this catalogue and its code bindings for its entire lifetime. */
+/** A sparse publication or draft over a pinned release. Only script execution state is game-local. */
 public final class PublishedCardCatalogue extends ListCardCatalogue {
-	private final CardScriptRegistry scripts = CardScriptRegistry.createWithStandardBackends();
+	private final CardScriptRegistry scripts;
 	private static final Set<String> CARD_FIELDS = Set.of("card", "cards", "cardId", "cardIds", "hero", "heroPower");
 
 	PublishedCardCatalogue(ListCardCatalogue base) {
-		super(base);
+		super(new Release(base));
+		scripts = base instanceof PublishedCardCatalogue published
+				? published.scripts.newMatchRegistry() : CardScriptRegistry.createWithStandardBackends();
 	}
 
 	@Override

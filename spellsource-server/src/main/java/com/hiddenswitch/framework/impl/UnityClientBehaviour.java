@@ -16,6 +16,7 @@ import io.vertx.core.*;
 import io.vertx.core.eventbus.MessageConsumer;
 import io.vertx.core.eventbus.MessageProducer;
 import net.demilich.metastone.game.GameContext;
+import net.demilich.metastone.game.GameScope;
 import net.demilich.metastone.game.Player;
 import net.demilich.metastone.game.actions.GameAction;
 import net.demilich.metastone.game.behaviour.Behaviour;
@@ -171,7 +172,8 @@ public class UnityClientBehaviour implements Behaviour {
 			throw new IllegalStateException("playerId");
 		}
 		simulatedContext.setIgnoreEvents(true);
-		return ModelConversions.getGameState(simulatedContext, local, opponent);
+		return ScopedValue.where(GameScope.CURRENT_CONTEXT, simulatedContext)
+				.call(() -> ModelConversions.getGameState(simulatedContext, local, opponent));
 	}
 
 	private void secondIntervalElapsed(Long timer) {

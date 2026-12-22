@@ -1489,6 +1489,13 @@ public class AuthoringWorkspaceTests {
 		assertFalse(AuthoringMatchManager.isSeatActive(ownerA, viewerConnection.getSessionId(), viewerConnection.getGameId()));
 		assertFalse(AuthoringMatchManager.isSeatActive(viewerB, viewerConnection.getSessionId(), "wrong-game"));
 		assertEquals(viewerConnection.getGameId(), activeGame.body());
+		// A transformed card resolves its description through GameContext.current(). Both the
+		// GraphQL read and subsequent reconnects run on threads outside the simulation.
+		var parked = AuthoringMatchManager.inspectLiveContextForTesting(viewerConnection.getSessionId());
+		var transformed = parked.getPlayer1().getHand().get(0);
+		var copied = parked.getGameStateCopy().clone();
+		assertSame(parked.getCardCatalogue(), net.demilich.metastone.game.GameContext.fromState(copied).getCardCatalogue());
+		transformed.setAttribute(Attribute.CARD_ID, transformed.getCardId());
 		assertNotNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(viewerB, viewerConnection.getSessionId(), null)));
 		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(ownerA, viewerConnection.getSessionId(), null)));
 

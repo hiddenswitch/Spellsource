@@ -252,7 +252,7 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 		}
 		this.trace = new Trace();
 		this.behaviours = new Behaviour[]{new PlayRandomBehaviour(), new PlayRandomBehaviour()};
-		this.cardCatalogue = ClasspathCardCatalogue.INSTANCE;
+		if (state.catalogue() != null) this.cardCatalogue = state.catalogue();
 		this.trace.setCardCatalogue(this.cardCatalogue);
 		setLogic(new GameLogic(new IdFactoryImpl(state.getCurrentId())));
 		setGameState(state);
@@ -575,14 +575,17 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 	 * @return A clone of the {@link Card}.
 	 */
 	public Card getCardById(String cardId) {
-		if (tempCards != null && !tempCards.isEmpty()) {
-			for (Card tempCard : tempCards) {
-				if (tempCard.getCardId().equalsIgnoreCase(cardId)) {
-					return tempCard.clone();
-				}
+		var temporary = temporaryCard(cardId);
+		return temporary == null ? cardCatalogue.getCardById(cardId) : temporary.clone();
+	}
+
+	private Card temporaryCard(String id) {
+		if (tempCards != null) {
+			for (var card : tempCards) {
+				if (card.getCardId().equalsIgnoreCase(id)) return card;
 			}
 		}
-		return cardCatalogue.getCardById(cardId);
+		return null;
 	}
 
 	/**
@@ -2179,31 +2182,9 @@ public class GameContext implements Cloneable, Inventory, EntityZoneTable, Compa
 		return this;
 	}
 
-	/**
-	 * Returns a card for the purposes of overriding a card. The {@code CardDesc} on the card has been cloned, in order to allow the overriding card to potentially modify / mutate the {@code CardDesc} without modifying the underlying card catalogue.
-	 *
-	 * @param overrideCardId the card ID to override
-	 * @return a copy of a card where the {@code CardDesc} is copied, cached in temp cards
-	 */
-	public Card getOverriddenCardById(String overrideCardId) {
-		Card target = null;
-		if (tempCards != null && !tempCards.isEmpty()) {
-			for (var card : tempCards) {
-				if (card.getCardId().equalsIgnoreCase(overrideCardId)) {
-					target = card;
-					break;
-				}
-			}
-		}
-
-		if (target == null) {
-			target = getCardCatalogue().getCards().get(overrideCardId);
-		}
-		if (target == null) {
-			// Fallback for special card IDs (e.g. hero_power_custom)
-			target = getCardById(overrideCardId);
-		}
-		return target;
+	public CardDesc getCardDescription(String id) {
+		var temporary = temporaryCard(id);
+		return temporary == null ? cardCatalogue.getCardDescription(id) : temporary.getDesc();
 	}
 
 	public <T extends ExternalLogicComponent> T getExternalLogicComponent(T dummy) {

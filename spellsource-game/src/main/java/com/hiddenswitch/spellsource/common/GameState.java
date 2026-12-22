@@ -5,6 +5,7 @@ import com.google.common.collect.Maps;
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
 import net.demilich.metastone.game.cards.CardList;
+import net.demilich.metastone.game.cards.CardCatalogue;
 import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.entities.Entity;
 import net.demilich.metastone.game.entities.EntityLocation;
@@ -41,6 +42,14 @@ import java.util.stream.Stream;
 public class GameState implements Serializable, Cloneable {
 	private static final long serialVersionUID = 1L;
 
+	// In-process views retain the exact same release. Persistent replays pin the
+	// content version in their trace and rehydrate it through the server.
+	private final transient CardCatalogue catalogue;
+
+	public CardCatalogue catalogue() {
+		return catalogue;
+	}
+
 	private final Player player1;
 	private final Player player2;
 	private final CardList tempCards;
@@ -69,6 +78,7 @@ public class GameState implements Serializable, Cloneable {
 			clone = fromContext.clone();
 		}
 
+		catalogue = fromContext.getCardCatalogue();
 		this.timestamp = System.nanoTime();
 		player1 = clone.getPlayer1();
 		player2 = clone.getPlayer2();
@@ -95,7 +105,8 @@ public class GameState implements Serializable, Cloneable {
 	                  int turnNumber,
 	                  DeckFormat deckFormat,
 	                  Long millisRemaining,
-	                  Map<String, AtomicInteger> variables) {
+	                  Map<String, AtomicInteger> variables, CardCatalogue catalogue) {
+		this.catalogue = catalogue;
 		this.player1 = player1;
 		this.player2 = player2;
 		this.tempCards = tempCards;
@@ -165,7 +176,7 @@ public class GameState implements Serializable, Cloneable {
 				getTurnNumber(),
 				getDeckFormat(),
 				getMillisRemaining(),
-				getVariables());
+				getVariables(), catalogue);
 	}
 
 

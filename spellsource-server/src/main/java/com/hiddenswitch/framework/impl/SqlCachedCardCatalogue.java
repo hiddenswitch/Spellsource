@@ -177,15 +177,32 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 	private static final com.github.benmanes.caffeine.cache.Cache<String, ListCardCatalogue> HISTORICAL_BASES =
 			com.github.benmanes.caffeine.cache.Caffeine.newBuilder().maximumSize(3).build();
 
+	// The global clock also advances for private playtests. Only a package change or
+	// publication (including a tombstone) changes the shared public card definitions.
+	private record ReleaseKey(String owner, String digest, String publication) {}
+	private static final com.github.benmanes.caffeine.cache.Cache<ReleaseKey, PublishedCardCatalogue> RELEASES =
+			com.github.benmanes.caffeine.cache.Caffeine.newBuilder().maximumSize(3).build();
+
 	public static PublishedCardCatalogue atContentVersion(String version) {
 		var client = Environment.sqlClient();
 		var digestRows = await(client.preparedQuery("""
-				select encode(digest, 'hex') from spellsource.packaged_catalogue_versions
+				select encode(digest, 'hex'),
+				       (select coalesce(max(version), 0)::text from spellsource.published_card_history
+				         where version <= $1::text::numeric)
+				from spellsource.packaged_catalogue_versions
 				where version <= $1::text::numeric order by version desc limit 1
 				""").execute(io.vertx.sqlclient.Tuple.of(version)));
 		if (digestRows.size() == 0) throw new IllegalStateException("Missing packaged catalogue at version " + version);
-		String digest = digestRows.iterator().next().getString(0);
-		String owner = Environment.getSpellsourceUserId();
+		var row = digestRows.iterator().next();
+		var key = new ReleaseKey(Environment.getSpellsourceUserId(), row.getString(0), row.getString(1));
+		return new PublishedCardCatalogue(RELEASES.get(key, SqlCachedCardCatalogue::loadRelease));
+	}
+
+	private static PublishedCardCatalogue loadRelease(ReleaseKey key) {
+		var client = Environment.sqlClient();
+		String owner = key.owner();
+		String digest = key.digest();
+		String version = key.publication();
 		var base = HISTORICAL_BASES.get(owner + ":" + digest, ignored -> {
 			var rows = await(client.preparedQuery("""
 					select catalogue from spellsource.packaged_catalogues where digest = decode($1,'hex')

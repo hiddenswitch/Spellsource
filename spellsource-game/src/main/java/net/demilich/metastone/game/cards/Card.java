@@ -577,7 +577,7 @@ public class Card extends Entity implements HasChooseOneActions {
 		// Prevents copying here
 		var context = GameContext.current();
 		Objects.requireNonNull(context);
-		return context.getOverriddenCardById(overrideCardId).getDesc();
+		return context.getCardDescription(overrideCardId);
 	}
 
 	/**

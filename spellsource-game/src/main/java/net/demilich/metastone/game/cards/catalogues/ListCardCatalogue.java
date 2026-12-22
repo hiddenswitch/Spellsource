@@ -1,6 +1,8 @@
 package net.demilich.metastone.game.cards.catalogues;
 
 import com.google.common.base.CaseFormat;
+import com.google.common.collect.Maps;
+import com.google.common.collect.Sets;
 import com.google.common.collect.Multimap;
 import com.google.common.collect.Multimaps;
 import com.hiddenswitch.protos.Serialization;
@@ -34,6 +36,11 @@ import java.util.stream.Stream;
 import static java.util.stream.Collectors.toMap;
 
 public class ListCardCatalogue implements CardCatalogue {
+	// Only immutable releases can be parents. A layer owns changed definitions and
+	// small format/class indexes. ID, name and synthesized indexes stay shared.
+	private final ListCardCatalogue parent;
+	private final Map<String, Card> visibleCards;
+	private final Map<String, Card> visibleEnchantments;
 	private static final Logger LOGGER = LoggerFactory.getLogger(ListCardCatalogue.class);
 
 	/**
@@ -61,9 +68,9 @@ public class ListCardCatalogue implements CardCatalogue {
 	protected final Map<String, DeckFormat> formatsByName = new LinkedHashMap<>(64);
 	protected final Set<String> bannedCardIds = new LinkedHashSet<>();
 	protected final Set<String> hardRemovalCardIds = new LinkedHashSet<>();
-	protected final Map<String, Card> cards = new LinkedHashMap<>(8196);
-	protected final Map<String, Card> synthesizedEnchantmentCards = new LinkedHashMap<>(4096);
-	protected final Multimap<String, Card> cardsByName = Multimaps.newSetMultimap(new LinkedHashMap<>(8196), LinkedHashSet::new);
+	protected final Map<String, Card> cards = new LinkedHashMap<>();
+	protected final Map<String, Card> synthesizedEnchantmentCards = new LinkedHashMap<>();
+	protected final Multimap<String, Card> cardsByName = Multimaps.newSetMultimap(new LinkedHashMap<>(), LinkedHashSet::new);
 	protected final Map<String, Card> classCards = new LinkedHashMap<>(64);
 	protected final Map<String, Card> heroCards = new LinkedHashMap<>(64);
 	protected final Map<String, Card> formatCardsByName = new LinkedHashMap<>(64);
@@ -97,7 +104,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		lock.readLock().lock();
 		try {
 			CardList result = new CardArrayList();
-			for (var card : cards.values()) {
+			for (var card : visibleCards.values()) {
 				result.addCard(card.clone());
 			}
 			return result;
@@ -110,7 +117,7 @@ public class ListCardCatalogue implements CardCatalogue {
 	public @NotNull Map<String, Card> getCards() {
 		lock.readLock().lock();
 		try {
-			return cards;
+			return visibleCards;
 		} finally {
 			lock.readLock().unlock();
 		}
@@ -120,23 +127,35 @@ public class ListCardCatalogue implements CardCatalogue {
 	public @NotNull Card getCardById(@NotNull String id) {
 		lock.readLock().lock();
 		try {
-			var card = cards.getOrDefault(id, null);
-			if (card == null) {
-				card = synthesizedEnchantmentCards.get(id);
-			}
-			if (card != null) {
-				card = card.getCopy();
-			} else {
-				throw new NullPointerException(id);
-			}
-			return card;
+			return prototype(id).getCopy();
+		} finally {
+			lock.readLock().unlock();
+		}
+	}
+
+	private Card prototype(String id) {
+		var card = visibleCards.get(id);
+		return card != null ? card : Objects.requireNonNull(visibleEnchantments.get(id), id);
+	}
+
+	@Override
+	public @NotNull CardDesc getCardDescription(@NotNull String id) {
+		lock.readLock().lock();
+		try {
+			return prototype(id).getDesc();
 		} finally {
 			lock.readLock().unlock();
 		}
 	}
 
 	public Map<String, Card> getSynthesizedEnchantmentCards() {
-		return synthesizedEnchantmentCards;
+		return visibleEnchantments;
+	}
+
+	private Stream<Card> named(String name) {
+		var local = cardsByName.get(name).stream();
+		if (parent == null) return local;
+		return Stream.concat(parent.named(name).filter(card -> !cards.containsKey(card.getCardId())), local);
 	}
 
 	@Override
@@ -144,7 +163,7 @@ public class ListCardCatalogue implements CardCatalogue {
 	public Card getCardByName(String name) {
 		lock.readLock().lock();
 		try {
-			var namedCard = cardsByName.get(name).stream().filter(ccr -> ccr.getDesc().isCollectible()).findFirst().orElse(cardsByName.get(name).stream().findFirst().orElse(null));
+			var namedCard = named(name).filter(ccr -> ccr.getDesc().isCollectible()).findFirst().orElse(named(name).findFirst().orElse(null));
 			if (namedCard != null) {
 				return getCardById(namedCard.getCardId());
 			}
@@ -159,7 +178,7 @@ public class ListCardCatalogue implements CardCatalogue {
 	public Card getCardByName(String name, String heroClass) {
 		lock.readLock().lock();
 		try {
-			var namedCards = cardsByName.get(name).stream().filter(ccr -> ccr.getDesc().isCollectible()).toList();
+			var namedCards = named(name).filter(ccr -> ccr.getDesc().isCollectible()).toList();
 			if (!namedCards.isEmpty()) {
 				if (namedCards.size() > 1) {
 					for (var namedCard : namedCards) {
@@ -171,7 +190,7 @@ public class ListCardCatalogue implements CardCatalogue {
 				}
 				return getCardById(namedCards.get(0).getCardId());
 			}
-			return getCardById(cardsByName.get(name).stream().findFirst().orElseThrow(NullPointerException::new).getDesc().getId());
+			return getCardById(named(name).findFirst().orElseThrow(NullPointerException::new).getDesc().getId());
 		} finally {
 			lock.readLock().unlock();
 		}
@@ -223,7 +242,7 @@ public class ListCardCatalogue implements CardCatalogue {
 
 	private List<Card> computeQuery(DeckFormat deckFormat, Spellsource.CardTypeMessage.CardType cardType, Spellsource.RarityMessage.Rarity rarity, String heroClass, Attribute tag) {
 		var matched = new ArrayList<Card>();
-		for (var card : cards.values()) {
+		for (var card : visibleCards.values()) {
 			var desc = card.getDesc();
 			var actualCardType = card.getCardType();
 			if (!deckFormat.isInFormat(card)) {
@@ -259,6 +278,7 @@ public class ListCardCatalogue implements CardCatalogue {
 	}
 
 	public void removeCard(String id) {
+		if (parent != null) throw new UnsupportedOperationException("Cannot delete from a catalogue layer");
 		lock.writeLock().lock();
 		try {
 			queryCache.invalidateAll();
@@ -339,7 +359,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		lock.readLock().lock();
 		try {
 			CardList result = new CardArrayList();
-			for (var card : cards.values()) {
+			for (var card : visibleCards.values()) {
 				if (GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.CLASS) || GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.FORMAT)) {
 					continue;
 				}
@@ -360,7 +380,7 @@ public class ListCardCatalogue implements CardCatalogue {
 
 	@Override
 	public Stream<Card> stream() {
-		return cards.values().stream();
+		return visibleCards.values().stream();
 	}
 
 	@Override
@@ -368,7 +388,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		lock.readLock().lock();
 		try {
 			CardList result = new CardArrayList();
-			for (var card : cards.values()) {
+			for (var card : visibleCards.values()) {
 				if (isDeckCandidate(card, format, validCardTypes)
 						&& card.hasHeroClass(hero)
 						&& !bannedCards.contains(card.getCardId())
@@ -387,7 +407,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		lock.readLock().lock();
 		try {
 			CardList result = new CardArrayList();
-			for (var card : cards.values()) {
+			for (var card : visibleCards.values()) {
 				if (isDeckCandidate(card, format, validCardTypes)
 						&& card.hasHeroClass(HeroClass.ANY)
 						&& !bannedCards.contains(card.getCardId())
@@ -406,7 +426,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		lock.readLock().lock();
 		try {
 			var result = new ArrayList<Card>();
-			for (var card : cards.values()) {
+			for (var card : visibleCards.values()) {
 				if (isDeckCandidate(card, deckFormat, null) && card.hasHeroClass(heroClass)) {
 					result.add(card.clone());
 				}
@@ -422,7 +442,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		lock.readLock().lock();
 		try {
 			var result = new ArrayList<Card>();
-			for (var card : cards.values()) {
+			for (var card : visibleCards.values()) {
 				if (isDeckCandidate(card, deckFormat, null) && card.hasHeroClass(HeroClass.ANY)) {
 					result.add(card.clone());
 				}
@@ -472,7 +492,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		lock.readLock().lock();
 		try {
 			var matched = new ArrayList<Card>();
-			for (var card : cards.values()) {
+			for (var card : visibleCards.values()) {
 				if (GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.CLASS) || GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.FORMAT)) {
 					continue;
 				}
@@ -522,6 +542,7 @@ public class ListCardCatalogue implements CardCatalogue {
 	 * Clears all the cards in this catalogue.
 	 */
 	public void clear() {
+		if (parent != null) throw new UnsupportedOperationException("Cannot clear a catalogue layer");
 		lock.writeLock().lock();
 		try {
 			queryCache.invalidateAll();
@@ -544,10 +565,55 @@ public class ListCardCatalogue implements CardCatalogue {
 	}
 
 	public ListCardCatalogue() {
+		parent = null;
+		visibleCards = cards;
+		visibleEnchantments = synthesizedEnchantmentCards;
+	}
+
+	/** A release is built once and never mutated after it becomes a parent. */
+	protected record Release(ListCardCatalogue catalogue) { public Release {} }
+
+	protected ListCardCatalogue(Release release) {
+		parent = release.catalogue();
+		visibleCards = overlay(parent.visibleCards, cards);
+		var inherited = Maps.filterKeys(parent.visibleEnchantments, id -> {
+			int split = id.lastIndexOf(net.demilich.metastone.game.cards.desc.compiler.GameStateArena.SYNTHESIZED_ENCHANTMENT_INFIX);
+			return split < 0 || !cards.containsKey(id.substring(0, split));
+		});
+		visibleEnchantments = overlay(inherited, synthesizedEnchantmentCards);
+		copyMetadata(parent);
+	}
+
+	// Union keeps replaced IDs in their original iteration slots. Replay and seeded
+	// random selection depend on this order. Neither keys nor values are flattened.
+	private static Map<String, Card> overlay(Map<String, Card> base, Map<String, Card> delta) {
+		return Collections.unmodifiableMap(Maps.asMap(Sets.union(base.keySet(), delta.keySet()), id -> {
+			var card = delta.get(id);
+			return card == null ? base.get(id) : card;
+		}));
 	}
 
 	public ListCardCatalogue(ListCardCatalogue other) {
+		this();
 		copyFrom(other);
+	}
+
+	private void copyMetadata(ListCardCatalogue other) {
+		this.all.getSets().clear();
+		this.all.withCardSets(other.all.getSets());
+		this.all.setRuleCards(other.all.getRuleCards());
+		formatsByName.putAll(other.formatsByName);
+		if (formatsByName.containsKey(FORMAT_NAME_ALL)) {
+			formatsByName.put(FORMAT_NAME_ALL, this.all);
+		}
+		bannedCardIds.addAll(other.bannedCardIds);
+		hardRemovalCardIds.addAll(other.hardRemovalCardIds);
+		classCards.putAll(other.classCards);
+		heroCards.putAll(other.heroCards);
+		formatCardsByName.putAll(other.formatCardsByName);
+		classCardsForFormat.putAll(other.classCardsForFormat);
+		baseClassesForFormat.putAll(other.baseClassesForFormat);
+		cachedBaseClassesForFormat.clear();
 	}
 
 	/**
@@ -560,24 +626,10 @@ public class ListCardCatalogue implements CardCatalogue {
 		other.lock.readLock().lock();
 		try {
 			clear();
-			this.all.getSets().clear();
-			this.all.withCardSets(other.all.getSets());
-			this.all.setRuleCards(other.all.getRuleCards());
-			formatsByName.putAll(other.formatsByName);
-			if (formatsByName.containsKey(FORMAT_NAME_ALL)) {
-				formatsByName.put(FORMAT_NAME_ALL, this.all);
-			}
-			bannedCardIds.addAll(other.bannedCardIds);
-			hardRemovalCardIds.addAll(other.hardRemovalCardIds);
-			cards.putAll(other.cards);
-			synthesizedEnchantmentCards.putAll(other.synthesizedEnchantmentCards);
-			cardsByName.putAll(other.cardsByName);
-			classCards.putAll(other.classCards);
-			heroCards.putAll(other.heroCards);
-			formatCardsByName.putAll(other.formatCardsByName);
-			classCardsForFormat.putAll(other.classCardsForFormat);
-			baseClassesForFormat.putAll(other.baseClassesForFormat);
-			cachedBaseClassesForFormat.clear();
+			copyMetadata(other);
+			cards.putAll(other.visibleCards);
+			synthesizedEnchantmentCards.putAll(other.visibleEnchantments);
+			for (var card : cards.values()) cardsByName.put(card.getDesc().getName(), card);
 		} finally {
 			other.lock.readLock().unlock();
 			lock.writeLock().unlock();
@@ -641,7 +693,7 @@ public class ListCardCatalogue implements CardCatalogue {
 				var instance = desc.create();
 				newCards.add(instance);
 				// find old name and remove it if it exists
-				var existing = cards.get(desc.getId());
+				var existing = visibleCards.get(desc.getId());
 				if (existing != null) {
 					cardsByName.remove(existing.getDesc().getName(), existing);
 					switch (existing.getDesc().getType()) {
@@ -730,8 +782,8 @@ public class ListCardCatalogue implements CardCatalogue {
 					// when concatenating multiple cards together, you may have a class card without its hero card
 					// or vice versa. This should not cause a problem in terms of the consistency of the card catalogue
 					// even if it's not super useful for a game
-					.filter(card -> card.getHero() != null && cards.containsKey(card.getHero()))
-					.map(value -> cards.get(Objects.requireNonNull(value).getHero()))
+					.filter(card -> card.getHero() != null && visibleCards.containsKey(card.getHero()))
+					.map(value -> visibleCards.get(Objects.requireNonNull(value).getHero()))
 					.collect(toMap(c -> c.getDesc().getHeroClass(), Function.identity())));
 			// Freeze all cards so their descs are read-only and shared safely
 			for (var card : newCards) {
