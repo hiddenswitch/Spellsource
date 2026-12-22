@@ -987,19 +987,48 @@ public class ModelConversions {
 		return resolveArtUncached(card);
 	}
 
+	private static @Nullable Sprite resolveOptionalSprite(@Nullable Sprite sprite) {
+		if (sprite == null || sprite.getNamed().isEmpty()) {
+			return sprite;
+		}
+		var spriteName = sprite.getNamed();
+		if (spriteName.startsWith("/art/") || spriteName.startsWith("http://") || spriteName.startsWith("https://")) {
+			return sprite;
+		}
+		if (spriteName.length() == 64 && Environment.getArtBytesByHash(spriteName) != null) {
+			return sprite.toBuilder().setNamed("/art/" + spriteName.toLowerCase(Locale.ROOT) + ".png").build();
+		}
+		var hash = Environment.getArtHashByName(spriteName);
+		if (hash != null) {
+			return sprite.toBuilder().setNamed("/art/" + hash + ".png").build();
+		}
+		return sprite;
+	}
+
 	private static @Nullable Art resolveArtUncached(@NotNull Card card) {
 		var baseArt = card.getDesc().getArt();
+		var builder = baseArt != null ? baseArt.toBuilder() : Art.newBuilder();
+		if (baseArt != null && baseArt.hasCardSprite()) {
+			var resolvedCardSprite = resolveOptionalSprite(baseArt.getCardSprite());
+			if (resolvedCardSprite != null) {
+				builder.setCardSprite(resolvedCardSprite);
+			}
+		}
+		if (baseArt != null && baseArt.hasBattlefieldSprite()) {
+			var resolvedBattlefieldSprite = resolveOptionalSprite(baseArt.getBattlefieldSprite());
+			if (resolvedBattlefieldSprite != null) {
+				builder.setBattlefieldSprite(resolvedBattlefieldSprite);
+			}
+		}
 		var spriteName = (baseArt != null && baseArt.hasSprite() && !baseArt.getSprite().getNamed().isEmpty())
 				? baseArt.getSprite().getNamed()
 				: card.getName();
 		if (spriteName != null && !spriteName.isEmpty()) {
 			if (spriteName.startsWith("/art/") || spriteName.startsWith("http://") || spriteName.startsWith("https://")) {
-				var builder = baseArt != null ? baseArt.toBuilder() : Art.newBuilder();
 				var spriteBuilder = (baseArt != null && baseArt.hasSprite()) ? baseArt.getSprite().toBuilder() : Sprite.newBuilder();
 				return builder.setSprite(spriteBuilder.setNamed(spriteName)).build();
 			}
 			if (spriteName.length() == 64 && Environment.getArtBytesByHash(spriteName) != null) {
-				var builder = baseArt != null ? baseArt.toBuilder() : Art.newBuilder();
 				var spriteBuilder = (baseArt != null && baseArt.hasSprite()) ? baseArt.getSprite().toBuilder() : Sprite.newBuilder();
 				return builder.setSprite(spriteBuilder.setNamed("/art/" + spriteName.toLowerCase(Locale.ROOT) + ".png")).build();
 			}
@@ -1011,22 +1040,21 @@ public class ModelConversions {
 				hash = Environment.getArtHashByName(card.getName());
 			}
 			if (hash != null) {
-				var builder = baseArt != null ? baseArt.toBuilder() : Art.newBuilder();
 				var spriteBuilder = (baseArt != null && baseArt.hasSprite()) ? baseArt.getSprite().toBuilder() : Sprite.newBuilder();
 				return builder.setSprite(spriteBuilder.setNamed("/art/" + hash + ".png")).build();
 			}
 		}
 		if (baseArt != null) {
 			if (!baseArt.hasSprite() || baseArt.getSprite().getNamed().isEmpty()) {
-				return baseArt.toBuilder()
+				return builder
 						.setSprite((baseArt.hasSprite() ? baseArt.getSprite().toBuilder() : Sprite.newBuilder())
 								.setNamed(card.getName() != null ? card.getName() : ""))
 						.build();
 			}
-			return baseArt;
+			return builder.build();
 		}
 		if (card.getName() != null && !card.getName().isEmpty()) {
-			return Art.newBuilder()
+			return builder
 					.setSprite(Sprite.newBuilder().setNamed(card.getName()))
 					.build();
 		}

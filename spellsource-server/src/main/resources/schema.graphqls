@@ -235,6 +235,10 @@ type ArtPrefab {
 
 type ArtSprite {
     named: String
+    pivot: String
+    flipX: Boolean
+    flipY: Boolean
+    overrideFlip: Boolean
 }
 
 type Art {
@@ -252,6 +256,9 @@ type Art {
     spriteShadow: ArtSprite
     statusIcon: String
     particleHierarchyJson: String
+    cardSprite: ArtSprite
+    battlefieldSprite: ArtSprite
+    cardLayoutJson: String
 }
 
 # ─── Core game entity types ──────────────────────────────────

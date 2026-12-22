@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 import type {
@@ -17,7 +18,7 @@ import {
   readBespritedArtifactVersionBytes,
 } from "../../../server/authoring/besprited-diff-webp";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
-import { generatedArtBytes } from "../../../server/authoring/project-art";
+import { generatedArtBytes, resolveProjectArt } from "../../../server/authoring/project-art";
 import { queryText, requireAuthoringGqlContext } from "../../../server/authoring/request-auth";
 import sharp from "sharp";
 import { compositeFrameToRgba, readAsepriteDocument } from "../../../lib/aseprite-codec";
@@ -73,6 +74,40 @@ function normalizeGameplayFields(desc: AuthoringCardDesc | undefined): string {
   return JSON.stringify(copy);
 }
 
+function parseIsoTimestamp(iso: string | undefined): number {
+  if (!iso) return 0;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function sha256Base64(b64: string | null | undefined): string | undefined {
+  if (!b64) return undefined;
+  try {
+    return createHash("sha256").update(Buffer.from(b64, "base64")).digest("hex");
+  } catch {
+    return undefined;
+  }
+}
+
+function extractArtHash(named: string | undefined): string | undefined {
+  if (!named) return undefined;
+  const m = named.match(/\/art\/([a-f0-9]{64})\.(?:png|webp|aseprite|ase)$/i);
+  return m ? m[1].toLowerCase() : undefined;
+}
+
+function normalizeArtFields(desc: AuthoringCardDesc | undefined): string {
+  const art = desc?.art;
+  if (!art) return "";
+  return JSON.stringify({
+    sprite: art.sprite ?? null,
+    cardSprite: art.cardSprite ?? null,
+    battlefieldSprite: art.battlefieldSprite ?? null,
+    spriteShadow: art.spriteShadow ?? null,
+    cardLayoutJson: art.cardLayoutJson ?? null,
+    statusIcon: art.statusIcon ?? null,
+  });
+}
+
 function spriteThumbnail(named: string | undefined): string | undefined {
   if (!named) return undefined;
   if (/^\/art\/[a-f0-9]{64}\.(?:png|webp)$/i.test(named) || named.startsWith("/api/authoring/uploads?")) {
@@ -110,12 +145,21 @@ async function computePendingChanges(params: {
   }
 
   const cardsMap = project.headRevision.cardsMap ?? {};
+  const headCreatedAtMs = parseIsoTimestamp(project.headRevision.createdAt);
+  const projectCardPrefix = `${project.ownerSub}_${projectId}_`;
   const publishedByKey = new Map<string, AuthoringCardDesc>();
   for (const pub of savedContent.publishedCards ?? []) {
-    if (pub.editableCardId) {
+    if (pub.cardId?.startsWith(projectCardPrefix)) {
+      const strippedKey = pub.cardId.slice(projectCardPrefix.length);
+      if (strippedKey && !publishedByKey.has(strippedKey)) {
+        publishedByKey.set(strippedKey, pub.cardDesc);
+      }
+      continue;
+    }
+    if (pub.editableCardId && !publishedByKey.has(pub.editableCardId)) {
       publishedByKey.set(pub.editableCardId, pub.cardDesc);
     }
-    if (pub.cardId) {
+    if (pub.cardId && !publishedByKey.has(pub.cardId)) {
       publishedByKey.set(pub.cardId, pub.cardDesc);
     }
   }
@@ -146,6 +190,9 @@ async function computePendingChanges(params: {
 
   for (const row of threadRows) {
     if (row.role !== "assistant" || !Array.isArray(row.partsJson)) continue;
+    const rowCreatedAtMs = parseIsoTimestamp(row.createdAt);
+    const isOlderThanHead =
+      headCreatedAtMs > 0 && rowCreatedAtMs > 0 && rowCreatedAtMs + 2000 < headCreatedAtMs;
     for (const rawPart of row.partsJson) {
       if (!rawPart || typeof rawPart !== "object") continue;
       const part = rawPart as Record<string, unknown>;
@@ -163,12 +210,18 @@ async function computePendingChanges(params: {
             if (!a.cardKey || !a.source || !cardsMap[a.cardKey]) continue;
             const badgeEntry = badges[a.source.toUpperCase()];
             const currentEntry = cardsMap[a.cardKey];
-            if (badgeEntry && currentEntry?.artHash === badgeEntry.sha256) continue;
+            const sourceHash = badgeEntry?.sha256?.toLowerCase() ?? extractArtHash(a.source);
+            const currentHash =
+              currentEntry?.artHash?.toLowerCase() ??
+              extractArtHash(currentEntry?.cardDesc?.art?.sprite?.named);
+            if (sourceHash && currentHash === sourceHash) continue;
+            // Skip stale historical proposals once a newer revision already updated the card
+            if (isOlderThanHead && currentHash) continue;
             pendingArtByCard.set(a.cardKey, {
               source: a.source,
               messageId: row.id,
               toolCallId,
-              thumb: badgeEntry?.artUrl,
+              thumb: badgeEntry?.artUrl || spriteThumbnail(a.source),
             });
           }
         }
@@ -176,7 +229,8 @@ async function computePendingChanges(params: {
         const spec = data.particleHierarchySpec;
         if (spec && cardsMap[data.cardKey]) {
           const hierarchyJson = JSON.stringify(spec);
-          if (cardsMap[data.cardKey].cardDesc?.art?.particleHierarchyJson !== hierarchyJson) {
+          const currentVfx = cardsMap[data.cardKey].cardDesc?.art?.particleHierarchyJson;
+          if (currentVfx !== hierarchyJson && !(isOlderThanHead && currentVfx)) {
             pendingVfxByCard.set(data.cardKey, {
               hierarchyJson,
               messageId: row.id,
@@ -201,7 +255,18 @@ async function computePendingChanges(params: {
         artifactNameOrPath: `${cardKey}.aseprite`,
       });
       const latestAse = aseVersions[0];
-      if (latestAse && entry.artHash !== latestAse.sha256) {
+      const currentAseSha = sha256Base64(entry.asepriteBase64);
+      const latestAseMs = parseIsoTimestamp(latestAse?.createdAt);
+      const aseAlreadyApplied =
+        Boolean(latestAse) &&
+        (entry.artHash === latestAse.sha256 ||
+          (currentAseSha !== undefined && currentAseSha === latestAse.sha256));
+      const aseOlderThanCurrentArt =
+        headCreatedAtMs > 0 &&
+        latestAseMs > 0 &&
+        latestAseMs + 2000 < headCreatedAtMs &&
+        Boolean(entry.artHash || entry.cardDesc?.art?.sprite?.named);
+      if (latestAse && !aseAlreadyApplied && !aseOlderThanCurrentArt) {
         items.push({
           id: `besprited:${cardKey}`,
           cardKey,
@@ -262,7 +327,7 @@ async function computePendingChanges(params: {
         const gameplayChanged =
           normalizeGameplayFields(entry.cardDesc) !== normalizeGameplayFields(published);
         const artChanged =
-          (entry.cardDesc?.art?.sprite?.named ?? "") !== (published.art?.sprite?.named ?? "");
+          normalizeArtFields(entry.cardDesc) !== normalizeArtFields(published);
         const vfxChanged =
           (entry.cardDesc?.art?.particleHierarchyJson ?? "") !==
           (published.art?.particleHierarchyJson ?? "");
@@ -334,11 +399,6 @@ export default async function pendingChangesHandler(
 
   const { projectId, threadId, action, itemId } = parsed.data;
   try {
-    const project = await gqlClient.getProject(projectId);
-    if (!project?.headRevision) {
-      return res.status(404).json({ error: "Project not found." });
-    }
-
     const { items, badges } = await computePendingChanges({
       gqlClient,
       userSub: auth.userSub,
@@ -356,16 +416,21 @@ export default async function pendingChangesHandler(
       return res.status(200).json({ ok: true, publishedCardKeys: [], items });
     }
 
-    const nextCardsMap: CardsMap = JSON.parse(
-      JSON.stringify(project.headRevision.cardsMap ?? {})
-    );
-    const patchedKeys = new Set<string>();
+    // Prepare resolved asset patches once (always pulling the latest revision of each asset)
+    const preparedPatches = new Map<
+      string,
+      {
+        artHash?: string;
+        asepriteBase64?: string;
+        spriteNamed?: string;
+        particleHierarchyJson?: string;
+      }
+    >();
     const publishKeys = new Set<string>();
 
     for (const item of selected) {
-      const existing: AuthoringCardEntry | undefined = nextCardsMap[item.cardKey];
-      if (!existing) continue;
       publishKeys.add(item.cardKey);
+      const acc = preparedPatches.get(item.cardKey) ?? {};
 
       if (item.bespritedVersionId) {
         const versions = await listBespritedArtifactVersions({
@@ -374,7 +439,8 @@ export default async function pendingChangesHandler(
           projectId,
           artifactNameOrPath: `${item.cardKey}.aseprite`,
         });
-        const v = versions.find((entry) => entry.versionId === item.bespritedVersionId) ?? versions[0];
+        // Always publish the latest revision of the Besprited asset
+        const v = versions[0];
         if (v) {
           const aseBytes = await readBespritedArtifactVersionBytes({
             userSub: auth.userSub,
@@ -393,75 +459,103 @@ export default async function pendingChangesHandler(
               storeContentAddressedArt(pngBytes),
               isAnimated ? storeContentAddressedAseprite(aseBytes) : Promise.resolve(undefined),
             ]);
-            const assignedUrl = aseStored ? aseStored.artUrl : pngStored.artUrl;
-            const assignedHash = aseStored ? aseStored.sha256 : pngStored.sha256;
-            nextCardsMap[item.cardKey] = {
-              ...existing,
-              artHash: assignedHash,
-              asepriteBase64: aseBytes.toString("base64"),
-              cardDesc: {
-                ...existing.cardDesc,
-                art: {
-                  ...existing.cardDesc.art,
-                  sprite: {
-                    ...existing.cardDesc.art?.sprite,
-                    named: assignedUrl,
-                  },
-                },
-              },
-            };
-            patchedKeys.add(item.cardKey);
+            acc.spriteNamed = aseStored ? aseStored.artUrl : pngStored.artUrl;
+            acc.artHash = aseStored ? aseStored.sha256 : pngStored.sha256;
+            acc.asepriteBase64 = aseBytes.toString("base64");
+            preparedPatches.set(item.cardKey, acc);
           }
         }
       } else if (item.proposalSource) {
         const proposal = badges[item.proposalSource.toUpperCase()];
-        const rawBytes =
-          (await privateArtBytes(
-            { userSub: auth.userSub, accessToken: auth.accessToken },
-            proposal?.artUrl ?? item.proposalSource
-          )) ??
-          (proposal
-            ? Buffer.from(await generatedArtBytes(proposal.sha256), "base64")
-            : undefined);
+        const sourceHash = proposal?.sha256 ?? extractArtHash(item.proposalSource);
+        let rawBytes: Buffer | undefined = await privateArtBytes(
+          { userSub: auth.userSub, accessToken: auth.accessToken },
+          proposal?.artUrl ?? item.proposalSource
+        ).catch(() => undefined);
+        if (!rawBytes?.length && sourceHash) {
+          const resolvedUrls = await resolveProjectArt(
+            gqlClient,
+            auth.userSub,
+            projectId,
+            [sourceHash],
+            threadId,
+            auth.accessToken
+          ).catch(() => new Map<string, string>());
+          const resolvedUrl = resolvedUrls.get(sourceHash.toLowerCase());
+          if (resolvedUrl) {
+            rawBytes = await privateArtBytes(
+              { userSub: auth.userSub, accessToken: auth.accessToken },
+              resolvedUrl
+            ).catch(() => undefined);
+          }
+          if (!rawBytes?.length) {
+            const b64 = await generatedArtBytes(sourceHash).catch(() => "");
+            if (b64) rawBytes = Buffer.from(b64, "base64");
+          }
+        }
         if (rawBytes?.length) {
           const stored = await storeContentAddressedArt(rawBytes);
-          nextCardsMap[item.cardKey] = {
-            ...nextCardsMap[item.cardKey],
-            artHash: stored.sha256,
-            cardDesc: {
-              ...nextCardsMap[item.cardKey].cardDesc,
-              art: {
-                ...nextCardsMap[item.cardKey].cardDesc.art,
-                sprite: {
-                  ...nextCardsMap[item.cardKey].cardDesc.art?.sprite,
-                  named: stored.artUrl,
-                },
-              },
-            },
-          };
-          patchedKeys.add(item.cardKey);
+          acc.artHash = stored.sha256;
+          acc.spriteNamed = stored.artUrl;
+          preparedPatches.set(item.cardKey, acc);
         }
       } else if (item.effectHierarchyJson) {
-        nextCardsMap[item.cardKey] = {
-          ...nextCardsMap[item.cardKey],
-          cardDesc: {
-            ...nextCardsMap[item.cardKey].cardDesc,
-            art: {
-              ...nextCardsMap[item.cardKey].cardDesc.art,
-              particleHierarchyJson: item.effectHierarchyJson,
-            },
-          },
-        };
-        patchedKeys.add(item.cardKey);
+        acc.particleHierarchyJson = item.effectHierarchyJson;
+        preparedPatches.set(item.cardKey, acc);
       }
     }
 
-    let targetRevisionId = project.headRevisionId;
-    if (patchedKeys.size > 0) {
+    // Re-fetch latest head revision right before committing and retry once on concurrent revision
+    let targetRevisionId: string | undefined;
+    let validPublishKeys: string[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const latestProject = await gqlClient.getProject(projectId);
+      if (!latestProject?.headRevision) {
+        return res.status(404).json({ error: "Project not found." });
+      }
+      const nextCardsMap: CardsMap = JSON.parse(
+        JSON.stringify(latestProject.headRevision.cardsMap ?? {})
+      );
+      validPublishKeys = [...publishKeys].filter((k) => Boolean(nextCardsMap[k]));
+      const patchedKeys: string[] = [];
+
+      for (const [cardKey, patch] of preparedPatches.entries()) {
+        const current: AuthoringCardEntry | undefined = nextCardsMap[cardKey];
+        if (!current) continue;
+        nextCardsMap[cardKey] = {
+          ...current,
+          ...(patch.artHash ? { artHash: patch.artHash } : {}),
+          ...(patch.asepriteBase64 ? { asepriteBase64: patch.asepriteBase64 } : {}),
+          cardDesc: {
+            ...current.cardDesc,
+            art: {
+              ...current.cardDesc.art,
+              ...(patch.spriteNamed
+                ? {
+                    sprite: {
+                      ...current.cardDesc.art?.sprite,
+                      named: patch.spriteNamed,
+                    },
+                  }
+                : {}),
+              ...(patch.particleHierarchyJson
+                ? { particleHierarchyJson: patch.particleHierarchyJson }
+                : {}),
+            },
+          },
+        };
+        patchedKeys.push(cardKey);
+      }
+
+      if (patchedKeys.length === 0) {
+        targetRevisionId = latestProject.headRevisionId;
+        break;
+      }
+
       const committed = await gqlClient.commitProjectPatch({
         projectId,
-        expectedBaseRevisionId: project.headRevisionId,
-        patches: [...patchedKeys].map((key) => ({
+        expectedBaseRevisionId: latestProject.headRevisionId,
+        patches: patchedKeys.map((key) => ({
           op: "replace" as const,
           path: `/cards_map/${escapeJsonPointer(key)}`,
           value: nextCardsMap[key],
@@ -469,21 +563,38 @@ export default async function pendingChangesHandler(
         proposedCardsMap: nextCardsMap,
         source: "CHAT_TOOL",
         summary:
-          patchedKeys.size === 1
-            ? `Applied pending changes to ${[...patchedKeys][0]}`
-            : `Applied pending changes to ${patchedKeys.size} cards`,
+          patchedKeys.length === 1
+            ? `Applied pending changes to ${patchedKeys[0]}`
+            : `Applied pending changes to ${patchedKeys.length} cards`,
       });
-      if (!committed.ok) {
+      if (committed.ok) {
+        targetRevisionId = committed.revision.id;
+        break;
+      }
+      if (attempt === 1) {
         return res.status(409).json({ error: "Project changed concurrently; please retry." });
       }
-      targetRevisionId = committed.revision.id;
     }
 
+    if (validPublishKeys.length === 0) {
+      return res.status(200).json({ ok: true, publishedCardKeys: [], items: [] });
+    }
+
+    // Always publish against the latest revision (omitting revisionId uses fresh project.headRevision)
     const publishedRes = await gqlClient.publishProjectCards({
       projectId,
-      cardKeys: [...publishKeys],
-      revisionId: targetRevisionId,
+      cardKeys: validPublishKeys,
     });
+    const errorEntries = Object.entries(publishedRes.errors ?? {});
+    if (errorEntries.length > 0 && publishedRes.publishedCards.length === 0) {
+      const firstMsg = errorEntries
+        .map(([k, errs]) => `${k}: ${errs.join("; ")}`)
+        .join(" | ");
+      return res.status(422).json({
+        error: firstMsg || "Could not publish selected cards.",
+        errors: publishedRes.errors,
+      });
+    }
 
     const refreshed = await computePendingChanges({
       gqlClient,

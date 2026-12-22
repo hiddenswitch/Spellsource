@@ -1,0 +1,548 @@
+#!/usr/bin/env python3
+"""spellsource-vfx — Lightweight headless Unity VFX & hand-card CLI for Spellsource sandboxes.
+
+Single-entrypoint wrapper around the headless Unity Linux player (`/opt/spellsource-unity-renderer/HandRenderer.x86_64`).
+Auto-starts a warm loopback daemon (`127.0.0.1:18096`, idle-exiting after 120s) under software GL (Xvfb + Mesa)
+so repeated VFX filmstrip renders take ~200ms without wasting memory when idle.
+
+Examples:
+  spellsource-vfx build --name spell_frost_bolt --category PROJECTILE --palette "#21215c,#5996cd,#e6ffff" --out /workspace/artifacts/vfx/frost.json
+  spellsource-vfx render /workspace/artifacts/vfx/frost.json --category PROJECTILE --out-dir /workspace/artifacts/vfx
+  spellsource-vfx inspect /workspace/artifacts/vfx/frost.json
+  spellsource-vfx validate /workspace/artifacts/vfx/frost.json
+  spellsource-vfx hand /workspace/artifacts/card.json --out /workspace/artifacts/card.png
+  spellsource-vfx status
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+DEFAULT_RENDERER_BIN = os.environ.get(
+    "SPELLSOURCE_UNITY_RENDERER_BIN",
+    "/opt/spellsource-unity-renderer/HandRenderer.x86_64",
+)
+DEFAULT_PORT = int(os.environ.get("SPELLSOURCE_VFX_PORT", "18096"))
+DEFAULT_IDLE_TIMEOUT = int(os.environ.get("SPELLSOURCE_VFX_IDLE_TIMEOUT", "120"))
+DEFAULT_OUT_DIR = "/workspace/artifacts/vfx"
+RUNTIME_TMP_DIR = "/tmp/spellsource-unity-renderer"
+
+
+def renderer_base_url() -> str:
+    override = os.environ.get("SPELLSOURCE_VFX_RENDERER_URL", "").strip()
+    if override:
+        return override.rstrip("/")
+    return f"http://127.0.0.1:{DEFAULT_PORT}"
+
+
+def is_daemon_healthy(base_url: str, timeout: float = 0.75) -> bool:
+    try:
+        with urllib.request.urlopen(f"{base_url}/health", timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def ensure_daemon(base_url: str) -> None:
+    if is_daemon_healthy(base_url):
+        return
+    if os.environ.get("SPELLSOURCE_VFX_RENDERER_URL", "").strip():
+        raise RuntimeError(f"Configured Unity renderer at {base_url} is not reachable.")
+
+    bin_path = Path(DEFAULT_RENDERER_BIN)
+    if not bin_path.is_file():
+        raise RuntimeError(
+            f"Headless Unity renderer binary not found at {bin_path}. "
+            "Set SPELLSOURCE_UNITY_RENDERER_BIN or SPELLSOURCE_VFX_RENDERER_URL."
+        )
+
+    os.makedirs(RUNTIME_TMP_DIR, exist_ok=True)
+    log_path = os.path.join(RUNTIME_TMP_DIR, "unity-renderer.log")
+    env = os.environ.copy()
+    env.setdefault("HOME", RUNTIME_TMP_DIR)
+    env.setdefault("XDG_CONFIG_HOME", RUNTIME_TMP_DIR)
+    env.setdefault("XDG_CACHE_HOME", RUNTIME_TMP_DIR)
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    env.setdefault("LP_NUM_THREADS", "2")
+    env["PORT"] = str(DEFAULT_PORT)
+    env["HAND_RENDERER_BIND"] = "127.0.0.1"
+    env["HAND_RENDERER_IDLE_TIMEOUT"] = str(DEFAULT_IDLE_TIMEOUT)
+
+    unity_cmd = [
+        str(bin_path),
+        "-force-glcore",
+        "-screen-width",
+        "256",
+        "-screen-height",
+        "256",
+        "-screen-fullscreen",
+        "0",
+        "-job-worker-count",
+        "2",
+        "-noaudio",
+        "-logFile",
+        log_path,
+        "--bind",
+        "127.0.0.1",
+        "--port",
+        str(DEFAULT_PORT),
+        "--idle-timeout",
+        str(DEFAULT_IDLE_TIMEOUT),
+    ]
+    xvfb = shutil.which("xvfb-run")
+    if xvfb:
+        cmd = [
+            xvfb,
+            "-a",
+            "-e",
+            os.path.join(RUNTIME_TMP_DIR, "xvfb.err"),
+            "-s",
+            "-screen 0 256x256x24 -nolisten tcp",
+            *unity_cmd,
+        ]
+    else:
+        cmd = unity_cmd
+
+    with open(os.devnull, "wb") as devnull:
+        subprocess.Popen(
+            cmd,
+            cwd=str(bin_path.parent),
+            env=env,
+            stdin=devnull,
+            stdout=devnull,
+            stderr=devnull,
+            start_new_session=True,
+        )
+
+    deadline = time.monotonic() + 25.0
+    while time.monotonic() < deadline:
+        if is_daemon_healthy(base_url, timeout=0.5):
+            return
+        time.sleep(0.2)
+
+    tail = ""
+    if os.path.isfile(log_path):
+        try:
+            tail = "\n" + "\n".join(Path(log_path).read_text(errors="replace").splitlines()[-20:])
+        except Exception:
+            pass
+    raise RuntimeError(f"Timed out waiting for headless Unity renderer at {base_url}.{tail}")
+
+
+def post_json(url: str, payload: dict[str, Any], timeout: float = 45.0) -> tuple[int, str, bytes]:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.headers.get("Content-Type", ""), err.read()
+
+
+def load_spec_json(source: str) -> tuple[str, dict[str, Any]]:
+    if source == "-":
+        raw = sys.stdin.read()
+        stem = "vfx"
+    else:
+        p = Path(source)
+        raw = p.read_text(encoding="utf-8")
+        stem = p.stem or "vfx"
+    parsed = json.loads(raw)
+    # Unwrap CardDesc or tool output envelopes automatically
+    if isinstance(parsed, dict):
+        if isinstance(parsed.get("particleHierarchySpec"), dict):
+            parsed = parsed["particleHierarchySpec"]
+        elif isinstance(parsed.get("particleHierarchyJson"), str):
+            parsed = json.loads(parsed["particleHierarchyJson"])
+        elif isinstance(parsed.get("art"), dict) and isinstance(parsed["art"].get("particleHierarchyJson"), str):
+            parsed = json.loads(parsed["art"]["particleHierarchyJson"])
+        elif isinstance(parsed.get("cardDesc"), dict) and isinstance(
+            parsed["cardDesc"].get("art", {}).get("particleHierarchyJson"), str
+        ):
+            parsed = json.loads(parsed["cardDesc"]["art"]["particleHierarchyJson"])
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("root"), dict):
+        raise ValueError("Input JSON does not contain a valid ParticleHierarchySpec with a root node.")
+    return stem, parsed
+
+
+def build_animated_webp(frames: list[dict[str, Any]], fps: float) -> bytes | None:
+    if not frames:
+        return None
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+
+    pil_frames: list[Any] = []
+    durations: list[int] = []
+    default_ms = max(40, int(round(1000.0 / max(1.0, fps))))
+    for idx, frame in enumerate(frames):
+        b64 = frame.get("base64Png")
+        if not isinstance(b64, str) or not b64:
+            continue
+        img = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGBA")
+        pil_frames.append(img)
+        if idx + 1 < len(frames):
+            delta = int(frames[idx + 1].get("ms", 0)) - int(frame.get("ms", 0))
+            durations.append(max(60, min(600, delta if delta > 0 else default_ms)))
+        else:
+            durations.append(max(250, default_ms * 2))
+
+    if not pil_frames:
+        return None
+    out = io.BytesIO()
+    pil_frames[0].save(
+        out,
+        format="WEBP",
+        save_all=True,
+        append_images=pil_frames[1:],
+        duration=durations,
+        loop=0,
+        lossless=True,
+        method=4,
+    )
+    return out.getvalue()
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    stem, spec = load_spec_json(args.spec)
+    name = (args.name or stem).strip().replace("/", "_") or "vfx"
+    category = args.category
+    if not category:
+        raw_cat = str(spec.get("effectCategory", "")).strip()
+        if raw_cat == "OngoingStatus":
+            category = "STATUS_AURA"
+        else:
+            has_missile = any(
+                isinstance(c, dict) and c.get("missileView")
+                for c in (spec.get("root", {}).get("children") or [])
+            )
+            category = "PROJECTILE" if has_missile else "IMPACT"
+
+    base_url = renderer_base_url()
+    ensure_daemon(base_url)
+
+    status, _, body = post_json(
+        f"{base_url}/render-vfx",
+        {
+            "hierarchyJson": json.dumps(spec),
+            "effectCategory": category,
+            "durationSeconds": args.duration,
+            "frameCount": args.frames,
+            "fps": args.fps,
+            "panelWidth": args.panel_width,
+            "panelHeight": args.panel_height,
+            "columns": args.columns,
+            "includeFrames": not args.no_webp,
+        },
+    )
+    if status != 200:
+        sys.stderr.write(f"Unity renderer error ({status}): {body.decode('utf-8', errors='replace')}\n")
+        return 1
+
+    result = json.loads(body.decode("utf-8"))
+    if not result.get("ok"):
+        sys.stderr.write(f"Render failed: {result.get('error', 'unknown error')}\n")
+        return 1
+
+    filmstrip_b64 = result.get("filmstripBase64Png", "")
+    filmstrip_bytes = base64.b64decode(filmstrip_b64) if filmstrip_b64 else b""
+    webp_bytes = None if args.no_webp else build_animated_webp(result.get("frames", []), args.fps)
+
+    out_dir = Path(args.out_dir) if args.out_dir else None
+    filmstrip_path = None
+    webp_path = None
+    metrics_path = None
+    if out_dir:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if filmstrip_bytes:
+            fp = out_dir / f"{name}-filmstrip.png"
+            fp.write_bytes(filmstrip_bytes)
+            filmstrip_path = str(fp)
+        if webp_bytes:
+            wp = out_dir / f"{name}-preview.webp"
+            wp.write_bytes(webp_bytes)
+            webp_path = str(wp)
+        mp = out_dir / f"{name}-metrics.json"
+        mp.write_text(
+            json.dumps(
+                {
+                    "name": name,
+                    "effectCategory": result.get("effectCategory"),
+                    "durationSeconds": result.get("durationSeconds"),
+                    "width": result.get("width"),
+                    "height": result.get("height"),
+                    "panelWidth": result.get("panelWidth"),
+                    "panelHeight": result.get("panelHeight"),
+                    "metrics": result.get("metrics"),
+                    "frames": [
+                        {k: v for k, v in fr.items() if k != "base64Png"}
+                        for fr in result.get("frames", [])
+                    ],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        metrics_path = str(mp)
+
+    summary = {
+        "ok": True,
+        "renderer": result.get("renderer", "unity-headless"),
+        "name": name,
+        "effectCategory": result.get("effectCategory"),
+        "width": result.get("width"),
+        "height": result.get("height"),
+        "panelWidth": result.get("panelWidth"),
+        "panelHeight": result.get("panelHeight"),
+        "filmstripPath": filmstrip_path,
+        "animatedWebpPath": webp_path,
+        "metricsPath": metrics_path,
+        "metrics": result.get("metrics", {}),
+        "frames": [
+            {k: v for k, v in fr.items() if k != "base64Png"}
+            for fr in result.get("frames", [])
+        ],
+    }
+    if args.include_base64:
+        summary["filmstripBase64Png"] = filmstrip_b64
+        if webp_bytes:
+            summary["animatedWebpBase64"] = base64.b64encode(webp_bytes).decode("ascii")
+
+    if args.json:
+        print(json.dumps(summary))
+    else:
+        m = summary["metrics"]
+        print(f"Rendered {name} ({summary['effectCategory']}) via {summary['renderer']}")
+        if filmstrip_path:
+            print(f"  filmstrip : {filmstrip_path} ({summary['width']}x{summary['height']})")
+        if webp_path:
+            print(f"  animated  : {webp_path} ({summary['panelWidth']}x{summary['panelHeight']})")
+        if metrics_path:
+            print(f"  metrics   : {metrics_path}")
+        print(
+            f"  stats     : actorRatio={m.get('effectToActorSizeRatio')}x "
+            f"peakParticles={m.get('peakActiveParticles')} "
+            f"peakPixels={m.get('peakOccupiedPixels')} ({m.get('peakOccupiedPixelPct')}%) "
+            f"flightFrames={m.get('visibleFlightFrames')} "
+            f"vel={m.get('apparentVelocityPxPerSec')}px/s "
+            f"afterEndPx={m.get('afterEndOccupiedPixels')}"
+        )
+        warns = m.get("warnings") or []
+        print(f"  warnings  : {', '.join(warns) if warns else 'none'}")
+    return 0
+
+
+def cmd_build(args: argparse.Namespace) -> int:
+    from spellsource_art_mcp.vfx_builder import art_vfx_build_spell_hierarchy
+
+    palette = [c.strip() for c in args.palette.split(",") if c.strip()] if args.palette else None
+    sprites = None
+    if args.sheet:
+        sheet_path = Path(args.sheet)
+        if sheet_path.is_file():
+            sprites = [
+                {
+                    "name": sheet_path.stem,
+                    "aseprite_base64": base64.b64encode(sheet_path.read_bytes()).decode("ascii"),
+                }
+            ]
+        else:
+            raise FileNotFoundError(f"Sprite sheet file not found: {args.sheet}")
+
+    res = art_vfx_build_spell_hierarchy(
+        effect_category=args.category,
+        duration_seconds=args.duration,
+        name=args.name,
+        palette_hexes=palette,
+        sprites=sprites,
+    )
+    spec = res["particleHierarchySpec"]
+    if args.out:
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+        print(json.dumps({"ok": True, "out": str(out_p), "name": args.name, "effectCategory": args.category}))
+    else:
+        print(json.dumps(spec, indent=2))
+    return 0
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    stem, spec = load_spec_json(args.spec)
+    nodes: list[dict[str, Any]] = []
+
+    def walk(node: dict[str, Any], path_prefix: str) -> None:
+        name = str(node.get("name") or "root")
+        full = f"{path_prefix}/{name}" if path_prefix else name
+        ps = node.get("particleSystem") or {}
+        main = ps.get("main") or {}
+        emission = ps.get("emission") or {}
+        mv = node.get("missileView") or {}
+        nodes.append(
+            {
+                "path": full,
+                "hasParticleSystem": bool(ps),
+                "duration": main.get("duration"),
+                "loop": main.get("loop"),
+                "maxParticles": main.get("maxParticles"),
+                "startSize": main.get("startSize"),
+                "startSpeed": main.get("startSpeed"),
+                "startLifetime": main.get("startLifetime"),
+                "rateOverTime": emission.get("rateOverTime"),
+                "missileRole": mv.get("role") if mv.get("enabled") else None,
+                "missileSpeed": mv.get("m_Speed") if mv.get("enabled") else None,
+            }
+        )
+        for child in node.get("children") or []:
+            if isinstance(child, dict):
+                walk(child, full)
+
+    walk(spec["root"], "")
+    textures = [
+        {
+            "name": t.get("name"),
+            "gridCols": t.get("gridCols"),
+            "gridRows": t.get("gridRows"),
+            "pixelsPerUnit": t.get("pixelsPerUnit"),
+        }
+        for t in (spec.get("inlineTextures") or [])
+        if isinstance(t, dict)
+    ]
+    print(
+        json.dumps(
+            {
+                "name": stem,
+                "schemaVersion": spec.get("schemaVersion"),
+                "effectCategory": spec.get("effectCategory"),
+                "nodeCount": len(nodes),
+                "nodes": nodes,
+                "inlineTextures": textures,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    from spellsource_art_mcp.vfx_builder import _validate_hierarchy_fixed_gradients_and_ppu
+
+    _, spec = load_spec_json(args.spec)
+    _validate_hierarchy_fixed_gradients_and_ppu(spec)
+    print(json.dumps({"ok": True, "valid": True}))
+    return 0
+
+
+def cmd_hand(args: argparse.Namespace) -> int:
+    base_url = renderer_base_url()
+    ensure_daemon(base_url)
+    payload = json.loads(Path(args.entity).read_text(encoding="utf-8"))
+    if args.width:
+        payload["width"] = args.width
+    if args.height:
+        payload["height"] = args.height
+    if args.scale:
+        payload["scale"] = args.scale
+    status, _, body = post_json(f"{base_url}/render", payload)
+    if status != 200:
+        sys.stderr.write(f"Hand render failed ({status}): {body.decode('utf-8', errors='replace')}\n")
+        return 1
+    out_p = Path(args.out)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_bytes(body)
+    print(json.dumps({"ok": True, "out": str(out_p), "bytes": len(body)}))
+    return 0
+
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    base_url = renderer_base_url()
+    healthy = is_daemon_healthy(base_url)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "rendererUrl": base_url,
+                "binaryPath": DEFAULT_RENDERER_BIN,
+                "binaryExists": Path(DEFAULT_RENDERER_BIN).is_file(),
+                "daemonRunning": healthy,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="spellsource-vfx",
+        description="Lightweight headless Unity VFX filmstrip, animated WebP, telemetry, and hand-card CLI.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_render = sub.add_parser("render", help="Render a real Unity filmstrip PNG, 10 FPS animated WebP, and pixel telemetry.")
+    p_render.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-' for stdin.")
+    p_render.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Output directory (empty string disables writing files).")
+    p_render.add_argument("--name", default="", help="Output filename stem.")
+    p_render.add_argument("--category", default="", choices=["", "PROJECTILE", "IMPACT", "AOE_NOVA", "STATUS_AURA"], help="Stage layout & lifecycle category.")
+    p_render.add_argument("--duration", type=float, default=0.9, help="Total effect duration in seconds.")
+    p_render.add_argument("--frames", type=int, default=8, help="Number of filmstrip frames (4..16).")
+    p_render.add_argument("--fps", type=float, default=10.0, help="Stepped animation FPS.")
+    p_render.add_argument("--panel-width", type=int, default=256, help="Width of each filmstrip panel in px.")
+    p_render.add_argument("--panel-height", type=int, default=192, help="Height of each filmstrip panel in px.")
+    p_render.add_argument("--columns", type=int, default=4, help="Columns in the filmstrip contact sheet.")
+    p_render.add_argument("--no-webp", action="store_true", help="Skip animated WebP generation.")
+    p_render.add_argument("--include-base64", action="store_true", help="Embed filmstripBase64Png and animatedWebpBase64 in JSON stdout.")
+    p_render.add_argument("--json", action="store_true", help="Emit machine-readable JSON summary.")
+    p_render.set_defaults(func=cmd_render)
+
+    p_build = sub.add_parser("build", help="Generate a starter ParticleHierarchySpec JSON.")
+    p_build.add_argument("--name", required=True, help="Card key or effect name.")
+    p_build.add_argument("--category", default="PROJECTILE", choices=["PROJECTILE", "IMPACT", "AOE_NOVA", "STATUS_AURA"])
+    p_build.add_argument("--duration", type=float, default=0.8)
+    p_build.add_argument("--palette", default="", help="Comma-separated hex color stops.")
+    p_build.add_argument("--sheet", default="", help="Optional .aseprite file path to embed.")
+    p_build.add_argument("--out", default="", help="Optional path to write the JSON spec.")
+    p_build.set_defaults(func=cmd_build)
+
+    p_inspect = sub.add_parser("inspect", help="Inspect hierarchy nodes, emitter timings, and embedded textures.")
+    p_inspect.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-'.")
+    p_inspect.set_defaults(func=cmd_inspect)
+
+    p_val = sub.add_parser("validate", help="Validate ParticleHierarchySpec schema and 50-PPU / budget invariants.")
+    p_val.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-'.")
+    p_val.set_defaults(func=cmd_validate)
+
+    p_hand = sub.add_parser("hand", help="Render a native hand-card PNG via the same headless Unity binary.")
+    p_hand.add_argument("entity", help="Path to render payload JSON.")
+    p_hand.add_argument("--out", required=True, help="Output PNG path.")
+    p_hand.add_argument("--width", type=int, default=None, help="Optional custom card canvas width (32..512, default 124).")
+    p_hand.add_argument("--height", type=int, default=None, help="Optional custom card canvas height (32..512, default 190).")
+    p_hand.add_argument("--scale", type=int, default=None, help="Optional integer pixel scale (1..8, default 4).")
+    p_hand.set_defaults(func=cmd_hand)
+
+    p_status = sub.add_parser("status", help="Check local Unity renderer binary and daemon status.")
+    p_status.set_defaults(func=cmd_status)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

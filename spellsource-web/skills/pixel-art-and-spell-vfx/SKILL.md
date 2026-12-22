@@ -84,3 +84,23 @@ On your first Besprited call in a turn, Workshop opens and connects the live chr
 ## Stage 4: Stepped 10-FPS Spell Particle Effects & Live WebGL Preview
 
 Activate `author-particle-effects` and call `build_spell_vfx` for cast, projectile, impact, nova, and persistent status VFX (`ParticleHierarchySpec v1.0`, `10 FPS` stepped, `50 PPU`, supporting multi-frame `.aseprite` animations). Workshop renders the effect directly on the live Unity WebGL battlefield preview.
+
+---
+
+## Stage 5: Flexible Card Layouts, Distinct Card vs. Battlefield Sprites & Flip Overrides
+
+`cardDesc.art` supports full card-face customization and separate battlefield presentation across Unity, server, and web renders:
+
+- **Distinct card vs. battlefield sprites**:
+  - `art.sprite`: default fallback sprite for both card face and battlefield.
+  - `art.cardSprite`: card-face-only sprite (`upsert_cards` with `artSlot: "cardSprite"`). Especially useful for spells that display an illustrated card portrait while casting a separate `particleHierarchyJson` / `spell` VFX on the battlefield.
+  - `art.battlefieldSprite`: battlefield-only sprite (`upsert_cards` with `artSlot: "battlefieldSprite"`), e.g., a compact 2:1 dimetric battlefield figure paired with a different card illustration.
+- **Explicit flip overrides (`flipX`, `flipY`, `overrideFlip`)**:
+  - Any sprite (`sprite`, `cardSprite`, `battlefieldSprite`) accepts `{ named, pivot, flipX, flipY, overrideFlip: true }` (or `flipOverride` in `upsert_cards`). When `overrideFlip: true`, Unity applies `flipX`/`flipY` directly on the battlefield `SpriteRenderer` (and card `Image`) instead of the prefab's default facing.
+- **Flexible whole-card layout & visibility (`art.cardLayoutJson`)**:
+  - JSON string controlling card dimensions, full-art mode, and per-slot or per-hierarchy-path `RectTransform` / `TMP_Text` / `CardIconTrayLayout` overrides:
+    - `cardSize: { width, height }` (`32..512`, default `124x190`) — resizes the card face and Unity capture canvas with crisp integer pixel pitch.
+    - `fullArt: true` — stretches the card sprite full-bleed across the card, disables `artMask` clipping, and hides `frame` and `spriteShadow`.
+    - `showSpellEffectOnCard: true | false` — explicitly force or suppress particle portrait preview on spell cards.
+    - `hide: [...]` — omit any semantic slot (`title`, `description`, `descriptionBacking`, `manaCost`, `attack`, `health`, `armor`, `tribe`, `iconTray`, `rarity`, `frame`, `spriteShadow`, `cardTypeBadge`, `spellEffect`) or arbitrary Unity child path/name (great for custom-drawn title/description baked into full-card art).
+    - `elements: { "<slotOrPath>": { visible, anchorMin, anchorMax, pivot, anchoredPosition, sizeDelta, scale, rotationZ, fontSize, autoSize, fontSizeMin, fontSizeMax, alignment, color, text, spacing, padding, preserveAspect, clipToArtMask, siblingIndex } }`.

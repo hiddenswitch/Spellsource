@@ -38,8 +38,10 @@ Call `upsert_cards` (or `patch_project_state` for surgical RFC 6902 edits) obeyi
    - Always include `"spell": { "class": "ReceiveCardSpell" }` and `"excludeSource": true` so a Discover card never infinitely discovers itself.
 
 ### Stage 3: Write a Deterministic `TestBase.runGym` Sandbox Test
-1. Attach a Groovy or Java JUnit test in `patch_project_state` (`/testsMap/<TestName>`) or pass `testsMap` directly to `validate_and_test_cards`.
-2. Assert **both** positive trigger behavior AND negative boundary behavior (e.g., verify an enemy spell does NOT fire a `"targetPlayer": "SELF"` `AfterSpellCastedTrigger`, or verify `hostTargetType: "IGNORE_OTHER_TARGETS"` ignores damage dealt to a different minion).
+1. Attach a Groovy `runGym { context, player, opponent -> ... }` script (preferred—all `TestBase` helpers are pre-bound) or Java `extends TestBase` JUnit 5 `@Test` class via `execute_sandbox_check` (`groovyOrJavaTest`, setting `commitToProject: true` for lasting regression tests).
+2. Always include diagnostic messages on assertions (`assert actual == expected : "expected ..., got ${actual}"`). Never abuse `execute_sandbox_check` with throwaway reflection tests or deliberate `throw`s to inspect engine/proto schemas—use `search_spellsource` + `read_spellsource_source` instead.
+3. Assert **both** positive trigger behavior AND negative boundary behavior (e.g., verify an enemy spell does NOT fire a `"targetPlayer": "SELF"` `AfterSpellCastedTrigger`, or verify `hostTargetType: "IGNORE_OTHER_TARGETS"` ignores damage dealt to a different minion).
+4. Pass `fuzzGames: 0` while iterating rapidly on a single `runGym` test, then run default smoke fuzzing (`fuzzGames: 5`) before final sign-off.
 
 ### Stage 4: Coherent Scripted Spells & Dynamic Enchantments (`compile_card_script`)
 When a mechanic genuinely requires multi-zone iteration, custom targeting math, or dynamic per-match counters/rules not covered by declarative `SpellDesc` primitives:

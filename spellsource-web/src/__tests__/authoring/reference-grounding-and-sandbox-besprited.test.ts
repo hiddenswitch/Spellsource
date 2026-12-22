@@ -1161,4 +1161,125 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       s3Spy.mockRestore();
     }
   });
+
+  test("build_spell_vfx previewOnly renders real sandbox Unity filmstrip + metrics without committing a revision", async () => {
+    const userFiles = await import("../../server/authoring/user-files");
+    const sharp = (await import("sharp")).default;
+    const fakeFilmstrip = await sharp({
+      create: { width: 1024, height: 416, channels: 4, background: { r: 21, g: 24, b: 40, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+    const fakeWebp = await sharp({
+      create: { width: 256, height: 192, channels: 4, background: { r: 21, g: 24, b: 40, alpha: 1 } },
+    })
+      .webp({ lossless: true })
+      .toBuffer();
+
+    const storeSpy = jest.spyOn(userFiles, "userUploadStore").mockImplementation(
+      () =>
+        ({
+          put: async (fileName: string) => ({
+            name: `${"d".repeat(64)}-${fileName}`,
+            mediaType: fileName.endsWith(".webp") ? "image/webp" : "image/png",
+          }),
+          close: () => undefined,
+        }) as any
+    );
+
+    const commitSpy = jest.fn();
+    const renderVfxSpy = jest.fn(async () => ({
+      ok: true,
+      renderer: "unity-headless",
+      width: 1024,
+      height: 416,
+      panelWidth: 256,
+      panelHeight: 192,
+      filmstripBase64Png: fakeFilmstrip.toString("base64"),
+      animatedWebpBase64: fakeWebp.toString("base64"),
+      metrics: {
+        effectToActorSizeRatio: 0.88,
+        texelToScreenRatio: 1.0,
+        peakActiveParticles: 22,
+        peakOccupiedPixels: 420,
+        peakOccupiedPixelPct: 0.85,
+        visibleFrames: 6,
+        visibleFlightFrames: 4,
+        apparentVelocityPxPerSec: 205,
+        totalFlightTravelPx: 148,
+        afterEndOccupiedPixels: 0,
+        warnings: [],
+      },
+    }));
+
+    try {
+      const core = new SpellsourceToolCore({
+        userSub: "11111111-1111-4111-8111-111111111111",
+        accessToken: "tok",
+        projectId: "proj-vfx",
+        threadId: "thread-vfx",
+        gqlClient: { commitProjectPatch: commitSpy } as any,
+        sandboxClient: {
+          isKubernetesMode: () => true,
+          callInPodArtMcpTool: jest.fn(async () => ({
+            embeddedAsepriteCount: 1,
+            particleHierarchySpec: {
+              schemaVersion: "1.0",
+              effectCategory: "SpellVfx",
+              root: { name: "spell_frost_bolt", children: [] },
+              inlineTextures: [],
+            },
+            particleHierarchyJson: JSON.stringify({
+              schemaVersion: "1.0",
+              effectCategory: "SpellVfx",
+              root: { name: "spell_frost_bolt", children: [] },
+              inlineTextures: [],
+            }),
+          })),
+          renderInPodVfxFilmstrip: renderVfxSpy,
+        } as any,
+        quotaManager: {} as any,
+        getHeadState: async () => ({
+          headRevisionId: "rev-1",
+          cardsMap: {
+            spell_frost_bolt: {
+              cardKey: "spell_frost_bolt",
+              cardDesc: {
+                id: "spell_frost_bolt",
+                name: "Frost Bolt",
+                type: "SPELL",
+                baseManaCost: 2,
+                heroClass: "ANY",
+                rarity: "COMMON",
+                description: "Deal 3 damage.",
+                fileFormatVersion: 1,
+              },
+            } as any,
+          },
+          testsMap: {},
+          generationContext: { nextSeriesIndex: 0, badges: {} },
+        }),
+        onGenerationContextUpdated: jest.fn(),
+      });
+
+      const out = await core.buildSpellVfx({
+        cardKey: "spell_frost_bolt",
+        effectCategory: "PROJECTILE",
+        durationSeconds: 0.8,
+        colorStopsHex: ["#21215c", "#5996cd", "#e6ffff"],
+        previewOnly: true,
+      });
+
+      expect(commitSpy).not.toHaveBeenCalled();
+      expect(renderVfxSpy).toHaveBeenCalledTimes(1);
+      expect((out.structured as any).kind).toBe("data-vfxPreview");
+      expect((out.structured as any).vfxPreview.renderer).toBe("unity-headless");
+      expect((out.structured as any).vfxPreview.metrics.visibleFlightFrames).toBe(4);
+      expect((out.structured as any).vfxPreview.animatedUrl).toContain("spell_frost_bolt-vfx-preview.webp");
+      expect(out.media?.[0]?.kind).toBe("vfx_preview");
+      expect(out.media?.[0]?.width).toBe(1024);
+    } finally {
+      storeSpy.mockRestore();
+    }
+  });
 });

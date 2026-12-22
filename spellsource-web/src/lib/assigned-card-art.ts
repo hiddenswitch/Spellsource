@@ -5,16 +5,28 @@ export function contentAddressedArtHash(value?: string | null): string | undefin
   return match ? (match[1] ?? match[2]).toLowerCase() : undefined;
 }
 
-export function assignCardArt(entry: AuthoringCardEntry, reference: string): AuthoringCardEntry {
+export type CardSpriteSlot = "sprite" | "cardSprite" | "battlefieldSprite";
+
+export function assignCardArt(
+  entry: AuthoringCardEntry,
+  reference: string,
+  slot: CardSpriteSlot = "sprite",
+  flip?: { flipX?: boolean; flipY?: boolean; overrideFlip?: boolean }
+): AuthoringCardEntry {
   const hash = contentAddressedArtHash(reference);
   if (!hash) throw new Error(`Unknown art reference: ${reference}`);
   const art = entry.cardDesc.art;
-  const previous = contentAddressedArtHash(art?.sprite?.named) ?? entry.artHash;
+  const previous = contentAddressedArtHash(art?.[slot]?.named) ?? entry.artHash;
+  const nextSprite = {
+    ...art?.[slot],
+    named: `/art/${hash}.png`,
+    ...(flip ? flip : {}),
+  };
   return {
     ...entry,
-    artHash: hash,
-    ...(hash !== previous ? {asepriteBase64: null, asepriteUri: null} : {}),
-    cardDesc: {...entry.cardDesc, art: {...art, sprite: {...art?.sprite, named: `/art/${hash}.png`}}},
+    ...(slot === "sprite" ? { artHash: hash } : {}),
+    ...(slot === "sprite" && hash !== previous ? { asepriteBase64: null, asepriteUri: null } : {}),
+    cardDesc: { ...entry.cardDesc, art: { ...art, [slot]: nextSprite } },
   };
 }
 

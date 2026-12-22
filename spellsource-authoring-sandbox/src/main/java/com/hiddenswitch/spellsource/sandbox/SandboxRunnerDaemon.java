@@ -367,7 +367,12 @@ public final class SandboxRunnerDaemon {
 							"Smoke fuzz games timed out"
 					);
 				} catch (Throwable fuzzErr) {
-					smokeErrors.add("Smoke fuzz failure: " + Throwables.getRootCause(fuzzErr).getMessage());
+					var root = Throwables.getRootCause(fuzzErr);
+					String msg = root.getMessage();
+					if (msg == null || msg.isBlank()) {
+						msg = fuzzErr.getMessage() != null ? fuzzErr.getMessage() : root.toString();
+					}
+					smokeErrors.add("Smoke fuzz failure: " + msg);
 				}
 			}
 
@@ -533,8 +538,13 @@ public final class SandboxRunnerDaemon {
 				.setRuleCards(baseFmt.getRuleCards())
 				.setSecondPlayerBonusCards(baseFmt.getSecondPlayerBonusCards());
 
+		// Clear any stale interrupt flag before running smoke games
+		Thread.interrupted();
 		int completed = 0;
 		for (int g = 0; g < smokeGames; g++) {
+			if (Thread.currentThread().isInterrupted()) {
+				throw new RuntimeException("Smoke fuzz games exceeded timeout after " + completed + "/" + smokeGames + " games");
+			}
 			var d0 = new GameDeck(overlayCatalogue, heroClass, deckIds);
 			d0.setFormat(format);
 			var d1 = new GameDeck(overlayCatalogue, HeroClass.RED, oppIds);
@@ -547,10 +557,14 @@ public final class SandboxRunnerDaemon {
 			logic.setContext(ctx);
 			ctx.setLogic(logic);
 
+			// Keep throwsExceptions=false on AI lookahead so normal search depth/budget cutoffs
+			// (e.g., Discover/Choose One intermediate nodes) fall back cleanly instead of throwing
+			// RuntimeException("interrupted"), while real card/spell runtime exceptions during
+			// ctx.takeActionInTurn() still propagate and fail validation.
 			var ai0 = new GameStateValueBehaviour();
-			ai0.setParallel(false).setMaxDepth(1).setTimeout(60L).setThrowsExceptions(true);
+			ai0.setParallel(false).setMaxDepth(2).setTimeout(150L).setThrowsExceptions(false);
 			var ai1 = new GameStateValueBehaviour();
-			ai1.setParallel(false).setMaxDepth(1).setTimeout(60L).setThrowsExceptions(true);
+			ai1.setParallel(false).setMaxDepth(2).setTimeout(150L).setThrowsExceptions(false);
 			ctx.setBehaviour(0, ai0);
 			ctx.setBehaviour(1, ai1);
 

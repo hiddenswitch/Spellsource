@@ -700,7 +700,7 @@ export class KubernetesAuthoringSandboxClient {
           cards: rawCards,
           ...(scriptModules.length > 0 ? { scriptModules } : {}),
           smokeGames: params.fuzzGames ?? 5,
-          timeoutMs: 10000,
+          timeoutMs: 25000,
         })
       );
 
@@ -763,6 +763,7 @@ export class KubernetesAuthoringSandboxClient {
             command: "run_junit_or_groovy_tests",
             cards: rawCards,
             ...(scriptModules.length > 0 ? { scriptModules } : {}),
+            timeoutMs: 15000,
             tests: testEntries.map(([name, entry]) => ({
               name,
               language: entry.language,
@@ -777,7 +778,10 @@ export class KubernetesAuthoringSandboxClient {
             method?: string;
             passed?: boolean;
             durationMs?: number;
+            errorMessage?: string;
             error?: string;
+            stdout?: string;
+            stackTrace?: string[];
             diagnostics?: string[];
             transcripts?: string[];
           }>;
@@ -786,13 +790,22 @@ export class KubernetesAuthoringSandboxClient {
         for (const t of testsJson.tests ?? []) {
           const passed = Boolean(t.passed);
           if (!passed) allPassed = false;
+          const diagMsg = (t.diagnostics ?? []).filter(Boolean).join("; ");
+          const failMsg = (t.errorMessage || t.error || diagMsg || "").trim();
+          const stackTop = !passed && Array.isArray(t.stackTrace) && t.stackTrace.length > 0
+            ? ` (${t.stackTrace.slice(0, 2).join(" <- ")})`
+            : "";
+          const stdoutSnippet =
+            typeof t.stdout === "string" && t.stdout.trim()
+              ? ` | stdout: ${t.stdout.trim().slice(0, 400)}`
+              : "";
           testAssertions.push({
             name: t.method ? `${t.name}.${t.method}` : t.name ?? "SandboxTest",
             passed,
             durationMs: t.durationMs ?? 20,
             message: passed
-              ? "JUnit/Groovy runGym passed"
-              : t.error ?? (t.diagnostics ?? []).join("; ") ?? "Test failed",
+              ? `JUnit/Groovy runGym passed${stdoutSnippet}`
+              : `${failMsg || "Test failed"}${stackTop}${stdoutSnippet}`,
             transcript: t.transcripts,
           });
         }
@@ -1287,6 +1300,86 @@ export class KubernetesAuthoringSandboxClient {
         if (parsed.ok === false) {
           span.setAttribute("sandbox.exit_status", "ERROR");
           throw new Error(String(parsed.error || "Sandbox Besprited MCP operation failed."));
+        }
+        span.setAttribute("sandbox.exit_status", "OK");
+        return parsed;
+      }
+    );
+  }
+
+  async renderInPodVfxFilmstrip(
+    params: {
+      name: string;
+      hierarchyJson: string;
+      effectCategory: string;
+      durationSeconds: number;
+      frameCount?: number;
+      fps?: number;
+    },
+    timeoutMs = 45_000
+  ): Promise<import("../native-hand-worker").UnityVfxFilmstripResponse> {
+    return this.traceSandboxExec(
+      "renderInPodVfxFilmstrip",
+      {
+        "sandbox.vfx_name": params.name,
+        "sandbox.vfx_category": params.effectCategory,
+      },
+      async (span) => {
+        if (!this.isKubernetesMode()) {
+          throw new Error("renderInPodVfxFilmstrip requires Kubernetes sandbox mode.");
+        }
+        const namespace = authoringSandboxNamespace();
+        const sandboxName = projectSandboxName(this.userSub, this.projectId);
+        const bearerToken = this.getSandboxClientBearerToken();
+        const podName = await this.ensureSandboxReady(namespace, sandboxName, bearerToken);
+        const safeCategory =
+          params.effectCategory === "BUFF_AURA"
+            ? "STATUS_AURA"
+            : ["PROJECTILE", "IMPACT", "AOE_NOVA", "STATUS_AURA"].includes(params.effectCategory)
+            ? params.effectCategory
+            : "PROJECTILE";
+        const cmd = [
+          "/usr/local/bin/spellsource-vfx",
+          "render",
+          "-",
+          "--out-dir",
+          "/workspace/artifacts/vfx",
+          "--name",
+          params.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 64) || "vfx",
+          "--category",
+          safeCategory,
+          "--duration",
+          String(params.durationSeconds),
+          "--frames",
+          String(params.frameCount ?? 8),
+          "--fps",
+          String(params.fps ?? 10),
+          "--include-base64",
+          "--json",
+        ];
+        const rawOut = await this.execInSandboxPod(
+          namespace,
+          podName,
+          bearerToken,
+          cmd,
+          params.hierarchyJson,
+          timeoutMs
+        );
+        const lastJsonLine = rawOut
+          .trim()
+          .split("\n")
+          .reverse()
+          .find((line) => line.trim().startsWith("{"));
+        if (!lastJsonLine) {
+          span.setAttribute("sandbox.exit_status", "ERROR");
+          throw new Error("spellsource-vfx returned no JSON output.");
+        }
+        const parsed = JSON.parse(lastJsonLine) as import("../native-hand-worker").UnityVfxFilmstripResponse & {
+          error?: string;
+        };
+        if (parsed.ok === false || !parsed.filmstripBase64Png) {
+          span.setAttribute("sandbox.exit_status", "ERROR");
+          throw new Error(String(parsed.error || "Sandbox spellsource-vfx render failed."));
         }
         span.setAttribute("sandbox.exit_status", "OK");
         return parsed;

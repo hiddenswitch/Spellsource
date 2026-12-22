@@ -1,6 +1,22 @@
-import type { AuthoringCardDesc } from "../authoring-types";
+import type { AuthoringCardDesc, AuthoringCardSprite } from "../authoring-types";
 import { cardStats } from "../card-stats";
 import palettes from "./class-palettes.json";
+
+function serializeSprite(sprite?: AuthoringCardSprite) {
+  if (!sprite) return undefined;
+  const overrideFlip =
+    sprite.overrideFlip === true ||
+    typeof sprite.flipX === "boolean" ||
+    typeof sprite.flipY === "boolean";
+  if (!sprite.named && !overrideFlip && !sprite.pivot) return undefined;
+  return {
+    ...(sprite.named ? { named: sprite.named } : {}),
+    ...(sprite.pivot ? { pivot: sprite.pivot } : {}),
+    ...(typeof sprite.flipX === "boolean" ? { flipX: sprite.flipX } : {}),
+    ...(typeof sprite.flipY === "boolean" ? { flipY: sprite.flipY } : {}),
+    ...(overrideFlip ? { overrideFlip: true } : {}),
+  };
+}
 
 type Color = { r?: number; g?: number; b?: number; a?: number };
 export function toRgbaString(color?: Color) {
@@ -28,7 +44,13 @@ export function handEntity(card: AuthoringCardDesc) {
     return source ? { r: unit(source.r ?? 0), g: unit(source.g ?? 0), b: unit(source.b ?? 0), a: unit(source.a ?? 1) } : { r: value(1), g: value(3), b: value(5), a: 1 };
   };
   const spell = card.type === "SPELL" || card.type === "HERO_POWER";
-  const named = card.art?.sprite?.named;
+  const sprite = serializeSprite(card.art?.sprite);
+  const cardSprite = serializeSprite(card.art?.cardSprite);
+  const battlefieldSprite = serializeSprite(card.art?.battlefieldSprite);
+  const cardLayoutJson =
+    typeof card.art?.cardLayoutJson === "string" && card.art.cardLayoutJson.trim()
+      ? card.art.cardLayoutJson
+      : undefined;
   return {
     cardId: card.id || "authoring_preview",
     name: card.name || card.id || "",
@@ -50,6 +72,18 @@ export function handEntity(card: AuthoringCardDesc) {
     deathrattles: !!(card.deathrattle || card.attributes?.DEATHRATTLES),
     hostsTrigger: !!(card.trigger || card.triggers?.length),
     battlecry: !!card.battlecry,
-    art: { primary: color("primary"), secondary: color("secondary"), shadow: color("shadow"), highlight: color("highlight"), body: { vertex: color("body") }, ...(named ? { sprite: { named } } : {}), ...(spell && card.art?.spell ? { spell: card.art.spell } : {}), ...(spell && card.art?.particleHierarchyJson ? { particleHierarchyJson: card.art.particleHierarchyJson } : {}) },
+    art: {
+      primary: color("primary"),
+      secondary: color("secondary"),
+      shadow: color("shadow"),
+      highlight: color("highlight"),
+      body: { vertex: color("body") },
+      ...(sprite ? { sprite } : {}),
+      ...(cardSprite ? { cardSprite } : {}),
+      ...(battlefieldSprite ? { battlefieldSprite } : {}),
+      ...(cardLayoutJson ? { cardLayoutJson } : {}),
+      ...(spell && card.art?.spell ? { spell: card.art.spell } : {}),
+      ...(spell && card.art?.particleHierarchyJson ? { particleHierarchyJson: card.art.particleHierarchyJson } : {}),
+    },
   };
 }

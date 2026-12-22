@@ -1,6 +1,8 @@
-# Purpose-built warm JDK 25 + Groovy 4 + Python 3 + Besprited Document Server + Lua 5.4 + @hiddenswitch/besprited-mcp v0.7.0 sandbox image
+# Purpose-built warm JDK 25 + Groovy 4 + Python 3 + Besprited Document Server + Lua 5.4 + @hiddenswitch/besprited-mcp v0.7.0 + single-entrypoint headless Unity CLI sandbox image
 # Runs non-root (uid 1000) under zero-egress SandboxTemplate/spellsource-authoring-sandbox-workspace.
+ARG UNITY_RENDERER_IMAGE=ghcr.io/hiddenswitch/spellsource/hand-renderer:latest
 FROM eclipse-temurin:25-jdk-noble AS jdk
+FROM ${UNITY_RENDERER_IMAGE} AS unity_renderer
 
 FROM node:26-bookworm AS besprited_mcp
 WORKDIR /opt/besprited/mcp
@@ -17,6 +19,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     ca-certificates curl python3 python3-venv python3-pip python3-websockets \
     liblua5.4-0 libatomic1 libarchive13t64 libjpeg-turbo8 libgif7 libpng16-16t64 \
     libwebpmux3 libwebpdemux2 libfreetype6 libssl3t64 libsdl3-image0 libpixman-1-0 libtinyxml2-11 \
+    xvfb xauth libgl1 libgl1-mesa-dri libglib2.0-0t64 libx11-6 libxcursor1 \
+    libxrandr2 libxi6 libxinerama1 libxxf86vm1 libasound2t64 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install pinned Besprited runtime-0adbcccc9 (native besprited-document-server + Lua 5.4 live-document runner + WASM web bundle + integrated OTel + revert/discard + native journal replay)
@@ -32,6 +36,7 @@ RUN set -eux; \
 COPY --from=jdk /opt/java/openjdk /opt/java/openjdk
 COPY --from=besprited_mcp /usr/local/bin/node /usr/local/bin/node
 COPY --from=besprited_mcp /opt/besprited/mcp /opt/besprited/mcp
+COPY --from=unity_renderer /opt/hand-renderer /opt/spellsource-unity-renderer
 
 ENV JAVA_HOME=/opt/java/openjdk \
     PYTHONUNBUFFERED=1 \
@@ -45,6 +50,9 @@ ENV JAVA_HOME=/opt/java/openjdk \
     BESPRITED_STATE_DIR=/tmp/besprited-state \
     BESPRITED_WORKSPACE_ROOT=/workspace/artifacts \
     BESPRITED_OTEL_INLINE=1 \
+    LIBGL_ALWAYS_SOFTWARE=1 \
+    LP_NUM_THREADS=2 \
+    SPELLSOURCE_UNITY_RENDERER_BIN=/opt/spellsource-unity-renderer/HandRenderer.x86_64 \
     PATH="/opt/spellsource-sandbox/venv/bin:/opt/java/openjdk/bin:/usr/local/bin:${PATH}"
 
 # Ensure non-root uid 1000 sandbox user exists and install fast Unix-socket pods/exec forwarder
@@ -77,7 +85,9 @@ RUN (if id -u 1000 >/dev/null 2>&1; then \
 
 COPY besprited/sandbox-besprited-mcp.mjs /usr/local/bin/sandbox-besprited-mcp
 COPY besprited/sandbox-besprited-ws-tunnel.py /usr/local/bin/sandbox-besprited-ws-tunnel
-RUN chmod 0755 /usr/local/bin/sandbox-besprited-mcp /usr/local/bin/sandbox-besprited-ws-tunnel
+COPY vfx/spellsource-vfx /usr/local/bin/spellsource-vfx
+RUN chmod 0755 /usr/local/bin/sandbox-besprited-mcp /usr/local/bin/sandbox-besprited-ws-tunnel /usr/local/bin/spellsource-vfx \
+    && chown -R 1000:1000 /opt/spellsource-unity-renderer
 
 COPY python /opt/spellsource-sandbox/python
 RUN python3 -m venv --system-site-packages /opt/spellsource-sandbox/venv \

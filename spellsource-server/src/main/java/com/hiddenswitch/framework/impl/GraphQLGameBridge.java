@@ -323,12 +323,31 @@ public final class GraphQLGameBridge {
 				.setShadow(proto.hasShadow() ? protoToGraphqlColor(proto.getShadow()) : null)
 				.setSpell(proto.hasSpell() && !proto.getSpell().getNamed().isEmpty()
 						? new ArtPrefab.Builder().setNamed(proto.getSpell().getNamed()).build() : null)
-				.setSprite(proto.hasSprite() && !proto.getSprite().getNamed().isEmpty()
-						? new ArtSprite.Builder().setNamed(proto.getSprite().getNamed()).build() : null)
-				.setSpriteShadow(proto.hasSpriteShadow() && !proto.getSpriteShadow().getNamed().isEmpty()
-						? new ArtSprite.Builder().setNamed(proto.getSpriteShadow().getNamed()).build() : null)
+				.setSprite(proto.hasSprite() ? protoToGraphqlSprite(proto.getSprite()) : null)
+				.setSpriteShadow(proto.hasSpriteShadow() ? protoToGraphqlSprite(proto.getSpriteShadow()) : null)
 				.setStatusIcon(proto.getStatusIcon().isEmpty() ? null : proto.getStatusIcon())
 				.setParticleHierarchyJson(proto.getParticleHierarchyJson().isEmpty() ? null : proto.getParticleHierarchyJson())
+				.setCardSprite(proto.hasCardSprite() ? protoToGraphqlSprite(proto.getCardSprite()) : null)
+				.setBattlefieldSprite(proto.hasBattlefieldSprite() ? protoToGraphqlSprite(proto.getBattlefieldSprite()) : null)
+				.setCardLayoutJson(proto.getCardLayoutJson().isEmpty() ? null : proto.getCardLayoutJson())
+				.build();
+	}
+
+	private static ArtSprite protoToGraphqlSprite(Spellsource.Sprite sprite) {
+		if (sprite == null) {
+			return null;
+		}
+		boolean hasMetadata = sprite.getOverrideFlip() || sprite.getFlipX() || sprite.getFlipY()
+				|| sprite.getPivot() != Spellsource.Sprite.SpritePivot.BOTTOM;
+		if (sprite.getNamed().isEmpty() && !hasMetadata) {
+			return null;
+		}
+		return new ArtSprite.Builder()
+				.setNamed(sprite.getNamed().isEmpty() ? null : sprite.getNamed())
+				.setPivot(sprite.getPivot().name())
+				.setFlipX(sprite.getFlipX())
+				.setFlipY(sprite.getFlipY())
+				.setOverrideFlip(sprite.getOverrideFlip())
 				.build();
 	}
 

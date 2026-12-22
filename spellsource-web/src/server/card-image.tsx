@@ -123,21 +123,65 @@ function checkParticleHierarchy(json: string) {
   checkSheets(spec, 0);
 }
 
+function checkCardLayoutJson(json: string) {
+  if (typeof json !== "string" || json.length > 65_536) {
+    throw new PreviewInputError("Card layout JSON is too large.");
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(json) as Record<string, unknown>;
+  } catch {
+    throw new PreviewInputError("Invalid card layout JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new PreviewInputError("Card layout JSON must be an object.");
+  }
+  const size = parsed.cardSize as { width?: unknown; height?: unknown } | undefined;
+  if (size && typeof size === "object") {
+    const w = Number(size.width);
+    const h = Number(size.height);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 32 || w > 512 || h < 32 || h > 512) {
+      throw new PreviewInputError("Card layout cardSize must be between 32 and 512.");
+    }
+  }
+}
+
+async function resolveAndNormalizePng(source: string): Promise<{ base64: string; named: string }> {
+  const bytes = await resolvePortraitPngBuffer(source);
+  if (!bytes) throw new PreviewInputError("Card artwork is unavailable.");
+  const png = await sharp(bytes, { limitInputPixels: 1024 * 1024 })
+    .png()
+    .toBuffer();
+  return {
+    base64: png.toString("base64"),
+    named: "/art/" + createHash("sha256").update(png).digest("hex") + ".png",
+  };
+}
+
 async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOnly = false) {
   const entity = handEntity(card);
   const named = entity.art.sprite?.named;
+  const cardNamed = entity.art.cardSprite?.named;
   let spritePng: string | undefined;
+  let cardSpritePng: string | undefined;
   if (entity.art.particleHierarchyJson) checkParticleHierarchy(entity.art.particleHierarchyJson);
+  if (entity.art.cardLayoutJson) checkCardLayoutJson(entity.art.cardLayoutJson);
   // Resolve only supported content-addressed assets. Built-ins resolve through
   // Unity's own CardAssetsProfile. Never pass an external URL to the worker.
+  if (entity.art.cardSprite && /^(?:data:|https?:|\/|[a-f0-9]{64}$)/i.test(cardNamed ?? "")) {
+    const resolved = await resolveAndNormalizePng(cardNamed!);
+    cardSpritePng = resolved.base64;
+    entity.art.cardSprite = { ...entity.art.cardSprite, named: resolved.named };
+  }
   if (entity.art.sprite && (embeddedArt || /^(?:data:|https?:|\/|[a-f0-9]{64}$)/i.test(named ?? ""))) {
-    const bytes = await resolvePortraitPngBuffer(embeddedArt ? (embeddedArt.startsWith("data:") ? embeddedArt : "data:image/png;base64," + embeddedArt) : named);
-    if (!bytes) throw new PreviewInputError("Card artwork is unavailable.");
-    const png = await sharp(bytes, { limitInputPixels: 1024 * 1024 })
-      .png()
-      .toBuffer();
-    spritePng = png.toString("base64");
-    entity.art.sprite = { named: "/art/" + createHash("sha256").update(png).digest("hex") + ".png" };
+    const source = embeddedArt
+      ? embeddedArt.startsWith("data:")
+        ? embeddedArt
+        : "data:image/png;base64," + embeddedArt
+      : named!;
+    const resolved = await resolveAndNormalizePng(source);
+    spritePng = resolved.base64;
+    entity.art.sprite = { ...entity.art.sprite, named: resolved.named };
   } else if (embeddedArt) {
     const bytes = decodePngDataUrlOrBase64(embeddedArt);
     const png = await sharp(bytes, { limitInputPixels: 1024 * 1024 })
@@ -146,7 +190,9 @@ async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOn
     spritePng = png.toString("base64");
     entity.art.sprite = { named: "/art/" + createHash("sha256").update(png).digest("hex") + ".png" };
   }
-  const bytes = await requestHandPng(JSON.stringify({ entity, spritePng, portraitOnly }));
+  const bytes = await requestHandPng(
+    JSON.stringify({ entity, spritePng, ...(cardSpritePng ? { cardSpritePng } : {}), portraitOnly })
+  );
   if (portraitOnly) return sharp(bytes, { limitInputPixels: 4_000_000 }).resize(96, 96, { fit: "contain", kernel: "nearest", background: "transparent" }).png().toBuffer();
   // Keep the framebuffer grid intact. The browser performs the single nearest-neighbor
   // scaling step at the final physical display size.

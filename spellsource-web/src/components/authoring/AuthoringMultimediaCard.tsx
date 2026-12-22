@@ -313,7 +313,145 @@ export function extractBatchableArtReplyItems(
   return null;
 }
 
-export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
+export interface VfxPreviewPayload {
+  renderer?: string;
+  filmstripUrl?: string;
+  animatedUrl?: string;
+  width?: number;
+  height?: number;
+  panelWidth?: number;
+  panelHeight?: number;
+  metrics?: {
+    effectToActorSizeRatio?: number;
+    peakActiveParticles?: number;
+    visibleFlightFrames?: number;
+    apparentVelocityPxPerSec?: number;
+    afterEndOccupiedPixels?: number;
+    warnings?: string[];
+  };
+}
+
+function VfxFilmstripPreview({
+  title,
+  preview,
+  fallbackSrc,
+  onOpenWebgl,
+}: {
+  title: string;
+  preview: VfxPreviewPayload;
+  fallbackSrc?: string | null;
+  onOpenWebgl?: () => void;
+}) {
+  const animatedSrc = preview.animatedUrl || null;
+  const filmstripSrc = preview.filmstripUrl || fallbackSrc || null;
+  const [mode, setMode] = useState<"animated" | "filmstrip">(animatedSrc ? "animated" : "filmstrip");
+  const activeSrc = mode === "animated" && animatedSrc ? animatedSrc : filmstripSrc;
+  const canToggle = Boolean(animatedSrc && filmstripSrc);
+  const m = preview.metrics;
+  const warnings = m?.warnings ?? [];
+  if (!activeSrc) return null;
+  return (
+    <div
+      data-testid="vfx-filmstrip-preview"
+      data-view-mode={mode}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+        padding: 8,
+        borderRadius: 6,
+        background: "#141726",
+        border: "1px solid #353c61",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "#e8ecf8" }}>{title}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {canToggle && (
+            <button
+              type="button"
+              data-testid="vfx-preview-toggle"
+              onClick={() => setMode((prev) => (prev === "animated" ? "filmstrip" : "animated"))}
+              style={{
+                fontSize: 11,
+                padding: "2px 7px",
+                borderRadius: 4,
+                background: "#222844",
+                border: "1px solid #485386",
+                color: "#dce3f9",
+                cursor: "pointer",
+              }}
+            >
+              {mode === "animated" ? "Filmstrip" : "Animated"}
+            </button>
+          )}
+          {onOpenWebgl && (
+            <button
+              type="button"
+              data-testid="multimedia-preview-vfx-btn"
+              onClick={onOpenWebgl}
+              style={{
+                fontSize: 11,
+                padding: "2px 7px",
+                borderRadius: 4,
+                background: "#312454",
+                border: "1px solid #7c5cd6",
+                color: "#fff",
+                cursor: "pointer",
+              }}
+            >
+              WebGL
+            </button>
+          )}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => canToggle && setMode((prev) => (prev === "animated" ? "filmstrip" : "animated"))}
+        aria-label={canToggle ? `Toggle ${title} between animated and filmstrip view` : title}
+        style={{
+          padding: 0,
+          border: 0,
+          background: "transparent",
+          cursor: canToggle ? "pointer" : "default",
+          textAlign: "left",
+        }}
+      >
+        <img
+          src={activeSrc}
+          alt={`${title} (${mode})`}
+          loading="lazy"
+          decoding="async"
+          style={{
+            display: "block",
+            width: "100%",
+            maxWidth: mode === "filmstrip" ? 768 : 384,
+            height: "auto",
+            borderRadius: 4,
+            imageRendering: "pixelated",
+          }}
+        />
+      </button>
+      {m && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 10px", fontSize: 11, color: "#a9b4d6" }}>
+          {typeof m.effectToActorSizeRatio === "number" && <span>Scale {m.effectToActorSizeRatio}× actor</span>}
+          {typeof m.peakActiveParticles === "number" && <span>Peak {m.peakActiveParticles} particles</span>}
+          {typeof m.visibleFlightFrames === "number" && m.visibleFlightFrames > 0 && (
+            <span>{m.visibleFlightFrames} flight frames</span>
+          )}
+          {typeof m.apparentVelocityPxPerSec === "number" && m.apparentVelocityPxPerSec > 0 && (
+            <span>{Math.round(m.apparentVelocityPxPerSec)} px/s</span>
+          )}
+          {warnings.length > 0 && (
+            <span style={{ color: "#f6b88e" }}>Check: {warnings.join(", ")}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
   toolName,
   toolCallId,
   args,
@@ -739,7 +877,43 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
       </details>}
     </div>;
   }
+  const vfxPreviewData = ((structured ?? result)?.vfxPreview ?? undefined) as
+    | VfxPreviewPayload
+    | undefined;
+  const primaryVfxFallback = nonQrMediaItems.find((m) => m.kind === "vfx_preview");
+  const primaryVfxFallbackSrc = primaryVfxFallback ? resolveMultimediaImageSrc(primaryVfxFallback) : null;
+  if (proposed?.kind === "data-vfxPreview" && vfxPreviewData) {
+    const label = humanizeArtifactTitle(
+      typeof proposed.cardKey === "string" ? proposed.cardKey : "Spell VFX"
+    );
+    return (
+      <div data-tool-call-id={toolCallId}>
+        <VfxFilmstripPreview
+          title={label}
+          preview={vfxPreviewData}
+          fallbackSrc={primaryVfxFallbackSrc}
+          onOpenWebgl={
+            vfxSpec
+              ? () =>
+                  dispatchAdhocCanvasCommand({
+                    action: "set_authoring_mode",
+                    mode: "vfx_preview",
+                    hierarchyJson: JSON.stringify(vfxSpec),
+                  })
+              : undefined
+          }
+        />
+      </div>
+    );
+  }
   if (proposed?.kind === "data-effectProposal" && proposed.cardDesc) return <div data-tool-call-id={toolCallId}>
+    {vfxPreviewData && (
+      <VfxFilmstripPreview
+        title={humanizeArtifactTitle(typeof proposed.cardKey === "string" ? proposed.cardKey : "Spell VFX")}
+        preview={vfxPreviewData}
+        fallbackSrc={primaryVfxFallbackSrc}
+      />
+    )}
     <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/></div>;
   if (proposed?.kind === "data-artworkConfirmation") return null;
   if (toolName === "save_generated_art") {
@@ -1076,6 +1250,13 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
               if (!card && result?.cardDesc && typeof result.cardDesc === "object") card = result.cardDesc as AuthoringCardDesc;
               return card ? <LargeCardPreview key={key ?? idx} card={card} entry={entry}/> : <span key={key ?? idx}>{media.title ?? key ?? "Card preview"}</span>;
             }
+            if (
+              media.kind === "vfx_preview" &&
+              vfxPreviewData &&
+              (vfxPreviewData.animatedUrl || vfxPreviewData.filmstripUrl)
+            ) {
+              return null;
+            }
             const src = resolveMultimediaImageSrc(media);
             if (!src) return null;
             const isPixelated =
@@ -1168,8 +1349,28 @@ export const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = (
 
       {inviteReply}
 
-      {/* Particle VFX Hierarchy Summary */}
-      {vfxSpec && (
+      {/* Particle VFX Filmstrip / Animated Preview + Summary */}
+      {vfxPreviewData && (vfxPreviewData.animatedUrl || vfxPreviewData.filmstripUrl) ? (
+        <VfxFilmstripPreview
+          title={humanizeArtifactTitle(
+            typeof (structured ?? result)?.cardKey === "string"
+              ? String((structured ?? result)?.cardKey)
+              : vfxSpec?.root?.name || "Spell VFX"
+          )}
+          preview={vfxPreviewData}
+          fallbackSrc={primaryVfxFallbackSrc}
+          onOpenWebgl={
+            vfxSpec
+              ? () =>
+                  dispatchAdhocCanvasCommand({
+                    action: "set_authoring_mode",
+                    mode: "vfx_preview",
+                    hierarchyJson: JSON.stringify(vfxSpec),
+                  })
+              : undefined
+          }
+        />
+      ) : vfxSpec && (
         <div
           data-testid="multimedia-vfx-summary"
           style={{

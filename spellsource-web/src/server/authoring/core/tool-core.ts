@@ -222,6 +222,18 @@ export const upsertCardsInputSchema = z.object({
           .string()
           .optional()
           .describe("Variation badge like 'A2', 64-char SHA256 art hash (including from besprited_save), or a /workspace/artifacts/...png path to assign"),
+        artSlot: z
+          .enum(["sprite", "cardSprite", "battlefieldSprite"])
+          .optional()
+          .describe("Target art slot: default 'sprite' (both card & battlefield), 'cardSprite' (card face only, e.g. spell illustration separate from cast VFX), or 'battlefieldSprite' (battlefield only)"),
+        flipOverride: z
+          .object({
+            flipX: z.boolean().optional(),
+            flipY: z.boolean().optional(),
+            overrideFlip: z.boolean().optional(),
+          })
+          .optional()
+          .describe("Optional explicit sprite flip override (sets overrideFlip: true when flipX/flipY is given)"),
       })
     )
     .min(1),
@@ -344,7 +356,13 @@ export const compileCardScriptInputSchema = z.object({
 });
 
 export const validateAndTestCardsInputSchema = z.object({
-  fuzzGames: z.number().int().min(1).max(25).optional(),
+  fuzzGames: z
+    .number()
+    .int()
+    .min(0)
+    .max(25)
+    .optional()
+    .describe("Number of AI smoke fuzz games (default 5; pass 0 to run only schema/JIT + groovyOrJavaTest without smoke fuzzing)."),
   groovyOrJavaTest: z
     .object({
       testKey: z.string(),
@@ -502,6 +520,12 @@ export const buildSpellVfxInputSchema = z.object({
     )
     .optional()
     .describe("Optional RFC 6902 patches applied onto the built or existing ParticleHierarchySpec"),
+  previewOnly: z
+    .boolean()
+    .optional()
+    .describe(
+      "When true, renders a real headless Unity 2x4 filmstrip, 10 FPS animated WebP, and quantitative pixel metrics WITHOUT committing a revision or requesting artwork confirmation — use this for autonomous visual critique iterations before final commit."
+    ),
 });
 
 export const saveGeneratedArtInputSchema = z.object({
@@ -748,7 +772,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "execute_sandbox_check",
     description:
-      "Execute isolated sandbox verification: CardValidation + DescBytecodeCompiler JIT, custom Groovy/Java TestBase.runGym test scripts (with optional commitToProject), and custom Spell class compilation experiments.",
+      "Execute isolated sandbox verification for cards and mechanics: CardValidation + DescBytecodeCompiler JIT, AI smoke fuzzing, Groovy/Java TestBase.runGym test scripts (with optional commitToProject), and custom Spell class experiments. Do NOT use throwaway reflection tests or deliberate throws to inspect engine/proto schemas—use search_spellsource and read_spellsource_source instead.",
     zodSchema: validateAndTestCardsInputSchema,
     jsonSchema: buildJsonSchema(validateAndTestCardsInputSchema),
   },
@@ -1055,20 +1079,30 @@ export class SpellsourceToolCore {
     context: GenerationContextJson,
     extraPendingUrls?: Map<string, string>
   ) {
-    const proposals = Object.values(context.badges ?? {});
+    const proposals = Object.values(context?.badges ?? {});
     const changes = Object.entries(next).flatMap(([cardKey, entry]) => {
-      const named = entry.cardDesc?.art?.sprite?.named;
       const prior = previous?.[cardKey];
       const effect = entry.cardDesc?.art?.particleHierarchyJson;
       const changedEffect = effect && prior?.cardDesc?.art?.particleHierarchyJson !== effect
         ? [{cardKey, source: "particle effect " + createHash("sha256").update(effect).digest("hex").slice(0, 12), proposal: undefined}] : [];
-      if (!(named || entry.artHash) || (prior?.cardDesc?.art?.sprite?.named === named && prior?.artHash === entry.artHash)) return changedEffect;
-      const namedHash = contentAddressedArtHash(named);
-      if (namedHash && entry.artHash && entry.artHash !== namedHash) throw new Error("Assign a single consistent sprite reference using its badge.");
-      const hash = namedHash || entry.artHash;
-      const proposal = proposals.find(p => p.sha256 === hash || p.artUrl === named);
-      if (named && uploadedFile(named)) throw new Error("Assign the selected artwork using its conversation badge.");
-      return [...changedEffect, {cardKey, source: proposal?.badge || named || entry.artHash!, proposal}];
+      const spriteChanges: Array<{ cardKey: string; source: string; proposal: ArtVariationBadgeEntry | undefined }> = [];
+      const slots: Array<"sprite" | "cardSprite" | "battlefieldSprite"> = ["sprite", "cardSprite", "battlefieldSprite"];
+      for (const slot of slots) {
+        const named = entry.cardDesc?.art?.[slot]?.named;
+        const priorNamed = prior?.cardDesc?.art?.[slot]?.named;
+        const hashForSlot = slot === "sprite" ? entry.artHash : undefined;
+        const priorHashForSlot = slot === "sprite" ? prior?.artHash : undefined;
+        if (!(named || hashForSlot) || (priorNamed === named && priorHashForSlot === hashForSlot)) continue;
+        const namedHash = contentAddressedArtHash(named);
+        if (slot === "sprite" && namedHash && entry.artHash && entry.artHash !== namedHash) {
+          throw new Error("Assign a single consistent sprite reference using its badge.");
+        }
+        const hash = namedHash || hashForSlot;
+        const proposal = proposals.find(p => p.sha256 === hash || p.artUrl === named);
+        if (named && uploadedFile(named)) throw new Error("Assign the selected artwork using its conversation badge.");
+        spriteChanges.push({cardKey, source: proposal?.badge || named || hashForSlot!, proposal});
+      }
+      return [...changedEffect, ...spriteChanges];
     });
     if (!changes.length) return;
     const confirmation = await this.confirmArtwork({operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))});
@@ -1344,6 +1378,15 @@ export class SpellsourceToolCore {
         dirtyDescriptionOnly: false,
       };
 
+      const targetSlot = item.artSlot ?? "sprite";
+      const normalizedFlip = item.flipOverride
+        ? {
+            ...item.flipOverride,
+            overrideFlip:
+              item.flipOverride.overrideFlip ??
+              (typeof item.flipOverride.flipX === "boolean" || typeof item.flipOverride.flipY === "boolean"),
+          }
+        : undefined;
       if (item.assignBadgeOrArtHash) {
         if (parseWorkspaceArtPath(item.assignBadgeOrArtHash)) {
           const loaded = await readWorkspaceImagePngBytes(this.ctx, item.assignBadgeOrArtHash);
@@ -1352,7 +1395,7 @@ export class SpellsourceToolCore {
           }
           const stored = await storePrivateArt(this.ctx, loaded.pngBytes, `${item.cardKey}.png`);
           importedArtUrls.set(stored.sha256, stored.artUrl);
-          updatedEntry = assignCardArt(updatedEntry, stored.sha256);
+          updatedEntry = assignCardArt(updatedEntry, stored.sha256, targetSlot, normalizedFlip);
         } else {
           let badgeContext = state.generationContext;
           let badge = resolveSingleBadge(item.assignBadgeOrArtHash, badgeContext);
@@ -1367,8 +1410,28 @@ export class SpellsourceToolCore {
             Object.values(badgeContext?.badges ?? {}).find(
               (b) => b.sha256 === item.assignBadgeOrArtHash
             );
-          updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
+          updatedEntry = assignCardArt(
+            updatedEntry,
+            proposal?.sha256 ?? item.assignBadgeOrArtHash,
+            targetSlot,
+            normalizedFlip
+          );
         }
+      } else if (normalizedFlip) {
+        const curArt = updatedEntry.cardDesc.art ?? {};
+        updatedEntry = {
+          ...updatedEntry,
+          cardDesc: {
+            ...updatedEntry.cardDesc,
+            art: {
+              ...curArt,
+              [targetSlot]: {
+                ...curArt[targetSlot],
+                ...normalizedFlip,
+              },
+            },
+          },
+        };
       }
       nextCardsMap[item.cardKey] = updatedEntry;
       patches.push({
@@ -3821,6 +3884,180 @@ export class SpellsourceToolCore {
     };
   }
 
+  private async renderSpellVfxVisuals(params: {
+    cardKey: string;
+    effectCategory: string;
+    durationSeconds: number;
+    hierarchyJson: string;
+    particleHierarchySpec: ParticleHierarchySpec;
+    colorStopsHex: string[];
+  }): Promise<{
+    filmstripBase64: string;
+    filmstripWidth: number;
+    filmstripHeight: number;
+    filmstripUrl?: string;
+    animatedUrl?: string;
+    panelWidth?: number;
+    panelHeight?: number;
+    renderer: string;
+    metrics?: import("../../native-hand-worker").UnityVfxMetrics;
+    frames?: Array<Omit<import("../../native-hand-worker").UnityVfxFrameMetrics, "base64Png">>;
+  }> {
+    let unityResult: import("../../native-hand-worker").UnityVfxFilmstripResponse | null = null;
+    const isK8s =
+      typeof this.ctx.sandboxClient?.isKubernetesMode === "function" &&
+      this.ctx.sandboxClient.isKubernetesMode();
+
+    if (isK8s && typeof this.ctx.sandboxClient.renderInPodVfxFilmstrip === "function") {
+      unityResult = await this.ctx.sandboxClient
+        .renderInPodVfxFilmstrip({
+          name: params.cardKey,
+          hierarchyJson: params.hierarchyJson,
+          effectCategory: params.effectCategory,
+          durationSeconds: params.durationSeconds,
+          frameCount: 8,
+          fps: 10,
+        })
+        .catch(() => null);
+    }
+
+    if (!unityResult) {
+      const { requestVfxFilmstrip } = await import("../../native-hand-worker");
+      const safeCat = params.effectCategory === "BUFF_AURA" ? "STATUS_AURA" : params.effectCategory;
+      if (typeof requestVfxFilmstrip === "function") {
+        unityResult = await requestVfxFilmstrip({
+          hierarchyJson: params.hierarchyJson,
+          effectCategory: safeCat,
+          durationSeconds: params.durationSeconds,
+          frameCount: 8,
+          fps: 10,
+          includeFrames: true,
+        }).catch(() => null);
+      }
+    }
+
+    if (unityResult?.filmstripBase64Png) {
+      const filmstripBuf = Buffer.from(unityResult.filmstripBase64Png, "base64");
+      let animatedBuf: Buffer | undefined = unityResult.animatedWebpBase64
+        ? Buffer.from(unityResult.animatedWebpBase64, "base64")
+        : undefined;
+
+      // Assemble animated lossless WebP from Unity frames if the fallback HTTP renderer returned raw frames
+      if (!animatedBuf && Array.isArray(unityResult.frames) && unityResult.frames.length > 0) {
+        try {
+          const frameImgs = await Promise.all(
+            unityResult.frames
+              .filter((f) => typeof f.base64Png === "string" && f.base64Png.length > 0)
+              .map(async (f) => ({
+                ms: f.ms,
+                raw: await sharp(Buffer.from(f.base64Png!, "base64"))
+                  .ensureAlpha()
+                  .raw()
+                  .toBuffer({ resolveWithObject: true }),
+              }))
+          );
+          if (frameImgs.length > 0) {
+            const fw = frameImgs[0].raw.info.width;
+            const fh = frameImgs[0].raw.info.height;
+            const stacked = Buffer.concat(frameImgs.map((f) => f.raw.data));
+            const delays = frameImgs.map((f, idx) =>
+              idx + 1 < frameImgs.length
+                ? Math.max(60, Math.min(600, frameImgs[idx + 1].ms - f.ms || 100))
+                : 300
+            );
+            animatedBuf = await sharp(stacked, {
+              raw: { width: fw, height: fh * frameImgs.length, channels: 4 },
+            })
+              .webp({
+                lossless: true,
+                loop: 0,
+                pageHeight: fh,
+                delay: delays,
+              } as Parameters<ReturnType<typeof sharp>["webp"]>[0])
+              .toBuffer();
+          }
+        } catch {
+          animatedBuf = undefined;
+        }
+      }
+
+      const [savedFilmstrip, savedAnimated] = await Promise.all([
+        storePrivateArt(this.ctx, filmstripBuf, `${params.cardKey}-vfx-filmstrip.png`).catch(
+          () => undefined
+        ),
+        animatedBuf
+          ? storePrivateArt(this.ctx, animatedBuf, `${params.cardKey}-vfx-preview.webp`).catch(
+              () => undefined
+            )
+          : Promise.resolve(undefined),
+      ]);
+
+      return {
+        filmstripBase64: unityResult.filmstripBase64Png,
+        filmstripWidth: unityResult.width,
+        filmstripHeight: unityResult.height,
+        filmstripUrl: savedFilmstrip?.artUrl,
+        animatedUrl: savedAnimated?.artUrl,
+        panelWidth: unityResult.panelWidth,
+        panelHeight: unityResult.panelHeight,
+        renderer: unityResult.renderer || "unity-headless",
+        metrics: unityResult.metrics,
+        frames: unityResult.frames?.map(({ base64Png: _omit, ...rest }) => rest),
+      };
+    }
+
+    const fallback = await renderVfxPreviewPng(
+      params.cardKey,
+      params.particleHierarchySpec,
+      params.colorStopsHex
+    );
+    return {
+      filmstripBase64: fallback.base64Data,
+      filmstripWidth: fallback.width,
+      filmstripHeight: fallback.height,
+      renderer: "cel-strip-fallback",
+    };
+  }
+
+  private formatVfxPreviewOutputs(
+    cardKey: string,
+    effectCategory: string,
+    durationSeconds: number,
+    visuals: Awaited<ReturnType<SpellsourceToolCore["renderSpellVfxVisuals"]>>
+  ) {
+    const vfxPreview = {
+      renderer: visuals.renderer,
+      filmstripUrl: visuals.filmstripUrl,
+      animatedUrl: visuals.animatedUrl,
+      width: visuals.filmstripWidth,
+      height: visuals.filmstripHeight,
+      panelWidth: visuals.panelWidth,
+      panelHeight: visuals.panelHeight,
+      metrics: visuals.metrics,
+      frames: visuals.frames,
+    };
+    const previewMedia: SpellsourceMediaAttachment = {
+      kind: "vfx_preview",
+      label:
+        visuals.renderer === "unity-headless"
+          ? `Unity VFX filmstrip: ${cardKey} (${effectCategory})`
+          : `Emitter storyboard: ${cardKey} (${effectCategory})`,
+      mimeType: "image/png",
+      base64Data: visuals.filmstripBase64,
+      ...(visuals.filmstripUrl ? { url: visuals.filmstripUrl } : {}),
+      width: visuals.filmstripWidth,
+      height: visuals.filmstripHeight,
+      metadata: {
+        cardKey,
+        effectCategory,
+        durationSeconds,
+        capture: visuals.renderer === "unity-headless" ? "unity-filmstrip" : "diagram",
+        ...(visuals.metrics ? { metrics: visuals.metrics } : {}),
+      },
+    };
+    return { vfxPreview, previewMedia };
+  }
+
   async buildSpellVfx(
     rawInput: z.input<typeof buildSpellVfxInputSchema>
   ): Promise<SpellsourceToolOutput> {
@@ -3833,6 +4070,7 @@ export class SpellsourceToolCore {
       colorStopsHex,
       hierarchySpecOverride,
       hierarchyPatches,
+      previewOnly = false,
     } = buildSpellVfxInputSchema.parse(rawInput);
 
     const state = await this.ctx.getHeadState();
@@ -3918,12 +4156,68 @@ export class SpellsourceToolCore {
     };
 
     const previousHierarchy = entry.cardDesc.art?.particleHierarchyJson;
+
+    if (previewOnly) {
+      const visuals = await this.renderSpellVfxVisuals({
+        cardKey,
+        effectCategory,
+        durationSeconds,
+        hierarchyJson,
+        particleHierarchySpec,
+        colorStopsHex,
+      });
+      const { vfxPreview, previewMedia } = this.formatVfxPreviewOutputs(
+        cardKey,
+        effectCategory,
+        durationSeconds,
+        visuals
+      );
+      const warnSuffix = visuals.metrics?.warnings?.length
+        ? ` Warnings: ${visuals.metrics.warnings.join(", ")}.`
+        : "";
+      return {
+        summaryText: `Rendered ${visuals.renderer} VFX filmstrip preview for ${cardKey} (${effectCategory}, ${durationSeconds}s) without committing.${warnSuffix} Inspect the filmstrip and metrics, iterate with hierarchyPatches if needed, then call build_spell_vfx with previewOnly: false to attach.`,
+        structured: {
+          kind: "data-vfxPreview" as const,
+          previewOnly: true,
+          cardKey,
+          effectCategory,
+          particleHierarchySpec,
+          vfxPreview,
+        },
+        media: [previewMedia],
+      };
+    }
+
     const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext);
-    if (confirmation) return {
-      summaryText: confirmation.summaryText + " To apply the preview after confirmation, pass this exact particleHierarchySpec as hierarchySpecOverride.",
-      structured: {...confirmation.structured, kind:"data-effectProposal", cardKey, previousHierarchy,
-        particleHierarchySpec, cardDesc:nextMap[cardKey].cardDesc},
-    };
+    if (confirmation) {
+      const visuals = await this.renderSpellVfxVisuals({
+        cardKey,
+        effectCategory,
+        durationSeconds,
+        hierarchyJson,
+        particleHierarchySpec,
+        colorStopsHex,
+      }).catch(() => undefined);
+      const formatted = visuals
+        ? this.formatVfxPreviewOutputs(cardKey, effectCategory, durationSeconds, visuals)
+        : undefined;
+      return {
+        summaryText:
+          confirmation.summaryText +
+          " To apply the preview after confirmation, pass this exact particleHierarchySpec as hierarchySpecOverride.",
+        structured: {
+          ...confirmation.structured,
+          kind: "data-effectProposal",
+          cardKey,
+          previousHierarchy,
+          particleHierarchySpec,
+          cardDesc: nextMap[cardKey].cardDesc,
+          ...(formatted ? { vfxPreview: formatted.vfxPreview } : {}),
+        },
+        ...(formatted ? { media: [formatted.previewMedia] } : {}),
+      };
+    }
 
     const commitRes = await this.ctx.gqlClient.commitProjectPatch({
       projectId: this.ctx.projectId,
@@ -3953,10 +4247,23 @@ export class SpellsourceToolCore {
 
     this.ctx.onRevisionProduced?.(commitRes.revision.id);
 
-    const [vfxPng, nativeFace] = await Promise.all([
-      renderVfxPreviewPng(cardKey, particleHierarchySpec, colorStopsHex),
+    const [visuals, nativeFace] = await Promise.all([
+      this.renderSpellVfxVisuals({
+        cardKey,
+        effectCategory,
+        durationSeconds,
+        hierarchyJson,
+        particleHierarchySpec,
+        colorStopsHex,
+      }),
       renderCardFramePng(cardKey, nextMap[cardKey]).catch(() => undefined),
     ]);
+    const { vfxPreview, previewMedia } = this.formatVfxPreviewOutputs(
+      cardKey,
+      effectCategory,
+      durationSeconds,
+      visuals
+    );
     const webglCommands: UnityBridgeCommandPayload[] = [
       {
         action: "set_authoring_mode",
@@ -3981,22 +4288,18 @@ export class SpellsourceToolCore {
         particleHierarchyJson: hierarchyJson,
       },
       webglCommands,
-      particleHierarchySpec, previousHierarchy,
+      particleHierarchySpec,
+      previousHierarchy,
+      vfxPreview,
     };
 
     return {
-      summaryText: `Built 10 FPS stepped ${effectCategory} ParticleHierarchySpec VFX on ${cardKey} and emitted Unity WebGL preview commands.`,
+      summaryText: `Built 10 FPS stepped ${effectCategory} ParticleHierarchySpec VFX on ${cardKey} (${visuals.renderer}) and emitted Unity WebGL preview commands.${
+        visuals.metrics?.warnings?.length ? ` Warnings: ${visuals.metrics.warnings.join(", ")}.` : ""
+      }`,
       structured,
       media: [
-        {
-          kind: "vfx_preview",
-          label: `Emitter storyboard: ${cardKey} (${effectCategory})`,
-          mimeType: "image/png",
-          base64Data: vfxPng.base64Data,
-          width: vfxPng.width,
-          height: vfxPng.height,
-          metadata: { cardKey, effectCategory, durationSeconds, capture: "diagram" },
-        },
+        previewMedia,
         ...(nativeFace ? [{
           kind: "card_render" as const, label: "Native hand preview · " + cardKey, mimeType: nativeFace.mimeType,
           base64Data: nativeFace.base64Data, width: nativeFace.width, height: nativeFace.height,

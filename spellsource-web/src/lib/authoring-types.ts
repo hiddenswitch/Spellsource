@@ -11,6 +11,47 @@ export type RevisionSource =
 
 export type ValidationStatus = "PENDING" | "PASSED" | "FAILED";
 
+export interface AuthoringCardSprite {
+  named?: string;
+  shadow?: string;
+  pivot?: "BOTTOM" | "DIMETRIC_2_X1_FLOOR" | "CENTER" | "FLYING";
+  flipX?: boolean;
+  flipY?: boolean;
+  overrideFlip?: boolean;
+}
+
+export interface CardLayoutElementOverride {
+  visible?: boolean;
+  anchorMin?: [number, number];
+  anchorMax?: [number, number];
+  pivot?: [number, number];
+  anchoredPosition?: [number, number];
+  sizeDelta?: [number, number];
+  scale?: [number, number];
+  rotationZ?: number;
+  fontSize?: number;
+  autoSize?: boolean;
+  fontSizeMin?: number;
+  fontSizeMax?: number;
+  alignment?: string;
+  color?: string;
+  text?: string;
+  spacing?: number;
+  padding?: [number, number, number, number];
+  preserveAspect?: boolean;
+  clipToArtMask?: boolean;
+  siblingIndex?: number;
+}
+
+export interface CardLayoutSpec {
+  version?: string;
+  cardSize?: { width: number; height: number };
+  fullArt?: boolean;
+  showSpellEffectOnCard?: boolean;
+  hide?: string[];
+  elements?: Record<string, CardLayoutElementOverride>;
+}
+
 export interface AuthoringCardDesc {
   id?: string;
   name?: string;
@@ -45,7 +86,12 @@ export interface AuthoringCardDesc {
     highlight?: { r: number; g: number; b: number; a: number };
     shadow?: { r: number; g: number; b: number; a: number };
     particleHierarchyJson?: string;
-    sprite?: { named?: string; shadow?: string };
+    sprite?: AuthoringCardSprite;
+    cardSprite?: AuthoringCardSprite;
+    battlefieldSprite?: AuthoringCardSprite;
+    spriteShadow?: AuthoringCardSprite;
+    cardLayoutJson?: string;
+    statusIcon?: string;
     [key: string]: unknown;
   };
   rogueInfo?: Record<string, unknown>;

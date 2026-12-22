@@ -19,11 +19,18 @@ public class Art implements java.io.Serializable {
     private ArtSprite spriteShadow;
     private String statusIcon;
     private String particleHierarchyJson;
+    private ArtSprite cardSprite;
+    private ArtSprite battlefieldSprite;
+    private String cardLayoutJson;
 
     public Art() {
     }
 
     public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson) {
+        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, null, null, null);
+    }
+
+    public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson, ArtSprite cardSprite, ArtSprite battlefieldSprite, String cardLayoutJson) {
         this.body = body;
         this.highlight = highlight;
         this.loop = loop;
@@ -38,6 +45,9 @@ public class Art implements java.io.Serializable {
         this.spriteShadow = spriteShadow;
         this.statusIcon = statusIcon;
         this.particleHierarchyJson = particleHierarchyJson;
+        this.cardSprite = cardSprite;
+        this.battlefieldSprite = battlefieldSprite;
+        this.cardLayoutJson = cardLayoutJson;
     }
 
     public ArtFont getBody() {
@@ -138,6 +148,27 @@ public class Art implements java.io.Serializable {
         this.particleHierarchyJson = particleHierarchyJson;
     }
 
+    public ArtSprite getCardSprite() {
+        return cardSprite;
+    }
+    public void setCardSprite(ArtSprite cardSprite) {
+        this.cardSprite = cardSprite;
+    }
+
+    public ArtSprite getBattlefieldSprite() {
+        return battlefieldSprite;
+    }
+    public void setBattlefieldSprite(ArtSprite battlefieldSprite) {
+        this.battlefieldSprite = battlefieldSprite;
+    }
+
+    public String getCardLayoutJson() {
+        return cardLayoutJson;
+    }
+    public void setCardLayoutJson(String cardLayoutJson) {
+        this.cardLayoutJson = cardLayoutJson;
+    }
+
 
 
     public static Art.Builder builder() {
@@ -160,6 +191,9 @@ public class Art implements java.io.Serializable {
         private ArtSprite spriteShadow;
         private String statusIcon;
         private String particleHierarchyJson;
+        private ArtSprite cardSprite;
+        private ArtSprite battlefieldSprite;
+        private String cardLayoutJson;
 
         public Builder() {
         }
@@ -234,9 +268,24 @@ public class Art implements java.io.Serializable {
             return this;
         }
 
+        public Builder setCardSprite(ArtSprite cardSprite) {
+            this.cardSprite = cardSprite;
+            return this;
+        }
+
+        public Builder setBattlefieldSprite(ArtSprite battlefieldSprite) {
+            this.battlefieldSprite = battlefieldSprite;
+            return this;
+        }
+
+        public Builder setCardLayoutJson(String cardLayoutJson) {
+            this.cardLayoutJson = cardLayoutJson;
+            return this;
+        }
+
 
         public Art build() {
-            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson);
+            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson);
         }
 
     }

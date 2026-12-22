@@ -2995,10 +2995,74 @@ ${PLAYABLE_MATCH_FIELDS}
       });
       const catalogue = await deckCatalogue();
       const decks = (data.decks ?? []).flatMap(deck => deck.collection ? [hydrateInventory(deck.collection, this.auth.userSub, catalogue)] : []);
+      const publishedCards: SavedCardRecord[] = [];
+      try {
+        const pubData = await this.executeGraphQL<{
+          allCards?: {
+            nodes: Array<{
+              id: string;
+              createdBy: string;
+              cardScript: unknown;
+              lastModified?: string | null;
+              createdAt?: string | null;
+            }>;
+          };
+        }>(
+          `query ListPublishedAuthorCards($owner: String!) {
+            allCards(
+              first: 500
+              condition: { createdBy: $owner, isPublished: true, isArchived: false }
+              orderBy: [SUCCESSION_DESC]
+            ) {
+              nodes {
+                id
+                createdBy
+                cardScript
+                lastModified
+                createdAt
+              }
+            }
+          }`,
+          { owner: this.auth.userSub }
+        );
+        const seenPublishedIds = new Set<string>();
+        const projectPrefixes = projects.map((p) => `${p.ownerSub}_${p.id}_`);
+        for (const node of pubData.allCards?.nodes ?? []) {
+          if (!node.id || seenPublishedIds.has(node.id)) continue;
+          seenPublishedIds.add(node.id);
+          let cardDesc: AuthoringCardDesc = { name: node.id, type: "MINION" };
+          if (node.cardScript && typeof node.cardScript === "object") {
+            cardDesc = node.cardScript as AuthoringCardDesc;
+          } else if (typeof node.cardScript === "string") {
+            try {
+              cardDesc = JSON.parse(node.cardScript) as AuthoringCardDesc;
+            } catch {
+              // ignore malformed cardScript
+            }
+          }
+          let editableCardId = node.id;
+          for (const prefix of projectPrefixes) {
+            if (node.id.startsWith(prefix)) {
+              editableCardId = node.id.slice(prefix.length);
+              break;
+            }
+          }
+          publishedCards.push({
+            cardId: node.id,
+            editableCardId,
+            ownerSub: node.createdBy || this.auth.userSub,
+            published: true,
+            cardDesc,
+            updatedAt: node.lastModified || node.createdAt || new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Older GraphQL backends or test mocks may not expose allCards
+      }
       return {
         projects,
         editableCards,
-        publishedCards: [],
+        publishedCards,
         decks,
       };
     } catch (error) {

@@ -308,6 +308,13 @@ message Art {
     Sprite spriteShadow = 12;
     string status_icon = 13;
     string particle_hierarchy_json = 14;
+    // Optional distinct sprite displayed on the card face (falls back to `sprite` when omitted).
+    Sprite card_sprite = 15;
+    // Optional distinct sprite displayed on the battlefield (falls back to `sprite` when omitted).
+    Sprite battlefield_sprite = 16;
+    // Optional JSON specification controlling card render dimensions, field visibility,
+    // and per-element RectTransform / TextMeshPro / IconTray layout overrides on EntityModelView.
+    string card_layout_json = 17;
 }
 
 // This stores extra human-annotated data for the GameStateValueBehaviour bot
@@ -1545,6 +1552,12 @@ message Sprite {
     //  - CENTER: The center middle of the sprite (i.e. 0.5, 0.5)
     //  - FLYING: Beyond the bottom of the sprite (i.e. 0.5, 2.0)
     SpritePivot pivot = 2;
+
+    // Optional explicit horizontal / vertical flip overrides. When override_flip is true,
+    // the client applies flip_x / flip_y directly instead of automatic team-facing flips.
+    bool flip_x = 3;
+    bool flip_y = 4;
+    bool override_flip = 5;
 }
 
 // A pair combining a target (entity ID) and the correponding action for that target.

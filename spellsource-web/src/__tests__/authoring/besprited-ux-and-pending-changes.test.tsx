@@ -1652,4 +1652,52 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       mockAuiStateOverride = null;
     }
   });
+
+  test("AuthoringMultimediaCard renders VfxFilmstripPreview with Animated <-> Filmstrip toggle and quantitative metrics", async () => {
+    await act(async () => {
+      root.render(
+        <AuthoringMultimediaCard
+          toolName="build_spell_vfx"
+          toolCallId="tc-vfx-preview"
+          result={{
+            structured: {
+              kind: "data-vfxPreview",
+              previewOnly: true,
+              cardKey: "spell_frost_bolt",
+              vfxPreview: {
+                renderer: "unity-headless",
+                animatedUrl: "/api/authoring/uploads?owner=u1&name=frost-preview.webp",
+                filmstripUrl: "/api/authoring/uploads?owner=u1&name=frost-filmstrip.png",
+                width: 1024,
+                height: 416,
+                metrics: {
+                  effectToActorSizeRatio: 0.95,
+                  peakActiveParticles: 24,
+                  visibleFlightFrames: 4,
+                  apparentVelocityPxPerSec: 210,
+                  warnings: [],
+                },
+              },
+            },
+          }}
+          status={{ type: "complete" }}
+        />
+      );
+    });
+
+    const card = container.querySelector('[data-testid="vfx-filmstrip-preview"]')!;
+    expect(card).toBeTruthy();
+    expect(card.getAttribute("data-view-mode")).toBe("animated");
+    expect(card.querySelector("img")?.getAttribute("src")).toContain("frost-preview.webp");
+    expect(card.textContent).toContain("Scale 0.95× actor");
+    expect(card.textContent).toContain("Peak 24 particles");
+    expect(card.textContent).toContain("4 flight frames");
+
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="vfx-preview-toggle"]')!;
+    await act(async () => {
+      toggle.click();
+    });
+    expect(card.getAttribute("data-view-mode")).toBe("filmstrip");
+    expect(card.querySelector("img")?.getAttribute("src")).toContain("frost-filmstrip.png");
+  });
 });

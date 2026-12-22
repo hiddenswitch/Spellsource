@@ -1,5 +1,51 @@
 import { getServerConfig } from "./config";
 
+export interface UnityVfxFrameMetrics {
+  ms: number;
+  phase: string;
+  activeParticles: number;
+  occupiedPixels: number;
+  occupiedPixelPct: number;
+  effectToActorSizeRatio: number;
+  effectBoundsPx?: { x: number; y: number; w: number; h: number };
+  centroidPx?: [number, number];
+  base64Png?: string;
+}
+
+export interface UnityVfxMetrics {
+  effectToActorSizeRatio: number;
+  texelToScreenRatio: number;
+  peakActiveParticles: number;
+  peakOccupiedPixels: number;
+  peakOccupiedPixelPct: number;
+  visibleFrames: number;
+  visibleFlightFrames: number;
+  apparentVelocityPxPerSec: number;
+  totalFlightTravelPx: number;
+  afterEndOccupiedPixels: number;
+  warnings: string[];
+}
+
+export interface UnityVfxFilmstripResponse {
+  ok: boolean;
+  renderer?: string;
+  effectCategory?: string;
+  width: number;
+  height: number;
+  panelWidth: number;
+  panelHeight: number;
+  columns?: number;
+  rows?: number;
+  fps?: number;
+  filmstripBase64Png: string;
+  animatedWebpBase64?: string;
+  filmstripPath?: string | null;
+  animatedWebpPath?: string | null;
+  metricsPath?: string | null;
+  frames?: UnityVfxFrameMetrics[];
+  metrics: UnityVfxMetrics;
+}
+
 export async function requestHandPng(payload: string): Promise<Buffer> {
   const endpoint = getServerConfig().authoring.handCardRendererUrl;
   const response = await fetch(endpoint.replace(/\/$/, "") + "/render", {
@@ -13,4 +59,30 @@ export async function requestHandPng(payload: string): Promise<Buffer> {
     throw new Error("Invalid hand renderer response.");
   }
   return Buffer.from(await response.arrayBuffer());
+}
+
+export async function requestVfxFilmstrip(payload: {
+  hierarchyJson: string;
+  effectCategory: string;
+  durationSeconds: number;
+  frameCount?: number;
+  fps?: number;
+  panelWidth?: number;
+  panelHeight?: number;
+  columns?: number;
+  includeFrames?: boolean;
+}): Promise<UnityVfxFilmstripResponse> {
+  const endpoint = getServerConfig().authoring.handCardRendererUrl;
+  const response = await fetch(endpoint.replace(/\/$/, "") + "/render-vfx", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok) throw new Error(`Unity VFX filmstrip renderer unavailable (${response.status}).`);
+  const parsed = (await response.json()) as UnityVfxFilmstripResponse;
+  if (!parsed?.ok || !parsed.filmstripBase64Png) {
+    throw new Error("Unity VFX renderer returned an empty filmstrip.");
+  }
+  return parsed;
 }
