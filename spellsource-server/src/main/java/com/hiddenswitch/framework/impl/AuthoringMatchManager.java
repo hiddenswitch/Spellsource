@@ -2,6 +2,7 @@ package com.hiddenswitch.framework.impl;
 
 import com.hiddenswitch.framework.Environment;
 import com.hiddenswitch.framework.Games;
+import com.hiddenswitch.framework.Legacy;
 import com.hiddenswitch.framework.graphql.*;
 import com.hiddenswitch.spellsource.rpc.Spellsource;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ActionTypeMessage.ActionType;
@@ -989,8 +990,10 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		// Custom ScenarioInput
-		if (input.getScenario() != null) {
+		// A saved BOT request may select just the draft hero and power. It needs
+		// opening hands and decks, unlike an explicit mid-turn board scenario.
+		var selectedClass = selectedDraftClass(input, headRevision.draftCards(), headCatalogue);
+		if (input.getScenario() != null && selectedClass == null) {
 			var scenarioJson = JsonObject.mapFrom(input.getScenario());
 			var ctx = buildScenarioContext(userId, scenarioJson, headCatalogue);
 			return new ResolvedMatchContext(
@@ -1024,7 +1027,7 @@ public final class AuthoringMatchManager {
 		}
 
 		// Standard BOT / HOTSEAT_STEERED authoring match with draft cards in Player 0's deck
-		var ctx = buildStandardDraftDeckContext(userId, headRevision.draftCards(), headCatalogue);
+		var ctx = buildStandardDraftDeckContext(userId, headRevision.draftCards(), headCatalogue, selectedClass);
 		return new ResolvedMatchContext(
 				ctx,
 				headCatalogue,
@@ -1535,22 +1538,46 @@ public final class AuthoringMatchManager {
 		return ctx;
 	}
 
+	private static String selectedDraftClass(StartAuthoringMatchInput input, Map<String, CardDesc> draft, CardCatalogue catalogue) {
+		var scenario = input.getScenario();
+		if (scenario == null || scenario.getPlayer1() != null || scenario.getSeed() != null
+				|| (input.getMode() != null && input.getMode() != AuthoringMatchMode.BOT)) return null;
+		var player = scenario.getPlayer0();
+		if (player == null || player.getHeroCardId() == null) return null;
+		var hero = draft.get(player.getHeroCardId());
+		if (hero == null || hero.getType() != CardType.HERO || hero.getHeroClass() == null
+				|| !player.getHeroCardId().equals(catalogue.getHeroCard(hero.getHeroClass()).getCardId())
+				|| (player.getHeroPowerCardId() != null && !player.getHeroPowerCardId().equals(hero.getHeroPower()))) return null;
+		var selection = JsonObject.mapFrom(player);
+		selection.remove("heroClass");
+		selection.remove("heroCardId");
+		selection.remove("heroPowerCardId");
+		// Even an explicitly empty hand or deck is a scenario override.
+		return selection.stream().allMatch(entry -> entry.getValue() == null) ? hero.getHeroClass() : null;
+	}
+
 	private static GameContext buildStandardDraftDeckContext(
 			String userId,
 			Map<String, CardDesc> draftCards,
-			CardCatalogue catalogue
+			CardCatalogue catalogue,
+			@Nullable String selectedClass
 	) {
-		String heroClass = HeroClass.BROWN;
-		for (var d : draftCards.values()) {
-			if (d.getHeroClass() != null && !d.getHeroClass().equals(HeroClass.ANY) && !d.getHeroClass().equals("TEST")) {
-				if (catalogue.getHeroCard(d.getHeroClass()) != null) {
+		String heroClass = selectedClass != null ? selectedClass : HeroClass.BROWN;
+		if (selectedClass == null) {
+			for (var d : draftCards.values()) {
+				if (d.getHeroClass() != null && !d.getHeroClass().equals(HeroClass.ANY) && !d.getHeroClass().equals("TEST")
+						&& catalogue.getHeroCard(d.getHeroClass()) != null) {
 					heroClass = d.getHeroClass();
 					break;
 				}
 			}
 		}
-		var p0Ids = buildFallbackDeckIds(heroClass, draftCards, catalogue, 30);
-		var p1Ids = buildFallbackDeckIds(HeroClass.RED, Map.of(), catalogue, 30);
+		var p0Ids = selectedClass == null ? buildFallbackDeckIds(heroClass, draftCards, catalogue, 30)
+				: buildClassPlaytestDeck(selectedClass, draftCards, catalogue);
+		var premades = selectedClass == null ? List.<DeckCreateRequest>of() : Legacy.getPremadeDecks();
+		var opponent = premades.isEmpty() ? null : premades.get(ThreadLocalRandom.current().nextInt(premades.size()));
+		var opponentClass = opponent == null ? HeroClass.RED : opponent.getHeroClass();
+		var p1Ids = opponent == null ? buildFallbackDeckIds(opponentClass, Map.of(), catalogue, 30) : opponent.getCardIds();
 
 		var baseFmt = catalogue.spellsource() != null ? catalogue.spellsource() : catalogue.all();
 		var format = new DeckFormat()
@@ -1561,7 +1588,7 @@ public final class AuthoringMatchManager {
 
 		GameDeck d0 = new GameDeck(catalogue, heroClass, p0Ids);
 		d0.setFormat(format);
-		GameDeck d1 = new GameDeck(catalogue, HeroClass.RED, p1Ids);
+		GameDeck d1 = new GameDeck(catalogue, opponentClass, p1Ids);
 		d1.setFormat(format);
 
 		var ctx = new GameContext(catalogue, format);
@@ -1575,6 +1602,26 @@ public final class AuthoringMatchManager {
 		logic.setContext(ctx);
 		ctx.setLogic(logic);
 		return ctx;
+	}
+
+	private static List<String> buildClassPlaytestDeck(String heroClass, Map<String, CardDesc> draftCards, CardCatalogue catalogue) {
+		var pool = draftCards.values().stream()
+				.filter(CardDesc::isCollectible)
+				.filter(d -> d.getType() == CardType.MINION || d.getType() == CardType.SPELL || d.getType() == CardType.WEAPON)
+				.filter(d -> heroClass.equals(d.getHeroClass()) || HeroClass.ANY.equals(d.getHeroClass())
+						|| (d.getHeroClasses() != null && Arrays.asList(d.getHeroClasses()).contains(heroClass)))
+				.toList();
+		var ids = new ArrayList<String>(30);
+		// Try each design once before adding second copies.
+		for (int copy = 0; copy < 2; copy++) {
+			for (var card : pool) {
+				if (copy == 1 && card.getRarity() == Spellsource.RarityMessage.Rarity.LEGENDARY) continue;
+				ids.add(card.getId());
+				if (ids.size() == 30) return ids;
+			}
+		}
+		ids.addAll(buildFallbackDeckIds(heroClass, Map.of(), catalogue, 30 - ids.size()));
+		return ids;
 	}
 
 	private static List<String> buildFallbackDeckIds(

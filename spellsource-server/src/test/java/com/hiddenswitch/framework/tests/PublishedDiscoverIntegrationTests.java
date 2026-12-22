@@ -78,9 +78,14 @@ class PublishedDiscoverIntegrationTests extends FrameworkTestBase {
 									select spellsource.publish_authoring_revision($1,$2,array['class_webslinger','hero_web','power_web'],$3)
 									""").execute(Tuple.of(project, revision, UUID.randomUUID())))));
 			var match = await(AuthoringMatchManager.startAuthoringMatch(owner, new StartAuthoringMatchInput.Builder()
-					.setProjectId(project.toString()).setRevisionId(revision.toString()).setMode(AuthoringMatchMode.BOT).build(), null));
+					.setProjectId(project.toString()).setRevisionId(revision.toString()).setMode(AuthoringMatchMode.BOT)
+					.setScenario(ScenarioInput.builder().setPlayer0(AuthoringPlayerScenarioInput.builder()
+							.setHeroClass("CRIMSON").setHeroCardId("hero_web").setHeroPowerCardId("power_web").build()).build())
+					.build(), null));
 			var context = AuthoringMatchManager.inspectLiveContextForTesting(match.getSessionId());
 			var catalogue = context.getCardCatalogue();
+			assertFalse(context.getPlayer1().getDeck().isEmpty());
+			assertFalse(context.getPlayer2().getDeck().isEmpty());
 			var classId = context.getPlayer1().getHero().getHeroClass();
 			assertDoesNotThrow(() -> UUID.fromString(classId));
 			assertEquals("hero_web", catalogue.getHeroCard(classId).getCardId());
