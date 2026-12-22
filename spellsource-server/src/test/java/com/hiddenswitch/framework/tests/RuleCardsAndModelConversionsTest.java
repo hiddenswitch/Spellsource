@@ -131,7 +131,6 @@ public class RuleCardsAndModelConversionsTest extends TestBase {
 		var resolvedFormat = ClasspathCardCatalogue.INSTANCE.getSmallestSupersetFormat(deck1, deck2);
 		assertNotNull(resolvedFormat.getRuleCards());
 		var constructedRules = new HashSet<>(EXPECTED_RULE_CARDS);
-		constructedRules.add("enchantment_rule_hidden");
 		assertEquals(constructedRules, Set.of(resolvedFormat.getRuleCards()));
 
 		var context = createContext(HeroClass.BROWN, HeroClass.NAVY, true, resolvedFormat);

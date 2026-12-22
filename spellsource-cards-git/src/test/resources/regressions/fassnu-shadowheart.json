@@ -14,7 +14,7 @@
   "deckFormatName" : "Spellsource",
   "deckFormatSets" : [ "SPELLSOURCE", "SPELLSOURCE_BASIC", "VERDANT_DREAMS", "SANDS_OF_TIME", "BATTLE_FOR_ASHENVALE", "WHAT_LIES_BENEATH", "SOURCESTORM", "CORE", "CUSTOM" ],
   "secondPlayerBonusCards" : [ "spell_lunstone" ],
-  "ruleCards" : [ "enchantment_constructed_rules", "enchantment_rule_mana", "enchantment_rule_draw", "enchantment_rule_hero_power", "enchantment_rule_deck_size", "enchantment_rule_hidden" ],
+  "ruleCards" : [ "enchantment_constructed_rules", "enchantment_rule_mana", "enchantment_rule_draw", "enchantment_rule_hero_power", "enchantment_rule_deck_size" ],
   "mulligans" : [ {
     "playerId" : 0,
     "entityIds" : [ 18 ]
