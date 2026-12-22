@@ -77,12 +77,42 @@ export function userUploadStore(userSub: string, accessToken: string) {
       return {name: exactName, workspacePath: "/workspace/artifacts/" + exactName};
     },
     async getArtifact(exactName: string) {
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,140}\.[a-z0-9]{1,12}$/.test(exactName) || exactName.includes("..")) {
+      if (
+        !/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,180}\.[a-z0-9]{1,12}$/.test(exactName) ||
+        exactName.includes("..") ||
+        exactName.includes("//") ||
+        exactName.startsWith("/") ||
+        exactName.endsWith("/")
+      ) {
         throw new UserFilesError(404, "Artifact unavailable.");
       }
       const result = await client.send(new GetObjectCommand({Bucket: bucket, Key: home + "artifacts/" + exactName}));
       if (!result.Body || (result.ContentLength ?? 0) > 32 * 1024 * 1024) throw new UserFilesError(404, "Artifact unavailable.");
-      return {bytes: Buffer.from(await result.Body.transformToByteArray()), mediaType: result.ContentType || "application/octet-stream"};
+      const ext = exactName.split(".").pop()?.toLowerCase() ?? "";
+      const inferredMediaType =
+        ext === "png"
+          ? "image/png"
+          : ext === "webp"
+          ? "image/webp"
+          : ext === "gif"
+          ? "image/gif"
+          : ext === "jpg" || ext === "jpeg"
+          ? "image/jpeg"
+          : ext === "zip"
+          ? "application/zip"
+          : ext === "json"
+          ? "application/json"
+          : ext === "html" || ext === "htm"
+          ? "text/html; charset=utf-8"
+          : ext === "csv"
+          ? "text/csv; charset=utf-8"
+          : "application/octet-stream";
+      const rawContentType = result.ContentType?.trim();
+      const mediaType =
+        rawContentType && rawContentType !== "application/octet-stream"
+          ? rawContentType
+          : inferredMediaType;
+      return {bytes: Buffer.from(await result.Body.transformToByteArray()), mediaType};
     },
     async get(name: string) {
       if (!uploadNamePattern.test(name)) throw new UserFilesError(404, "Attachment unavailable.");

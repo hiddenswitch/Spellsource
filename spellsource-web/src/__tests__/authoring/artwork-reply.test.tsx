@@ -55,7 +55,7 @@ test("generation retains private pixels, the submitted prompt and one unassigned
     expect(container.querySelectorAll('img')).toHaveLength(1);
     expect(container.querySelector('[data-tool-call-id="original"] img')?.getAttribute("src")).toBe(url);
     expect([...container.querySelectorAll("button")].map(b=>b.getAttribute("aria-label"))).toEqual(["Show prompt","Edit in Besprited","Download"]);
-    expect(container.textContent).toBe("");
+    expect(container.textContent).toBe("A1");
     await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Show prompt"]')!.click());
     expect(container.querySelector("figcaption")?.textContent).toBe(finalPrompt);
     await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Download"]')!.click());

@@ -185,7 +185,7 @@ export function ArtReviewBar() {
           Finalize {review.items.length}
         </button>
       </div>
-      {error && <span role="alert">{error}</span>}
+      {error && <p role="alert" style={{ flexBasis: "100%", width: "100%", margin: "6px 0 0", color: "#ffbcc5" }}>{error}</p>}
     </div>
   );
 }

@@ -140,7 +140,7 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
           .status(422)
           .json({ error: "Preview requires saved cards and one available illustration per card." });
       const unresolved = change.assignments.flatMap(({ source }) => contentAddressedArtHash(source) ?? []);
-      const urls = await resolveProjectArt(client, auth.userSub, projectId, unresolved);
+      const urls = await resolveProjectArt(client, auth.userSub, projectId, unresolved, threadId);
       for (const item of items) item.url = urls.get(item.hash) ?? item.url;
       return stage(items, proposal);
     }
@@ -173,7 +173,11 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
       if (ttl > 0) await redis.set(key, raw!, "PX", ttl, "NX");
       throw error;
     }
-  } catch {
+  } catch (err) {
+    console.error("[art-review] request failed:", err);
+    if (err instanceof Error && /Artwork unavailable/i.test(err.message)) {
+      return res.status(422).json({ error: err.message });
+    }
     return res.status(503).json({ error: "Artwork review is unavailable. Try again." });
   }
 }

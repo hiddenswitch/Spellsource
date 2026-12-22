@@ -29,25 +29,84 @@ export async function generatedArtBytes(sha256: string): Promise<string> {
   return "";
 }
 
+function collectOwnerUploadUrlsByHash(
+  value: unknown,
+  owner: string,
+  missing: Set<string>,
+  urls: Map<string, string>,
+  depth = 0
+): void {
+  if (!missing.size || depth > 10 || value === null || value === undefined) return;
+  if (typeof value === "string") {
+    const file = uploadedFile(value);
+    if (file && file.owner === owner) {
+      const hash = file.name.slice(0, 64).toLowerCase();
+      if (missing.has(hash)) {
+        urls.set(hash, uploadUrl(owner, file.name));
+        missing.delete(hash);
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectOwnerUploadUrlsByHash(item, owner, missing, urls, depth + 1);
+      if (!missing.size) return;
+    }
+    return;
+  }
+  if (typeof value === "object") {
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      collectOwnerUploadUrlsByHash(v, owner, missing, urls, depth + 1);
+      if (!missing.size) return;
+    }
+  }
+}
+
 // Badge labels are local to a conversation. Only immutable digests may cross
 // threads, and a shared project must never expose another designer's files.
 export async function resolveProjectArt(
-  client: Pick<AuthoringGraphQLDataClient, "listChatThreads">,
+  client: Pick<AuthoringGraphQLDataClient, "listChatThreads"> &
+    Partial<Pick<AuthoringGraphQLDataClient, "getThreadMessages">>,
   owner: string,
   projectId: string,
-  hashes: Iterable<string>
+  hashes: Iterable<string>,
+  preferredThreadId?: string
 ) {
-  const missing = new Set(hashes);
+  const missing = new Set(Array.from(hashes, (h) => h.toLowerCase()));
   const urls = new Map<string, string>();
   if (!missing.size) return urls;
-  for (const thread of await client.listChatThreads(projectId, true)) {
-    if (thread.createdBySub !== owner || thread.projectId !== projectId) continue;
+  const threads = await client.listChatThreads(projectId, true);
+  const ownedThreads = threads.filter(
+    (thread) => thread.createdBySub === owner && thread.projectId === projectId
+  );
+  for (const thread of ownedThreads) {
     for (const badge of Object.values(thread.generationContextJson?.badges ?? {})) {
-      if (!missing.has(badge.sha256)) continue;
+      const sha = badge.sha256.toLowerCase();
+      if (!missing.has(sha)) continue;
       const file = uploadedFile(badge.artUrl);
-      if (file?.owner !== owner || file.name.slice(0, 64) !== badge.sha256) continue;
-      urls.set(badge.sha256, uploadUrl(owner, file.name));
-      missing.delete(badge.sha256);
+      if (file?.owner !== owner || file.name.slice(0, 64).toLowerCase() !== sha) continue;
+      urls.set(sha, uploadUrl(owner, file.name));
+      missing.delete(sha);
+    }
+  }
+  if (missing.size > 0 && typeof client.getThreadMessages === "function") {
+    const ordered = preferredThreadId
+      ? [
+          ...ownedThreads.filter((t) => t.id === preferredThreadId),
+          ...ownedThreads.filter((t) => t.id !== preferredThreadId),
+        ]
+      : ownedThreads;
+    for (const thread of ordered) {
+      if (!missing.size) break;
+      try {
+        const messages = await client.getThreadMessages(thread.id);
+        for (let i = messages.length - 1; i >= 0 && missing.size > 0; i--) {
+          collectOwnerUploadUrlsByHash(messages[i]?.partsJson, owner, missing, urls);
+        }
+      } catch {
+        // Ignore unreadable thread history and continue searching
+      }
     }
   }
   for (const hash of missing) {

@@ -2,7 +2,7 @@ import React, {useMemo} from "react";
 import {remark} from "remark";
 import gfm from "remark-gfm";
 import html from "remark-html";
-import {uploadApi, uploadNamePattern} from "../../lib/authoring-uploads";
+import {rewriteSandboxArtifactUrl, uploadApi, uploadNamePattern} from "../../lib/authoring-uploads";
 
 const markdown = remark().use(gfm);
 type Node = {type: string; url?: string; children?: Node[]};
@@ -18,15 +18,21 @@ function imageKey(src: string) {
 
 export function renderConversationText(text: string, displayedImages: string[] = []) {
   const images = new Set(displayedImages.map(imageKey));
-  function prune(node: Node) {
+  function transform(node: Node) {
+    if ((node.type === "image" || node.type === "link") && typeof node.url === "string") {
+      node.url = rewriteSandboxArtifactUrl(node.url);
+    }
     if (!node.children) return;
     node.children = node.children.filter(child => {
-      if (child.type === "image" && images.has(imageKey(child.url || ""))) return false;
-      prune(child);
+      if ((child.type === "image" || child.type === "link") && typeof child.url === "string") {
+        child.url = rewriteSandboxArtifactUrl(child.url);
+      }
+      if (child.type === "image" && images.size > 0 && images.has(imageKey(child.url || ""))) return false;
+      transform(child);
       return child.type !== "paragraph" || !!child.children?.length;
     });
   }
-  const processor = markdown().use(() => (tree: Node) => {if (images.size) prune(tree);}).use(html,{sanitize:true});
+  const processor = markdown().use(() => (tree: Node) => {transform(tree);}).use(html,{sanitize:true});
   return String(processor.processSync(text));
 }
 

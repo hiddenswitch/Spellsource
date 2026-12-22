@@ -62,7 +62,6 @@ export function ArtworkReply({
 
   return (
     <figure className={styles.figure}>
-      {title && <p className={styles.badgeLabel} title={title}>{title}</p>}
       <img
         src={src}
         alt={alt}
@@ -78,6 +77,11 @@ export function ArtworkReply({
         onLoad={(e) => setIntrinsic({ src, width: e.currentTarget.naturalWidth })}
       />
       <div className={styles.actions}>
+        {title && (
+          <span className={styles.badgeLabel} title={title}>
+            {title}
+          </span>
+        )}
         {prompt && (
           <button
             type="button"

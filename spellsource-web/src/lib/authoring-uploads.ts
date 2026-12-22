@@ -26,6 +26,18 @@ export function uploadedFile(value: string): {owner: string; name: string} | nul
   return userSubjectPattern.test(owner) && uploadNamePattern.test(name) ? {owner, name} : null;
 }
 
+const SANDBOX_ARTIFACT_URL_RE =
+  /^(?:sandbox:)?\/workspace\/artifacts\/([a-zA-Z0-9][a-zA-Z0-9._/-]{0,180}\.[a-z0-9]{1,12})$/;
+
+export function rewriteSandboxArtifactUrl(url?: string): string | undefined {
+  if (!url) return url;
+  const match = SANDBOX_ARTIFACT_URL_RE.exec(url.trim());
+  if (!match) return url;
+  const rel = match[1];
+  if (rel.includes("..") || rel.includes("//")) return url;
+  return `${uploadApi}?artifact=${encodeURIComponent(rel)}`;
+}
+
 export async function uploadChatFile(file: File, signal?: AbortSignal) {
   const mediaType = chatFileType(file);
   if (!mediaType) throw new Error("Choose a PNG, JPEG, GIF, WebP, TXT, Markdown, JSON or CSV file.");

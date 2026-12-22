@@ -4,11 +4,49 @@ import React, {useContext, useMemo, useState} from "react";
 import {createPortal} from "react-dom";
 import {useAui, useAuiState} from "@assistant-ui/react";
 import {approvalReply, artworkProposal, sameChange} from "../../lib/authoring-artwork-proposal";
+import {uploadedFile} from "../../lib/authoring-uploads";
 import type {AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
 import type {AuthoringCardEntry} from "../../lib/authoring-types";
 import studio from "./Studio.module.css";
 
 const HEX_HASH_RE = /^[0-9a-f]{64}$/i;
+const ART_HASH_URL_RE = /^\/art\/([0-9a-f]{64})\.png$/i;
+
+function extractHash(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (HEX_HASH_RE.test(trimmed)) return trimmed.toLowerCase();
+  const match = ART_HASH_URL_RE.exec(trimmed);
+  if (match) return match[1].toLowerCase();
+  const file = uploadedFile(trimmed);
+  if (file) return file.name.slice(0, 64).toLowerCase();
+  return undefined;
+}
+
+function collectPrivateUploadsByHash(
+  value: unknown,
+  out: Map<string, string>,
+  depth = 0
+): void {
+  if (depth > 8 || value === null || value === undefined) return;
+  if (typeof value === "string") {
+    const file = uploadedFile(value);
+    if (file) {
+      const hash = file.name.slice(0, 64).toLowerCase();
+      if (!out.has(hash)) out.set(hash, value);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectPrivateUploadsByHash(item, out, depth + 1);
+    return;
+  }
+  if (typeof value === "object") {
+    for (const v of Object.values(value as Record<string, unknown>)) {
+      collectPrivateUploadsByHash(v, out, depth + 1);
+    }
+  }
+}
 
 function resolveSpriteUrl(raw?: string | null): string | undefined {
   if (!raw) return undefined;
@@ -116,14 +154,18 @@ export function ArtworkApproval() {
   const content = useAuiState(s => s.message.content);
   const threadMessages = useAuiState(s => s.thread.messages);
 
-  const badgeUrls = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const msg of threadMessages ?? []) {
+  const {badgeUrls, hashUrls} = useMemo(() => {
+    const badges = new Map<string, string>();
+    const hashes = new Map<string, string>();
+    const msgs = threadMessages ?? [];
+    for (let mIdx = msgs.length - 1; mIdx >= 0; mIdx--) {
+      const msg = msgs[mIdx];
       const msgContent = Array.isArray(msg.content) ? msg.content : [];
       for (const part of msgContent) {
         if (!part || typeof part !== "object" || part.type !== "tool-call") continue;
         const result = (part as {result?: unknown}).result;
         if (!result || typeof result !== "object") continue;
+        collectPrivateUploadsByHash(result, hashes);
         const rec = result as Record<string, unknown>;
         const structured =
           rec.structured && typeof rec.structured === "object"
@@ -138,11 +180,11 @@ export function ArtworkApproval() {
             resolveSpriteUrl(typeof entry.artUrl === "string" ? entry.artUrl : undefined) ??
             resolveSpriteUrl(typeof entry.url === "string" ? entry.url : undefined) ??
             resolveSpriteUrl(typeof entry.sha256 === "string" ? entry.sha256 : undefined);
-          if (badge && url) map.set(badge, url);
+          if (badge && url && !badges.has(badge)) badges.set(badge, url);
         }
       }
     }
-    return map;
+    return {badgeUrls: badges, hashUrls: hashes};
   }, [threadMessages]);
 
   if (!current) return null;
@@ -159,8 +201,11 @@ export function ArtworkApproval() {
   const change = proposal.change;
   const items = change.operation === "save" ? [{source:change.source, cardKey:change.filename}] : change.assignments;
   const isAssign = change.operation === "assign";
-  const resolveSourceUrl = (source: string) =>
-    resolveSpriteUrl(source) ?? badgeUrls.get(source.trim().toUpperCase());
+  const resolveSourceUrl = (source: string) => {
+    const hash = extractHash(source);
+    if (hash && hashUrls.has(hash)) return hashUrls.get(hash);
+    return resolveSpriteUrl(source) ?? badgeUrls.get(source.trim().toUpperCase());
+  };
 
   return (
     <details open className={studio.artworkApproval} data-testid="artwork-approval-review">
@@ -226,19 +271,16 @@ export function ArtworkApproval() {
       </div>
       <div className={studio.artworkApprovalActions}>
         {session && isAssign && !items.some(item => item.source.startsWith("particle effect ")) && (
-          <>
-            <button
-              type="button"
-              className={studio.artAction}
-              disabled={session.busy || session.review?.proposal === proposal.toolCallId}
-              onClick={() => session.stage(proposal.toolCallId!)}
-            >
-              {session.review?.proposal === proposal.toolCallId
-                ? "Preview staged"
-                : "Preview in game"}
-            </button>
-            {!session.review && session.error && <p role="alert">{session.error}</p>}
-          </>
+          <button
+            type="button"
+            className={studio.artAction}
+            disabled={session.busy || session.review?.proposal === proposal.toolCallId}
+            onClick={() => session.stage(proposal.toolCallId!)}
+          >
+            {session.review?.proposal === proposal.toolCallId
+              ? "Preview staged"
+              : "Preview in game"}
+          </button>
         )}
         {session?.review?.proposal !== proposal.toolCallId && (
           <button
@@ -258,6 +300,9 @@ export function ArtworkApproval() {
           </button>
         )}
       </div>
+      {session && !session.review && session.error && (
+        <p role="alert" className={studio.widgetError}>{session.error}</p>
+      )}
       {hovered &&
         typeof document !== "undefined" &&
         createPortal(

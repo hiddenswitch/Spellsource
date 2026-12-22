@@ -29,6 +29,7 @@ jest.mock("@assistant-ui/react-ai-sdk", () => ({
 }));
 
 import { createBlankAsepriteDocument } from "../../lib/aseprite-codec";
+import { rewriteSandboxArtifactUrl } from "../../lib/authoring-uploads";
 import { ArtworkApproval } from "../../components/authoring/ArtworkApproval";
 import { CurrentCards } from "../../components/authoring/DeckReply";
 import { ArtworkResults } from "../../components/authoring/ArtworkReply";
@@ -1240,6 +1241,9 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     });
     expect(container.textContent).toContain("D1");
     expect(container.textContent).toContain("C1");
+    // Badge label renders inside the action reply tray (not above the image)
+    const actionsTray = container.querySelector('[class*="actions"]');
+    expect(actionsTray?.textContent).toContain("D1");
   });
 
   test("BespritedWorkspaceProvider allows clicking between tabs without forcing the latest tab back", async () => {
@@ -1359,6 +1363,16 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
                   },
                 },
               },
+              {
+                type: "tool-call",
+                toolCallId: "besp-1",
+                result: {
+                  strokeDiff: {
+                    afterUrl:
+                      "/api/authoring/uploads?owner=caa04b47-e091-4dd1-bf6b-c441f0f7ee7c&name=14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c-besprited-after.png",
+                  },
+                },
+              },
             ],
           },
         ],
@@ -1437,10 +1451,10 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       );
       expect(container.querySelector('[aria-label="No current artwork for Rooftop Scout"]')).toBeTruthy();
 
-      // New art shown for both direct URL and badge E2
+      // New art resolves /art/<hash>.png to its private upload URL when present in the thread
       const newLookoutImg = container.querySelector<HTMLImageElement>('img[alt="Alley Lookout proposed artwork"]')!;
       expect(newLookoutImg.getAttribute("src")).toBe(
-        "/art/14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c.png"
+        "/api/authoring/uploads?owner=caa04b47-e091-4dd1-bf6b-c441f0f7ee7c&name=14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c-besprited-after.png"
       );
       expect(container.querySelector('img[alt="Rooftop Scout proposed artwork"]')?.getAttribute("src")).toBe(
         "/art/e2hash.png"
@@ -1454,10 +1468,25 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       const zoomPortal = document.body.querySelector('[data-testid="artwork-approval-hover-zoom"]');
       expect(zoomPortal).toBeTruthy();
       expect(zoomPortal?.querySelector("img")?.getAttribute("src")).toBe(
-        "/art/14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c.png"
+        "/api/authoring/uploads?owner=caa04b47-e091-4dd1-bf6b-c441f0f7ee7c&name=14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c-besprited-after.png"
       );
     } finally {
       mockAuiStateOverride = null;
     }
+  });
+
+  test("rewriteSandboxArtifactUrl rewrites sandbox:/workspace/artifacts images and links and blocks traversal", () => {
+    expect(rewriteSandboxArtifactUrl("sandbox:/workspace/artifacts/Cast.png")).toBe(
+      "/api/authoring/uploads?artifact=Cast.png"
+    );
+    expect(rewriteSandboxArtifactUrl("sandbox:/workspace/artifacts/Webslinger-review.html")).toBe(
+      "/api/authoring/uploads?artifact=Webslinger-review.html"
+    );
+    expect(rewriteSandboxArtifactUrl("/workspace/artifacts/Webslinger/01.png")).toBe(
+      "/api/authoring/uploads?artifact=Webslinger%2F01.png"
+    );
+    expect(rewriteSandboxArtifactUrl("sandbox:/workspace/artifacts/../secret.png")).toBe(
+      "sandbox:/workspace/artifacts/../secret.png"
+    );
   });
 });

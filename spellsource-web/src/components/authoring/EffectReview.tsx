@@ -140,6 +140,6 @@ export function EffectReview({
       <a download={`cast-${frame.ms}ms.png`} href={frame.url} aria-label="Download frame"><FiDownload/></a>
     </> : <button type="button" title="Record two seconds of the battlefield" aria-label="Record battlefield"
       disabled={recording} onClick={()=>{setError(""); setRecording(true);}}><FiVideo aria-hidden/>{recording && "Recording…"}</button>}
-    {error && <span role="alert">{error}</span>}
+    {error && <p role="alert" style={{ flexBasis: "100%", width: "100%", margin: "6px 0 0", color: "#ffbcc5" }}>{error}</p>}
   </>;
 }

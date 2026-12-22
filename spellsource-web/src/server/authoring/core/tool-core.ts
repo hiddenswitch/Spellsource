@@ -1007,7 +1007,14 @@ export class SpellsourceToolCore {
       this.ctx.gqlClient as {
         listChatThreads?: (
           projectId: string
-        ) => Promise<Array<{ id: string; generationContextJson?: GenerationContextJson | null }>>;
+        ) => Promise<
+          Array<{
+            id: string;
+            projectId?: string;
+            createdBySub?: string;
+            generationContextJson?: GenerationContextJson | null;
+          }>
+        >;
       }
     ).listChatThreads;
     if (typeof listThreads === "function") {
@@ -1016,6 +1023,8 @@ export class SpellsourceToolCore {
         const chronological = [...(siblingThreads ?? [])].reverse();
         for (const thread of chronological) {
           if (thread.id === this.ctx.threadId) continue;
+          if (thread.createdBySub && thread.createdBySub !== this.ctx.userSub) continue;
+          if (thread.projectId && thread.projectId !== this.ctx.projectId) continue;
           for (const [key, entry] of Object.entries(thread.generationContextJson?.badges ?? {})) {
             if (entry) mergedBadges[key.toUpperCase()] = entry;
           }
@@ -1034,8 +1043,7 @@ export class SpellsourceToolCore {
   }
 
   private async prepareArtChanges(previous: CardsMap, next: CardsMap, context: GenerationContextJson) {
-    const mergedContext = await this.resolveMergedProjectGenerationContext(context);
-    const proposals = Object.values(mergedContext.badges ?? {});
+    const proposals = Object.values(context.badges ?? {});
     const changes = Object.entries(next).flatMap(([cardKey, entry]) => {
       const named = entry.cardDesc?.art?.sprite?.named;
       const prior = previous?.[cardKey];
@@ -1305,13 +1313,17 @@ export class SpellsourceToolCore {
       };
 
       if (item.assignBadgeOrArtHash) {
-        const mergedBadgeContext = await this.resolveMergedProjectGenerationContext(
-          state.generationContext
-        );
-        const badge = resolveSingleBadge(item.assignBadgeOrArtHash, mergedBadgeContext);
+        let badgeContext = state.generationContext;
+        let badge = resolveSingleBadge(item.assignBadgeOrArtHash, badgeContext);
+        if (!badge && !contentAddressedArtHash(item.assignBadgeOrArtHash)) {
+          badgeContext = await this.resolveMergedProjectGenerationContext(
+            state.generationContext
+          );
+          badge = resolveSingleBadge(item.assignBadgeOrArtHash, badgeContext);
+        }
         const proposal =
           badge ??
-          Object.values(mergedBadgeContext.badges ?? {}).find(
+          Object.values(badgeContext?.badges ?? {}).find(
             (b) => b.sha256 === item.assignBadgeOrArtHash
           );
         updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);

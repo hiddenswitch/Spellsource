@@ -78,3 +78,31 @@ test("private files must match the selected digest and staging never publishes",
   expect(storeContentAddressedArt).not.toHaveBeenCalled();
   expect(commitProjectPatch).not.toHaveBeenCalled();
 });
+test("resolveProjectArt finds Besprited private upload hashes from thread messages", async () => {
+  const bespritedHash = "14cb4cc1428be65cc8580101e0411492e3a0faeeab944ed63d7f76c2f8d8871c";
+  const privateAfterUrl = `/api/authoring/uploads?owner=${owner}&name=${bespritedHash}-besprited-after.png`;
+  const getThreadMessages = jest.fn(async () => [
+    {
+      id: "msg-1",
+      partsJson: [
+        {
+          type: "tool-result",
+          output: {
+            strokeDiff: { afterUrl: privateAfterUrl },
+          },
+        },
+      ],
+    },
+  ]);
+  const resolved = await resolveProjectArt(
+    {
+      listChatThreads: async () => [{ id: "thread-1", projectId, createdBySub: owner, generationContextJson: {} }],
+      getThreadMessages,
+    } as any,
+    owner,
+    projectId,
+    [bespritedHash],
+    "thread-1"
+  );
+  expect(resolved.get(bespritedHash)).toBe(privateAfterUrl);
+});

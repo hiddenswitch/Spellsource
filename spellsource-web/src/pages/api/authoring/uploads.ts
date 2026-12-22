@@ -20,6 +20,17 @@ export default async function uploads(req: NextApiRequest, res: NextApiResponse)
       res.status(201).json({url: uploadUrl(auth.userSub, uploaded.name), mediaType: uploaded.mediaType});
       return;
     }
+    if (typeof req.query.artifact === "string" && req.query.artifact.trim().length > 0) {
+      const artifactPath = req.query.artifact.trim();
+      const { bytes, mediaType } = await store.getArtifact(artifactPath);
+      if (!mediaType.startsWith("image/")) {
+        const baseName = artifactPath.split("/").pop()?.replace(/[^a-zA-Z0-9._-]/g, "_") || "artifact";
+        res.setHeader("Content-Disposition", `attachment; filename="${baseName}"`);
+      }
+      res.setHeader("Content-Type", mediaType);
+      res.status(200).send(bytes);
+      return;
+    }
     if (req.query.owner !== auth.userSub || typeof req.query.name !== "string") throw new UserFilesError(404, "Attachment unavailable.");
     const {bytes, mediaType} = await store.get(req.query.name);
     if (!mediaType.startsWith("image/")) res.setHeader("Content-Disposition", "attachment");
