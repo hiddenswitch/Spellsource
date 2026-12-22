@@ -22,13 +22,32 @@ import {
 import { matchesCardFilter, queryCatalogueCards } from "../../server/authoring/core/catalogue-loader";
 import { encodeQrMatrix, renderQrCodePng } from "../../server/authoring/core/qr-png-renderer";
 import { applyRfc6902Patches, getJsonPointerValue } from "../../server/authoring/core/rfc6902-patch";
-import { SpellsourceToolCore } from "../../server/authoring/core/tool-core";
+import { SpellsourceToolCore, manageGameSessionInputSchema } from "../../server/authoring/core/tool-core";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../server/authoring/k8s-sandbox-client";
 import { AuthoringQuotaManager } from "../../server/authoring/quotas";
 import { ChatRun } from "../../server/authoring/chat-runs";
 import { SpellsourceMcpServer } from "../../server/mcp/server";
 import { createInMemoryMcpStdioClient, startSpellsourceMcpStdioCli } from "../../server/mcp/stdio";
+
+const emptyPosition = {
+  seed: 42,
+  player0: { heroClass: "BLUE", hp: 30, maxHp: 30, mana: 1, maxMana: 1, handCardIds: [], deckCardIds: [] },
+  player1: { heroClass: "RED", hp: 30, maxHp: 30, mana: 0, maxMana: 0, handCardIds: [], deckCardIds: [] },
+};
+
+test("Play requires an explicit two-player setup before creating a match button", () => {
+  const request = { operation: "start_match", mode: "BOT" };
+  expect(manageGameSessionInputSchema.safeParse(request).success).toBe(false);
+  expect(manageGameSessionInputSchema.safeParse({ ...request, scenario: {
+    player0: { heroClass: "CRIMSON", heroCardId: "hero_spider_man", heroPowerCardId: "hero_power_web_shot" },
+  } }).success).toBe(false);
+  expect(manageGameSessionInputSchema.safeParse({ ...request, scenario: {
+    ...emptyPosition, player1: { ...emptyPosition.player1, deckCardIds: undefined },
+  } }).success).toBe(false);
+  expect(manageGameSessionInputSchema.parse({ ...request, scenario: emptyPosition }).scenario).toEqual(emptyPosition);
+  expect(manageGameSessionInputSchema.safeParse({ ...request, fromSnapshotId: "snapshot" }).success).toBe(true);
+});
 
 const mockSessionState: { sub?: string; email?: string; accessToken?: string } = {
   sub: "designer-alice",
@@ -1045,7 +1064,9 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       operation: "start_match",
       mode: "BOT",
       scenario: {
+        ...emptyPosition,
         player0: {
+          ...emptyPosition.player0,
           mana: 5,
           maxMana: 5,
           handCardIds: ["spell_time_echo"],
@@ -1142,8 +1163,9 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       operation: "start_match",
       mode: "HOTSEAT_STEERED",
       scenario: {
-        player0: { mana: 4, maxMana: 4, boardCardIds: ["minion_chillwind_yeti"] },
-        player1: { mana: 4, maxMana: 4, boardCardIds: ["minion_bloodfen_raptor"] },
+        ...emptyPosition,
+        player0: { ...emptyPosition.player0, mana: 4, maxMana: 4, boardCardIds: ["minion_chillwind_yeti"] },
+        player1: { ...emptyPosition.player1, mana: 4, maxMana: 4, boardCardIds: ["minion_bloodfen_raptor"] },
       },
     });
     const session = (started.structured as any).session;
@@ -2131,7 +2153,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       operation: "start_match",
       mode: "BOT",
       includeBoardDiagram: false,
-      scenario: { player0: { boardCardIds: ["minion_badged"] } },
+      scenario: { ...emptyPosition, player0: { ...emptyPosition.player0, boardCardIds: ["minion_badged"] } },
     });
     const mSid = (mStart.structured as any).session.id;
     const mSec = (mStart.structured as any).session.playerSecret;
@@ -2394,7 +2416,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
 
     // Default arguments on manageGameSession, authorArtAndVfx, and friend invites
     await fullCbCore.authorArtAndVfx({ mode: "procedural_sprite", cardKey: "minion_badged" });
-    const defMatch = await fullCbCore.manageGameSession({ operation: "start_match" });
+    const defMatch = await fullCbCore.manageGameSession({ operation: "start_match", mode: "BOT", scenario: emptyPosition });
     const defSid = (defMatch.structured as any).session.id;
     const defSec = (defMatch.structured as any).session.playerSecret;
     // Create session without playerSecret check by passing empty secret on steering/save

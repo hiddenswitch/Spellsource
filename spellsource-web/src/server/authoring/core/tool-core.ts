@@ -1,3 +1,4 @@
+import { matchScenario, matchStart } from "./match-setup";
 import { assignClassIds } from "./class-ids";
 import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
@@ -567,26 +568,6 @@ export const authorArtAndVfxInputSchema = z.object({
     .optional(),
 });
 
-const scenarioPlayer = z.object({
-  heroClass: z.string().optional(),
-  heroCardId: z.string().optional(),
-  heroPowerCardId: z.string().optional(),
-  hp: z.number().int().optional(),
-  maxHp: z.number().int().optional(),
-  armor: z.number().int().optional(),
-  mana: z.number().int().optional(),
-  maxMana: z.number().int().optional(),
-  handCardIds: z.array(z.string()).optional(),
-  deckCardIds: z.array(z.string()).optional(),
-  equipmentCardIds: z.array(z.string()).optional(),
-  graveyardCardIds: z.array(z.string()).optional(),
-  boardCardIds: z.array(z.string()).optional().describe("Starting minion IDs without stat overrides"),
-  boardMinions: z.array(z.object({
-    cardId: z.string(), attack: z.number().int().optional(), hp: z.number().int().optional(),
-    attributes: z.record(z.string(), z.unknown()).optional(),
-  }).strict()).optional(),
-}).strict();
-
 export const manageGameSessionInputSchema = z.object({
   operation: z.enum([
     "start_match",
@@ -606,7 +587,7 @@ export const manageGameSessionInputSchema = z.object({
   playLabel: z.string().trim().min(1).max(80).optional().describe("Short button label identifying this matchup or test. When offering alternatives, prepare each with a separate call and a distinct label."),
   fromSnapshotId: z.string().optional(),
   compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
-  scenario: z.object({player0: scenarioPlayer.optional(), player1: scenarioPlayer.optional(), seed: z.number().int().safe().optional()}).strict().optional().describe("Use the default draft decks when omitted. For custom decks, use actual card IDs from the project or catalogue."),
+  scenario: matchScenario.optional(),
   sessionId: z.string().optional(),
   gameId: z.string().optional(),
   playerSecret: z.string().optional(),
@@ -642,6 +623,12 @@ export const manageGameSessionInputSchema = z.object({
   botDeckId: z.string().optional(),
   cardKey: z.string().optional(),
   includeBoardDiagram: z.boolean().default(true),
+}).superRefine((input, ctx) => {
+  if (input.operation !== "start_match") return;
+  const result = matchStart.safeParse(input);
+  if (!result.success) for (const issue of result.error.issues) {
+    ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
+  }
 });
 
 export const manageCollectionDecksInvitesInputSchema = z.object({
@@ -820,7 +807,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "manage_game_session",
     description:
-      "Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
+      "For start_match specify mode, seed and a complete scenario for both players including hands and decks. For saved positions supply fromSnapshotId. Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
     zodSchema: manageGameSessionInputSchema,
     jsonSchema: buildJsonSchema(manageGameSessionInputSchema),
   },
@@ -4353,7 +4340,7 @@ export class SpellsourceToolCore {
       const session = await this.ctx.gqlClient.startAuthoringMatch({
         projectId: this.ctx.projectId,
         revisionId: state.headRevisionId,
-        mode: args.mode ?? "BOT",
+        mode: args.mode!,
         scenario: args.scenario,
         fromSnapshotId: args.fromSnapshotId,
         compatibilityMode: args.compatibilityMode,
@@ -5523,7 +5510,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "manage_game_session",
         description:
-          "Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
+          "For start_match specify mode, seed and a complete scenario for both players including hands and decks. For saved positions supply fromSnapshotId. Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
         zodSchema: manageGameSessionInputSchema,
         jsonSchema: buildJsonSchema(manageGameSessionInputSchema),
         execute: (input) => this.manageGameSession(input),

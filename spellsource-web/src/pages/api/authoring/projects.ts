@@ -1,3 +1,4 @@
+import { matchStart } from "../../../server/authoring/core/match-setup";
 import {resolveProjectArt} from "../../../server/authoring/project-art";
 import {recordWorkshopMatchSpan} from "../../../server/authoring/workshop-match-trace";
 import {prepareAssignedArt} from "../../../server/authoring/art-proposals";
@@ -358,12 +359,16 @@ export default async function authoringProjectsHandler(
       }
 
       if (op === "start_match") {
+        const setup = matchStart.safeParse(body);
+        if (!setup.success) {
+          return res.status(400).json({error: "Incomplete match setup. Ask for a new Play button with both players, hands, decks, resources and a seed.", issues: setup.error.issues});
+        }
         const sourceMessageId = await awaitMatchSetup(gqlClient, userSub, body);
         const matchSession = await gqlClient.startAuthoringMatch({
           projectId: body.projectId!,
           revisionId: body.expectedBaseRevisionId!,
-          mode: body.mode ?? "BOT",
-          scenario: body.scenario,
+          mode: setup.data.mode,
+          scenario: setup.data.scenario,
           fromSnapshotId: body.fromSnapshotId,
           compatibilityMode: body.compatibilityMode,
         });
