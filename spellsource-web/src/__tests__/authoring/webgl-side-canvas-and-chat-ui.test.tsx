@@ -2497,6 +2497,23 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       );
       const liveMount = mountElement(liveSeat("a".repeat(64)));
       await flushMicrotasks();
+      const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+      const now = Date.now();
+      const clock = jest.spyOn(Date, "now").mockReturnValue(now + 90000);
+      try {
+        Object.defineProperty(document,"hidden",{value:true,configurable:true});
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise(resolve=>setTimeout(resolve,550));
+        expect(liveMount.container.textContent).not.toContain("did not connect");
+        expect(sent).not.toContain("connect_authoring_match");
+        Object.defineProperty(document,"hidden",{value:false,configurable:true});
+        document.dispatchEvent(new Event("visibilitychange"));
+        expect(window.__spellsourceUnityPerfState?.targetFps).toBe(60);
+      } finally {
+        clock.mockRestore();
+        if (originalHidden) Object.defineProperty(document,"hidden",originalHidden);
+        else Reflect.deleteProperty(document,"hidden");
+      }
       await new Promise(resolve => setTimeout(resolve, 550));
       expect(sent).toContain("configure_session");
       expect(sent).not.toContain("connect_authoring_match");

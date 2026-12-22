@@ -115,6 +115,8 @@ function syncPerfStateOnWindow(): void {
   } else if (unityRuntimeGuardState.isEmbedded) {
     if (!unityRuntimeGuardState.isPageVisible || (!unityRuntimeGuardState.liveMatch && !unityRuntimeGuardState.isIntersecting)) {
       targetFps = 1;
+    } else if (unityRuntimeGuardState.liveMatch) {
+      targetFps = 60;
     } else if (now <= unityRuntimeGuardState.activeUntilMs) {
       targetFps = 30;
     } else {
@@ -289,6 +291,10 @@ export function ensureUnityBrowserGuardsInstalled(): void {
         intervalMs = isFpsProbe ? 2500 : 1000;
       } else if (isFpsProbe) {
         intervalMs = 500;
+      } else if (unityRuntimeGuardState.liveMatch) {
+        // The browser already schedules one animation frame per refresh. An
+        // additional timer compounds Unity's own frame pacing.
+        intervalMs = 0;
       } else if (now <= unityRuntimeGuardState.activeUntilMs) {
         intervalMs = 33; // ~30 FPS during interaction / command playback
       } else {
@@ -660,7 +666,9 @@ export const SpellsourceWebGLCanvas = forwardRef<
       } else if (state.phase === "reconnecting") {
         recoveryReason.current = state.message ?? recoveryReason.current ?? "Reconnecting…";
       }
-      setCanReconnect(state.phase === "reconnecting");
+      // A resumed socket can stall during synchronization. Keep the signed
+      // seat retry armed until Unity acknowledges a live snapshot.
+      setCanReconnect(Boolean(recoveryReason.current));
       setSessionStatus(recoveryReason.current);
       document.documentElement.dataset.gameSession = state.phase;
       if (state.phase === "live" || state.phase === "ended") {
@@ -1181,16 +1189,33 @@ export const BattlefieldAuthoring = forwardRef<
       const detail = (event as CustomEvent<{canvas?: HTMLCanvasElement; phase?: string}>).detail;
       if (!lastConnect || detail?.canvas !== playerCanvas.current) return;
       if (detail.phase === "synchronizing") synchronized = true;
-      if (synchronized && detail.phase === "live") setDisplayedMatch(matchId);
+      if (synchronized && detail.phase === "live") {
+        setDisplayedMatch(matchId);
+        setReadySeat(matchId);
+        setConnectionError("");
+        window.clearInterval(timer);
+      }
     };
     window.addEventListener("spellsource-session", watchSeat);
-    const deadline = Date.now() + 60_000;
+    let deadline = Date.now() + 60_000;
+    const resetDeadline = () => {
+      if (!document.hidden) {
+        deadline = Date.now() + 60_000;
+        if (lastConnect) lastConnect = Date.now();
+      }
+    };
+    document.addEventListener("visibilitychange", resetDeadline);
+    window.addEventListener("online", resetDeadline);
     const send = (command: Record<string, unknown>) =>
       instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson", JSON.stringify(command));
     const timer = window.setInterval(() => {
+      if (document.hidden || !navigator.onLine) return;
       if (Date.now() >= deadline) {
         window.clearInterval(timer);
         setConnectionError("The game did not connect. Reconnect to this match to try again.");
+        if (receiptRecovery) window.dispatchEvent(new CustomEvent("spellsource-session", {
+          detail: {canvas: playerCanvas.current, phase: "reconnecting"}
+        }));
         return;
       }
       const state = bridge.inspectUnityGameState();
@@ -1222,7 +1247,12 @@ export const BattlefieldAuthoring = forwardRef<
         send({ action: "connect_authoring_match", sessionId: matchId, playerKey, playerSecret, hideMenuNavigation: false });
       }
     }, 500);
-    return () => { window.clearInterval(timer); window.removeEventListener("spellsource-session", watchSeat); };
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("spellsource-session", watchSeat);
+      document.removeEventListener("visibilitychange", resetDeadline);
+      window.removeEventListener("online", resetDeadline);
+    };
   }, [accessToken, bridge, matchId, connectAttempt, resumeAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
 
   useEffect(() => {
@@ -1314,7 +1344,7 @@ export const BattlefieldAuthoring = forwardRef<
       <div role="status" data-testid="switching-match" style={{position:"absolute",inset:0,display:"grid",placeItems:"center",background:"#211d32",color:"white"}}>
         Connecting to match…
       </div>}
-    {connectionError && <p role="alert">{connectionError} <button onClick={onResumeMatch ?? (() => setConnectAttempt(n => n + 1))}>Reconnect</button></p>}
+    {connectionError && !receiptRecovery && <p role="alert">{connectionError} <button onClick={onResumeMatch ?? (() => setConnectAttempt(n => n + 1))}>Reconnect</button></p>}
     </div>
   );
 });
