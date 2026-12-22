@@ -1574,7 +1574,7 @@ public enum Attribute {
 	 * Internal marker indicating that format rule enchantments have been applied to the player.
 	 */
 	FORMAT_RULES_APPLIED,
-	/** Number of turn ends that Hidden lasts in this format. */
+	/** Reserved for deserializing older catalogues. Hidden has no format-wide duration. */
 	HIDDEN_DURATION,
 	/** Maximum number of units this player may have on the battlefield. */
 	MAX_BOARD_SIZE,

@@ -8,8 +8,7 @@
     "enchantment_rule_mana",
     "enchantment_rule_draw",
     "enchantment_rule_hero_power",
-    "enchantment_rule_deck_size",
-    "enchantment_rule_hidden"
+    "enchantment_rule_deck_size"
   ],
   "condition": {
     "class": "AndCondition",

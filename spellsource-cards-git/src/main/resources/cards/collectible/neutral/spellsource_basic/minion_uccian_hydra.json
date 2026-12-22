@@ -7,7 +7,7 @@
   "baseHp": 3,
   "rarity": "EPIC",
   "race": "BEAST",
-  "description": "Hidden. Whenever a unit with more Attack than this dies, double this unit's stats.",
+  "description": "Hidden for 1 turn. Whenever a unit with more Attack than this dies, double this unit's stats.",
   "trigger": {
     "eventTrigger": {
       "class": "MinionDeathTrigger",
@@ -46,7 +46,8 @@
     }
   },
   "attributes": {
-    "STEALTH": true
+    "STEALTH": true,
+    "STEALTH_FOR_TURNS": 1
   },
   "collectible": true,
   "set": "SPELLSOURCE_BASIC",

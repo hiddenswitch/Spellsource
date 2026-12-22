@@ -6,7 +6,7 @@
   "baseAttack": 0,
   "baseHp": 3,
   "rarity": "RARE",
-  "description": "Hidden. At the end of your turns, summon a 2/2 Captive.",
+  "description": "Hidden for 1 turn. At the end of your turns, summon a 2/2 Captive.",
   "trigger": {
     "eventTrigger": {
       "class": "TurnEndTrigger",
@@ -19,7 +19,8 @@
     }
   },
   "attributes": {
-    "STEALTH": true
+    "STEALTH": true,
+    "STEALTH_FOR_TURNS": 1
   },
   "collectible": true,
   "set": "CUSTOM",

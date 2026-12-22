@@ -4,7 +4,7 @@
   "type": "SPELL",
   "heroClass": "CAMO",
   "rarity": "FREE",
-  "description": "Give a unit Hidden. Draw",
+  "description": "Give a unit Hidden for a turn. Draw",
   "targetSelection": "MINIONS",
   "spell": {
     "class": "MetaSpell",
@@ -12,6 +12,10 @@
       {
         "class": "AddAttributeSpell",
         "attribute": "STEALTH",
+        "revertTrigger": {
+          "class": "TurnStartTrigger",
+          "targetPlayer": "SELF"
+        },
         "name": "Smokescreen"
       },
       {

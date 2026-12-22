@@ -93,6 +93,8 @@ public interface QueryResolver {
     /**
      * authoring workspace
      */
+    io.vertx.core.Future<Boolean> authoringMatchActive(String sessionId, String gameId) throws Exception;
+
     io.vertx.core.Future<AuthoringMatchSteerResult> authoringMatchState(String sessionId, String gameId) throws Exception;
 
     io.vertx.core.Future<AuthoringArtJobPayload> authoringArtJob(String jobId) throws Exception;

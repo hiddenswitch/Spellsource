@@ -381,6 +381,13 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	// ── authoring workspace ──────────────────────────────────
 
 	@Override
+	public Future<Boolean> authoringMatchActive(String sessionId, String gameId) throws Exception {
+		var user = Accounts.userId();
+		if (user == null) return Future.failedFuture("must be authenticated");
+		return Future.succeededFuture(AuthoringMatchManager.isSeatActive(user, sessionId, gameId));
+	}
+
+	@Override
 	public Future<AuthoringMatchSteerResult> authoringMatchState(String sessionId, String gameId) throws Exception {
 		var userId = Accounts.userId();
 		if (userId == null) {

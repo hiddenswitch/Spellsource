@@ -1011,6 +1011,7 @@ type Query {
     upgradeCardCost(rogueId: BigInt!, cardId: String!): Int!
 
     # authoring workspace
+    authoringMatchActive(sessionId: String!, gameId: String!): Boolean!
     authoringMatchState(sessionId: String, gameId: String): AuthoringMatchSteerResult
     authoringArtJob(jobId: String!): AuthoringArtJobPayload
 }

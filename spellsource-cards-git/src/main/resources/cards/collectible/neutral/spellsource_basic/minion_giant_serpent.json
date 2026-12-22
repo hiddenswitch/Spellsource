@@ -7,10 +7,11 @@
   "baseHp": 7,
   "rarity": "COMMON",
   "race": "BEAST",
-  "description": "Toxic. Hidden.",
+  "description": "Toxic. Hidden for 1 turn.",
   "attributes": {
     "POISONOUS": true,
-    "STEALTH": true
+    "STEALTH": true,
+    "STEALTH_FOR_TURNS": 1
   },
   "collectible": true,
   "set": "SPELLSOURCE_BASIC",

@@ -1485,6 +1485,9 @@ public class AuthoringWorkspaceTests {
 				viewerB, projectId, "spell_shared_meteor_1960", null));
 		var activeGame = runOnVertx(() -> vertx.eventBus().<String>request(
 				com.hiddenswitch.framework.Games.ADDRESS_IS_IN_GAME + viewerB, ""));
+		assertTrue(AuthoringMatchManager.isSeatActive(viewerB, viewerConnection.getSessionId(), viewerConnection.getGameId()));
+		assertFalse(AuthoringMatchManager.isSeatActive(ownerA, viewerConnection.getSessionId(), viewerConnection.getGameId()));
+		assertFalse(AuthoringMatchManager.isSeatActive(viewerB, viewerConnection.getSessionId(), "wrong-game"));
 		assertEquals(viewerConnection.getGameId(), activeGame.body());
 		assertNotNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(viewerB, viewerConnection.getSessionId(), null)));
 		assertNull(runOnVertx(() -> AuthoringMatchManager.getAuthoringMatchState(ownerA, viewerConnection.getSessionId(), null)));

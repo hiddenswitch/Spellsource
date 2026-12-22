@@ -99,6 +99,21 @@ public class GraphQL extends AbstractVirtualThreadVerticle {
 				.makeExecutableSchema();
 
 		var gql = graphql.GraphQL.newGraphQL(schema)
+				.defaultDataFetcherExceptionHandler(new graphql.execution.SimpleDataFetcherExceptionHandler() {
+					@Override
+					protected void logException(graphql.ExceptionWhileDataFetching error, Throwable cause) {
+						// GraphQL returns HTTP 200 for failed fields, so HTTP instrumentation
+						// alone misses resolver exceptions (including those with null messages).
+						var span = io.opentracing.util.GlobalTracer.get().activeSpan();
+						if (span != null) {
+							span.setTag("error", true);
+							span.log(java.util.Map.of("event", "error", "error.object", cause,
+									"error.kind", cause.getClass().getName(), "message", cause.toString(),
+									"graphql.path", String.valueOf(error.getPath())));
+						}
+						super.logException(error, cause);
+					}
+				})
 				.build();
 
 		var handler = GraphQLHandler.create(gql);

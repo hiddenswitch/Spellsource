@@ -441,6 +441,14 @@ public final class AuthoringMatchManager {
 				.compose(result -> persistLiveSessionAsync(session).map(v -> result));
 	}
 
+	// Receipt recovery checks the exact transport, including a parked seat. It must
+	// never clone the running simulation or serialize its action/history graph.
+	public static boolean isSeatActive(String user, String sessionId, String gameId) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		return session != null && user.equals(session.webglSeat) && gameId.equals(session.gameId)
+				&& !session.closed.get() && !session.concessionRequested && !session.gameLoopFinished.isDone();
+	}
+
 	public static Future<AuthoringMatchSteerResult> getAuthoringMatchState(
 			@NotNull String userId,
 			@Nullable String sessionId,

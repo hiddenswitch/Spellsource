@@ -6,7 +6,7 @@
   "baseAttack": 0,
   "baseHp": 3,
   "rarity": "RARE",
-  "description": "Hidden. Whenever an enemy unit dies, draw a unit.",
+  "description": "Hidden for 1 turn. Whenever an enemy unit dies, draw a unit.",
   "trigger": {
     "eventTrigger": {
       "class": "MinionDeathTrigger",
@@ -22,7 +22,8 @@
     }
   },
   "attributes": {
-    "STEALTH": true
+    "STEALTH": true,
+    "STEALTH_FOR_TURNS": 1
   },
   "collectible": true,
   "set": "CUSTOM",
