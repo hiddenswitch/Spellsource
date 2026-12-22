@@ -1,20 +1,4 @@
 {
-  "validHeroClassTokens": [
-    "BLUE",
-    "RED",
-    "GREEN",
-    "GOLD",
-    "WHITE",
-    "BLACK",
-    "VIOLET",
-    "SILVER",
-    "BROWN",
-    "RUST",
-    "TEAL",
-    "AMBER",
-    "CRIMSON",
-    "NAVY"
-  ],
   "ramps": {
     "TEAL": {
       "naturalPaletteAnchor": "seafoam-teal, pale ice-cyan highlights, and deep abyssal-teal shadows with warm brass trim",

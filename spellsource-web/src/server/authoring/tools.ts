@@ -79,7 +79,7 @@ SECTION 1 — CANONICAL SPELLSOURCE CARDDESC SCHEMA INVARIANTS
    - Weapons: "type": "WEAPON" (requires integer "baseManaCost", integer "damage" >= 0, integer "durability" >= 1).
    - Heroes: "type": "HERO" (requires "baseHp" / "attributes": { "MAX_HP": 30 }, "heroPower": "<hero_power_card_id>", "collectible": false).
    - Hero Powers: "type": "HERO_POWER" (standard cost "baseManaCost": 2, "targetSelection", "spell", "collectible": false).
-   - Hero Classes: "type": "CLASS" ("heroClass": "<COLOR_TOKEN>", "hero": "<hero_card_id>", "rarity": "FREE", "collectible": true, "art" color ramp).
+   - Hero Classes: "type": "CLASS" ("heroClass": "<class_card_key>", "hero": "<hero_card_id>", "rarity": "FREE", "collectible": true, "art" color ramp).
    - Enchantments & Rogue Passive Treasures: "type": "ENCHANTMENT" ("collectible": false; Rogue passive treasures set "attributes": { "EQUIPMENT": true } and use key prefix "equipment_").
    - Rogue Encounter Choice Cards: "type": "ROGUE_CHOICE" ("collectible": false).
    - Deck Formats: "type": "FORMAT" ("sets": [...], "collectible": false).
@@ -87,7 +87,7 @@ SECTION 1 — CANONICAL SPELLSOURCE CARDDESC SCHEMA INVARIANTS
 2. Required Core Fields on CardDesc:
    - "name": Non-empty human-readable title in Title Case (e.g. "Carapace Vanguard", "Molten Decree").
    - "type": Uppercase CardType enum ("MINION", "SPELL", "WEAPON", "HERO", "HERO_POWER", "CLASS", "ENCHANTMENT", "ROGUE_CHOICE", "FORMAT").
-   - "heroClass": Uppercase Spellsource class color identifier ("ANY" for neutral, or "BLUE", "RED", "GREEN", "GOLD", "WHITE", "BLACK", "VIOLET", "SILVER", "BROWN", "RUST", "TEAL", "AMBER", "CRIMSON", "NAVY").
+   - "heroClass": Use the exact class ID from the catalogue or "ANY" for neutral. For a new CLASS use its card key as a temporary reference across the first upsert. Read the assigned UUID from the committed CLASS and reuse it on all subsequent cards, filters, encounters and decks. Choose colors independently in "art".
    - "rarity": Uppercase Rarity enum ("FREE", "COMMON", "RARE", "EPIC", "LEGENDARY").
    - "description": Player-facing rules text written in concise Spellsource terminology without raw HTML tags.
    - "collectible": Boolean (true for pack/deck-eligible cards; false for tokens, enchantments, heroes, hero powers, and boss cards).

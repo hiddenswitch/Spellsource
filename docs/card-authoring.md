@@ -9,7 +9,7 @@ Every card JSON file deserializes into a `CardDesc`. These are all the fields:
 | `name` | string | all | Display name |
 | `baseManaCost` | int | all | Mana cost. Set to 0 for tokens. |
 | `type` | string | all | `MINION`, `SPELL`, `WEAPON`, `HERO`, `HERO_POWER`, `CLASS`, `CHOOSE_ONE`, `ENCHANTMENT` |
-| `heroClass` | string | all | Uppercase color code (`"AMBER"`, `"NAVY"`) or `"ANY"` for neutral |
+| `heroClass` | string | all | Class UUID, legacy catalogue ID, or `"ANY"` for neutral. Workshop assigns the UUID on first upsert using the project ID and CLASS card key. |
 | `heroClasses` | string[] | multi-class | For tri-class cards |
 | `rarity` | string | all | `FREE`, `COMMON`, `RARE`, `EPIC`, `LEGENDARY`, `ALLIANCE` |
 | `description` | string | all | Card text shown to the player. Use Spellsource keywords (Opener, Guard, etc.) |

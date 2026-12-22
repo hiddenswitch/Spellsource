@@ -1,3 +1,4 @@
+import { assignClassIds } from "./class-ids";
 import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
@@ -188,7 +189,7 @@ function effectAsset(file: string) {
 
 export const inspectProjectInputSchema = z.object({
   query: z.string().optional().describe("Text filter across card keys, names, descriptions, and tribes"),
-  heroClass: z.string().optional().describe("Hero class filter, e.g. BLUE, RED, GOLD, ANY"),
+  heroClass: z.string().optional().describe("Hero class UUID, existing catalogue class ID, or ANY"),
   type: z.string().optional().describe("CardType filter, e.g. MINION, SPELL, WEAPON, HERO, HERO_POWER, CLASS, ENCHANTMENT"),
   rarity: z.string().optional().describe("Rarity filter, e.g. FREE, COMMON, RARE, EPIC, LEGENDARY"),
   minManaCost: z.number().int().optional(),
@@ -1441,6 +1442,8 @@ export class SpellsourceToolCore {
       });
     }
 
+    const encounter = encounterSpec === undefined ? structuredClone(state.encounterSpec) : encounterSpec;
+    assignClassIds(this.ctx.projectId, nextCardsMap, encounter, patches);
     const confirmation = await this.prepareArtChanges(
       state.cardsMap,
       nextCardsMap,
@@ -1598,6 +1601,7 @@ export class SpellsourceToolCore {
       consistencyNotes[key] = { warnings: check.warnings, errors: check.errors };
     }
 
+    assignClassIds(this.ctx.projectId, workingState.cardsMap, workingState.encounterSpec, appliedPatches);
     const confirmation = await this.prepareArtChanges(state.cardsMap, workingState.cardsMap, state.generationContext);
     if (confirmation) return confirmation;
     const result = await this.ctx.gqlClient.commitProjectPatch({

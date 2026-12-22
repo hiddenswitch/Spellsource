@@ -3793,7 +3793,7 @@ export function parseCommunityDeckList(
       name = nameMatch[1].trim();
       continue;
     }
-    const classMatch = line.match(/^#*\s*Class:\s*(\w+)$/i);
+    const classMatch = line.match(/^#*\s*Class:\s*([\w-]+)$/i);
     if (classMatch) {
       const raw = classMatch[1].trim();
       heroClass = HERO_CLASS_ALIASES[raw.toLowerCase()] ?? raw.toUpperCase();

@@ -763,13 +763,15 @@ public final class AuthoringMatchManager {
 						return Future.failedFuture("Shared authoring card not found or project is private");
 					}
 					var revId = row.getUUID("revision_id").toString();
-					var draftCards = parseCardsMap(row.getJsonObject("cards_map"));
+					var entries = row.getJsonObject("cards_map");
+					AuthoringClassIds.resolveDraft(projectId.trim(), entries).resolve(row.getJsonObject("encounter_spec"));
+					var draftCards = parseCardsMap(entries);
 					return Future.succeededFuture(new StoredRevision(
 							projectId.trim(),
 							revId,
 							ownerSub,
 							draftCards,
-							row.getJsonObject("encounter_spec"), row.getJsonObject("cards_map")
+							row.getJsonObject("encounter_spec"), entries
 					));
 				});
 	}
@@ -847,6 +849,7 @@ public final class AuthoringMatchManager {
 				var overrides = draftCardsOverride instanceof String str ? new JsonObject(str) : JsonObject.mapFrom(draftCardsOverride);
 				entries.mergeIn(overrides);
 			}
+			AuthoringClassIds.resolveDraft(projectId, entries).resolve(row.getJsonObject("encounter_spec"));
 			var draftCards = parseCardsMap(entries);
 			return Future.succeededFuture(new StoredRevision(
 					projectId,

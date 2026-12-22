@@ -56,6 +56,40 @@ class PublishedDiscoverIntegrationTests extends FrameworkTestBase {
 	}
 
 	@Test
+	void legacyWebslingerStartsAlongsidePublishedOverlord(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			var owner = Environment.getSpellsourceUserId();
+			var project = UUID.randomUUID();
+			var revision = UUID.randomUUID();
+			var entries = new JsonObject("""
+					{
+					  "class_webslinger":{"cardDesc":{"type":"CLASS","name":"Webslinger","heroClass":"CRIMSON","hero":"hero_web","set":"CUSTOM","rarity":"FREE"}},
+					  "hero_web":{"cardDesc":{"type":"HERO","name":"Web Hero","heroClass":"CRIMSON","heroPower":"power_web","set":"CUSTOM","rarity":"FREE","attributes":{"MAX_HP":30,"HP":30}}},
+					  "power_web":{"cardDesc":{"type":"HERO_POWER","name":"Web Power","heroClass":"CRIMSON","set":"CUSTOM","rarity":"FREE","baseManaCost":2,"spell":{"class":"DrawCardSpell","value":1}}}
+					}
+					""");
+			query("insert into spellsource.authoring_projects(id, owner_sub, title, slug) values ($1,$2,'Webslinger',$3)",
+					project, owner, project.toString());
+			query("insert into spellsource.authoring_revisions(id, project_id, revision_number, author_sub, cards_map) values ($1,$2,1,$3,$4)",
+					revision, project, owner, entries);
+			await(Environment.transactionPool().withTransaction(conn ->
+					conn.preparedQuery("select set_config('user.id',$1,true)").execute(Tuple.of(owner))
+							.compose(ignored -> conn.preparedQuery("""
+									select spellsource.publish_authoring_revision($1,$2,array['class_webslinger','hero_web','power_web'],$3)
+									""").execute(Tuple.of(project, revision, UUID.randomUUID())))));
+			var match = await(AuthoringMatchManager.startAuthoringMatch(owner, new StartAuthoringMatchInput.Builder()
+					.setProjectId(project.toString()).setRevisionId(revision.toString()).setMode(AuthoringMatchMode.BOT).build(), null));
+			var context = AuthoringMatchManager.inspectLiveContextForTesting(match.getSessionId());
+			var catalogue = context.getCardCatalogue();
+			var classId = context.getPlayer1().getHero().getHeroClass();
+			assertDoesNotThrow(() -> UUID.fromString(classId));
+			assertEquals("hero_web", catalogue.getHeroCard(classId).getCardId());
+			assertEquals("hero_wraith_mandron", catalogue.getHeroCard("CRIMSON").getCardId());
+			assertEquals(classId, catalogue.getCardById(owner + "_" + project + "_class_webslinger").getDesc().getHeroClass());
+		});
+	}
+
+	@Test
 	void runningMatchAndSharedReplayKeepTheirDiscoverPoolAndCompiledHandler(Vertx vertx, VertxTestContext testContext) {
 		testVirtual(vertx, testContext, () -> {
 			var owner = Environment.getSpellsourceUserId();

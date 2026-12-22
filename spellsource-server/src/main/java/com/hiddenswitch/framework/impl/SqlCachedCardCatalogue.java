@@ -199,7 +199,7 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 					from spellsource.published_card_history where version <= $1::text::numeric
 					order by card_id, version desc
 				)
-				select h.card_id, h.created_by, h.card_script,
+				select h.card_id, h.created_by, h.card_script, p.project_id, c.card_key,
 				       case when jsonb_typeof(p.entries -> c.card_key -> 'scriptModule') = 'object'
 				            then (p.entries -> c.card_key -> 'scriptModule') - 'source' end as module,
 				       p.result -> 'cardIds' as local_ids, coalesce(p.result -> 'moduleIds','{}'::jsonb) as module_ids
@@ -207,10 +207,20 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 				left join spellsource.authoring_publications p on p.request_id = c.publication_id
 				where h.card_script is not null order by h.card_id collate "C"
 				""").execute(io.vertx.sqlclient.Tuple.of(version)));
+		var classes = new HashMap<UUID, AuthoringClassIds>();
+		for (var row : rows) {
+			var project = row.getUUID("project_id");
+			if (project != null && "CLASS".equals(row.getJsonObject("card_script").getString("type"))) {
+				classes.computeIfAbsent(project, ignored -> new AuthoringClassIds())
+						.register(project.toString(), row.getString("card_key"), row.getJsonObject("card_script"));
+			}
+		}
 		var descriptions = new ArrayList<CardDesc>();
 		for (var row : rows) {
 			String id = row.getString("card_id");
 			var json = row.getJsonObject("card_script").put("id", id);
+			var classIds = classes.get(row.getUUID("project_id"));
+			if (classIds != null) classIds.resolve(json);
 			var localIds = row.getJsonObject("local_ids");
 			if (localIds != null) catalogue.bind(id, json, row.getJsonObject("module"), localIds, row.getJsonObject("module_ids"));
 			var desc = json.mapTo(CardDesc.class);

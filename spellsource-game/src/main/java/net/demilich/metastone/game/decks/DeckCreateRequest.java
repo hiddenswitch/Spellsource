@@ -51,7 +51,7 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 	 * A <b>community decklist</b> format looks like:
 	 * <pre>
 	 *   Name: Name of the deck
-	 *   Class: The color corresponding to the champion.
+	 *   Class: The class ID of the champion.
 	 *   Format: The game format this deck belongs to, indicating which cards it can use
 	 *   1x Card Name
 	 *   2x Card Name
@@ -63,9 +63,8 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 	 * name will begin after the first space in the line, if there is one. Whitespace is removed from the end and
 	 * beginning of the name. The name is read until the end of the line. Names must be {@link #NAME_MAX_LENGTH}
 	 * characters long or fewer.</li>
-	 * <li><b>Class</b>: The color corresponding to the champion. Each champion has a color specified in the {@link
-	 * CardDesc#getHeroClass()} field of a {@link CardType#CLASS}. You can find the appropriate, all-capitals color by
-	 * searching for {@code CLASS} cards in the {@link CardCatalogue}.</li>
+	 * <li><b>Class</b>: The class ID of the champion. Use the UUID or legacy ID from
+	 * {@link CardDesc#getHeroClass()} on the {@link CardType#CLASS} card.</li>
 	 * <li><b>Format</b>: A format consisting of a set of {@link net.demilich.metastone.game.cards.CardSet}
 	 * (strings) in the {@link CardCatalogue#formats()} map.</li>
 	 * <li>A list of cards. These are each in the form {@code number}, followed immediately by an {@code x} character,
@@ -85,7 +84,7 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 		DeckCreateRequest request = new DeckCreateRequest()
 				.withCardIds(new ArrayList<>());
 		// Parse with a regex
-		String regex = "(?:^(?:###*|#*\\s?[Nn]ame:)\\s?(?<name>.+)$)|(?:[Cc]lass:\\s?(?<heroClass>\\w+)$)|(?:[Hh]ero:\\s?(?<heroCard>.+$))|(?:[Ff]ormat:\\s?(?<format>\\w+))|(?:(?<count>\\d+)x(\\s?\\(\\d*\\))?\\s?(?<cardName>.+$))";
+		String regex = "(?:^(?:###*|#*\\s?[Nn]ame:)\\s?(?<name>.+)$)|(?:[Cc]lass:\\s?(?<heroClass>[\\w-]+)$)|(?:[Hh]ero:\\s?(?<heroCard>.+$))|(?:[Ff]ormat:\\s?(?<format>\\w+))|(?:(?<count>\\d+)x(\\s?\\(\\d*\\))?\\s?(?<cardName>.+$))";
 		Pattern pattern = Pattern.compile(regex, Pattern.MULTILINE);
 		Matcher matcher = pattern.matcher(deckList);
 		List<Throwable> errors = new ArrayList<>();

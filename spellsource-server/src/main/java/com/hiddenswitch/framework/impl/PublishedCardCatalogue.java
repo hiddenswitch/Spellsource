@@ -11,7 +11,7 @@ import java.util.Set;
 /** A match owns this catalogue and its code bindings for its entire lifetime. */
 public final class PublishedCardCatalogue extends ListCardCatalogue {
 	private final CardScriptRegistry scripts = CardScriptRegistry.createWithStandardBackends();
-	private static final Set<String> CARD_FIELDS = Set.of("card", "cards", "cardId", "cardIds");
+	private static final Set<String> CARD_FIELDS = Set.of("card", "cards", "cardId", "cardIds", "hero", "heroPower");
 
 	PublishedCardCatalogue(ListCardCatalogue base) {
 		super(base);

@@ -649,11 +649,7 @@ public class ListCardCatalogue implements CardCatalogue {
 							formatsByName.remove(existing.getDesc().getName());
 							formatCardsByName.remove(existing.getDesc().getName());
 						}
-						case CLASS -> {
-							classCards.remove(existing.getDesc().getHeroClass());
-							classCardsForFormat.values().removeIf(c -> c.getDesc().getId().equals(existing.getCardId()));
-						}
-						case HERO -> heroCards.remove(existing.getCardId());
+						case CLASS -> classCards.remove(existing.getDesc().getHeroClass(), existing);
 					}
 				}
 
@@ -694,8 +690,23 @@ public class ListCardCatalogue implements CardCatalogue {
 						.withCardSets(formatCard.getCardSets()));
 			}
 			formatCardsByName.putAll(formatCards.stream().collect(toMap(Card::getName, Function.identity())));
-			// Populate the class and hero cards
-			classCards.putAll(newCards.stream().filter(c -> c.getCardType() == Spellsource.CardTypeMessage.CardType.CLASS).collect(toMap(c -> c.getDesc().getHeroClass(), Function.identity())));
+			// Publications can share a hero class. Keep every card by ID, but select one
+			// default per batch: class_<color>, then the first ID in the sorted input.
+			// A later batch (e.g. the match's draft) overrides the previous default.
+			var incomingClasses = new LinkedHashMap<String, Card>();
+			for (var card : newCards) {
+				if (card.getCardType() != Spellsource.CardTypeMessage.CardType.CLASS) continue;
+				var key = card.getDesc().getHeroClass();
+				if (card.getCardId().equalsIgnoreCase("class_" + key)) {
+					incomingClasses.put(key, card);
+				} else {
+					incomingClasses.putIfAbsent(key, card);
+				}
+			}
+			classCards.putAll(incomingClasses);
+			classCardsForFormat.clear();
+			baseClassesForFormat.clear();
+			heroCards.clear();
 			for (var classCard : classCards.values()) {
 				String heroClass = classCard.getDesc().getHeroClass();
 				// skip the Neutral class
@@ -706,12 +717,10 @@ public class ListCardCatalogue implements CardCatalogue {
 				// populate the tables
 				for (var format : formats().values()) {
 					if (format.isInFormat(classCard)) {
-						classCardsForFormat.get(format).removeIf(existing -> Objects.equals(existing.getCardId(), classCard.getCardId()));
 						classCardsForFormat.put(format, classCard);
 						baseClassesForFormat.put(format, heroClass);
 					}
 				}
-				classCardsForFormat.get(all()).removeIf(existing -> Objects.equals(existing.getCardId(), classCard.getCardId()));
 				classCardsForFormat.put(all(), classCard);
 				baseClassesForFormat.put(all(), heroClass);
 			}

@@ -14,24 +14,26 @@ Follow this exact 7-stage tool-call sequence whenever designing or building a cu
 ## Required Reference Files
 Read these bundled references via `skill_read` (or `resources/read` over MCP) before drafting cards:
 - `references/class-triad-template.json` — Canonical `CardDesc` JSON templates for `CLASS`, `HERO`, `HERO_POWER`, and token cards.
-- `references/class-color-ramps.json` — Valid `HeroClass` uppercase color tokens and matching `art` highlight/shadow ramps.
+- `references/class-color-ramps.json` — Optional palettes for the art highlight and shadow ramps.
 - `references/nwo-and-team5-budgets.md` — Vanilla stat curve (`2 * mana + 1`), New World Order (NWO) Common complexity cap (`<= 24` words), and ASFAN targets (`0.9..1.5`).
 
 ## Ordered Tool-Call Sequence
 
-### Stage 1: Inspect Project & Pick Unused Class Color Token
-1. Call `inspect_project_and_catalogue` (`mode: "project_overview"` and `mode: "search_catalogue"`) to inspect existing project cards and avoid colliding with an already-authored `heroClass` token.
-2. Pick a valid uppercase `HeroClass` color identifier (`BLUE`, `RED`, `GREEN`, `GOLD`, `WHITE`, `BLACK`, `VIOLET`, `SILVER`, `BROWN`, `RUST`, `TEAL`, `AMBER`, `CRIMSON`, `NAVY`) from `references/class-color-ramps.json`. Never invent arbitrary `heroClass` strings—the Java `HeroClass` enum and Unity deck browser color themes bind to these tokens.
+### Stage 1 — Inspect the project and choose a class key
+1. Call `inspect_project_and_catalogue` in `project_overview` mode. Reuse the committed `heroClass` UUID when editing an existing class.
+2. For a new class, choose a unique card key such as `class_chronomancer`. Use that same key as the temporary `heroClass` for every card in the initial upsert. Choose a palette independently in `art`.
 
 ### Stage 2: Upsert the Core Class Triad (`HERO_POWER` -> `HERO` -> `CLASS`)
 Call `upsert_cards` with all three foundational cards in one atomic revision (using keys `hero_power_<slug>`, `hero_<slug>`, `class_<slug>`):
 1. **`HERO_POWER` (`hero_power_<slug>`)**:
-   - `"type": "HERO_POWER"`, `"baseManaCost": 2`, `"collectible": false`, `"rarity": "FREE"`, `"heroClass": "<COLOR>"`, `"fileFormatVersion": 1`.
+   - `"type": "HERO_POWER"`, `"baseManaCost": 2`, `"collectible": false`, `"rarity": "FREE"`, `"heroClass": "<class_card_key>"`, `"fileFormatVersion": 1`.
    - Must define `"targetSelection"` (`"NONE"`, `"ANY"`, `"MINIONS"`, etc.) and `"spell"`.
 2. **`HERO` (`hero_<slug>`)**:
-   - `"type": "HERO"`, `"heroPower": "hero_power_<slug>"`, `"collectible": false`, `"rarity": "FREE"`, `"heroClass": "<COLOR>"`, `"attributes": { "MAX_HP": 30, "HP": 30 }`, `"fileFormatVersion": 1`.
+   - `"type": "HERO"`, `"heroPower": "hero_power_<slug>"`, `"collectible": false`, `"rarity": "FREE"`, `"heroClass": "<class_card_key>"`, `"attributes": { "MAX_HP": 30, "HP": 30 }`, `"fileFormatVersion": 1`.
 3. **`CLASS` (`class_<slug>`)**:
-   - `"type": "CLASS"`, `"hero": "hero_<slug>"`, `"collectible": true`, `"rarity": "FREE"`, `"heroClass": "<COLOR>"`, `"art"` color ramp from `references/class-color-ramps.json`, `"fileFormatVersion": 1`.
+   - `"type": "CLASS"`, `"hero": "hero_<slug>"`, `"collectible": true`, `"rarity": "FREE"`, `"heroClass": "<class_card_key>"`, `"art"` color ramp from `references/class-color-ramps.json`, `"fileFormatVersion": 1`.
+
+Read the assigned `heroClass` UUID from the committed CLASS in `cardsMap`. Reuse it exactly for every later class card, token, filter, encounter and deck. Keep neutral cards on `ANY`.
 
 ### Stage 3: Upsert the 10+ Card Core Skeleton + Explicit Tokens
 Call `upsert_cards` to author at least **10 collectible class cards** spanning a smooth mana curve (`1` through `6+` mana) across rarities (`COMMON`, `RARE`, `EPIC`, `LEGENDARY`) and card types (`MINION`, `SPELL`, and `WEAPON` if weapon-using):
@@ -63,5 +65,5 @@ For spells and hero powers, call `build_spell_vfx` with the card key, effect cat
 
 ### Stage 7: Publish Cards, Build 30-Card Starter Deck & Launch Live Match
 1. Call `manage_collection_decks_and_invites` (`action: "publish_project_cards"`) so the custom class and cards are registered for deckbuilding.
-2. Call `manage_collection_decks_and_invites` (`action: "create_or_update_deck"`) with `heroClass: "<COLOR>"` and 30 playable cards (2x of commons/rares + 1x legendary + neutral curve fillers if needed).
+2. Call `manage_collection_decks_and_invites` (`action: "create_or_update_deck"`) with `heroClass: "<committed UUID>"` and 30 playable cards (2x of commons/rares + 1x legendary + neutral curve fillers if needed).
 3. Call `manage_game_session` (`action: "start"`, `mode: "BOT"`) using the new starter deck so the user can immediately playtest their new class in the live `<BattlefieldAuthoring />` WebGL canvas (or offer `create_match_invite_qr` for PvP).

@@ -8,6 +8,7 @@ import net.demilich.metastone.game.scripting.SpellHost;
 import org.junit.jupiter.api.Test;
 
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -59,6 +60,74 @@ class PublishedCardCatalogueTests {
 				.map(card -> card.getDesc().clone()).toList();
 		assertFalse(classes.isEmpty());
 		assertDoesNotThrow(() -> overlay.loadCards(classes));
+	}
+
+	@Test
+	void publishedClassCollisionKeepsDefaultUntilDraftOverridesIt() {
+		var base = new PackagedCardCatalogue(PackagedCardCatalogue.releasePayload(), "cards-owner");
+		var catalogue = new PublishedCardCatalogue(base);
+		var overlord = base.getCardById("class_crimson").getDesc().clone();
+		var web = overlord.clone();
+		web.setId("caa04b47-e091-4dd1-bf6b-c441f0f7ee7c_e64728eb-bf80-4ef9-aee2-b70f483dcd9b_class_webslinger");
+		web.setName("Webslinger");
+		var hero = base.getHeroCard("CRIMSON").getDesc().clone();
+		hero.setId("hero_webslinger");
+		web.setHero(hero.getId());
+
+		catalogue.loadCards(List.of(web, overlord, hero));
+		assertEquals("Webslinger", catalogue.getCardById(web.getId()).getName());
+		assertEquals(overlord.getHero(), catalogue.getHeroCard("CRIMSON").getCardId());
+
+		var draft = web.clone();
+		draft.setId("class_webslinger");
+		catalogue.loadCards(List.of(draft));
+		assertEquals(hero.getId(), catalogue.getHeroCard("CRIMSON").getCardId());
+		assertEquals(List.of(draft.getId()), catalogue.getClassCards(catalogue.all()).stream()
+				.filter(card -> "CRIMSON".equals(card.getDesc().getHeroClass()))
+				.map(card -> card.getCardId()).toList());
+		assertEquals(overlord.getHero(), base.getHeroCard("CRIMSON").getCardId());
+	}
+
+	@Test
+	void webslingerUsesTheSameProjectClassIdInDraftAndPublication() {
+		var project = "e64728eb-bf80-4ef9-aee2-b70f483dcd9b";
+		var expected = "8EA11EDD-EF9D-34E4-A5BA-BCF6B87EB0CC";
+		var entries = new JsonObject("""
+				{
+				  "class_webslinger":{"cardDesc":{"type":"CLASS","heroClass":"CRIMSON","hero":"hero_web"}},
+				  "hero_web":{"cardDesc":{"type":"HERO","heroClass":"CRIMSON","heroPower":"power_web"}},
+				  "power_web":{"cardDesc":{"type":"HERO_POWER","heroClass":"CRIMSON"}},
+				  "spell_web":{"cardDesc":{"heroClasses":["CRIMSON","BLUE"],"description":"CRIMSON",
+				    "spell":{"cardFilter":{"heroClass":"CRIMSON"}}}}
+				}
+				""");
+		var published = entries.copy();
+		AuthoringClassIds.resolveDraft(project, entries);
+		var spell = entries.getJsonObject("spell_web").getJsonObject("cardDesc");
+		assertEquals(expected, spell.getJsonArray("heroClasses").getString(0));
+		assertEquals("BLUE", spell.getJsonArray("heroClasses").getString(1));
+		assertEquals("CRIMSON", spell.getString("description"));
+		assertEquals(expected, spell.getJsonObject("spell").getJsonObject("cardFilter").getString("heroClass"));
+
+		var ids = new AuthoringClassIds();
+		ids.register(project, "class_webslinger", published.getJsonObject("class_webslinger").getJsonObject("cardDesc"));
+		var base = new PackagedCardCatalogue(PackagedCardCatalogue.releasePayload(), "cards-owner");
+		var catalogue = new PublishedCardCatalogue(base);
+		var local = new JsonObject().put("hero_web", "published_hero").put("power_web", "published_power");
+		var cards = new java.util.ArrayList<net.demilich.metastone.game.cards.desc.CardDesc>();
+		for (var key : List.of("class_webslinger", "hero_web", "power_web")) {
+			var desc = published.getJsonObject(key).getJsonObject("cardDesc");
+			ids.resolve(desc);
+			assertEquals(entries.getJsonObject(key).getJsonObject("cardDesc"), desc);
+			var id = local.getString(key, "published_class");
+			catalogue.bind(id, desc, null, local);
+			cards.add(desc.put("id", id).put("name", key).put("set", "CUSTOM")
+					.mapTo(net.demilich.metastone.game.cards.desc.CardDesc.class));
+		}
+		catalogue.loadCards(cards);
+		assertEquals("published_hero", catalogue.getHeroCard(expected).getCardId());
+		assertEquals("published_power", catalogue.getHeroCard(expected).getDesc().getHeroPower());
+		assertEquals("hero_wraith_mandron", catalogue.getHeroCard("CRIMSON").getCardId());
 	}
 
 	@Test
