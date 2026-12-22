@@ -1,4 +1,4 @@
-import { matchScenario, matchStart } from "./match-setup";
+import { gameSessionDescription, matchScenario, matchStart } from "./match-setup";
 import { assignClassIds } from "./class-ids";
 import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
@@ -806,8 +806,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   },
   {
     name: "manage_game_session",
-    description:
-      "For start_match specify mode, seed and a complete scenario for both players including hands and decks. For saved positions supply fromSnapshotId. Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
+    description: gameSessionDescription,
     zodSchema: manageGameSessionInputSchema,
     jsonSchema: buildJsonSchema(manageGameSessionInputSchema),
   },
@@ -5509,8 +5508,7 @@ export class SpellsourceToolCore {
       }),
       defineToolDescriptor({
         name: "manage_game_session",
-        description:
-          "For start_match specify mode, seed and a complete scenario for both players including hands and decks. For saved positions supply fromSnapshotId. Start a live authoring or constructed AI bot match, reopen/fork a snapshot under PINNED/FAST_FORWARD/TRANSPLANT compatibility, inspect match state & legal actions, play actions (including Discover choices), steer mid-match state, submit Rogue passive treasures, or save durable snapshots.",
+        description: gameSessionDescription,
         zodSchema: manageGameSessionInputSchema,
         jsonSchema: buildJsonSchema(manageGameSessionInputSchema),
         execute: (input) => this.manageGameSession(input),

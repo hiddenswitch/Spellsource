@@ -1,46 +1,39 @@
-# Live Game Token Mutations (`touch_live_game`) & 3-Tier Snapshot Semantics
+# Steering and replay
 
-## 1. Live Unity WebGL Server-Token Mutations (`action: "touch_live_game"`)
-Every live Unity WebGL client receives a `GameState` stream over gRPC (`SpellsourceClient`). Calling `manage_game_session` with `action: "touch_live_game"` mutates the authoritative `GameContext` on `spellsource-server` (`AuthoringMatchManager`) and pushes an updated `OnGameState` frame directly to the live WebGL canvas (`window.__spellsourceInspectUnityGameState()`).
+Use `manage_game_session` for each call. Replace the example identifiers with values from the current session or `list_snapshots`. A Play button’s tool call ID identifies the reply. A live session ID identifies a running game.
+
+## Inspect and save
 
 ```json
-{
-  "action": "touch_live_game",
-  "liveMutations": [
-    {
-      "kind": "SET_PLAYER_RESOURCES",
-      "playerIndex": 0,
-      "mana": 10,
-      "maxMana": 10,
-      "hp": 25,
-      "armor": 5
-    },
-    {
-      "kind": "DRAW_OR_INJECT_CARD",
-      "playerIndex": 0,
-      "cardId": "minion_cinderplate_sentinel",
-      "zone": "BATTLEFIELD",
-      "count": 1
-    },
-    {
-      "kind": "DRAW_OR_INJECT_CARD",
-      "playerIndex": 0,
-      "cardId": "spell_molten_decree",
-      "zone": "HAND",
-      "count": 1
-    },
-    {
-      "kind": "REMOVE_OR_DAMAGE_ENTITY",
-      "entityId": 14,
-      "damage": 2
-    }
-  ]
-}
+{"operation":"inspect_state","sessionId":"SESSION_ID"}
 ```
 
-## 2. Snapshot Fork Tiers (`action: "fork_snapshot"`)
-| Tier | Card Definitions Used | Best For |
-| :--- | :--- | :--- |
-| **`PINNED`** | Frozen `snapshot.baseRevisionId` | Deterministically reproducing an observed trigger bug before touching card JSON. |
-| **`FAST_FORWARD`** | Latest project `headRevisionId` | Testing a mana cost, Attack/HP, or `SpellDesc` rebalance from Turn 6 without replaying Turns 1–5. |
-| **`TRANSPLANT`** | Latest `headRevisionId` + `cardReplacements` map | Replacing a cut card in hand/board/deck with a newly authored replacement card mid-scenario. |
+Verify the active player, hero IDs, hand, deck counts and legal actions. Save the position before changing cards.
+
+```json
+{"operation":"save_snapshot","sessionId":"SESSION_ID","snapshotLabel":"Before balance changes"}
+```
+
+## Reopen the position
+
+```json
+{"operation":"start_match","mode":"BOT","playLabel":"Replay the original position","fromSnapshotId":"SNAPSHOT_ID","compatibilityMode":"PINNED"}
+```
+
+- `PINNED` replays the original card versions.
+- `FAST_FORWARD` checks the recorded actions against the new revision. Inspect the returned compatibility tier and behavioral differences.
+- `TRANSPLANT` loads saved board state against the new catalogue. Check entity and card references before continuing.
+
+## Make a requested change to a running test
+
+Use one command per `steer_match` call. Player indices are 0 and 1. Inspect the result after each command.
+
+```json
+{"operation":"steer_match","sessionId":"SESSION_ID","steerAction":"SET_PLAYER_RESOURCES","steerPayload":{"playerIndex":0,"mana":5,"maxMana":5,"hp":25,"armor":5}}
+```
+
+```json
+{"operation":"steer_match","sessionId":"SESSION_ID","steerAction":"DRAW_OR_INJECT_CARD","steerPayload":{"playerIndex":0,"cardId":"spell_bang","zone":"HAND"}}
+```
+
+For a connected game, `touch_live_game` with `touchOperation: "is_in_match"` checks whether a seat is active. For an authoring test use `inspect_state` to get current legal actions before any requested `play_action`. Never reuse an action index after the state changes.

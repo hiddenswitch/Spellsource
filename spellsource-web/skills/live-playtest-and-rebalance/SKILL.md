@@ -12,36 +12,52 @@ description: >-
 
 Follow this workflow to set up exact gameplay board states, verify live Unity WebGL interactions, rebalance cards mid-match without replaying early turns, or share a scannable PvP invite.
 
-## Required Reference Files
-- `references/snapshot-tiers-and-steering.md` — `touch_live_game` mutation schemas, 3-tier snapshot fork semantics (`PINNED`, `FAST_FORWARD`, `TRANSPLANT`), and live WebGL session token routing.
+## Choose how to start
 
-## Ordered Tool-Call Sequence
+Use `manage_game_session`. In Workshop chat the result contains a Play button pinned to the current revision. Wait for the designer to press it. A direct MCP call can return a live session immediately.
 
-### Start a playable reply
+| Goal | Request |
+| --- | --- |
+| Play the draft against an AI | `start_match`, mode `BOT`, complete scenario |
+| Control both sides of a test | `start_match`, mode `HOTSEAT_STEERED`, complete scenario |
+| Use an existing saved deck | `start_constructed_bot_match` with `deckId` and the chosen `botDeckId` from saved content |
+| Run the project’s saved boss encounter | `start_match` with `mode: "ROGUE_ENCOUNTER"`. Verify the project encounter first. Omit scenario. |
+| Reopen a saved position | `start_match` with mode, `fromSnapshotId` and `compatibilityMode`. Omit scenario. |
 
-Call `manage_game_session` with `operation: "start_match"` and an explicit mode. For a fresh BOT or HOTSEAT_STEERED match, supply `scenario.seed` and both `scenario.player0` and `scenario.player1`. For each player specify `heroClass`, `hp`, `maxHp`, `mana`, `maxMana`, `handCardIds` and `deckCardIds`. Use the committed class UUID and include the custom hero and power IDs where applicable. Inspect the project and catalogue for real card IDs. Choose a requested random opponent now and include its full list. Split each 30-card deck into opening hand and remaining draw pile. Use empty arrays only for intentionally empty test zones. Give each setup a short distinctive `playLabel` describing what the player will test (for example, “Test Index Spark against Taunt”). To offer alternatives in one reply, call the tool once for each setup. The player starts their chosen match by clicking its label.
+## Assemble a complete match
 
-A returned `session.id` means the match started. The designer can now act on the battlefield in this reply. Do not take their turn, ask them to launch Unity, or start another match unless they request it. If state is needed later, call `inspect_state` with that session ID.
+1. Read [the full game example](references/full-game.json) with `skill_read`. It contains two complete 30-card premades, Quick Draw Outlaw and Tempo Witch. Copy the structure and replace the sides the designer wants to change.
+2. Use `inspect_project_and_catalogue` with `mode: "project_overview"` for draft keys and `mode: "search_catalogue"` for built-ins. For saved lists use `manage_collection_decks_and_invites` with `operation: "list_saved_content"`. Choose a random opponent before creating the button. If no premade is available, say so and build a legal opponent from verified cards. Name the actual opponent in `playLabel`.
+3. Set `scenario.player0` to the designer and `scenario.player1` to the opponent. For each custom class copy the committed CLASS card’s `heroClass` UUID, its `hero` into `heroCardId`, and the linked HERO card’s `heroPower` into `heroPowerCardId`. Use the same revision for all three. Built-in classes retain catalogue IDs such as COPPER. A palette sets appearance only.
+4. Build each list from collectible class and neutral spells, minions and weapons. Use one ID per copy. Keep heroes, powers, CLASS cards and generated tokens out of the deck. For a regular game shuffle each list once, place four cards in `handCardIds` and put the remaining 26 in `deckCardIds`. Check the combined counts. A requested opening card uses one of those four slots. Empty arrays intentionally create empty zones.
+5. The scenario starts on player 0’s turn with the specified hands already dealt. Set both players to 30 hp and maxHp, 0 armor, and player 0 to 1 mana and maxMana. Set player 1 to 0 mana and maxMana before their first turn. Supply an integer `scenario.seed` for engine randomness. To reproduce a test keep the same seed, revision, hands and deck order.
+6. Send the full payload in one call. If validation reports a missing field, correct the indicated player and resubmit. If an ID is unknown, check the saved project revision or catalogue. Announce the matchup only after the tool returns its Play button. Use a separate button for each alternative.
 
-### Stage 2: Sculpt the Exact Board Scenario (`touch_live_game` / `steer`)
-Use `manage_game_session` (`operation: "touch_live_game"` for live Unity WebGL matches, or `action: "steer"` for authoring sessions) to jump straight to the turn and board state being tested without grinding early turns:
-- `SET_PLAYER_RESOURCES` — Set exact `mana`, `maxMana`, `hp`, `maxHp`, and `armor` for `PLAYER_0` or `PLAYER_1`.
-- `DRAW_OR_INJECT_CARD` — Inject any project draft card or catalogue card directly into `HAND`, `BATTLEFIELD`, `DECK`, or `GRAVEYARD` (draft cards from the active project are registered dynamically into the live match catalogue).
-- `REMOVE_OR_DAMAGE_ENTITY` — Deal exact `damage` (testing survival/Enrage/`DamageReceivedTrigger`) or `destroy: true` (testing `Aftermath:` / `MinionDeathTrigger`).
-- `ADVANCE_TURN` — End the current turn cleanly so `TurnEndTrigger` / `TurnStartTrigger` and WebGL board updates fire immediately.
+## Set up a focused test
 
-### Stage 3: Save a Mid-Match Snapshot Before Rebalancing
-1. Call `manage_game_session` (`operation: "inspect"`) to verify current board entities, hand indices, and legal `actionIndex` options.
-2. Call `manage_game_session` (`operation: "save_snapshot"`, `label: "Pre-rebalance turn pivot"`) to checkpoint the exact `GameContext` state.
+Short lists are useful for testing a specific interaction. This position gives player 0 enough mana for Bang! and one card to draw. Moon Fox starts on the opponent’s board. Use `boardMinions` with objects containing `cardId` and optional `attack` or `hp` for damaged or buffed minions. Otherwise use `boardCardIds`. Specify only one board representation per player.
 
-### Stage 4: Rebalance Cards & Fork the Appropriate Snapshot Tier
-1. Edit card stats, mana costs, or `SpellDesc` effects with `patch_project_state` (`mode: "json_patch"` or `"in_slot_replace"`), then verify compilation via `validate_and_test_cards`.
-2. Call `manage_game_session` (`operation: "fork_snapshot"`, `snapshotId`, `tier`) choosing the right tier from `references/snapshot-tiers-and-steering.md`:
-   - **`PINNED`**: Replays against the original frozen revision (`baseRevisionId`) to reproduce a baseline bug.
-   - **`FAST_FORWARD`**: Re-hydrates existing in-play/in-hand cards against the new `headRevisionId` stats and rules text immediately at the saved turn!
-   - **`TRANSPLANT`**: Swaps old card keys for newly renamed/split replacement card keys (`cardReplacements`) inside the saved board/hand/deck state.
+```json
+{
+  "operation": "start_match",
+  "mode": "HOTSEAT_STEERED",
+  "playLabel": "Test Bang! against Moon Fox",
+  "scenario": {
+    "seed": 42,
+    "player0": {
+      "heroClass": "COPPER", "hp": 30, "maxHp": 30, "mana": 2, "maxMana": 2,
+      "handCardIds": ["spell_bang"], "deckCardIds": ["minion_doodles"]
+    },
+    "player1": {
+      "heroClass": "PEACH", "hp": 30, "maxHp": 30, "mana": 1, "maxMana": 1,
+      "handCardIds": [], "deckCardIds": ["spell_fire_ring"], "boardCardIds": ["minion_moon_fox"]
+    }
+  }
+}
+```
 
-### Stage 5: PvP Playtest Invite QR (Optional)
-1. Call `manage_collection_decks_and_invites` (`operation: "publish_project_cards"` -> `"create_or_update_deck"` -> `"create_match_invite_qr"`) to return a scannable PNG QR code and room URL for a human opponent on mobile or desktop.
+## Inspect or replay
 
-Use `search_workshop_artifacts` with kind Match or Snapshot to locate an earlier playtest. Pin the returned messageId, toolCallId and artifactId with `read_workshop_artifact(materialize:true)`. Open the returned /workspace/artifacts path for the engine replay (including its content version and RNG seed) and available server spans. An older replay can have no collected spans.
+After play begins, use `inspect_state` with the live session ID to verify heroes, resources, hand and deck sizes, active player and legal actions. Leave the designer’s turn to them unless they ask you to play. For steering, saving and replaying, read [snapshot tiers and steering](references/snapshot-tiers-and-steering.md).
+
+Use `search_workshop_artifacts` with kind Match or Snapshot to find prior playtests. Pass the returned messageId, toolCallId and artifactId to `read_workshop_artifact` with `materialize: true` to inspect the replay, content version, seed and available server spans.
