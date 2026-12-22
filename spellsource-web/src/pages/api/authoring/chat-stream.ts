@@ -25,6 +25,11 @@ export default async function chatStreamHandler(req: NextApiRequest, res: NextAp
     return;
   }
 
+  if (!(await gqlClient.canReadThread(threadId))) {
+    res.status(404).end();
+    return;
+  }
+
   const closed = new AbortController();
   res.on("close", () => closed.abort());
   const chunks = await followRun(gqlClient, threadId, messageId as string, closed.signal);

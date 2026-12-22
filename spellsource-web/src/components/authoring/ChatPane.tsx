@@ -42,7 +42,7 @@ import { toolActivity } from "../../lib/authoring-activity";
 import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { activeResponseStorage, chatErrorMessage, chatStreamUrl, stopResponse } from "../../lib/authoring-chat-connection";
 import { ArtworkResults } from "./ArtworkReply";
-import { ResponseOutcome, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
+import { ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
   type AuthoringMultimediaCallbacks,
@@ -445,7 +445,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
         `/api/authoring/stream-resume?threadId=${encodeURIComponent(
           props.threadId
         )}`,
-        { signal: controller.signal }
+        { signal: controller.signal, cache: "no-store" }
       );
       if (controller.signal.aborted) return;
       if (res.status === 404) {
@@ -601,11 +601,12 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
           activeResponse={activeResponse}
         >
           <ThreadPrimitive.Root className={studio.thread}>
-            <AutoScrollOnUserTurn />
+            <AutoScrollOnUserTurn scrollOnMount={Boolean(history.active)} />
             <ThreadPrimitive.Viewport data-workshop-viewport className={studio.viewport}>
               <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
 
               <FrameComposerBridge><ThreadPrimitive.Messages components={conversationMessageComponents} /></FrameComposerBridge>
+              <PendingResumedResponse activeResponse={activeResponse} />
               <ConnectionStatus activeResponse={activeResponse} />
               {widget}
             </ThreadPrimitive.Viewport>
@@ -622,13 +623,14 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
   activeResponse: ReturnType<typeof activeResponseStorage>
 }) {
   const aui = useAui();
-  const running = useAuiState(s => s.thread.isRunning);
+  const threadRunning = useAuiState(s => s.thread.isRunning);
   const text = useAuiState(s => s.composer.text);
   const files = useAuiState(s => s.composer.attachments.length);
   const [pending, setPending] = useState<Array<FollowUp & {messageId: string}>>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const activeId = React.useSyncExternalStore(activeResponse.subscribe!, activeResponse.getStreamId, () => null);
+  const running = threadRunning || Boolean(activeId);
   const version = useRef(0);
   const attempt = useRef<FollowUp | null>(null);
   const endpoint = "/api/authoring/chat-queue";
@@ -730,15 +732,44 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
         <button type="button" disabled={busy} title="Send after this turn (Ctrl+Enter)" onClick={() => void update("queue")}>Queue</button>
         <button type="button" disabled={busy} title="Send at the next tool boundary (Enter)" onClick={() => void update("steer")}>Steer</button>
       </div>}
-      <SendOrStop threadId={threadId} />
+      <SendOrStop threadId={threadId} activeId={activeId} activeResponse={activeResponse} />
     </div>
   </ComposerPrimitive.Root></ComposerPrimitive.AttachmentDropzone>;
 }
 
+/** Keeps the Thinking progress bar visible while a refreshed/revisited thread attaches to chat-stream. */
+export function PendingResumedResponse({
+  activeResponse,
+}: {
+  activeResponse: ReturnType<typeof activeResponseStorage>;
+}) {
+  const activeId = React.useSyncExternalStore(
+    activeResponse.subscribe!,
+    activeResponse.getStreamId,
+    () => null
+  );
+  const isRunning = useAuiState((s) => s.thread.isRunning);
+  const chat = useAISDKChat();
+  if (!activeId || isRunning || chat?.error) return null;
+  return (
+    <div className={studio.assistantMessage} data-testid="pending-resumed-response">
+      <StepsView parts={[]} timings={[]} live />
+    </div>
+  );
+}
+
 /** A response belongs to the server, so stopping it here stops it in every tab. */
-function SendOrStop({threadId}: {threadId: string}) {
+function SendOrStop({
+  threadId,
+  activeId,
+  activeResponse,
+}: {
+  threadId: string;
+  activeId: string | null;
+  activeResponse: ReturnType<typeof activeResponseStorage>;
+}) {
   const aui = useAui();
-  const running = useAuiState(state => state.thread.isRunning);
+  const running = useAuiState(state => state.thread.isRunning) || Boolean(activeId);
   const [stopping, setStopping] = useState(false);
   useEffect(() => { if (!running) setStopping(false); }, [running]);
   if (!running) return <ComposerPrimitive.Send className={navigation.send} aria-label="Send message" title="Send message"><FiArrowUp /></ComposerPrimitive.Send>;
@@ -746,7 +777,10 @@ function SendOrStop({threadId}: {threadId: string}) {
     onClick={async () => {
       setStopping(true);
       // The server ends the stream after it saves the partial answer.
-      if (!(await stopResponse(threadId).catch(() => false))) aui.thread().cancelRun();
+      if (!(await stopResponse(threadId).catch(() => false))) {
+        activeResponse.clear();
+        aui.thread().cancelRun();
+      }
     }}><FiSquare fill="currentColor" size={12} /></button>;
 }
 
@@ -792,7 +826,7 @@ export function scrollWorkshopViewportToBottom(behavior: ScrollBehavior = "smoot
   }
 }
 
-function AutoScrollOnUserTurn() {
+function AutoScrollOnUserTurn({ scrollOnMount = false }: { scrollOnMount?: boolean }) {
   const lastUserId = useAuiState((s) => {
     const msgs = s.thread?.messages;
     if (!msgs) return "";
@@ -805,13 +839,14 @@ function AutoScrollOnUserTurn() {
   useEffect(() => {
     if (initialRef.current === null) {
       initialRef.current = lastUserId;
+      if (scrollOnMount) scrollWorkshopViewportToBottom("auto");
       return;
     }
     if (lastUserId && lastUserId !== initialRef.current) {
       initialRef.current = lastUserId;
       scrollWorkshopViewportToBottom("smooth");
     }
-  }, [lastUserId]);
+  }, [lastUserId, scrollOnMount]);
   return null;
 }
 
@@ -862,7 +897,7 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent() {
                   result={part.result}
                   status={toolStatus}
                 />
-                <ToolElapsed toolCallId={part.toolCallId} />
+                <ToolElapsed toolCallId={part.toolCallId} active={part.result === undefined && !part.isError} />
               </React.Fragment>
             );
           }

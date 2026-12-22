@@ -110,29 +110,48 @@ function ToolStep({part, live}: {part: ToolPart; live: boolean}) {
   </div>;
 }
 
+function isThinkingPart(part: ThreadAssistantMessagePart | undefined): boolean {
+  if (!part) return false;
+  if (part.type === "reasoning") return true;
+  return (
+    part.type === "tool-call" &&
+    Boolean(toolActivity(part.toolName, part.args as Record<string, unknown> | undefined))
+  );
+}
+
 export const ThinkingSteps = React.memo(function ThinkingSteps({indices}: {indices: readonly number[]}) {
   const content = useAuiState(state => state.message.content);
   const activity = useMessageMetadata()?.activity;
   const running = useMessageRunning();
+  const hasRunningStep = indices.some(index => {
+    const part = content[index];
+    return part?.type === "tool-call" && part.result === undefined && !part.isError;
+  });
   return <StepsView parts={indices.map(index => content[index] as ThreadAssistantMessagePart)}
     timings={indices.map(index => partTiming(content, index, activity))}
-    live={running && indices.at(-1) === content.length - 1}/>;
+    live={running && (indices.at(-1) === content.length - 1 || hasRunningStep)}/>;
 });
 
-/** Shown before the first part, and between a visible reply and the next one. */
+/** Shown before the first part, and whenever the response is still running without a live thinking or tool bar. */
 export function WaitingForResponse() {
   const waiting = useAuiState(state => {
     if (state.message.status?.type !== "running") return false;
-    const last = state.message.content.at(-1);
-    return !last || (last.type === "tool-call" && last.result !== undefined && !toolActivity(last.toolName));
+    const content = state.message.content as readonly ThreadAssistantMessagePart[];
+    const last = content.at(-1);
+    if (!last) return true;
+    if (isThinkingPart(last)) return false;
+    const hasRunningTool = content.some(
+      part => part.type === "tool-call" && part.result === undefined && !part.isError
+    );
+    return !hasRunningTool;
   });
   return waiting ? <StepsView parts={[]} timings={[]} live/> : null;
 }
 
-export function ElapsedView({timing, now}: {timing: ActivityTiming; now: number}) {
+export function ElapsedView({timing, now, immediate = false}: {timing: ActivityTiming; now: number; immediate?: boolean}) {
   const elapsed = timing.startedAt ? Math.max(0, now - timing.startedAt) : 0;
   const {progress} = timing;
-  if (elapsed < 800 && !progress) return null;
+  if (!immediate && elapsed < 800 && !progress) return null;
   const segments = progress ? progressLabels(progress) : [];
   const duration = elapsed >= 5000 ? durationLabel(elapsed) : undefined;
   const drawingSteps = progress?.stage === "drawing" && progress.steps ? progress.steps : undefined;
@@ -173,16 +192,17 @@ export function ElapsedView({timing, now}: {timing: ActivityTiming; now: number}
 }
 
 /** How long a visible tool has been running. Image requests can wait for a free GPU. */
-export function ToolElapsed({toolCallId}: {toolCallId: string}) {
+export function ToolElapsed({toolCallId, active}: {toolCallId: string; active?: boolean}) {
   const timing = useMessageMetadata()?.activity?.[toolCallId];
-  const running = useMessageRunning() && !timing?.finishedAt;
+  const running = useMessageRunning() && (active ?? !timing?.finishedAt) && !timing?.finishedAt;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [running]);
-  return running && timing ? <ElapsedView timing={timing} now={now}/> : null;
+  if (!running) return null;
+  return <ElapsedView timing={timing ?? {}} now={now} immediate={Boolean(active)}/>;
 }
 
 const outcomes = {

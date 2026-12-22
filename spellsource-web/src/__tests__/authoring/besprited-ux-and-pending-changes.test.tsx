@@ -39,9 +39,12 @@ import {
   BespritedWorkspaceProvider,
 } from "../../components/authoring/BespritedArtwork";
 import {
+  PendingResumedResponse,
   WORKSHOP_COMPOSER_PLACEHOLDER,
   scrollWorkshopViewportToBottom,
 } from "../../components/authoring/ChatPane";
+import { activeResponseStorage } from "../../lib/authoring-chat-connection";
+import { ToolElapsed, WaitingForResponse } from "../../components/authoring/ThinkingSteps";
 import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { toolActivity } from "../../lib/authoring-activity";
 import PendingChangesSidebar from "../../components/authoring/PendingChangesSidebar";
@@ -1491,5 +1494,81 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     expect(rewriteSandboxArtifactUrl("sandbox:/workspace/artifacts/../secret.png")).toBe(
       "sandbox:/workspace/artifacts/../secret.png"
     );
+  });
+
+  test("PendingResumedResponse, WaitingForResponse, and ToolElapsed keep thinking/progress bars visible across refresh and mid-turn states", async () => {
+    try {
+      // 1. Before SSE attaches after refresh, PendingResumedResponse renders Thinking + progressbar immediately.
+      const storage = activeResponseStorage("msg-resumed-1");
+      mockAuiStateOverride = {
+        thread: { isRunning: false, messages: [] },
+        composer: { text: "", attachments: [] },
+        message: { id: "", isLast: true, content: [], status: { type: "complete" } },
+      };
+      await act(async () => {
+        root.render(<PendingResumedResponse activeResponse={storage} />);
+      });
+      expect(container.querySelector('[data-testid="pending-resumed-response"]')).toBeTruthy();
+      expect(container.querySelector('[role="progressbar"]')).toBeTruthy();
+      expect(container.textContent).toContain("Thinking");
+
+      // Once the stream clears or transitions to running, PendingResumedResponse hides seamlessly.
+      await act(async () => {
+        storage.clear();
+      });
+      expect(container.querySelector('[data-testid="pending-resumed-response"]')).toBeNull();
+
+      // 2. While running after streamed commentary text (no active tool), WaitingForResponse keeps the progressbar visible.
+      mockAuiStateOverride = {
+        thread: { isRunning: true, messages: [] },
+        composer: { text: "", attachments: [] },
+        message: {
+          id: "msg-running-text",
+          isLast: true,
+          status: { type: "running" },
+          content: [
+            { type: "reasoning", text: "**Planning**" },
+            { type: "text", text: "Checking the card definition next..." },
+          ],
+        },
+      };
+      await act(async () => {
+        root.render(<WaitingForResponse />);
+      });
+      expect(container.querySelector('[role="progressbar"]')).toBeTruthy();
+      expect(container.textContent).toContain("Thinking");
+
+      // 3. When a visible tool is running, WaitingForResponse yields to ToolElapsed, which shows immediately without an 800ms blank gap.
+      mockAuiStateOverride = {
+        thread: { isRunning: true, messages: [] },
+        composer: { text: "", attachments: [] },
+        message: {
+          id: "msg-running-tool",
+          isLast: true,
+          status: { type: "running" },
+          metadata: { custom: { activity: { "tc-visible": { startedAt: Date.now() + 5000 } } } },
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "tc-visible",
+              toolName: "upsert_cards",
+              args: {},
+              result: undefined,
+            },
+          ],
+        },
+      };
+      await act(async () => {
+        root.render(
+          <>
+            <ToolElapsed toolCallId="tc-visible" active />
+            <WaitingForResponse />
+          </>
+        );
+      });
+      expect(container.querySelectorAll('[role="progressbar"]').length).toBe(1);
+    } finally {
+      mockAuiStateOverride = null;
+    }
   });
 });

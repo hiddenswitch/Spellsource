@@ -154,10 +154,11 @@ export default async function authoringChatHandler(
       return readWorkshopArtifact(gqlClient, userSub, parsed.data);
     });
     const lastUserMessage = attachments.saved.at(-1);
+    let savedUserMessageId: string | undefined;
     if (lastUserMessage && lastUserMessage.role === "user") {
-      const savedId = authoringMessageId(thread.id, lastUserMessage.id);
+      savedUserMessageId = authoringMessageId(thread.id, lastUserMessage.id);
       await gqlClient.upsertChatMessage({
-        id: savedId,
+        id: savedUserMessageId,
         threadId: thread.id,
         projectId,
         authorSub: userSub,
@@ -166,8 +167,6 @@ export default async function authoringChatHandler(
         status: "COMPLETE",
         createdAt: new Date().toISOString(),
       });
-      await nameNewConversation(gqlClient, thread, savedId, lastUserMessage, userSub)
-        .catch(error => console.warn("Could not name the conversation:", error));
     }
 
     assistantRow = {
@@ -181,6 +180,11 @@ export default async function authoringChatHandler(
       createdAt: new Date().toISOString(),
     };
     await gqlClient.upsertChatMessage(assistantRow);
+    const namingConversation =
+      lastUserMessage && lastUserMessage.role === "user" && savedUserMessageId
+        ? nameNewConversation(gqlClient, thread, savedUserMessageId, lastUserMessage, userSub)
+            .catch(error => console.warn("Could not name the conversation:", error))
+        : Promise.resolve();
 
     const registry = getAuthoringModelRegistry();
     const { choice, model } = registry.resolveModel();
@@ -398,6 +402,7 @@ export default async function authoringChatHandler(
       throw startErr;
     }
 
+    await namingConversation;
     res.setHeader("X-Spellsource-Agent-Engine", "mastra");
     res.setHeader("X-Spellsource-Thread-Id", thread.id);
     res.setHeader("X-Spellsource-Message-Id", assistantMessageId);

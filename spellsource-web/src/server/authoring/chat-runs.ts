@@ -322,9 +322,20 @@ export class ChatRun {
   /** Every chunk so far, then each new one until the response ends. */
   async *read(signal?: AbortSignal): AsyncGenerator<UIMessageChunk> {
     const gone = new Promise<void>(resolve => signal?.addEventListener("abort", () => resolve(), { once: true }));
+    let sentStart = false;
+    // Flush an initial start chunk immediately when the run is still warming up so
+    // reconnecting browsers transition into streaming state without blocking for the first token.
+    if (this.chunks.length === 0 && !this.finished && !signal?.aborted) {
+      sentStart = true;
+      yield { type: "start", messageId: this.messageId };
+    }
     for (let index = 0; !signal?.aborted;) {
       if (index < this.chunks.length) {
         const chunk = this.chunks[index++];
+        if (chunk.type === "start") {
+          if (sentStart) continue;
+          sentStart = true;
+        }
         yield chunk;
         if (chunk.type === "finish") return;
       } else if (this.finished) return;
@@ -408,26 +419,36 @@ export interface ActiveChat {
   finishedToolCallIds: string[];
 }
 
+async function activeChatInfo(client: Reader, threadId: string, messageId: string): Promise<ActiveChat> {
+  const run = runs.get(threadId);
+  const chunks = run?.messageId === messageId ? run.chunks : (await savedChunks(client, threadId, messageId)).chunks;
+  return {
+    messageId,
+    finishedToolCallIds: chunks.flatMap(chunk => chunk.type === "tool-output-available" ? [chunk.toolCallId] : []),
+  };
+}
+
 /** Saved messages, plus the response a browser should attach to. The caller must have checked access. */
 export async function loadConversation(client: Reader, threadId: string, rows: AuthoringChatMessageRecord[]):
   Promise<{ messages: AuthoringChatMessageRecord[]; active: ActiveChat | null }> {
-  const activeId = rows.some(row => row.status === "STREAMING") ? await activeMessageId(threadId) : null;
+  const activeId = await activeMessageId(threadId);
   const messages: AuthoringChatMessageRecord[] = [];
   let active: ActiveChat | null = null;
+  let sawActiveRow = false;
   for (const row of rows) {
+    if (row.id === activeId) sawActiveRow = true;
     if (row.status !== "STREAMING") messages.push(row);
     else if (row.id === activeId) {
-      const run = runs.get(threadId);
-      const chunks = run?.messageId === row.id ? run.chunks : (await savedChunks(client, threadId, row.id)).chunks;
-      active = {
-        messageId: row.id,
-        finishedToolCallIds: chunks.flatMap(chunk => chunk.type === "tool-output-available" ? [chunk.toolCallId] : []),
-      };
+      active = await activeChatInfo(client, threadId, row.id);
     } else {
       // The run may have saved itself between reading the rows and checking for it.
       const latest = (await client.getThreadMessages(threadId)).find(message => message.id === row.id);
       if (latest) messages.push(latest.status === "STREAMING" ? await saveInterrupted(client, latest) : latest);
     }
+  }
+  // A refresh can land after ChatRun.claim() but before the STREAMING row is committed to Postgres.
+  if (activeId && !sawActiveRow) {
+    active = await activeChatInfo(client, threadId, activeId);
   }
   return { messages, active };
 }
@@ -435,24 +456,39 @@ export async function loadConversation(client: Reader, threadId: string, rows: A
 /** Replays a response from its start and follows it to its end, or returns null when it does not exist. */
 export async function followRun(client: Reader, threadId: string, messageId: string, signal?: AbortSignal):
   Promise<AsyncGenerator<UIMessageChunk> | null> {
-  const row = (await client.getThreadMessages(threadId)).find(message => message.id === messageId);
-  if (!row || row.role !== "assistant") return null;
   const run = runs.get(threadId);
   if (run?.messageId === messageId) return run.read(signal);
-  return followSaved(client, threadId, messageId, signal);
+  const row = (await client.getThreadMessages(threadId)).find(message => message.id === messageId);
+  if (row) {
+    if (row.role !== "assistant") return null;
+    return followSaved(client, threadId, messageId, signal);
+  }
+  if ((await activeMessageId(threadId)) === messageId) {
+    return followSaved(client, threadId, messageId, signal);
+  }
+  return null;
 }
 
 async function* followSaved(client: Reader, threadId: string, messageId: string, signal?: AbortSignal): AsyncGenerator<UIMessageChunk> {
   let afterSeq = 0;
   const openClosers = new Map<string, UIMessageChunk>();
   let sawOutcome = false;
+  let sentStart = false;
   while (!signal?.aborted) {
     const row = (await client.getThreadMessages(threadId)).find(message => message.id === messageId);
-    const ended = !row || row.status !== "STREAMING" || (await activeMessageId(threadId)) !== messageId;
+    const active = await activeMessageId(threadId);
+    const ended = (row ? row.status !== "STREAMING" : false) || active !== messageId;
     const { chunks, lastSeq } = await savedChunks(client, threadId, messageId, afterSeq);
     afterSeq = lastSeq;
+    if (!ended && chunks.length === 0 && !sentStart) {
+      sentStart = true;
+      yield { type: "start", messageId };
+    }
     for (const chunk of chunks) {
-      if (chunk.type === "text-start") openClosers.set("text:" + chunk.id, { type: "text-end", id: chunk.id });
+      if (chunk.type === "start") {
+        if (sentStart) continue;
+        sentStart = true;
+      } else if (chunk.type === "text-start") openClosers.set("text:" + chunk.id, { type: "text-end", id: chunk.id });
       else if (chunk.type === "text-end") openClosers.delete("text:" + chunk.id);
       else if (chunk.type === "reasoning-start") openClosers.set("reasoning:" + chunk.id, { type: "reasoning-end", id: chunk.id });
       else if (chunk.type === "reasoning-end") openClosers.delete("reasoning:" + chunk.id);

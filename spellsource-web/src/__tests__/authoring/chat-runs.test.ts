@@ -207,3 +207,36 @@ test("progress retries only missing events after a partially acknowledged write"
   expect(chat.events.map(event => event.chunkJson)).toEqual(answer);
   await run.finish();
 });
+
+test("reconnecting immediately after claim yields an immediate start chunk and detects active runs before the DB row lands", async () => {
+  const chat = conversation(), agent = source();
+  // Simulate a refresh after ChatRun.claim() but before the STREAMING row is inserted into Postgres.
+  chat.rows.delete(chat.messageId);
+  const run = await ChatRun.claim(chat.options);
+
+  const loaded = await loadConversation(chat.client, chat.threadId, []);
+  expect(loaded.messages).toEqual([]);
+  expect(loaded.active).toEqual({ messageId: chat.messageId, finishedToolCallIds: [] });
+
+  const stream = await followRun(chat.client, chat.threadId, chat.messageId);
+  expect(stream).not.toBeNull();
+
+  // First chunk arrives immediately even though the agent has not emitted a single token yet.
+  const first = await stream!.next();
+  expect(first.done).toBe(false);
+  expect(first.value).toEqual({ type: "start", messageId: chat.messageId });
+
+  // Once the agent begins streaming (including its own start chunk), no duplicate start chunk is emitted.
+  chat.rows.set(chat.messageId, chat.row);
+  const done = complete(chat, run, agent.stream);
+  agent.send(...thought, ...answer, { type: "finish" });
+  agent.end();
+
+  const rest: UIMessageChunk[] = [];
+  for await (const chunk of stream!) rest.push(chunk);
+  expect(await done).toBe("COMPLETE");
+  expect(rest.filter(c => c.type === "start")).toHaveLength(0);
+  expect(rest.some(c => c.type === "reasoning-start")).toBe(true);
+  expect(rest.some(c => c.type === "text-delta" && c.delta === "Here it is.")).toBe(true);
+  expect(rest.at(-1)?.type).toBe("finish");
+});
