@@ -1244,6 +1244,9 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     // Badge label renders inside the action reply tray (not above the image)
     const actionsTray = container.querySelector('[class*="actions"]');
     expect(actionsTray?.textContent).toContain("D1");
+    const renderedImg = container.querySelector("img");
+    expect(renderedImg?.getAttribute("loading")).toBe("lazy");
+    expect(renderedImg?.getAttribute("decoding")).toBe("async");
   });
 
   test("BespritedWorkspaceProvider allows clicking between tabs without forcing the latest tab back", async () => {

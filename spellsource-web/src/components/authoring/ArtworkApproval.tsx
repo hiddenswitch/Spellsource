@@ -137,20 +137,24 @@ function ApprovalThumb({
       onFocus={(e) => showPreview(e.currentTarget)}
       onBlur={onLeave}
     >
-      <img src={url} alt={alt} className={studio.artworkThumbImg} />
+      <img src={url} alt={alt} loading="lazy" decoding="async" className={studio.artworkThumbImg} />
     </span>
   );
 }
 
-/** Give the designer an explicit alternative to answering a confirmation
- * question in prose. The server verifies the tool ID and the whole change. */
-export function ArtworkApproval() {
+/** Outer gate prevents historical messages from subscribing to `thread.messages` during streaming. */
+export const ArtworkApproval = React.memo(function ArtworkApproval() {
+  const current = useAuiState(s => s.message.isLast && !s.thread.isRunning &&
+    !(s.message.metadata?.custom as AuthoringMessageMetadata | undefined)?.outcome);
+  if (!current) return null;
+  return <ArtworkApprovalContent />;
+});
+
+function ArtworkApprovalContent() {
   const session = useArtReview();
   const currentCards = useContext(CurrentCards);
   const aui = useAui();
   const [hovered, setHovered] = useState<HoverZoomState | null>(null);
-  const current = useAuiState(s => s.message.isLast && !s.thread.isRunning &&
-    !(s.message.metadata?.custom as AuthoringMessageMetadata | undefined)?.outcome);
   const content = useAuiState(s => s.message.content);
   const threadMessages = useAuiState(s => s.thread.messages);
 
@@ -187,7 +191,6 @@ export function ArtworkApproval() {
     return {badgeUrls: badges, hashUrls: hashes};
   }, [threadMessages]);
 
-  if (!current) return null;
   const parts = content.slice(content.findLastIndex(part => part.type === "data" && part.name === "followUp") + 1);
   const proposals = parts.flatMap(part => {
     if (part.type !== "tool-call" || part.isError) return [];

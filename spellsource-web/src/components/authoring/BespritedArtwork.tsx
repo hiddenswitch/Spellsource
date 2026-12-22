@@ -676,12 +676,13 @@ export function BespritedWorkspaceProvider({
   const [preview8xUrl, setPreview8xUrl] = useState<string | null>(null);
   const [portalViewportEl, setPortalViewportEl] = useState<HTMLElement | null>(null);
   const [viewportResolved, setViewportResolved] = useState(false);
-  const [portalHeight, setPortalHeight] = useState(340);
+  const [portalHeight] = useState(340);
   const [portalFullscreen, setPortalFullscreen] = useState(false);
-  const [overlayCoords, setOverlayCoords] = useState<{
+  const lastOverlayLayoutRef = useRef<{
     top: number;
     left: number;
     width: number;
+    height: number;
   } | null>(null);
   const workspaceHandleRef = useRef<
     Awaited<ReturnType<typeof connectSharedWorkspaceIframe>> | null
@@ -988,7 +989,7 @@ export function BespritedWorkspaceProvider({
     }
   }, [activeSlot?.hostEl, portalViewportEl, viewportResolved]);
 
-  // Keep the single persistent overlay aligned pixel-for-pixel over activeSlot.hostEl in scroll-content coordinates!
+  // Keep the single persistent overlay aligned pixel-for-pixel over activeSlot.hostEl via direct GPU transform (zero React re-renders during scroll or streaming).
   useLayoutEffect(() => {
     const slotEl = activeSlot?.hostEl;
     const vp = portalViewportEl;
@@ -998,28 +999,34 @@ export function BespritedWorkspaceProvider({
     const syncPositionAndHeight = () => {
       rafId = 0;
       if (!slotEl.isConnected || !vp.isConnected) return;
+      const overlayEl = overlayHostRef.current;
+      if (!overlayEl || portalFullscreen) return;
+
       const slotRect = slotEl.getBoundingClientRect();
       const vpRect = vp.getBoundingClientRect();
       const top = Math.round(slotRect.top - vpRect.top + vp.scrollTop);
       const left = Math.round(slotRect.left - vpRect.left + vp.scrollLeft);
       const width = Math.round(slotRect.width);
-      setOverlayCoords((prev) =>
-        prev && prev.top === top && prev.left === left && prev.width === width
-          ? prev
-          : { top, left, width }
-      );
-      const overlayEl = overlayHostRef.current;
-      if (overlayEl && !portalFullscreen) {
-        const measured = Math.ceil(overlayEl.getBoundingClientRect().height);
-        if (measured > 40) {
-          setPortalHeight((prev) => (Math.abs(prev - measured) >= 2 ? measured : prev));
-        }
+      const measured = Math.ceil(overlayEl.getBoundingClientRect().height);
+
+      const prev = lastOverlayLayoutRef.current;
+      if (!prev || prev.top !== top || prev.left !== left) {
+        overlayEl.style.transform = `translate3d(${left}px, ${top}px, 0)`;
       }
+      if (!prev || prev.width !== width) {
+        overlayEl.style.width = `${width}px`;
+      }
+      const nextHeight = measured > 40 ? measured : prev?.height ?? portalHeight;
+      if (measured > 40 && (!prev || Math.abs(prev.height - measured) >= 2)) {
+        slotEl.style.minHeight = `${measured}px`;
+      }
+      lastOverlayLayoutRef.current = { top, left, width, height: nextHeight };
     };
     const scheduleSync = () => {
       if (!rafId) rafId = requestAnimationFrame(syncPositionAndHeight);
     };
 
+    lastOverlayLayoutRef.current = null;
     syncPositionAndHeight();
 
     let resizeObserver: ResizeObserver | undefined;
@@ -1032,16 +1039,24 @@ export function BespritedWorkspaceProvider({
     let mutationObserver: MutationObserver | undefined;
     if (typeof MutationObserver === "function") {
       mutationObserver = new MutationObserver(scheduleSync);
-      mutationObserver.observe(vp, { childList: true, subtree: true, characterData: true });
+      // Watch only direct message additions/removals on the viewport (never subtree/characterData).
+      mutationObserver.observe(vp, { childList: true, subtree: false });
     }
-    window.addEventListener("resize", scheduleSync);
+    const onImageLoad = (event: Event) => {
+      if ((event.target as HTMLElement | null)?.tagName === "IMG") scheduleSync();
+    };
+    vp.addEventListener("load", onImageLoad, true);
+    vp.addEventListener("contentvisibilityautostatechange", scheduleSync, true);
+    window.addEventListener("resize", scheduleSync, { passive: true });
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
+      vp.removeEventListener("load", onImageLoad, true);
+      vp.removeEventListener("contentvisibilityautostatechange", scheduleSync, true);
       window.removeEventListener("resize", scheduleSync);
     };
-  }, [activeSlot?.hostEl, portalViewportEl, portalFullscreen, chrome, workspaceConnected]);
+  }, [activeSlot?.hostEl, portalViewportEl, portalFullscreen, chrome, workspaceConnected, portalHeight]);
 
   useEffect(
     () => () => {
@@ -1332,17 +1347,7 @@ export function BespritedWorkspaceProvider({
               data-testid="besprited-workspace-overlay"
               data-active-slot={activeSlot?.slotId ?? ""}
               data-fullscreen={portalFullscreen ? "true" : "false"}
-              style={
-                hiddenWhileNoSlot
-                  ? { display: "none" }
-                  : overlayCoords
-                  ? {
-                      top: `${overlayCoords.top}px`,
-                      left: `${overlayCoords.left}px`,
-                      width: `${overlayCoords.width}px`,
-                    }
-                  : undefined
-              }
+              style={hiddenWhileNoSlot ? { display: "none" } : undefined}
             >
               {workspaceNode}
             </div>,
@@ -1530,7 +1535,7 @@ function WorkspacePortalContent({
         <div className={artworkStyles.workspaceShell} data-chrome={chrome}>
           {!workspaceConnected && (
             <div className={artworkStyles.workspaceStandby} data-testid="besprited-workspace-standby">
-              {preview8xUrl && <img src={preview8xUrl} alt={artifactTitle} />}
+              {preview8xUrl && <img src={preview8xUrl} alt={artifactTitle} loading="lazy" decoding="async" />}
             </div>
           )}
           <iframe
@@ -2254,7 +2259,7 @@ export function BespritedSharedWidget({
       <div className={artworkStyles.workspaceShell} data-chrome={chrome}>
         {!online && !standalone && (
           <div className={artworkStyles.workspaceStandby}>
-            {grant?.preview8xDataUrl && <img src={grant.preview8xDataUrl} alt={title} />}
+            {grant?.preview8xDataUrl && <img src={grant.preview8xDataUrl} alt={title} loading="lazy" decoding="async" />}
           </div>
         )}
         <iframe

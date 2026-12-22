@@ -793,13 +793,14 @@ export function scrollWorkshopViewportToBottom(behavior: ScrollBehavior = "smoot
 }
 
 function AutoScrollOnUserTurn() {
-  const messages = useAuiState((s) => s.thread?.messages ?? []);
-  const lastUserId = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i]?.role === "user") return messages[i]?.id ?? String(i);
+  const lastUserId = useAuiState((s) => {
+    const msgs = s.thread?.messages;
+    if (!msgs) return "";
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i]?.role === "user") return msgs[i]?.id ?? String(i);
     }
     return "";
-  }, [messages]);
+  });
   const initialRef = useRef<string | null>(null);
   useEffect(() => {
     if (initialRef.current === null) {
@@ -813,7 +814,8 @@ function AutoScrollOnUserTurn() {
   }, [lastUserId]);
   return null;
 }
-function AssistantMessageContent() {
+
+const AssistantMessageContent = React.memo(function AssistantMessageContent() {
   const content = useAuiState(state => state.message.content);
   const blocks = useMemo(
     () =>
@@ -870,12 +872,14 @@ function AssistantMessageContent() {
       })}
     </>
   );
-}
+});
 
-function AssistantText({text}: {text: string}) {
-  const content = useAuiState(state => state.message.content);
-  const images = useMemo(() => {
-    const partsJson = content.filter(part=>part.type === "tool-call" && part.result !== undefined);
+const AssistantText = React.memo(function AssistantText({text}: {text: string}) {
+  const imagesKey = useAuiState((state) => {
+    const partsJson = state.message.content.filter(
+      (part) => part.type === "tool-call" && part.result !== undefined
+    );
+    if (!partsJson.length) return "";
     const urls = new Set<string>(
       messageArtifacts({projectId:"",threadId:"",partsJson}).flatMap(item =>
         item.kind === "Artwork" && item.thumbnail ? [item.thumbnail] : [])
@@ -906,46 +910,38 @@ function AssistantText({text}: {text: string}) {
         }
       }
     }
-    return [...urls];
-  }, [content]);
+    return [...urls].join("\n");
+  });
+  const images = useMemo(() => (imagesKey ? imagesKey.split("\n") : []), [imagesKey]);
   return <ConversationMarkdown text={text} displayedImages={images}/>;
-}
+});
 
-const conversationMessageComponents = {
-  UserMessage: () => (
-    <MessagePrimitive.Root data-message-id={useAuiState(s=>s.message.id)}
-      style={{
-        alignSelf: "flex-end",
-        maxWidth: "88%",
-        background: "#36383b",
-        padding: "8px 12px",
-        borderRadius: "10px 10px 2px 10px",
-        fontSize: 15,
-      }}
-    >
+const UserMessageView = React.memo(function UserMessageView() {
+  const id = useAuiState(s => s.message.id);
+  return (
+    <MessagePrimitive.Root data-message-id={id} className={studio.userMessage}>
       <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
       <MessagePrimitive.Parts components={{data:{by_name:{artifactReference: ({data}) => isArtifactReference(data)
         ? <span aria-label={`Referenced ${data.kind} ${data.title}`} className={studio.sentAttachment}>{data.title}</span> : null}}}} />
     </MessagePrimitive.Root>
-  ),
-  AssistantMessage: () => (
-    <MessagePrimitive.Root data-message-id={useAuiState(s=>s.message.id)}
-      style={{
-        alignSelf: "stretch",
-        minWidth: 0,
-        background: "transparent",
-        border: "none",
-        padding: "10px 12px",
-        borderRadius: "10px 10px 10px 2px",
-        fontSize: 15,
-      }}
-    >
+  );
+});
+
+const AssistantMessageView = React.memo(function AssistantMessageView() {
+  const id = useAuiState(s => s.message.id);
+  return (
+    <MessagePrimitive.Root data-message-id={id} className={studio.assistantMessage}>
       <AssistantMessageContent />
       <ArtworkApproval />
       <WaitingForResponse />
       <ResponseOutcome />
     </MessagePrimitive.Root>
-  ),
+  );
+});
+
+const conversationMessageComponents = {
+  UserMessage: UserMessageView,
+  AssistantMessage: AssistantMessageView,
 };
 
 export default ChatPane;

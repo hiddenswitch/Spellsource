@@ -110,14 +110,14 @@ function ToolStep({part, live}: {part: ToolPart; live: boolean}) {
   </div>;
 }
 
-export function ThinkingSteps({indices}: {indices: readonly number[]}) {
+export const ThinkingSteps = React.memo(function ThinkingSteps({indices}: {indices: readonly number[]}) {
   const content = useAuiState(state => state.message.content);
   const activity = useMessageMetadata()?.activity;
   const running = useMessageRunning();
   return <StepsView parts={indices.map(index => content[index] as ThreadAssistantMessagePart)}
     timings={indices.map(index => partTiming(content, index, activity))}
     live={running && indices.at(-1) === content.length - 1}/>;
-}
+});
 
 /** Shown before the first part, and between a visible reply and the next one. */
 export function WaitingForResponse() {

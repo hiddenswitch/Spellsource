@@ -30,6 +30,36 @@
   position: relative;
   flex: 1; min-height: 0; width: 100%; overflow: auto; display: flex; flex-direction: column;
   gap: 18px; padding: 30px max(20px, calc((100% - 760px) / 2));
+  overflow-anchor: auto;
+  overscroll-behavior: contain;
+  contain: layout style;
+  will-change: scroll-position;
+}
+.userMessage {
+  align-self: flex-end;
+  max-width: 88%;
+  background: #36383b;
+  padding: 8px 12px;
+  border-radius: 10px 10px 2px 10px;
+  font-size: 15px;
+  content-visibility: auto;
+  contain: layout style;
+  contain-intrinsic-size: auto 72px;
+}
+.assistantMessage {
+  align-self: stretch;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 10px 12px;
+  border-radius: 10px 10px 10px 2px;
+  font-size: 15px;
+  content-visibility: auto;
+  contain: layout style;
+  contain-intrinsic-size: auto 240px;
+}
+.assistantMessage:has([data-slot-active="true"]) {
+  content-visibility: visible;
 }
 .viewport h1, .welcome h1 {
   margin: 0; padding: 0; text-align: center; color: var(--text-light);

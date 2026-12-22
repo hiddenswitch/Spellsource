@@ -21,7 +21,7 @@ export interface ArtworkReplyItem {
   painted?: boolean;
 }
 
-export function ArtworkReply({
+export const ArtworkReply = React.memo(function ArtworkReply({
   src,
   prompt,
   alt,
@@ -65,6 +65,8 @@ export function ArtworkReply({
       <img
         src={src}
         alt={alt}
+        loading="lazy"
+        decoding="async"
         className={painted ? styles.painting : styles.image}
         style={
           !painted && intrinsic?.src === src
@@ -123,12 +125,12 @@ export function ArtworkReply({
       {error && <p role="alert">{error}</p>}
     </figure>
   );
-}
+});
 
 const ARTWORK_GRID_THRESHOLD = 3;
 const ARTWORK_PAGE_SIZE = 8;
 
-export function ArtworkResults({
+export const ArtworkResults = React.memo(function ArtworkResults({
   items,
   pageSize = ARTWORK_PAGE_SIZE,
 }: {
@@ -227,4 +229,4 @@ export function ArtworkResults({
       </div>
     </div>
   );
-}
+});
