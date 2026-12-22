@@ -58,6 +58,12 @@ export function userUploadStore(userSub: string, accessToken: string) {
       }
       const name = objectName(fileName, content, suffix);
       await client.send(new PutObjectCommand({Bucket: bucket, Key: home + "uploads/" + name, Body: content, ContentType: mediaType}));
+      if (mediaType.startsWith("image/")) {
+        const hash = name.slice(0, 64).toLowerCase();
+        await client
+          .send(new PutObjectCommand({Bucket: bucket, Key: home + "uploads/by-hash/" + hash, Body: content, ContentType: mediaType}))
+          .catch(() => undefined);
+      }
       return {name, mediaType};
     },
     async putArtifact(fileName: string, bytes: Buffer, mediaType: string) {
@@ -119,6 +125,13 @@ export function userUploadStore(userSub: string, accessToken: string) {
       const result = await client.send(new GetObjectCommand({Bucket: bucket, Key: home + "uploads/" + name}));
       if (!result.Body || (result.ContentLength ?? 0) > uploadLimit) throw new UserFilesError(404, "Attachment unavailable.");
       return {bytes: Buffer.from(await result.Body.transformToByteArray()), mediaType: result.ContentType || "application/octet-stream"};
+    },
+    async getByHash(hash: string) {
+      const normalized = hash.trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(normalized)) throw new UserFilesError(404, "Attachment unavailable.");
+      const result = await client.send(new GetObjectCommand({Bucket: bucket, Key: home + "uploads/by-hash/" + normalized}));
+      if (!result.Body || (result.ContentLength ?? 0) > uploadLimit) throw new UserFilesError(404, "Attachment unavailable.");
+      return {bytes: Buffer.from(await result.Body.transformToByteArray()), mediaType: result.ContentType || "image/png"};
     },
     close() { client.destroy(); },
   };

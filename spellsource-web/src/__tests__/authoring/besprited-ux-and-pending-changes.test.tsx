@@ -1571,4 +1571,85 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       mockAuiStateOverride = null;
     }
   });
+
+  test("ArtworkApproval resolves bare private upload filenames and falls back to /api/authoring/uploads?hash= on /art/<hash>.png error", async () => {
+    const thumbHash = "c3e09ef1de8b2a1574b9a68e27b679ed22b161d08038f26da24274890eaec116";
+    const otherHash = "b".repeat(64);
+    mockAuiStateOverride = {
+      thread: {
+        isRunning: false,
+        messages: [
+          {
+            id: "msg-prev",
+            role: "assistant",
+            content: [
+              {
+                type: "tool-call",
+                toolCallId: "tc-owner",
+                toolName: "edit_aseprite_asset",
+                result: {
+                  media: [
+                    {
+                      url: "/api/authoring/uploads?owner=caa04b47-e091-4dd1-bf6b-c441f0f7ee7c&name=" + "a".repeat(64) + "-besprited-8x-step.png",
+                    },
+                  ],
+                },
+              },
+              {
+                type: "tool-call",
+                toolCallId: "tc-py",
+                toolName: "run_workspace_python",
+                result: {
+                  output: `${thumbHash}-v_spell_spider_sense-thumb.png (64, 64)\n`,
+                },
+              },
+            ],
+          },
+        ],
+      },
+      composer: { text: "", attachments: [] },
+      message: {
+        id: "msg-approval",
+        isLast: true,
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "tc-prop",
+            toolName: "upsert_cards",
+            result: {
+              kind: "data-artworkConfirmation",
+              change: {
+                operation: "assign",
+                assignments: [
+                  { source: `/art/${thumbHash}.png`, cardKey: "spell_spider_sense" },
+                  { source: `/art/${otherHash}.png`, cardKey: "spell_web_shot" },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <CurrentCards.Provider value={{}}>
+            <ArtworkApproval />
+          </CurrentCards.Provider>
+        );
+      });
+      const spiderImg = container.querySelector<HTMLImageElement>('img[alt="Spider Sense proposed artwork"]')!;
+      expect(spiderImg.getAttribute("src")).toBe(
+        `/api/authoring/uploads?owner=caa04b47-e091-4dd1-bf6b-c441f0f7ee7c&name=${thumbHash}-v_spell_spider_sense-thumb.png`
+      );
+      const webImg = container.querySelector<HTMLImageElement>('img[alt="Web Shot proposed artwork"]')!;
+      expect(webImg.getAttribute("src")).toBe(`/art/${otherHash}.png`);
+      await act(async () => {
+        webImg.dispatchEvent(new Event("error"));
+      });
+      expect(webImg.getAttribute("src")).toBe(`/api/authoring/uploads?hash=${otherHash}`);
+    } finally {
+      mockAuiStateOverride = null;
+    }
+  });
 });

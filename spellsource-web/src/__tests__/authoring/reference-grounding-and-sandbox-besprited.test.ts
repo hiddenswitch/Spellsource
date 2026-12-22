@@ -1003,4 +1003,162 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
     });
     expect(exported.media?.[0]?.mimeType).toBe("image/png");
   });
+
+  test("besprited_open handles /workspace/artifacts/...png paths, besprited_save returns native 1x artHash, and upsert_cards accepts workspace PNG paths", async () => {
+    const { parseWorkspaceArtPath } = await import("../../server/authoring/art-proposals");
+    const { sanitizeSandboxAsepriteFilename } = await import(
+      "../../server/authoring/sandbox-besprited-client"
+    );
+    const userFiles = await import("../../server/authoring/user-files");
+    const s3Storage = await import("../../lib/s3-storage");
+    const sharp = (await import("sharp")).default;
+
+    expect(parseWorkspaceArtPath("sandbox:/workspace/artifacts/Webslinger-V/spell_spider_sense.png")).toEqual({
+      kind: "artifact",
+      relativePath: "Webslinger-V/spell_spider_sense.png",
+    });
+    expect(sanitizeSandboxAsepriteFilename("/workspace/artifacts/Webslinger-V/spell_spider_sense.png")).toBe(
+      "spell_spider_sense.aseprite"
+    );
+
+    const png4x4 = await sharp({
+      create: { width: 4, height: 4, channels: 4, background: { r: 220, g: 40, b: 60, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+
+    const artifacts = new Map<string, { bytes: Buffer; mediaType: string }>([
+      ["Webslinger-V/spell_spider_sense.png", { bytes: png4x4, mediaType: "image/png" }],
+    ]);
+    const uploads = new Map<string, { bytes: Buffer; mediaType: string }>();
+
+    const storeSpy = jest.spyOn(userFiles, "userUploadStore").mockImplementation(
+      () =>
+        ({
+          put: async (fileName: string, content: Buffer) => {
+            const hash = (await import("node:crypto"))
+              .createHash("sha256")
+              .update(content)
+              .digest("hex");
+            const safe = fileName.replace(/[^a-zA-Z0-9._-]+/g, "-");
+            const name = `${hash}-${safe}`;
+            uploads.set(name, { bytes: content, mediaType: "image/png" });
+            return { name, mediaType: "image/png" };
+          },
+          get: async (name: string) => {
+            const found = uploads.get(name);
+            if (!found) throw new Error("missing upload");
+            return found;
+          },
+          putNamedArtifact: async (exactName: string, bytes: Buffer, mediaType: string) => {
+            artifacts.set(exactName, { bytes, mediaType });
+            return { name: exactName, workspacePath: `/workspace/artifacts/${exactName}` };
+          },
+          getArtifact: async (exactName: string) => {
+            const found = artifacts.get(exactName);
+            if (!found) throw new Error(`missing artifact ${exactName}`);
+            return found;
+          },
+          close: () => undefined,
+        }) as any
+    );
+    const s3Spy = jest
+      .spyOn(s3Storage, "storeContentAddressedArt")
+      .mockResolvedValue({ key: "sha256/mock.png", sha256: "mock" } as any);
+
+    try {
+      const mcpCalls: any[] = [];
+      const core = new SpellsourceToolCore({
+        userSub: "11111111-1111-4111-8111-111111111111",
+        accessToken: "test-token",
+        projectId: "proj-spider",
+        threadId: "thread-spider",
+        gqlClient: {
+          listChatThreads: async () => [],
+          commitProjectPatch: jest.fn(async (input: any) => ({
+            ok: true,
+            revision: {
+              id: "rev-2",
+              revisionNumber: 2,
+              cardsMap: input.proposedCardsMap,
+            },
+          })),
+        } as any,
+        sandboxClient: {
+          isKubernetesMode: () => true,
+          callInPodBespritedMcp: jest.fn(async (req: any) => {
+            mcpCalls.push(req);
+            return {
+              result: {
+                content: [{ type: "text", text: `ok:${req.toolName}` }],
+              },
+            };
+          }),
+        } as any,
+        quotaManager: {} as any,
+        getHeadState: async () => ({
+          headRevisionId: "rev-1",
+          cardsMap: {
+            spell_spider_sense: {
+              cardKey: "spell_spider_sense",
+              cardDesc: {
+                id: "spell_spider_sense",
+                name: "Spider-Sense",
+                type: "SPELL",
+                baseManaCost: 1,
+                heroClass: "ANY",
+                rarity: "COMMON",
+                description: "Draw a card.",
+                fileFormatVersion: 1,
+              },
+            } as any,
+          },
+          testsMap: {},
+          generationContext: { nextSeriesIndex: 0, badges: {} },
+        }),
+        onGenerationContextUpdated: jest.fn(),
+      });
+
+      // 1. Opening a /workspace/artifacts/...png converts & seeds .aseprite cleanly
+      const opened = await core.editAsepriteAsset({
+        cardKey: "spell_spider_sense",
+        operation: "besprited_open",
+        opArguments: {
+          filePath: "/workspace/artifacts/Webslinger-V/spell_spider_sense.png",
+          exportPng: true,
+          connectWidget: false,
+        },
+      });
+      expect(mcpCalls[0].arguments.filePath).toBe("/workspace/artifacts/spell_spider_sense.aseprite");
+      expect(mcpCalls[0].arguments.exportPng).toBeUndefined();
+      expect(typeof mcpCalls[0].seedAsepriteBase64).toBe("string");
+      expect((opened.structured as any).artHash).toMatch(/^[0-9a-f]{64}$/);
+      expect((opened.structured as any).artUrl).toContain("/api/authoring/uploads?");
+
+      // 2. besprited_save returns native 1x artHash + artUrl ready for upsert_cards
+      const saved = await core.editAsepriteAsset({
+        cardKey: "spell_spider_sense",
+        operation: "besprited_save",
+        opArguments: { filePath: "/workspace/artifacts/spell_spider_sense.aseprite" },
+      });
+      expect((saved.structured as any).artHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(saved.summaryText).toContain("upsert_cards.assignBadgeOrArtHash");
+
+      // 3. upsert_cards directly assigns /workspace/artifacts/...png without "Artwork unavailable"
+      const assigned = await core.upsertCards({
+        summary: "Assign audited Spider-Sense PNG",
+        cards: [
+          {
+            cardKey: "spell_spider_sense",
+            assignBadgeOrArtHash: "/workspace/artifacts/Webslinger-V/spell_spider_sense.png",
+          },
+        ],
+      });
+      expect((assigned.structured as any).status).toBe("COMMITTED");
+      expect(s3Spy).toHaveBeenCalled();
+    } finally {
+      storeSpy.mockRestore();
+      s3Spy.mockRestore();
+    }
+  });
 });

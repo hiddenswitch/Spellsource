@@ -4,13 +4,14 @@ import React, {useContext, useMemo, useState} from "react";
 import {createPortal} from "react-dom";
 import {useAui, useAuiState} from "@assistant-ui/react";
 import {approvalReply, artworkProposal, sameChange} from "../../lib/authoring-artwork-proposal";
-import {uploadedFile} from "../../lib/authoring-uploads";
+import {uploadUrl, uploadedFile} from "../../lib/authoring-uploads";
 import type {AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
 import type {AuthoringCardEntry} from "../../lib/authoring-types";
 import studio from "./Studio.module.css";
 
 const HEX_HASH_RE = /^[0-9a-f]{64}$/i;
 const ART_HASH_URL_RE = /^\/art\/([0-9a-f]{64})\.png$/i;
+const BARE_UPLOAD_NAME_RE = /\b([0-9a-f]{64}-[a-zA-Z0-9._-]+\.(?:png|webp|gif|jpg))\b/gi;
 
 function extractHash(raw?: string | null): string | undefined {
   if (!raw) return undefined;
@@ -26,24 +27,35 @@ function extractHash(raw?: string | null): string | undefined {
 function collectPrivateUploadsByHash(
   value: unknown,
   out: Map<string, string>,
+  bareNames: Map<string, string>,
+  ownerRef: { owner?: string },
   depth = 0
 ): void {
   if (depth > 8 || value === null || value === undefined) return;
   if (typeof value === "string") {
     const file = uploadedFile(value);
     if (file) {
+      if (!ownerRef.owner) ownerRef.owner = file.owner;
       const hash = file.name.slice(0, 64).toLowerCase();
       if (!out.has(hash)) out.set(hash, value);
+      return;
+    }
+    BARE_UPLOAD_NAME_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = BARE_UPLOAD_NAME_RE.exec(value)) !== null) {
+      const name = match[1];
+      const hash = name.slice(0, 64).toLowerCase();
+      if (!bareNames.has(hash)) bareNames.set(hash, name);
     }
     return;
   }
   if (Array.isArray(value)) {
-    for (const item of value) collectPrivateUploadsByHash(item, out, depth + 1);
+    for (const item of value) collectPrivateUploadsByHash(item, out, bareNames, ownerRef, depth + 1);
     return;
   }
   if (typeof value === "object") {
     for (const v of Object.values(value as Record<string, unknown>)) {
-      collectPrivateUploadsByHash(v, out, depth + 1);
+      collectPrivateUploadsByHash(v, out, bareNames, ownerRef, depth + 1);
     }
   }
 }
@@ -105,7 +117,9 @@ function ApprovalThumb({
   onHover: (state: HoverZoomState) => void;
   onLeave: () => void;
 }) {
-  if (!url) {
+  const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
+  const effectiveUrl = fallbackUrl ?? url;
+  if (!effectiveUrl) {
     return (
       <span
         className={studio.artworkEmptyBox}
@@ -125,7 +139,7 @@ function ApprovalThumb({
     );
     const preferAbove = rect.top > previewSize + 28;
     const top = preferAbove ? rect.top - previewSize - 24 : rect.bottom + 10;
-    onHover({url, label: alt, left, top});
+    onHover({url: effectiveUrl, label: alt, left, top});
   };
   return (
     <span
@@ -137,7 +151,20 @@ function ApprovalThumb({
       onFocus={(e) => showPreview(e.currentTarget)}
       onBlur={onLeave}
     >
-      <img src={url} alt={alt} loading="lazy" decoding="async" className={studio.artworkThumbImg} />
+      <img
+        src={effectiveUrl}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        className={studio.artworkThumbImg}
+        onError={() => {
+          if (fallbackUrl) return;
+          const hash = extractHash(url);
+          if (hash && url && ART_HASH_URL_RE.test(url.trim())) {
+            setFallbackUrl(`/api/authoring/uploads?hash=${hash}`);
+          }
+        }}
+      />
     </span>
   );
 }
@@ -161,6 +188,8 @@ function ArtworkApprovalContent() {
   const {badgeUrls, hashUrls} = useMemo(() => {
     const badges = new Map<string, string>();
     const hashes = new Map<string, string>();
+    const bareNames = new Map<string, string>();
+    const ownerRef: { owner?: string } = {};
     const msgs = threadMessages ?? [];
     for (let mIdx = msgs.length - 1; mIdx >= 0; mIdx--) {
       const msg = msgs[mIdx];
@@ -169,7 +198,7 @@ function ArtworkApprovalContent() {
         if (!part || typeof part !== "object" || part.type !== "tool-call") continue;
         const result = (part as {result?: unknown}).result;
         if (!result || typeof result !== "object") continue;
-        collectPrivateUploadsByHash(result, hashes);
+        collectPrivateUploadsByHash(result, hashes, bareNames, ownerRef);
         const rec = result as Record<string, unknown>;
         const structured =
           rec.structured && typeof rec.structured === "object"
@@ -186,6 +215,11 @@ function ArtworkApprovalContent() {
             resolveSpriteUrl(typeof entry.sha256 === "string" ? entry.sha256 : undefined);
           if (badge && url && !badges.has(badge)) badges.set(badge, url);
         }
+      }
+    }
+    if (ownerRef.owner) {
+      for (const [hash, name] of bareNames) {
+        if (!hashes.has(hash)) hashes.set(hash, uploadUrl(ownerRef.owner, name));
       }
     }
     return {badgeUrls: badges, hashUrls: hashes};

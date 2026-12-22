@@ -183,7 +183,7 @@ SECTION 3 — CCG DESIGN METHODOLOGY (MTG NUTS & BOLTS + HEARTHSTONE TEAM 5)
 SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 ================================================================================
 - Use inspect_project_and_catalogue to inspect project cards, encounter specs, history, catalogue cards, and run CCG Design Skeleton / ASFAN / NWO / Team 5 / Discover audits.
-- Use upsert_cards to create or update CardDesc entries or assign badged pixel-art variations (A1..An, B1..Bn) and inspect rendered card frame PNGs.
+- Use upsert_cards to create or update CardDesc entries or assign pixel art via variation badge (A1..An, B1..Bn), a Besprited saved artHash, or a /workspace/artifacts/...png path, and inspect rendered card frame PNGs. Never use GraphQL introspection queries to assign art.
 - Use patch_project_state for surgical RFC 6902 JSON Patches (add, replace, remove, copy, move), batch stat/field transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap.
 - Use compile_card_script to author, closed-world verify, Soroban fuel-meter, and persist custom card scripts in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API (binding ScriptSpell and dynamic ScriptEnchantment counters without adding engine Attribute enum values).
 - Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.

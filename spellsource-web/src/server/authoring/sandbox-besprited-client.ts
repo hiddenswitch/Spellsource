@@ -514,7 +514,7 @@ export function buildBlankLayeredAsepriteBytes(options: {
 
 export function sanitizeSandboxAsepriteFilename(rawName: string): string {
   const base = path.posix.basename(rawName.trim().replace(/\\/g, "/"));
-  const withoutExt = base.replace(/\.(?:aseprite|ase)$/i, "");
+  const withoutExt = base.replace(/\.(?:aseprite|ase|png|webp|jpe?g|gif)$/i, "");
   const cleanStem =
     withoutExt
       .normalize("NFKC")

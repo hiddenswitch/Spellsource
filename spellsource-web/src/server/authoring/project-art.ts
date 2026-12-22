@@ -29,6 +29,8 @@ export async function generatedArtBytes(sha256: string): Promise<string> {
   return "";
 }
 
+const BARE_UPLOAD_NAME_RE = /\b([0-9a-f]{64}-[a-zA-Z0-9._-]+\.(?:png|webp|gif|jpg))\b/gi;
+
 function collectOwnerUploadUrlsByHash(
   value: unknown,
   owner: string,
@@ -44,6 +46,18 @@ function collectOwnerUploadUrlsByHash(
       if (missing.has(hash)) {
         urls.set(hash, uploadUrl(owner, file.name));
         missing.delete(hash);
+      }
+      return;
+    }
+    BARE_UPLOAD_NAME_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = BARE_UPLOAD_NAME_RE.exec(value)) !== null) {
+      const name = match[1];
+      const hash = name.slice(0, 64).toLowerCase();
+      if (missing.has(hash)) {
+        urls.set(hash, uploadUrl(owner, name));
+        missing.delete(hash);
+        if (!missing.size) return;
       }
     }
     return;
@@ -71,7 +85,8 @@ export async function resolveProjectArt(
   owner: string,
   projectId: string,
   hashes: Iterable<string>,
-  preferredThreadId?: string
+  preferredThreadId?: string,
+  accessToken?: string
 ) {
   const missing = new Set(Array.from(hashes, (h) => h.toLowerCase()));
   const urls = new Map<string, string>();
@@ -109,9 +124,34 @@ export async function resolveProjectArt(
       }
     }
   }
+  if (missing.size > 0 && accessToken) {
+    try {
+      const { userUploadStore } = await import("./user-files");
+      const store = userUploadStore(owner, accessToken);
+      try {
+        for (const hash of missing) {
+          try {
+            const hit = await store.getByHash(hash);
+            if (hit.bytes.length > 0) {
+              urls.set(hash, `/api/authoring/uploads?hash=${hash}`);
+              missing.delete(hash);
+            }
+          } catch {
+            // Not in private by-hash store; fall through to public content-addressed art
+          }
+        }
+      } finally {
+        store.close();
+      }
+    } catch {
+      // Offline / unit-test storage unavailable
+    }
+  }
   for (const hash of missing) {
     if (!(await generatedArtBytes(hash)))
-      throw new Error("Artwork unavailable. Choose an illustration from the project before assigning it.");
+      throw new Error(
+        "Artwork unavailable. Choose a variation badge (e.g. A1), a Besprited saved artHash, or a /workspace/artifacts/...png path before assigning it."
+      );
     urls.set(hash, "/art/" + hash + ".png");
   }
   return urls;

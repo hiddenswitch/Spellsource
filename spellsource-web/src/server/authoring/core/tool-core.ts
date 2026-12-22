@@ -55,7 +55,14 @@ import {
 import { pixelAdapter } from "../../../lib/comfy-graph";
 import { artModelUri } from "../../../lib/art-prompt";
 import type {ArtworkChange} from "../artwork-consent";
-import {privateArtBytes, storePrivateArt, prepareAssignedArt} from "../art-proposals";
+import {
+  parseWorkspaceArtPath,
+  prepareAssignedArt,
+  privateArtBytes,
+  readWorkspaceArtBytes,
+  readWorkspaceImagePngBytes,
+  storePrivateArt,
+} from "../art-proposals";
 import { assignCardArt, contentAddressedArtHash, latestCardArtProposals } from "../../../lib/assigned-card-art";
 import type {
   ArtVariationBadgeEntry,
@@ -214,7 +221,7 @@ export const upsertCardsInputSchema = z.object({
         assignBadgeOrArtHash: z
           .string()
           .optional()
-          .describe("Variation badge like 'A2' or 64-char SHA256 art hash to assign"),
+          .describe("Variation badge like 'A2', 64-char SHA256 art hash (including from besprited_save), or a /workspace/artifacts/...png path to assign"),
       })
     )
     .min(1),
@@ -1042,7 +1049,12 @@ export class SpellsourceToolCore {
     };
   }
 
-  private async prepareArtChanges(previous: CardsMap, next: CardsMap, context: GenerationContextJson) {
+  private async prepareArtChanges(
+    previous: CardsMap,
+    next: CardsMap,
+    context: GenerationContextJson,
+    extraPendingUrls?: Map<string, string>
+  ) {
     const proposals = Object.values(context.badges ?? {});
     const changes = Object.entries(next).flatMap(([cardKey, entry]) => {
       const named = entry.cardDesc?.art?.sprite?.named;
@@ -1060,7 +1072,15 @@ export class SpellsourceToolCore {
     });
     if (!changes.length) return;
     const confirmation = await this.confirmArtwork({operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))});
-    if (confirmation) return confirmation;
+    if (confirmation) {
+      if (extraPendingUrls?.size && confirmation.structured && typeof confirmation.structured === "object") {
+        confirmation.structured = {
+          ...confirmation.structured,
+          resolvedArtUrls: Object.fromEntries(extraPendingUrls),
+        };
+      }
+      return confirmation;
+    }
     // A hash copied from another conversation has no badge in this one.
     // Resolve the complete set after consent, before writing any revision.
     const pending = new Map<string, string>();
@@ -1069,10 +1089,21 @@ export class SpellsourceToolCore {
       if (proposal?.artUrl) pending.set(proposal.sha256, proposal.artUrl);
       else {
         const hash = contentAddressedArtHash(source);
-        if (hash) missing.add(hash);
+        if (hash) {
+          const preloaded = extraPendingUrls?.get(hash);
+          if (preloaded) pending.set(hash, preloaded);
+          else missing.add(hash);
+        }
       }
     }
-    const resolved = await resolveProjectArt(this.ctx.gqlClient, this.ctx.userSub, this.ctx.projectId, missing);
+    const resolved = await resolveProjectArt(
+      this.ctx.gqlClient,
+      this.ctx.userSub,
+      this.ctx.projectId,
+      missing,
+      this.ctx.threadId,
+      this.ctx.accessToken
+    );
     for (const [hash, url] of resolved) pending.set(hash, url);
     for (const [hash, url] of pending) await prepareAssignedArt(this.ctx, url, hash);
   }
@@ -1288,6 +1319,7 @@ export class SpellsourceToolCore {
     const patches: Rfc6902PatchOp[] = [];
     const consistencyNotes: Record<string, { warnings: string[]; errors: string[] }> = {};
 
+    const importedArtUrls = new Map<string, string>();
     for (const item of cards) {
       const existing = nextCardsMap[item.cardKey];
       const mergedRawDesc = (item.cardDesc ??
@@ -1313,20 +1345,30 @@ export class SpellsourceToolCore {
       };
 
       if (item.assignBadgeOrArtHash) {
-        let badgeContext = state.generationContext;
-        let badge = resolveSingleBadge(item.assignBadgeOrArtHash, badgeContext);
-        if (!badge && !contentAddressedArtHash(item.assignBadgeOrArtHash)) {
-          badgeContext = await this.resolveMergedProjectGenerationContext(
-            state.generationContext
-          );
-          badge = resolveSingleBadge(item.assignBadgeOrArtHash, badgeContext);
+        if (parseWorkspaceArtPath(item.assignBadgeOrArtHash)) {
+          const loaded = await readWorkspaceImagePngBytes(this.ctx, item.assignBadgeOrArtHash);
+          if (!loaded) {
+            throw new Error(`Workspace image not found: ${item.assignBadgeOrArtHash}`);
+          }
+          const stored = await storePrivateArt(this.ctx, loaded.pngBytes, `${item.cardKey}.png`);
+          importedArtUrls.set(stored.sha256, stored.artUrl);
+          updatedEntry = assignCardArt(updatedEntry, stored.sha256);
+        } else {
+          let badgeContext = state.generationContext;
+          let badge = resolveSingleBadge(item.assignBadgeOrArtHash, badgeContext);
+          if (!badge && !contentAddressedArtHash(item.assignBadgeOrArtHash)) {
+            badgeContext = await this.resolveMergedProjectGenerationContext(
+              state.generationContext
+            );
+            badge = resolveSingleBadge(item.assignBadgeOrArtHash, badgeContext);
+          }
+          const proposal =
+            badge ??
+            Object.values(badgeContext?.badges ?? {}).find(
+              (b) => b.sha256 === item.assignBadgeOrArtHash
+            );
+          updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
         }
-        const proposal =
-          badge ??
-          Object.values(badgeContext?.badges ?? {}).find(
-            (b) => b.sha256 === item.assignBadgeOrArtHash
-          );
-        updatedEntry = assignCardArt(updatedEntry, proposal?.sha256 ?? item.assignBadgeOrArtHash);
       }
       nextCardsMap[item.cardKey] = updatedEntry;
       patches.push({
@@ -1336,7 +1378,12 @@ export class SpellsourceToolCore {
       });
     }
 
-    const confirmation = await this.prepareArtChanges(state.cardsMap, nextCardsMap, state.generationContext);
+    const confirmation = await this.prepareArtChanges(
+      state.cardsMap,
+      nextCardsMap,
+      state.generationContext,
+      importedArtUrls
+    );
     if (confirmation) return confirmation;
     const result = await this.ctx.gqlClient.commitProjectPatch({
       projectId: this.ctx.projectId,
@@ -2385,6 +2432,25 @@ export class SpellsourceToolCore {
       }
       const priv = await privateArtBytes(this.ctx, trimmed);
       if (priv?.length) return { pngBytes: priv, sourceLabel: "uploaded-art" };
+      if (parseWorkspaceArtPath(trimmed)) {
+        if (/\.(?:aseprite|ase)$/i.test(trimmed)) {
+          const loaded = await readWorkspaceArtBytes(this.ctx, trimmed);
+          if (loaded?.bytes.length) {
+            return {
+              asepriteBytes: loaded.bytes,
+              sourceLabel: path.posix.basename(loaded.relativePath),
+            };
+          }
+        } else {
+          const loaded = await readWorkspaceImagePngBytes(this.ctx, trimmed);
+          if (loaded?.pngBytes.length) {
+            return {
+              pngBytes: loaded.pngBytes,
+              sourceLabel: path.posix.basename(loaded.relativePath),
+            };
+          }
+        }
+      }
       const cardEntry = state.cardsMap?.[trimmed];
       if (cardEntry?.asepriteBase64) {
         return {
@@ -2513,6 +2579,7 @@ export class SpellsourceToolCore {
     delete forwardArgs.tagName;
     delete forwardArgs.connectWidget;
     delete forwardArgs.widgetReadOnly;
+    delete forwardArgs.exportPng;
 
     if (
       (operation === "besprited_audit_outlines" || operation === "besprited_inspect_fills") &&
@@ -2619,9 +2686,20 @@ export class SpellsourceToolCore {
 
     if (operation === "besprited_open") {
       const hasSource = typeof opArguments.source === "string" && opArguments.source.trim().length > 0;
-      if (hasSource || !rawFilePath) {
+      const isImageFilePath = Boolean(rawFilePath && /\.(?:png|webp|jpe?g|gif)$/i.test(rawFilePath));
+      const isNonArtifactWorkspacePath = Boolean(
+        rawFilePath &&
+          rawFilePath.replace(/^sandbox:/i, "").startsWith("/workspace/") &&
+          !parseWorkspaceArtPath(rawFilePath)
+      );
+      if (hasSource || !rawFilePath || isImageFilePath || isNonArtifactWorkspacePath) {
+        const effectiveSource = hasSource
+          ? (opArguments.source as string)
+          : isImageFilePath && parseWorkspaceArtPath(rawFilePath)
+          ? rawFilePath
+          : undefined;
         const resolvedSource = await this.resolveSourceArtworkBytesForAseprite(
-          typeof opArguments.source === "string" ? opArguments.source : undefined,
+          effectiveSource,
           cardKey
         );
         if (resolvedSource.asepriteBytes) {
@@ -3165,6 +3243,43 @@ export class SpellsourceToolCore {
       }
     }
 
+    let exportedNativeArt:
+      | { artHash: string; artUrl: string; width: number; height: number }
+      | undefined;
+    if (
+      ensure8xBytes &&
+      (operation === "besprited_save" || opArguments.exportPng === true)
+    ) {
+      try {
+        const docForExport = readAsepriteDocument(ensure8xBytes);
+        const exportFrameIdx =
+          typeof opArguments.frame === "number"
+            ? Math.max(0, Math.min(docForExport.frames.length - 1, Math.trunc(opArguments.frame)))
+            : 0;
+        const nativeRgba = compositeFrameToRgba(docForExport, exportFrameIdx);
+        const nativePng = await sharp(nativeRgba, {
+          raw: { width: docForExport.width, height: docForExport.height, channels: 4 },
+        })
+          .png()
+          .toBuffer();
+        const exportStem =
+          cardKey !== "active" ? cardKey : artifactName.replace(/\.aseprite$/i, "");
+        const storedNative = await storePrivateArt(
+          this.ctx,
+          nativePng,
+          `${exportStem}-1x.png`
+        );
+        exportedNativeArt = {
+          artHash: storedNative.sha256,
+          artUrl: storedNative.artUrl,
+          width: docForExport.width,
+          height: docForExport.height,
+        };
+      } catch {
+        // Ignore offline/unit-test storage absence
+      }
+    }
+
     const baseSummaryText =
       textBlocks[0] ??
       `Executed ${operation} on ${workspacePath}${
@@ -3173,6 +3288,8 @@ export class SpellsourceToolCore {
     const summaryText =
       operation === "besprited_open" && typeof opArguments.source === "string" && opArguments.source.trim()
         ? `${baseSummaryText} Imported pixels live on layer "Generated base": edit pixels directly on "Generated base" (using rgba [0,0,0,0] to erase unwanted edges) instead of redrawing from scratch, or use besprited_import_layer to copy another image into a layer of this same file.`
+        : exportedNativeArt
+        ? `${baseSummaryText} Exported native ${exportedNativeArt.width}×${exportedNativeArt.height} PNG (artHash: ${exportedNativeArt.artHash}) ready for upsert_cards.assignBadgeOrArtHash.`
         : baseSummaryText;
 
     return {
@@ -3183,6 +3300,14 @@ export class SpellsourceToolCore {
         cardKey,
         artifactTitle,
         workspacePath,
+        ...(exportedNativeArt
+          ? {
+              artHash: exportedNativeArt.artHash,
+              artUrl: exportedNativeArt.artUrl,
+              nativeWidth: exportedNativeArt.width,
+              nativeHeight: exportedNativeArt.height,
+            }
+          : {}),
         ...(strokeDiff ? { strokeDiff } : {}),
         ...(mcpResult.structuredContent ? { result: mcpResult.structuredContent } : {}),
         ...(textBlocks.length > 1 ? { details: textBlocks.slice(1) } : {}),

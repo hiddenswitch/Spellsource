@@ -140,7 +140,14 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
           .status(422)
           .json({ error: "Preview requires saved cards and one available illustration per card." });
       const unresolved = change.assignments.flatMap(({ source }) => contentAddressedArtHash(source) ?? []);
-      const urls = await resolveProjectArt(client, auth.userSub, projectId, unresolved, threadId);
+      const urls = await resolveProjectArt(
+        client,
+        auth.userSub,
+        projectId,
+        unresolved,
+        threadId,
+        auth.accessToken
+      );
       for (const item of items) item.url = urls.get(item.hash) ?? item.url;
       return stage(items, proposal);
     }

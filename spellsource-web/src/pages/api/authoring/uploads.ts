@@ -31,6 +31,12 @@ export default async function uploads(req: NextApiRequest, res: NextApiResponse)
       res.status(200).send(bytes);
       return;
     }
+    if (typeof req.query.hash === "string" && /^[0-9a-f]{64}$/i.test(req.query.hash.trim())) {
+      const { bytes, mediaType } = await store.getByHash(req.query.hash.trim());
+      res.setHeader("Content-Type", mediaType);
+      res.status(200).send(bytes);
+      return;
+    }
     if (req.query.owner !== auth.userSub || typeof req.query.name !== "string") throw new UserFilesError(404, "Attachment unavailable.");
     const {bytes, mediaType} = await store.get(req.query.name);
     if (!mediaType.startsWith("image/")) res.setHeader("Content-Disposition", "attachment");
