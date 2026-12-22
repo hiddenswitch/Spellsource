@@ -56,3 +56,9 @@
 .fullscreenStage{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:20px}
 .fullscreenPixelArt{display:block;width:min(78vmin,768px);max-width:100%;max-height:calc(100vh - 120px);height:auto;object-fit:contain;image-rendering:pixelated;border-radius:6px;background:repeating-conic-gradient(#1c1e24 0% 25%,#242730 0% 50%) 50%/20px 20px;padding:16px;box-sizing:border-box}
 .fullscreenCardStage{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(100%,780px)}
+
+.search { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin-block:3px }
+.search button { background:transparent; border:0; color:inherit; padding:6px; display:inline-flex; align-items:center; font-size:13px; cursor:pointer }
+.search input { flex:1; min-width:80px; width:0; border:1px solid #555; padding:5px 7px; border-radius:5px; color:inherit; background:#242424; font:inherit; font-size:13px }
+.search small { font-size:11px; color:#ccc }
+.drawer li img { image-rendering:pixelated }

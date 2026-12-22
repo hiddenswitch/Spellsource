@@ -54,6 +54,16 @@ describe("Spellsource Workshop End-to-End OpenTelemetry + Mastra OtelBridge", ()
     process.env = { ...originalEnv };
   });
 
+  test("failed GraphQL calls retain the exception and set the error tag", async () => {
+    const error = new Error("Exception while fetching data (/authoringMatchState) : null");
+    await expect(runWithChildSpan("GraphQL ResumeSeat", {kind: SpanKind.CLIENT}, async () => { throw error; }))
+      .rejects.toBe(error);
+    const span = exporter.getFinishedSpans().find(s => s.name === "GraphQL ResumeSeat");
+    expect(span?.attributes.error).toBe(true);
+    expect(span?.status.code).toBe(2);
+    expect(span?.events.find(event => event.name === "exception")?.attributes?.["exception.message"]).toBe(error.message);
+  });
+
   test("SanitizingSpanProcessor copies W3C baggage onto child spans and redacts credentials + >1KB base64 images while preserving full prompts and tool JSON", async () => {
     const bigBase64 = "A".repeat(2048);
     const smallBase64 = "B".repeat(120);

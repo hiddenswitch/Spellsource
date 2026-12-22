@@ -1,3 +1,4 @@
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {useArtReview} from "./ArtReview";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -274,7 +275,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
       showPlayer({playerKey:next.playerKey, playerSecret:next.playerSecret,
         matchId:String(next.serverGameId ?? next.gameId ?? next.playerKey), accessToken:data.webglAccessToken});
     } catch (cause) {
-      if (!controller.signal.aborted) setError({key, message: cause instanceof Error ? cause.message : String(cause)});
+      if (!controller.signal.aborted) setError({key, message: sanitizeWorkshopErrorText(cause, "match")});
     } finally {
       if (busy.current === controller) {
         busy.current = undefined;
@@ -334,7 +335,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     {children}
     <div hidden ref={parking} />
     {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} liveCards={liveCards} reviewSprites={liveCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
-      onResumeMatch={receipt(seat.reply) ? () => { if (slots.current.has(seat.key)) void request(seat.reply, "resume"); } : undefined} />, host)}
+      onResumeMatch={receipt(seat.reply) ? () => { if (activeSeat.current?.key === seat.key) void request(seat.reply, "resume"); } : undefined} />, host)}
   </MatchPlayerContext.Provider>;
 }
 
@@ -412,7 +413,9 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   const active = Boolean(key && seat?.key === key);
   const waiting = Boolean(key && pending === key);
   return <div className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
-    <div ref={slot} />
+    <div ref={slot} className={studio.matchFrame}>
+      {active && !effect && <MatchHeightGrip slot={slot} />}
+    </div>
     {!active && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
       title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match: ${label}` : undefined}
       onClick={() => void request(reply, token ? "resume" : "start")}>
@@ -438,7 +441,6 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
           src={"data:image/png;base64," + setup.primaryTexture.base64Png}/>}
       {(active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
         onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>}
-      {active && !effect && <MatchHeightGrip slot={slot} />}
     </div>}
   </div>;
 }

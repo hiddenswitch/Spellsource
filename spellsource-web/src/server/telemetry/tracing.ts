@@ -293,9 +293,8 @@ export async function runWithChildSpan<T>(
       try {
         return await fn(span);
       } catch (error) {
-        if (error instanceof Error) {
-          span.recordException(error);
-        }
+        span.setAttribute("error", true);
+        span.recordException(error instanceof Error ? error : new Error(String(error)));
         span.setStatus({
           code: SpanStatusCode.ERROR,
           message: error instanceof Error ? error.message : String(error),

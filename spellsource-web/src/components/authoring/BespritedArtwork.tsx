@@ -1,3 +1,5 @@
+import {ArtworkFallback} from "./ArtworkFallback";
+import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
 import {
   type BespritedIframeConnection,
   type ReplayHandle,
@@ -371,6 +373,7 @@ export default function BespritedArtwork({
   nativeCard = false,
   nativeSource,
   iconOnly = false,
+  openLabel = "Edit in Besprited",
 }: {
   src: string;
   sha256?: string;
@@ -379,6 +382,7 @@ export default function BespritedArtwork({
   nativeCard?: boolean;
   nativeSource?: string;
   iconOnly?: boolean;
+  openLabel?: string;
 }) {
   const [open, setOpen] = useState<{
     reference: ArtworkRef;
@@ -445,10 +449,10 @@ export default function BespritedArtwork({
         type="button"
         className={iconOnly ? undefined : studio.artAction}
         disabled={pending}
-        aria-label="Edit in Besprited"
+        aria-label={openLabel}
         onClick={edit}
       >
-        {iconOnly ? <FiEdit2 aria-hidden /> : pending ? "Opening…" : "Edit in Besprited"}
+        {iconOnly ? <FiEdit2 aria-hidden /> : pending ? "Opening…" : openLabel}
       </button>
       {message && (
         <small className={studio.artError} role="alert">
@@ -625,6 +629,9 @@ interface BespritedWorkspaceContextValue {
   }) => void;
   unregisterSlot: (slotId: string) => void;
   activeSlotId: string | null;
+  previews: ReadonlyMap<string,string>;
+  unavailable: boolean;
+  lastWidget?: SharedWidgetDescriptor;
   portalHeight: number;
   chrome: WorkspaceChrome;
   activeGrant: ResolvedSharedGrant | null;
@@ -673,6 +680,7 @@ export function BespritedWorkspaceProvider({
   const [iframeReady, setIframeReady] = useState(false);
   const [workspaceConnected, setWorkspaceConnected] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
+  const [previews,setPreviews] = useState(new Map<string,string>());
   const [preview8xUrl, setPreview8xUrl] = useState<string | null>(null);
   const [portalViewportEl, setPortalViewportEl] = useState<HTMLElement | null>(null);
   const [viewportResolved, setViewportResolved] = useState(false);
@@ -739,6 +747,7 @@ export function BespritedWorkspaceProvider({
         };
         if (grant.preview8xDataUrl) {
           setPreview8xUrl(grant.preview8xDataUrl);
+          setPreviews(previous => new Map(previous).set(computeWidgetDocumentKey(widget), grant.preview8xDataUrl!));
         }
         grantsBySessionRef.current.set(widget.widgetSessionId, grant);
         grantsByDocRef.current.set(grant.document, grant);
@@ -1170,6 +1179,7 @@ export function BespritedWorkspaceProvider({
       setBusy(true);
       try {
         await stopNativeReplay();
+        setConnectionFailed(false);
         if (preferredSlotId) {
           setPinnedSlotId(preferredSlotId);
         }
@@ -1241,6 +1251,9 @@ export function BespritedWorkspaceProvider({
       registerSlot,
       unregisterSlot,
       activeSlotId,
+      previews,
+      unavailable: connectionFailed && !workspaceConnected,
+      lastWidget: activeSlot?.widget,
       portalHeight,
       chrome,
       activeGrant,
@@ -1255,6 +1268,7 @@ export function BespritedWorkspaceProvider({
       registerSlot,
       unregisterSlot,
       activeSlotId,
+      previews, connectionFailed, workspaceConnected, activeSlot,
       portalHeight,
       chrome,
       activeGrant,
@@ -1740,6 +1754,49 @@ function WorkspacePortalContent({
   );
 }
 
+// Keep a small lossless raster while a single persistent iframe moves between
+// replies. Saving an editor document always uses the original layered file.
+function ArtworkThumbnail({src,title,widget}: {src?:string|null;title:string;widget?:SharedWidgetDescriptor}) {
+  const [small,setSmall] = useState<{source:string;png:string}>();
+  if (!src) return widget ? <ArtworkFallback {...widget}>
+    {url=>url && <ArtworkThumbnail src={url} title={title}/>}
+  </ArtworkFallback> : null;
+  return <img alt={title} loading="lazy" width={64} height={64}
+    style={{imageRendering:"pixelated",objectFit:"contain"}}
+    src={small?.source === src ? small.png : src}
+    onLoad={({currentTarget:image})=>{
+      if (small?.source === src || !image.naturalWidth || !image.naturalHeight) return;
+      const divisor = Math.max(1, Math.ceil(Math.max(image.naturalWidth,image.naturalHeight)/128));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth/divisor));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight/divisor));
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.imageSmoothingEnabled = false;
+      context.drawImage(image,0,0,canvas.width,canvas.height);
+      setSmall({source:src,png:canvas.toDataURL("image/png")});
+    }}/>;
+}
+
+export function ReopenArtwork({slotId,cardKey,filePath,src,asset}: {
+  slotId:string;cardKey?:string;filePath?:string;src?:string|null;asset?:string;
+}) {
+  const ctx = useBespritedWorkspace();
+  const [open,setOpen] = useState(false);
+  const widget = synthesizeRehydratableWidgetDescriptor({projectId:ctx?.projectId,cardKey,filePath}) ?? ctx?.lastWidget;
+  const title = humanizeArtifactTitle(cardKey && cardKey !== "active" ? cardKey : widget?.name || "Artwork");
+  const image = src || (widget && ctx?.previews.get(computeWidgetDocumentKey(widget))) ||
+    (asset && "/api/authoring/uploads?hash=" + asset);
+  if (open && widget) return <BespritedArtifactCard slotId={slotId} artifactTitle={title}
+    widget={widget} captureSrc={image}/>;
+  return <div style={{display:"flex",alignItems:"center",gap:8}}>
+    <ArtworkThumbnail widget={widget} src={image} title={title}/><span>{title}</span>
+    {asset && image ? <BespritedArtwork src={image} sha256={asset} card={cardKey} openLabel="Open"/> :
+      widget ? <button type="button" className={studio.artAction} onClick={()=>setOpen(true)}>Open</button> :
+      <span>Choose the artwork in Artifacts to open it.</span>}
+  </div>;
+}
+
 export function BespritedWorkspaceSlot({
   slotId,
   widget,
@@ -1776,8 +1833,14 @@ export function BespritedWorkspaceSlot({
     return <BespritedSharedWidget widget={widget} artifactTitle={artifactTitle} />;
   }
 
-  const isActive = ctx.activeSlotId === slotId;
-  return (
+  const isActive = ctx.activeSlotId === slotId && !ctx.unavailable;
+  return (<>
+    {!isActive && <div style={{display:"flex",gap:8,alignItems:"center"}}>
+      <ArtworkThumbnail widget={widget} src={stepFrame?.imageUrl || ctx.previews.get(computeWidgetDocumentKey(widget))} title={artifactTitle}/>
+      <span>{artifactTitle}</span>
+      <button className={studio.artAction} type="button" disabled={ctx.busy}
+        onClick={()=>void ctx.beginEdit(widget,slotId)}>Open</button>
+    </div>}
     <div
       ref={setHostEl}
       data-testid="besprited-workspace-slot"
@@ -1788,7 +1851,7 @@ export function BespritedWorkspaceSlot({
           : { display: "none" }
       }
     />
-  );
+  </>);
 }
 
 export function BespritedArtifactCard({

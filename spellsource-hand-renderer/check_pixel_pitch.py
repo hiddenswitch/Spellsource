@@ -2,7 +2,7 @@
 
 Usage: python3 check_pixel_pitch.py http://localhost:8096 /tmp/hand-pixel-audit
 Requires Pillow. The CSV records actual framebuffer measurements. The contact sheets
-show how the hand clips larger sources without changing their texel pitch.
+show illustrations growing above the rules and the separate spell effect mask.
 """
 import base64
 import csv
@@ -55,9 +55,12 @@ def render(source, kind):
         return Image.open(io.BytesIO(response.read())).convert("RGBA")
 
 
-def validate(card, control):
-    # This one-line spell has no artwork in its header (title and mana), rules or footer.
-    for band in [(0, 0, 496, 140), (0, 568, 496, 760)]:
+def validate(card, control, kind):
+    # A tall illustration may rise behind the title. Only effects use a mask.
+    bands = [(0, 568, 496, 760)]
+    if kind == "effect":
+        bands.append((0, 0, 496, 140))
+    for band in bands:
         delta = ImageChops.difference(card.crop(band), control.crop(band))
         if any(channel.getbbox() for channel in delta.split()):
             raise AssertionError(f"Artwork escaped the portrait into {band}")
@@ -67,7 +70,7 @@ def validate(card, control):
         mask = ImageChops.darker(ImageChops.darker(parts[0], parts[1]), ImageChops.darker(parts[2], parts[3]))
         bounds = mask.getbbox()
         if bounds is None:
-            raise AssertionError(f"Missing center texel {color}")
+            raise AssertionError(f"Missing probe texel {color}")
         pitch = (bounds[2] - bounds[0], bounds[3] - bounds[1])
         # 100 reference PPU / 50 frame PPU × 4 framebuffer pixels per canvas unit.
         if pitch != (8, 8) or mask.histogram()[255] != 64:
@@ -85,11 +88,12 @@ for kind in ("assigned", "effect"):
         source = Image.new("RGBA", (size, size), (79, 52, 116, 255))
         ImageDraw.Draw(source).rectangle((0, 0, size - 1, size - 1), outline=(163, 141, 186, 255))
         center = size // 2 - 1
+        probe_y = size - 2 if kind == "assigned" else center
         for i, color in enumerate(swatches):
-            source.putpixel((center + i % 2, center + i // 2), color)
+            source.putpixel((center + i % 2, probe_y + i // 2), color)
         card = render(source, kind)
         try:
-            pitch = validate(card, control)
+            pitch = validate(card, control, kind)
         except AssertionError as error:
             card.save(output / f"failed-{kind}-{size}.png")
             raise AssertionError(f"{kind} {size}px: {error}") from error

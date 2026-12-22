@@ -1,3 +1,4 @@
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, {
   forwardRef,
   useCallback,
@@ -74,6 +75,7 @@ export function isEditableDomTarget(target: EventTarget | null): boolean {
 }
 
 interface ActiveUnityHostRuntimeState {
+  liveMatch: boolean;
   mounted: boolean;
   isEmbedded: boolean;
   canvas: HTMLCanvasElement | null;
@@ -89,6 +91,7 @@ interface ActiveUnityHostRuntimeState {
 }
 
 const unityRuntimeGuardState: ActiveUnityHostRuntimeState = {
+  liveMatch: false,
   mounted: false,
   isEmbedded: false,
   canvas: null,
@@ -110,7 +113,7 @@ function syncPerfStateOnWindow(): void {
   if (!unityRuntimeGuardState.mounted) {
     targetFps = 0;
   } else if (unityRuntimeGuardState.isEmbedded) {
-    if (!unityRuntimeGuardState.isPageVisible || !unityRuntimeGuardState.isIntersecting) {
+    if (!unityRuntimeGuardState.isPageVisible || (!unityRuntimeGuardState.liveMatch && !unityRuntimeGuardState.isIntersecting)) {
       targetFps = 1;
     } else if (now <= unityRuntimeGuardState.activeUntilMs) {
       targetFps = 30;
@@ -282,7 +285,7 @@ export function ensureUnityBrowserGuardsInstalled(): void {
 
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       let intervalMs = 33;
-      if (!unityRuntimeGuardState.isPageVisible || !unityRuntimeGuardState.isIntersecting) {
+      if (!unityRuntimeGuardState.isPageVisible || (!unityRuntimeGuardState.liveMatch && !unityRuntimeGuardState.isIntersecting)) {
         intervalMs = isFpsProbe ? 2500 : 1000;
       } else if (isFpsProbe) {
         intervalMs = 500;
@@ -348,6 +351,7 @@ export function ensureUnityBrowserGuardsInstalled(): void {
 export function resetUnityBrowserGuardsStateForTesting(): void {
   unityRuntimeGuardState.mounted = false;
   unityRuntimeGuardState.isEmbedded = false;
+  unityRuntimeGuardState.liveMatch = false;
   unityRuntimeGuardState.canvas = null;
   unityRuntimeGuardState.isIntersecting = true;
   unityRuntimeGuardState.isPageVisible = true;
@@ -530,10 +534,15 @@ export const SpellsourceWebGLCanvas = forwardRef<
       resumeMatchRef.current?.();
     };
     const timer = window.setTimeout(resumeWhenOnline, 3000);
+    const retry = window.setInterval(() => {
+      resumeRequested.current = false;
+      resumeWhenOnline();
+    }, 15000);
     window.addEventListener("online", resumeWhenOnline);
     document.addEventListener("visibilitychange", resumeWhenOnline);
     return () => {
       window.clearTimeout(timer);
+      window.clearInterval(retry);
       window.removeEventListener("online", resumeWhenOnline);
       document.removeEventListener("visibilitychange", resumeWhenOnline);
     };
@@ -745,7 +754,11 @@ export const SpellsourceWebGLCanvas = forwardRef<
           canvas,
           {
             arguments: [],
-            devicePixelRatio: isFullscreen ? Math.min(window.devicePixelRatio || 1, 2) : 1,
+            // Leave embedded DPR unset so Unity follows the browser across displays.
+            ...(isFullscreen ? {devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)} : {}),
+            // The loader forwards every page error to its fatal alert. Layout
+            // notifications are retried by the browser on the next frame.
+            errorHandler: (message: string) => /^ResizeObserver loop (?:completed with undelivered notifications\.|limit exceeded)$/.test(message.split("\n", 1)[0]),
             webglContextAttributes: {
               preserveDrawingBuffer: false,
               powerPreference: isFullscreen ? 2 : 1,
@@ -822,6 +835,13 @@ export const SpellsourceWebGLCanvas = forwardRef<
       instance?.Quit?.().catch(() => undefined);
     };
   }, [bridge, buildId, isFullscreen, unavailableErrorMessage]);
+
+  // Intersection is a rendering hint for previews. A match needs Unity's normal
+  // update cadence to consume subscription frames and answer heartbeats.
+  useEffect(() => {
+    unityRuntimeGuardState.liveMatch = initialMode === "live_match";
+    return () => { unityRuntimeGuardState.liveMatch = false; };
+  }, [initialMode]);
 
   const resolvedCanvasId =
     canvasId ?? (isFullscreen ? "unity-canvas" : "spellsource-authoring-unity-canvas");
@@ -908,7 +928,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
           {error ? (
             <div style={{ maxWidth: 480, padding: "0 24px" }}>
               <p>Spellsource could not continue.</p>
-              <p style={{ opacity: 0.7, fontSize: 14 }}>{error}</p>
+              <p style={{ opacity: 0.7, fontSize: 14 }}>{sanitizeWorkshopErrorText(error)}</p>
               <button onClick={() => location.reload()}>Reload and restore session</button>
             </div>
           ) : (
@@ -963,7 +983,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
           }}
         >
           <div style={{ textAlign: "center" }}>
-            <p>{sessionStatus}</p>
+            <p>{sanitizeWorkshopErrorText(sessionStatus, "match")}</p>
             {canReconnect && onResumeMatch && <button type="button" onClick={() => {
               if (!resumeRequested.current) {
                 resumeRequested.current = true;

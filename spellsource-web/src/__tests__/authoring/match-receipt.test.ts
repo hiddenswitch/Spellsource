@@ -18,15 +18,15 @@ test("a match receipt restores only its authenticated viewer and original live g
     await resumeMatch(client,token("player-b"),resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(403);
     expect(query).not.toHaveBeenCalled();
-    query.mockResolvedValueOnce({authoringMatchState:{gameId:"game-a"}});
+    query.mockResolvedValueOnce({authoringMatchActive:true});
     await resumeMatch(client,owner,resumeToken,res);
     expect(reply.json).toHaveBeenLastCalledWith({resumeToken,webglAccessToken:owner,
       session:{sessionId:"uuid-a",serverGameId:"game-a",playerKey:"seat",playerSecret:"secret"}});
-    query.mockResolvedValueOnce({authoringMatchState:null});
+    query.mockResolvedValueOnce({authoringMatchActive:false});
     await resumeMatch(client,owner,resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(410);
-    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("authoringMatchState"), {id:"uuid-a",game:"game-a"});
-    query.mockResolvedValue({authoringMatchState:{gameId:"another-game"}});
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("authoringMatchActive"), {id:"uuid-a",game:"game-a"});
+    query.mockResolvedValue({authoringMatchActive:false});
     await resumeMatch(client,owner,resumeToken,res);
     expect(reply.status).toHaveBeenLastCalledWith(410);
     await retirePreviousMatch(client,owner,resumeToken,"uuid-a");

@@ -107,6 +107,12 @@ export function sanitizeWorkshopErrorText(raw: unknown, toolName?: string): stri
   const { primaryMessage, combinedContext } = inspectErrorPayload(raw);
   const offline = friendlyOfflineMessage(combinedContext, toolName);
   if (offline) return offline;
+  if (/Exception while fetching data|GraphQL|\b\w*Exception\b|TypeError:|Internal Server Error|^null$/i.test(primaryMessage)) {
+    if (toolName === "match" || /authoringMatchState|authoringMatchActive/i.test(primaryMessage))
+      return "The game connection was interrupted. Try reconnecting.";
+    if (/startAuthoringMatch/i.test(primaryMessage)) return "The game could not start. Please try again.";
+    return "Workshop could not complete this request. Please try again.";
+  }
   const cleaned = stripInternalAddresses(primaryMessage);
   const firstLine = cleaned
     .split("\n")

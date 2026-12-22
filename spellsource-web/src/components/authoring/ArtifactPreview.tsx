@@ -124,10 +124,14 @@ export default function ArtifactPreview({
       image.style.width = image.naturalWidth * scale + "px";
       image.style.height = image.naturalHeight * scale + "px";
     };
-    const observer = new ResizeObserver(resize);
+    let pending = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(resize);
+    });
     observer.observe(frame);
     resize();
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); cancelAnimationFrame(pending); };
   }, [size]);
   const card = item.kind === "Card" || item.kind === "Class";
   return (

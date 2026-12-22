@@ -1,3 +1,4 @@
+import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
 import { matchStart } from "../../../server/authoring/core/match-setup";
 import {resolveProjectArt} from "../../../server/authoring/project-art";
 import {recordWorkshopMatchSpan} from "../../../server/authoring/workshop-match-trace";
@@ -489,6 +490,6 @@ export default async function authoringProjectsHandler(
       res.status(403).json({ error: msg });
       return;
     }
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeWorkshopErrorText(msg) });
   }
 }

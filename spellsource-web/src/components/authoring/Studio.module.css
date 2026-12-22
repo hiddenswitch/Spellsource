@@ -145,21 +145,28 @@
 .matchReply[data-ready] { display: inline-block; width: auto; max-width: 100%; margin: 4px 8px 4px 0; vertical-align: middle; }
 .matchReply button.startMatch { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 10px; min-height: 30px; border-radius: 16px; border: 1px solid #555; background: #252525; color: #ededed; font-weight: 500; font-family: inherit; font-size: 13px; line-height: 1.3; text-align: start; }
 .startMatch svg { flex: none; }
-.matchReply button { color: var(--text-light); background: #303030; border: 1px solid #757575; border-radius: 8px; padding: 8px 16px; }
+.matchReply button { color: var(--text-light); background: #303030; border: 1px solid #757575; border-radius: 6px; padding: 4px 8px; line-height: 1.3; font-size: 13px; }
 .matchReply button:hover:enabled { background: #414141; }
 .matchActions { display: flex; gap: 4px; margin-top: 4px; }
 .matchActions button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; padding: 6px; }
-.matchActions button.matchGrip { display: none; }
-.thread .matchActions button.matchGrip {
+.matchFrame { position: relative; }
+.matchFrame button.matchGrip {
   display: inline-flex;
   justify-content: center;
-  margin-left: auto;
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  z-index: 3;
+  padding: 3px;
+  background: #211d32cc;
+  border: 0;
+  border-radius: 4px;
   cursor: ns-resize;
   touch-action: none;
   user-select: none;
   color: #bcb6d7;
 }
-.thread .matchActions button.matchGrip:is(:hover, :focus-visible, :active) { color: white; background: #403b54; }
+.matchFrame button.matchGrip:is(:hover, :focus-visible, :active) { color: white; background: #403b54; }
 .matchReply [role="alert"] { color: #ffbcc5; }
 @media (max-width: 760px) {
   .viewport { padding: 16px; }

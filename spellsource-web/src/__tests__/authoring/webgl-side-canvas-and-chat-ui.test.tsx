@@ -42,6 +42,12 @@ import type {
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
+// The conversation body is a lazy Next chunk. Exercise the actual thread
+// runtime with a synchronous text renderer in this DOM-only harness.
+jest.mock("../../components/authoring/ConversationMarkdown", () => ({
+  __esModule:true, default:({text}:{text:string}) => text,
+}));
+
 jest.mock("../../components/collection/card-display", () => ({
   __esModule: true,
   default: (props: Record<string, unknown>) =>

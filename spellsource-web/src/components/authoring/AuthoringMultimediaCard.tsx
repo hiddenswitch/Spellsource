@@ -11,6 +11,7 @@ import {ArtworkResults, type ArtworkReplyItem} from "./ArtworkReply";
 import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork, {
   BespritedArtifactCard,
+  ReopenArtwork,
   type BespritedStrokeDiffPayload,
   type SharedWidgetDescriptor,
 } from "./BespritedArtwork";
@@ -787,11 +788,17 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     : null;
 
   const proposed = structured ?? result;
-  if (proposed?.kind === "data-bespritedCapture") {
+  if (proposed?.kind === "data-bespritedCapture" || (toolName === "edit_aseprite_asset" &&
+      /Open the artwork in Besprited/i.test(String(proposed?.error ?? result?.error ?? result?.summaryText ?? "")))) {
     const frame = mediaItems.find(item => item.kind === "editor_capture");
-    const src = frame && resolveMultimediaImageSrc(frame);
-    return src ? <img data-tool-call-id={toolCallId} src={src} alt="Besprited editor after the requested operation"
-      style={{maxWidth:"100%", height:"auto", imageRendering:"pixelated"}}/> : null;
+    const op = args?.opArguments as Record<string,unknown> | undefined;
+    const asset = proposed?.asset ?? op?.asset;
+    const key = proposed?.cardKey ?? args?.cardKey;
+    return <div data-tool-call-id={toolCallId}><ReopenArtwork slotId={toolCallId}
+      cardKey={typeof key === "string" ? key : undefined}
+      asset={typeof asset === "string" && /^[0-9a-f]{64}$/i.test(asset) ? asset : undefined}
+      filePath={typeof op?.filePath === "string" ? op.filePath : undefined}
+      src={frame && resolveMultimediaImageSrc(frame)}/></div>;
   }
   if (toolName === "build_spell_vfx" && vfxSpec && !isRunning && !proposed?.error) {
     const primaryTexture =
@@ -958,7 +965,8 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       ) ??
       nonQrMediaItems.find((item) => item.kind === "editor_capture") ??
       nonQrMediaItems[0];
-    const captureSrc = captureFrame ? resolveMultimediaImageSrc(captureFrame) : null;
+    const captureSrc = (captureFrame && resolveMultimediaImageSrc(captureFrame)) ||
+      (typeof content?.thumbnailUrl === "string" && /^\/(art\/|api\/authoring\/uploads\?)/.test(content.thumbnailUrl) ? content.thumbnailUrl : null);
     const captureZoom = Number(
       (captureFrame as unknown as { metadata?: { zoom?: number } } | undefined)?.metadata?.zoom ??
         (content?.result as { zoom?: number } | undefined)?.zoom ??

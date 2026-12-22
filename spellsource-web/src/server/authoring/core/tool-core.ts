@@ -2998,6 +2998,7 @@ export class SpellsourceToolCore {
       widgetSession = connected?.widget;
     }
 
+    let thumbnailUrl: string | undefined;
     let strokeDiff: BespritedStrokeDiffVisuals | undefined;
     let previewFull8xMedia: SpellsourceMediaAttachment[] | undefined;
     if (operation === "besprited_preview_patch" && preAseBytes) {
@@ -3100,7 +3101,7 @@ export class SpellsourceToolCore {
           workspaceFilePath: workspacePath,
         }).catch(() => undefined);
         if (postAseBytes) {
-          await recordBespritedArtifactVersion({
+          const checkpoint = await recordBespritedArtifactVersion({
             userSub: this.ctx.userSub,
             accessToken: this.ctx.accessToken,
             projectId: this.ctx.projectId,
@@ -3114,6 +3115,7 @@ export class SpellsourceToolCore {
                 : "Painted stroke pass",
             asepriteBytes: postAseBytes,
           });
+          thumbnailUrl = checkpoint?.thumbnailUrl;
           if (preAseBytes) {
             const preDoc = readAsepriteDocument(preAseBytes);
             const postDoc = readAsepriteDocument(postAseBytes);
@@ -3152,7 +3154,7 @@ export class SpellsourceToolCore {
           workspaceFilePath: workspacePath,
         }).catch(() => undefined));
       if (versionBytes) {
-        await recordBespritedArtifactVersion({
+        const checkpoint = await recordBespritedArtifactVersion({
           userSub: this.ctx.userSub,
           accessToken: this.ctx.accessToken,
           projectId: this.ctx.projectId,
@@ -3164,6 +3166,7 @@ export class SpellsourceToolCore {
               : "Initialized layered sprite",
           asepriteBytes: versionBytes,
         }).catch(() => undefined);
+        thumbnailUrl = checkpoint?.thumbnailUrl;
       }
     }
 
@@ -3361,6 +3364,7 @@ export class SpellsourceToolCore {
               nativeHeight: exportedNativeArt.height,
             }
           : {}),
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
         ...(strokeDiff ? { strokeDiff } : {}),
         ...(mcpResult.structuredContent ? { result: mcpResult.structuredContent } : {}),
         ...(textBlocks.length > 1 ? { details: textBlocks.slice(1) } : {}),

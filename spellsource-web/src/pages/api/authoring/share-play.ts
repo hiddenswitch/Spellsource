@@ -1,3 +1,4 @@
+import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
 import { matchCredentials, resumeMatch, retirePreviousMatch } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { decode, encode } from "next-auth/jwt";
@@ -166,6 +167,6 @@ export default async function authoringSharePlayHandler(
 
     res.status(405).json({ error: "Method not allowed" });
   } catch (err: unknown) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    res.status(500).json({ error: sanitizeWorkshopErrorText(err, "match") });
   }
 }

@@ -1,3 +1,4 @@
+import {SearchControl, useSearchMatches} from "./WorkshopSearch";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import Link from "next/link";
 import Dropdown from "react-bootstrap/Dropdown";
@@ -82,9 +83,14 @@ export default function ConversationSwitcherBar({
     setClosed(next);
     try { if (folderKey) localStorage.setItem(folderKey, JSON.stringify(Array.from(next))); } catch { /* Per-tab state still works. */ }
   };
+  const [query,setQuery] = useState("");
+  const entries = useMemo(()=>threads.map(t=>({id:"thread/"+t.id,threadId:t.id,title:t.title,text:t.projectTitle || ""})),[threads]);
+  const matches = useSearchMatches(query,entries);
   const groups = useMemo(() => {
     const byId = new Map<string, {id: string; title: string; threads: AuthoringChatThreadSummary[]}>();
+    const found = matches && new Set(matches.map(hit=>hit.threadId));
     for (const thread of threads) {
+      if (found && !found.has(thread.id)) continue;
       const id = thread.projectId ?? "";
       const group = byId.get(id) ?? {id, title: thread.projectTitle ?? "", threads: []};
       if (showArchived || !thread.isArchived) group.threads.push(thread);
@@ -93,7 +99,7 @@ export default function ConversationSwitcherBar({
     const result = Array.from(byId.values()).sort((a,b) => a.title.localeCompare(b.title,"en") || a.id.localeCompare(b.id,"en"));
     for (const group of result) group.threads.sort((a,b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.id.localeCompare(b.id,"en"));
     return result;
-  }, [threads, showArchived]);
+  }, [threads, showArchived, matches]);
   const renameInput = useRef<HTMLInputElement>(null);
   const archivedCount = threads.filter(t => t.isArchived).length;
   useEffect(() => {
@@ -112,11 +118,12 @@ export default function ConversationSwitcherBar({
     <div className={styles.sidebarTools}>{onCreateThread && <button type="button" className={styles.iconButton} data-testid="conversation-new-btn" aria-label="New chat" title="New chat"
       onClick={()=>void onCreateThread("New chat")}><FiEdit2 /></button>}{artifactAction}</div>
     {sidebarOpen && <nav aria-label="Chats" className={styles.chatList}>
+      <SearchControl label="Search chats" value={query} onChange={setQuery}/>
       <h2>{groups.some(group=>group.title) ? "Folders" : "Chats"}</h2>
       {groups.map(group => <section key={group.id} data-project-id={group.id} className={group.title ? styles.folder : undefined}>
         {group.title && <div className={styles.folderHeader}>
           <h3><button className={styles.disclosure} type="button"
-            aria-expanded={!closed.has(group.id)} aria-controls={`project-chats-${group.id}`} onClick={() => toggleFolder(group.id)}>
+            aria-expanded={!!matches || !closed.has(group.id)} aria-controls={`project-chats-${group.id}`} onClick={() => toggleFolder(group.id)}>
             <span className={styles.folderSymbol}><FiFolder className={styles.folderIcon} aria-hidden="true" /><FiChevronRight className={styles.chevron} aria-hidden="true" /></span>
             <span className={styles.folderTitle}>{group.title}</span>
           </button></h3>
@@ -125,7 +132,7 @@ export default function ConversationSwitcherBar({
             <Dropdown.Menu variant="dark" className={styles.menu}><Dropdown.Item as="button" onClick={()=>onNewInFolder(group.id)}><FiEdit2 />New chat</Dropdown.Item></Dropdown.Menu>
           </Dropdown>}
         </div>}
-        <div id={`project-chats-${group.id}`} hidden={Boolean(group.title) && closed.has(group.id)}>
+        <div id={`project-chats-${group.id}`} hidden={!matches && Boolean(group.title) && closed.has(group.id)}>
         {group.threads.map(thread =>
         <div key={thread.id} className={styles.row} data-selected={thread.id === activeThreadId}>
           {editing === thread.id ?

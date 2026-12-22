@@ -1,3 +1,5 @@
+import {ArtworkFallback} from "./ArtworkFallback";
+import {SearchControl, useSearchMatches} from "./WorkshopSearch";
 import ArtifactPreview from "./ArtifactPreview";
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import Link from "next/link";
@@ -34,14 +36,15 @@ function ArtifactTypeFilter({selected, onChange}: {selected: ArtifactKind[]; onC
   const id = React.useId();
   useEffect(() => {
     if (!open) return;
-    const outside = (event: PointerEvent) => {
+    const outside = (event: Event) => {
       if (!control.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    return () => {document.removeEventListener("pointerdown", outside);document.removeEventListener("focusin", outside);};
   }, [open]);
   return <div className={styles.typeFilter} ref={control} onBlur={event=>{
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false);
   }} onKeyDown={event=>{
     if (event.key === "Escape" && open) {event.stopPropagation(); setOpen(false); trigger.current?.focus();}
   }}>
@@ -60,6 +63,17 @@ function ArtifactTypeFilter({selected, onChange}: {selected: ArtifactKind[]; onC
         }}/>{typeLabels[kind]}{selected.includes(kind) && <FiCheck aria-hidden="true"/>}</label>)}
     </fieldset>}
   </div>;
+}
+
+function SidebarThumbnail({item}: {item:WorkshopArtifact}) {
+  const [src,setSrc] = useState(item.thumbnail);
+  if (!src) return item.kind === "Artwork" ? <ArtworkFallback {...item} item={item}>
+    {url=>url ? <img src={url} alt=""/> : <FiImage aria-hidden="true"/>}
+  </ArtworkFallback> : <FiImage aria-hidden="true"/>;
+  return <img src={src} alt="" loading="lazy" onError={()=>{
+    const hash = /^\/art\/([a-f0-9]{64})\.(?:png|webp)$/i.exec(src)?.[1];
+    setSrc(hash ? "/api/authoring/uploads?hash=" + hash : undefined);
+  }}/>;
 }
 
 function revealArtifact(call: string, item?: string, message?:string) {
@@ -91,6 +105,15 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
   const [kinds, setKinds] = useState<ArtifactKind[]>([]);
   const [preview,setPreview] = useState<{item:WorkshopArtifact;href:string}>();
   const [items, setItems] = useState<WorkshopArtifact[]>([]);
+  const [query,setQuery] = useState("");
+  const entries = React.useMemo(()=>items.map(artifact=>({id:artifact.id,title:artifact.title,
+    text:[artifact.kind,artifact.cardKey,artifact.filePath].join(" "),artifact})),[items]);
+  const matches = useSearchMatches(query,entries);
+  const visible = matches ? [...new Map(matches.flatMap(({artifact}) => {
+    if (!artifact || (tab === "uploads" ? artifact.kind !== "Upload" :
+      artifact.kind === "Upload" || (kinds.length && !kinds.includes(artifact.kind)))) return [];
+    return [[artifact.id,artifact] as const];
+  })).values()] : items;
   const [after, setAfter] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState(false);
@@ -147,8 +170,9 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
       {(["artifacts","uploads"] as const).map(value=><button type="button" key={value} role="tab" id={`workshop-${value}-tab`} aria-controls="workshop-files-panel" aria-selected={value===tab} tabIndex={value===tab ? 0 : -1} onClick={()=>setTab(value)}>{value==="uploads"?"Uploads":"Artifacts"}</button>)}
     </div>
     {tab === "artifacts" && <ArtifactTypeFilter selected={kinds} onChange={setKinds}/>}</div>
+    <SearchControl label={tab === "uploads" ? "Search uploads" : "Search artifacts"} value={query} onChange={setQuery} />
     <div role="tabpanel" id="workshop-files-panel" aria-labelledby={`workshop-${tab}-tab`}>
-    <ul>{items.map(item => {
+    <ul>{visible.map(item => {
       const Icon = item.kind === "Upload" && !item.thumbnail ? FiFileText : icons[item.kind];
       const params = new URLSearchParams({artifact:item.toolCallId,message:item.messageId});
       if (item.cardKey || item.thumbnail) params.set("item",item.cardKey || item.thumbnail!);
@@ -158,7 +182,7 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
         e.preventDefault();
         setPreview({item,href});
       }}>
-        {item.thumbnail ? <img src={item.thumbnail} alt="" loading="lazy"/> : <Icon aria-hidden="true"/>}
+        {item.thumbnail || item.kind === "Artwork" ? <SidebarThumbnail key={item.thumbnail} item={item}/> : <Icon aria-hidden="true"/>}
         <span>{item.title}<small>{item.kind}</small></span>
       </Link>{onReference && <button type="button" aria-label={`Reference ${item.title} in chat`} title="Reference in chat" onClick={()=>onReference({
         messageId:item.messageId, toolCallId:item.toolCallId, artifactId:item.id, title:item.title, kind:item.kind
@@ -166,8 +190,8 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
     })}</ul>
     {busy && <p role="status">Loading {tab}…</p>}
     {error && <p role="alert">Could not load {tab}. <button onClick={()=>void load(after)}>Retry</button></p>}
-    {!busy && !error && !items.length && <p>{tab === "uploads" ? "No uploaded files yet." : kinds.length ? <>No matching artifacts. <button type="button" onClick={()=>setKinds([])}>Clear filters</button></> : "No generated artifacts yet."}</p>}
-    {after && !error && !busy && <button onClick={()=>void load(after)}>Show more</button>}
+    {!busy && !error && !visible.length && <p>{matches ? "No matching items." : tab === "uploads" ? "No uploaded files yet." : kinds.length ? <>No matching artifacts. <button type="button" onClick={()=>setKinds([])}>Clear filters</button></> : "No generated artifacts yet."}</p>}
+    {!matches && after && !error && !busy && <button onClick={()=>void load(after)}>Show more</button>}
     </div>
   </aside>
   {preview && <ArtifactPreview {...preview} staged={onClose} close={()=>setPreview(undefined)} original={()=>{

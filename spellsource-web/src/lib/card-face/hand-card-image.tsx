@@ -86,6 +86,7 @@ export function DeckPortrait({card, draft}: {card: AuthoringCardDesc; draft?: bo
 export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDesc; draft?: boolean; imageUrl?: string }) {
   const payload = draft || (!imageUrl && !card.id) ? JSON.stringify(card) : undefined;
   const rendered = useDraftImage(payload);
+  const face = React.useRef<HTMLImageElement>(null);
   const publicUrl = imageUrl || (!payload && card.id ? "/api/try/card-image?cardId=" + encodeURIComponent(card.id) : undefined);
   const [retry, setRetry] = React.useState(0);
   const [failed, setFailed] = React.useState(false);
@@ -98,6 +99,27 @@ export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDe
     };
   }, [publicUrl]);
   const src = publicUrl ? publicUrl + (retry ? (publicUrl.includes("?") ? "&" : "?") + "retry=" + retry : "") : rendered.url;
+  React.useEffect(() => {
+    const image = face.current;
+    const container = image?.parentElement;
+    if (!image || !container || typeof ResizeObserver === "undefined") return;
+    let frame = 0;
+    const fit = () => {
+      // The canonical hand capture is 124 UI units wide, two per frame texel.
+      const ratio = window.devicePixelRatio || 1;
+      const width = Math.min(container.clientWidth, 204);
+      const pitch = Math.floor(width * ratio / 62);
+      if (pitch) image.style.width = (pitch * 62 / ratio) + "px";
+    };
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
+    observer.observe(container);
+    window.addEventListener("resize",fit);
+    fit();
+    return () => {observer.disconnect();cancelAnimationFrame(frame);window.removeEventListener("resize",fit);};
+  },[src,failed]);
   const label = [card.name || card.id, card.type, (card.baseManaCost ?? 0) + " mana", card.description].filter(Boolean).join(". ");
   if (rendered.failed || failed)
     return (
@@ -116,6 +138,7 @@ export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDe
   if (!src) return <PendingArt variant="face" label={`Loading ${card.name || "card"} preview`} />;
   return (
     <img
+      ref={face}
       data-card-face={card.id || card.name}
       data-renderer="unity-hand"
       alt={label}

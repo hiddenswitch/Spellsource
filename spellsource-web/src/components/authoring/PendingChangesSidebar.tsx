@@ -1,3 +1,4 @@
+import {SearchControl, useSearchMatches} from "./WorkshopSearch";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiImage } from "@react-icons/all-files/fi/FiImage";
@@ -74,6 +75,12 @@ export default function PendingChangesSidebar({
     return () => window.removeEventListener("keydown", onWindowKeyDown, true);
   }, [previewItem]);
 
+  const [query,setQuery] = useState("");
+  const entries = React.useMemo(()=>items.map(item=>({id:item.id,title:item.title,
+    text:[item.category,item.summary,item.cardKey].join(" ")})),[items]);
+  const matches = useSearchMatches(query,entries,true);
+  const ids = matches && new Set(matches.map(hit=>hit.id));
+  const visible = ids ? items.filter(item=>ids.has(item.id)) : items;
   const load = useCallback(async () => {
     if (!projectId) {
       setItems([]);
@@ -162,7 +169,7 @@ export default function PendingChangesSidebar({
       <header>
         <h2>Pending changes</h2>
         <div className={styles.headerActions}>
-          {items.length > 0 && (
+          {!matches && items.length > 0 && (
             <button
               type="button"
               className={styles.publishAllBtn}
@@ -184,6 +191,8 @@ export default function PendingChangesSidebar({
           </button>
         </div>
       </header>
+      <SearchControl label="Search pending changes" value={query} onChange={setQuery} localOnly />
+      {matches && !visible.length && <p>No matching changes.</p>}
       <div>
         {error && <p role="alert">{error}</p>}
         {busy && !items.length && <p role="status">Loading pending changes…</p>}
@@ -192,7 +201,7 @@ export default function PendingChangesSidebar({
         )}
         {items.length > 0 && (
           <ul>
-            {items.map((item) => {
+            {visible.map((item) => {
               const Icon =
                 item.category === "artwork"
                   ? FiImage

@@ -129,11 +129,10 @@ export async function resumeMatch(client: AuthoringGraphQLDataClient, accessToke
   }
   let active: boolean;
   if (session.sessionId) {
-    const {authoringMatchState} = await client.executeGraphQL<{
-      authoringMatchState?: { gameId: string; gameOver?: unknown } | null;
-    }>("query ResumeSeat($id:String!, $game:String!) { authoringMatchState(sessionId:$id, gameId:$game) { gameId gameOver { winningPlayerId } } }",
+    const {authoringMatchActive} = await client.executeGraphQL<{authoringMatchActive: boolean}>(
+      "query ResumeSeat($id:String!, $game:String!) { authoringMatchActive(sessionId:$id, gameId:$game) }",
       {id:session.sessionId, game:session.serverGameId});
-    active = authoringMatchState?.gameId === session.serverGameId && !authoringMatchState.gameOver;
+    active = authoringMatchActive;
   } else {
     const state = await client.executeGraphQL<{isInMatch?: string | null}>("query { isInMatch }");
     active = state.isInMatch === session.serverGameId;

@@ -1,3 +1,4 @@
+import {WorkshopSearchProvider} from "./WorkshopSearch";
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from "react";
 import {useRouter} from "next/router";
 import {useSession} from "next-auth/react";
@@ -19,7 +20,7 @@ export const useConversationHistory = () => useContext(Context);
 export default function ConversationWorkspace({children}: React.PropsWithChildren) {
   const {data: session} = useSession();
   const owner = session?.token?.sub;
-  return <OwnerWorkspace key={owner ?? ""} owner={owner}>{children}</OwnerWorkspace>;
+  return <WorkshopSearchProvider key={owner ?? ""}><OwnerWorkspace owner={owner}>{children}</OwnerWorkspace></WorkshopSearchProvider>;
 }
 
 function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: string}>) {

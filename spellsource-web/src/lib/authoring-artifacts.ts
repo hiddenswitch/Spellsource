@@ -1,3 +1,4 @@
+import {contentAddressedArtHash} from "./assigned-card-art";
 import {uploadedFile, uploadUrl} from "./authoring-uploads";
 import { defaultPublicBaseUrl } from "./public-config";
 
@@ -119,7 +120,11 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
       if (typeof key !== "string") continue;
       const entry = record(record(data.cardsMap)[key]);
       if (!Object.keys(entry).length) continue;
-      add(record(entry.cardDesc).type === "CLASS" ? "Class" : "Card", String(data.revisionId || toolCallId) + "/" + key, label(record(entry.cardDesc).name) || key, undefined, key);
+      const art = record(record(entry.cardDesc).art);
+      const named = record(art.cardSprite).named ?? record(art.sprite).named;
+      const hash = contentAddressedArtHash(typeof named === "string" ? named : undefined)
+        ?? contentAddressedArtHash(typeof entry.artHash === "string" ? entry.artHash : undefined);
+      add(record(entry.cardDesc).type === "CLASS" ? "Class" : "Card", String(data.revisionId || toolCallId) + "/" + key, label(record(entry.cardDesc).name) || key, hash ? "/art/" + hash + ".png" : named, key);
     }
     if (data.kind === "data-constructedDeck" && data.deck && !String(record(part.input).operation || "").startsWith("list")) {
       const deck = record(data.deck);
@@ -131,15 +136,18 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
         if (name) add("Palette", name, name);
       }
     }
-    if (data.kind === "data-bespritedWidget" || data.kind === "data-bespritedMcp") {
+    if (data.kind === "data-bespritedWidget" || data.kind === "data-bespritedMcp" || data.kind === "data-bespritedCapture") {
       const wsPath = label(data.workspacePath);
       const card = label(data.cardKey);
       const diffRec = record(data.strokeDiff);
       const firstMedia = record(array(out.media ?? data.media)[0]);
       const thumb =
+        thumbnail(data.thumbnailUrl) ||
+        thumbnail(data.artUrl) ||
         thumbnail(diffRec.afterUrl) ||
         thumbnail(diffRec.diffUrl) ||
-        thumbnail(firstMedia.url);
+        thumbnail(firstMedia.url) ||
+        (typeof data.asset === "string" && /^[a-f0-9]{64}$/i.test(data.asset) ? "/art/" + data.asset + ".png" : undefined);
       if (wsPath || thumb) {
         add(
           "Artwork",
