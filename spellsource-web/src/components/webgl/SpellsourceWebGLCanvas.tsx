@@ -396,7 +396,7 @@ export interface SpellsourceWebGLCanvasProps {
   initialCommands?: Record<string, unknown>[];
   showDefaultLoadingOverlay?: boolean;
   showSessionRecoveryOverlay?: boolean;
-  onResumeMatch?: () => void;
+  onResumeMatch?: () => void | Promise<void>;
   unavailableErrorMessage?: string;
   containerStyle?: CSSProperties;
   canvasStyle?: CSSProperties;
@@ -529,30 +529,44 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const [sessionStatus, setSessionStatus] = useState<string>();
   const [canReconnect, setCanReconnect] = useState(false);
   const recoveryReason = useRef<string | undefined>(undefined);
-  const resumeRequested = useRef(false);
+  const [resumePhase, setResumePhase] = useState<"idle" | "request" | "snapshot">("idle");
+  const resuming = resumePhase !== "idle";
+  const resumeRequested = useRef<symbol | undefined>(undefined);
   const resumeMatchRef = useRef(onResumeMatch);
   resumeMatchRef.current = onResumeMatch;
+  const resumeWhenOnline = useCallback(async () => {
+    if (resumeRequested.current || !resumeMatchRef.current || !navigator.onLine || document.hidden) return;
+    const attempt = Symbol();
+    resumeRequested.current = attempt;
+    setResumePhase("request");
+    try {
+      await resumeMatchRef.current();
+      if (resumeRequested.current === attempt) setResumePhase("snapshot");
+    } catch {
+      if (resumeRequested.current === attempt) {
+        resumeRequested.current = undefined;
+        setResumePhase("idle");
+      }
+    }
+  }, []);
   useEffect(() => {
-    if (!canReconnect || !resumeMatchRef.current) return;
-    const resumeWhenOnline = () => {
-      if (resumeRequested.current || !navigator.onLine || document.hidden) return;
-      resumeRequested.current = true;
-      resumeMatchRef.current?.();
-    };
-    const timer = window.setTimeout(resumeWhenOnline, 3000);
-    const retry = window.setInterval(() => {
-      resumeRequested.current = false;
-      resumeWhenOnline();
-    }, 15000);
+    if (!canReconnect || !resumeMatchRef.current || resumePhase === "request") return;
+    // Keep one attempt through receipt refresh AND the Unity snapshot handshake.
+    // A stalled attempt gets its own full timeout even if the player clicked manually.
+    const timer = window.setTimeout(() => {
+      if (resuming) {
+        resumeRequested.current = undefined;
+        setResumePhase("idle");
+      } else void resumeWhenOnline();
+    }, resuming ? 15000 : 3000);
     window.addEventListener("online", resumeWhenOnline);
     document.addEventListener("visibilitychange", resumeWhenOnline);
     return () => {
       window.clearTimeout(timer);
-      window.clearInterval(retry);
       window.removeEventListener("online", resumeWhenOnline);
       document.removeEventListener("visibilitychange", resumeWhenOnline);
     };
-  }, [canReconnect]);
+  }, [canReconnect, resumePhase, resuming, resumeWhenOnline]);
 
   const setCanvasElement = useCallback(
     (node: HTMLCanvasElement | null) => {
@@ -662,7 +676,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
       const settled = ["live", "idle", "ended", "authenticationRequired"].includes(state.phase);
       if (settled) {
         recoveryReason.current = undefined;
-        resumeRequested.current = false;
+        resumeRequested.current = undefined;
+        setResumePhase("idle");
       } else if (state.phase === "reconnecting") {
         recoveryReason.current = state.message ?? recoveryReason.current ?? "Reconnecting…";
       }
@@ -992,12 +1007,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
         >
           <div style={{ textAlign: "center" }}>
             <p>{sanitizeWorkshopErrorText(sessionStatus, "match")}</p>
-            {canReconnect && onResumeMatch && <button type="button" onClick={() => {
-              if (!resumeRequested.current) {
-                resumeRequested.current = true;
-                onResumeMatch();
-              }
-            }}>Reconnect to match</button>}
+            {canReconnect && onResumeMatch && <button type="button" disabled={resuming} aria-busy={resuming}
+              onClick={resumeWhenOnline}>{resuming ? "Reconnecting…" : "Reconnect to match"}</button>}
           </div>
         </div>
       )}
@@ -1081,7 +1092,7 @@ export interface BattlefieldAuthoringProps {
   previewPointerMode?: UnitySessionConfiguration["pointerMode"];
   matchId?: string;
   resumeAttempt?: number;
-  onResumeMatch?: () => void;
+  onResumeMatch?: () => void | Promise<void>;
   live?: boolean;
   liveCards?: CardsMap;
   reviewSprites?: import("../authoring/ArtReview").ReviewSprites;
@@ -1237,7 +1248,7 @@ export const BattlefieldAuthoring = forwardRef<
       if (lastConnect && state.sessionPhase === "Live" && state.totalEntityCount > 0) {
         setReadySeat(matchId);
         window.clearInterval(timer);
-      } else if (Date.now() - lastConnect >= 8000) {
+      } else if (Date.now() - lastConnect >= 12000) {
         // A cached, matching Unity login bypasses the authentication branch above.
         if (!lastLogin && !lastConnect) {
           send({ action: "configure_session", embeddedMatch: true, receiptRecovery, hideMenuNavigation: false });

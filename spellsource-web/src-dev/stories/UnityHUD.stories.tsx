@@ -15,3 +15,21 @@ const buried = opposingUnits.slice(0,2).map((unit, index) => ({...unit, entityTy
   location: {...unit.location, zone: "GRAVEYARD", index}}));
 const graveyard = {...combat, gameState: {...combat.gameState, entities: [...combat.gameState.entities, ...buried]}};
 export const EnemyGraveyard: Story = {render: () => <NativeViewport message={graveyard} panel="graveyard" />};
+
+// Hover the outer minions to compare the same tooltip stack on either side of the inspector.
+const inspection = {...combat, gameState: {...combat.gameState, entities: combat.gameState.entities.map(entity =>
+  entity.location.zone === "BATTLEFIELD" ? {...entity, frozen: true, taunt: true, summoningSickness: false,
+    description: "Quick Draw: Deal 1 damage to the enemy champion."} :
+  entity.location.zone === "HERO_POWER" ? {...entity, description: "Stun an enemy minion."} : entity)}};
+export const InspectorBothSides: Story = {render: () => <NativeViewport message={inspection} />};
+
+// The rear wall must stay behind the adjacent foreground actor at index one.
+const tallUnit = opposingUnits.find(unit => unit.location.index === 1)!;
+const twoByTwo = {...combat, gameState: {...combat.gameState, entities: combat.gameState.entities
+  .filter(entity => entity.location.zone !== "BATTLEFIELD" || entity.location.index < 2)
+  .map(entity => entity.location.zone === "BATTLEFIELD"
+    ? {...entity, ...(entity.owner === combat.localPlayerId && entity.location.index === 1
+        ? {name: tallUnit.name, cardId: tallUnit.cardId, art: tallUnit.art} : {}),
+      taunt: entity.owner !== combat.localPlayerId && entity.location.index === 1, frozen: false}
+    : entity)}};
+export const GuardDepth: Story = {render: () => <NativeViewport message={twoByTwo} />};

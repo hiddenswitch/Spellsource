@@ -230,6 +230,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     const selection = scopeKey();
     if (kind === "resume" && !token) return;
     const controller = new AbortController();
+    const timeout = kind === "resume" ? window.setTimeout(() => controller.abort(), 15000) : undefined;
     busy.current = controller;
     setPending(key);
     setError(undefined);
@@ -277,6 +278,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     } catch (cause) {
       if (!controller.signal.aborted) setError({key, message: sanitizeWorkshopErrorText(cause, "match")});
     } finally {
+      window.clearTimeout(timeout);
       if (busy.current === controller) {
         busy.current = undefined;
         setPending(undefined);
@@ -335,7 +337,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     {children}
     <div hidden ref={parking} />
     {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} liveCards={liveCards} reviewSprites={liveCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
-      onResumeMatch={receipt(seat.reply) ? () => { if (activeSeat.current?.key === seat.key) void request(seat.reply, "resume"); } : undefined} />, host)}
+      onResumeMatch={receipt(seat.reply) ? () => { if (activeSeat.current?.key === seat.key) return request(seat.reply, "resume"); } : undefined} />, host)}
   </MatchPlayerContext.Provider>;
 }
 
@@ -421,7 +423,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       onClick={() => void request(reply, token ? "resume" : "start")}>
       <IoPlayCircleOutline size={17} aria-hidden /> {waiting ? "Connecting…" : label}
     </button>}
-    {error?.key === key && <p role="alert">{error.message} {token &&
+    {error?.key === key && <p role="alert">{error.message} {token && !active &&
       <button type="button" disabled={Boolean(pending)} onClick={() => void request(reply, "resume")}>Reconnect to match</button>}</p>}
     {(active || token || (effect && (setup.previous || (setup.cardKey && setup.primaryTexture)))) && <div className={studio.matchActions} role="group" aria-label={effect ? "Effect actions" : "Match actions"}>
       {showing && <>

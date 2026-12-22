@@ -2484,9 +2484,10 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       const state = { ok: true, authenticated: false, isClientReady: false };
       jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as any);
       jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as any);
+      const resume = jest.fn(async () => {});
       const liveSeat = (hash: string, preview = false) => (
         <BattlefieldAuthoring
-          matchId="match-1"
+          matchId="match-1" onResumeMatch={resume}
           reviewSprites={preview ? [{cardKey:"draft",hash:"c".repeat(64),base64ArtPng:"png"}] : undefined}
           liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION"}}} as any}
           controller={liveBridge}
@@ -2533,6 +2534,19 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       act(() => liveMount.root.render(liveSeat("b".repeat(64))));
       expect(commands.at(-1)).toEqual(update("b"));
       expect(sent.filter(action => action === "connect_authoring_match")).toHaveLength(1);
+      act(() => {
+        window.onUnityWebComponentBridgeEvent?.({event: "ready", fps: 60});
+        window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"reconnecting"}}));
+      });
+      const retry = liveMount.container.querySelector<HTMLButtonElement>("button");
+      expect(retry?.textContent).toBe("Reconnect to match");
+      act(() => { retry!.click(); retry!.click(); });
+      expect(resume).toHaveBeenCalledTimes(1);
+      expect(retry!.disabled).toBe(true);
+      act(() => window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"synchronizing"}})) && undefined);
+      expect(retry!.disabled).toBe(true);
+      act(() => window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"live"}})) && undefined);
+      expect(liveMount.container.textContent).not.toContain("Reconnecting");
       liveMount.unmount();
       global.fetch = previousFetch;
       window.createUnityInstance = undefined;
