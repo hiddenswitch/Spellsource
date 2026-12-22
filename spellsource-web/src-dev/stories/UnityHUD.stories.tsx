@@ -33,3 +33,10 @@ const twoByTwo = {...combat, gameState: {...combat.gameState, entities: combat.g
       taunt: entity.owner !== combat.localPlayerId && entity.location.index === 1, frozen: false}
     : entity)}};
 export const GuardDepth: Story = {render: () => <NativeViewport message={twoByTwo} />};
+
+// Compare the Hidden contour on a small flying actor, a tall actor and asymmetric art.
+const hidden = {...combat, gameState: {...combat.gameState, entities: combat.gameState.entities.map(entity =>
+  entity.location.zone === "BATTLEFIELD"
+    ? {...entity, stealth: true, frozen: false, taunt: false, summoningSickness: false}
+    : entity)}};
+export const HiddenSilhouettes: Story = {render: () => <NativeViewport message={hidden} />};
