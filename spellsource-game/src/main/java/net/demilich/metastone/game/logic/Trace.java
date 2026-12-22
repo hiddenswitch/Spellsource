@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 /**
@@ -213,13 +214,19 @@ public class Trace implements Serializable, Cloneable {
 	/** Replay only recorded decisions. Never interpret cancellation in a nested choice
 	 * or an invalid action as a successful restoration of a live turn. */
 	public GameContext recover(CardCatalogue catalogue, @Nullable GameContext scenario) {
+		return recover(catalogue, scenario, null);
+	}
+
+	/** Observe the actual selected action, including choices requested inside another action. */
+	public GameContext recover(CardCatalogue catalogue, @Nullable GameContext scenario,
+	                           @Nullable BiConsumer<GameContext, GameAction> decision) {
 		cardCatalogue = catalogue;
 		var game = scenario == null ? new GameContext() : scenario;
 		if (scenario == null) restoreStartingStateTo(game);
 		game.getTrace().setContentVersion(contentVersion);
 		var next = new AtomicInteger();
 		for (int player = 0; player < 2; player++) {
-			game.setBehaviour(player, new TraceBehaviour(player, mulligans, next, actions, null));
+			game.setBehaviour(player, new TraceBehaviour(player, mulligans, next, actions, null, decision));
 		}
 		try {
 			if (scenario == null) {

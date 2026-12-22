@@ -963,11 +963,9 @@ public final class AuthoringMatchManager {
 			// Tier 2: FAST_FORWARD — replay against pinned first for action signatures & baseline state,
 			// then replay against HEAD validating (actionType, sourceCardId, targetCardId) step-by-step!
 			var expectedSigs = new ArrayList<ActionSignature>();
-			var pinnedCtx = replaySnapshotDeterministic(snapshot, pinnedCatalogue, expectedSigs);
-
 			try {
-				var actualSigs = new ArrayList<ActionSignature>();
-				var fastForwardCtx = replaySnapshotValidatingFastForward(snapshot, headCatalogue, expectedSigs, actualSigs);
+				var pinnedCtx = replaySnapshotDeterministic(snapshot, pinnedCatalogue, expectedSigs);
+				var fastForwardCtx = replaySnapshot(snapshot, headCatalogue, null, expectedSigs);
 				if (fastForwardCtx.getTrace() != null && fastForwardCtx.getTrace().isTraceErrors()) {
 					throw new IllegalStateException("Trace replay emitted traceErrors under HEAD revision");
 				}
@@ -1077,91 +1075,35 @@ public final class AuthoringMatchManager {
 			CardCatalogue catalogue,
 			@Nullable List<ActionSignature> recordedSigs
 	) {
-		var trace = Trace.load(snapshot.traceJson().encode());
-		if (snapshot.scenarioSpecJson() != null) {
-			var ctx = buildScenarioContext(snapshot.ownerSub(), snapshot.scenarioSpecJson(), catalogue);
-			var actions = trace.getActions() != null ? trace.getActions() : List.<Integer>of();
-			for (int step = 0; step < actions.size(); step++) {
-				var valid = ctx.getValidActions();
-				int idx = actions.get(step);
-				if (idx < 0 || idx >= valid.size()) {
-					throw new IllegalStateException("Step " + step + " action index " + idx + " out of bounds (" + valid.size() + ")");
-				}
-				var chosen = valid.get(idx);
-				chosen.setId(idx);
-				if (recordedSigs != null) {
-					recordedSigs.add(extractActionSignature(step, ctx, chosen));
-				}
-				executeSingleReplayedAction(ctx, chosen);
-			}
-			return ctx;
-		}
-
-		var stepCounter = new AtomicInteger(0);
-		var actions = trace.getActions() != null ? trace.getActions() : List.<Integer>of();
-		return trace.replayContext(false, ctx -> {
-			int step = stepCounter.getAndIncrement();
-			if (step < actions.size()) {
-				var valid = ctx.getValidActions();
-				int idx = actions.get(step);
-				if (idx >= 0 && idx < valid.size() && recordedSigs != null) {
-					recordedSigs.add(extractActionSignature(step, ctx, valid.get(idx)));
-				}
-			}
-		}, catalogue);
+		return replaySnapshot(snapshot, catalogue, recordedSigs, null);
 	}
 
-	private static GameContext replaySnapshotValidatingFastForward(
-			StoredSnapshot snapshot,
-			CardCatalogue headCatalogue,
-			List<ActionSignature> expectedSigs,
-			List<ActionSignature> actualSigs
-	) {
+	private static GameContext replaySnapshot(StoredSnapshot snapshot, CardCatalogue catalogue,
+	                                          @Nullable List<ActionSignature> recorded,
+	                                          @Nullable List<ActionSignature> expected) {
 		var trace = Trace.load(snapshot.traceJson().encode());
-		var actions = trace.getActions() != null ? trace.getActions() : List.<Integer>of();
-
-		if (snapshot.scenarioSpecJson() != null) {
-			var ctx = buildScenarioContext(snapshot.ownerSub(), snapshot.scenarioSpecJson(), headCatalogue);
-			for (int step = 0; step < actions.size(); step++) {
-				var valid = ctx.getValidActions();
-				int idx = actions.get(step);
-				if (idx < 0 || idx >= valid.size()) {
-					throw new IllegalStateException("Step " + step + " action index " + idx + " out of bounds (valid=" + valid.size() + ")");
-				}
-				var chosen = valid.get(idx);
-				chosen.setId(idx);
-				var actualSig = extractActionSignature(step, ctx, chosen);
-				if (step < expectedSigs.size()) {
-					validateSignatureMatch(expectedSigs.get(step), actualSig);
-				}
-				actualSigs.add(actualSig);
-				executeSingleReplayedAction(ctx, chosen);
+		var scenario = snapshot.scenarioSpecJson() == null ? null
+				: buildScenarioContext(snapshot.ownerSub(), snapshot.scenarioSpecJson(), catalogue);
+		// Let the game loop own turn transitions and nested decisions. In particular,
+		// EndTurnAction already ends the turn and should never be executed twice.
+		var step = new AtomicInteger();
+		var restored = trace.recover(catalogue, scenario, (ctx, action) -> {
+			int index = step.getAndIncrement();
+			if (recorded == null && expected == null) return;
+			var signature = extractActionSignature(index, ctx, action);
+			if (recorded != null) recorded.add(signature);
+			if (expected != null) {
+				if (index >= expected.size()) throw new IllegalStateException("Unexpected decision " + index);
+				validateSignatureMatch(expected.get(index), signature);
 			}
-			return ctx;
+		});
+		if (expected != null && step.get() != expected.size()) {
+			throw new IllegalStateException("Replayed " + step.get() + " of " + expected.size() + " historical actions");
 		}
-
-		var stepCounter = new AtomicInteger(0);
-		var replayed = trace.replayContext(false, ctx -> {
-			int step = stepCounter.getAndIncrement();
-			if (step >= actions.size()) {
-				return;
-			}
-			var valid = ctx.getValidActions();
-			int idx = actions.get(step);
-			if (idx < 0 || idx >= valid.size()) {
-				throw new IllegalStateException("Step " + step + " action index " + idx + " out of bounds (valid=" + valid.size() + ")");
-			}
-			var actualSig = extractActionSignature(step, ctx, valid.get(idx));
-			if (step < expectedSigs.size()) {
-				validateSignatureMatch(expectedSigs.get(step), actualSig);
-			}
-			actualSigs.add(actualSig);
-		}, headCatalogue);
-
-		if (actualSigs.size() != expectedSigs.size()) {
-			throw new IllegalStateException("Replayed " + actualSigs.size() + " of " + expectedSigs.size() + " historical actions");
+		if (restored.getTurn() != snapshot.turnNumber() || restored.getActivePlayerId() != snapshot.activePlayerId()) {
+			throw new IllegalStateException("Replay did not reach the saved turn and active player");
 		}
-		return replayed;
+		return restored;
 	}
 
 	private static void validateSignatureMatch(ActionSignature expected, ActionSignature actual) {
@@ -1175,18 +1117,6 @@ public final class AuthoringMatchManager {
 					expected.actionType(), expected.sourceCardId(), expected.targetCardId(),
 					actual.actionType(), actual.sourceCardId(), actual.targetCardId()
 			));
-		}
-	}
-
-	private static void executeSingleReplayedAction(GameContext ctx, GameAction chosen) {
-		int activeId = ctx.getActivePlayerId();
-		ctx.getTrace().addAction(chosen);
-		ctx.performAction(activeId, chosen);
-		if (chosen.getActionType() == ActionType.END_TURN) {
-			ctx.endTurn();
-			if (!ctx.updateAndGetGameOver()) {
-				ctx.startTurn(ctx.getActivePlayerId());
-			}
 		}
 	}
 

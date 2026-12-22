@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 class TraceBehaviour extends UtilityBehaviour {
@@ -23,6 +24,7 @@ class TraceBehaviour extends UtilityBehaviour {
 	private final AtomicInteger nextAction;
 	private final List<Integer> actions;
 	private final Consumer<GameContext> recorder;
+	private final BiConsumer<GameContext, GameAction> decision;
 
 	/**
 	 * @param playerId                   The player that this behaviour is "playing" for.
@@ -37,6 +39,13 @@ class TraceBehaviour extends UtilityBehaviour {
 			AtomicInteger nextAction,
 			List<Integer> actions,
 			@Nullable Consumer<GameContext> beforeRequestActionHandler) {
+		this(playerId, mulligans, nextAction, actions, beforeRequestActionHandler, null);
+	}
+
+	TraceBehaviour(int playerId, @Nullable List<MulliganTrace> mulligans, AtomicInteger nextAction,
+	               List<Integer> actions, @Nullable Consumer<GameContext> beforeRequestActionHandler,
+	               @Nullable BiConsumer<GameContext, GameAction> decision) {
+		this.decision = decision;
 		this.actions = actions;
 		this.mulligans = mulligans;
 		this.nextAction = nextAction;
@@ -99,8 +108,8 @@ class TraceBehaviour extends UtilityBehaviour {
 			throw new CancellationException();
 		}
 		Integer j = actions.get(i);
-		return validActions.stream().filter(f -> f.getId() == j).findFirst().orElseThrow(() -> {
-			return new CancellationException();
-		});
+		var chosen = validActions.stream().filter(f -> f.getId() == j).findFirst().orElseThrow(CancellationException::new);
+		if (decision != null) decision.accept(context, chosen);
+		return chosen;
 	}
 }

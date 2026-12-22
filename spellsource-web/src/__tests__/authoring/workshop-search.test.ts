@@ -31,3 +31,11 @@ test("Besprited checkpoints retain a thumbnail without indexing the layered docu
   ]});
   expect(entries[0].artifact).toMatchObject({kind:"Artwork",filePath:"lookout.aseprite",thumbnail:thumbnailUrl});
 });
+
+test("a failed snapshot replay offers a way to restore the board without exposing trace details", () => {
+  for (const detail of ["Step 4 action index 5 out of bounds (1)", "Missing or invalid recorded choice at 5"]) {
+    const message = sanitizeWorkshopErrorText(new Error("Exception while fetching data (/startAuthoringMatch) : " + detail), "match");
+    expect(message).toContain("restore the saved board directly");
+    expect(message).not.toMatch(/Exception|index|choice|GraphQL/);
+  }
+});

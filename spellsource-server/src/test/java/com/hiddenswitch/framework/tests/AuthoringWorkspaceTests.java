@@ -263,6 +263,50 @@ public class AuthoringWorkspaceTests {
 	}
 
 	@Test
+	void scenarioSnapshotResumesAfterAlternatingTurnsWithUpdatedArt() throws Exception {
+		var owner = "snapshot-owner";
+		var project = "multi-turn-" + UUID.randomUUID();
+		var spell = buildDamageSpellCard("spell_snapshot", "Fixture", 2, 1);
+		var cards = Map.of("spell_snapshot", spell);
+		AuthoringMatchManager.registerRevisionForTesting(project, "before", owner, cards, null, true);
+		var player = new AuthoringPlayerScenarioInput.Builder().setHeroClass(HeroClass.RED)
+				.setHp(30).setMaxHp(30).setMana(1).setMaxMana(1)
+				.setDeckCardIds(java.util.Collections.nCopies(20, "spell_snapshot")).build();
+		var input = new StartAuthoringMatchInput.Builder().setProjectId(project).setRevisionId("before")
+				.setMode(AuthoringMatchMode.BOT)
+				.setScenario(new ScenarioInput.Builder().setPlayer0(player).setPlayer1(player).setSeed(17L).build()).build();
+		var match = runOnVertx(() -> AuthoringMatchManager.startAuthoringMatch(owner, input, null));
+		var id = match.getSessionId();
+		for (int i = 0; i < 8; i++) {
+			var actions = AuthoringMatchManager.getValidPlayerActions(owner, id);
+			var end = actions.stream().filter(a -> a.getActionType() == ActionType.END_TURN).findFirst().orElseThrow();
+			AuthoringMatchManager.performPlayerAction(owner, id, actions.indexOf(end));
+		}
+		var before = AuthoringMatchManager.inspectLiveContextForTesting(id);
+		assertEquals(17, before.getTurn());
+		var snap = runOnVertx(() -> AuthoringMatchManager.saveAuthoringSnapshot(owner,
+				new SaveAuthoringSnapshotInput.Builder().setProjectId(project).setSessionId(id).setLabel("Turn 17").build()));
+		var updated = spell.clone();
+		updated.setArt(Spellsource.Art.newBuilder().setSprite(Spellsource.Sprite.newBuilder().setNamed("Cat")).build());
+		AuthoringMatchManager.registerRevisionForTesting(project, "after", owner, Map.of("spell_snapshot", updated), null, true);
+		for (var tier : List.of(AuthoringSnapshotCompatibilityMode.PINNED, AuthoringSnapshotCompatibilityMode.FAST_FORWARD)) {
+			var resumed = runOnVertx(() -> AuthoringMatchManager.startAuthoringMatch(owner,
+					new StartAuthoringMatchInput.Builder().setProjectId(project).setFromSnapshotId(snap.getSnapshotId())
+							.setCompatibilityMode(tier).setMode(AuthoringMatchMode.BOT).build(), null));
+			assertEquals(tier, resumed.getAppliedCompatibilityTier());
+			var after = AuthoringMatchManager.inspectLiveContextForTesting(resumed.getSessionId());
+			assertEquals(17, after.getTurn());
+			assertEquals(before.getActivePlayerId(), after.getActivePlayerId());
+			assertEquals(before.getTrace().getActions(), after.getTrace().getActions());
+			assertEquals(before.getPlayer1().getHero().getHp(), after.getPlayer1().getHero().getHp());
+			assertEquals(before.getPlayer1().getHand().size(), after.getPlayer1().getHand().size());
+			if (tier == AuthoringSnapshotCompatibilityMode.FAST_FORWARD) {
+				assertEquals("Cat", after.getCardCatalogue().getCardById("spell_snapshot").getDesc().getArt().getSprite().getNamed());
+			}
+		}
+	}
+
+	@Test
 	void testAuthoringMatchSteeringRogueEncounterAndThreeTierSnapshotCompatibility() throws Exception {
 		AuthoringMatchManager.clearInMemoryStateForTesting();
 		String userA = "author-user-a";
