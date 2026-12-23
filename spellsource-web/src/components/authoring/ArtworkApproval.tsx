@@ -4,7 +4,7 @@ import {CurrentCards} from "./DeckReply";
 import React, {useContext, useMemo, useState} from "react";
 import {createPortal} from "react-dom";
 import {useAui, useAuiState} from "@assistant-ui/react";
-import {approvalReply, artworkProposal, sameChange} from "../../lib/authoring-artwork-proposal";
+import {approvalReply, pendingArtworkProposal} from "../../lib/authoring-artwork-proposal";
 import {uploadUrl, uploadedFile} from "../../lib/authoring-uploads";
 import type {AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
 import type {AuthoringCardEntry} from "../../lib/authoring-types";
@@ -226,14 +226,8 @@ function ArtworkApprovalContent() {
     return {badgeUrls: badges, hashUrls: hashes};
   }, [threadMessages]);
 
-  const parts = content.slice(content.findLastIndex(part => part.type === "data" && part.name === "followUp") + 1);
-  const proposals = parts.flatMap(part => {
-    if (part.type !== "tool-call" || part.isError) return [];
-    const item = artworkProposal(part.result, part.toolCallId);
-    return item ? [item] : [];
-  });
-  const proposal = proposals.at(-1);
-  if (!proposal || !proposals.every(item => sameChange(item.change, proposal.change))) return null;
+  const proposal = pendingArtworkProposal(content);
+  if (!proposal) return null;
   const reply = approvalReply(proposal);
   if (!reply || session?.saved===proposal.toolCallId) return null;
   const change = proposal.change;

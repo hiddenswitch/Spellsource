@@ -35,3 +35,29 @@ export function approvalReply({change, toolCallId}: ArtworkProposal) {
     : "Save the artwork";
   return action + " from proposal " + toolCallId + ".";
 }
+
+type ProposalPart = {
+  type: string; name?: string; isError?: boolean; result?: unknown; toolCallId?: string;
+};
+
+export function pendingArtworkProposal(content: readonly ProposalPart[]) {
+  const parts = content.slice(content.findLastIndex(part => part.type === "data" && part.name === "followUp") + 1);
+  const proposals = parts.flatMap(part => {
+    if (part.type !== "tool-call" || part.isError) return [];
+    const item = artworkProposal(part.result, part.toolCallId);
+    return item ? [item] : [];
+  });
+  const proposal = proposals.at(-1);
+  if (!proposal || !proposals.every(item => sameChange(item.change, proposal.change))) return;
+  return proposal;
+}
+
+/** Only collapse an exact button reply to the immediately preceding proposal.
+ * Approval records intent. Only the subsequent tool result can confirm a write. */
+export function artworkApprovalLabel(text: string, content: readonly ProposalPart[]) {
+  const proposal = pendingArtworkProposal(content);
+  if (!proposal || approvalReply(proposal) !== text) return;
+  if (proposal.change.operation === "save") return "Approved saving artwork";
+  const count = proposal.change.assignments.length;
+  return count === 1 ? "Approved 1 artwork assignment" : `Approved ${count} artwork assignments`;
+}

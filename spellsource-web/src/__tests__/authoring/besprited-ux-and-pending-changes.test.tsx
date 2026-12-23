@@ -39,6 +39,7 @@ import {
   BespritedWorkspaceProvider,
 } from "../../components/authoring/BespritedArtwork";
 import {
+  UserMessageView,
   PendingResumedResponse,
   WORKSHOP_COMPOSER_PLACEHOLDER,
   scrollWorkshopViewportToBottom,
@@ -1358,6 +1359,27 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       expect(mockActivateDocumentTab).not.toHaveBeenCalled();
     } finally {
       global.fetch = origFetch;
+    }
+  });
+
+  test("only a matching proposal button becomes a concise approval, never a save confirmation", async () => {
+    const proposal = {type: "tool-call", toolCallId: "call_123", result: {kind: "data-artworkConfirmation",
+      change: {operation: "assign", assignments: Array.from({length: 36}, (_, i) => ({source: "art", cardKey: String(i)}))}}};
+    const render = async (text: string, prior: unknown[], attachments: unknown[] = []) => {
+      const message = {id: "answer", role: "user", content: [{type: "text", text}], attachments};
+      mockAuiStateOverride = {message, thread: {messages: [{role: "assistant", content: prior}, message]}};
+      await act(async () => { root.render(<UserMessageView key={text + prior.length + attachments.length} />); });
+      return container.textContent;
+    };
+    const answer = "Apply all 36 artwork assignments from proposal call_123.";
+    try {
+      expect(await render(answer, [proposal])).toBe("Approved 36 artwork assignments");
+      expect(await render(answer, [proposal], [{}])).toBe("");
+      expect(await render(answer, [proposal, {type: "data", name: "followUp"}])).toBe("");
+      expect(await render(answer + " Why?", [proposal])).toBe("");
+      expect(await render(answer.replace("123", "456"), [proposal])).toBe("");
+    } finally {
+      mockAuiStateOverride = null;
     }
   });
 

@@ -1,4 +1,5 @@
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
+import {artworkApprovalLabel} from "../../lib/authoring-artwork-proposal";
 import {ArtworkApproval} from "./ArtworkApproval";
 import {BespritedWorkspaceProvider} from "./BespritedArtwork";
 import {isFollowUp, type FollowUp} from "../../lib/authoring-follow-up";
@@ -952,8 +953,21 @@ const AssistantText = React.memo(function AssistantText({text}: {text: string}) 
   return <ConversationMarkdown text={text} displayedImages={images}/>;
 });
 
-const UserMessageView = React.memo(function UserMessageView() {
+export const UserMessageView = React.memo(function UserMessageView() {
   const id = useAuiState(s => s.message.id);
+  const approval = useAuiState(({message, thread}) => {
+    const [part] = message.content;
+    if (message.content.length !== 1 || part?.type !== "text" || !part.text.includes(" from proposal ") ||
+        message.attachments?.length) return;
+    const index = thread.messages.findIndex(item => item.id === message.id);
+    const prior = thread.messages[index - 1];
+    if (prior?.role === "assistant") return artworkApprovalLabel(part.text, prior.content);
+  });
+  if (approval) return (
+    <MessagePrimitive.Root data-message-id={id} className={studio.approvalReceipt}>
+      {approval}
+    </MessagePrimitive.Root>
+  );
   return (
     <MessagePrimitive.Root data-message-id={id} className={studio.userMessage}>
       <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />

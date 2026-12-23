@@ -35,6 +35,15 @@
   contain: layout style;
   will-change: scroll-position;
 }
+.approvalReceipt {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 3px 10px;
+  color: #bdebd3;
+  border-left: 3px solid #69c29d;
+  background: #1a302a;
+  font-size: 15px;
+}
 .userMessage {
   align-self: flex-end;
   max-width: 88%;
