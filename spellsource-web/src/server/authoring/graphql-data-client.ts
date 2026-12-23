@@ -118,6 +118,7 @@ export interface HydratedConstructedDeck {
 
 interface DeckInventory {
   id: string;
+  userId?: string | null;
   name: string;
   heroClass: string;
   format: string;
@@ -130,12 +131,13 @@ interface DeckInventory {
   }>;
 }
 
-const DECK_INVENTORY_FIELDS = `id name heroClass format validationReport { valid errors }
+const DECK_INVENTORY_FIELDS = `id userId name heroClass format validationReport { valid errors }
   inventory { cardId count entity { cardId name description cardType rarity baseManaCost manaCost baseAttack baseHp heroClasses } }`;
 
 function hydrateInventory(coll: DeckInventory, ownerSub: string, catalogue: Map<string, AuthoringCardDesc>): HydratedConstructedDeck {
   const grouped = new Map<string, HydratedDeckCardEntry>();
-  for (const {cardId, count, entity} of coll.inventory) {
+  for (const {cardId, count: copies, entity} of coll.inventory) {
+    const count = copies === 0 ? 1 : copies; // Older game servers omitted the per-row proto count.
     const id = cardId || entity?.cardId;
     if (!id || count <= 0) continue;
     const existing = grouped.get(id);
@@ -147,7 +149,7 @@ function hydrateInventory(coll: DeckInventory, ownerSub: string, catalogue: Map<
   }
   const cards = [...grouped.values()];
   const cardIds = cards.flatMap(card => Array<string>(card.count).fill(card.cardId));
-  return {id: coll.id, name: coll.name, heroClass: coll.heroClass, format: coll.format || "Custom", ownerSub,
+  return {id: coll.id, name: coll.name, heroClass: coll.heroClass, format: coll.format || "Custom", ownerSub: coll.userId || ownerSub,
     cards, cardIds, manaCurve: computeManaCurveFromEntries(cards), updatedAt: new Date().toISOString(),
     validationReport: coll.validationReport ?? {valid: cardIds.length === 30, errors: []}};
 }
@@ -3489,7 +3491,7 @@ ${PLAYABLE_MATCH_FIELDS}
         message: inv.message ?? null,
         queueId: inv.queueId ?? `invite-${inv.id}`,
         status: inv.status,
-        expiresAt: Number(inv.expiresAt ?? Date.now() + 15 * 60_000),
+        expiresAt: Number(inv.expiresAt ?? Date.now() + 60 * 60_000),
         joinUrl: `${origin}/game?room=${inv.id}`,
       };
     } catch (error) {
@@ -3522,7 +3524,7 @@ ${PLAYABLE_MATCH_FIELDS}
         message: params.message ?? null,
         queueId: isFriend ? null : `invite-${id}`,
         status: "PENDING",
-        expiresAt: Date.now() + (isFriend ? 7 * 24 * 3600_000 : 15 * 60_000),
+        expiresAt: Date.now() + (isFriend ? 7 * 24 * 3600_000 : 60 * 60_000),
         joinUrl: `${origin}/game?room=${id}`,
       };
       localInvitesById.set(id, record);
@@ -3578,7 +3580,7 @@ ${PLAYABLE_MATCH_FIELDS}
         message: inv.message ?? null,
         queueId: inv.queueId ?? `invite-${inv.id}`,
         status: inv.status,
-        expiresAt: Number(inv.expiresAt ?? Date.now() + 15 * 60_000),
+        expiresAt: Number(inv.expiresAt ?? Date.now() + 60 * 60_000),
         joinUrl: `https://spellsource.com/game?room=${inv.id}`,
       };
     } catch (error) {
@@ -3651,7 +3653,7 @@ ${PLAYABLE_MATCH_FIELDS}
         message: inv.message ?? null,
         queueId: inv.queueId ?? `invite-${inv.id}`,
         status: inv.status,
-        expiresAt: Number(inv.expiresAt ?? Date.now() + 15 * 60_000),
+        expiresAt: Number(inv.expiresAt ?? Date.now() + 60 * 60_000),
         joinUrl: `https://spellsource.com/game?room=${inv.id}`,
       };
     } catch (error) {

@@ -6,24 +6,23 @@ import _, { isEqual } from "lodash";
 import { textDecorationStyle } from "./collection";
 import { Button } from "../typed-bootstrap";
 import { useDrag, useDrop } from "react-dnd";
-import { GetDeckQuery, GetDeckQueryVariables, GetDecksQuery, GetDecksQueryVariables, CreateDeckDocument, DeleteDeckDocument, RenameDeckDocument, SetCardsInDeckDocument } from "../../__generated__/client";
+import { DeleteGameDeckDocument, UpdateGameDeckDocument } from "../../__generated__/client";
 import { ListActions } from "react-use/lib/useList";
-import { useRouter } from "next/router";
+import { CollectionDeck, deckChanges, inventoryCardIds } from "../../lib/constructed-decks";
 import { CardCache } from "../../pages/collection";
 import { CardDef } from "./card-display";
-import { useQuery } from "@apollo/client/react";
 
-export type GetDeckQueryDeck = GetDeckQuery["deckById"];
 interface DeckProps {
-  deck: GetDeckQueryDeck;
+  deck: CollectionDeck;
   user?: string;
   myDeck: boolean;
   cardIds: string[];
   classColors: Record<string, string | undefined>;
   cardActions: ListActions<string>;
-  getDeck: useQuery.Result<GetDeckQuery, GetDeckQueryVariables>;
-  getDecks: useQuery.Result<GetDecksQuery, GetDecksQueryVariables>;
-  setDeckId: (deckId: string) => Promise<boolean>;
+  refresh: () => Promise<unknown>;
+  navigate: (id?: string) => Promise<boolean>;
+  duplicate: () => Promise<void>;
+  busy: boolean;
   realCards: string[];
 }
 
@@ -50,9 +49,49 @@ function DeckCard(props: { cardDefs: CardDef[]; card: CardDef; heroClass: any; m
   );
 }
 
-export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds, classColors, cardActions, getDecks, getDeck, setDeckId, realCards }) => {
-  const router = useRouter();
-
+export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds, classColors, cardActions, refresh, navigate, duplicate, busy, realCards }) => {
+  const [name, setName] = React.useState(deck.name);
+  const [message, setMessage] = React.useState("");
+  const [failed, setFailed] = React.useState(false);
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const removeLabel = myDeck ? "Delete" : "Hide";
+  const [update, updating] = useMutation(UpdateGameDeckDocument, {fetchPolicy: "no-cache"});
+  const [remove, removing] = useMutation(DeleteGameDeckDocument, {fetchPolicy: "no-cache"});
+  const pending = busy || updating.loading || removing.loading;
+  const changes = deckChanges(realCards, cardIds);
+  const dirty = !!(changes.pushCardIds || changes.pullAllCardIds || name.trim() !== deck.name);
+  const save = async () => {
+    if (pending || !dirty) return;
+    setMessage("");
+    try {
+      const {data} = await update({variables: {input: {deckId: deck.id, ...changes, setName: name.trim()}}});
+      const saved = data?.updateDeck.collection;
+      if (!saved || saved.id !== deck.id || !isEqual(inventoryCardIds(saved).sort(), [...cardIds].sort())) {
+        setFailed(true);
+        setMessage("The saved deck differs from this edit. Reload before making more changes.");
+        return;
+      }
+      setName(saved.name);
+      await refresh();
+      setFailed(false);
+      setMessage("Deck saved.");
+    } catch {
+      setFailed(true);
+      setMessage("Could not verify your changes. Reload to check the saved deck.");
+    }
+  };
+  const deleteDeck = async () => {
+    if (pending) return;
+    try {
+      const {data} = await remove({variables: {deckId: deck.id}});
+      if (!data?.deleteDeck) throw Error();
+      await refresh();
+      await navigate();
+    } catch {
+      setFailed(true);
+      setMessage("Could not remove the deck. Please try again.");
+    }
+  };
   const cache = useContext(CardCache);
 
   const groupedCards = _.chain(cardIds)
@@ -67,14 +106,9 @@ export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds
 
   const { set: setCards, removeAt: removeCard, push: addCardToDeck } = cardActions;
 
-  const [setCardsInDeck] = useMutation(SetCardsInDeckDocument);
-  const [deleteDeck] = useMutation(DeleteDeckDocument);
-  const [renameDeck] = useMutation(RenameDeckDocument);
-  const [createDeck] = useMutation(CreateDeckDocument);
-
   const [, deckDrop] = useDrop({
     accept: ["collection-card"],
-    canDrop: () => myDeck,
+    canDrop: () => myDeck && !pending,
     drop: (item) => {
       if (typeof item === "object" && item != null && "id" in item) {
         const itemObj = item as Record<string, string>;
@@ -85,116 +119,35 @@ export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds
 
   return (
     <div ref={deckDrop as any}>
-      <h3 className={"d-flex flex-row gap-2 align-items-baseline flex-wrap"}>
-        <span style={textDecorationStyle(deck?.heroClass, classColors)}>{deck?.name ?? "Your Decks"}</span>
-        <span className={`ms-auto ${cardIds.length > 30 && "text-danger"}`}>{cardIds.length}/30</span>
-        <Button
-          className={"ms-auto"}
-          variant={"secondary"}
-          onClick={async () => {
-            if (isEqual(cardIds, realCards) || confirm("Leave and discard changes?")) {
-              await router.push({
-                query: {
-                  ...router.query,
-                  deckId: undefined,
-                  heroClass: undefined,
-                },
-              });
-            }
-          }}
-        >
-          Back
-        </Button>
+      <h3 className="d-flex gap-1 align-items-center">
+        <Button variant="secondary" disabled={pending} onClick={() => {
+          if (!dirty || confirm("Leave and discard changes?")) void navigate();
+        }}>Back</Button>
+        <span className="ms-auto">{cardIds.length}/30</span>
       </h3>
-      <div className={"d-flex flex-row gap-1 flex-wrap mb-1"}>
-        {user && (
-          <Button
-            onClick={async () => {
-              // todo: don't use prompt if possible
-              const deckName = prompt("New Deck Name", "Duplicate of " + deck?.name);
-              if (!deckName?.trim()) return;
-
-              const { data } = await createDeck({
-                variables: {
-                  deckName,
-                  heroClass: deck?.heroClass ?? "",
-                  cardIds,
-                  format: deck?.format ?? "",
-                },
-              });
-              const newDeckId = data?.createDeckWithCards?.deck?.id;
-              if (newDeckId) {
-                await getDecks.refetch();
-                await setDeckId(newDeckId);
-              }
-            }}
-          >
-            Duplicate
-          </Button>
-        )}
-        {myDeck && (
-          <>
-            <Button
-              variant={"light"}
-              onClick={async () => {
-                let newName = prompt("New Deck Name");
-                if (!newName) return;
-
-                const { data } = await renameDeck({
-                  variables: {
-                    deckId: deck!.id,
-                    deckName: newName,
-                  },
-                });
-                if (data!.updateDeckById?.deck?.name) {
-                  await getDecks.refetch();
-                }
-              }}
-            >
-              Rename
-            </Button>
-            <Button disabled={isEqual(cardIds, realCards) || getDeck.loading} variant={"light"} onClick={() => setCards(realCards)}>
-              Reset
-            </Button>
-            <Button
-              disabled={isEqual(cardIds, realCards) || getDeck.loading}
-              onClick={async () => {
-                const { data } = await setCardsInDeck({
-                  variables: {
-                    cardIds,
-                    deckId: deck!.id,
-                  },
-                });
-                if (data?.setCardsInDeck?.cardsInDecks) {
-                  await getDeck.refetch();
-                }
-              }}
-            >
-              Save
-            </Button>
-            <Button
-              variant={"danger"}
-              onClick={async () => {
-                if (!confirm(`Are you sure you want to delete "${deck!.name}"?`)) return;
-
-                const { data } = await deleteDeck({ variables: { deckId: deck!.id } });
-                if (data!.updateDeckById?.deck?.trashed) {
-                  await getDecks.refetch();
-                  await router.replace({
-                    query: {
-                      ...router.query,
-                      deckId: undefined,
-                      heroClass: undefined,
-                    },
-                  });
-                }
-              }}
-            >
-              Delete
-            </Button>
-          </>
-        )}
+      {myDeck ? <input className="form-control mb-1" aria-label="Deck name" disabled={pending} value={name}
+        onChange={event => setName(event.target.value)} /> : <h3 style={textDecorationStyle(deck.heroClass, classColors)}>{deck.name}</h3>}
+      <div className="d-flex gap-1 flex-wrap mb-2">
+        {myDeck && <>
+          <Button disabled={pending || !dirty || !name.trim()} onClick={save}>Save</Button>
+          <Button variant="secondary" disabled={pending || !dirty} onClick={() => {
+            setCards([...realCards]); setName(deck.name); setMessage("");
+          }}>Reset</Button>
+        </>}
+        {user && <Button variant="secondary" disabled={pending || dirty} title={dirty ? "Save your changes before duplicating" : undefined} onClick={duplicate}>Duplicate</Button>}
+        {user && <Button variant={myDeck ? "danger" : "secondary"} disabled={pending} onClick={() => setConfirmDelete(true)}>{removeLabel}</Button>}
       </div>
+      {confirmDelete && <div className="mb-2">
+        {removeLabel} “{deck.name}”{myDeck ? "" : " from your list"}?
+        <div className="d-flex gap-1">
+          <Button variant="danger" disabled={pending} onClick={deleteDeck}>{removeLabel} deck</Button>
+          <Button variant="secondary" disabled={pending} onClick={() => setConfirmDelete(false)}>Cancel</Button>
+        </div>
+      </div>}
+      {message && (failed || !dirty) && <div role={failed ? "alert" : "status"}>{message}</div>}
+      {!dirty && deck.validationReport?.valid === false && <div>Needs changes before play. {deck.validationReport.errors.join(" ")}</div>}
+      {cardIds.filter(id => !cache[id]).map((id, i) => <div key={i}>{id}
+        {myDeck && <Button disabled={pending} onClick={() => removeCard(cardIds.indexOf(id))}>Remove</Button>}</div>)}
       <DeckCardList>
         {groupedCards.map(([card, ...rest]) => (
           <DeckCard
@@ -202,7 +155,7 @@ export const Deck: FunctionComponent<DeckProps> = ({ deck, user, myDeck, cardIds
             cardDefs={rest}
             card={card}
             heroClass={deck?.heroClass}
-            myDeck={myDeck}
+            myDeck={myDeck && !pending}
             classColors={classColors}
             onClick={() => {
               const index = cardIds.findIndex((value) => value == card.id);

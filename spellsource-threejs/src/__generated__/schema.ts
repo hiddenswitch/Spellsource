@@ -1327,6 +1327,7 @@ export type DecksPutResponse = {
 export type DecksUpdateInput = {
   deckId: Scalars['String']['input'];
   pullAllCardIds?: InputMaybe<Array<Scalars['String']['input']>>;
+  pullAllInventoryIds?: InputMaybe<Array<Scalars['BigInt']['input']>>;
   pushCardIds?: InputMaybe<Array<Scalars['String']['input']>>;
   setHeroClass?: InputMaybe<Scalars['String']['input']>;
   setName?: InputMaybe<Scalars['String']['input']>;
