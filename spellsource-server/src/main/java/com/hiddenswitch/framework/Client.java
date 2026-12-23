@@ -250,16 +250,21 @@ public class Client {
 		return Legacy.getAllDecks(com.hiddenswitch.framework.impl.SqlCachedCardCatalogue.forVertx(), userEntity.getId());
 	}
 
+	/** Remote simulation clients only need IDs. Card validation happens on the game node. */
+	public Future<java.util.List<String>> deckIds() {
+		return Legacy.getAllValidDeckIds(userEntity.getId());
+	}
+
 	public Future<MatchmakingQueuePutResponse> matchmake(String queueId) {
 		return matchmake(matchmaking(), queueId);
 	}
 
 	public Future<MatchmakingQueuePutResponse> matchmake(VertxMatchmakingGrpcClient matchmaking, String queueId) {
 		var random = new Random();
-		return decks()
+		return deckIds()
 				.compose(decks -> {
-					var index = random.nextInt(0, decks.getDecksCount());
-					return matchmake(matchmaking, queueId, decks.getDecks(index).getCollection().getId());
+					var index = random.nextInt(0, decks.size());
+					return matchmake(matchmaking, queueId, decks.get(index));
 				})
 				.onFailure(Environment.onFailure());
 	}

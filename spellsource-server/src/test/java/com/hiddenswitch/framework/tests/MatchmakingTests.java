@@ -113,7 +113,7 @@ public class MatchmakingTests extends FrameworkTestBase {
 		var client = new Client(vertx);
 		startServices(vertx)
 				.compose(v -> client.createAndLogin())
-				.compose(ignored -> client.decks())
+				.compose(ignored -> client.deckIds())
 				.compose(decks -> {
 					var matchmaking = client.matchmaking();
 					var commandsFut = Promise.<WriteStream<MatchmakingQueuePutRequest>>promise();
@@ -127,7 +127,7 @@ public class MatchmakingTests extends FrameworkTestBase {
 
 					commandsFut.future().compose(commands -> commands.write(MatchmakingQueuePutRequest.newBuilder()
 							.setQueueId("nonexistent queue")
-							.setDeckId(decks.getDecks(0).getCollection().getId())
+							.setDeckId(decks.getFirst())
 							.build()));
 					// silently closes
 					return ended.future();
@@ -836,9 +836,9 @@ public class MatchmakingTests extends FrameworkTestBase {
 		startServices(vertx, matchmakingQueue)
 				.compose(v -> Matchmaking.createQueue(createMultiplayerQueue(queueId)))
 				.compose(v -> join(deadClient.createAndLogin(), liveClient1.createAndLogin(), liveClient2.createAndLogin()))
-				.compose(v -> deadClient.decks())
+				.compose(v -> deadClient.deckIds())
 				.compose(decks -> {
-					var deadDeckId = decks.getDecks(0).getCollection().getId();
+					var deadDeckId = decks.getFirst();
 					// Close deadClient completely before inserting a stale/orphaned ticket into DB
 					return deadClient.closeFut()
 							.compose(v -> ticketsDao.insert(new MatchmakingTickets()
