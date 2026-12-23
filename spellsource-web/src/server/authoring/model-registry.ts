@@ -188,7 +188,7 @@ export function parseAuthoringModelChoices(
 
   const raw = env.AUTHORING_MODELS_JSON?.trim();
   if (!raw) {
-    const defaultModelId = (env.AUTHORING_OPENAI_MODEL ?? "gpt-6.3-astra").trim() || "gpt-6.3-astra";
+    const defaultModelId = (env.AUTHORING_OPENAI_MODEL ?? "gpt-6.2-sol").trim() || "gpt-6.2-sol";
     return [
       {
         id: "openai-default",

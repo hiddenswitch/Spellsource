@@ -58,7 +58,7 @@
   contain: layout style;
   contain-intrinsic-size: auto 240px;
 }
-.assistantMessage:has([data-slot-active="true"]) {
+.assistantMessage:has([data-slot-active="true"], .matchReply:not([data-ready])) {
   content-visibility: visible;
 }
 .viewport h1, .welcome h1 {

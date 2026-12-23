@@ -11,7 +11,12 @@ const url = process.env.TEST_REDIS_URL;
   try {
     const limits = { maxConcurrentArtJobs: 2, dailyGpuImagesLimit: 5 };
     const workers = Array.from({ length: 8 }, () => new AuthoringQuotaManager(limits, { redisClient: redis }));
-    const results = await Promise.allSettled(workers.map(worker => worker.acquireLease(artist, "ART_JOB", 2)));
+    const results = await Promise.allSettled(workers.map(async worker => {
+      const lease = await worker.acquireLease(artist, "ART_JOB", 2);
+      expect(await redis.zcard(keys[0])).toBeLessThanOrEqual(2);
+      await lease.release();
+      return lease;
+    }));
     const leases = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
     expect(leases).toHaveLength(2);
     for (const result of results) {

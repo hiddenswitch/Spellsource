@@ -1958,7 +1958,8 @@ export class SpellsourceToolCore {
       this.ctx.userSub,
       "ART_JOB",
       input.batchSize,
-      true
+      true,
+      abortSignal
     );
     try {
       const {
@@ -2180,7 +2181,7 @@ export class SpellsourceToolCore {
       return [id, await comfyReference(bytes, Boolean(proposal))] as const;
     })));
 
-    const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", outputs.length, true);
+    const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", outputs.length, true, options?.abortSignal);
     try {
       const run = await runComfyGraph(graph, references, outputs, {
         accessToken: this.ctx.accessToken, signal: options?.abortSignal, onProgress: options?.onProgress,
@@ -2235,7 +2236,7 @@ export class SpellsourceToolCore {
       if (input.cardKey && !cardsMap?.[input.cardKey]) throw new Error("Unknown project card: " + input.cardKey);
       const {userUploadStore} = await import("../user-files");
       const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken ?? "");
-      const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", input.batchSize, true);
+      const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", input.batchSize, true, options?.abortSignal);
       try {
         const mergedConceptContext = await this.resolveMergedProjectGenerationContext(
           generationContext

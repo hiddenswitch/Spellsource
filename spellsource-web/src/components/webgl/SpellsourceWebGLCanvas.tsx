@@ -178,6 +178,46 @@ function isLikelyUnityEmscriptenListener(
   return false;
 }
 
+// Emscripten cancels native zoom and scrolling even on empty areas of a canvas.
+// Keep the original browser event (and its momentum) outside receptive Unity UI.
+export function routeEmbeddedGestures(canvas: HTMLCanvasElement) {
+  const state = window as Window & {__unityPointerOverScrollView?: boolean;
+    __spellsourceHandLayout?: {top: number; height: number}};
+  state.__unityPointerOverScrollView = false;
+  const wheel = (event: WheelEvent) => {
+    if (event.target === canvas && (event.ctrlKey || event.metaKey || !state.__unityPointerOverScrollView))
+      event.stopImmediatePropagation();
+  };
+  // Let Unity see taps and drags, but only allow it to cancel native touch motion
+  // when the gesture began in the card tray or on a scroll consumer.
+  const original = canvas.addEventListener;
+  let dragging = false;
+  const touchStart = (event: TouchEvent) => {
+    const hand = state.__spellsourceHandLayout;
+    const box = canvas.getBoundingClientRect();
+    dragging = event.touches.length === 1 && !!hand?.height &&
+      event.touches[0].clientY >= box.bottom - box.height * hand.top / hand.height;
+  };
+  const move = (event: TouchEvent) => {
+    if (event.touches.length === 1 && (dragging || state.__unityPointerOverScrollView) && event.cancelable)
+      event.preventDefault();
+  };
+  canvas.addEventListener = function(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) {
+    const opts = typeof options === "boolean" ? {capture: options} : options;
+    original.call(canvas, type, listener, type === "touchstart" || type === "touchmove" ? {...opts, passive:true} : options);
+  } as typeof canvas.addEventListener;
+  window.addEventListener("wheel", wheel, {capture:true, passive:true});
+  canvas.addEventListener("touchstart", touchStart, {capture:true});
+  original.call(canvas, "touchmove", move as EventListener, {capture:true, passive:false});
+  return () => {
+    canvas.addEventListener = original;
+    window.removeEventListener("wheel", wheel, true);
+    canvas.removeEventListener("touchstart", touchStart, true);
+    canvas.removeEventListener("touchmove", move, true);
+    state.__unityPointerOverScrollView = false;
+  };
+}
+
 export function ensureUnityBrowserGuardsInstalled(): void {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   if (domAndRafGuardsInstalled) return;
@@ -738,6 +778,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     const onFramePointerActivity = () => {
       markEmbeddedUnityActivity(4000);
     };
+    const releaseGestures = isFullscreen ? undefined : routeEmbeddedGestures(canvas);
     document.addEventListener("visibilitychange", onVisibilityChange);
     if (!isFullscreen && frameEl) {
       frameEl.addEventListener("pointerenter", onFramePointerActivity, { passive: true });
@@ -833,6 +874,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     return () => {
       cancelled = true;
       intersectionObserver?.disconnect();
+      releaseGestures?.();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (!isFullscreen && frameEl) {
         frameEl.removeEventListener("pointerenter", onFramePointerActivity);

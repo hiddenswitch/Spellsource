@@ -109,10 +109,38 @@ test("a running art job keeps its concurrency slot until release", async () => {
     );
     const lease = await quotas.acquireLease("artist", "ART_JOB", 1, true);
     jest.advanceTimersByTime(10_000);
-    await expect(quotas.acquireLease("artist", "ART_JOB")).rejects.toThrow(AuthoringQuotaExceededError);
+    const next = quotas.acquireLease("artist", "ART_JOB");
+    const admitted = jest.fn();
+    void next.then(admitted);
+    await jest.requireActual("timers/promises").setImmediate();
+    jest.advanceTimersByTime(1000);
+    await jest.requireActual("timers/promises").setImmediate();
+    expect(admitted).not.toHaveBeenCalled();
     await lease.release();
-    await (await quotas.acquireLease("artist", "ART_JOB")).release();
+    await (await next).release();
+    expect(admitted).toHaveBeenCalledTimes(1);
   } finally {
     jest.useRealTimers();
   }
+});
+
+test("an entire art batch can be submitted at once and cancelled waiters use no budget", async () => {
+  const quotas = new AuthoringQuotaManager({ maxConcurrentArtJobs: 2, dailyGpuImagesLimit: 8 }, {forceInMemory:true});
+  const abort = new AbortController();
+  const order: number[] = [];
+  let running = 0, peak = 0;
+  const jobs = Array.from({length:9}, async (_, i) => {
+    const lease = await quotas.acquireLease("artist", "ART_JOB", 1, true, i === 4 ? abort.signal : undefined);
+    order.push(i);
+    peak = Math.max(peak, ++running);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    running--;
+    await lease.release();
+  });
+  abort.abort();
+  const results = await Promise.allSettled(jobs);
+  expect(results.filter(r => r.status === "rejected")).toHaveLength(1);
+  expect(order).toEqual([0,1,2,3,5,6,7,8]);
+  expect(peak).toBe(2);
+  await expect(quotas.acquireLease("artist", "ART_JOB")).rejects.toThrow("rolling quota");
 });

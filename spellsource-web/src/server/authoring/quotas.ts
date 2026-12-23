@@ -41,6 +41,8 @@ export class AuthoringQuotaExceededError extends Error {
   }
 }
 
+class CapacityBusy extends AuthoringQuotaExceededError {}
+
 export interface QuotaLease {
   leaseId: string;
   userSub: string;
@@ -124,7 +126,66 @@ export class AuthoringQuotaManager {
     }
   }
 
-  async acquireLease(
+  // Serialize admission per artist, not execution. Only the head checks Redis,
+  // which still atomically enforces capacity and billing across web replicas.
+  private readonly artTails = new Map<string, Promise<void>>();
+  private readonly wakeArt = new Map<string, () => void>();
+
+  async acquireLease(userSub: string, kind: QuotaResourceKind, units = 1, keepAlive = false,
+    signal?: AbortSignal): Promise<QuotaLease> {
+    if (kind !== "ART_JOB" || this.limits.maxConcurrentArtJobs <= 0)
+      return this.reserve(userSub, kind, units, keepAlive);
+    signal?.throwIfAborted();
+    const previous = this.artTails.get(userSub);
+    let unblock!: () => void;
+    const turn = new Promise<void>(resolve => { unblock = resolve; });
+    const tail = previous ? previous.then(() => turn) : turn;
+    this.artTails.set(userSub, tail);
+    try {
+      if (previous) await this.waitForArt(previous, signal);
+      for (;;) {
+        signal?.throwIfAborted();
+        try {
+          const lease = await this.reserve(userSub, kind, units, keepAlive);
+          if (signal?.aborted) {
+            await lease.release();
+            signal.throwIfAborted();
+          }
+          return {...lease, release: async () => {
+            await lease.release();
+            this.wakeArt.get(userSub)?.();
+          }};
+        } catch (error) {
+          if (!(error instanceof CapacityBusy)) throw error;
+        }
+        // A local release wakes us immediately. Also retry after a remote release or TTL expiry.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const capacity = new Promise<void>(resolve => {
+          this.wakeArt.set(userSub, resolve);
+          timer = setTimeout(resolve, 500);
+        });
+        try { await this.waitForArt(capacity, signal); }
+        finally { clearTimeout(timer); this.wakeArt.delete(userSub); }
+      }
+    } finally {
+      unblock();
+      void tail.then(() => { if (this.artTails.get(userSub) === tail) this.artTails.delete(userSub); });
+    }
+  }
+
+  private async waitForArt(ready: Promise<void>, signal?: AbortSignal) {
+    if (!signal) return ready;
+    signal.throwIfAborted();
+    let onAbort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, {once:true});
+    });
+    try { await Promise.race([ready, cancelled]); }
+    finally { signal.removeEventListener("abort", onAbort); }
+  }
+
+  private async reserve(
     userSub: string,
     kind: QuotaResourceKind,
     units = 1,
@@ -196,7 +257,7 @@ export class AuthoringQuotaManager {
         return {active, used}
       `, 2, activeSetKey, rollingKey, nowMs, ttlMs, dayWindowMs, maxConcurrent, dailyCap, units, leaseId) as [number, number];
       if (activeCount >= maxConcurrent) {
-        throw new AuthoringQuotaExceededError(kind, `Too many concurrent ${kind} operations (${activeCount}/${maxConcurrent} active).`);
+        throw new CapacityBusy(kind, `Too many concurrent ${kind} operations (${activeCount}/${maxConcurrent} active).`);
       }
       if (dailyUsed + units > dailyCap) {
         throw new AuthoringQuotaExceededError(kind, `24h rolling quota exceeded for ${kind} (${dailyUsed}/${dailyCap}).`);
@@ -220,7 +281,7 @@ export class AuthoringQuotaManager {
       }
     }
     if (activeMap.size >= maxConcurrent) {
-      throw new AuthoringQuotaExceededError(
+      throw new CapacityBusy(
         kind,
         `Too many concurrent ${kind} operations (${activeMap.size}/${maxConcurrent} active).`
       );

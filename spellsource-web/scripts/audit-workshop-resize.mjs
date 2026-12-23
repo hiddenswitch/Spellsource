@@ -20,6 +20,9 @@ try {
       const viewport = document.querySelector("[data-workshop-viewport]");
       const r = canvas.getBoundingClientRect();
       const layout = window.__spellsourceHandLayout;
+      for (const x of [r.left + 8, r.right - 8]) {
+        if (document.elementFromPoint(x, r.top + r.height / 2) !== canvas) throw Error("A message ancestor clipped the canvas");
+      }
       return { width: r.width, height: r.height, left: r.left, right: r.right, aside: document.querySelector("aside").getBoundingClientRect().left, overflow: viewport.scrollWidth - viewport.clientWidth, prose: document.querySelector("[data-reading-column]").clientWidth, buffer: [canvas.width, canvas.height], dpr: devicePixelRatio, layout, descriptionCss: layout.descriptionPixels / devicePixelRatio };
     });
     results.push({ key, ...metrics });
@@ -29,6 +32,22 @@ try {
     assert.deepEqual(metrics.buffer, [Math.round(metrics.width * metrics.dpr), Math.round(metrics.height * metrics.dpr)]);
   };
   await capture("wide");
+  const gestures = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    const wheel = (ctrlKey = false) => canvas.dispatchEvent(new WheelEvent("wheel", {bubbles:true, cancelable:true, deltaY:12, ctrlKey}));
+    const consume = event => event.preventDefault();
+    canvas.addEventListener("wheel", consume, {passive:false});
+    try {
+      window.__unityPointerOverScrollView = false;
+      const empty = wheel();
+      window.__unityPointerOverScrollView = true;
+      return [empty, wheel(), wheel(true)];
+    } finally {
+      window.__unityPointerOverScrollView = false;
+      canvas.removeEventListener("wheel", consume);
+    }
+  });
+  assert.deepEqual(gestures, [true, false, true]);
   await page.setViewportSize({ width: 1142, height: 860 });
   await capture("default");
   for (let i = 0; i < 24; i++) await grip.press("ArrowUp");
