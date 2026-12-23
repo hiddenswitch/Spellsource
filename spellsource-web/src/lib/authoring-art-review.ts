@@ -21,7 +21,7 @@ export function reviewItems(
   const items: ArtReview["items"] = [];
   const seen = new Set<string>();
   for (const { cardKey, source } of change.assignments) {
-    if (!Object.hasOwn(cards, cardKey) || seen.has(cardKey)) return;
+    if (!Object.hasOwn(cards, cardKey) || !cards[cardKey]?.cardDesc || seen.has(cardKey)) return;
     seen.add(cardKey);
     const badge = Object.values(badges).find((b) => b.badge === source);
     const hash = contentAddressedArtHash(badge ? badge.sha256 : source);

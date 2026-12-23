@@ -48,3 +48,12 @@ END
 $$;
 REVOKE ALL ON FUNCTION spellsource.install_authoring_catalogue(jsonb) FROM PUBLIC, website, spellsource_authoring_app;
 GRANT EXECUTE ON FUNCTION spellsource.install_authoring_catalogue(jsonb) TO admin;
+
+-- These are operator-managed release data. Clients may only see summaries through the game service.
+ALTER TABLE spellsource.authoring_catalogue_releases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE spellsource.authoring_catalogue_releases FORCE ROW LEVEL SECURITY;
+CREATE POLICY catalogue_release_read ON spellsource.authoring_catalogue_releases FOR SELECT TO admin USING (true);
+CREATE POLICY catalogue_release_install ON spellsource.authoring_catalogue_releases FOR INSERT TO admin WITH CHECK (true);
+ALTER TABLE spellsource.authoring_catalogue_formats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE spellsource.authoring_catalogue_formats FORCE ROW LEVEL SECURITY;
+CREATE POLICY catalogue_format_admin ON spellsource.authoring_catalogue_formats TO admin USING (true) WITH CHECK (true);
