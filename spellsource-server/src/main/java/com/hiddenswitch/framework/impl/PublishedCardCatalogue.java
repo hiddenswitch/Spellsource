@@ -2,6 +2,7 @@ package com.hiddenswitch.framework.impl;
 
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
+import net.demilich.metastone.game.logic.GameLogicPlugin;
 import net.demilich.metastone.game.cards.catalogues.ListCardCatalogue;
 import net.demilich.metastone.game.scripting.CardScriptRegistry;
 import net.demilich.metastone.game.scripting.CompiledScriptArtifact;
@@ -11,10 +12,19 @@ import java.util.Set;
 /** A sparse publication or draft over a pinned release. Only script execution state is game-local. */
 public final class PublishedCardCatalogue extends ListCardCatalogue {
 	private final CardScriptRegistry scripts;
+	private final GameLogicPlugin[] plugins;
+
+	@Override
+	public GameLogicPlugin[] gameLogicPlugins() { return plugins; }
 	private static final Set<String> CARD_FIELDS = Set.of("card", "cards", "cardId", "cardIds", "hero", "heroPower");
 
 	PublishedCardCatalogue(ListCardCatalogue base) {
+		this(base, base.gameLogicPlugins());
+	}
+
+	PublishedCardCatalogue(ListCardCatalogue base, GameLogicPlugin[] plugins) {
 		super(new Release(base));
+		this.plugins = plugins;
 		scripts = base instanceof PublishedCardCatalogue published
 				? published.scripts.newMatchRegistry() : CardScriptRegistry.createWithStandardBackends();
 	}

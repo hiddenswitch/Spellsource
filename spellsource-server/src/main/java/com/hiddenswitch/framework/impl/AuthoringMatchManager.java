@@ -214,7 +214,9 @@ public final class AuthoringMatchManager {
 						boolean pinned = snapshot != null && (input.getCompatibilityMode() == null
 								|| input.getCompatibilityMode() == AuthoringSnapshotCompatibilityMode.PINNED);
 						String historicalVersion = snapshot == null ? null : snapshot.traceJson().getString("contentVersion");
-						var head = pinned ? null : preparePlayable(rev, effectiveBase);
+						var selection = snapshot != null ? snapshot.scenarioSpecJson() :
+								input.getScenario() == null ? null : JsonObject.mapFrom(input.getScenario());
+						var head = pinned ? null : preparePlayable(rev, effectiveBase, selection);
 						CardCatalogue historical = null;
 						if (historicalVersion != null) {
 							historical = restorePlayable(snapshot.projectId(), historicalVersion);
@@ -350,7 +352,7 @@ public final class AuthoringMatchManager {
 
 		return loadSharedProjectRevision(callerUserId, projectId, cardKey.trim(), effectiveBase)
 				.compose(rev -> runMatchSetup(() -> {
-					var playable = preparePlayable(rev, effectiveBase);
+					var playable = preparePlayable(rev, effectiveBase, null);
 					var overlay = playable.catalogue();
 					Card targetCard;
 					try {
@@ -599,12 +601,15 @@ public final class AuthoringMatchManager {
 
 	private record Playable(String version, CardCatalogue catalogue) {}
 
-	private static <T> Future<T> runMatchSetup(Callable<T> setup) {
+	static <T> Future<T> runMatchSetup(Callable<T> setup) {
 		var context = Vertx.currentContext();
 		return context == null ? Environment.executeBlocking(setup) : Async.vt(context.owner(), setup);
 	}
 
-	private static Playable preparePlayable(StoredRevision revision, CardCatalogue fallback) {
+	private static Playable preparePlayable(StoredRevision revision, CardCatalogue fallback, JsonObject selection) {
+		var releaseId = AuthoringCatalogues.resolve(selection);
+		if (releaseId != null && revision.entries() == null)
+			throw new IllegalArgumentException("A catalogue requires a saved project revision.");
 		if (revision.entries() == null) {
 			if (fallback instanceof SqlCachedCardCatalogue) {
 				var version = SqlCachedCardCatalogue.currentContentVersion();
@@ -618,30 +623,30 @@ public final class AuthoringMatchManager {
 			if (module != null) module.remove("source");
 		}
 		var collectionVersion = SqlCachedCardCatalogue.currentContentVersion();
-		var catalogue = loadPlayable(collectionVersion, entries);
+		var catalogue = loadPlayable(collectionVersion, entries, releaseId);
 		var rows = Async.await(Environment.sqlClient().preparedQuery("""
 				with cutoff as (
 				  update spellsource.content_clock set version = version + 1, writer = pg_current_xact_id()
 				  where singleton returning version
 				)
-				insert into spellsource.authoring_playable_content(version,project_id,revision_id,entries,collection_version)
-				select version,$1,$2,$3,$4::text::numeric from cutoff returning version::text
-				""").execute(Tuple.of(UUID.fromString(revision.projectId()), UUID.fromString(revision.revisionId()), entries, collectionVersion)));
+				insert into spellsource.authoring_playable_content(version,project_id,revision_id,entries,collection_version,catalogue_release_id)
+				select version,$1,$2,$3,$4::text::numeric,$5 from cutoff returning version::text
+				""").execute(Tuple.of(UUID.fromString(revision.projectId()), UUID.fromString(revision.revisionId()), entries, collectionVersion, releaseId)));
 		var version = rows.iterator().next().getString(0);
 		return new Playable(version, catalogue);
 	}
 
 	private static CardCatalogue restorePlayable(String projectId, String version) {
 		var rows = Async.await(Environment.sqlClient().preparedQuery("""
-				select entries, collection_version::text from spellsource.authoring_playable_content where version=$1::text::numeric and project_id=$2
+				select entries, collection_version::text, catalogue_release_id from spellsource.authoring_playable_content where version=$1::text::numeric and project_id=$2
 				""").execute(Tuple.of(version, UUID.fromString(projectId))));
 		if (rows.size() != 1) throw new IllegalArgumentException("Missing playable content for snapshot");
 		var release = rows.iterator().next();
-		return loadPlayable(release.getString(1), release.getJsonObject(0));
+		return loadPlayable(release.getString(1), release.getJsonObject(0), release.getUUID(2));
 	}
 
-	private static CardCatalogue loadPlayable(String version, JsonObject entries) {
-		var catalogue = SqlCachedCardCatalogue.atContentVersion(version);
+	private static CardCatalogue loadPlayable(String version, JsonObject entries, UUID releaseId) {
+		var catalogue = AuthoringCatalogues.open(version, releaseId);
 		var bound = entries.copy();
 		var ids = new JsonObject();
 		var modules = new JsonObject();
@@ -1221,10 +1226,28 @@ public final class AuthoringMatchManager {
 			CardCatalogue catalogue
 	) {
 		long seed = scenarioJson.getLong("seed", 42L) != null ? scenarioJson.getLong("seed", 42L) : 42L;
-		var baseFormat = catalogue.spellsource() != null ? catalogue.spellsource() : catalogue.all();
+		var selected = scenarioJson.getString("formatName");
+		var baseFormat = selected != null ? AuthoringCatalogues.select(catalogue, selected)
+				: catalogue.spellsource() != null ? catalogue.spellsource() : catalogue.all();
+		if (selected != null) {
+			for (var side : List.of("player0", "player1")) {
+				var spec = scenarioJson.getJsonObject(side);
+				if (spec == null || spec.getString("heroClass") == null || !catalogue.getBaseClasses(catalogue.all()).contains(spec.getString("heroClass")))
+					throw new IllegalArgumentException("Specify a valid hero class for each player.");
+				for (var zone : List.of("deckCardIds", "handCardIds")) {
+					var ids = spec.getJsonArray(zone);
+					if (ids == null) throw new IllegalArgumentException("Specify hand and deck IDs for both players.");
+					for (var id : ids) {
+						var card = catalogue.getCards().get(id);
+						if (card == null || !baseFormat.isInFormat(card))
+							throw new IllegalArgumentException("Card is unavailable in " + selected + ": " + id);
+					}
+				}
+			}
+		}
 		var format = new DeckFormat()
 				.withName(baseFormat.getName())
-				.withCardSets(catalogue.all().getSets())
+				.withCardSets(selected != null ? baseFormat.getSets() : catalogue.all().getSets())
 				.setRuleCards(baseFormat.getRuleCards())
 				.setSecondPlayerBonusCards(new String[0]);
 
@@ -1238,6 +1261,9 @@ public final class AuthoringMatchManager {
 		logic.setContext(ctx);
 		ctx.setLogic(logic);
 
+		// GameContext resolves the named format again when installing its catalogue.
+		// Keep the explicit scenario zones instead of applying a second opening bonus.
+		if (selected != null) ctx.setDeckFormat(format.setValidDeckCondition(baseFormat.getValidDeckCondition()));
 		var p0Spec = scenarioJson.getJsonObject("player0", new JsonObject());
 		var p1Spec = scenarioJson.getJsonObject("player1", new JsonObject());
 		var specs = List.of(p0Spec != null ? p0Spec : new JsonObject(), p1Spec != null ? p1Spec : new JsonObject());

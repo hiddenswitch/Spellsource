@@ -73,3 +73,7 @@ Use `manage_game_session` with `operation: "start_match"` and a complete scenari
 - An explicit draft can replace any deck object above. Supply `name`, `heroClass`, `handCardIds`, and `deckCardIds`. Supply `heroCardId` and `heroPowerCardId` for a custom class. Draft lists may use unpublished cards in this revision. Keep opening cards out of the draw pile.
 
 Tell the host to press Play and leave the chat open. The guest can join before or after the host presses Play. Once both are ready, one match starts with the scenario’s board and resources. Saved decks are shuffled and dealt four cards. Explicit lists use their specified opening hands and draw piles.
+
+### Explicit alternate formats
+
+Ordinary Play uses the project and Spellsource. Only if the designer asks to play with another library, call `inspect_project_and_catalogue` with a lowercase `catalogueKey`, exact `formatName` and a card name or ID as `query`. For example, use `{"catalogueKey":"hearthstone","formatName":"Standard","query":"Mogu Warmaster"}` for that requested library. Wild uses `"Wild"`. Verify both hands and decks against the selected format. Pass the same key and format inside `scenario` on `manage_game_session` with two complete player specifications and a seed. Use assigned seats for an invite. Omit the pair when resuming a snapshot. If the library is unavailable, report that and ask before substituting a different format.

@@ -739,6 +739,8 @@ input AuthoringPlayerScenarioInput {
 }
 
 input ScenarioInput {
+    catalogueKey: String
+    formatName: String
     player0: AuthoringPlayerScenarioInput
     player1: AuthoringPlayerScenarioInput
     seed: BigInt
@@ -1013,6 +1015,7 @@ type Query {
 
     # authoring workspace
     authoringMatchActive(sessionId: String!, gameId: String!): Boolean!
+    authoringCatalogueCards(catalogueKey: String!, formatName: String!, query: String, limit: Int!): [JSON!]!
     authoringMatchState(sessionId: String, gameId: String): AuthoringMatchSteerResult
     authoringArtJob(jobId: String!): AuthoringArtJobPayload
 }

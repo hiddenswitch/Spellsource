@@ -199,6 +199,8 @@ export const inspectProjectInputSchema = z.object({
   keywords: z.array(z.string()).optional(),
   race: z.string().optional(),
   spellClass: z.string().optional(),
+  catalogueKey: z.string().regex(/^[a-z0-9_-]{1,64}$/).optional().describe("Explicit request only. Search a named catalogue by card ID, name, description or class instead of the default pool."),
+  formatName: z.string().trim().min(1).max(100).optional().describe("Required with catalogueKey"),
   includeCatalogue: z.boolean().default(false).describe("Also search Spellsource built-in + published catalogue cards"),
   catalogueLimit: z.number().int().min(1).max(200).default(25),
   includeAnalytics: z.boolean().default(true).describe("Compute MTG Nuts & Bolts Skeleton/ASFAN/NWO & Team 5 audit"),
@@ -1227,7 +1229,12 @@ export class SpellsourceToolCore {
       projectDescMap[k] = v.cardDesc;
     }
 
-    const catalogueMatches = input.includeCatalogue
+    if (Boolean(input.catalogueKey) !== Boolean(input.formatName)) {
+      throw new Error("Specify catalogueKey and formatName together.");
+    }
+    const catalogueMatches = input.catalogueKey && input.formatName
+      ? await this.ctx.gqlClient.searchAuthoringCatalogue(input.catalogueKey, input.formatName, input.query ?? input.heroClass, input.catalogueLimit)
+      : input.includeCatalogue
       ? queryCatalogueCards(
           { ...filter, limit: input.catalogueLimit },
           [

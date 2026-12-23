@@ -439,6 +439,7 @@ jib {
   }
   container {
     ports = ['8080']
+    extraClasspath = ['/opt/spellsource-components/*']
     // CVE-2026-114938 until the rebuilt shared Java runtime is published.
     jvmFlags = serverJvmArguments + ['-XX:-UseBASE64Intrinsics']
   }
@@ -535,4 +536,15 @@ processResources {
     expand(backendVersion: backendVersion)
   }
   from(rootProject.file('spellsource-web/src/lib/flux3-workflow.json'))
+}
+
+// Import tooling runs in a separate JVM. Never put a data provider on the server classpath.
+tasks.register('exportCatalogue', JavaExec) {
+  group = 'distribution'
+  dependsOn testClasses
+  classpath = sourceSets.test.runtimeClasspath + files(providers.gradleProperty('catalogueProvider'))
+  mainClass.set('com.hiddenswitch.framework.impl.CatalogueExporter')
+  jvmArgs '--enable-preview', '--add-opens=java.base/java.lang=ALL-UNNAMED'
+  maxHeapSize = '3g'
+  args providers.gradleProperty('catalogueSpec').getOrElse(''), providers.gradleProperty('catalogueOutput').getOrElse('')
 }

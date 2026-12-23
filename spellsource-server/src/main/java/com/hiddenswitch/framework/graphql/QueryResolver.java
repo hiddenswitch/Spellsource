@@ -95,6 +95,8 @@ public interface QueryResolver {
      */
     io.vertx.core.Future<Boolean> authoringMatchActive(String sessionId, String gameId) throws Exception;
 
+    io.vertx.core.Future<java.util.List<java.lang.Object>> authoringCatalogueCards(String catalogueKey, String formatName, String query, int limit) throws Exception;
+
     io.vertx.core.Future<AuthoringMatchSteerResult> authoringMatchState(String sessionId, String gameId) throws Exception;
 
     io.vertx.core.Future<AuthoringArtJobPayload> authoringArtJob(String jobId) throws Exception;

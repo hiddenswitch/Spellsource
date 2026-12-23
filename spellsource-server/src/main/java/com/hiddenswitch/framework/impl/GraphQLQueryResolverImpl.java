@@ -382,6 +382,12 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	}
 
 	@Override
+	public Future<java.util.List<Object>> authoringCatalogueCards(String catalogueKey, String formatName, String query, int limit) {
+		if (Accounts.userId() == null) return Future.failedFuture("Sign in to inspect a catalogue");
+		return AuthoringMatchManager.runMatchSetup(() -> AuthoringCatalogues.search(catalogueKey, formatName, query, limit));
+	}
+
+	@Override
 	public Future<AuthoringMatchSteerResult> authoringMatchState(String sessionId, String gameId) throws Exception {
 		var userId = Accounts.userId();
 		if (userId == null) {

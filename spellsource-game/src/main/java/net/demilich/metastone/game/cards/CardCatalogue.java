@@ -22,6 +22,11 @@ import java.util.stream.Stream;
  * A place that stores {@link CardCatalogueRecordImpl} records that were generated from the "cards" Java package.
  */
 public interface CardCatalogue {
+	/** Lifecycle hooks for this catalogue. Optional packs must not modify other games. */
+	default net.demilich.metastone.game.logic.GameLogicPlugin[] gameLogicPlugins() {
+		return net.demilich.metastone.game.logic.GameLogicPlugin.PLUGINS;
+	}
+
 	default net.demilich.metastone.game.scripting.CardScriptRegistry scriptRegistry() {
 		return net.demilich.metastone.game.scripting.CardScriptRegistry.active();
 	}

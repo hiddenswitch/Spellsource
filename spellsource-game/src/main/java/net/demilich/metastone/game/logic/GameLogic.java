@@ -1158,7 +1158,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 			spell.cast(context, player, spellDesc, source, targets);
 		}
 
-		for (var plugin : GameLogicPlugin.PLUGINS) {
+		for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 			plugin.onSpellCasted(context, player, source, spellDesc, targets, targetSelection, sourceAction, childSpell);
 		}
 
@@ -1790,7 +1790,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 					fireGameEvent(new HonorableKillEvent(context, source, target));
 				}
 			}
-			for (var plugin : GameLogicPlugin.PLUGINS) {
+			for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 				plugin.onAfterDamage(context, player, target, damageDealt, source, startedDestroyed);
 			}
 		}
@@ -2026,7 +2026,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 				summon(owner.getId(), rebornMinion, target, rebornLocation.getIndex(), false, slot);
 			}
 
-			for (var plugin : GameLogicPlugin.PLUGINS) {
+			for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 				plugin.onMinionDeathResolved(context, owner, target, actorPreviousLocation);
 			}
 		}
@@ -2325,7 +2325,7 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 
 		endOfSequence();
 
-		for (var plugin : GameLogicPlugin.PLUGINS) {
+		for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 			plugin.onTurnEnd(context, player);
 		}
 
@@ -3172,7 +3172,7 @@ EntityReference potentialTargets) {
 
 		activateFormatRuleEnchantments(player);
 
-		for (var plugin : GameLogicPlugin.PLUGINS) {
+		for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 			plugin.onGameStart(context, player);
 		}
 
@@ -3805,7 +3805,7 @@ true, null);
 				card.setAttribute(Attribute.OUTCAST_TRIGGERED);
 			}
 		}
-		for (var plugin : GameLogicPlugin.PLUGINS) {
+		for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 			plugin.onCardPlayedFromHand(context, player, card, playedHandIndex, playedHandSize);
 		}
 		var cardPlayedEvent = new CardPlayedEvent(context, playerId, card);
@@ -4663,7 +4663,7 @@ card.getZone());
 		removeEnchantments(secret);
 		if (secret.isInPlay()) {
 			secret.moveOrAddTo(context, Zones.REMOVED_FROM_PLAY);
-			for (var plugin : GameLogicPlugin.PLUGINS) {
+			for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 				plugin.onSecretRevealed(context, player, secret.getSourceCard());
 			}
 			fireGameEvent(new SecretRevealedEvent(context, secret.getSourceCard(), player.getId()));
@@ -4970,7 +4970,7 @@ card.getZone());
 			startTurnForEntity(player, minion);
 		}
 
-		for (var plugin : GameLogicPlugin.PLUGINS) {
+		for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 			plugin.onTurnStart(context, player);
 		}
 
@@ -5157,7 +5157,7 @@ card.getZone());
 				var miniIndex = minion.getEntityLocation().getIndex() + 1;
 				summon(playerId, miniCopy, source, miniIndex, false);
 			}
-			for (var plugin : GameLogicPlugin.PLUGINS) {
+			for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 				plugin.onMinionSummoned(context, player, minion, source, resolveOpener);
 			}
 			fireGameEvent(new BoardChangedEvent(context));
@@ -5198,11 +5198,11 @@ card.getZone());
 		if (!force && (host.getZone() == Zones.DECK || host.getZone() == Zones.HAND)
 				&& !desc.hasHandOrDeckEnchantments()
 				&& enchantmentSource.getCardType() != CardType.ENCHANTMENT
-				&& GameLogicPlugin.PLUGINS.length == 0) {
+				&& context.getCardCatalogue().gameLogicPlugins().length == 0) {
 			return Collections.emptyList();
 		}
 		var enchantmentDescs = desc.getEnchantmentDescList();
-		if (enchantmentDescs.isEmpty() && enchantmentSource.getCardType() != CardType.ENCHANTMENT && GameLogicPlugin.PLUGINS.length == 0) {
+		if (enchantmentDescs.isEmpty() && enchantmentSource.getCardType() != CardType.ENCHANTMENT && context.getCardCatalogue().gameLogicPlugins().length == 0) {
 			return Collections.emptyList();
 		}
 		var enchantments = new ArrayList<Enchantment>(enchantmentDescs.size());
@@ -5228,7 +5228,7 @@ card.getZone());
 			SpellUtils.castChildSpell(context, player, enchantmentSource.getDesc().getSpell(), effectSource, host);
 		}
 
-		for (var plugin : GameLogicPlugin.PLUGINS) {
+		for (var plugin : context.getCardCatalogue().gameLogicPlugins()) {
 			plugin.onEnchantmentAdded(context, player, effectSource, enchantmentSource, host);
 		}
 

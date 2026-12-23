@@ -48,3 +48,13 @@ tasks.register('replay', JavaExec) {
     mainClass = 'com.hiddenswitch.spellsource.tests.hearthstone.TraceReplay'
     jvmArgs = ['--enable-preview']
 }
+// Optional runtime support. Resource providers belong only in the isolated importer.
+tasks.register('mechanicsJar', Jar) {
+    archiveClassifier = 'mechanics'
+    from sourceSets.main.output
+    include '**/*.class', 'META-INF/services/**'
+    exclude '**/*CardResources*'
+    // Do not register optional hooks globally through ServiceLoader.
+    rename 'net.demilich.metastone.game.logic.GameLogicPlugin', 'optional-game-logic'
+
+}
