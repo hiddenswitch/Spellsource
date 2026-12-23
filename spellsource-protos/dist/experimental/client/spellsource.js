@@ -40,10 +40,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DecksPutResponse = exports.DecksPutRequest = exports.DecksGetResponse = exports.DecksGetRequest = exports.DecksGetAllResponse = exports.DecksDeleteRequest = exports.CreateAccountResponse = exports.CreateAccountRequest = exports.Color = exports.ClientToServerMessage_FirstMessageMessage = exports.ClientToServerMessage = exports.ChatMessage = exports.ChangePasswordResponse = exports.ChangePasswordRequest = exports.CardRecord = exports.CardEvent = exports.AttributeValueTuple = exports.Draft = exports.ArtificialIntelligence = exports.Art = exports.Account = exports.AcceptInviteResponse = exports.AcceptInviteRequest = exports.GameEventTypeMessage = exports.ZonesMessage = exports.RarityMessage = exports.PresenceMessage = exports.PlayerEntityAttributesMessage = exports.MessageTypeMessage = exports.EntityTypeMessage = exports.DamageTypeMessage = exports.CardTypeMessage = exports.ActionTypeMessage = exports.Sprite_SpritePivot = exports.Invite_InviteStatus = exports.InventoryCollection_InventoryCollectionType = exports.InventoryCollection_InventoryCollectionDeckType = exports.Emote_EmoteMessage = exports.DraftState_DraftStateStatus = exports.GameEventTypeMessage_GameEventType = exports.ZonesMessage_Zones = exports.RarityMessage_Rarity = exports.PresenceMessage_Presence = exports.PlayerEntityAttributesMessage_PlayerEntityAttributes = exports.MessageTypeMessage_MessageType = exports.EntityTypeMessage_EntityType = exports.DamageTypeMessage_DamageType = exports.CardTypeMessage_CardType = exports.ActionTypeMessage_ActionType = exports.protobufPackage = void 0;
-exports.InventoryCollection = exports.GetInviteRequest = exports.GetGameRecordResponse = exports.GetGameRecordRequest = exports.GetGameRecordIdsResponse = exports.GetAccountsResponse = exports.GetAccountsRequest = exports.GetAccountRequest = exports.GameState = exports.GameOver = exports.GameEvent_TriggerFiredMessage = exports.GameEvent_PerformedGameActionMessage = exports.GameEvent_JoustMessage = exports.GameEvent_DestroyMessage = exports.GameEvent_DamageMessage = exports.GameEvent = exports.GameActions = exports.FriendPutResponse = exports.FriendPutRequest = exports.FriendDeleteRequest = exports.Friend = exports.Font = exports.Envelope_ResultMessage_SendMessageMessage = exports.Envelope_ResultMessage_PutCardMessage = exports.Envelope_ResultMessage = exports.Envelope_RemovedMessage = exports.Envelope_MethodMessage_SendMessageMessage = exports.Envelope_MethodMessage_PutCardMessage = exports.Envelope_MethodMessage_DequeueMessage = exports.Envelope_MethodMessage_DeleteCardMessage = exports.Envelope_MethodMessage = exports.Envelope_GameMessage = exports.Envelope = exports.EntityLocation = exports.EntityChangeSet = exports.Entity = exports.Emote = exports.EditableCard = exports.DraftsPostRequest = exports.DraftsChooseHeroRequest = exports.DraftsChooseCardRequest = exports.DraftState = exports.Destroy = exports.DeleteInviteRequest = exports.DefaultMethodResponse = exports.DecksUpdateRequest = exports.DecksUpdateCommand_SetPlayerEntityAttributeMessage = exports.DecksUpdateCommand_PushInventoryIdsMessage = exports.DecksUpdateCommand_PushCardIdsMessage = exports.DecksUpdateCommand = void 0;
-exports.HiddenSwitchSpellsourceAPIServiceDecksGetDesc = exports.HiddenSwitchSpellsourceAPIServiceDecksDeleteDesc = exports.HiddenSwitchSpellsourceAPIServiceCreateAccountDesc = exports.HiddenSwitchSpellsourceAPIServiceChangePasswordDesc = exports.HiddenSwitchSpellsourceAPIServiceAcceptInviteDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeMatchDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeEditableCardsDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeInvitesDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeFriendsDesc = exports.HiddenSwitchSpellsourceAPIServiceDeleteCardDesc = exports.HiddenSwitchSpellsourceAPIServiceSendMessageDesc = exports.HiddenSwitchSpellsourceAPIServicePutCardDesc = exports.HiddenSwitchSpellsourceAPIServiceDesc = exports.HiddenSwitchSpellsourceAPIServiceClientImpl = exports.MatchmakingMatchmakingGetDesc = exports.MatchmakingMatchmakingDeleteDesc = exports.MatchmakingDesc = exports.MatchmakingClientImpl = exports.ValidationReport = exports.UnfriendResponse = exports.Tooltip = exports.Timers = exports.TargetActionPair = exports.Sprite = exports.SpellsourceException = exports.SpellAction = exports.SpanContext = exports.ServerToClientMessage = exports.ReplayGameStates = exports.ReplayDeltas = exports.Replay = exports.Prefab = exports.PostPasswordResetRequest = exports.PostInviteRequest = exports.PhysicalAttackEvent = exports.MatchmakingQueuesResponse = exports.MatchmakingQueuePutResponseUnityConnection = exports.MatchmakingQueuePutResponse = exports.MatchmakingQueuePutRequest = exports.MatchmakingQueueItem_RequiresMessage = exports.MatchmakingQueueItem = exports.MatchConcedeResponse = exports.MatchCancelResponse = exports.Match = exports.LoginResponse = exports.LoginRequest = exports.InviteResponse = exports.InvitePostRequest = exports.InviteGetResponse = exports.Invite = void 0;
-exports.GrpcWebError = exports.GrpcWebImpl = exports.HiddenSwitchSpellsourceAPIServicePostPasswordResetDesc = exports.HiddenSwitchSpellsourceAPIServicePostInviteDesc = exports.HiddenSwitchSpellsourceAPIServiceLoginDesc = exports.HiddenSwitchSpellsourceAPIServiceGetInvitesDesc = exports.HiddenSwitchSpellsourceAPIServiceGetInviteDesc = exports.HiddenSwitchSpellsourceAPIServiceGetGameRecordIdsDesc = exports.HiddenSwitchSpellsourceAPIServiceGetGameRecordDesc = exports.HiddenSwitchSpellsourceAPIServiceGetAccountsDesc = exports.HiddenSwitchSpellsourceAPIServiceGetAccountDesc = exports.HiddenSwitchSpellsourceAPIServiceFriendPutDesc = exports.HiddenSwitchSpellsourceAPIServiceFriendDeleteDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsPostDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsGetDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsChooseHeroDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsChooseCardDesc = exports.HiddenSwitchSpellsourceAPIServiceDeleteInviteDesc = exports.HiddenSwitchSpellsourceAPIServiceDuplicateDeckDesc = exports.HiddenSwitchSpellsourceAPIServiceDecksUpdateDesc = exports.HiddenSwitchSpellsourceAPIServiceDecksPutDesc = exports.HiddenSwitchSpellsourceAPIServiceDecksGetAllDesc = void 0;
+exports.DraftState = exports.Destroy = exports.DeleteInviteRequest = exports.DefaultMethodResponse = exports.DecksGetResponse = exports.DecksGetAllResponse = exports.CreateAccountResponse = exports.CreateAccountRequest = exports.Color = exports.ClientToServerMessage_FirstMessageMessage = exports.ClientToServerMessage = exports.ChatMessage = exports.ChangePasswordResponse = exports.ChangePasswordRequest = exports.CardRecord = exports.CardEvent = exports.AttributeValueTuple = exports.Draft = exports.ArtificialIntelligence = exports.Art = exports.Account = exports.AcceptInviteResponse = exports.AcceptInviteRequest = exports.GameEventTypeMessage = exports.ZonesMessage = exports.RarityMessage = exports.PresenceMessage = exports.PlayerEntityAttributesMessage = exports.MessageTypeMessage = exports.EntityTypeMessage = exports.DamageTypeMessage = exports.CardTypeMessage = exports.ActionTypeMessage = exports.Sprite_SpritePivot = exports.Invite_InviteStatus = exports.InventoryCollection_InventoryCollectionType = exports.InventoryCollection_InventoryCollectionDeckType = exports.Emote_EmoteMessage = exports.DraftState_DraftStateStatus = exports.GameEventTypeMessage_GameEventType = exports.ZonesMessage_Zones = exports.RarityMessage_Rarity = exports.PresenceMessage_Presence = exports.PlayerEntityAttributesMessage_PlayerEntityAttributes = exports.MessageTypeMessage_MessageType = exports.EntityTypeMessage_EntityType = exports.DamageTypeMessage_DamageType = exports.CardTypeMessage_CardType = exports.ActionTypeMessage_ActionType = exports.protobufPackage = void 0;
+exports.MatchConcedeResponse = exports.MatchCancelResponse = exports.Match = exports.LoginResponse = exports.LoginRequest = exports.InviteResponse = exports.InvitePostRequest = exports.InviteGetResponse = exports.Invite = exports.InventoryCollection = exports.GetInviteRequest = exports.GetGameRecordResponse = exports.GetGameRecordRequest = exports.GetGameRecordIdsResponse = exports.GetAccountsResponse = exports.GetAccountsRequest = exports.GetAccountRequest = exports.GameState = exports.GameOver = exports.GameEvent_TriggerFiredMessage = exports.GameEvent_PerformedGameActionMessage = exports.GameEvent_JoustMessage = exports.GameEvent_DestroyMessage = exports.GameEvent_DamageMessage = exports.GameEvent = exports.GameActions = exports.FriendPutResponse = exports.FriendPutRequest = exports.FriendDeleteRequest = exports.Friend = exports.Font = exports.Envelope_ResultMessage_SendMessageMessage = exports.Envelope_ResultMessage_PutCardMessage = exports.Envelope_ResultMessage = exports.Envelope_RemovedMessage = exports.Envelope_MethodMessage_SendMessageMessage = exports.Envelope_MethodMessage_PutCardMessage = exports.Envelope_MethodMessage_DequeueMessage = exports.Envelope_MethodMessage_DeleteCardMessage = exports.Envelope_MethodMessage = exports.Envelope_GameMessage = exports.Envelope = exports.EntityLocation = exports.EntityChangeSet = exports.Entity = exports.Emote = exports.EditableCard = exports.DraftsPostRequest = exports.DraftsChooseHeroRequest = exports.DraftsChooseCardRequest = void 0;
+exports.HiddenSwitchSpellsourceAPIServiceGetGameRecordIdsDesc = exports.HiddenSwitchSpellsourceAPIServiceGetGameRecordDesc = exports.HiddenSwitchSpellsourceAPIServiceGetAccountsDesc = exports.HiddenSwitchSpellsourceAPIServiceGetAccountDesc = exports.HiddenSwitchSpellsourceAPIServiceFriendPutDesc = exports.HiddenSwitchSpellsourceAPIServiceFriendDeleteDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsPostDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsGetDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsChooseHeroDesc = exports.HiddenSwitchSpellsourceAPIServiceDraftsChooseCardDesc = exports.HiddenSwitchSpellsourceAPIServiceDeleteInviteDesc = exports.HiddenSwitchSpellsourceAPIServiceCreateAccountDesc = exports.HiddenSwitchSpellsourceAPIServiceChangePasswordDesc = exports.HiddenSwitchSpellsourceAPIServiceAcceptInviteDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeMatchDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeEditableCardsDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeInvitesDesc = exports.HiddenSwitchSpellsourceAPIServiceSubscribeFriendsDesc = exports.HiddenSwitchSpellsourceAPIServiceDeleteCardDesc = exports.HiddenSwitchSpellsourceAPIServiceSendMessageDesc = exports.HiddenSwitchSpellsourceAPIServicePutCardDesc = exports.HiddenSwitchSpellsourceAPIServiceDesc = exports.HiddenSwitchSpellsourceAPIServiceClientImpl = exports.MatchmakingMatchmakingGetDesc = exports.MatchmakingMatchmakingDeleteDesc = exports.MatchmakingDesc = exports.MatchmakingClientImpl = exports.ValidationReport = exports.UnfriendResponse = exports.Tooltip = exports.Timers = exports.TargetActionPair = exports.Sprite = exports.SpellsourceException = exports.SpellAction = exports.SpanContext = exports.ServerToClientMessage = exports.ReplayGameStates = exports.ReplayDeltas = exports.Replay = exports.Prefab = exports.PostPasswordResetRequest = exports.PostInviteRequest = exports.PhysicalAttackEvent = exports.MatchmakingQueuesResponse = exports.MatchmakingQueuePutResponseUnityConnection = exports.MatchmakingQueuePutResponse = exports.MatchmakingQueuePutRequest = exports.MatchmakingQueueItem_RequiresMessage = exports.MatchmakingQueueItem = void 0;
+exports.GrpcWebError = exports.GrpcWebImpl = exports.HiddenSwitchSpellsourceAPIServicePostPasswordResetDesc = exports.HiddenSwitchSpellsourceAPIServicePostInviteDesc = exports.HiddenSwitchSpellsourceAPIServiceLoginDesc = exports.HiddenSwitchSpellsourceAPIServiceGetInvitesDesc = exports.HiddenSwitchSpellsourceAPIServiceGetInviteDesc = void 0;
 /* eslint-disable */
 var grpc_web_1 = require("@improbable-eng/grpc-web");
 var browser_headers_1 = require("browser-headers");
@@ -52,7 +52,6 @@ var minimal_1 = __importDefault(require("protobufjs/minimal"));
 var rxjs_1 = require("rxjs");
 var operators_1 = require("rxjs/operators");
 var empty_1 = require("./google/protobuf/empty");
-var wrappers_1 = require("./google/protobuf/wrappers");
 var reactive_1 = require("./reactive");
 exports.protobufPackage = "spellsource";
 var ActionTypeMessage_ActionType;
@@ -933,6 +932,11 @@ function createBaseArt() {
         spell: undefined,
         sprite: undefined,
         spriteShadow: undefined,
+        statusIcon: "",
+        particleHierarchyJson: "",
+        cardSprite: undefined,
+        battlefieldSprite: undefined,
+        cardLayoutJson: "",
     };
 }
 exports.Art = {
@@ -973,6 +977,21 @@ exports.Art = {
         }
         if (message.spriteShadow !== undefined) {
             exports.Sprite.encode(message.spriteShadow, writer.uint32(98).fork()).ldelim();
+        }
+        if (message.statusIcon !== "") {
+            writer.uint32(106).string(message.statusIcon);
+        }
+        if (message.particleHierarchyJson !== "") {
+            writer.uint32(114).string(message.particleHierarchyJson);
+        }
+        if (message.cardSprite !== undefined) {
+            exports.Sprite.encode(message.cardSprite, writer.uint32(122).fork()).ldelim();
+        }
+        if (message.battlefieldSprite !== undefined) {
+            exports.Sprite.encode(message.battlefieldSprite, writer.uint32(130).fork()).ldelim();
+        }
+        if (message.cardLayoutJson !== "") {
+            writer.uint32(138).string(message.cardLayoutJson);
         }
         return writer;
     },
@@ -1055,6 +1074,36 @@ exports.Art = {
                     }
                     message.spriteShadow = exports.Sprite.decode(reader, reader.uint32());
                     continue;
+                case 13:
+                    if (tag !== 106) {
+                        break;
+                    }
+                    message.statusIcon = reader.string();
+                    continue;
+                case 14:
+                    if (tag !== 114) {
+                        break;
+                    }
+                    message.particleHierarchyJson = reader.string();
+                    continue;
+                case 15:
+                    if (tag !== 122) {
+                        break;
+                    }
+                    message.cardSprite = exports.Sprite.decode(reader, reader.uint32());
+                    continue;
+                case 16:
+                    if (tag !== 130) {
+                        break;
+                    }
+                    message.battlefieldSprite = exports.Sprite.decode(reader, reader.uint32());
+                    continue;
+                case 17:
+                    if (tag !== 138) {
+                        break;
+                    }
+                    message.cardLayoutJson = reader.string();
+                    continue;
             }
             if ((tag & 7) === 4 || tag === 0) {
                 break;
@@ -1067,6 +1116,7 @@ exports.Art = {
         return exports.Art.fromPartial(base !== null && base !== void 0 ? base : {});
     },
     fromPartial: function (object) {
+        var _a, _b, _c;
         var message = createBaseArt();
         message.body = object.body !== undefined && object.body !== null ? exports.Font.fromPartial(object.body) : undefined;
         message.highlight = object.highlight !== undefined && object.highlight !== null ? exports.Color.fromPartial(object.highlight) : undefined;
@@ -1080,6 +1130,11 @@ exports.Art = {
         message.spell = object.spell !== undefined && object.spell !== null ? exports.Prefab.fromPartial(object.spell) : undefined;
         message.sprite = object.sprite !== undefined && object.sprite !== null ? exports.Sprite.fromPartial(object.sprite) : undefined;
         message.spriteShadow = object.spriteShadow !== undefined && object.spriteShadow !== null ? exports.Sprite.fromPartial(object.spriteShadow) : undefined;
+        message.statusIcon = (_a = object.statusIcon) !== null && _a !== void 0 ? _a : "";
+        message.particleHierarchyJson = (_b = object.particleHierarchyJson) !== null && _b !== void 0 ? _b : "";
+        message.cardSprite = object.cardSprite !== undefined && object.cardSprite !== null ? exports.Sprite.fromPartial(object.cardSprite) : undefined;
+        message.battlefieldSprite = object.battlefieldSprite !== undefined && object.battlefieldSprite !== null ? exports.Sprite.fromPartial(object.battlefieldSprite) : undefined;
+        message.cardLayoutJson = (_c = object.cardLayoutJson) !== null && _c !== void 0 ? _c : "";
         return message;
     },
 };
@@ -1976,48 +2031,6 @@ exports.CreateAccountResponse = {
         return message;
     },
 };
-function createBaseDecksDeleteRequest() {
-    return { deckId: "" };
-}
-exports.DecksDeleteRequest = {
-    encode: function (message, writer) {
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        if (message.deckId !== "") {
-            writer.uint32(10).string(message.deckId);
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksDeleteRequest();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.deckId = reader.string();
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksDeleteRequest.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a;
-        var message = createBaseDecksDeleteRequest();
-        message.deckId = (_a = object.deckId) !== null && _a !== void 0 ? _a : "";
-        return message;
-    },
-};
 function createBaseDecksGetAllResponse() {
     return { decks: [] };
 }
@@ -2071,48 +2084,6 @@ exports.DecksGetAllResponse = {
         return message;
     },
 };
-function createBaseDecksGetRequest() {
-    return { deckId: "" };
-}
-exports.DecksGetRequest = {
-    encode: function (message, writer) {
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        if (message.deckId !== "") {
-            writer.uint32(10).string(message.deckId);
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksGetRequest();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.deckId = reader.string();
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksGetRequest.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a;
-        var message = createBaseDecksGetRequest();
-        message.deckId = (_a = object.deckId) !== null && _a !== void 0 ? _a : "";
-        return message;
-    },
-};
 function createBaseDecksGetResponse() {
     return { collection: undefined, inventoryIdsSize: 0 };
 }
@@ -2162,562 +2133,6 @@ exports.DecksGetResponse = {
         var message = createBaseDecksGetResponse();
         message.collection = object.collection !== undefined && object.collection !== null ? exports.InventoryCollection.fromPartial(object.collection) : undefined;
         message.inventoryIdsSize = (_a = object.inventoryIdsSize) !== null && _a !== void 0 ? _a : 0;
-        return message;
-    },
-};
-function createBaseDecksPutRequest() {
-    return { deckList: "", format: "", heroClass: "", inventoryIds: [], name: "", cardIds: [] };
-}
-exports.DecksPutRequest = {
-    encode: function (message, writer) {
-        var e_6, _a, e_7, _b;
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        if (message.deckList !== "") {
-            writer.uint32(10).string(message.deckList);
-        }
-        if (message.format !== "") {
-            writer.uint32(18).string(message.format);
-        }
-        if (message.heroClass !== "") {
-            writer.uint32(26).string(message.heroClass);
-        }
-        try {
-            for (var _c = __values(message.inventoryIds), _d = _c.next(); !_d.done; _d = _c.next()) {
-                var v = _d.value;
-                writer.uint32(34).string(v);
-            }
-        }
-        catch (e_6_1) { e_6 = { error: e_6_1 }; }
-        finally {
-            try {
-                if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
-            }
-            finally { if (e_6) throw e_6.error; }
-        }
-        if (message.name !== "") {
-            writer.uint32(42).string(message.name);
-        }
-        try {
-            for (var _e = __values(message.cardIds), _f = _e.next(); !_f.done; _f = _e.next()) {
-                var v = _f.value;
-                writer.uint32(50).string(v);
-            }
-        }
-        catch (e_7_1) { e_7 = { error: e_7_1 }; }
-        finally {
-            try {
-                if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
-            }
-            finally { if (e_7) throw e_7.error; }
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksPutRequest();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.deckList = reader.string();
-                    continue;
-                case 2:
-                    if (tag !== 18) {
-                        break;
-                    }
-                    message.format = reader.string();
-                    continue;
-                case 3:
-                    if (tag !== 26) {
-                        break;
-                    }
-                    message.heroClass = reader.string();
-                    continue;
-                case 4:
-                    if (tag !== 34) {
-                        break;
-                    }
-                    message.inventoryIds.push(reader.string());
-                    continue;
-                case 5:
-                    if (tag !== 42) {
-                        break;
-                    }
-                    message.name = reader.string();
-                    continue;
-                case 6:
-                    if (tag !== 50) {
-                        break;
-                    }
-                    message.cardIds.push(reader.string());
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksPutRequest.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a, _b, _c, _d, _e, _f;
-        var message = createBaseDecksPutRequest();
-        message.deckList = (_a = object.deckList) !== null && _a !== void 0 ? _a : "";
-        message.format = (_b = object.format) !== null && _b !== void 0 ? _b : "";
-        message.heroClass = (_c = object.heroClass) !== null && _c !== void 0 ? _c : "";
-        message.inventoryIds = ((_d = object.inventoryIds) === null || _d === void 0 ? void 0 : _d.map(function (e) { return e; })) || [];
-        message.name = (_e = object.name) !== null && _e !== void 0 ? _e : "";
-        message.cardIds = ((_f = object.cardIds) === null || _f === void 0 ? void 0 : _f.map(function (e) { return e; })) || [];
-        return message;
-    },
-};
-function createBaseDecksPutResponse() {
-    return { collection: undefined, deckId: "" };
-}
-exports.DecksPutResponse = {
-    encode: function (message, writer) {
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        if (message.collection !== undefined) {
-            exports.InventoryCollection.encode(message.collection, writer.uint32(10).fork()).ldelim();
-        }
-        if (message.deckId !== "") {
-            writer.uint32(18).string(message.deckId);
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksPutResponse();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.collection = exports.InventoryCollection.decode(reader, reader.uint32());
-                    continue;
-                case 2:
-                    if (tag !== 18) {
-                        break;
-                    }
-                    message.deckId = reader.string();
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksPutResponse.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a;
-        var message = createBaseDecksPutResponse();
-        message.collection = object.collection !== undefined && object.collection !== null ? exports.InventoryCollection.fromPartial(object.collection) : undefined;
-        message.deckId = (_a = object.deckId) !== null && _a !== void 0 ? _a : "";
-        return message;
-    },
-};
-function createBaseDecksUpdateCommand() {
-    return {
-        pullAllCardIds: [],
-        pullAllInventoryIds: [],
-        pushCardIds: undefined,
-        pushInventoryIds: undefined,
-        setHeroClass: "",
-        setInventoryIds: [],
-        setName: "",
-        setPlayerEntityAttribute: undefined,
-        unsetPlayerEntityAttribute: "",
-    };
-}
-exports.DecksUpdateCommand = {
-    encode: function (message, writer) {
-        var e_8, _a, e_9, _b, e_10, _c;
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        try {
-            for (var _d = __values(message.pullAllCardIds), _e = _d.next(); !_e.done; _e = _d.next()) {
-                var v = _e.value;
-                writer.uint32(10).string(v);
-            }
-        }
-        catch (e_8_1) { e_8 = { error: e_8_1 }; }
-        finally {
-            try {
-                if (_e && !_e.done && (_a = _d.return)) _a.call(_d);
-            }
-            finally { if (e_8) throw e_8.error; }
-        }
-        writer.uint32(18).fork();
-        try {
-            for (var _f = __values(message.pullAllInventoryIds), _g = _f.next(); !_g.done; _g = _f.next()) {
-                var v = _g.value;
-                writer.int64(v);
-            }
-        }
-        catch (e_9_1) { e_9 = { error: e_9_1 }; }
-        finally {
-            try {
-                if (_g && !_g.done && (_b = _f.return)) _b.call(_f);
-            }
-            finally { if (e_9) throw e_9.error; }
-        }
-        writer.ldelim();
-        if (message.pushCardIds !== undefined) {
-            exports.DecksUpdateCommand_PushCardIdsMessage.encode(message.pushCardIds, writer.uint32(26).fork()).ldelim();
-        }
-        if (message.pushInventoryIds !== undefined) {
-            exports.DecksUpdateCommand_PushInventoryIdsMessage.encode(message.pushInventoryIds, writer.uint32(34).fork()).ldelim();
-        }
-        if (message.setHeroClass !== "") {
-            writer.uint32(42).string(message.setHeroClass);
-        }
-        writer.uint32(50).fork();
-        try {
-            for (var _h = __values(message.setInventoryIds), _j = _h.next(); !_j.done; _j = _h.next()) {
-                var v = _j.value;
-                writer.int64(v);
-            }
-        }
-        catch (e_10_1) { e_10 = { error: e_10_1 }; }
-        finally {
-            try {
-                if (_j && !_j.done && (_c = _h.return)) _c.call(_h);
-            }
-            finally { if (e_10) throw e_10.error; }
-        }
-        writer.ldelim();
-        if (message.setName !== "") {
-            writer.uint32(58).string(message.setName);
-        }
-        if (message.setPlayerEntityAttribute !== undefined) {
-            exports.DecksUpdateCommand_SetPlayerEntityAttributeMessage.encode(message.setPlayerEntityAttribute, writer.uint32(66).fork()).ldelim();
-        }
-        if (message.unsetPlayerEntityAttribute !== "") {
-            writer.uint32(74).string(message.unsetPlayerEntityAttribute);
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksUpdateCommand();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.pullAllCardIds.push(reader.string());
-                    continue;
-                case 2:
-                    if (tag === 16) {
-                        message.pullAllInventoryIds.push(longToNumber(reader.int64()));
-                        continue;
-                    }
-                    if (tag === 18) {
-                        var end2 = reader.uint32() + reader.pos;
-                        while (reader.pos < end2) {
-                            message.pullAllInventoryIds.push(longToNumber(reader.int64()));
-                        }
-                        continue;
-                    }
-                    break;
-                case 3:
-                    if (tag !== 26) {
-                        break;
-                    }
-                    message.pushCardIds = exports.DecksUpdateCommand_PushCardIdsMessage.decode(reader, reader.uint32());
-                    continue;
-                case 4:
-                    if (tag !== 34) {
-                        break;
-                    }
-                    message.pushInventoryIds = exports.DecksUpdateCommand_PushInventoryIdsMessage.decode(reader, reader.uint32());
-                    continue;
-                case 5:
-                    if (tag !== 42) {
-                        break;
-                    }
-                    message.setHeroClass = reader.string();
-                    continue;
-                case 6:
-                    if (tag === 48) {
-                        message.setInventoryIds.push(longToNumber(reader.int64()));
-                        continue;
-                    }
-                    if (tag === 50) {
-                        var end2 = reader.uint32() + reader.pos;
-                        while (reader.pos < end2) {
-                            message.setInventoryIds.push(longToNumber(reader.int64()));
-                        }
-                        continue;
-                    }
-                    break;
-                case 7:
-                    if (tag !== 58) {
-                        break;
-                    }
-                    message.setName = reader.string();
-                    continue;
-                case 8:
-                    if (tag !== 66) {
-                        break;
-                    }
-                    message.setPlayerEntityAttribute = exports.DecksUpdateCommand_SetPlayerEntityAttributeMessage.decode(reader, reader.uint32());
-                    continue;
-                case 9:
-                    if (tag !== 74) {
-                        break;
-                    }
-                    message.unsetPlayerEntityAttribute = reader.string();
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksUpdateCommand.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a, _b, _c, _d, _e, _f;
-        var message = createBaseDecksUpdateCommand();
-        message.pullAllCardIds = ((_a = object.pullAllCardIds) === null || _a === void 0 ? void 0 : _a.map(function (e) { return e; })) || [];
-        message.pullAllInventoryIds = ((_b = object.pullAllInventoryIds) === null || _b === void 0 ? void 0 : _b.map(function (e) { return e; })) || [];
-        message.pushCardIds = object.pushCardIds !== undefined && object.pushCardIds !== null ? exports.DecksUpdateCommand_PushCardIdsMessage.fromPartial(object.pushCardIds) : undefined;
-        message.pushInventoryIds = object.pushInventoryIds !== undefined && object.pushInventoryIds !== null ? exports.DecksUpdateCommand_PushInventoryIdsMessage.fromPartial(object.pushInventoryIds) : undefined;
-        message.setHeroClass = (_c = object.setHeroClass) !== null && _c !== void 0 ? _c : "";
-        message.setInventoryIds = ((_d = object.setInventoryIds) === null || _d === void 0 ? void 0 : _d.map(function (e) { return e; })) || [];
-        message.setName = (_e = object.setName) !== null && _e !== void 0 ? _e : "";
-        message.setPlayerEntityAttribute = object.setPlayerEntityAttribute !== undefined && object.setPlayerEntityAttribute !== null ? exports.DecksUpdateCommand_SetPlayerEntityAttributeMessage.fromPartial(object.setPlayerEntityAttribute) : undefined;
-        message.unsetPlayerEntityAttribute = (_f = object.unsetPlayerEntityAttribute) !== null && _f !== void 0 ? _f : "";
-        return message;
-    },
-};
-function createBaseDecksUpdateCommand_PushCardIdsMessage() {
-    return { Each: [] };
-}
-exports.DecksUpdateCommand_PushCardIdsMessage = {
-    encode: function (message, writer) {
-        var e_11, _a;
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        try {
-            for (var _b = __values(message.Each), _c = _b.next(); !_c.done; _c = _b.next()) {
-                var v = _c.value;
-                writer.uint32(10).string(v);
-            }
-        }
-        catch (e_11_1) { e_11 = { error: e_11_1 }; }
-        finally {
-            try {
-                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
-            }
-            finally { if (e_11) throw e_11.error; }
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksUpdateCommand_PushCardIdsMessage();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.Each.push(reader.string());
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksUpdateCommand_PushCardIdsMessage.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a;
-        var message = createBaseDecksUpdateCommand_PushCardIdsMessage();
-        message.Each = ((_a = object.Each) === null || _a === void 0 ? void 0 : _a.map(function (e) { return e; })) || [];
-        return message;
-    },
-};
-function createBaseDecksUpdateCommand_PushInventoryIdsMessage() {
-    return { Each: [] };
-}
-exports.DecksUpdateCommand_PushInventoryIdsMessage = {
-    encode: function (message, writer) {
-        var e_12, _a;
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        try {
-            for (var _b = __values(message.Each), _c = _b.next(); !_c.done; _c = _b.next()) {
-                var v = _c.value;
-                writer.uint32(10).string(v);
-            }
-        }
-        catch (e_12_1) { e_12 = { error: e_12_1 }; }
-        finally {
-            try {
-                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
-            }
-            finally { if (e_12) throw e_12.error; }
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksUpdateCommand_PushInventoryIdsMessage();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.Each.push(reader.string());
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksUpdateCommand_PushInventoryIdsMessage.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a;
-        var message = createBaseDecksUpdateCommand_PushInventoryIdsMessage();
-        message.Each = ((_a = object.Each) === null || _a === void 0 ? void 0 : _a.map(function (e) { return e; })) || [];
-        return message;
-    },
-};
-function createBaseDecksUpdateCommand_SetPlayerEntityAttributeMessage() {
-    return { attribute: 0, stringValue: "" };
-}
-exports.DecksUpdateCommand_SetPlayerEntityAttributeMessage = {
-    encode: function (message, writer) {
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        if (message.attribute !== 0) {
-            writer.uint32(8).int32(message.attribute);
-        }
-        if (message.stringValue !== "") {
-            writer.uint32(18).string(message.stringValue);
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksUpdateCommand_SetPlayerEntityAttributeMessage();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 8) {
-                        break;
-                    }
-                    message.attribute = reader.int32();
-                    continue;
-                case 2:
-                    if (tag !== 18) {
-                        break;
-                    }
-                    message.stringValue = reader.string();
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksUpdateCommand_SetPlayerEntityAttributeMessage.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a, _b;
-        var message = createBaseDecksUpdateCommand_SetPlayerEntityAttributeMessage();
-        message.attribute = (_a = object.attribute) !== null && _a !== void 0 ? _a : 0;
-        message.stringValue = (_b = object.stringValue) !== null && _b !== void 0 ? _b : "";
-        return message;
-    },
-};
-function createBaseDecksUpdateRequest() {
-    return { deckId: "", updateCommand: undefined };
-}
-exports.DecksUpdateRequest = {
-    encode: function (message, writer) {
-        if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
-        if (message.deckId !== "") {
-            writer.uint32(10).string(message.deckId);
-        }
-        if (message.updateCommand !== undefined) {
-            exports.DecksUpdateCommand.encode(message.updateCommand, writer.uint32(18).fork()).ldelim();
-        }
-        return writer;
-    },
-    decode: function (input, length) {
-        var reader = input instanceof minimal_1.default.Reader ? input : minimal_1.default.Reader.create(input);
-        var end = length === undefined ? reader.len : reader.pos + length;
-        var message = createBaseDecksUpdateRequest();
-        while (reader.pos < end) {
-            var tag = reader.uint32();
-            switch (tag >>> 3) {
-                case 1:
-                    if (tag !== 10) {
-                        break;
-                    }
-                    message.deckId = reader.string();
-                    continue;
-                case 2:
-                    if (tag !== 18) {
-                        break;
-                    }
-                    message.updateCommand = exports.DecksUpdateCommand.decode(reader, reader.uint32());
-                    continue;
-            }
-            if ((tag & 7) === 4 || tag === 0) {
-                break;
-            }
-            reader.skipType(tag & 7);
-        }
-        return message;
-    },
-    create: function (base) {
-        return exports.DecksUpdateRequest.fromPartial(base !== null && base !== void 0 ? base : {});
-    },
-    fromPartial: function (object) {
-        var _a;
-        var message = createBaseDecksUpdateRequest();
-        message.deckId = (_a = object.deckId) !== null && _a !== void 0 ? _a : "";
-        message.updateCommand = object.updateCommand !== undefined && object.updateCommand !== null ? exports.DecksUpdateCommand.fromPartial(object.updateCommand) : undefined;
         return message;
     },
 };
@@ -2799,7 +2214,7 @@ function createBaseDestroy() {
 }
 exports.Destroy = {
     encode: function (message, writer) {
-        var e_13, _a;
+        var e_6, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.aftermaths), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -2807,12 +2222,12 @@ exports.Destroy = {
                 exports.Entity.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_13_1) { e_13 = { error: e_13_1 }; }
+        catch (e_6_1) { e_6 = { error: e_6_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_13) throw e_13.error; }
+            finally { if (e_6) throw e_6.error; }
         }
         if (message.source !== undefined) {
             exports.Entity.encode(message.source, writer.uint32(18).fork()).ldelim();
@@ -2883,7 +2298,7 @@ function createBaseDraftState() {
 }
 exports.DraftState = {
     encode: function (message, writer) {
-        var e_14, _a, e_15, _b, e_16, _c;
+        var e_7, _a, e_8, _b, e_9, _c;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.cardsRemaining !== 0) {
             writer.uint32(8).int32(message.cardsRemaining);
@@ -2894,12 +2309,12 @@ exports.DraftState = {
                 exports.Entity.encode(v, writer.uint32(18).fork()).ldelim();
             }
         }
-        catch (e_14_1) { e_14 = { error: e_14_1 }; }
+        catch (e_7_1) { e_7 = { error: e_7_1 }; }
         finally {
             try {
                 if (_e && !_e.done && (_a = _d.return)) _a.call(_d);
             }
-            finally { if (e_14) throw e_14.error; }
+            finally { if (e_7) throw e_7.error; }
         }
         if (message.deckId !== "") {
             writer.uint32(26).string(message.deckId);
@@ -2916,12 +2331,12 @@ exports.DraftState = {
                 exports.Entity.encode(v, writer.uint32(50).fork()).ldelim();
             }
         }
-        catch (e_15_1) { e_15 = { error: e_15_1 }; }
+        catch (e_8_1) { e_8 = { error: e_8_1 }; }
         finally {
             try {
                 if (_g && !_g.done && (_b = _f.return)) _b.call(_f);
             }
-            finally { if (e_15) throw e_15.error; }
+            finally { if (e_8) throw e_8.error; }
         }
         if (message.losses !== 0) {
             writer.uint32(56).int32(message.losses);
@@ -2932,12 +2347,12 @@ exports.DraftState = {
                 writer.uint32(66).string(v);
             }
         }
-        catch (e_16_1) { e_16 = { error: e_16_1 }; }
+        catch (e_9_1) { e_9 = { error: e_9_1 }; }
         finally {
             try {
                 if (_j && !_j.done && (_c = _h.return)) _c.call(_h);
             }
-            finally { if (e_16) throw e_16.error; }
+            finally { if (e_9) throw e_9.error; }
         }
         if (message.status !== 0) {
             writer.uint32(72).int32(message.status);
@@ -3377,7 +2792,7 @@ function createBaseEntity() {
 }
 exports.Entity = {
     encode: function (message, writer) {
-        var e_17, _a, e_18, _b, e_19, _c, e_20, _d;
+        var e_10, _a, e_11, _b, e_12, _c, e_13, _d;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.id !== 0) {
             writer.uint32(8).int32(message.id);
@@ -3421,12 +2836,12 @@ exports.Entity = {
                 writer.uint32(98).string(v);
             }
         }
-        catch (e_17_1) { e_17 = { error: e_17_1 }; }
+        catch (e_10_1) { e_10 = { error: e_10_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_a = _e.return)) _a.call(_e);
             }
-            finally { if (e_17) throw e_17.error; }
+            finally { if (e_10) throw e_10.error; }
         }
         if (message.cardType !== 0) {
             writer.uint32(104).int32(message.cardType);
@@ -3500,12 +2915,12 @@ exports.Entity = {
                 writer.uint32(586).string(v);
             }
         }
-        catch (e_18_1) { e_18 = { error: e_18_1 }; }
+        catch (e_11_1) { e_11 = { error: e_11_1 }; }
         finally {
             try {
                 if (_h && !_h.done && (_b = _g.return)) _b.call(_g);
             }
-            finally { if (e_18) throw e_18.error; }
+            finally { if (e_11) throw e_11.error; }
         }
         if (message.host !== 0) {
             writer.uint32(304).int32(message.host);
@@ -3594,12 +3009,12 @@ exports.Entity = {
                 exports.Tooltip.encode(v, writer.uint32(530).fork()).ldelim();
             }
         }
-        catch (e_19_1) { e_19 = { error: e_19_1 }; }
+        catch (e_12_1) { e_12 = { error: e_12_1 }; }
         finally {
             try {
                 if (_k && !_k.done && (_c = _j.return)) _c.call(_j);
             }
-            finally { if (e_19) throw e_19.error; }
+            finally { if (e_12) throw e_12.error; }
         }
         try {
             for (var _l = __values(message.tribes), _m = _l.next(); !_m.done; _m = _l.next()) {
@@ -3607,12 +3022,12 @@ exports.Entity = {
                 writer.uint32(594).string(v);
             }
         }
-        catch (e_20_1) { e_20 = { error: e_20_1 }; }
+        catch (e_13_1) { e_13 = { error: e_13_1 }; }
         finally {
             try {
                 if (_m && !_m.done && (_d = _l.return)) _d.call(_l);
             }
-            finally { if (e_20) throw e_20.error; }
+            finally { if (e_13) throw e_13.error; }
         }
         if (message.uncensored === true) {
             writer.uint32(544).bool(message.uncensored);
@@ -4150,7 +3565,7 @@ function createBaseEntityChangeSet() {
 }
 exports.EntityChangeSet = {
     encode: function (message, writer) {
-        var e_21, _a;
+        var e_14, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         writer.uint32(10).fork();
         try {
@@ -4159,12 +3574,12 @@ exports.EntityChangeSet = {
                 writer.int32(v);
             }
         }
-        catch (e_21_1) { e_21 = { error: e_21_1 }; }
+        catch (e_14_1) { e_14 = { error: e_14_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_21) throw e_21.error; }
+            finally { if (e_14) throw e_14.error; }
         }
         writer.ldelim();
         return writer;
@@ -4767,7 +4182,7 @@ function createBaseEnvelope_ResultMessage_PutCardMessage() {
 }
 exports.Envelope_ResultMessage_PutCardMessage = {
     encode: function (message, writer) {
-        var e_22, _a;
+        var e_15, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.cardId !== "") {
             writer.uint32(10).string(message.cardId);
@@ -4778,12 +4193,12 @@ exports.Envelope_ResultMessage_PutCardMessage = {
                 writer.uint32(18).string(v);
             }
         }
-        catch (e_22_1) { e_22 = { error: e_22_1 }; }
+        catch (e_15_1) { e_15 = { error: e_15_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_22) throw e_22.error; }
+            finally { if (e_15) throw e_15.error; }
         }
         if (message.editableCardId !== "") {
             writer.uint32(26).string(message.editableCardId);
@@ -5140,7 +4555,7 @@ function createBaseGameActions() {
 }
 exports.GameActions = {
     encode: function (message, writer) {
-        var e_23, _a, e_24, _b;
+        var e_16, _a, e_17, _b;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _c = __values(message.all), _d = _c.next(); !_d.done; _d = _c.next()) {
@@ -5148,12 +4563,12 @@ exports.GameActions = {
                 exports.SpellAction.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_23_1) { e_23 = { error: e_23_1 }; }
+        catch (e_16_1) { e_16 = { error: e_16_1 }; }
         finally {
             try {
                 if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
-            finally { if (e_23) throw e_23.error; }
+            finally { if (e_16) throw e_16.error; }
         }
         writer.uint32(18).fork();
         try {
@@ -5162,12 +4577,12 @@ exports.GameActions = {
                 writer.int32(v);
             }
         }
-        catch (e_24_1) { e_24 = { error: e_24_1 }; }
+        catch (e_17_1) { e_17 = { error: e_17_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
-            finally { if (e_24) throw e_24.error; }
+            finally { if (e_17) throw e_17.error; }
         }
         writer.ldelim();
         return writer;
@@ -5241,7 +4656,7 @@ function createBaseGameEvent() {
 }
 exports.GameEvent = {
     encode: function (message, writer) {
-        var e_25, _a;
+        var e_18, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.cardEvent !== undefined) {
             exports.CardEvent.encode(message.cardEvent, writer.uint32(10).fork()).ldelim();
@@ -5294,12 +4709,12 @@ exports.GameEvent = {
                 exports.Entity.encode(v, writer.uint32(130).fork()).ldelim();
             }
         }
-        catch (e_25_1) { e_25 = { error: e_25_1 }; }
+        catch (e_18_1) { e_18 = { error: e_18_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_25) throw e_25.error; }
+            finally { if (e_18) throw e_18.error; }
         }
         if (message.triggerFired !== undefined) {
             exports.GameEvent_TriggerFiredMessage.encode(message.triggerFired, writer.uint32(138).fork()).ldelim();
@@ -5506,7 +4921,7 @@ function createBaseGameEvent_DestroyMessage() {
 }
 exports.GameEvent_DestroyMessage = {
     encode: function (message, writer) {
-        var e_26, _a;
+        var e_19, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.objects), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -5514,12 +4929,12 @@ exports.GameEvent_DestroyMessage = {
                 exports.Destroy.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_26_1) { e_26 = { error: e_26_1 }; }
+        catch (e_19_1) { e_19 = { error: e_19_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_26) throw e_26.error; }
+            finally { if (e_19) throw e_19.error; }
         }
         return writer;
     },
@@ -5663,7 +5078,7 @@ function createBaseGameEvent_TriggerFiredMessage() {
 }
 exports.GameEvent_TriggerFiredMessage = {
     encode: function (message, writer) {
-        var e_27, _a;
+        var e_20, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.triggerSourceId !== 0) {
             writer.uint32(8).int32(message.triggerSourceId);
@@ -5675,12 +5090,12 @@ exports.GameEvent_TriggerFiredMessage = {
                 writer.int32(v);
             }
         }
-        catch (e_27_1) { e_27 = { error: e_27_1 }; }
+        catch (e_20_1) { e_20 = { error: e_20_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_27) throw e_27.error; }
+            finally { if (e_20) throw e_20.error; }
         }
         writer.ldelim();
         return writer;
@@ -5795,7 +5210,7 @@ function createBaseGameState() {
 }
 exports.GameState = {
     encode: function (message, writer) {
-        var e_28, _a, e_29, _b;
+        var e_21, _a, e_22, _b;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _c = __values(message.entities), _d = _c.next(); !_d.done; _d = _c.next()) {
@@ -5803,12 +5218,12 @@ exports.GameState = {
                 exports.Entity.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_28_1) { e_28 = { error: e_28_1 }; }
+        catch (e_21_1) { e_21 = { error: e_21_1 }; }
         finally {
             try {
                 if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
-            finally { if (e_28) throw e_28.error; }
+            finally { if (e_21) throw e_21.error; }
         }
         if (message.isLocalPlayerTurn === true) {
             writer.uint32(16).bool(message.isLocalPlayerTurn);
@@ -5819,12 +5234,12 @@ exports.GameState = {
                 exports.GameEvent.encode(v, writer.uint32(26).fork()).ldelim();
             }
         }
-        catch (e_29_1) { e_29 = { error: e_29_1 }; }
+        catch (e_22_1) { e_22 = { error: e_22_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
-            finally { if (e_29) throw e_29.error; }
+            finally { if (e_22) throw e_22.error; }
         }
         if (message.timestamp !== 0) {
             writer.uint32(32).int64(message.timestamp);
@@ -5960,7 +5375,7 @@ function createBaseGetAccountsRequest() {
 }
 exports.GetAccountsRequest = {
     encode: function (message, writer) {
-        var e_30, _a;
+        var e_23, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.userIds), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -5968,12 +5383,12 @@ exports.GetAccountsRequest = {
                 writer.uint32(10).string(v);
             }
         }
-        catch (e_30_1) { e_30 = { error: e_30_1 }; }
+        catch (e_23_1) { e_23 = { error: e_23_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_30) throw e_30.error; }
+            finally { if (e_23) throw e_23.error; }
         }
         return writer;
     },
@@ -6013,7 +5428,7 @@ function createBaseGetAccountsResponse() {
 }
 exports.GetAccountsResponse = {
     encode: function (message, writer) {
-        var e_31, _a;
+        var e_24, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.accounts), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -6021,12 +5436,12 @@ exports.GetAccountsResponse = {
                 exports.Account.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_31_1) { e_31 = { error: e_31_1 }; }
+        catch (e_24_1) { e_24 = { error: e_24_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_31) throw e_31.error; }
+            finally { if (e_24) throw e_24.error; }
         }
         return writer;
     },
@@ -6066,7 +5481,7 @@ function createBaseGetGameRecordIdsResponse() {
 }
 exports.GetGameRecordIdsResponse = {
     encode: function (message, writer) {
-        var e_32, _a;
+        var e_25, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.gameIds), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -6074,12 +5489,12 @@ exports.GetGameRecordIdsResponse = {
                 writer.uint32(10).string(v);
             }
         }
-        catch (e_32_1) { e_32 = { error: e_32_1 }; }
+        catch (e_25_1) { e_25 = { error: e_25_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_32) throw e_32.error; }
+            finally { if (e_25) throw e_25.error; }
         }
         return writer;
     },
@@ -6161,7 +5576,7 @@ function createBaseGetGameRecordResponse() {
 }
 exports.GetGameRecordResponse = {
     encode: function (message, writer) {
-        var e_33, _a;
+        var e_26, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.completedAt !== 0) {
             writer.uint32(8).int64(message.completedAt);
@@ -6178,12 +5593,12 @@ exports.GetGameRecordResponse = {
                 writer.uint32(34).string(v);
             }
         }
-        catch (e_33_1) { e_33 = { error: e_33_1 }; }
+        catch (e_26_1) { e_26 = { error: e_26_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_33) throw e_33.error; }
+            finally { if (e_26) throw e_26.error; }
         }
         if (message.replay !== undefined) {
             exports.Replay.encode(message.replay, writer.uint32(42).fork()).ldelim();
@@ -6308,7 +5723,7 @@ function createBaseInventoryCollection() {
 }
 exports.InventoryCollection = {
     encode: function (message, writer) {
-        var e_34, _a, e_35, _b;
+        var e_27, _a, e_28, _b;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.Id !== "") {
             writer.uint32(10).string(message.Id);
@@ -6328,12 +5743,12 @@ exports.InventoryCollection = {
                 exports.CardRecord.encode(v, writer.uint32(42).fork()).ldelim();
             }
         }
-        catch (e_34_1) { e_34 = { error: e_34_1 }; }
+        catch (e_27_1) { e_27 = { error: e_27_1 }; }
         finally {
             try {
                 if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
-            finally { if (e_34) throw e_34.error; }
+            finally { if (e_27) throw e_27.error; }
         }
         if (message.isStandardDeck === true) {
             writer.uint32(48).bool(message.isStandardDeck);
@@ -6347,12 +5762,12 @@ exports.InventoryCollection = {
                 exports.AttributeValueTuple.encode(v, writer.uint32(66).fork()).ldelim();
             }
         }
-        catch (e_35_1) { e_35 = { error: e_35_1 }; }
+        catch (e_28_1) { e_28 = { error: e_28_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
-            finally { if (e_35) throw e_35.error; }
+            finally { if (e_28) throw e_28.error; }
         }
         if (message.type !== 0) {
             writer.uint32(72).int32(message.type);
@@ -6625,7 +6040,7 @@ function createBaseInviteGetResponse() {
 }
 exports.InviteGetResponse = {
     encode: function (message, writer) {
-        var e_36, _a;
+        var e_29, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.invites), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -6633,12 +6048,12 @@ exports.InviteGetResponse = {
                 exports.Invite.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_36_1) { e_36 = { error: e_36_1 }; }
+        catch (e_29_1) { e_29 = { error: e_29_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_36) throw e_36.error; }
+            finally { if (e_29) throw e_29.error; }
         }
         return writer;
     },
@@ -7151,7 +6566,7 @@ function createBaseMatchmakingQueueItem_RequiresMessage() {
 }
 exports.MatchmakingQueueItem_RequiresMessage = {
     encode: function (message, writer) {
-        var e_37, _a, e_38, _b;
+        var e_30, _a, e_31, _b;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.deck === true) {
             writer.uint32(8).bool(message.deck);
@@ -7162,12 +6577,12 @@ exports.MatchmakingQueueItem_RequiresMessage = {
                 exports.InventoryCollection.encode(v, writer.uint32(18).fork()).ldelim();
             }
         }
-        catch (e_37_1) { e_37 = { error: e_37_1 }; }
+        catch (e_30_1) { e_30 = { error: e_30_1 }; }
         finally {
             try {
                 if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
-            finally { if (e_37) throw e_37.error; }
+            finally { if (e_30) throw e_30.error; }
         }
         try {
             for (var _e = __values(message.deckIdChoices), _f = _e.next(); !_f.done; _f = _e.next()) {
@@ -7175,12 +6590,12 @@ exports.MatchmakingQueueItem_RequiresMessage = {
                 writer.uint32(26).string(v);
             }
         }
-        catch (e_38_1) { e_38 = { error: e_38_1 }; }
+        catch (e_31_1) { e_31 = { error: e_31_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
-            finally { if (e_38) throw e_38.error; }
+            finally { if (e_31) throw e_31.error; }
         }
         if (message.heroClass === true) {
             writer.uint32(32).bool(message.heroClass);
@@ -7429,7 +6844,7 @@ function createBaseMatchmakingQueuesResponse() {
 }
 exports.MatchmakingQueuesResponse = {
     encode: function (message, writer) {
-        var e_39, _a;
+        var e_32, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.queues), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -7437,12 +6852,12 @@ exports.MatchmakingQueuesResponse = {
                 exports.MatchmakingQueueItem.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_39_1) { e_39 = { error: e_39_1 }; }
+        catch (e_32_1) { e_32 = { error: e_32_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_39) throw e_39.error; }
+            finally { if (e_32) throw e_32.error; }
         }
         return writer;
     },
@@ -7689,7 +7104,7 @@ function createBaseReplay() {
 }
 exports.Replay = {
     encode: function (message, writer) {
-        var e_40, _a, e_41, _b;
+        var e_33, _a, e_34, _b;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _c = __values(message.deltas), _d = _c.next(); !_d.done; _d = _c.next()) {
@@ -7697,12 +7112,12 @@ exports.Replay = {
                 exports.ReplayDeltas.encode(v, writer.uint32(10).fork()).ldelim();
             }
         }
-        catch (e_40_1) { e_40 = { error: e_40_1 }; }
+        catch (e_33_1) { e_33 = { error: e_33_1 }; }
         finally {
             try {
                 if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
-            finally { if (e_40) throw e_40.error; }
+            finally { if (e_33) throw e_33.error; }
         }
         try {
             for (var _e = __values(message.gameStates), _f = _e.next(); !_f.done; _f = _e.next()) {
@@ -7710,12 +7125,12 @@ exports.Replay = {
                 exports.ReplayGameStates.encode(v, writer.uint32(18).fork()).ldelim();
             }
         }
-        catch (e_41_1) { e_41 = { error: e_41_1 }; }
+        catch (e_34_1) { e_34 = { error: e_34_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
-            finally { if (e_41) throw e_41.error; }
+            finally { if (e_34) throw e_34.error; }
         }
         return writer;
     },
@@ -7877,7 +7292,7 @@ function createBaseServerToClientMessage() {
 }
 exports.ServerToClientMessage = {
     encode: function (message, writer) {
-        var e_42, _a;
+        var e_35, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.actions !== undefined) {
             exports.GameActions.encode(message.actions, writer.uint32(10).fork()).ldelim();
@@ -7915,12 +7330,12 @@ exports.ServerToClientMessage = {
                 exports.Entity.encode(v, writer.uint32(90).fork()).ldelim();
             }
         }
-        catch (e_42_1) { e_42 = { error: e_42_1 }; }
+        catch (e_35_1) { e_35 = { error: e_35_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_42) throw e_42.error; }
+            finally { if (e_35) throw e_35.error; }
         }
         if (message.timers !== undefined) {
             exports.Timers.encode(message.timers, writer.uint32(98).fork()).ldelim();
@@ -8091,7 +7506,7 @@ function createBaseSpellAction() {
 }
 exports.SpellAction = {
     encode: function (message, writer) {
-        var e_43, _a, e_44, _b;
+        var e_36, _a, e_37, _b;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         if (message.action !== 0) {
             writer.uint32(8).int32(message.action);
@@ -8105,12 +7520,12 @@ exports.SpellAction = {
                 exports.SpellAction.encode(v, writer.uint32(26).fork()).ldelim();
             }
         }
-        catch (e_43_1) { e_43 = { error: e_43_1 }; }
+        catch (e_36_1) { e_36 = { error: e_36_1 }; }
         finally {
             try {
                 if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
-            finally { if (e_43) throw e_43.error; }
+            finally { if (e_36) throw e_36.error; }
         }
         if (message.description !== "") {
             writer.uint32(34).string(message.description);
@@ -8127,12 +7542,12 @@ exports.SpellAction = {
                 exports.TargetActionPair.encode(v, writer.uint32(58).fork()).ldelim();
             }
         }
-        catch (e_44_1) { e_44 = { error: e_44_1 }; }
+        catch (e_37_1) { e_37 = { error: e_37_1 }; }
         finally {
             try {
                 if (_f && !_f.done && (_b = _e.return)) _b.call(_e);
             }
-            finally { if (e_44) throw e_44.error; }
+            finally { if (e_37) throw e_37.error; }
         }
         if (message.request !== "") {
             writer.uint32(66).string(message.request);
@@ -8262,7 +7677,7 @@ exports.SpellsourceException = {
     },
 };
 function createBaseSprite() {
-    return { named: "", pivot: 0 };
+    return { named: "", pivot: 0, flipX: false, flipY: false, overrideFlip: false };
 }
 exports.Sprite = {
     encode: function (message, writer) {
@@ -8272,6 +7687,15 @@ exports.Sprite = {
         }
         if (message.pivot !== 0) {
             writer.uint32(16).int32(message.pivot);
+        }
+        if (message.flipX === true) {
+            writer.uint32(24).bool(message.flipX);
+        }
+        if (message.flipY === true) {
+            writer.uint32(32).bool(message.flipY);
+        }
+        if (message.overrideFlip === true) {
+            writer.uint32(40).bool(message.overrideFlip);
         }
         return writer;
     },
@@ -8294,6 +7718,24 @@ exports.Sprite = {
                     }
                     message.pivot = reader.int32();
                     continue;
+                case 3:
+                    if (tag !== 24) {
+                        break;
+                    }
+                    message.flipX = reader.bool();
+                    continue;
+                case 4:
+                    if (tag !== 32) {
+                        break;
+                    }
+                    message.flipY = reader.bool();
+                    continue;
+                case 5:
+                    if (tag !== 40) {
+                        break;
+                    }
+                    message.overrideFlip = reader.bool();
+                    continue;
             }
             if ((tag & 7) === 4 || tag === 0) {
                 break;
@@ -8306,10 +7748,13 @@ exports.Sprite = {
         return exports.Sprite.fromPartial(base !== null && base !== void 0 ? base : {});
     },
     fromPartial: function (object) {
-        var _a, _b;
+        var _a, _b, _c, _d, _e;
         var message = createBaseSprite();
         message.named = (_a = object.named) !== null && _a !== void 0 ? _a : "";
         message.pivot = (_b = object.pivot) !== null && _b !== void 0 ? _b : 0;
+        message.flipX = (_c = object.flipX) !== null && _c !== void 0 ? _c : false;
+        message.flipY = (_d = object.flipY) !== null && _d !== void 0 ? _d : false;
+        message.overrideFlip = (_e = object.overrideFlip) !== null && _e !== void 0 ? _e : false;
         return message;
     },
 };
@@ -8422,7 +7867,7 @@ function createBaseTooltip() {
 }
 exports.Tooltip = {
     encode: function (message, writer) {
-        var e_45, _a;
+        var e_38, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.keywords), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -8430,12 +7875,12 @@ exports.Tooltip = {
                 writer.uint32(10).string(v);
             }
         }
-        catch (e_45_1) { e_45 = { error: e_45_1 }; }
+        catch (e_38_1) { e_38 = { error: e_38_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_45) throw e_45.error; }
+            finally { if (e_38) throw e_38.error; }
         }
         if (message.text !== "") {
             writer.uint32(18).string(message.text);
@@ -8526,7 +7971,7 @@ function createBaseValidationReport() {
 }
 exports.ValidationReport = {
     encode: function (message, writer) {
-        var e_46, _a;
+        var e_39, _a;
         if (writer === void 0) { writer = minimal_1.default.Writer.create(); }
         try {
             for (var _b = __values(message.errors), _c = _b.next(); !_c.done; _c = _b.next()) {
@@ -8534,12 +7979,12 @@ exports.ValidationReport = {
                 writer.uint32(10).string(v);
             }
         }
-        catch (e_46_1) { e_46 = { error: e_46_1 }; }
+        catch (e_39_1) { e_39 = { error: e_39_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_46) throw e_46.error; }
+            finally { if (e_39) throw e_39.error; }
         }
         if (message.valid === true) {
             writer.uint32(16).bool(message.valid);
@@ -8588,9 +8033,13 @@ exports.ValidationReport = {
 var MatchmakingClientImpl = /** @class */ (function () {
     function MatchmakingClientImpl(rpc) {
         this.rpc = rpc;
+        this.enqueue = this.enqueue.bind(this);
         this.matchmakingDelete = this.matchmakingDelete.bind(this);
         this.matchmakingGet = this.matchmakingGet.bind(this);
     }
+    MatchmakingClientImpl.prototype.enqueue = function (request, metadata) {
+        throw new Error("ts-proto does not yet support client streaming!");
+    };
     MatchmakingClientImpl.prototype.matchmakingDelete = function (request, metadata) {
         return this.rpc.unary(exports.MatchmakingMatchmakingDeleteDesc, empty_1.Empty.fromPartial(request), metadata);
     };
@@ -8650,15 +8099,10 @@ var HiddenSwitchSpellsourceAPIServiceClientImpl = /** @class */ (function () {
         this.subscribeInvites = this.subscribeInvites.bind(this);
         this.subscribeEditableCards = this.subscribeEditableCards.bind(this);
         this.subscribeMatch = this.subscribeMatch.bind(this);
+        this.subscribeGame = this.subscribeGame.bind(this);
         this.acceptInvite = this.acceptInvite.bind(this);
         this.changePassword = this.changePassword.bind(this);
         this.createAccount = this.createAccount.bind(this);
-        this.decksDelete = this.decksDelete.bind(this);
-        this.decksGet = this.decksGet.bind(this);
-        this.decksGetAll = this.decksGetAll.bind(this);
-        this.decksPut = this.decksPut.bind(this);
-        this.decksUpdate = this.decksUpdate.bind(this);
-        this.duplicateDeck = this.duplicateDeck.bind(this);
         this.deleteInvite = this.deleteInvite.bind(this);
         this.draftsChooseCard = this.draftsChooseCard.bind(this);
         this.draftsChooseHero = this.draftsChooseHero.bind(this);
@@ -8697,6 +8141,9 @@ var HiddenSwitchSpellsourceAPIServiceClientImpl = /** @class */ (function () {
     HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.subscribeMatch = function (request, metadata) {
         return this.rpc.invoke(exports.HiddenSwitchSpellsourceAPIServiceSubscribeMatchDesc, empty_1.Empty.fromPartial(request), metadata);
     };
+    HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.subscribeGame = function (request, metadata) {
+        throw new Error("ts-proto does not yet support client streaming!");
+    };
     HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.acceptInvite = function (request, metadata) {
         return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceAcceptInviteDesc, exports.AcceptInviteRequest.fromPartial(request), metadata);
     };
@@ -8705,24 +8152,6 @@ var HiddenSwitchSpellsourceAPIServiceClientImpl = /** @class */ (function () {
     };
     HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.createAccount = function (request, metadata) {
         return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceCreateAccountDesc, exports.CreateAccountRequest.fromPartial(request), metadata);
-    };
-    HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.decksDelete = function (request, metadata) {
-        return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceDecksDeleteDesc, exports.DecksDeleteRequest.fromPartial(request), metadata);
-    };
-    HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.decksGet = function (request, metadata) {
-        return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceDecksGetDesc, exports.DecksGetRequest.fromPartial(request), metadata);
-    };
-    HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.decksGetAll = function (request, metadata) {
-        return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceDecksGetAllDesc, empty_1.Empty.fromPartial(request), metadata);
-    };
-    HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.decksPut = function (request, metadata) {
-        return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceDecksPutDesc, exports.DecksPutRequest.fromPartial(request), metadata);
-    };
-    HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.decksUpdate = function (request, metadata) {
-        return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceDecksUpdateDesc, exports.DecksUpdateRequest.fromPartial(request), metadata);
-    };
-    HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.duplicateDeck = function (request, metadata) {
-        return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceDuplicateDeckDesc, request, metadata);
     };
     HiddenSwitchSpellsourceAPIServiceClientImpl.prototype.deleteInvite = function (request, metadata) {
         return this.rpc.unary(exports.HiddenSwitchSpellsourceAPIServiceDeleteInviteDesc, exports.DeleteInviteRequest.fromPartial(request), metadata);
@@ -8960,120 +8389,6 @@ exports.HiddenSwitchSpellsourceAPIServiceCreateAccountDesc = {
     responseType: {
         deserializeBinary: function (data) {
             var value = exports.CreateAccountResponse.decode(data);
-            return __assign(__assign({}, value), { toObject: function () {
-                    return value;
-                } });
-        },
-    },
-};
-exports.HiddenSwitchSpellsourceAPIServiceDecksDeleteDesc = {
-    methodName: "DecksDelete",
-    service: exports.HiddenSwitchSpellsourceAPIServiceDesc,
-    requestStream: false,
-    responseStream: false,
-    requestType: {
-        serializeBinary: function () {
-            return exports.DecksDeleteRequest.encode(this).finish();
-        },
-    },
-    responseType: {
-        deserializeBinary: function (data) {
-            var value = empty_1.Empty.decode(data);
-            return __assign(__assign({}, value), { toObject: function () {
-                    return value;
-                } });
-        },
-    },
-};
-exports.HiddenSwitchSpellsourceAPIServiceDecksGetDesc = {
-    methodName: "DecksGet",
-    service: exports.HiddenSwitchSpellsourceAPIServiceDesc,
-    requestStream: false,
-    responseStream: false,
-    requestType: {
-        serializeBinary: function () {
-            return exports.DecksGetRequest.encode(this).finish();
-        },
-    },
-    responseType: {
-        deserializeBinary: function (data) {
-            var value = exports.DecksGetResponse.decode(data);
-            return __assign(__assign({}, value), { toObject: function () {
-                    return value;
-                } });
-        },
-    },
-};
-exports.HiddenSwitchSpellsourceAPIServiceDecksGetAllDesc = {
-    methodName: "DecksGetAll",
-    service: exports.HiddenSwitchSpellsourceAPIServiceDesc,
-    requestStream: false,
-    responseStream: false,
-    requestType: {
-        serializeBinary: function () {
-            return empty_1.Empty.encode(this).finish();
-        },
-    },
-    responseType: {
-        deserializeBinary: function (data) {
-            var value = exports.DecksGetAllResponse.decode(data);
-            return __assign(__assign({}, value), { toObject: function () {
-                    return value;
-                } });
-        },
-    },
-};
-exports.HiddenSwitchSpellsourceAPIServiceDecksPutDesc = {
-    methodName: "DecksPut",
-    service: exports.HiddenSwitchSpellsourceAPIServiceDesc,
-    requestStream: false,
-    responseStream: false,
-    requestType: {
-        serializeBinary: function () {
-            return exports.DecksPutRequest.encode(this).finish();
-        },
-    },
-    responseType: {
-        deserializeBinary: function (data) {
-            var value = exports.DecksPutResponse.decode(data);
-            return __assign(__assign({}, value), { toObject: function () {
-                    return value;
-                } });
-        },
-    },
-};
-exports.HiddenSwitchSpellsourceAPIServiceDecksUpdateDesc = {
-    methodName: "DecksUpdate",
-    service: exports.HiddenSwitchSpellsourceAPIServiceDesc,
-    requestStream: false,
-    responseStream: false,
-    requestType: {
-        serializeBinary: function () {
-            return exports.DecksUpdateRequest.encode(this).finish();
-        },
-    },
-    responseType: {
-        deserializeBinary: function (data) {
-            var value = exports.DecksGetResponse.decode(data);
-            return __assign(__assign({}, value), { toObject: function () {
-                    return value;
-                } });
-        },
-    },
-};
-exports.HiddenSwitchSpellsourceAPIServiceDuplicateDeckDesc = {
-    methodName: "DuplicateDeck",
-    service: exports.HiddenSwitchSpellsourceAPIServiceDesc,
-    requestStream: false,
-    responseStream: false,
-    requestType: {
-        serializeBinary: function () {
-            return wrappers_1.StringValue.encode(this).finish();
-        },
-    },
-    responseType: {
-        deserializeBinary: function (data) {
-            var value = exports.DecksGetResponse.decode(data);
             return __assign(__assign({}, value), { toObject: function () {
                     return value;
                 } });

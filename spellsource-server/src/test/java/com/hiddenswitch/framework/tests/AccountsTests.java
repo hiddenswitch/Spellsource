@@ -78,7 +78,7 @@ public class AccountsTests extends FrameworkTestBase {
 			var client = new Client(vertx);
 			var userId = UUID.randomUUID().toString();
 			await(client.createAndLogin(userId, userId + "@hiddenswitch.com", "password", premade));
-			var decksGetAllResponse = await(client.legacy().decksGetAll(Empty.getDefaultInstance()));
+			var decksGetAllResponse = await(client.decks());
 			assertEquals(premade ? Legacy.getPremadeDecks().size() : 0, decksGetAllResponse.getDecksCount(), "premade decks count");
 		});
 	}

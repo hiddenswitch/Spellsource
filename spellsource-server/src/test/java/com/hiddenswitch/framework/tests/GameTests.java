@@ -120,7 +120,7 @@ public class GameTests extends FrameworkTestBase {
 				.compose(ignored -> vertx.deployVerticle(new ClusteredGames(),
 						new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.onSuccess(clusteredGamesDeployment::set)
-				.compose(ignored -> client.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(ignored -> client.decks())
 				.compose(decks -> Environment.query(dsl -> dsl.insertInto(GAMES).defaultValues().returning(GAMES.ID))
 						.compose(rows -> {
 							var id = rows.iterator().next().getLong(GAMES.ID.getName());
@@ -187,7 +187,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(ignored -> client.createAndLogin())
 				.compose(ignored -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
-				.compose(ignored -> client.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(ignored -> client.decks())
 				.compose(decks -> Environment.query(dsl -> dsl.insertInto(GAMES).defaultValues().returning(GAMES.ID))
 						.compose(rows -> {
 							var gameId = rows.iterator().next().getLong("id");
@@ -288,7 +288,7 @@ public class GameTests extends FrameworkTestBase {
 				.compose(v -> client1.createAndLogin())
 				.compose(v -> client2.createAndLogin())
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
-				.compose(v -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1.decks())
 				.compose(decks1 -> {
 					Games.createGame(new ConfigurationRequest()
 							.setGameId("1")
@@ -327,7 +327,7 @@ public class GameTests extends FrameworkTestBase {
 		var client = new Client(vertx);
 		startGateway(vertx)
 				.compose(v -> client.createAndLogin())
-				.compose(v -> client.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client.decks())
 				.onSuccess(decksGetAllResponse -> vertxTestContext.verify(() -> {
 					assertTrue(decksGetAllResponse.getDecksList().size() > 1);
 					for (var deckCollection : decksGetAllResponse.getDecksList()) {
@@ -397,7 +397,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(client1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					deckIdRef.set(deckId);
@@ -451,7 +451,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(toxiClient1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client2.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client2.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -593,7 +593,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(toxiClient1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client2.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client2.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -785,7 +785,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(client1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -911,7 +911,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(client1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -989,7 +989,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(client1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -1073,7 +1073,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(client1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -1191,7 +1191,7 @@ public class GameTests extends FrameworkTestBase {
 		startGateway(vertx)
 				.compose(v -> vertx.deployVerticle(new ClusteredGames(), new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.compose(v -> join(client1.createAndLogin(), client2.createAndLogin()))
-				.compose(v -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					baselineDeployments.set(vertxInternal.deploymentIDs().size());
@@ -1245,7 +1245,7 @@ public class GameTests extends FrameworkTestBase {
 				.compose(ignored -> vertx.deployVerticle(new ClusteredGames(),
 						new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
 				.onSuccess(clusteredGamesDeployment::set)
-				.compose(ignored -> client.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(ignored -> client.decks())
 				.compose(decks -> Environment.query(dsl -> dsl.insertInto(GAMES).defaultValues().returning(GAMES.ID))
 						.compose(rows -> {
 							var id = rows.iterator().next().getLong(GAMES.ID.getName());
@@ -1393,7 +1393,7 @@ public class GameTests extends FrameworkTestBase {
 							.map(vertx);
 				}).toList()))
 				.compose(v -> join(client1Node0.createAndLogin(), client2Node1.createAndLogin()))
-				.compose(v -> client1Node0.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(v -> client1Node0.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -1473,7 +1473,7 @@ public class GameTests extends FrameworkTestBase {
 				.compose(ignored -> join(client1.createAndLogin(), client2.createAndLogin()))
 				.compose(ignored -> vertx.deployVerticle(new ClusteredGames(),
 						new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
-				.compose(ignored -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(ignored -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -1547,7 +1547,7 @@ public class GameTests extends FrameworkTestBase {
 				.compose(ignored -> join(client1.createAndLogin(), client2.createAndLogin()))
 				.compose(ignored -> vertx.deployVerticle(new ClusteredGames(),
 						new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)))
-				.compose(ignored -> client1.legacy().decksGetAll(Empty.getDefaultInstance()))
+				.compose(ignored -> client1.decks())
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
 					return insertMultiplayerGameRecord(
@@ -1930,7 +1930,7 @@ public class GameTests extends FrameworkTestBase {
 				.compose(ignored -> {
 					baselineDeploymentsRef.set(vertx.deploymentIDs().size());
 					baselineHostedGames.set((int) io.micrometer.core.instrument.Metrics.globalRegistry.get("games.hosted").gauge().value());
-					return client1.legacy().decksGetAll(Empty.getDefaultInstance());
+					return client1.decks();
 				})
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
@@ -2097,7 +2097,7 @@ public class GameTests extends FrameworkTestBase {
 				})
 				.compose(ignored -> {
 					baselineDeploymentsRef.set(vertx.deploymentIDs().size());
-					return client1.legacy().decksGetAll(Empty.getDefaultInstance());
+					return client1.decks();
 				})
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
@@ -2280,7 +2280,7 @@ public class GameTests extends FrameworkTestBase {
 				})
 				.compose(ignored -> {
 					baselineDeploymentsRef.set(vertx.deploymentIDs().size());
-					return client1.legacy().decksGetAll(Empty.getDefaultInstance());
+					return client1.decks();
 				})
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();
@@ -2450,7 +2450,7 @@ public class GameTests extends FrameworkTestBase {
 				})
 				.compose(ignored -> {
 					baselineDeploymentsRef.set(vertx.deploymentIDs().size());
-					return client1.legacy().decksGetAll(Empty.getDefaultInstance());
+					return client1.decks();
 				})
 				.compose(decks -> {
 					var deckId = decks.getDecks(0).getCollection().getId();

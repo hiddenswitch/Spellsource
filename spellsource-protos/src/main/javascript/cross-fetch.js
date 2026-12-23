@@ -11,7 +11,9 @@ var __assign = (this && this.__assign) || function () {
     return __assign.apply(this, arguments);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.detectFetchSupport = exports.CrossFetchReadableStreamTransport = exports.throwExpression = void 0;
+exports.throwExpression = throwExpression;
+exports.CrossFetchReadableStreamTransport = CrossFetchReadableStreamTransport;
+exports.detectFetchSupport = detectFetchSupport;
 var browser_headers_1 = require("browser-headers");
 var cross_fetch_1 = require("cross-fetch");
 function debug(msg, other) {
@@ -20,13 +22,11 @@ function debug(msg, other) {
 function throwExpression(errorMessage) {
     throw new Error(errorMessage);
 }
-exports.throwExpression = throwExpression;
 function CrossFetchReadableStreamTransport(init) {
     return function (opts) {
         return fetchRequest(opts, init);
     };
 }
-exports.CrossFetchReadableStreamTransport = CrossFetchReadableStreamTransport;
 function fetchRequest(options, init) {
     options.debug && debug("fetchRequest", options);
     return new CrossFetch(options, init);
@@ -85,7 +85,7 @@ var CrossFetch = /** @class */ (function () {
             });
         });
         var thisFetch = typeof window == "undefined" ? cross_fetch_1.fetch : window.fetch;
-        thisFetch(this.options.url, __assign(__assign({}, this.init), { headers: headers, method: "POST", body: msgBytes, signal: this.controller && this.controller.signal }))
+        thisFetch(this.options.url, __assign(__assign({}, this.init), { headers: headers, method: "POST", body: new Uint8Array(msgBytes), signal: this.controller && this.controller.signal }))
             .then(function (res) {
             _this.options.debug && debug("Fetch.response", res);
             _this.options.onHeaders(new browser_headers_1.BrowserHeaders(res.headers), res.status);
@@ -143,5 +143,4 @@ var CrossFetch = /** @class */ (function () {
 function detectFetchSupport() {
     return typeof cross_fetch_1.Response !== "undefined" && cross_fetch_1.Response.prototype.hasOwnProperty("body") && typeof cross_fetch_1.Headers === "function";
 }
-exports.detectFetchSupport = detectFetchSupport;
 //# sourceMappingURL=cross-fetch.js.map

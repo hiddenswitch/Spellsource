@@ -50,7 +50,7 @@ public class Legacy {
 			select d.* from spellsource.decks d
 			left join spellsource.deck_shares s on s.deck_id=d.id and s.share_recipient_id=$1
 			where not d.trashed and (
-				d.created_by=$1 or
+				($1::text is null and d.is_premade and d.deck_type=1) or d.created_by=$1 or
 				(not coalesce(s.trashed_by_recipient,false) and
 					((not d.is_premade and s.deck_id is not null) or
 					 (d.is_premade and (

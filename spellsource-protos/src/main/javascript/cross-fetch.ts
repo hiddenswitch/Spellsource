@@ -91,7 +91,7 @@ class CrossFetch implements Transport {
       ...this.init,
       headers: headers,
       method: "POST",
-      body: msgBytes,
+      body: new Uint8Array(msgBytes),
       signal: this.controller && this.controller.signal,
     })
       .then((res: Response) => {

@@ -222,9 +222,6 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	@Override
 	public Future<DecksGetResponse> deck(String deckId) throws Exception {
 		var userId = Accounts.userId();
-		if (userId == null) {
-			return Future.failedFuture("must be authenticated");
-		}
 		if (cardCatalogue == null) {
 			return Future.failedFuture("card catalogue not initialized");
 		}
@@ -235,9 +232,6 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 	@Override
 	public Future<List<DecksGetResponse>> decks() throws Exception {
 		var userId = Accounts.userId();
-		if (userId == null) {
-			return Future.failedFuture("must be authenticated");
-		}
 		if (cardCatalogue == null) {
 			return Future.failedFuture("card catalogue not initialized");
 		}

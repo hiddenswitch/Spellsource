@@ -81,7 +81,12 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 	 *                                  related to deck list parsing, not just one error.
 	 */
 	public static DeckCreateRequest fromDeckList(String deckList) throws DeckListParsingException {
+		return fromDeckList(deckList, ClasspathCardCatalogue.INSTANCE);
+	}
+
+	public static DeckCreateRequest fromDeckList(String deckList, CardCatalogue catalogue) throws DeckListParsingException {
 		DeckCreateRequest request = new DeckCreateRequest()
+				.withFormat("Spellsource")
 				.withCardIds(new ArrayList<>());
 		// Parse with a regex
 		String regex = "(?:^(?:###*|#*\\s?[Nn]ame:)\\s?(?<name>.+)$)|(?:[Cc]lass:\\s?(?<heroClass>[\\w-]+)$)|(?:[Hh]ero:\\s?(?<heroCard>.+$))|(?:[Ff]ormat:\\s?(?<format>\\w+))|(?:(?<count>\\d+)x(\\s?\\(\\d*\\))?\\s?(?<cardName>.+$))";
@@ -104,8 +109,8 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 			}
 
 			if (matcher.group("heroClass") != null) {
-				String heroClass = matcher.group("heroClass").toUpperCase();
-				switch (heroClass.toLowerCase()) {
+				String heroClass = matcher.group("heroClass").toUpperCase(Locale.ROOT);
+				switch (heroClass.toLowerCase(Locale.ROOT)) {
 					case "warlock":
 						heroClass = "VIOLET";
 						break;
@@ -148,7 +153,7 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 				final String format = matcher.group("format");
 				try {
 					request.setFormat(format);
-					if (!ClasspathCardCatalogue.INSTANCE.formats().keySet().contains(format)) {
+					if (!catalogue.formats().keySet().contains(format)) {
 						throw new IllegalArgumentException();
 					}
 				} catch (IllegalArgumentException ex) {
@@ -161,7 +166,7 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 			if (matcher.group("heroCard") != null) {
 				final String heroCard = matcher.group("heroCard");
 				try {
-					request.setHeroCardId(ClasspathCardCatalogue.INSTANCE.getCardByName(heroCard).getCardId());
+					request.setHeroCardId(catalogue.getCardByName(heroCard).getCardId());
 				} catch (NullPointerException ex) {
 					errors.add(new NullPointerException(String.format("No hero card named %s could be found", heroCard)));
 				}
@@ -174,7 +179,7 @@ public class DeckCreateRequest implements Serializable, Cloneable {
 				int count = Integer.parseInt(matcher.group("count"));
 				String cardId;
 				try {
-					cardId = ClasspathCardCatalogue.INSTANCE.getCardByName(cardName, request.getHeroClass()).getCardId();
+					cardId = catalogue.getCardByName(cardName, request.getHeroClass()).getCardId();
 				} catch (NullPointerException ex) {
 					String message = String.format("Could not find a card named %s%s", cardName, request.getName() == null ? "" : " while reading deck list " + request.getName());
 					errors.add(new NullPointerException(message));

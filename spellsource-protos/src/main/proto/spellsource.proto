@@ -448,18 +448,8 @@ message CreateAccountResponse {
     string loginToken = 2;
 }
 
-message DecksDeleteRequest {
-    // The Deck ID to delete.
-    string deckId = 1;
-}
-
 message DecksGetAllResponse {
     repeated DecksGetResponse decks = 1;
-}
-
-message DecksGetRequest {
-    // The Deck ID to get.
-    string deckId = 1;
 }
 
 message DecksGetResponse {
@@ -467,115 +457,6 @@ message DecksGetResponse {
 
     // The current number of cards in this deck.
     int32 inventoryIdsSize = 2;
-}
-
-// This request allows a user to specify a decklist or deck properies for creating a new deck. Whenever a deck list
-// is specified (non-null and not equal to the empty string), the deck list will be preferred. Decks created without
-// a deck list may have no properties specified, and the deck will still be successfully created.
-message DecksPutRequest {
-    // A community-standard decklist.
-    string deckList = 1;
-
-    // The format of this deck. Format specifies which cards are allowable in this deck for validation. It also
-    // specifies which cards will appear in discovers during matchmaking.
-    // 
-    // Currenly, matchmaking occurs between decks of all formats, regardless of your choice of format. The smallest
-    // possible format encompassing both decks in a match is selected when the formats of the decks do not match.
-    // 
-    // Certain queues only support certain formats. Typically, when requesting the listing of queues with
-    // matchmakingGet, the queues will specify which current decks can be chosen.
-    string format = 2;
-
-    // A valid hero class for creating the deck. The appropriate hero card will be chosen for this deck unless
-    // otherwise specified.
-    string heroClass = 3;
-    repeated string inventoryIds = 4 [deprecated = true];
-
-    // The name of the deck as it will appear in the collections view. Typically, your opponent will not be able to
-    // see this name.
-    // 
-    // Some custom cards interact with specific named decks in your collection. For those purposes, the deck names
-    // are case sensitive. When multiple decks share a name, one will be chosen arbitrarily (not at random).
-    string name = 5;
-
-    repeated string cardIds = 6;
-}
-
-// The deck that was created by a deck put request.
-message DecksPutResponse {
-    InventoryCollection collection = 1;
-    string deckId = 2;
-}
-
-// This command contains a variable number of changes to apply to a deck. Whenever multiple fields are set, the
-// server will try to resolve their effects in the least surprising way possible.
-// 
-// Specifically, if setInventoryIds is set, it will override all other changes to the inventory. Otherwise, removals
-// will be evaluated first, preferring inventory ID removals over card ID removals, followed by adds.
-message DecksUpdateCommand {
-    message PushCardIdsMessage {
-        // The items in this array specify which card IDs should be added.
-        repeated string _each = 1;
-    }
-
-    message PushInventoryIdsMessage {
-        // The items in this array specify which inventory IDs should be added.
-        repeated string _each = 1;
-    }
-
-    message SetPlayerEntityAttributeMessage {
-        PlayerEntityAttributesMessage.PlayerEntityAttributes attribute = 1;
-
-        // The string value of the attribute.
-        string stringValue = 2;
-    }
-
-    // Removes all the specified card IDs from the user's deck. Does nothing if the deck does not contain any of the
-    // specified card IDs. This method will still succeed for deck IDs that are found.
-    repeated string pullAllCardIds = 1;
-
-    // Removes all the specified inventory IDs from the user's deck. Does nothing if the deck does not contain any of
-    // the specified inventory IDs. This method will still succeed for inventory IDs that are found.
-    repeated int64 pullAllInventoryIds = 2;
-
-    // Adds the specified card IDs to the deck with this command. If the player doesn't own the card IDs, the current
-    // Spellsource inventory rules will grant the cards to the user. Duplicates are allowed. Under standard rules,
-    // the deck becomes invalid if the number of duplicates exceeds 2; or, if the hero class isn't neutral or the
-    // same as the deck's hero class.
-    PushCardIdsMessage pushCardIds = 3;
-
-    // Adds the specified inventory IDs to the deck in this command. Duplicate inventory IDs will cause the update to
-    // be rejected. If the user does not own these inventory IDs, the deck becomes invalid. Under standard rules,
-    // duplicate card IDs also make the deck invalid. Finally, adding cards whose hero class isn't neutral or the
-    // same as the deck's hero class marks the deck as invalid.
-    PushInventoryIdsMessage pushInventoryIds = 4;
-
-    // Sets the hero class of the deck in this command. If the deck now contains cards that no longer belong to this
-    // hero class, the deck becomes invalid under standard rules.
-    string setHeroClass = 5;
-
-    // Sets the entire deck's inventory IDs in this command. Duplicate inventory IDs will cause the update to
-    // be rejected. If the user does not own these inventory IDs, the deck becomes invalid. Under standard rules,
-    // duplicate card IDs also make the deck invalid. Finally, adding cards whose hero class isn't neutral or the
-    // same as the deck's hero class marks the deck as invalid.
-    repeated int64 setInventoryIds = 6;
-
-    // Sets the name of the deck in this command. If the name is null, the deck becomes invalid.
-    string setName = 7;
-
-    // Sets a player entity attribute in CAMEL_CASE, like SIGNATURE.
-    SetPlayerEntityAttributeMessage setPlayerEntityAttribute = 8;
-
-    // Unsets (clears) the player entity attribute specified here.
-    string unsetPlayerEntityAttribute = 9;
-}
-
-message DecksUpdateRequest {
-    // The Deck ID to update.
-    string deckId = 1;
-
-    // An update command modifying specified properties of the deck.
-    DecksUpdateCommand updateCommand = 2;
 }
 
 // Indicates a default, successful response.
@@ -1659,48 +1540,6 @@ service HiddenSwitchSpellsourceAPIService {
             body: "request"
         };
     }
-
-    // Deletes the specified deck by ID.
-    rpc DecksDelete(DecksDeleteRequest) returns (google.protobuf.Empty) {
-        option (google.api.http) = {
-            delete: "/api/v3/decks/{deckId}"
-        };
-    }
-
-    // Gets a deck. Only viewable for the owner of the deck or players in the alliance.
-    rpc DecksGet(DecksGetRequest) returns (DecksGetResponse) {
-        option (google.api.http) = {
-            get: "/api/v3/decks/{deckId}"
-        };
-    }
-
-    // Gets all the user's decks.
-    rpc DecksGetAll(google.protobuf.Empty) returns (DecksGetAllResponse) {
-        option (google.api.http) = {
-            get: "/api/v3/decks"
-        };
-    }
-
-    // Creates a new deck with optionally specified inventory IDs, a name and a hero class.
-    rpc DecksPut(DecksPutRequest) returns (DecksPutResponse) {
-        option (google.api.http) = {
-            put: "/api/v3/decks"
-            body: "request"
-        };
-    }
-
-    // Updates the deck by adding or removing cards, changing the hero class, or renaming the deck.
-    // 
-    // Also gives players the ability to set special gameplay attributes (like the Signature) for the deck.
-    rpc DecksUpdate(DecksUpdateRequest) returns (DecksGetResponse) {
-        option (google.api.http) = {
-            post: "/api/v3/decks/{deckId}"
-            body: "updateCommand"
-        };
-    }
-
-    // Duplicates a deck. Creates a copy for the caller, not the owner
-    rpc DuplicateDeck(google.protobuf.StringValue) returns (DecksGetResponse) {}
 
     // When this user is the sender, cancels the invite. When this user is the recipient, rejects the specified invite.
     rpc DeleteInvite(DeleteInviteRequest) returns (InviteResponse) {

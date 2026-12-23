@@ -3,7 +3,6 @@ import { type CallOptions, ChannelCredentials, Client, ClientDuplexStream, type 
 import Long from "long";
 import _m0 from "protobufjs/minimal";
 import { Empty } from "./google/protobuf/empty";
-import { StringValue } from "./google/protobuf/wrappers";
 import { AddedChangedRemoved } from "./reactive";
 
 export const protobufPackage = "spellsource";
@@ -328,6 +327,17 @@ export interface Art {
   spell: Prefab | undefined;
   sprite: Sprite | undefined;
   spriteShadow: Sprite | undefined;
+  statusIcon: string;
+  particleHierarchyJson: string;
+  /** Optional distinct sprite displayed on the card face (falls back to `sprite` when omitted). */
+  cardSprite: Sprite | undefined;
+  /** Optional distinct sprite displayed on the battlefield (falls back to `sprite` when omitted). */
+  battlefieldSprite: Sprite | undefined;
+  /**
+   * Optional JSON specification controlling card render dimensions, field visibility,
+   * and per-element RectTransform / TextMeshPro / IconTray layout overrides on EntityModelView.
+   */
+  cardLayoutJson: string;
 }
 
 /** This stores extra human-annotated data for the GameStateValueBehaviour bot */
@@ -444,142 +454,14 @@ export interface CreateAccountResponse {
   loginToken: string;
 }
 
-export interface DecksDeleteRequest {
-  /** The Deck ID to delete. */
-  deckId: string;
-}
-
 export interface DecksGetAllResponse {
   decks: DecksGetResponse[];
-}
-
-export interface DecksGetRequest {
-  /** The Deck ID to get. */
-  deckId: string;
 }
 
 export interface DecksGetResponse {
   collection: InventoryCollection | undefined;
   /** The current number of cards in this deck. */
   inventoryIdsSize: number;
-}
-
-/**
- * This request allows a user to specify a decklist or deck properies for creating a new deck. Whenever a deck list
- * is specified (non-null and not equal to the empty string), the deck list will be preferred. Decks created without
- * a deck list may have no properties specified, and the deck will still be successfully created.
- */
-export interface DecksPutRequest {
-  /** A community-standard decklist. */
-  deckList: string;
-  /**
-   * The format of this deck. Format specifies which cards are allowable in this deck for validation. It also
-   * specifies which cards will appear in discovers during matchmaking.
-   *
-   * Currenly, matchmaking occurs between decks of all formats, regardless of your choice of format. The smallest
-   * possible format encompassing both decks in a match is selected when the formats of the decks do not match.
-   *
-   * Certain queues only support certain formats. Typically, when requesting the listing of queues with
-   * matchmakingGet, the queues will specify which current decks can be chosen.
-   */
-  format: string;
-  /**
-   * A valid hero class for creating the deck. The appropriate hero card will be chosen for this deck unless
-   * otherwise specified.
-   */
-  heroClass: string;
-  /** @deprecated */
-  inventoryIds: string[];
-  /**
-   * The name of the deck as it will appear in the collections view. Typically, your opponent will not be able to
-   * see this name.
-   *
-   * Some custom cards interact with specific named decks in your collection. For those purposes, the deck names
-   * are case sensitive. When multiple decks share a name, one will be chosen arbitrarily (not at random).
-   */
-  name: string;
-  cardIds: string[];
-}
-
-/** The deck that was created by a deck put request. */
-export interface DecksPutResponse {
-  collection: InventoryCollection | undefined;
-  deckId: string;
-}
-
-/**
- * This command contains a variable number of changes to apply to a deck. Whenever multiple fields are set, the
- * server will try to resolve their effects in the least surprising way possible.
- *
- * Specifically, if setInventoryIds is set, it will override all other changes to the inventory. Otherwise, removals
- * will be evaluated first, preferring inventory ID removals over card ID removals, followed by adds.
- */
-export interface DecksUpdateCommand {
-  /**
-   * Removes all the specified card IDs from the user's deck. Does nothing if the deck does not contain any of the
-   * specified card IDs. This method will still succeed for deck IDs that are found.
-   */
-  pullAllCardIds: string[];
-  /**
-   * Removes all the specified inventory IDs from the user's deck. Does nothing if the deck does not contain any of
-   * the specified inventory IDs. This method will still succeed for inventory IDs that are found.
-   */
-  pullAllInventoryIds: number[];
-  /**
-   * Adds the specified card IDs to the deck with this command. If the player doesn't own the card IDs, the current
-   * Spellsource inventory rules will grant the cards to the user. Duplicates are allowed. Under standard rules,
-   * the deck becomes invalid if the number of duplicates exceeds 2; or, if the hero class isn't neutral or the
-   * same as the deck's hero class.
-   */
-  pushCardIds: DecksUpdateCommand_PushCardIdsMessage | undefined;
-  /**
-   * Adds the specified inventory IDs to the deck in this command. Duplicate inventory IDs will cause the update to
-   * be rejected. If the user does not own these inventory IDs, the deck becomes invalid. Under standard rules,
-   * duplicate card IDs also make the deck invalid. Finally, adding cards whose hero class isn't neutral or the
-   * same as the deck's hero class marks the deck as invalid.
-   */
-  pushInventoryIds: DecksUpdateCommand_PushInventoryIdsMessage | undefined;
-  /**
-   * Sets the hero class of the deck in this command. If the deck now contains cards that no longer belong to this
-   * hero class, the deck becomes invalid under standard rules.
-   */
-  setHeroClass: string;
-  /**
-   * Sets the entire deck's inventory IDs in this command. Duplicate inventory IDs will cause the update to
-   * be rejected. If the user does not own these inventory IDs, the deck becomes invalid. Under standard rules,
-   * duplicate card IDs also make the deck invalid. Finally, adding cards whose hero class isn't neutral or the
-   * same as the deck's hero class marks the deck as invalid.
-   */
-  setInventoryIds: number[];
-  /** Sets the name of the deck in this command. If the name is null, the deck becomes invalid. */
-  setName: string;
-  /** Sets a player entity attribute in CAMEL_CASE, like SIGNATURE. */
-  setPlayerEntityAttribute: DecksUpdateCommand_SetPlayerEntityAttributeMessage | undefined;
-  /** Unsets (clears) the player entity attribute specified here. */
-  unsetPlayerEntityAttribute: string;
-}
-
-export interface DecksUpdateCommand_PushCardIdsMessage {
-  /** The items in this array specify which card IDs should be added. */
-  Each: string[];
-}
-
-export interface DecksUpdateCommand_PushInventoryIdsMessage {
-  /** The items in this array specify which inventory IDs should be added. */
-  Each: string[];
-}
-
-export interface DecksUpdateCommand_SetPlayerEntityAttributeMessage {
-  attribute: PlayerEntityAttributesMessage_PlayerEntityAttributes;
-  /** The string value of the attribute. */
-  stringValue: string;
-}
-
-export interface DecksUpdateRequest {
-  /** The Deck ID to update. */
-  deckId: string;
-  /** An update command modifying specified properties of the deck. */
-  updateCommand: DecksUpdateCommand | undefined;
 }
 
 /** Indicates a default, successful response. */
@@ -1446,6 +1328,13 @@ export interface Sprite {
    *  - FLYING: Beyond the bottom of the sprite (i.e. 0.5, 2.0)
    */
   pivot: Sprite_SpritePivot;
+  /**
+   * Optional explicit horizontal / vertical flip overrides. When override_flip is true,
+   * the client applies flip_x / flip_y directly instead of automatic team-facing flips.
+   */
+  flipX: boolean;
+  flipY: boolean;
+  overrideFlip: boolean;
 }
 
 export enum Sprite_SpritePivot {
@@ -2128,6 +2017,11 @@ function createBaseArt(): Art {
     spell: undefined,
     sprite: undefined,
     spriteShadow: undefined,
+    statusIcon: "",
+    particleHierarchyJson: "",
+    cardSprite: undefined,
+    battlefieldSprite: undefined,
+    cardLayoutJson: "",
   };
 }
 
@@ -2168,6 +2062,21 @@ export const Art = {
     }
     if (message.spriteShadow !== undefined) {
       Sprite.encode(message.spriteShadow, writer.uint32(98).fork()).ldelim();
+    }
+    if (message.statusIcon !== "") {
+      writer.uint32(106).string(message.statusIcon);
+    }
+    if (message.particleHierarchyJson !== "") {
+      writer.uint32(114).string(message.particleHierarchyJson);
+    }
+    if (message.cardSprite !== undefined) {
+      Sprite.encode(message.cardSprite, writer.uint32(122).fork()).ldelim();
+    }
+    if (message.battlefieldSprite !== undefined) {
+      Sprite.encode(message.battlefieldSprite, writer.uint32(130).fork()).ldelim();
+    }
+    if (message.cardLayoutJson !== "") {
+      writer.uint32(138).string(message.cardLayoutJson);
     }
     return writer;
   },
@@ -2263,6 +2172,41 @@ export const Art = {
 
           message.spriteShadow = Sprite.decode(reader, reader.uint32());
           continue;
+        case 13:
+          if (tag !== 106) {
+            break;
+          }
+
+          message.statusIcon = reader.string();
+          continue;
+        case 14:
+          if (tag !== 114) {
+            break;
+          }
+
+          message.particleHierarchyJson = reader.string();
+          continue;
+        case 15:
+          if (tag !== 122) {
+            break;
+          }
+
+          message.cardSprite = Sprite.decode(reader, reader.uint32());
+          continue;
+        case 16:
+          if (tag !== 130) {
+            break;
+          }
+
+          message.battlefieldSprite = Sprite.decode(reader, reader.uint32());
+          continue;
+        case 17:
+          if (tag !== 138) {
+            break;
+          }
+
+          message.cardLayoutJson = reader.string();
+          continue;
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2289,6 +2233,11 @@ export const Art = {
     message.spell = object.spell !== undefined && object.spell !== null ? Prefab.fromPartial(object.spell) : undefined;
     message.sprite = object.sprite !== undefined && object.sprite !== null ? Sprite.fromPartial(object.sprite) : undefined;
     message.spriteShadow = object.spriteShadow !== undefined && object.spriteShadow !== null ? Sprite.fromPartial(object.spriteShadow) : undefined;
+    message.statusIcon = object.statusIcon ?? "";
+    message.particleHierarchyJson = object.particleHierarchyJson ?? "";
+    message.cardSprite = object.cardSprite !== undefined && object.cardSprite !== null ? Sprite.fromPartial(object.cardSprite) : undefined;
+    message.battlefieldSprite = object.battlefieldSprite !== undefined && object.battlefieldSprite !== null ? Sprite.fromPartial(object.battlefieldSprite) : undefined;
+    message.cardLayoutJson = object.cardLayoutJson ?? "";
     return message;
   },
 };
@@ -3236,51 +3185,6 @@ export const CreateAccountResponse = {
   },
 };
 
-function createBaseDecksDeleteRequest(): DecksDeleteRequest {
-  return { deckId: "" };
-}
-
-export const DecksDeleteRequest = {
-  encode(message: DecksDeleteRequest, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    if (message.deckId !== "") {
-      writer.uint32(10).string(message.deckId);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksDeleteRequest {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksDeleteRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.deckId = reader.string();
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksDeleteRequest>, I>>(base?: I): DecksDeleteRequest {
-    return DecksDeleteRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksDeleteRequest>, I>>(object: I): DecksDeleteRequest {
-    const message = createBaseDecksDeleteRequest();
-    message.deckId = object.deckId ?? "";
-    return message;
-  },
-};
-
 function createBaseDecksGetAllResponse(): DecksGetAllResponse {
   return { decks: [] };
 }
@@ -3322,51 +3226,6 @@ export const DecksGetAllResponse = {
   fromPartial<I extends Exact<DeepPartial<DecksGetAllResponse>, I>>(object: I): DecksGetAllResponse {
     const message = createBaseDecksGetAllResponse();
     message.decks = object.decks?.map((e) => DecksGetResponse.fromPartial(e)) || [];
-    return message;
-  },
-};
-
-function createBaseDecksGetRequest(): DecksGetRequest {
-  return { deckId: "" };
-}
-
-export const DecksGetRequest = {
-  encode(message: DecksGetRequest, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    if (message.deckId !== "") {
-      writer.uint32(10).string(message.deckId);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksGetRequest {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksGetRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.deckId = reader.string();
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksGetRequest>, I>>(base?: I): DecksGetRequest {
-    return DecksGetRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksGetRequest>, I>>(object: I): DecksGetRequest {
-    const message = createBaseDecksGetRequest();
-    message.deckId = object.deckId ?? "";
     return message;
   },
 };
@@ -3423,531 +3282,6 @@ export const DecksGetResponse = {
     const message = createBaseDecksGetResponse();
     message.collection = object.collection !== undefined && object.collection !== null ? InventoryCollection.fromPartial(object.collection) : undefined;
     message.inventoryIdsSize = object.inventoryIdsSize ?? 0;
-    return message;
-  },
-};
-
-function createBaseDecksPutRequest(): DecksPutRequest {
-  return { deckList: "", format: "", heroClass: "", inventoryIds: [], name: "", cardIds: [] };
-}
-
-export const DecksPutRequest = {
-  encode(message: DecksPutRequest, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    if (message.deckList !== "") {
-      writer.uint32(10).string(message.deckList);
-    }
-    if (message.format !== "") {
-      writer.uint32(18).string(message.format);
-    }
-    if (message.heroClass !== "") {
-      writer.uint32(26).string(message.heroClass);
-    }
-    for (const v of message.inventoryIds) {
-      writer.uint32(34).string(v!);
-    }
-    if (message.name !== "") {
-      writer.uint32(42).string(message.name);
-    }
-    for (const v of message.cardIds) {
-      writer.uint32(50).string(v!);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksPutRequest {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksPutRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.deckList = reader.string();
-          continue;
-        case 2:
-          if (tag !== 18) {
-            break;
-          }
-
-          message.format = reader.string();
-          continue;
-        case 3:
-          if (tag !== 26) {
-            break;
-          }
-
-          message.heroClass = reader.string();
-          continue;
-        case 4:
-          if (tag !== 34) {
-            break;
-          }
-
-          message.inventoryIds.push(reader.string());
-          continue;
-        case 5:
-          if (tag !== 42) {
-            break;
-          }
-
-          message.name = reader.string();
-          continue;
-        case 6:
-          if (tag !== 50) {
-            break;
-          }
-
-          message.cardIds.push(reader.string());
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksPutRequest>, I>>(base?: I): DecksPutRequest {
-    return DecksPutRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksPutRequest>, I>>(object: I): DecksPutRequest {
-    const message = createBaseDecksPutRequest();
-    message.deckList = object.deckList ?? "";
-    message.format = object.format ?? "";
-    message.heroClass = object.heroClass ?? "";
-    message.inventoryIds = object.inventoryIds?.map((e) => e) || [];
-    message.name = object.name ?? "";
-    message.cardIds = object.cardIds?.map((e) => e) || [];
-    return message;
-  },
-};
-
-function createBaseDecksPutResponse(): DecksPutResponse {
-  return { collection: undefined, deckId: "" };
-}
-
-export const DecksPutResponse = {
-  encode(message: DecksPutResponse, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    if (message.collection !== undefined) {
-      InventoryCollection.encode(message.collection, writer.uint32(10).fork()).ldelim();
-    }
-    if (message.deckId !== "") {
-      writer.uint32(18).string(message.deckId);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksPutResponse {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksPutResponse();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.collection = InventoryCollection.decode(reader, reader.uint32());
-          continue;
-        case 2:
-          if (tag !== 18) {
-            break;
-          }
-
-          message.deckId = reader.string();
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksPutResponse>, I>>(base?: I): DecksPutResponse {
-    return DecksPutResponse.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksPutResponse>, I>>(object: I): DecksPutResponse {
-    const message = createBaseDecksPutResponse();
-    message.collection = object.collection !== undefined && object.collection !== null ? InventoryCollection.fromPartial(object.collection) : undefined;
-    message.deckId = object.deckId ?? "";
-    return message;
-  },
-};
-
-function createBaseDecksUpdateCommand(): DecksUpdateCommand {
-  return {
-    pullAllCardIds: [],
-    pullAllInventoryIds: [],
-    pushCardIds: undefined,
-    pushInventoryIds: undefined,
-    setHeroClass: "",
-    setInventoryIds: [],
-    setName: "",
-    setPlayerEntityAttribute: undefined,
-    unsetPlayerEntityAttribute: "",
-  };
-}
-
-export const DecksUpdateCommand = {
-  encode(message: DecksUpdateCommand, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    for (const v of message.pullAllCardIds) {
-      writer.uint32(10).string(v!);
-    }
-    writer.uint32(18).fork();
-    for (const v of message.pullAllInventoryIds) {
-      writer.int64(v);
-    }
-    writer.ldelim();
-    if (message.pushCardIds !== undefined) {
-      DecksUpdateCommand_PushCardIdsMessage.encode(message.pushCardIds, writer.uint32(26).fork()).ldelim();
-    }
-    if (message.pushInventoryIds !== undefined) {
-      DecksUpdateCommand_PushInventoryIdsMessage.encode(message.pushInventoryIds, writer.uint32(34).fork()).ldelim();
-    }
-    if (message.setHeroClass !== "") {
-      writer.uint32(42).string(message.setHeroClass);
-    }
-    writer.uint32(50).fork();
-    for (const v of message.setInventoryIds) {
-      writer.int64(v);
-    }
-    writer.ldelim();
-    if (message.setName !== "") {
-      writer.uint32(58).string(message.setName);
-    }
-    if (message.setPlayerEntityAttribute !== undefined) {
-      DecksUpdateCommand_SetPlayerEntityAttributeMessage.encode(message.setPlayerEntityAttribute, writer.uint32(66).fork()).ldelim();
-    }
-    if (message.unsetPlayerEntityAttribute !== "") {
-      writer.uint32(74).string(message.unsetPlayerEntityAttribute);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksUpdateCommand {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksUpdateCommand();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.pullAllCardIds.push(reader.string());
-          continue;
-        case 2:
-          if (tag === 16) {
-            message.pullAllInventoryIds.push(longToNumber(reader.int64() as Long));
-
-            continue;
-          }
-
-          if (tag === 18) {
-            const end2 = reader.uint32() + reader.pos;
-            while (reader.pos < end2) {
-              message.pullAllInventoryIds.push(longToNumber(reader.int64() as Long));
-            }
-
-            continue;
-          }
-
-          break;
-        case 3:
-          if (tag !== 26) {
-            break;
-          }
-
-          message.pushCardIds = DecksUpdateCommand_PushCardIdsMessage.decode(reader, reader.uint32());
-          continue;
-        case 4:
-          if (tag !== 34) {
-            break;
-          }
-
-          message.pushInventoryIds = DecksUpdateCommand_PushInventoryIdsMessage.decode(reader, reader.uint32());
-          continue;
-        case 5:
-          if (tag !== 42) {
-            break;
-          }
-
-          message.setHeroClass = reader.string();
-          continue;
-        case 6:
-          if (tag === 48) {
-            message.setInventoryIds.push(longToNumber(reader.int64() as Long));
-
-            continue;
-          }
-
-          if (tag === 50) {
-            const end2 = reader.uint32() + reader.pos;
-            while (reader.pos < end2) {
-              message.setInventoryIds.push(longToNumber(reader.int64() as Long));
-            }
-
-            continue;
-          }
-
-          break;
-        case 7:
-          if (tag !== 58) {
-            break;
-          }
-
-          message.setName = reader.string();
-          continue;
-        case 8:
-          if (tag !== 66) {
-            break;
-          }
-
-          message.setPlayerEntityAttribute = DecksUpdateCommand_SetPlayerEntityAttributeMessage.decode(reader, reader.uint32());
-          continue;
-        case 9:
-          if (tag !== 74) {
-            break;
-          }
-
-          message.unsetPlayerEntityAttribute = reader.string();
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksUpdateCommand>, I>>(base?: I): DecksUpdateCommand {
-    return DecksUpdateCommand.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksUpdateCommand>, I>>(object: I): DecksUpdateCommand {
-    const message = createBaseDecksUpdateCommand();
-    message.pullAllCardIds = object.pullAllCardIds?.map((e) => e) || [];
-    message.pullAllInventoryIds = object.pullAllInventoryIds?.map((e) => e) || [];
-    message.pushCardIds = object.pushCardIds !== undefined && object.pushCardIds !== null ? DecksUpdateCommand_PushCardIdsMessage.fromPartial(object.pushCardIds) : undefined;
-    message.pushInventoryIds = object.pushInventoryIds !== undefined && object.pushInventoryIds !== null ? DecksUpdateCommand_PushInventoryIdsMessage.fromPartial(object.pushInventoryIds) : undefined;
-    message.setHeroClass = object.setHeroClass ?? "";
-    message.setInventoryIds = object.setInventoryIds?.map((e) => e) || [];
-    message.setName = object.setName ?? "";
-    message.setPlayerEntityAttribute = object.setPlayerEntityAttribute !== undefined && object.setPlayerEntityAttribute !== null ? DecksUpdateCommand_SetPlayerEntityAttributeMessage.fromPartial(object.setPlayerEntityAttribute) : undefined;
-    message.unsetPlayerEntityAttribute = object.unsetPlayerEntityAttribute ?? "";
-    return message;
-  },
-};
-
-function createBaseDecksUpdateCommand_PushCardIdsMessage(): DecksUpdateCommand_PushCardIdsMessage {
-  return { Each: [] };
-}
-
-export const DecksUpdateCommand_PushCardIdsMessage = {
-  encode(message: DecksUpdateCommand_PushCardIdsMessage, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    for (const v of message.Each) {
-      writer.uint32(10).string(v!);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksUpdateCommand_PushCardIdsMessage {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksUpdateCommand_PushCardIdsMessage();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.Each.push(reader.string());
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksUpdateCommand_PushCardIdsMessage>, I>>(base?: I): DecksUpdateCommand_PushCardIdsMessage {
-    return DecksUpdateCommand_PushCardIdsMessage.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksUpdateCommand_PushCardIdsMessage>, I>>(object: I): DecksUpdateCommand_PushCardIdsMessage {
-    const message = createBaseDecksUpdateCommand_PushCardIdsMessage();
-    message.Each = object.Each?.map((e) => e) || [];
-    return message;
-  },
-};
-
-function createBaseDecksUpdateCommand_PushInventoryIdsMessage(): DecksUpdateCommand_PushInventoryIdsMessage {
-  return { Each: [] };
-}
-
-export const DecksUpdateCommand_PushInventoryIdsMessage = {
-  encode(message: DecksUpdateCommand_PushInventoryIdsMessage, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    for (const v of message.Each) {
-      writer.uint32(10).string(v!);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksUpdateCommand_PushInventoryIdsMessage {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksUpdateCommand_PushInventoryIdsMessage();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.Each.push(reader.string());
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksUpdateCommand_PushInventoryIdsMessage>, I>>(base?: I): DecksUpdateCommand_PushInventoryIdsMessage {
-    return DecksUpdateCommand_PushInventoryIdsMessage.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksUpdateCommand_PushInventoryIdsMessage>, I>>(object: I): DecksUpdateCommand_PushInventoryIdsMessage {
-    const message = createBaseDecksUpdateCommand_PushInventoryIdsMessage();
-    message.Each = object.Each?.map((e) => e) || [];
-    return message;
-  },
-};
-
-function createBaseDecksUpdateCommand_SetPlayerEntityAttributeMessage(): DecksUpdateCommand_SetPlayerEntityAttributeMessage {
-  return { attribute: 0, stringValue: "" };
-}
-
-export const DecksUpdateCommand_SetPlayerEntityAttributeMessage = {
-  encode(message: DecksUpdateCommand_SetPlayerEntityAttributeMessage, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    if (message.attribute !== 0) {
-      writer.uint32(8).int32(message.attribute);
-    }
-    if (message.stringValue !== "") {
-      writer.uint32(18).string(message.stringValue);
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksUpdateCommand_SetPlayerEntityAttributeMessage {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksUpdateCommand_SetPlayerEntityAttributeMessage();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 8) {
-            break;
-          }
-
-          message.attribute = reader.int32() as any;
-          continue;
-        case 2:
-          if (tag !== 18) {
-            break;
-          }
-
-          message.stringValue = reader.string();
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksUpdateCommand_SetPlayerEntityAttributeMessage>, I>>(base?: I): DecksUpdateCommand_SetPlayerEntityAttributeMessage {
-    return DecksUpdateCommand_SetPlayerEntityAttributeMessage.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksUpdateCommand_SetPlayerEntityAttributeMessage>, I>>(object: I): DecksUpdateCommand_SetPlayerEntityAttributeMessage {
-    const message = createBaseDecksUpdateCommand_SetPlayerEntityAttributeMessage();
-    message.attribute = object.attribute ?? 0;
-    message.stringValue = object.stringValue ?? "";
-    return message;
-  },
-};
-
-function createBaseDecksUpdateRequest(): DecksUpdateRequest {
-  return { deckId: "", updateCommand: undefined };
-}
-
-export const DecksUpdateRequest = {
-  encode(message: DecksUpdateRequest, writer: _m0.Writer = _m0.Writer.create()): _m0.Writer {
-    if (message.deckId !== "") {
-      writer.uint32(10).string(message.deckId);
-    }
-    if (message.updateCommand !== undefined) {
-      DecksUpdateCommand.encode(message.updateCommand, writer.uint32(18).fork()).ldelim();
-    }
-    return writer;
-  },
-
-  decode(input: _m0.Reader | Uint8Array, length?: number): DecksUpdateRequest {
-    const reader = input instanceof _m0.Reader ? input : _m0.Reader.create(input);
-    let end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseDecksUpdateRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1:
-          if (tag !== 10) {
-            break;
-          }
-
-          message.deckId = reader.string();
-          continue;
-        case 2:
-          if (tag !== 18) {
-            break;
-          }
-
-          message.updateCommand = DecksUpdateCommand.decode(reader, reader.uint32());
-          continue;
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skipType(tag & 7);
-    }
-    return message;
-  },
-
-  create<I extends Exact<DeepPartial<DecksUpdateRequest>, I>>(base?: I): DecksUpdateRequest {
-    return DecksUpdateRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<DecksUpdateRequest>, I>>(object: I): DecksUpdateRequest {
-    const message = createBaseDecksUpdateRequest();
-    message.deckId = object.deckId ?? "";
-    message.updateCommand = object.updateCommand !== undefined && object.updateCommand !== null ? DecksUpdateCommand.fromPartial(object.updateCommand) : undefined;
     return message;
   },
 };
@@ -9584,7 +8918,7 @@ export const SpellsourceException = {
 };
 
 function createBaseSprite(): Sprite {
-  return { named: "", pivot: 0 };
+  return { named: "", pivot: 0, flipX: false, flipY: false, overrideFlip: false };
 }
 
 export const Sprite = {
@@ -9594,6 +8928,15 @@ export const Sprite = {
     }
     if (message.pivot !== 0) {
       writer.uint32(16).int32(message.pivot);
+    }
+    if (message.flipX === true) {
+      writer.uint32(24).bool(message.flipX);
+    }
+    if (message.flipY === true) {
+      writer.uint32(32).bool(message.flipY);
+    }
+    if (message.overrideFlip === true) {
+      writer.uint32(40).bool(message.overrideFlip);
     }
     return writer;
   },
@@ -9619,6 +8962,27 @@ export const Sprite = {
 
           message.pivot = reader.int32() as any;
           continue;
+        case 3:
+          if (tag !== 24) {
+            break;
+          }
+
+          message.flipX = reader.bool();
+          continue;
+        case 4:
+          if (tag !== 32) {
+            break;
+          }
+
+          message.flipY = reader.bool();
+          continue;
+        case 5:
+          if (tag !== 40) {
+            break;
+          }
+
+          message.overrideFlip = reader.bool();
+          continue;
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -9635,6 +8999,9 @@ export const Sprite = {
     const message = createBaseSprite();
     message.named = object.named ?? "";
     message.pivot = object.pivot ?? 0;
+    message.flipX = object.flipX ?? false;
+    message.flipY = object.flipY ?? false;
+    message.overrideFlip = object.overrideFlip ?? false;
     return message;
   },
 };
@@ -10076,70 +9443,6 @@ export const HiddenSwitchSpellsourceAPIServiceService = {
     responseSerialize: (value: CreateAccountResponse) => Buffer.from(CreateAccountResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer) => CreateAccountResponse.decode(value),
   },
-  /** Deletes the specified deck by ID. */
-  decksDelete: {
-    path: "/spellsource.HiddenSwitchSpellsourceAPIService/DecksDelete",
-    requestStream: false,
-    responseStream: false,
-    requestSerialize: (value: DecksDeleteRequest) => Buffer.from(DecksDeleteRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer) => DecksDeleteRequest.decode(value),
-    responseSerialize: (value: Empty) => Buffer.from(Empty.encode(value).finish()),
-    responseDeserialize: (value: Buffer) => Empty.decode(value),
-  },
-  /** Gets a deck. Only viewable for the owner of the deck or players in the alliance. */
-  decksGet: {
-    path: "/spellsource.HiddenSwitchSpellsourceAPIService/DecksGet",
-    requestStream: false,
-    responseStream: false,
-    requestSerialize: (value: DecksGetRequest) => Buffer.from(DecksGetRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer) => DecksGetRequest.decode(value),
-    responseSerialize: (value: DecksGetResponse) => Buffer.from(DecksGetResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer) => DecksGetResponse.decode(value),
-  },
-  /** Gets all the user's decks. */
-  decksGetAll: {
-    path: "/spellsource.HiddenSwitchSpellsourceAPIService/DecksGetAll",
-    requestStream: false,
-    responseStream: false,
-    requestSerialize: (value: Empty) => Buffer.from(Empty.encode(value).finish()),
-    requestDeserialize: (value: Buffer) => Empty.decode(value),
-    responseSerialize: (value: DecksGetAllResponse) => Buffer.from(DecksGetAllResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer) => DecksGetAllResponse.decode(value),
-  },
-  /** Creates a new deck with optionally specified inventory IDs, a name and a hero class. */
-  decksPut: {
-    path: "/spellsource.HiddenSwitchSpellsourceAPIService/DecksPut",
-    requestStream: false,
-    responseStream: false,
-    requestSerialize: (value: DecksPutRequest) => Buffer.from(DecksPutRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer) => DecksPutRequest.decode(value),
-    responseSerialize: (value: DecksPutResponse) => Buffer.from(DecksPutResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer) => DecksPutResponse.decode(value),
-  },
-  /**
-   * Updates the deck by adding or removing cards, changing the hero class, or renaming the deck.
-   *
-   * Also gives players the ability to set special gameplay attributes (like the Signature) for the deck.
-   */
-  decksUpdate: {
-    path: "/spellsource.HiddenSwitchSpellsourceAPIService/DecksUpdate",
-    requestStream: false,
-    responseStream: false,
-    requestSerialize: (value: DecksUpdateRequest) => Buffer.from(DecksUpdateRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer) => DecksUpdateRequest.decode(value),
-    responseSerialize: (value: DecksGetResponse) => Buffer.from(DecksGetResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer) => DecksGetResponse.decode(value),
-  },
-  /** Duplicates a deck. Creates a copy for the caller, not the owner */
-  duplicateDeck: {
-    path: "/spellsource.HiddenSwitchSpellsourceAPIService/DuplicateDeck",
-    requestStream: false,
-    responseStream: false,
-    requestSerialize: (value: string | undefined) => Buffer.from(StringValue.encode({ value: value ?? "" }).finish()),
-    requestDeserialize: (value: Buffer) => StringValue.decode(value).value,
-    responseSerialize: (value: DecksGetResponse) => Buffer.from(DecksGetResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer) => DecksGetResponse.decode(value),
-  },
   /** When this user is the sender, cancels the invite. When this user is the recipient, rejects the specified invite. */
   deleteInvite: {
     path: "/spellsource.HiddenSwitchSpellsourceAPIService/DeleteInvite",
@@ -10324,22 +9627,6 @@ export interface HiddenSwitchSpellsourceAPIServiceServer extends UntypedServiceI
   changePassword: handleUnaryCall<ChangePasswordRequest, ChangePasswordResponse>;
   /** Create an account with Spellsource. */
   createAccount: handleUnaryCall<CreateAccountRequest, CreateAccountResponse>;
-  /** Deletes the specified deck by ID. */
-  decksDelete: handleUnaryCall<DecksDeleteRequest, Empty>;
-  /** Gets a deck. Only viewable for the owner of the deck or players in the alliance. */
-  decksGet: handleUnaryCall<DecksGetRequest, DecksGetResponse>;
-  /** Gets all the user's decks. */
-  decksGetAll: handleUnaryCall<Empty, DecksGetAllResponse>;
-  /** Creates a new deck with optionally specified inventory IDs, a name and a hero class. */
-  decksPut: handleUnaryCall<DecksPutRequest, DecksPutResponse>;
-  /**
-   * Updates the deck by adding or removing cards, changing the hero class, or renaming the deck.
-   *
-   * Also gives players the ability to set special gameplay attributes (like the Signature) for the deck.
-   */
-  decksUpdate: handleUnaryCall<DecksUpdateRequest, DecksGetResponse>;
-  /** Duplicates a deck. Creates a copy for the caller, not the owner */
-  duplicateDeck: handleUnaryCall<string | undefined, DecksGetResponse>;
   /** When this user is the sender, cancels the invite. When this user is the recipient, rejects the specified invite. */
   deleteInvite: handleUnaryCall<DeleteInviteRequest, InviteResponse>;
   /** Make a selection for the given draft index. */
@@ -10414,34 +9701,6 @@ export interface HiddenSwitchSpellsourceAPIServiceClient extends Client {
   createAccount(request: CreateAccountRequest, callback: (error: ServiceError | null, response: CreateAccountResponse) => void): ClientUnaryCall;
   createAccount(request: CreateAccountRequest, metadata: Metadata, callback: (error: ServiceError | null, response: CreateAccountResponse) => void): ClientUnaryCall;
   createAccount(request: CreateAccountRequest, metadata: Metadata, options: Partial<CallOptions>, callback: (error: ServiceError | null, response: CreateAccountResponse) => void): ClientUnaryCall;
-  /** Deletes the specified deck by ID. */
-  decksDelete(request: DecksDeleteRequest, callback: (error: ServiceError | null, response: Empty) => void): ClientUnaryCall;
-  decksDelete(request: DecksDeleteRequest, metadata: Metadata, callback: (error: ServiceError | null, response: Empty) => void): ClientUnaryCall;
-  decksDelete(request: DecksDeleteRequest, metadata: Metadata, options: Partial<CallOptions>, callback: (error: ServiceError | null, response: Empty) => void): ClientUnaryCall;
-  /** Gets a deck. Only viewable for the owner of the deck or players in the alliance. */
-  decksGet(request: DecksGetRequest, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  decksGet(request: DecksGetRequest, metadata: Metadata, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  decksGet(request: DecksGetRequest, metadata: Metadata, options: Partial<CallOptions>, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  /** Gets all the user's decks. */
-  decksGetAll(request: Empty, callback: (error: ServiceError | null, response: DecksGetAllResponse) => void): ClientUnaryCall;
-  decksGetAll(request: Empty, metadata: Metadata, callback: (error: ServiceError | null, response: DecksGetAllResponse) => void): ClientUnaryCall;
-  decksGetAll(request: Empty, metadata: Metadata, options: Partial<CallOptions>, callback: (error: ServiceError | null, response: DecksGetAllResponse) => void): ClientUnaryCall;
-  /** Creates a new deck with optionally specified inventory IDs, a name and a hero class. */
-  decksPut(request: DecksPutRequest, callback: (error: ServiceError | null, response: DecksPutResponse) => void): ClientUnaryCall;
-  decksPut(request: DecksPutRequest, metadata: Metadata, callback: (error: ServiceError | null, response: DecksPutResponse) => void): ClientUnaryCall;
-  decksPut(request: DecksPutRequest, metadata: Metadata, options: Partial<CallOptions>, callback: (error: ServiceError | null, response: DecksPutResponse) => void): ClientUnaryCall;
-  /**
-   * Updates the deck by adding or removing cards, changing the hero class, or renaming the deck.
-   *
-   * Also gives players the ability to set special gameplay attributes (like the Signature) for the deck.
-   */
-  decksUpdate(request: DecksUpdateRequest, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  decksUpdate(request: DecksUpdateRequest, metadata: Metadata, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  decksUpdate(request: DecksUpdateRequest, metadata: Metadata, options: Partial<CallOptions>, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  /** Duplicates a deck. Creates a copy for the caller, not the owner */
-  duplicateDeck(request: string | undefined, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  duplicateDeck(request: string | undefined, metadata: Metadata, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
-  duplicateDeck(request: string | undefined, metadata: Metadata, options: Partial<CallOptions>, callback: (error: ServiceError | null, response: DecksGetResponse) => void): ClientUnaryCall;
   /** When this user is the sender, cancels the invite. When this user is the recipient, rejects the specified invite. */
   deleteInvite(request: DeleteInviteRequest, callback: (error: ServiceError | null, response: InviteResponse) => void): ClientUnaryCall;
   deleteInvite(request: DeleteInviteRequest, metadata: Metadata, callback: (error: ServiceError | null, response: InviteResponse) => void): ClientUnaryCall;

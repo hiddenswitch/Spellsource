@@ -23,6 +23,7 @@ public class RateLimiterTests extends FrameworkTestBase {
 	public void testCreateManyDecks(Vertx vertx, VertxTestContext testContext) {
 		var client = new Client(vertx);
 		startGateway(vertx)
+				.compose(ignored -> DecksTests.startDeckGraphQL(vertx))
 				.compose(v -> client.createAndLogin())
 				.compose(ignored -> Future.all(IntStream.range(0, 100).mapToObj(i -> createRandomDeck(client)).collect(Collectors.toList())))
 				.recover(t -> {

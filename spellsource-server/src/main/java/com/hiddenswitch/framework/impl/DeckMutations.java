@@ -12,6 +12,7 @@ import net.demilich.metastone.game.decks.DeckCreateRequest;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.NoSuchElementException;
 
 /** Each GraphQL mutation is one SQL statement. No read before the write, cache invalidation or second fetch. */
 final class DeckMutations {
@@ -108,6 +109,18 @@ final class DeckMutations {
 		return values == null ? List.of() : values;
 	}
 
+	// Allow incomplete drafts, but never write card identifiers the live game cannot resolve.
+	private static void checkCards(CardCatalogue catalogue, List<String> cards) {
+		for (String id : items(cards)) {
+			try {
+				if (catalogue.getCardDescription(id) != null) continue;
+			} catch (NullPointerException | NoSuchElementException unavailable) {
+				throw new IllegalArgumentException("This card is unavailable: " + id, unavailable);
+			}
+			throw new IllegalArgumentException("This card is unavailable: " + id);
+		}
+	}
+
 	private static Future<DecksGetResponse> write(CardCatalogue catalogue, String sql, Tuple params) {
 		return Environment.sqlClient().preparedQuery(sql).execute(params).map(rows -> {
 			if (rows.size() != 1) throw new IllegalArgumentException("Deck unavailable");
@@ -116,6 +129,7 @@ final class DeckMutations {
 	}
 
 	static Future<DecksGetResponse> create(CardCatalogue catalogue, String user, DeckCreateRequest request) {
+		checkCards(catalogue, request.getCardIds());
 		var name = request.getName().strip();
 		if (name.isEmpty()) return Future.failedFuture("Enter a deck name");
 		var params = Tuple.of(user, UUID.randomUUID().toString(), name, request.getHeroClass(),
@@ -124,6 +138,7 @@ final class DeckMutations {
 	}
 
 	static Future<DecksGetResponse> update(CardCatalogue catalogue, String user, DecksUpdateInput input) {
+		checkCards(catalogue, input.getPushCardIds());
 		var assignment = input.getSetPlayerEntityAttribute();
 		var unset = input.getUnsetPlayerEntityAttribute();
 		if (assignment != null && unset != null) return Future.failedFuture("Choose one attribute change");

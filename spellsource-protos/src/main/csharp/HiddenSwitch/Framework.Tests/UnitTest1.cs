@@ -4,6 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Google.Protobuf.WellKnownTypes;
@@ -24,6 +27,26 @@ namespace Framework.Tests
         private static Process _serverProcess;
         private static string _serverAddress;
         private static int _serverPort;
+
+        private static async Task<JsonElement> GraphQL(string token, string query)
+        {
+            var endpoint = Environment.GetEnvironmentVariable("SPELLSOURCE_GRAPHQL_URL")
+                ?? new UriBuilder(_serverAddress) { Port = 4000, Path = "/graphql" }.Uri.AbsoluteUri;
+            using var http = new HttpClient();
+            if (token != null)
+                http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var response = await http.PostAsJsonAsync(endpoint, new { query });
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
+        }
+
+        private static async Task<string[]> DeckIds(string token)
+        {
+            var result = await GraphQL(token, "{ decks { collection { id } } }");
+            Assert.That(result.TryGetProperty("errors", out _), Is.False);
+            return result.GetProperty("data").GetProperty("decks").EnumerateArray()
+                .Select(row => row.GetProperty("collection").GetProperty("id").GetString()).ToArray();
+        }
 
         [OneTimeSetUp]
         public async Task OneTimeSetUp()
@@ -142,7 +165,7 @@ namespace Framework.Tests
         // ─────────────────────────────────────────────────────────────────────────
 
         [Test]
-        public void ErrorStatuses_UnauthenticatedServiceRejectsMissingAndInvalidToken()
+        public async Task ErrorStatuses_UnauthenticatedServiceRejectsMissingAndInvalidToken()
         {
             // 1. Missing Authorization header
             using (var channel = UnityHttpMessageHandler.CreateChannel(_serverAddress))
@@ -153,11 +176,9 @@ namespace Framework.Tests
                 Assert.That(ex1.StatusCode, Is.EqualTo(StatusCode.Unauthenticated));
                 Assert.That(ex1.Status.Detail, Is.EqualTo("Unauthenticated"));
 
-                var legacyClient = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(channel);
-                var ex2 = Assert.ThrowsAsync<RpcException>(async () =>
-                    await legacyClient.DecksGetAllAsync(new Empty()));
-                Assert.That(ex2.StatusCode, Is.EqualTo(StatusCode.Unauthenticated));
-                Assert.That(ex2.Status.Detail, Is.EqualTo("Unauthenticated"));
+                var anonymous = await GraphQL(null, "{ decks { collection { isStandardDeck } } }");
+                foreach (var row in anonymous.GetProperty("data").GetProperty("decks").EnumerateArray())
+                    Assert.That(row.GetProperty("collection").GetProperty("isStandardDeck").GetBoolean(), Is.True);
 
                 var accountsClient = new Accounts.AccountsClient(channel);
                 var ex3 = Assert.ThrowsAsync<RpcException>(async () =>
@@ -271,12 +292,8 @@ namespace Framework.Tests
             Assert.That(unimpEx.StatusCode, Is.EqualTo(StatusCode.Unimplemented));
             Assert.That(unimpEx.Status.Detail, Does.Contain("Method not found: hiddenswitch.Unauthenticated/NonExistentMethod"));
 
-            // 2. Deleting a non-existent deck returns error with "deck not found"
-            var legacy = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(authChannel);
-            var deleteEx = Assert.ThrowsAsync<RpcException>(async () =>
-                await legacy.DecksDeleteAsync(new DecksDeleteRequest { DeckId = "nonexistent_deck_id_12345" }));
-            Assert.That(deleteEx.StatusCode, Is.Not.EqualTo(StatusCode.OK));
-            Assert.That(deleteEx.Status.Detail, Does.Contain("deck not found"));
+            var deletion = await GraphQL(token, "mutation { deleteDeck(deckId: \"nonexistent_deck_id_12345\") }");
+            Assert.That(deletion.GetProperty("data").GetProperty("deleteDeck").GetBoolean(), Is.False);
         }
 
         // ─────────────────────────────────────────────────────────────────────────
@@ -323,7 +340,6 @@ namespace Framework.Tests
             using var handler = new UnityHttpMessageHandler();
             using var dynamicChannel = handler.CreateChannel(_serverAddress);
             var accountsClient = new Accounts.AccountsClient(dynamicChannel);
-            var legacyClient = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(dynamicChannel);
 
             // Initially no token -> Unauthenticated
             var unauthEx = Assert.ThrowsAsync<RpcException>(async () =>
@@ -340,19 +356,18 @@ namespace Framework.Tests
             Assert.That(byId[user1Reply.UserEntity.Id].Email, Is.EqualTo(user1Email), "Own email should be visible");
             Assert.That(byId[user2Reply.UserEntity.Id].Email, Is.Empty, "Other user's email must be redacted");
 
-            var user1Decks = await legacyClient.DecksGetAllAsync(new Empty());
-            Assert.That(user1Decks.Decks.Count, Is.GreaterThan(0), "User1 with premade decks should have decks");
+            Assert.That(await DeckIds(token1), Is.Not.Empty);
 
-            // Rotate token to token2 on the exact same handler/channel -> Authenticated as user2
+            // Rotate the token on the same channel and verify the new account is isolated.
             handler.AccessToken = token2;
-            var user2Decks = await legacyClient.DecksGetAllAsync(new Empty());
-            Assert.That(user2Decks.Decks.Count, Is.EqualTo(0), "User2 without premade decks should have 0 decks");
+            var request = new HsGetAccountsRequest { Ids = { user1Reply.UserEntity.Id, user2Reply.UserEntity.Id } };
+            var rotated = await accountsClient.GetAccountsAsync(request);
+            Assert.That(rotated.UserEntities.Single(u => u.Id == user1Reply.UserEntity.Id).Email, Is.Empty);
+            Assert.That(await DeckIds(token2), Is.Empty);
 
-            // Also verify per-call Metadata header and CallCredentials on an unauthenticated channel
             var metadata = new Metadata { { "authorization", $"Bearer {token1}" } };
-            var viaMetadata = await new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(baseChannel)
-                .DecksGetAllAsync(new Empty(), metadata);
-            Assert.That(viaMetadata.Decks.Count, Is.EqualTo(user1Decks.Decks.Count));
+            var viaMetadata = await new Accounts.AccountsClient(baseChannel).GetAccountsAsync(request, metadata);
+            Assert.That(viaMetadata.UserEntities.Single(u => u.Id == user1Reply.UserEntity.Id).Email, Is.EqualTo(user1Email));
 
             var callCreds = CallCredentials.FromInterceptor((_, meta) =>
             {
@@ -363,9 +378,8 @@ namespace Framework.Tests
             var viaCreds = await new AuthenticatedCards.AuthenticatedCardsClient(credsChannel)
                 .GetCardsByUserAsync(new GetCardsRequest());
             Assert.That(viaCreds.Content, Is.Not.Null);
-            var viaCredsDecks = await new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(credsChannel)
-                .DecksGetAllAsync(new Empty());
-            Assert.That(viaCredsDecks.Decks.Count, Is.EqualTo(user1Decks.Decks.Count));
+            var viaAccount = await new Accounts.AccountsClient(credsChannel).GetAccountsAsync(request);
+            Assert.That(viaAccount.UserEntities.Single(u => u.Id == user1Reply.UserEntity.Id).Email, Is.EqualTo(user1Email));
         }
 
         // ─────────────────────────────────────────────────────────────────────────
@@ -392,7 +406,6 @@ namespace Framework.Tests
             var unauth = new Unauthenticated.UnauthenticatedClient(channel);
             var unauthCards = new UnauthenticatedCards.UnauthenticatedCardsClient(channel);
             var authCards = new AuthenticatedCards.AuthenticatedCardsClient(channel);
-            var legacy = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(channel);
 
             // 1. Unauthenticated call to protected service over gRPC-Web returns StatusCode.Unauthenticated
             var unauthEx = Assert.ThrowsAsync<RpcException>(async () =>
@@ -416,10 +429,8 @@ namespace Framework.Tests
             Assert.That(accountReply.AccessTokenResponse.Token, Is.Not.Empty);
             currentToken = accountReply.AccessTokenResponse.Token;
 
-            // 4. Authenticated calls over gRPC-Web (DecksGetAll + AuthenticatedCards.GetCardsByUser)
-            var decksReply = await legacy.DecksGetAllAsync(new Empty());
-            Assert.That(decksReply.Decks.Count, Is.GreaterThan(0));
-
+            // Decks are read through GraphQL. Card streaming still uses gRPC-Web.
+            Assert.That(await DeckIds(currentToken), Is.Not.Empty);
             var cardsReply = await authCards.GetCardsByUserAsync(new GetCardsRequest());
             Assert.That(cardsReply.Content, Is.Not.Null);
 
@@ -447,10 +458,9 @@ namespace Framework.Tests
                 keepAlivePingDelay: TimeSpan.FromSeconds(1),
                 keepAlivePingTimeout: TimeSpan.FromSeconds(5));
 
-            var legacy = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(authChannel);
-            var decks = await legacy.DecksGetAllAsync(new Empty());
-            Assert.That(decks.Decks.Count, Is.GreaterThan(0));
-            var deckId = decks.Decks[0].Collection.Id;
+            var decks = await DeckIds(token);
+            Assert.That(decks.Length, Is.GreaterThan(0));
+            var deckId = decks[0];
 
             var matchmaking = new Matchmaking.MatchmakingClient(authChannel);
 
@@ -529,10 +539,10 @@ namespace Framework.Tests
             var p1Legacy = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(p1Channel);
             var p2Legacy = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(p2Channel);
 
-            var p1Decks = await p1Legacy.DecksGetAllAsync(new Empty());
-            var p2Decks = await p2Legacy.DecksGetAllAsync(new Empty());
-            var p1DeckId = p1Decks.Decks[0].Collection.Id;
-            var p2DeckId = p2Decks.Decks[0].Collection.Id;
+            var p1Decks = await DeckIds(p1.AccessTokenResponse.Token);
+            var p2Decks = await DeckIds(p2.AccessTokenResponse.Token);
+            var p1DeckId = p1Decks[0];
+            var p2DeckId = p2Decks[0];
 
             var p1Matchmaking = new Matchmaking.MatchmakingClient(p1Channel);
             var p2Matchmaking = new Matchmaking.MatchmakingClient(p2Channel);
@@ -609,7 +619,6 @@ namespace Framework.Tests
 
             var unauth = new Unauthenticated.UnauthenticatedClient(channel);
             var authCards = new AuthenticatedCards.AuthenticatedCardsClient(channel);
-            var legacy = new HiddenSwitchSpellsourceAPIService.HiddenSwitchSpellsourceAPIServiceClient(channel);
             var matchmaking = new Matchmaking.MatchmakingClient(channel);
 
             // 1. Unauthenticated error
@@ -632,9 +641,9 @@ namespace Framework.Tests
             var guest = await unauth.CreateAccountAsync(new HsCreateAccountRequest { Guest = true, Decks = true });
             currentToken = guest.AccessTokenResponse.Token;
 
-            var decks = await legacy.DecksGetAllAsync(new Empty());
-            Assert.That(decks.Decks.Count, Is.GreaterThan(0));
-            var deckId = decks.Decks[0].Collection.Id;
+            var decks = await DeckIds(currentToken);
+            Assert.That(decks.Length, Is.GreaterThan(0));
+            var deckId = decks[0];
 
             // 4. Bidirectional streaming + keepalive + graceful cancel over ManagedHttp2Handler
             using (var call = matchmaking.Enqueue())
