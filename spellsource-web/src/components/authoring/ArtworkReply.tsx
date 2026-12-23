@@ -17,6 +17,7 @@ export interface ArtworkReplyItem {
   sha256?: string;
   card?: string;
   nativeSource?: string;
+  nativeCard?: boolean;
   /** Full-resolution art rather than pixel art. */
   painted?: boolean;
 }
@@ -29,8 +30,10 @@ export const ArtworkReply = React.memo(function ArtworkReply({
   sha256,
   card,
   nativeSource,
+  nativeCard,
   painted,
 }: Omit<ArtworkReplyItem, "key">) {
+  const edit = React.useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [error, setError] = useState("");
@@ -60,8 +63,7 @@ export const ArtworkReply = React.memo(function ArtworkReply({
     }
   }
 
-  return (
-    <figure className={styles.figure}>
+  const image = (
       <img
         src={src}
         alt={alt}
@@ -78,6 +80,11 @@ export const ArtworkReply = React.memo(function ArtworkReply({
         }
         onLoad={(e) => setIntrinsic({ src, width: e.currentTarget.naturalWidth })}
       />
+  );
+  return (
+    <figure className={styles.figure}>
+      {painted ? image : <button type="button" className={styles.imageToggle}
+        aria-label={`Open ${title || alt} in Besprited`} onClick={()=>edit.current?.click()}>{image}</button>}
       <div className={styles.actions}>
         {title && (
           <span className={styles.badgeLabel} title={title}>
@@ -100,6 +107,8 @@ export const ArtworkReply = React.memo(function ArtworkReply({
             src={src}
             card={card}
             sha256={sha256}
+            triggerRef={edit}
+            nativeCard={nativeCard}
             nativeSource={nativeSource}
             iconOnly
           />
@@ -127,7 +136,7 @@ export const ArtworkReply = React.memo(function ArtworkReply({
   );
 });
 
-const ARTWORK_GRID_THRESHOLD = 3;
+const ARTWORK_GRID_THRESHOLD = 1;
 const ARTWORK_PAGE_SIZE = 8;
 
 export const ArtworkResults = React.memo(function ArtworkResults({

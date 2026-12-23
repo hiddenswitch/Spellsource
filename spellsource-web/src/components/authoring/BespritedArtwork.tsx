@@ -374,6 +374,7 @@ export default function BespritedArtwork({
   nativeSource,
   iconOnly = false,
   openLabel = "Edit in Besprited",
+  triggerRef,
 }: {
   src: string;
   sha256?: string;
@@ -383,6 +384,7 @@ export default function BespritedArtwork({
   nativeSource?: string;
   iconOnly?: boolean;
   openLabel?: string;
+  triggerRef?: React.Ref<HTMLButtonElement>;
 }) {
   const [open, setOpen] = useState<{
     reference: ArtworkRef;
@@ -449,6 +451,7 @@ export default function BespritedArtwork({
         type="button"
         className={iconOnly ? undefined : studio.artAction}
         disabled={pending}
+        ref={triggerRef}
         aria-label={openLabel}
         onClick={edit}
       >
@@ -630,6 +633,8 @@ interface BespritedWorkspaceContextValue {
   unregisterSlot: (slotId: string) => void;
   activeSlotId: string | null;
   previews: ReadonlyMap<string,string>;
+  latestSlots: ReadonlyMap<string,string>;
+  failedSlot?: string;
   unavailable: boolean;
   lastWidget?: SharedWidgetDescriptor;
   portalHeight: number;
@@ -680,6 +685,14 @@ export function BespritedWorkspaceProvider({
   const [iframeReady, setIframeReady] = useState(false);
   const [workspaceConnected, setWorkspaceConnected] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
+  const [failedSlot, setFailedSlot] = useState<string>();
+  // Keep the replay frames and their mounted hosts. Only the latest edit of each
+  // workspace file gets a tile, even when revisions span many assistant messages.
+  const latestSlots = useMemo(() => {
+    const latest = new Map<string,string>();
+    for (const slot of slots) latest.set(slot.widget.filePath || computeWidgetDocumentKey(slot.widget), slot.slotId);
+    return latest;
+  }, [slots]);
   const [previews,setPreviews] = useState(new Map<string,string>());
   const [preview8xUrl, setPreview8xUrl] = useState<string | null>(null);
   const [portalViewportEl, setPortalViewportEl] = useState<HTMLElement | null>(null);
@@ -845,7 +858,7 @@ export function BespritedWorkspaceProvider({
         return knownGrant;
       }
 
-      let grant = await resolveGrant(widget, false);
+      let grant = await resolveGrant(widget, false) ?? (activateTab ? await resolveGrant(widget, true) : null);
       if (!grant) {
         setConnectionFailed(true);
         return null;
@@ -932,19 +945,17 @@ export function BespritedWorkspaceProvider({
       const handle = workspaceHandleRef.current;
       if (!handle) return grant;
       if (!openedDocsRef.current.has(grant.document)) {
+        try {
+          await handle.openDocumentTab(makeEndpoint(grant), {name: grant.name, activate: activateTab});
+        } catch {
+          const fresh = await resolveGrant(widget, true);
+          if (!fresh) return null;
+          grant = fresh;
+          try { await handle.openDocumentTab(makeEndpoint(fresh), {name: fresh.name, activate: activateTab}); }
+          catch { return null; }
+        }
         openedDocsRef.current.add(grant.document);
-        const opened = await handle
-          .openDocumentTab(makeEndpoint(grant), { name: grant.name, activate: activateTab })
-          .catch(async () => {
-            const fresh = await resolveGrant(widget, true);
-            if (!fresh) return undefined;
-            grant = fresh;
-            openedDocsRef.current.add(fresh.document);
-            return handle
-              .openDocumentTab(makeEndpoint(fresh), { name: fresh.name, activate: activateTab })
-              .catch(() => undefined);
-          });
-        if (opened) setWorkspaceConnected(true);
+        setWorkspaceConnected(true);
       } else if (activateTab) {
         await handle.activateDocumentTab(grant.document).catch(() => undefined);
       }
@@ -1183,10 +1194,14 @@ export function BespritedWorkspaceProvider({
         if (preferredSlotId) {
           setPinnedSlotId(preferredSlotId);
         }
+        setFailedSlot(undefined);
         const grant = await ensureDocumentConnected(widget, true);
-        if (grant) setActiveGrant(grant);
-        await workspaceHandleRef.current?.setChrome("full");
+        if (!grant || !workspaceHandleRef.current) throw new Error("Document unavailable");
+        setActiveGrant(grant);
+        await workspaceHandleRef.current.setChrome("full");
         setChromeState("full");
+      } catch {
+        setFailedSlot(preferredSlotId);
       } finally {
         setBusy(false);
       }
@@ -1252,7 +1267,9 @@ export function BespritedWorkspaceProvider({
       unregisterSlot,
       activeSlotId,
       previews,
-      unavailable: connectionFailed && !workspaceConnected,
+      latestSlots,
+      failedSlot,
+      unavailable: (connectionFailed && !workspaceConnected) || activeSlotId === failedSlot,
       lastWidget: activeSlot?.widget,
       portalHeight,
       chrome,
@@ -1268,7 +1285,7 @@ export function BespritedWorkspaceProvider({
       registerSlot,
       unregisterSlot,
       activeSlotId,
-      previews, connectionFailed, workspaceConnected, activeSlot,
+      previews, connectionFailed, workspaceConnected, activeSlot, latestSlots, failedSlot,
       portalHeight,
       chrome,
       activeGrant,
@@ -1783,15 +1800,27 @@ export function ReopenArtwork({slotId,cardKey,filePath,src,asset}: {
 }) {
   const ctx = useBespritedWorkspace();
   const [open,setOpen] = useState(false);
-  const widget = synthesizeRehydratableWidgetDescriptor({projectId:ctx?.projectId,cardKey,filePath}) ?? ctx?.lastWidget;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const document = useMemo(
+    () => synthesizeRehydratableWidgetDescriptor({projectId: ctx?.projectId, cardKey, filePath}),
+    [ctx?.projectId, cardKey, filePath]
+  );
+  // A historical operation on "active" has no stable file identity. Never let
+  // it replace a named file's own tile as the active document changes.
+  const widget = document ?? (asset ? undefined : ctx?.lastWidget);
   const title = humanizeArtifactTitle(cardKey && cardKey !== "active" ? cardKey : widget?.name || "Artwork");
   const image = src || (widget && ctx?.previews.get(computeWidgetDocumentKey(widget))) ||
     (asset && "/api/authoring/uploads?hash=" + asset);
+  if (document && ctx && (filePath || !asset)) return <BespritedArtifactCard slotId={slotId}
+    artifactTitle={title} widget={document} captureSrc={image}/>;
   if (open && widget) return <BespritedArtifactCard slotId={slotId} artifactTitle={title}
     widget={widget} captureSrc={image}/>;
   return <div style={{display:"flex",alignItems:"center",gap:8}}>
-    <ArtworkThumbnail widget={widget} src={image} title={title}/><span>{title}</span>
-    {asset && image ? <BespritedArtwork src={image} sha256={asset} card={cardKey} openLabel="Open"/> :
+    <button type="button" className={artworkStyles.imageToggle} aria-label={`Open ${title} in Besprited`}
+      onClick={()=>trigger.current ? trigger.current.click() : setOpen(true)}>
+      <ArtworkThumbnail widget={widget} src={image} title={title}/>
+    </button><span>{title}</span>
+    {asset && image ? <BespritedArtwork triggerRef={trigger} src={image} sha256={asset} card={cardKey} openLabel="Open"/> :
       widget ? <button type="button" className={studio.artAction} onClick={()=>setOpen(true)}>Open</button> :
       <span>Choose the artwork in Artifacts to open it.</span>}
   </div>;
@@ -1834,13 +1863,17 @@ export function BespritedWorkspaceSlot({
   }
 
   const isActive = ctx.activeSlotId === slotId && !ctx.unavailable;
+  const latest = ctx.latestSlots.get(widget.filePath || computeWidgetDocumentKey(widget));
+  const showTile = !isActive && latest === slotId;
   return (<>
-    {!isActive && <div style={{display:"flex",gap:8,alignItems:"center"}}>
+    {showTile && <button type="button" className={artworkStyles.documentTile}
+        aria-label={`Open ${artifactTitle} in Besprited`} disabled={ctx.busy}
+        onClick={()=>void ctx.beginEdit(widget,slotId)}>
       <ArtworkThumbnail widget={widget} src={stepFrame?.imageUrl || ctx.previews.get(computeWidgetDocumentKey(widget))} title={artifactTitle}/>
-      <span>{artifactTitle}</span>
-      <button className={studio.artAction} type="button" disabled={ctx.busy}
-        onClick={()=>void ctx.beginEdit(widget,slotId)}>Open</button>
-    </div>}
+      <span title={artifactTitle}>{artifactTitle}</span>
+      <strong>Open</strong>
+    </button>}
+    {showTile && ctx.failedSlot === slotId && <p role="alert">Couldn’t open this artwork. Try Open again.</p>}
     <div
       ref={setHostEl}
       data-testid="besprited-workspace-slot"

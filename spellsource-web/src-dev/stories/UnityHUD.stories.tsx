@@ -48,3 +48,13 @@ const protections = {...combat, gameState: {...combat.gameState, entities: comba
       stealth: entity.location.index === 2, frozen: false, taunt: false}
     : entity)}};
 export const ProtectiveOutlines: Story = {render: () => <NativeViewport message={protections} />};
+
+// Keep the tall Dreadnaught illustration to exercise artwork overflow alongside a status banner.
+const webbed = {...inspection, gameState: {...inspection.gameState, entities: [
+  ...inspection.gameState.entities.map(e => e.id === 65 ? {...e, name: "Cheating Wrangler",
+    cardId: "minion_cheating_wrangler", heroClass: "COPPER", frozen: false, taunt: false} : e),
+  {id: 876, entityType: "ENCHANTMENT", enchantmentType: "Enchantment", owner: 1, host: 65,
+    cardId: "spell_webbed_blindside", name: "Webbed Blindside", uncensored: true,
+    description: "Cannot attack.", location: {player: 1, zone: "ENCHANTMENT", index: 0}},
+]}};
+export const WebbedInspector: Story = {render: () => <NativeViewport message={webbed} />};

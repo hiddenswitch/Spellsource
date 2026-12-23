@@ -419,6 +419,14 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
           .querySelector('[data-testid="besprited-shared-widget"]')
           ?.getAttribute("data-chrome")
       ).toBe("minimal");
+
+      const reopen = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open Minion One in Besprited"]'
+      )!;
+      await act(async () => { reopen.click(); });
+      await flushMicrotasks();
+      expect(slots[0].getAttribute("data-slot-active")).toBe("true");
+      expect(container.querySelector('iframe[title="Besprited Minion One"]')).toBe(firstIframeNode);
     } finally {
       global.fetch = origFetch;
     }
@@ -501,7 +509,7 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     }
   });
 
-  test("ArtworkResults uses individual view for <= 3 images, grid view for 4..8 images, and paged grid view for > 8 images", async () => {
+  test("ArtworkResults uses individual view for a single image, grid view for 2..8 images, and paged grid view for > 8 images", async () => {
     const makeItems = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
         key: `A${i + 1}`,
@@ -510,14 +518,14 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
         alt: `Sprite ${i + 1}`,
       }));
 
-    // 1..3 images -> individual view, no toolbar
+    // All variations stay together even for a partial batch.
     await act(async () => {
       root.render(<ArtworkResults items={makeItems(3)} />);
     });
     let host = container.querySelector('[data-testid="multimedia-art-variations-grid"]')!;
-    expect(host.getAttribute("data-layout")).toBe("individual");
+    expect(host.getAttribute("data-layout")).toBe("grid");
     expect(host.getAttribute("data-paged")).toBe("false");
-    expect(container.querySelector('[data-testid="artwork-results-toolbar"]')).toBeNull();
+    expect(container.querySelector('[data-testid="artwork-results-toolbar"]')).not.toBeNull();
     expect(container.querySelectorAll("figure")).toHaveLength(3);
 
     // 4..8 images -> grid view with Grid / Individual toggle, unpaged
@@ -667,6 +675,7 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
         '[data-testid="besprited-workspace-slot"]'
       );
       expect(slots).toHaveLength(3);
+      expect(container.querySelectorAll('button[aria-label="Open Alley Lookout in Besprited"]')).toHaveLength(0);
       expect(slots[0].getAttribute("data-slot-active")).toBe("false");
       expect(slots[1].getAttribute("data-slot-active")).toBe("false");
       expect(slots[2].getAttribute("data-slot-active")).toBe("true");

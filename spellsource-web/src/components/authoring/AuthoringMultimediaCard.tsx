@@ -797,7 +797,9 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     return <div data-tool-call-id={toolCallId}><ReopenArtwork slotId={toolCallId}
       cardKey={typeof key === "string" ? key : undefined}
       asset={typeof asset === "string" && /^[0-9a-f]{64}$/i.test(asset) ? asset : undefined}
-      filePath={typeof op?.filePath === "string" ? op.filePath : undefined}
+      filePath={typeof proposed?.workspacePath === "string" ? proposed.workspacePath :
+        typeof proposed?.filePath === "string" ? proposed.filePath :
+        typeof op?.filePath === "string" ? op.filePath : undefined}
       src={frame && resolveMultimediaImageSrc(frame)}/></div>;
   }
   if (toolName === "build_spell_vfx" && vfxSpec && !isRunning && !proposed?.error) {
@@ -1040,6 +1042,8 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
           title: (media.length > 1 || urls.length > 1) ? title : undefined,
           prompt,
           nativeSource: source?.asepriteBase64,
+          nativeCard: content?.kind === "data-asepriteOp",
+          card: typeof content?.cardKey === "string" ? content.cardKey : undefined,
           painted,
         }));
     const combinedReplyItems = [...artReplyItems, ...extraReplyItems];

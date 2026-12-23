@@ -13,7 +13,7 @@ jest.mock("../../pages/api/art/generate", () => ({submitArtPrompt: jest.fn()}));
 jest.mock("../../server/authoring/user-files", () => ({userUploadStore:jest.fn()}));
 jest.mock("../../lib/s3-storage", () => ({storeContentAddressedArt:jest.fn()}));
 
-test("generation retains private pixels, the submitted prompt and one unassigned image with three actions", async () => {
+test("generation retains private pixels, the submitted prompt and one unassigned image with a clickable preview and three actions", async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAJUbE1MAAAAASUVORK5CYII=", "base64");
   const hash = createHash("sha256").update(bytes).digest("hex");
@@ -54,7 +54,7 @@ test("generation retains private pixels, the submitted prompt and one unassigned
     await act(async()=>root.render(<MultimediaCard toolName="generate_card_art_variations" toolCallId="original" result={output}/>));
     expect(container.querySelectorAll('img')).toHaveLength(1);
     expect(container.querySelector('[data-tool-call-id="original"] img')?.getAttribute("src")).toBe(url);
-    expect([...container.querySelectorAll("button")].map(b=>b.getAttribute("aria-label"))).toEqual(["Show prompt","Edit in Besprited","Download"]);
+    expect([...container.querySelectorAll("button")].map(b=>b.getAttribute("aria-label"))).toEqual(["Open A1 in Besprited","Show prompt","Edit in Besprited","Download"]);
     expect(container.textContent).toBe("A1");
     await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Show prompt"]')!.click());
     expect(container.querySelector("figcaption")?.textContent).toBe(finalPrompt);

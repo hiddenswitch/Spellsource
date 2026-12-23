@@ -3,7 +3,8 @@ import React from "react";
 import type {Meta, StoryObj} from "@storybook/nextjs-vite";
 import MatchReply, {MatchPlayerProvider, type MatchSetup} from "../../src/components/authoring/MatchReply";
 import studio from "../../src/components/authoring/Studio.module.css";
-import {BespritedFrame} from "../../src/components/authoring/BespritedArtwork";
+import {ArtworkResults} from "../../src/components/authoring/ArtworkReply";
+import {BespritedArtifactCard, BespritedWorkspaceProvider, BespritedFrame} from "../../src/components/authoring/BespritedArtwork";
 import frozenArtworkUrl from "../../skills/author-particle-effects/assets/status_frozen_ice.aseprite?url";
 import tenCardHand from "./fixtures/04_empty_10cards_open_or_hover.json";
 import {fullBoard} from "./full-board";
@@ -76,4 +77,29 @@ export const BespritedLayeredArtwork: Story = {
     return {artwork: await source.arrayBuffer()};
   }],
   render: (_, {loaded}) => <BespritedFrame reference={reference} initial={loaded.artwork as ArrayBuffer} />,
+};
+
+export const ArtworkGrid: Story = {
+  parameters: {fullThread: true},
+  render: () => <div className={studio.workspace}>
+    <div className={studio.thread}>
+      <div className={studio.viewport} data-workshop-viewport>
+        <BespritedWorkspaceProvider projectId="storybook" threadId="grid">
+          <div className={studio.assistantMessage}>
+            {Array.from({length: 14}, (_, i) => {
+              const name = i < 12 ? "Alley Lookout E2 Rework" : i === 12 ? "Index Spark" : "Firefly";
+              return <div key={i} data-tool-call-id={String(i)}>
+                <BespritedArtifactCard slotId={String(i)} artifactTitle={name}
+                  captureSrc="/story-fixtures/index-spark-illustration.png"
+                  widget={{widgetSessionId: String(i), name, filePath: `/workspace/artifacts/${name}.aseprite`}} />
+              </div>;
+            })}
+            <ArtworkResults items={["minion_beruel", "minion_firefly"].map(card => ({
+              key: card, alt: card, src: `/story-fixtures/${card}-portrait.png`, nativeCard: true, card,
+            }))} />
+          </div>
+        </BespritedWorkspaceProvider>
+      </div>
+    </div>
+  </div>,
 };

@@ -353,3 +353,12 @@
 .chatFooter button:hover, .chatFooter a:hover { color: #fff; }
 .chatFooter :global(.dropdown-menu) { background: #282828; border: 1px solid #555; color: #eee; font-size: 14px; }
 .chatFooter :global(.dropdown-item):is(:hover,:focus) { background: #424242; color: white; }
+
+/* Preserve registered replay hosts without allocating a row for each brush stroke. */
+.assistantMessage [data-tool-call-id]:has(> [data-coalesced="true"] > [data-slot-active="false"]):not(:has(button)) { display: none; }
+.assistantMessage [data-tool-call-id]:has(> [data-coalesced="true"] > button) {
+  display: inline-block;
+  width: min(176px, calc(50% - 8px));
+  margin: 4px;
+  vertical-align: top;
+}
