@@ -1,3 +1,4 @@
+import {generateValidated, InvalidModelOutput} from "./model-output-recovery";
 import { MessageList, type MastraDBMessage } from "@mastra/core/agent";
 import { summarizeConversation, type SummarizeModel } from "@mastra/memory";
 import type { ModelMessage, UIMessage } from "ai";
@@ -365,15 +366,19 @@ export async function prepareCachePreservingThreadWindow(
   let summarizerUsage: { inputTokens?: number; outputTokens?: number } | undefined;
   try {
     const dbMessages = toObserverMastraDbMessages(toCompact, options.threadId, options.userSub);
-    const result = await summarize({
-      model: options.model,
-      messages: dbMessages,
-      threadId: options.threadId,
-      resourceId: options.userSub,
-      instructions: AUTHORING_OBSERVER_INSTRUCTIONS,
-      abortSignal: options.abortSignal,
-    });
-    newObservationBlock = result.summary?.trim() || buildDeterministicFallbackSummary(toCompact);
+    const result = await generateValidated(async correction => {
+      const output = await summarize({
+        model: options.model,
+        messages: dbMessages,
+        threadId: options.threadId,
+        resourceId: options.userSub,
+        instructions: AUTHORING_OBSERVER_INSTRUCTIONS + correction,
+        abortSignal: options.abortSignal,
+      });
+      if (!output.summary?.trim()) throw new InvalidModelOutput("Empty conversation summary");
+      return output;
+    }, options.abortSignal);
+    newObservationBlock = result.summary.trim();
     summarizerUsage = result.usage
       ? {
           inputTokens: result.usage.inputTokens,
@@ -381,6 +386,7 @@ export async function prepareCachePreservingThreadWindow(
         }
       : undefined;
   } catch {
+    options.abortSignal?.throwIfAborted();
     newObservationBlock = buildDeterministicFallbackSummary(toCompact);
   }
 

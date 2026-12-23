@@ -1,3 +1,4 @@
+import {generateValidated} from "./model-output-recovery";
 import { SpanKind } from "@opentelemetry/api";
 import {generateText, Output, type LanguageModel, type UIMessage} from "ai";
 import {z} from "zod";
@@ -35,14 +36,15 @@ export async function reviewArtworkRequest(model: LanguageModel, input: Paramete
       },
     },
     async (span) => {
-      const {output, usage} = await generateText({
+      const signal = AbortSignal.timeout(60000);
+      const {output, usage} = await generateValidated(correction => generateText({
         model,
         output: Output.object({schema: z.object({authorized: z.boolean(), quote: z.string()})}),
-        system: systemPrompt,
+        system: systemPrompt + correction,
         prompt: promptText,
         providerOptions: {openai: {reasoningEffort: "medium"}},
-        abortSignal: AbortSignal.timeout(60000),
-      });
+        abortSignal: signal,
+      }), signal);
       span.setAttribute(
         "gen_ai.output.messages",
         JSON.stringify([{ role: "assistant", content: JSON.stringify(output) }])

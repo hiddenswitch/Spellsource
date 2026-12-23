@@ -1,7 +1,8 @@
 /** @jest-environment node */
 import { Agent, type MastraLanguageModel } from "@mastra/core/agent";
 import { createTool } from "@mastra/core/tools";
-import type { UIMessageChunk } from "ai";
+import {restoreAuthoringMessages} from "../../lib/authoring-chat-history";
+import {convertToModelMessages, type UIMessageChunk } from "ai";
 import { MockLanguageModelV3, convertArrayToReadableStream } from "ai/test";
 import { z } from "zod";
 import { AuthoringAgentController } from "../../server/authoring/agent-controller";
@@ -196,4 +197,164 @@ describe("AuthoringAgentController (instant mid-generation steering + atomic-too
       await run.finish();
     }
   });
+});
+
+describe("malformed tool generation through Mastra", () => {
+  async function scenario(mode: "stall" | "length" | "again" | "bad-json" | "bad-schema") {
+    const writes: string[] = [];
+    const aborts: string[] = [];
+    let recoveryPrompt = "";
+    let generations = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async ({ abortSignal, prompt }) => {
+        const attempt = ++generations;
+        if (attempt === 3) recoveryPrompt = JSON.stringify(prompt);
+        const id = "call-" + attempt;
+        const toolName = "write";
+        if ((attempt === 2 && mode === "stall") || (attempt >= 2 && mode === "again")) {
+          return {
+            stream: new ReadableStream({
+              start(c) {
+                c.enqueue({ type: "tool-input-start", id, toolName });
+                c.enqueue({ type: "tool-input-delta", id, delta: '{"key":' });
+                for (let n = 0; n < 16; n++)
+                  c.enqueue({ type: "tool-input-delta", id, delta: " \n".repeat(80) });
+                abortSignal?.addEventListener(
+                  "abort",
+                  () => {
+                    aborts.push(id);
+                    c.close();
+                  },
+                  { once: true }
+                );
+              },
+            }),
+          };
+        }
+        if (attempt === 2 && mode === "length") {
+          return {
+            stream: convertArrayToReadableStream([
+              { type: "tool-input-start" as const, id, toolName },
+              { type: "tool-input-delta" as const, id, delta: '{"key":' },
+              {
+                type: "finish" as const,
+                finishReason: { unified: "length" as const, raw: undefined },
+                usage: {
+                  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                  outputTokens: { total: 5, text: 5, reasoning: 0 },
+                },
+              },
+            ]),
+          };
+        }
+        const input =
+          attempt === 1
+            ? '{"key":"first"}'
+            : attempt === 2
+              ? mode === "bad-json"
+                ? '{"key":'
+                : '{"key":4}'
+              : '{"key":"second"}';
+        const done = attempt >= 4;
+        return {
+          stream: convertArrayToReadableStream([
+            ...(done
+              ? [
+                  { type: "text-start" as const, id },
+                  { type: "text-delta" as const, id, delta: "Finished" },
+                  { type: "text-end" as const, id },
+                ]
+              : [{ type: "tool-call" as const, toolCallId: id, toolName, input }]),
+            {
+              type: "finish" as const,
+              finishReason: { unified: done ? ("stop" as const) : ("tool-calls" as const), raw: undefined },
+              usage: {
+                inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 5, text: 5, reasoning: 0 },
+              },
+            },
+          ]),
+        };
+      },
+    });
+    const tool = createTool({
+      id: "write",
+      description: "save",
+      inputSchema: z.object({ key: z.string() }),
+      execute: async ({ key }) => {
+        writes.push(key);
+        return { saved: key };
+      },
+    });
+    const agent = new Agent({
+      id: "guard",
+      name: "guard",
+      instructions: "test",
+      model: model as unknown as MastraLanguageModel,
+      tools: { write: tool },
+    });
+    const threadId = "guard-" + mode;
+    const run = await ChatRun.claim({ threadId, messageId: threadId, projectId: "p", gqlClient: null });
+    const retry = jest.fn(async () => {
+      await run.flush();
+      const restored = restoreAuthoringMessages([
+        { id: threadId, role: "assistant", status: "STREAMING", partsJson: run.savedParts() },
+      ]);
+      return [
+        { role: "user", content: "save both" },
+        ...(await convertToModelMessages(restored)),
+        { role: "system", content: "Correct just that call" },
+      ];
+    });
+    const controller = new AuthoringAgentController({
+      agent,
+      queue: new ChatQueue(threadId, "tester"),
+      threadId,
+      messageId: threadId,
+      signal: run.signal,
+      deliver: () => {},
+      maxSteps: 6,
+    });
+    const timeout = setTimeout(() => run.stop(), 4000);
+    try {
+      const stream = controller.stream({
+        modelMessages: [{ role: "user", content: "save both" }],
+        onMalformedInput: retry,
+      });
+      const status = await run.consume(stream);
+      return {
+        status,
+        writes,
+        aborts,
+        recoveryPrompt,
+        retries: retry.mock.calls.length,
+        parts: run.savedParts().map((p) => p.type),
+      };
+    } finally {
+      clearTimeout(timeout);
+      await run.finish();
+    }
+  }
+
+  it.each(["stall", "length", "bad-json", "bad-schema"] as const)(
+    "corrects %s without repeating the first write",
+    async (mode) => {
+      const result = await scenario(mode);
+      expect(result).toMatchObject({
+        status: "COMPLETE",
+        writes: ["first", "second"],
+        retries: mode === "stall" || mode === "length" ? 1 : 0,
+      });
+      expect(result.recoveryPrompt).toContain("saved");
+      if (mode === "stall") {
+        expect(result.aborts).toEqual(["call-2"]);
+        expect(result.recoveryPrompt).toContain("Correct just that call");
+      }
+    },
+    10000
+  );
+
+  it("stops after one failed regeneration", async () => {
+    expect(await scenario("again")).toMatchObject({ status: "ERROR", writes: ["first"], retries: 1 });
+  }, 10000);
 });

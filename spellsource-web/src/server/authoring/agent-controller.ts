@@ -1,3 +1,4 @@
+import {ToolInputProgress} from "./model-output-recovery";
 import { toAISdkStream } from "@mastra/ai-sdk";
 import type { Agent } from "@mastra/core/agent";
 import type { RequestContext } from "@mastra/core/request-context";
@@ -32,6 +33,7 @@ export interface AuthoringControllerStreamParams {
   tracingOptions?: { metadata?: Record<string, unknown> };
   providerOptions?: Record<string, unknown>;
   messageMetadata?: (args: { part: { type: string; totalUsage?: StreamUsage } }) => Record<string, unknown> | undefined;
+  onMalformedInput?: (error: Error) => Promise<unknown[]>;
   onRetryCompaction?: (err: unknown) => Promise<unknown[] | null>;
 }
 
@@ -74,6 +76,7 @@ export class AuthoringAgentController {
         let remainingSteps = maxSteps;
         let steerRestarts = 0;
         let compactedOnce = false;
+        let correctedInput = false;
 
         let activeStepAbort: AbortController | null = null;
         let interruptForSteer = false;
@@ -144,11 +147,39 @@ export class AuthoringAgentController {
             }) as unknown as ReadableStream<UIMessageChunk>;
 
             const reader = uiStream.getReader();
+            const progress = new ToolInputProgress();
+            const drafting = new Map<string, string>();
+            let failed = false;
+            let malformed: Error | undefined;
             try {
               while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (!value) continue;
+
+                if (value.type === "error" || value.type === "abort") failed = true;
+                if (value.type === "tool-input-start") drafting.set(value.toolCallId, value.toolName);
+                if (value.type === "tool-input-available" || value.type === "tool-input-error" ||
+                    value.type === "tool-output-available" || value.type === "tool-output-error")
+                  drafting.delete(value.toolCallId);
+                const stalled = value.type === "tool-input-delta" && drafting.has(value.toolCallId) &&
+                  progress.stalled(value.toolCallId, value.inputTextDelta);
+                const truncated = value.type === "finish" && value.finishReason === "length" && drafting.size > 0;
+                if (!failed && (stalled || truncated)) {
+                  const toolCallId = stalled ? value.toolCallId : drafting.keys().next().value!;
+                  const toolName = drafting.get(toolCallId)!;
+                  malformed = new Error("Incomplete tool arguments for " + toolName + (stalled ? " (stalled)" : " (length)"));
+                  stepAbort.abort();
+                  void reader.cancel().catch(() => undefined);
+                  // No input was dispatched. Keep the failed attempt visible and
+                  // leave all completed tool results in the conversation.
+                  controller.enqueue({
+                    type: "tool-input-error", toolName, toolCallId, input: {},
+                    errorText: "The assistant could not finish preparing this action.",
+                  });
+                  if (activeToolCalls.size !== 1) throw malformed;
+                  break;
+                }
 
                 if (value.type === "text-delta" && typeof value.delta === "string") {
                   partialText += value.delta;
@@ -159,7 +190,7 @@ export class AuthoringAgentController {
                 ) {
                   activeToolCalls.add(value.toolCallId);
                 } else if (
-                  (value.type === "tool-output-available" ||
+                  ((value.type === "tool-output-available" && !value.preliminary) ||
                     value.type === "tool-output-error" ||
                     value.type === "tool-input-error") &&
                   "toolCallId" in value &&
@@ -171,7 +202,7 @@ export class AuthoringAgentController {
                 } else if (value.type === "finish") {
                   deferredFinish = value;
                   continue;
-                } else if (value.type === "start" && steerRestarts > 0) {
+                } else if (value.type === "start" && (steerRestarts > 0 || correctedInput)) {
                   continue;
                 }
 
@@ -186,7 +217,14 @@ export class AuthoringAgentController {
             }
 
             activeStepAbort = null;
-            remainingSteps = Math.max(1, remainingSteps - Math.max(1, stepsExecuted));
+            remainingSteps -= Math.max(1, stepsExecuted + (malformed ? 1 : 0));
+
+            if (malformed && !signal.aborted) {
+              if (correctedInput || !params.onMalformedInput || remainingSteps <= 0) throw malformed;
+              correctedInput = true;
+              currentMessages = await params.onMalformedInput(malformed);
+              continue;
+            }
 
             if (interruptForSteer && !signal.aborted) {
               const steers = await queue.takeSteers(messageId);

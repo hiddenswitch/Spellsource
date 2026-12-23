@@ -285,6 +285,13 @@ export default async function authoringChatHandler(
     let turnLoopLaunched = false;
 
     let usage: { inputTokens?: number; outputTokens?: number } | undefined;
+    const continuedHistory = () => {
+      const history = restoreAuthoringMessages([{...currentAssistantRow, partsJson: response.savedParts()}]);
+      const previous = expandFollowUps(history).map(message => ({
+        ...message, parts: message.parts.filter(part => part.type !== "reasoning"),
+      }));
+      return [...attachments.model, ...previous];
+    };
     const startTurn = async (input: UIMessage[], forceCompact = false): Promise<ReadableStream<UIMessageChunk>> => {
       usage = undefined;
       const persistCompaction = async (nextGenCtx: ReturnType<typeof headState.getGenerationContext>) => {
@@ -373,6 +380,20 @@ export default async function authoringChatHandler(
             truncation: "auto",
           },
         },
+        onMalformedInput: async error => {
+          recordFailure(error, turnSpan);
+          turnSpan.setAttribute("spellsource.tool_input_retry", true);
+          // Flush before reconstructing the prompt so completed writes and
+          // mid-stream user corrections survive the generation restart.
+          await response.flush();
+          input = continuedHistory();
+          const history = await buildWindowedMessages(false);
+          return [...history, {
+            role: "system",
+            content: "The last tool input was incomplete and did not execute. Correct just that call. " +
+              "Use compact JSON and smaller batches where possible. Do not repeat completed actions.",
+          }];
+        },
         onRetryCompaction: async (streamErr) => {
           if (forceCompact || input.length < 2 || !isContextLengthOverflowError(streamErr)) return null;
           return buildWindowedMessages(true);
@@ -442,11 +463,7 @@ export default async function authoringChatHandler(
           }
           deliver(next);
           await response.flush();
-          const history = restoreAuthoringMessages([{...row, partsJson: response.savedParts()}]);
-          const previous = expandFollowUps(history).map(message => ({
-            ...message, parts: message.parts.filter(part => part.type !== "reasoning"),
-          }));
-          stream = await startTurn([...attachments.model, ...previous]);
+          stream = await startTurn(continuedHistory());
         }
       } catch (error) {
         console.error("Could not complete the chat response:", error);

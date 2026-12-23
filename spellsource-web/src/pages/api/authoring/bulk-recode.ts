@@ -1,3 +1,4 @@
+import {generateValidated, InvalidModelOutput} from "../../../server/authoring/model-output-recovery";
 import {recordFailure} from "../../../server/telemetry/tracing";
 import { SpanKind } from "@opentelemetry/api";
 import type { NextApiRequest, NextApiResponse } from "next";
@@ -351,14 +352,20 @@ export default async function bulkRecodeHandler(
               },
             },
             async (span) => {
-              const out = await generateObject({
-                model,
-                schema: RecodedBatchSchema,
-                system: AUTHORING_SYSTEM_PROMPT,
-                providerOptions: {
-                  openai: { ...bulkProviderOptions.openai, reasoningEffort: "medium" },
-                },
-                prompt: promptText,
+              const out = await generateValidated(async correction => {
+                const result = await generateObject({
+                  model,
+                  schema: RecodedBatchSchema,
+                  system: AUTHORING_SYSTEM_PROMPT + correction,
+                  providerOptions: {
+                    openai: { ...bulkProviderOptions.openai, reasoningEffort: "medium" },
+                  },
+                  prompt: promptText,
+                });
+                const keys = new Set(chunk.map(row => row.cardKey));
+                if (result.object.cards.some(card => !keys.delete(card.cardKey)) || keys.size)
+                  throw new InvalidModelOutput("Expected one recoded card per requested key.");
+                return result;
               });
               span.setAttribute(
                 "gen_ai.output.messages",
