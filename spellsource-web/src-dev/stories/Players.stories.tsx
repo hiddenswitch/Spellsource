@@ -12,7 +12,7 @@ import combat from "./fixtures/06_board_3v3_combat.json";
 const meta = {
   title: "Workshop/Players",
   parameters: {layout: "fullscreen"},
-  decorators: [(Story) => <div style={{width: "100%", maxWidth: 734, margin: "0 auto", padding: "1rem 0"}}><Story /></div>],
+  decorators: [(Story, context) => context.parameters.fullThread ? <Story /> : <div style={{width: "100%", maxWidth: 734, margin: "0 auto", padding: "1rem 0"}}><Story /></div>],
 } satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -30,6 +30,23 @@ export const MatchSetupReply: Story = {
   render: () => <div className={studio.thread}><MatchPlayerProvider scope="storybook-battlefield" resolveReplay={replayFor}>
     <MatchReply replyId="storybook-practice" setup={practice} label="Play against Beruel’s deck" />
   </MatchPlayerProvider></div>,
+};
+
+export const ResponsivePlaytest: Story = {
+  parameters: {fullThread: true},
+  render: () => <div className={studio.workspace} style={{flexDirection: "row"}}>
+    <div className={studio.thread}>
+      <div className={studio.viewport} data-workshop-viewport>
+        <div className={studio.assistantMessage}>
+          <p data-reading-column>Playtest the current draft.</p>
+          <MatchPlayerProvider scope="storybook-resize" resolveReplay={replayFor}>
+            <MatchReply replyId="responsive" setup={practice} label="Play test match" />
+          </MatchPlayerProvider>
+        </div>
+      </div>
+    </div>
+    <aside style={{width:"min(30vw, 360px)", background:"#252525"}}>Artifacts</aside>
+  </div>,
 };
 
 export const TwoPreparedMatches: Story = {

@@ -139,7 +139,17 @@
 .swatches span { width: 32px; height: 32px; border-radius: 4px; border: 1px solid #8888; }
 .thread { --battlefield-aspect: 3 / 2; }
 @media (hover: hover) and (pointer: fine) {
-  .thread { --battlefield-aspect: 734 / 680; }
+  .thread { --battlefield-aspect: 734 / 680; container-type: inline-size; }
+  /* Only a running match can borrow the gutters. The thread excludes both sidebars.
+     Preserve the message measure and let an explicit grip resize override the height. */
+  .viewport .assistantMessage .matchReply:not([data-ready], [data-effect]) {
+    --match-width: max(100%, min(1042px, 100cqi - 64px));
+    width: var(--match-width);
+    margin-inline: calc((100% - var(--match-width)) / 2);
+  }
+  .viewport .matchReply:not([data-effect]) .matchFrame:not([data-resized-match]) [data-testid="spellsource-webgl-embedded-root"] {
+    max-height: clamp(682px, 100dvh - 180px, 932px);
+  }
 }
 .matchReply { width: 100%; min-width: 0; }
 .matchReply[data-ready] { display: inline-block; width: auto; max-width: 100%; margin: 4px 8px 4px 0; vertical-align: middle; }

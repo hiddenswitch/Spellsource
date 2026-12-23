@@ -1,0 +1,50 @@
+// Measure the actual portal, scroll container and Unity framebuffer, including the sidebar.
+import { chromium } from "playwright";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+const out = process.argv[2] ?? "build/workshop-resize";
+await mkdir(out, { recursive: true });
+const browser = await chromium.launch({ args: ["--use-angle=vulkan", "--enable-features=Vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"] });
+const results = [];
+try {
+  const page = await browser.newPage({ viewport: { width: 1500, height: 1112 }, deviceScaleFactor: 2 });
+  await page.goto((process.env.STORYBOOK_URL ?? "http://127.0.0.1:6006") + "/iframe.html?id=workshop-players--responsive-playtest&viewMode=story");
+  await page.getByText("Play test match").click();
+  await page.waitForFunction(() => window.__spellsourceHandLayout?.count === 5, null, { timeout: 120000 });
+  const grip = page.getByRole("button", { name: "Resize match height" });
+  const capture = async (key) => {
+    await page.waitForTimeout(2300);
+    const metrics = await page.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      const viewport = document.querySelector("[data-workshop-viewport]");
+      const r = canvas.getBoundingClientRect();
+      const layout = window.__spellsourceHandLayout;
+      return { width: r.width, height: r.height, left: r.left, right: r.right, aside: document.querySelector("aside").getBoundingClientRect().left, overflow: viewport.scrollWidth - viewport.clientWidth, prose: document.querySelector("[data-reading-column]").clientWidth, buffer: [canvas.width, canvas.height], dpr: devicePixelRatio, layout, descriptionCss: layout.descriptionPixels / devicePixelRatio };
+    });
+    results.push({ key, ...metrics });
+    console.log(key, JSON.stringify(metrics));
+    await page.screenshot({ path: join(out, key + ".png") });
+    assert.ok(metrics.overflow === 0 && metrics.left >= 0 && metrics.right <= metrics.aside && metrics.prose <= 736);
+    assert.deepEqual(metrics.buffer, [Math.round(metrics.width * metrics.dpr), Math.round(metrics.height * metrics.dpr)]);
+  };
+  await capture("wide");
+  await page.setViewportSize({ width: 1142, height: 860 });
+  await capture("default");
+  for (let i = 0; i < 24; i++) await grip.press("ArrowUp");
+  await capture("minimum");
+  const r = await page.locator("canvas").boundingBox();
+  await page.mouse.move(r.x + 60, r.y + r.height - 22);
+  await capture("hover");
+  await page.mouse.move(0, 0);
+  await grip.press("Enter");
+  await capture("reset");
+  for (const sample of results) {
+    assert.equal(sample.layout.expanded, !["minimum", "hover"].includes(sample.key), sample.key);
+    if (sample.key === "hover") assert.equal(sample.layout.hovered, 1);
+    if (sample.key !== "minimum") assert.ok(sample.descriptionCss >= (11 * 96) / 72, sample.key);
+  }
+} finally {
+  await writeFile(join(out, "results.json"), JSON.stringify(results, null, 2));
+  await browser.close();
+}

@@ -10,7 +10,7 @@ const report = join(directory,"measurements.jsonl");
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN,
   args:["--enable-unsafe-swiftshader","--use-angle=swiftshader"]});
 try {
-  for (const [width,height,dpr] of [[1920,1080,1],[960,540,2]]) {
+  for (const [width,height,dpr,pitch] of [[1920,1080,1,4],[1040,930,2,6]]) {
     const preset = width+"x"+height+"@"+dpr;
     const done = new Set(existsSync(report) ? readFileSync(report,"utf8").trim().split("\n").filter(Boolean)
       .map(line=>JSON.parse(line)).filter(row=>row.preset===preset && row.ok).map(row=>row.size) : []);
@@ -39,7 +39,7 @@ try {
       },size,{timeout:18000,polling:120});
       const data = await reading.jsonValue();
       await reading.dispose();
-      const ok = data.marker.every(m=>m===8) && data.buffer.every((n,i)=>n===data.physical[i]);
+      const ok = data.marker.every(m=>m===2*pitch) && data.buffer.every((n,i)=>n===data.physical[i]);
       if (!ok || [2,32,64,256,512,1024].includes(size))
         await page.screenshot({path:join(directory,preset+"-"+size+".png")});
       appendFileSync(report,JSON.stringify({preset,size,...data,ok})+"\n");
