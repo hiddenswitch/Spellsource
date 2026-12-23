@@ -20,10 +20,16 @@ try {
       const viewport = document.querySelector("[data-workshop-viewport]");
       const r = canvas.getBoundingClientRect();
       const layout = window.__spellsourceHandLayout;
+      window.__spellsourceUnityInstance.SendMessage("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
+        JSON.stringify({ action: "get_battlefield_bounds" }));
+      const event = window.__lastUnityWebComponentBridgeEvent;
+      const faces = (typeof event === "string" ? JSON.parse(event) : event).uiTargets
+        .filter(t => t.parentName === "HandFace")
+        .map(t => [Math.round((t.xMax - t.xMin) * canvas.width), Math.round((t.yMax - t.yMin) * canvas.height)]);
       for (const x of [r.left + 8, r.right - 8]) {
         if (document.elementFromPoint(x, r.top + r.height / 2) !== canvas) throw Error("A message ancestor clipped the canvas");
       }
-      return { width: r.width, height: r.height, left: r.left, right: r.right, aside: document.querySelector("aside").getBoundingClientRect().left, overflow: viewport.scrollWidth - viewport.clientWidth, prose: document.querySelector("[data-reading-column]").clientWidth, buffer: [canvas.width, canvas.height], dpr: devicePixelRatio, layout, descriptionCss: layout.descriptionPixels / devicePixelRatio };
+      return { faces, width: r.width, height: r.height, left: r.left, right: r.right, aside: document.querySelector("aside").getBoundingClientRect().left, overflow: viewport.scrollWidth - viewport.clientWidth, prose: document.querySelector("[data-reading-column]").clientWidth, buffer: [canvas.width, canvas.height], dpr: devicePixelRatio, layout, descriptionCss: layout.descriptionPixels / devicePixelRatio };
     });
     results.push({ key, ...metrics });
     console.log(key, JSON.stringify(metrics));
@@ -50,6 +56,10 @@ try {
   assert.deepEqual(gestures, [true, false, true]);
   await page.setViewportSize({ width: 1142, height: 860 });
   await capture("default");
+  const normal = await page.locator("canvas").boundingBox();
+  await page.mouse.move(normal.x + 60, normal.y + normal.height - 22);
+  await capture("defaultHover");
+  await page.mouse.move(0, 0);
   for (let i = 0; i < 24; i++) await grip.press("ArrowUp");
   await capture("minimum");
   const r = await page.locator("canvas").boundingBox();
@@ -59,8 +69,14 @@ try {
   await grip.press("Enter");
   await capture("reset");
   for (const sample of results) {
-    assert.equal(sample.layout.expanded, !["minimum", "hover"].includes(sample.key), sample.key);
-    if (sample.key === "hover") assert.equal(sample.layout.hovered, 1);
+    const pitch = Math.ceil(sample.dpr * 3 - .01);
+    assert.equal(sample.faces.length, 5);
+    for (const [width, height] of sample.faces) {
+      assert.equal(width, 58 * pitch, sample.key);
+      assert.equal(height, 84 * pitch, sample.key);
+    }
+    assert.equal(sample.layout.expanded, sample.key === "wide", sample.key);
+    if (["hover", "defaultHover"].includes(sample.key)) assert.equal(sample.layout.hovered, 1);
     if (sample.key !== "minimum") assert.ok(sample.descriptionCss >= (11 * 96) / 72, sample.key);
   }
 } finally {
