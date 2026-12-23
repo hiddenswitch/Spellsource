@@ -681,4 +681,9 @@
   align-items: center;
   padding-bottom: 24px;
 }
+@media (hover: hover) and (pointer: fine) {
+  /* Leave room for the open hand on desktop playtest pages. */
+  .sharedCard + div { --battlefield-aspect: 3 / 2; }
+}
+
 .sharedCard > div { flex: 1 1 260px; }

@@ -143,7 +143,7 @@
   /* Only a running match can borrow the gutters. The thread excludes both sidebars.
      Preserve the message measure and let an explicit grip resize override the height. */
   .viewport .assistantMessage .matchReply:not([data-ready], [data-effect]) {
-    --match-width: max(100%, min(1042px, 100cqi - 64px));
+    --match-width: max(100%, min(1042px, 100cqi - 22px));
     width: var(--match-width);
     margin-inline: calc((100% - var(--match-width)) / 2);
   }

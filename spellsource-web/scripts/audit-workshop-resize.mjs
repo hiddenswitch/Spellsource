@@ -8,7 +8,7 @@ await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ args: ["--use-angle=vulkan", "--enable-features=Vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"] });
 const results = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1500, height: 1112 }, deviceScaleFactor: 2 });
+  const page = await browser.newPage({ viewport: { width: 1500, height: 1112 }, deviceScaleFactor: Number(process.env.WORKSHOP_DPR ?? 2) });
   await page.goto((process.env.STORYBOOK_URL ?? "http://127.0.0.1:6006") + "/iframe.html?id=workshop-players--responsive-playtest&viewMode=story");
   await page.getByText("Play test match").click();
   await page.waitForFunction(() => window.__spellsourceHandLayout?.count === 5, null, { timeout: 120000 });
