@@ -7,6 +7,18 @@ import handler from "../../pages/api/authoring/client-error";
 import { unityFailureHandler } from "../../lib/workshop-client-error";
 import { sanitizeWorkshopErrorText } from "../../lib/authoring-error-display";
 
+test("Unity heap growth failure during startup keeps the original allocation error", () => {
+  const show = jest.fn(), report = jest.fn();
+  const fail = unityFailureHandler(show, report);
+  const cause = 'abort("OOM") at Error\n    at abort (webgl.framework.js:1)';
+  fail("unity.boot", cause);
+  fail("unity.runtime", "Maximum call stack size exceeded");
+  expect(show).toHaveBeenCalledWith(expect.stringContaining("ran out of memory"));
+  expect(show.mock.calls[0][0]).toBe(sanitizeWorkshopErrorText(cause));
+  expect(report).toHaveBeenCalledTimes(1);
+  expect(report).toHaveBeenCalledWith("unity.boot", cause);
+});
+
 const abort = "abort(InternalError: out of memory) at abort@https://s3-builds.appmana.com/Build/webgl.framework.js?token=secret";
 test("a loader abort reaches the UI once without an exception, stack or URL", () => {
   expect(sanitizeWorkshopErrorText("Exception while fetching data (/startAuthoringMatch) : null", "match")).toContain("could not start");

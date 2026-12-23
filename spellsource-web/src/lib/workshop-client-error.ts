@@ -1,3 +1,5 @@
+import { isUnityMemoryFailure, UNITY_MEMORY_MESSAGE } from "./authoring-error-display";
+
 export const clientFailureSources = ["unity.boot", "unity.runtime", "unity.context", "unity.bridge", "match.request", "workshop.action"] as const;
 type Source = (typeof clientFailureSources)[number];
 
@@ -39,7 +41,7 @@ export function unityFailureHandler(show: (message: string) => void, report: (so
     const text = cause instanceof Error ? cause.message : String(cause);
     if (failed || /^ResizeObserver loop (completed with undelivered notifications\.|limit exceeded)/.test(text)) return true;
     failed = true;
-    show(/out of memory|cannot enlarge memory/i.test(text) ? "The game ran out of memory. Close other tabs and reload to try again." : source === "unity.boot" ? "The game could not load. Reload to try again." : "The game stopped. Reload to restore your session.");
+    show(isUnityMemoryFailure(text) ? UNITY_MEMORY_MESSAGE : source === "unity.boot" ? "The game could not load. Reload to try again." : "The game stopped. Reload to restore your session.");
     report(source, cause);
     return true;
   };

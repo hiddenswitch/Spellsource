@@ -33,6 +33,11 @@ import {
   type UnityStageMirrorState,
 } from "../authoring/UnityBridgeController";
 
+const recoveryButtonStyle = {
+  padding: "6px 12px", border: "2px solid #201b40", background: "#fab982",
+  color: "#201b40", font: "bold 15px/20px sans-serif", boxShadow: "0 3px 0 #a25373",
+};
+
 export interface UnityBrowserPerfState {
   mode: "unmounted" | "embedded" | "fullscreen";
   isIntersecting: boolean;
@@ -703,6 +708,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     if (!canvas) return;
     let cancelled = false;
     let instance: SpellsourceUnityInstance | undefined;
+    let startingModule: SpellsourceUnityInstance["Module"];
 
     const fitFullscreen = () => {
       if (!isFullscreen) return;
@@ -746,7 +752,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
       bridge.setBootError(message);
       onErrorRef.current?.(message);
     }, (source, cause) => reportClientFailure(source, cause, {
-      buildId: resolvedBuild, canvas, traceparent: traceRef.current, heapBytes: instance?.Module?.HEAPU32?.byteLength,
+      buildId: resolvedBuild, canvas, traceparent: traceRef.current, heapBytes: (instance?.Module ?? startingModule)?.HEAPU32?.byteLength,
     }));
     const onContextLost = (event: Event) => {
       event.preventDefault();
@@ -834,6 +840,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
           canvas,
           {
             arguments: [],
+            // A failed heap growth can reject createUnityInstance before it returns a player.
+            preRun: [(module: SpellsourceUnityInstance["Module"]) => { startingModule = module; }],
             // Keep credentials out of command-line arguments, URLs and Unity storage.
             getBrowserToken: () => browserToken.current ?? "",
             // Leave embedded DPR unset so Unity follows the browser across displays.
@@ -907,7 +915,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
       onReadyRef.current?.(build, instance);
     })().catch((e: unknown) => {
       if (!cancelled) fail("unity.boot", e);
-    });
+    }).finally(() => { startingModule = undefined; });
 
     return () => {
       cancelled = true;
@@ -1030,9 +1038,10 @@ export const SpellsourceWebGLCanvas = forwardRef<
           />
           {error ? (
             <div style={{ maxWidth: 480, padding: "0 24px" }}>
-              <p>Spellsource could not continue.</p>
-              <p style={{ opacity: 0.7, fontSize: 14 }}>{sanitizeWorkshopErrorText(error)}</p>
-              <button onClick={() => location.reload()}>Reload and restore session</button>
+              <div role="alert" style={{ color: "#fff", fontSize: 16, lineHeight: 1.5, marginBottom: 16 }}>
+                {sanitizeWorkshopErrorText(error)}
+              </div>
+              <button type="button" style={recoveryButtonStyle} onClick={() => location.reload()}>Reload and restore session</button>
             </div>
           ) : (
             <>
@@ -1086,8 +1095,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
           }}
         >
           <div style={{ textAlign: "center" }}>
-            <p>{sanitizeWorkshopErrorText(sessionStatus, "match")}</p>
-            {canReconnect && onResumeMatch && <button type="button" disabled={resuming} aria-busy={resuming}
+            <div style={{ color: "#fff", fontSize: 16, marginBottom: 16 }}>{sanitizeWorkshopErrorText(sessionStatus, "match")}</div>
+            {canReconnect && onResumeMatch && <button type="button" style={recoveryButtonStyle} disabled={resuming} aria-busy={resuming}
               onClick={resumeWhenOnline}>{resuming ? "Reconnecting…" : "Reconnect to match"}</button>}
           </div>
         </div>

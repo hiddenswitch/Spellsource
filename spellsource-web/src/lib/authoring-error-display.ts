@@ -1,3 +1,7 @@
+export const UNITY_MEMORY_MESSAGE = "The game ran out of memory. Close other tabs and reload to try again.";
+export const isUnityMemoryFailure = (text: string) =>
+  /out of memory|cannot enlarge memory|\babort(?:ed)?\(\s*["']?OOM["']?\s*\)|^OOM$/i.test(text);
+
 export const ART_OFFLINE_MESSAGE =
   "Workshop couldn't connect to the art service. Please try again shortly.";
 export const SEARCH_OFFLINE_MESSAGE =
@@ -110,8 +114,8 @@ export function sanitizeWorkshopErrorText(raw: unknown, toolName?: string): stri
   if (/startAuthoringMatch/i.test(primaryMessage) &&
       /action index .*out of bounds|recorded choice|resume trace|replay did not reach|playable action boundary/i.test(primaryMessage))
     return "The saved moves could not be replayed. Ask the authoring assistant to restore the saved board directly.";
-  if (/out of memory|cannot enlarge memory/i.test(primaryMessage))
-    return "The game ran out of memory. Close other tabs and reload to try again.";
+  if (isUnityMemoryFailure(primaryMessage))
+    return UNITY_MEMORY_MESSAGE;
   if (/\babort\(|\bwebgl\.framework|\bwasm-function|\bRuntimeError:|\bWebAssembly\b/i.test(primaryMessage))
     return "The game stopped. Reload to restore your session.";
   if (/Exception while fetching data|GraphQL|\b\w*Exception\b|\b\w*Error:|\bat .+\.(?:js|ts|java):\d+|https?:\/\/|Internal Server Error|^null$/i.test(primaryMessage)) {
