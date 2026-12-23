@@ -42,3 +42,32 @@ it("keeps the three invitation policies on fresh, fully specified setups",()=>{
   }
   expect(manageGameSessionInputSchema.safeParse({...setup,fromSnapshotId:"saved",opponentDecks:{mode:"collection"}}).success).toBe(false);
 });
+
+it("reserves invitation setup for explicit requests and preserves a snapshot's opponent",()=>{
+  const snapshot = {operation:"start_match",mode:"BOT",fromSnapshotId:"saved"};
+  expect(manageGameSessionInputSchema.parse(snapshot).opponentDecks).toBeUndefined();
+  expect(manageGameSessionInputSchema.parse({...snapshot,opponentDecks:{mode:"assigned"}}).opponentDecks)
+    .toEqual({mode:"assigned"});
+  expect(gameSessionDescription).toContain("Omit opponentDecks for ordinary Play requests");
+  expect(readGuide("SKILL.md")).not.toContain("then Invite opponent");
+});
+
+it("only the explicitly invited playtest reserves an opponent, without starting a match",async()=>{
+  const {createAuthoringAgentTools}=await import("../../server/authoring/tools");
+  const offers=await import("../../server/authoring/opponent-decks");
+  const offer=jest.spyOn(offers,"offerDecks").mockResolvedValue("ef7488d0-5543-4cf3-bb5c-341c9f98dbc6");
+  const gqlClient={startAuthoringMatch:jest.fn()};
+  try {
+    const tools=createAuthoringAgentTools({
+      getHeadState:async()=>({headRevisionId:"rev"}),projectId:"project",userSub:"host",gqlClient,
+    } as unknown as Parameters<typeof createAuthoringAgentTools>[0]);
+    const execute=tools.manage_game_session.execute as (input:unknown,options:object)=>Promise<{matchSetup:{invitation?:string}}>;
+    const setup=JSON.parse(readGuide("references/full-game.json"));
+    expect((await execute(setup,{})).matchSetup.invitation).toBeUndefined();
+    expect(offer).not.toHaveBeenCalled();
+    const opponentDecks={mode:"collection"};
+    expect((await execute({...setup,opponentDecks},{})).matchSetup.invitation).toBe("ef7488d0-5543-4cf3-bb5c-341c9f98dbc6");
+    expect(offer).toHaveBeenCalledWith(gqlClient,"host",offers.preparedSession("project"),opponentDecks);
+    expect(gqlClient.startAuthoringMatch).not.toHaveBeenCalled();
+  } finally { offer.mockRestore(); }
+});

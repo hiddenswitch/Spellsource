@@ -64,12 +64,12 @@ Use `search_workshop_artifacts` with kind Match or Snapshot to find prior playte
 
 ## Live opponent decks in Workshop
 
-Use `manage_game_session` with `operation: "start_match"` and a complete scenario. Put `opponentDecks` beside `scenario`. Keep player 1 fully specified for solo play. The host presses Play and then Invite opponent. The link grants one opposing seat. Anyone using the link can join without creating an account.
+Use `manage_game_session` with `operation: "start_match"` and a complete scenario. For an ordinary playtest omit `opponentDecks`. Return a single Play button. Only when the designer asks to invite another player, set `opponentDecks` beside `scenario` and choose the policy in the tool. Workshop shows the guest URL beside Play. Never print a ticket or ask the host to configure the invitation. The link grants one opposing seat. Anyone using the link can join without creating an account.
 
-- To share the current board with its existing opponent, omit `opponentDecks` or set `{"mode":"assigned"}`. Use this for saved positions.
+- To share the current board with its existing opponent, set `{"mode":"assigned"}`. Use this for saved positions.
 - To let the opponent choose any playable deck in their Collection, set `{"mode":"collection"}`. Signed-out guests choose from starter decks.
 - To assign a specific saved deck, set `{"mode":"assigned","deck":{"deckId":"saved-id"}}`.
 - To offer a shortlist, set `{"mode":"choice","decks":[{"deckId":"first-id"},{"deckId":"second-id"}]}`. Offer 2 to 24 distinct decks. Replace the example IDs with IDs from the host’s Collection.
 - An explicit draft can replace any deck object above. Supply `name`, `heroClass`, `handCardIds`, and `deckCardIds`. Supply `heroCardId` and `heroPowerCardId` for a custom class. Draft lists may use unpublished cards in this revision. Keep opening cards out of the draw pile.
 
-When the invite supplies a deck or offers a choice, tell the host to leave the playtest open. The guest’s selection starts a fresh match with the scenario’s board and resources. Saved decks are shuffled and dealt four cards. Explicit lists use their specified opening hands and draw piles.
+Tell the host to press Play and leave the chat open. The guest can join before or after the host presses Play. Once both are ready, one match starts with the scenario’s board and resources. Saved decks are shuffled and dealt four cards. Explicit lists use their specified opening hands and draw piles.

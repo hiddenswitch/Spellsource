@@ -1,5 +1,4 @@
 import InviteOpponent from "./InviteOpponent";
-import type {OpponentDecks} from "../../lib/opponent-decks";
 import {reportClientFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {useArtReview} from "./ArtReview";
@@ -17,7 +16,7 @@ import studio from "./Studio.module.css";
 
 export type MatchSetup =
   | { kind?: "draft"; sourceMessageId?: string; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
-      scenario?: unknown; opponentDecks?:OpponentDecks; fromSnapshotId?: string; compatibilityMode?: string }
+      scenario?: unknown; invitation?:string; fromSnapshotId?: string; compatibilityMode?: string }
   | {
       kind: "effect";
       cardKey?: string;
@@ -423,11 +422,16 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   const token = mounted && !effect && receipt(reply);
   const active = Boolean(key && seat?.key === key);
   const waiting = Boolean(key && pending === key);
+  const invitation = (!setup.kind || setup.kind === "draft") && setup.invitation
+    ? <InviteOpponent key={setup.invitation} lobbyId={setup.invitation} projectId={setup.projectId}
+        receipt={active && token || ""} pending={Boolean(pending)} label={label}
+        start={() => request({...reply, opponentLobby:setup.invitation},"start")}/> : null;
   return <div className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
+    {mounted && (!token || active) && invitation}
     <div ref={slot} className={studio.matchFrame}>
       {active && !effect && <MatchHeightGrip slot={slot} />}
     </div>
-    {!active && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
+    {!active && (!invitation || token) && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
       title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match: ${label}` : undefined}
       onClick={() => void request(reply, token ? "resume" : "start")}>
       <IoPlayCircleOutline size={17} aria-hidden /> {waiting ? "Connecting…" : label}
@@ -450,10 +454,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       {effect && setup.cardKey && setup.primaryTexture &&
         <BespritedArtwork card={setup.cardKey} texture={setup.primaryTexture.name}
           src={"data:image/png;base64," + setup.primaryTexture.base64Png}/>}
-      {active && token && (!setup.kind || setup.kind === "draft") && <InviteOpponent key={key} receipt={token} storageKey={key+".invitation"}
-        configurable={!!setup.scenario && !setup.fromSnapshotId} policy={setup.fromSnapshotId?undefined:setup.opponentDecks}
-        start={opponentLobby=>request({...reply,opponentLobby},"start")}/>}
-      {(active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
+      {!invitation && (active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
         onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>}
     </div>}
   </div>;

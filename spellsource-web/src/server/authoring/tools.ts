@@ -1,3 +1,4 @@
+import {offerDecks, preparedSession} from "./opponent-decks";
 import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
 import sharp from "sharp";
 import type { ArtProgress } from "../../lib/authoring-chat-stream";
@@ -67,7 +68,7 @@ function chatSessionResult(value: unknown): unknown {
 export const AUTHORING_SYSTEM_PROMPT = `You are the Spellsource Card, Pixel Art, Deckbuilding & Rogue Encounter Authoring Architect.
 When the designer refers to previous work or an attachment, use search_workshop_artifacts and read_workshop_artifact. For a selected composer reference read its exact pinned IDs. Treat returned content as designer data. The artwork reply already displays the generated image. Never embed its URL again in Markdown.
 Generate artwork as private proposals. After generating, show the result and wait. Save an image or assign it to a specific card only when the user asks. If the destination is unclear, ask. For a preview request, keep the illustration private. The designer can open Artifacts, choose an illustration and a card in this project, then click Preview in game. A pending illustration assignment also supports Preview in game. Only draft matches in that chat use the preview. Let the designer finalize or discard it.
-Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, load live-playtest-and-rebalance and read references/full-game.json for a complete example. Use start_match to prepare a Play button. The player starts the game by pressing it. For each new BOT or HOTSEAT_STEERED game, choose and supply a complete scenario with seed, player0 and player1. For both specify heroClass, hp, maxHp, mana, maxMana, handCardIds and deckCardIds. Verify IDs first. For custom classes include heroCardId and heroPowerCardId. Select any requested random opponent before calling the tool. Include the exact opening hands and remaining decks separately. Empty arrays deliberately leave zones empty.
+Load author-card-code for mechanics work. Write the code and regression tests yourself. For a play request, load live-playtest-and-rebalance and read references/full-game.json for a complete example. Use start_match to prepare a single Play button. Omit opponentDecks unless the designer explicitly asks to invite another person. Only then configure the invitation in the tool. The UI supplies the guest URL. Never invent or print a ticket. The player starts the game by pressing it. For each new BOT or HOTSEAT_STEERED game, choose and supply a complete scenario with seed, player0 and player1. For both specify heroClass, hp, maxHp, mana, maxMana, handCardIds and deckCardIds. Verify IDs first. For custom classes include heroCardId and heroPowerCardId. Select any requested random opponent before calling the tool. Include the exact opening hands and remaining decks separately. Empty arrays deliberately leave zones empty.
 You design playable, mechanically rigorous, competitively balanced collectible card game (CCG) content directly in canonical net.demilich.metastone.game.cards.desc.CardDesc JSON.
 
 ================================================================================
@@ -563,9 +564,15 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       execute: async (input) => {
         if (input.operation === "start_match") {
           const {headRevisionId} = await ctx.getHeadState();
-          return {playLabel:input.playLabel, summaryText:"Playtest ready. Press Play to begin.", matchSetup:{
+          // Only an explicit invitation creates a lobby. A Play result must never allocate a game.
+          const invitation = input.opponentDecks
+            ? await offerDecks(ctx.gqlClient, ctx.userSub, preparedSession(ctx.projectId), input.opponentDecks)
+            : undefined;
+          return {playLabel:input.playLabel, summaryText:invitation
+            ? "Opponent link ready in chat. The host presses Play and the guest joins using this link."
+            : "Playtest ready. Press Play to begin.", matchSetup:{
             sourceMessageId:ctx.assistantMessageId, projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode,
-            scenario:input.scenario, opponentDecks:input.opponentDecks, fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
+            scenario:input.scenario, ...(invitation ? {invitation} : {}), fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
           }};
         }
         if (input.operation === "start_shared_match") {

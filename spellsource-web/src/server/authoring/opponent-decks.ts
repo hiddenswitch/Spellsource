@@ -12,8 +12,10 @@ type Cards = {
   handCardIds: string[];
   deckCardIds: string[];
 };
-type Offer = { host: string; session: string; mode: "assigned" | "choice" | "collection"; decks: Cards[] };
-type Claim = { user: string; deck: Cards };
+type Deck = Cards | {keepSeat: true; name: string};
+export const preparedSession = (projectId: string) => "setup:" + projectId;
+type Offer = { host: string; session: string; mode: "assigned" | "choice" | "collection"; decks: Deck[] };
+type Claim = { user: string; deck: Deck };
 const root = (id: string) => "workshop:opponent:" + id;
 const ttl = 3600;
 async function read<T>(key: string): Promise<T | null> {
@@ -48,12 +50,14 @@ export async function offerDecks(
   const options =
     policy.mode === "collection" ? [] : policy.mode === "choice" ? policy.decks : policy.deck ? [policy.deck] : [];
   const saved = options.some((d) => "deckId" in d) ? await playableDecks(client) : [];
-  const decks = options.map((d) => {
+  const decks: Deck[] = options.map((d) => {
     if (!("deckId" in d)) return d;
     const c = saved.find((c) => c.id === d.deckId);
     if (!c) throw Error("Choose a playable deck from your Collection.");
     return deal(c);
   });
+  if (policy.mode === "assigned" && !policy.deck)
+    decks.push({keepSeat: true, name: "the prepared deck"});
   if (
     (policy.mode !== "collection" && !decks.length) ||
     new Set(options.map((d) => ("deckId" in d ? d.deckId : d.name))).size !== options.length
@@ -97,7 +101,14 @@ export async function selectedDeck(id: string, host: string, session?: string) {
   return (await read<Claim>(key + ":claim"))?.deck;
 }
 
-export async function publishSeat(id: string, host: string, previous: string, ticket: string) {
+export async function publishedSeat(id: string) {
+  return getRequiredRedisClient().get(root(id) + ":published");
+}
+
+export async function publishSeat(id: string, host: string, previous: string, session: string, ticket: string) {
   if (!(await selectedDeck(id, host, previous))) throw Error("No opponent has chosen a deck.");
-  await getRequiredRedisClient().set(root(id) + ":ticket", ticket, "EX", ttl);
+  await getRequiredRedisClient().multi()
+    .set(root(id) + ":ticket", ticket, "EX", ttl)
+    .set(root(id) + ":published", session, "EX", ttl)
+    .exec();
 }

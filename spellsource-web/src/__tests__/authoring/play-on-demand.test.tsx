@@ -17,7 +17,7 @@ const setups: Array<[MatchSetup, string, string]> = [
 test.each(setups)("visiting a saved %j reply starts one authenticated battlefield only on Play", async (setup, api, operation) => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const previousFetch = global.fetch;
-  const success = { ok: true, json: async () => ({ webglAccessToken: "token", session: { playerKey: "seat" } }) };
+  const success = { ok: true, json: async () => ({ resumeToken:"solo-seat", webglAccessToken: "token", session: { playerKey: "seat" } }) };
   const fetcher = jest.fn().mockResolvedValue(success);
   global.fetch = fetcher;
   const container = document.createElement("div");
@@ -28,6 +28,8 @@ test.each(setups)("visiting a saved %j reply starts one authenticated battlefiel
     const play = container.querySelector("button")!;
     await act(async () => { play.click(); play.click(); });
     expect(container.querySelector("canvas")?.dataset.liveArt).toBe(String(operation === "start_match"));
+    expect(container.querySelector('select, [aria-label="Opponent invitation"]')).toBeNull();
+    expect(container.textContent).not.toContain("Invite opponent");
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe(api);
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ ...setup, operation, webgl: true });
@@ -224,7 +226,7 @@ test("match height grip stretches a 700px Workshop chat match to 776px and 920px
 });
 
 
-test("a guest selection starts once and publishes only the replacement seat",async()=>{
+test("an explicit invitation shows the guest link before Play and starts only the selected game",async()=>{
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
   const original=global.fetch;
   const calls:any[]=[];
@@ -234,22 +236,22 @@ test("a guest selection starts once and publishes only the replacement seat",asy
     const receipt=body.opponentLobby?"next":"initial";
     return {ok:true,json:async()=>body.operation==="start_match"?
       {session:{playerKey:receipt},resumeToken:receipt,webglAccessToken:"token"}:
-      body.lobbyId?{ready:true}:{token:"invite",lobbyId:"pending"}};
+      body.operation==="invitation_link"?{token:"invite"}:{ready:true}};
   }) as unknown as typeof fetch;
   const node=document.createElement("div");
   const root=createRoot(node);
   jest.useFakeTimers();
   try {
     await act(async()=>root.render(<MatchReply replyId="choices" setup={{projectId:"p",expectedBaseRevisionId:"r",
-      mode:"BOT",scenario:{},opponentDecks:{mode:"collection"}}}/>));
+      mode:"BOT",scenario:{},invitation:"pending"}}/>));
+    expect(calls).toEqual([{operation:"invitation_link",projectId:"p",lobbyId:"pending"}]);
+    expect(node.querySelector("input")?.value).toBe(location.origin + "/game#opponent=invite");
+    expect(node.querySelector("select")).toBeNull();
     await act(async()=>node.querySelector("button")!.click());
-    await act(async()=>Array.from(node.querySelectorAll("button")).find(b=>b.textContent==="Invite opponent")!.click());
-    expect(calls[1]).toMatchObject({opponentDecks:{mode:"collection"},resumeToken:"initial"});
-    await act(async()=>{jest.advanceTimersByTime(1600);});
-    expect(calls[3]).toMatchObject({operation:"start_match",previousResumeToken:"initial",opponentLobby:"pending"});
-    await act(async()=>{jest.advanceTimersByTime(5000);});
-    expect(calls[4]).toMatchObject({operation:"invite_opponent",lobbyId:"pending",previousResumeToken:"initial",resumeToken:"next"});
-    expect(calls).toHaveLength(5);
+    expect(calls[1]).toMatchObject({operation:"opponent_ready",lobbyId:"pending"});
+    expect(calls[2]).toMatchObject({operation:"start_match",opponentLobby:"pending"});
+    expect(calls[3]).toMatchObject({operation:"invite_opponent",lobbyId:"pending",resumeToken:"next"});
+    expect(calls).toHaveLength(4);
     expect(node.querySelector('canvas[aria-label="next"]')).not.toBeNull();
   } finally {
     await act(async()=>root.unmount());

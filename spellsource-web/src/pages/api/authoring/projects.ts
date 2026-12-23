@@ -1,4 +1,4 @@
-import {selectedDeck} from "../../../server/authoring/opponent-decks";
+import {preparedSession, publishedSeat, selectedDeck} from "../../../server/authoring/opponent-decks";
 import {recordFailure, exposeMatchTrace} from "../../../server/telemetry/tracing";
 import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
 import { matchStart } from "../../../server/authoring/core/match-setup";
@@ -372,11 +372,14 @@ export default async function authoringProjectsHandler(
         const scenario = setup.data.scenario;
         if (body.opponentLobby) {
           const previous = await readMatchReceipt(accessToken,body.previousResumeToken);
-          if (!scenario || !previous?.sessionId || body.fromSnapshotId) return res.status(400).end();
-          const deck = await selectedDeck(body.opponentLobby,userSub,previous.sessionId);
-          if (!deck) return res.status(409).end();
-          const {heroClass,heroCardId,heroPowerCardId,handCardIds,deckCardIds}=deck;
-          scenario.player1 = {...scenario.player1,heroClass,heroCardId,heroPowerCardId,handCardIds,deckCardIds};
+          if (!body.projectId || (body.previousResumeToken && !previous?.sessionId)) return res.status(400).end();
+          const deck = await selectedDeck(body.opponentLobby,userSub,previous?.sessionId ?? preparedSession(body.projectId));
+          if (!deck || await publishedSeat(body.opponentLobby)) return res.status(409).json({error:"This invitation is unavailable."});
+          if (!("keepSeat" in deck)) {
+            if (!scenario || body.fromSnapshotId) return res.status(400).end();
+            const {heroClass,heroCardId,heroPowerCardId,handCardIds,deckCardIds}=deck;
+            scenario.player1 = {...scenario.player1,heroClass,heroCardId,heroPowerCardId,handCardIds,deckCardIds};
+          }
         }
         const matchSession = await gqlClient.startAuthoringMatch({
           projectId: body.projectId!,
