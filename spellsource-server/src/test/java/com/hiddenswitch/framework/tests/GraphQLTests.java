@@ -901,7 +901,15 @@ public class GraphQLTests extends FrameworkTestBase {
 	@Test
 	public void testSocialInviteConsentAndConstructedPair(Vertx vertx, VertxTestContext testContext) {
 		testVirtual(vertx, testContext, () -> {
-			await(startAllWithMatchmaking(vertx));
+			var hosted = Promise.<ServerGameContext>promise();
+			var cluster = new ClusteredGames() {
+				@Override
+				public void registerContext(String gameId, ServerGameContext context) {
+					super.registerContext(gameId, context);
+					hosted.tryComplete(context);
+				}
+			};
+			await(startAllWithMatchmaking(vertx, cluster));
 			var client = graphqlClient(vertx);
 			var alice = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(),"password"));
 			var bob = await(createAccountViaGraphQL(client, UUID.randomUUID()+"@test.com", UUID.randomUUID().toString(),"password"));
@@ -925,25 +933,56 @@ public class GraphQLTests extends FrameworkTestBase {
 			var sockets = vertx.createWebSocketClient();
 			Future<String> first = subscribeForPrivateMatch(sockets, a);
 			Future<String> second = subscribeForPrivateMatch(sockets, b);
-			var visible = await(graphql(client,"{decks{collection{id validationReport{valid}}}}",null,b));
-			String deckId = visible.getJsonObject("data").getJsonArray("decks").stream()
+			var visible = await(graphql(client,"{decks{collection{id name format heroClass inventory{cardId count} validationReport{valid}}}}",null,b));
+			var starters = visible.getJsonObject("data").getJsonArray("decks").stream()
 					.map(JsonObject.class::cast).map(node -> node.getJsonObject("collection"))
 					.filter(deck -> deck.getJsonObject("validationReport").getBoolean("valid"))
-					.findFirst().orElseThrow().getString("id");
+					.toList();
+			var red = starters.getFirst();
+			var blue = starters.stream().filter(item -> !item.getString("heroClass").equals(red.getString("heroClass"))).findFirst().orElseThrow();
+			var expected = new java.util.HashMap<String, JsonObject>();
+			for (var owner : List.of(alice, bob)) {
+				var source = owner == alice ? red : blue;
+				var cardIds = source.getJsonArray("inventory").stream().map(JsonObject.class::cast)
+						.map(card -> card.getString("cardId")).sorted().toList();
+				assertEquals(30, cardIds.size());
+				var input = new JsonObject().put("name","Invitation test " + source.getString("name"))
+						.put("format",source.getString("format")).put("heroClass",source.getString("heroClass"))
+						.put("cardIds",new JsonArray(cardIds));
+				var created = await(graphql(client,"mutation($i:DecksPutInput!){createDeck(input:$i){deckId}}",
+						new JsonObject().put("i",input),extractToken(owner)));
+				assertNull(created.getValue("errors"),created::encode);
+				expected.put(owner.getJsonObject("userEntity").getString("id"),
+						input.put("id",created.getJsonObject("data").getJsonObject("createDeck").getString("deckId")));
+			}
+			var hostDeckId = expected.get(alice.getJsonObject("userEntity").getString("id")).getString("id");
+			var guestDeckId = expected.get(bobId).getString("id");
 			String incomplete = await(graphql(client, "mutation { createDeck(input:{name:\"Incomplete\",heroClass:\"ANY\",format:\"Spellsource\",cardIds:[]}){deckId} }", null,a))
 					.getJsonObject("data").getJsonObject("createDeck").getString("deckId");
 			assertNotNull(await(graphql(client,send,new JsonObject().put("i",new JsonObject().put("deckId",incomplete)),a)).getValue("errors"));
 
-			reply = await(graphql(client,send,new JsonObject().put("i",new JsonObject().put("deckId",deckId)),a));
+			reply = await(graphql(client,send,new JsonObject().put("i",new JsonObject().put("deckId",hostDeckId)),a));
 			assertNull(reply.getValue("errors"),reply::encode);
 			var challenge = reply.getJsonObject("data").getJsonObject("sendInvite").getJsonObject("invite");
-			args=new JsonObject().put("i",new JsonObject().put("inviteId",challenge.getString("id")).put("deckId",deckId));
+			args=new JsonObject().put("i",new JsonObject().put("inviteId",challenge.getString("id")).put("deckId",guestDeckId));
 			var accepted=await(graphql(client,accept,args,b));
 			assertNull(accepted.getValue("errors"),accepted::encode);
 			assertEquals("ACCEPTED",accepted.getJsonObject("data").getJsonObject("acceptInvite").getJsonObject("invite").getString("status"));
 			assertNull(await(graphql(client,accept,args,b)).getValue("errors"),"accept is idempotent");
 			var game = await(first.timeout(30,TimeUnit.SECONDS));
 			assertEquals(game,await(second.timeout(30,TimeUnit.SECONDS)));
+			var context = await(hosted.future().timeout(30, TimeUnit.SECONDS));
+			assertEquals(2, context.getPlayerConfigurations().size());
+			for (var configuration : context.getPlayerConfigurations()) {
+				var selection = expected.remove(configuration.getUserId());
+				assertNotNull(selection);
+				var actual = (net.demilich.metastone.game.decks.GameDeck) configuration.getDeck();
+				assertEquals(selection.getString("id"), actual.getDeckId());
+				assertEquals(selection.getString("heroClass"), actual.getHeroClass());
+				assertEquals(selection.getJsonArray("cardIds").getList(),
+						actual.getCards().stream().map(card -> card.getCardId()).sorted().toList());
+			}
+			assertTrue(expected.isEmpty());
 			await(sockets.close());
 		});
 	}
@@ -1006,10 +1045,14 @@ public class GraphQLTests extends FrameworkTestBase {
 	 * Start all services needed for a full game: Gateway, GraphQL, Matchmaking, ClusteredGames.
 	 */
 	protected Future<Void> startAllWithMatchmaking(Vertx vertx) {
+		return startAllWithMatchmaking(vertx, new ClusteredGames());
+	}
+
+	private Future<Void> startAllWithMatchmaking(Vertx vertx, ClusteredGames cluster) {
 		return startGateway(vertx)
 				.compose(v -> startGraphQL(vertx))
 				.compose(v -> vertx.deployVerticle(Matchmaking.class, new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD).setInstances(1)))
-				.compose(v -> vertx.deployVerticle(ClusteredGames.class, new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD).setInstances(1)))
+				.compose(v -> vertx.deployVerticle(cluster, new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD).setInstances(1)))
 				.mapEmpty();
 	}
 

@@ -403,6 +403,38 @@ function MatchHeightGrip({slot}: {slot: {readonly current: HTMLDivElement | null
   </button>;
 }
 
+function InviteOpponent({receipt}: {receipt: string}) {
+  const [state, setState] = useState<"idle" | "creating" | "error" | "copied">("idle");
+  const [link, setLink] = useState("");
+  async function invite() {
+    setState("creating");
+    try {
+      let url = link;
+      if (!url) {
+        const result = await fetch("/api/authoring/share-play", {method: "POST",
+          headers: {"Content-Type":"application/json"}, body: JSON.stringify({operation:"invite_opponent", resumeToken:receipt})});
+        if (!result.ok) { setState("error"); return; }
+        const {token} = await result.json();
+        url = location.origin + "/game#opponent=" + encodeURIComponent(token);
+        setLink(url);
+      }
+      try { await navigator.clipboard.writeText(url); setState("copied"); }
+      catch { setState("idle"); }
+    } catch (cause) {
+      reportClientFailure("match.request", cause, {action:"invite_opponent"});
+      setState("error");
+    }
+  }
+  return <>
+    <button type="button" disabled={state === "creating"} onClick={invite}
+      title="Pause the bot and share the opponent’s seat, including unpublished cards, for one hour">
+      {state === "creating" ? "Creating link…" : state === "copied" ? "Link copied" : link ? "Copy link" : "Invite opponent"}
+    </button>
+    {link && <input readOnly aria-label="Opponent invitation link" value={link} onFocus={e => e.target.select()}/>}
+    {state === "error" && <span role="alert">Could not invite a player. Check that the seat is free.</span>}
+  </>;
+}
+
 function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(setup), restored}: MatchReplyProps) {
   const {keyFor, seat, pending, error, request, receipt, register} = useContext(MatchPlayerContext)!;
   const identity = replyId ?? JSON.stringify(setup);
@@ -448,6 +480,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       {effect && setup.cardKey && setup.primaryTexture &&
         <BespritedArtwork card={setup.cardKey} texture={setup.primaryTexture.name}
           src={"data:image/png;base64," + setup.primaryTexture.base64Png}/>}
+      {active && token && (!setup.kind || setup.kind === "draft") && <InviteOpponent key={seat?.attempt} receipt={token}/>}
       {(active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
         onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>}
     </div>}

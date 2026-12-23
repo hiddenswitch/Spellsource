@@ -1084,6 +1084,8 @@ type Mutation {
 
     # authoring workspace gameplay, snapshots & art generation
     startAuthoringMatch(input: StartAuthoringMatchInput!): AuthoringMatchConnection!
+    inviteAuthoringOpponent(sessionId: String!): String!
+    joinAuthoringOpponent(ticket: String!): AuthoringMatchConnection!
     startSharedSnapshotMatch(token: String!): AuthoringMatchConnection!
     startSharedAuthoringMatch(projectId: String, cardKey: String!): AuthoringMatchConnection!
     retireAuthoringMatch(sessionId: String!, playerSecret: String!): Boolean!

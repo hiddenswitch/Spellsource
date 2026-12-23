@@ -553,6 +553,19 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 	}
 
 	@Override
+	public Future<String> inviteAuthoringOpponent(String sessionId) {
+		return AuthoringMatchManager.inviteOpponent(Accounts.userId(), sessionId);
+	}
+
+	@Override
+	public Future<AuthoringMatchConnection> joinAuthoringOpponent(String ticket) {
+		var user = Accounts.userId();
+		if (user == null) return Future.failedFuture("A play session is required.");
+		return AuthoringMatchManager.requireAvailableWorkshopTransport(user, ticket)
+				.compose(v -> AuthoringMatchManager.joinOpponent(user, ticket));
+	}
+
+	@Override
 	public Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token) {
 		var user = Accounts.userId();
 		return AuthoringMatchManager.requireAvailableWorkshopTransport(user)

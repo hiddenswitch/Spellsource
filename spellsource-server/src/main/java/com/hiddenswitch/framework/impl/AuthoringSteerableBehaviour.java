@@ -98,6 +98,20 @@ public final class AuthoringSteerableBehaviour implements Behaviour {
 		}
 	}
 
+	/** Unlike a steering command a network action must never be queued for a later turn. */
+	public boolean deliverAction(int index) {
+		CompletableFuture<Integer> current;
+		lock.lock();
+		try {
+			if (closed || stepPermit == null || stepPermit.isDone() || index < 0 || index >= pendingActions.size()) return false;
+			current = stepPermit;
+			stepPermit = null;
+		} finally {
+			lock.unlock();
+		}
+		return current.complete(index);
+	}
+
 	public boolean advanceSingleStep() {
 		CompletableFuture<Integer> toRelease = null;
 		lock.lock();

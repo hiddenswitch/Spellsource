@@ -111,7 +111,9 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 				configuration.setPlayerAttributes(playerAttributes);
 
 				scope.fork(() -> {
-					var deckCollection = await(Legacy.getDeck(matchCatalogue, deckId, userId));
+					var deckCollection = await(request.isInvitation()
+							? Legacy.loadConstructedDeck(Environment.sqlClient(), matchCatalogue, userId, deckId)
+							: Legacy.getDeck(matchCatalogue, deckId, userId));
 					configuration.setDeck(ModelConversions.getGameDeck(userId, deckCollection, matchCatalogue));
 					deckCollection.getCollection().getPlayerEntityAttributesList().forEach(t -> playerAttributes.put(Attribute.valueOf(t.getAttribute().name()), t.getStringValue()));
 					return null;

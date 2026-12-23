@@ -157,7 +157,8 @@
 .startMatch svg { flex: none; }
 .matchReply button { color: var(--text-light); background: #303030; border: 1px solid #757575; border-radius: 6px; padding: 4px 8px; line-height: 1.3; font-size: 13px; }
 .matchReply button:hover:enabled { background: #414141; }
-.matchActions { display: flex; gap: 4px; margin-top: 4px; }
+.matchActions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.matchActions input { min-width: 0; max-width: 16rem; padding: 4px 6px; color: white; background: #242039; border: 1px solid #78728e; }
 .matchActions button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; padding: 6px; }
 .matchFrame { position: relative; }
 .matchFrame button.matchGrip {

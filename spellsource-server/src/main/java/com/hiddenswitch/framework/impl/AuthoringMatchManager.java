@@ -260,6 +260,52 @@ public final class AuthoringMatchManager {
 				});
 	}
 
+	// A room ID identifies a constructed challenge. A Workshop ticket is a separate,
+	// single-claim capability for player 1 of an already prepared, private game.
+	public static Future<String> inviteOpponent(String user, String sessionId) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		if (session == null || !session.ownerSub.equals(user) || !session.ownerSub.equals(session.webglSeat))
+			return Future.failedFuture("Open your own playtest to invite an opponent.");
+		synchronized (WEBGL_SEATS) {
+			if (session.closed.get() || session.gameLoopFinished.isDone() || session.concessionRequested
+					|| session.opponentUser != null || session.vertx == null || !session.isSelected())
+				return Future.failedFuture("This match cannot accept another player.");
+			session.opponentBehaviour.setMode(AuthoringOpponentMode.PAUSE_ON_TURN, null);
+			session.joinTicket = sessionId + "." + UUID.randomUUID();
+			session.renewChallenge();
+			return Future.succeededFuture(session.joinTicket);
+		}
+	}
+
+	public static Future<AuthoringMatchConnection> joinOpponent(String user, String ticket) {
+		if (user == null || ticket == null || ticket.length() != 73) return Future.failedFuture("Invitation unavailable.");
+		var session = SESSIONS_BY_ID.get(ticket.substring(0, 36));
+		synchronized (WEBGL_SEATS) {
+			if (session == null || !ticket.equals(session.joinTicket) || user.equals(session.ownerSub)
+					|| session.closed.get() || session.concessionRequested || session.gameLoopFinished.isDone()
+					|| session.challengeDeadline <= System.currentTimeMillis()
+					|| (session.opponentUser != null && !user.equals(session.opponentUser)))
+				return Future.failedFuture("Invitation unavailable.");
+			if (session.opponentUser == null) {
+				if (WEBGL_SEATS.containsKey(user)) return Future.failedFuture("Finish the current playtest before joining.");
+				var seat = new WebglSeat(session.vertx, user);
+				seat.active = session;
+				WEBGL_SEATS.put(user, seat);
+				session.opponentUser = user;
+				var client = new UnityClientBehaviour(session.context, user, 1, frame -> session.publishOpponent(frame.build()));
+				session.opponentMessages = client.messages();
+				session.context.getClients().add(client);
+				session.renewChallenge();
+			}
+			// Never return the owner's connection payload, hand, action menu or credentials.
+			return Future.succeededFuture(new AuthoringMatchConnection.Builder()
+					.setSessionId(session.sessionId).setGameId(session.gameId)
+					.setPlayerKey("authoring-opponent-" + session.sessionId).setPlayerSecret(session.opponentSecret)
+					.setActiveRevisionId(session.activeRevisionId).setTurnNumber(session.context.getTurn())
+					.setActivePlayerId(session.context.getActivePlayerId()).build());
+		}
+	}
+
 	public static Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token, @Nullable String callerUserId) {
 		return runMatchSetup(() -> {
 			var rows = Async.await(Environment.sqlClient().preparedQuery("""
@@ -446,7 +492,7 @@ public final class AuthoringMatchManager {
 	// never clone the running simulation or serialize its action/history graph.
 	public static boolean isSeatActive(String user, String sessionId, String gameId) {
 		var session = SESSIONS_BY_ID.get(sessionId);
-		return session != null && user.equals(session.webglSeat) && gameId.equals(session.gameId)
+		return session != null && (user.equals(session.webglSeat) || user.equals(session.opponentUser)) && gameId.equals(session.gameId)
 				&& !session.closed.get() && !session.concessionRequested && !session.gameLoopFinished.isDone();
 	}
 
@@ -1581,6 +1627,32 @@ public final class AuthoringMatchManager {
 		final AuthoringSteerableBehaviour opponentBehaviour;
 		final AtomicBoolean closed = new AtomicBoolean(false);
 		private volatile boolean concessionRequested;
+		private int concedingPlayer;
+		private volatile String opponentUser;
+		private final String opponentSecret = UUID.randomUUID().toString();
+		private volatile String joinTicket;
+		private volatile long challengeDeadline;
+		private long challengeTimer = -1;
+		private volatile String opponentReply;
+		private volatile UnityGameMessages opponentMessages;
+
+		private synchronized void renewChallenge() {
+			if (joinTicket == null || closed.get()) return;
+			if (challengeTimer >= 0) vertx.cancelTimer(challengeTimer);
+			long hour = TimeUnit.HOURS.toMillis(1);
+			challengeDeadline = System.currentTimeMillis() + hour;
+			challengeTimer = vertx.setTimer(hour, timer -> {
+				synchronized (this) {
+					if (challengeTimer != timer || closed.get()) return;
+					if (opponentUser == null) {
+						joinTicket = null;
+						if (mode == AuthoringMatchMode.BOT) opponentBehaviour.setMode(AuthoringOpponentMode.AI_AUTO, null);
+						return;
+					}
+					requestConcession(context.getActivePlayerId());
+				}
+			});
+		}
 		private volatile boolean boardEdited;
 		private final CompletableFuture<Void> gameLoopFinished = new CompletableFuture<>();
 		final UnityGameMessages messages;
@@ -1673,7 +1745,7 @@ public final class AuthoringMatchManager {
 					// Closing a behaviour wakes its parked action.
 				}
 				if (concessionRequested && !closed.get() && !context.updateAndGetGameOver()) {
-					context.concede(0);
+					context.concede(concedingPlayer);
 					context.applyPendingConcede();
 				}
 				onParkedAtActionBoundary();
@@ -1699,8 +1771,11 @@ public final class AuthoringMatchManager {
 			}
 		}
 
-		private synchronized void requestConcession() {
+		private void requestConcession() { requestConcession(0); }
+
+		private synchronized void requestConcession(int player) {
 			if (closed.get() || concessionRequested) return;
+			concedingPlayer = player;
 			concessionRequested = true;
 			// Release a parked action. The game thread records and publishes the outcome
 			// before retiring its transport, including when the bot was taking its turn.
@@ -1742,6 +1817,7 @@ public final class AuthoringMatchManager {
 				quiescentSignal.complete(null);
 				throw new IllegalStateException("Not currently awaiting a Player 0 action (activePlayerId=" + context.getActivePlayerId() + ")");
 			}
+			renewChallenge();
 			awaitQuiescent(10_000L);
 		}
 
@@ -1759,6 +1835,9 @@ public final class AuthoringMatchManager {
 		}
 
 		AuthoringMatchSteerResult steer(SteerAuthoringMatchInput input) {
+			if (joinTicket != null && (input.getCommand() == null || "SET_OPPONENT_MODE".equals(input.getCommand().name())
+					|| "ADVANCE_BOT_STEP".equals(input.getCommand().name())))
+				throw new IllegalStateException("The invited player controls the opponent.");
 			String summary;
 			switch (input.getCommand()) {
 				case DRAW_OR_INJECT_CARD -> {
@@ -2090,7 +2169,42 @@ public final class AuthoringMatchManager {
 			parkedExpiry = -1;
 		}
 
-		private void handleClientMessage(Spellsource.ClientToServerMessage message) {
+		private void publishOpponent(Spellsource.ServerToClientMessage frame) {
+			var seat = WEBGL_SEATS.get(opponentUser);
+			if (seat == null) return;
+			synchronized (seat) {
+				if (closed.get() || seat.active != this) return;
+				if (frame.getMessageType() == MessageType.ON_REQUEST_ACTION) opponentReply = frame.getId();
+				seat.writer.write(frame);
+			}
+		}
+
+		private void handleOpponentMessage(Spellsource.ClientToServerMessage message) {
+			switch (message.getMessageType()) {
+				case PINGPONG -> publishOpponent(Spellsource.ServerToClientMessage.newBuilder()
+						.setMessageType(MessageType.PINGPONG).setLocalPlayerId(1).setId(message.getRepliesTo()).build());
+				case UPDATE_ACTION -> {
+					var seat = WEBGL_SEATS.get(opponentUser);
+					if (seat == null) return;
+					synchronized (seat) {
+						if (seat.active != this || !message.getRepliesTo().equals(opponentReply)) return;
+						if (opponentBehaviour.deliverAction(message.getActionIndex())) {
+							opponentReply = null;
+							renewChallenge();
+						}
+					}
+				}
+				case CONCEDE -> requestConcession(1);
+				default -> { }
+			}
+		}
+
+		private void handleClientMessage(String user, Spellsource.ClientToServerMessage message) {
+			if (user.equals(opponentUser)) {
+				if (!closed.get()) handleOpponentMessage(message);
+				return;
+			}
+			if (!user.equals(webglSeat)) return;
 			if (closed.get()) {
 				return;
 			}
@@ -2113,7 +2227,7 @@ public final class AuthoringMatchManager {
 								|| message.getActionIndex() < 0 || message.getActionIndex() >= player0Behaviour.getPendingActions().size()) return;
 						pendingReply = null;
 						resetQuiescent();
-						player0Behaviour.deliverAction(message.getActionIndex());
+						if (player0Behaviour.deliverAction(message.getActionIndex())) renewChallenge();
 					}
 				}
 				case CONCEDE -> requestConcession();
@@ -2123,11 +2237,23 @@ public final class AuthoringMatchManager {
 		}
 
 		private void pushClientStateAndActionsIfParked() {
-			if (!isSelected()) {
-				return;
-			}
+			pushClientStateAndActionsIfParked(false);
+		}
+
+		private void pushClientStateAndActionsIfParked(boolean opponentOnly) {
+			var guest = opponentMessages;
+			if (!isSelected() && guest == null) return;
 			withSnapshotContext(() -> {
 				var stateCopy = context.getGameStateCopy();
+				if (guest != null) {
+					if (context.updateAndGetGameOver()) guest.onGameOver(stateCopy, context.getWinner());
+					else {
+						guest.onUpdate(stateCopy);
+						if (context.getActivePlayerId() == 1 && opponentBehaviour.isPausedWaitingForStep())
+							guest.onRequestAction(sessionId + ":" + callbackSeq.getAndIncrement(), stateCopy, opponentBehaviour.getPendingActions());
+					}
+				}
+				if (opponentOnly || !isSelected()) return null;
 				if (context.updateAndGetGameOver()) {
 					messages.onGameOver(stateCopy, context.getWinner());
 					return null;
@@ -2147,6 +2273,11 @@ public final class AuthoringMatchManager {
 				SESSIONS_BY_GAME_ID.remove(gameId, this);
 				SESSIONS_BY_ID.remove(sessionId, this);
 				if (isSelected()) WEBGL_SEATS.remove(webglSeat).close();
+				if (challengeTimer >= 0) vertx.cancelTimer(challengeTimer);
+				if (opponentUser != null) {
+					var guest = WEBGL_SEATS.get(opponentUser);
+					if (guest != null && guest.active == this && WEBGL_SEATS.remove(opponentUser, guest)) guest.close();
+				}
 				cancelParkedExpiry();
 			}
 			player0Behaviour.close();
@@ -2169,7 +2300,7 @@ public final class AuthoringMatchManager {
 			writer = bus.publisher(Games.getMessagesFromServerAddress(user));
 			client = bus.consumer(Games.getMessagesFromClientAddress(user), msg -> {
 				var session = active;
-				if (session != null) session.handleClientMessage(msg.body());
+				if (session != null) session.handleClientMessage(user, msg.body());
 			});
 			inGame = bus.consumer(Games.ADDRESS_IS_IN_GAME + user, msg -> {
 				var session = active;
@@ -2178,7 +2309,7 @@ public final class AuthoringMatchManager {
 			concede = bus.consumer(Games.ADDRESS_CONCEDE_GAME + user, msg -> {
 				var session = active;
 				if (session == null) { msg.reply(false); return; }
-				session.requestConcession();
+				session.requestConcession(user.equals(session.opponentUser) ? 1 : 0);
 				session.gameLoopFinished.whenComplete((v, error) -> {
 					if (error != null) msg.fail(500, "Could not record concession");
 					else {
@@ -2199,7 +2330,18 @@ public final class AuthoringMatchManager {
 	}
 
 	public static Future<Void> requireAvailableWorkshopTransport(@Nullable String user) {
-		if (user == null || WEBGL_SEATS.containsKey(user)) return Future.succeededFuture();
+		return requireAvailableWorkshopTransport(user, null);
+	}
+
+	static Future<Void> requireAvailableWorkshopTransport(@Nullable String user, @Nullable String ticket) {
+		if (user == null) return Future.succeededFuture();
+		var seat = WEBGL_SEATS.get(user);
+		if (seat != null) {
+			var active = seat.active;
+			if (active != null && user.equals(active.opponentUser) && !java.util.Objects.equals(active.joinTicket, ticket))
+				return Future.failedFuture("Finish the invited match before opening a new playtest.");
+			return Future.succeededFuture();
+		}
 		return Games.getGameId(user).compose(current -> current == null ? Future.succeededFuture()
 				: Future.failedFuture("Finish the current constructed match before opening a Workshop match."));
 	}
@@ -2207,6 +2349,16 @@ public final class AuthoringMatchManager {
 	public static Future<Void> connectSeat(String user, String key, String secret) {
 		var id = key.length() >= 36 ? key.substring(key.length() - 36) : "";
 		var session = SESSIONS_BY_ID.get(id);
+		if (session != null && user.equals(session.opponentUser) && key.equals("authoring-opponent-" + id)
+				&& session.opponentSecret.equals(secret)) {
+			return Environment.executeBlocking(() -> {
+				if (session.closed.get() || session.gameLoopFinished.isDone() || session.opponentMessages == null)
+					throw new IllegalStateException("Saved match has ended.");
+				session.opponentMessages.onConnectionStarted();
+				session.pushClientStateAndActionsIfParked(true);
+				return null;
+			});
+		}
 		if (session == null || !user.equals(session.webglSeat) || !session.playerKey.equals(key)
 				|| !session.playerSecret.equals(secret)) return Future.failedFuture("Saved match seat is unavailable.");
 		return requireAvailableWorkshopTransport(user).compose(ignored -> {

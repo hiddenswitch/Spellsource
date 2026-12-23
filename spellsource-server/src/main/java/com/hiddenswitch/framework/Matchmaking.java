@@ -427,7 +427,7 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 						.execute(Tuple.of(Long.parseLong(gameId), thisGameTickets[0].getTicketId()))).iterator().hasNext();
 				if (!archived) {
 					forEachParallel(List.of(thisGameTickets), ticket -> {
-						var notification = Matchmaking.notifyGameReady(ticket.getUserId(), gameId, botOpponent);
+						var notification = Matchmaking.notifyGameReady(ticket.getUserId(), gameId, botOpponent || isInvitation(configuration));
 						// A private seat can reconnect through IsInMatch. Losing the
 						// notification must not concede the game for both players.
 						await(isInvitation(configuration) ? notification.otherwiseEmpty() : notification);

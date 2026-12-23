@@ -209,6 +209,63 @@ public class AuthoringWorkspaceTests {
 	// ─── 2. AuthoringMatchManager 3-Tier Snapshot Compatibility & Steering ────
 
 	@Test
+	void liveOpponentGetsOnlyTheSecondSeatOfTheUnpublishedGame() throws Exception {
+		var owner = "invite-host";
+		var user = "invite-guest";
+		var project = "invite-draft";
+		String cardId = "spell_only_in_this_revision";
+		var spell = buildDamageSpellCard(cardId, "Unpublished spark", 1, 1);
+		AuthoringMatchManager.registerRevisionForTesting(project, "revision", owner, Map.of(cardId, spell), null, true);
+		var player = new AuthoringPlayerScenarioInput.Builder().setHeroClass(HeroClass.RED)
+				.setMana(3).setMaxMana(3).setHandCardIds(List.of(cardId)).setDeckCardIds(List.of(cardId, cardId)).build();
+		var input = new StartAuthoringMatchInput.Builder().setProjectId(project).setRevisionId("revision")
+				.setMode(AuthoringMatchMode.BOT)
+				.setScenario(new ScenarioInput.Builder().setPlayer0(player).setPlayer1(player).setSeed(17L).build()).build();
+		var host = runOnVertx(() -> AuthoringMatchManager.startAuthoringMatch(owner, input, null));
+		var id = host.getSessionId();
+		assertTrue(AuthoringMatchManager.inviteOpponent(user, id).failed());
+		var ticket = runOnVertx(() -> AuthoringMatchManager.inviteOpponent(owner, id));
+		assertTrue(AuthoringMatchManager.joinOpponent(owner, ticket).failed());
+		var guest = runOnVertx(() -> AuthoringMatchManager.joinOpponent(user, ticket));
+		assertEquals(host.getGameId(), guest.getGameId());
+		assertNotEquals(host.getPlayerSecret(), guest.getPlayerSecret());
+		assertNull(guest.getGameState(), "do not return the host view in the join response");
+		assertTrue(AuthoringMatchManager.joinOpponent("different-guest", ticket).failed());
+		assertTrue(AuthoringMatchManager.connectSeat(user, host.getPlayerKey(), host.getPlayerSecret()).failed());
+		assertEquals(guest.getPlayerSecret(), runOnVertx(() -> AuthoringMatchManager.joinOpponent(user,ticket)).getPlayerSecret());
+		var frames = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
+		var stream = runOnVertx(() -> {
+			CodecRegistration.register(Spellsource.ClientToServerMessage.getDefaultInstance());
+			CodecRegistration.register(Spellsource.ServerToClientMessage.getDefaultInstance());
+			var c = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(Games.getMessagesFromServerAddress(user),
+					msg -> { if (msg.body().hasActions()) frames.add(msg.body()); });
+			return c.completion().map(c);
+		});
+		try {
+			runOnVertx(() -> AuthoringMatchManager.connectSeat(user, guest.getPlayerKey(), guest.getPlayerSecret()));
+			var actions = AuthoringMatchManager.getValidPlayerActions(owner, id);
+			var end = actions.stream().filter(a -> a.getActionType() == ActionType.END_TURN).findFirst().orElseThrow();
+			AuthoringMatchManager.performPlayerAction(owner, id, actions.indexOf(end));
+			var frame = frames.poll(5,TimeUnit.SECONDS);
+			assertNotNull(frame);
+			assertEquals(1, frame.getLocalPlayerId());
+			assertTrue(frame.getGameState().toString().contains(cardId));
+			var endTurn = frame.getActions().getAllList().stream().filter(action -> action.getActionType() == ActionType.END_TURN)
+					.findFirst().orElseThrow();
+			runOnVertx(() -> GraphQLGameBridge.sendClientMessage(user, Spellsource.ClientToServerMessage.newBuilder()
+					.setMessageType(Spellsource.MessageTypeMessage.MessageType.UPDATE_ACTION)
+					.setActionIndex(endTurn.getAction()).setRepliesTo(frame.getId()).build()));
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+			while (AuthoringMatchManager.getValidPlayerActions(owner, id).isEmpty() && System.nanoTime() < deadline)
+				Thread.sleep(10);
+			assertFalse(AuthoringMatchManager.getValidPlayerActions(owner, id).isEmpty());
+		} finally {
+			runOnVertx(stream::unregister);
+			AuthoringMatchManager.clearInMemoryStateForTesting();
+		}
+	}
+
+	@Test
 	void failedSimulationReleasesSeatWithoutPublishingAParkedTurn() throws Exception {
 		var owner = "failed-simulation-owner";
 		var project = "failed-simulation-project";
