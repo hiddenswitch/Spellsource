@@ -245,14 +245,18 @@ public class Client {
 				.map(f -> f.resultAt(1));
 	}
 
+	/** Embedded server test clients use the same collection query as GraphQL. */
+	public Future<com.hiddenswitch.spellsource.rpc.Spellsource.DecksGetAllResponse> decks() {
+		return Legacy.getAllDecks(com.hiddenswitch.framework.impl.SqlCachedCardCatalogue.forVertx(), userEntity.getId());
+	}
+
 	public Future<MatchmakingQueuePutResponse> matchmake(String queueId) {
 		return matchmake(matchmaking(), queueId);
 	}
 
 	public Future<MatchmakingQueuePutResponse> matchmake(VertxMatchmakingGrpcClient matchmaking, String queueId) {
 		var random = new Random();
-		return legacy()
-				.decksGetAll(Empty.getDefaultInstance())
+		return decks()
 				.compose(decks -> {
 					var index = random.nextInt(0, decks.getDecksCount());
 					return matchmake(matchmaking, queueId, decks.getDecks(index).getCollection().getId());

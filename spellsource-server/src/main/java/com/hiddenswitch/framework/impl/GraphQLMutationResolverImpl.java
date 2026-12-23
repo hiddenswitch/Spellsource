@@ -3,7 +3,6 @@ package com.hiddenswitch.framework.impl;
 import com.hiddenswitch.framework.Accounts;
 import com.hiddenswitch.framework.Environment;
 import com.hiddenswitch.framework.Games;
-import com.hiddenswitch.framework.Legacy;
 import com.hiddenswitch.framework.graphql.*;
 import com.hiddenswitch.spellsource.rpc.Spellsource;
 import com.hiddenswitch.framework.schema.keycloak.tables.daos.UserEntityDao;
@@ -143,20 +142,20 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 
 		DeckCreateRequest createRequest;
 		if (input.getDeckList() != null && !input.getDeckList().isEmpty()) {
-			createRequest = DeckCreateRequest.fromDeckList(input.getDeckList());
+			createRequest = DeckCreateRequest.fromDeckList(input.getDeckList(), cardCatalogue);
 		} else {
 			createRequest = new DeckCreateRequest()
 					.withName(input.getName())
-					.withFormat(input.getFormat() != null ? input.getFormat() : "")
+					.withFormat(input.getFormat() != null && !input.getFormat().isBlank() ? input.getFormat() : "Spellsource")
 					.withCardIds(input.getCardIds() != null ? input.getCardIds() : List.of())
 					.withHeroClass(input.getHeroClass());
 		}
 
-		return Legacy.createDeck(cardCatalogue, userId, createRequest)
+		return DeckMutations.create(cardCatalogue, userId, createRequest)
 				.map(proto -> {
 					var coll = proto.getCollection();
 					return new DecksPutResponse.Builder()
-							.setDeckId(proto.getDeckId())
+							.setDeckId(coll.getId())
 							.setCollection(GraphQLGameBridge.protoToGraphqlCollection(coll))
 							.build();
 				});
@@ -172,186 +171,22 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 			return Future.failedFuture("card catalogue not initialized");
 		}
 
-		// Build the proto DecksUpdateCommand from the GraphQL input
-		var updateBuilder = com.hiddenswitch.spellsource.rpc.Spellsource.DecksUpdateCommand.newBuilder();
-
-		if (input.getPullAllCardIds() != null) {
-			updateBuilder.addAllPullAllCardIds(input.getPullAllCardIds());
-		}
-		if (input.getPushCardIds() != null) {
-			updateBuilder.setPushCardIds(com.hiddenswitch.spellsource.rpc.Spellsource.DecksUpdateCommand.PushCardIdsMessage.newBuilder()
-					.addAllEach(input.getPushCardIds()));
-		}
-		if (input.getSetHeroClass() != null) {
-			updateBuilder.setSetHeroClass(input.getSetHeroClass());
-		}
-		if (input.getSetName() != null) {
-			updateBuilder.setSetName(input.getSetName());
-		}
-		if (input.getSetPlayerEntityAttribute() != null) {
-			updateBuilder.setSetPlayerEntityAttribute(
-					com.hiddenswitch.spellsource.rpc.Spellsource.DecksUpdateCommand.SetPlayerEntityAttributeMessage.newBuilder()
-							.setAttribute(com.hiddenswitch.spellsource.rpc.Spellsource.PlayerEntityAttributesMessage.PlayerEntityAttributes.valueOf(input.getSetPlayerEntityAttribute().getAttribute().name()))
-							.setStringValue(input.getSetPlayerEntityAttribute().getStringValue()));
-		}
-		if (input.getUnsetPlayerEntityAttribute() != null) {
-			updateBuilder.setUnsetPlayerEntityAttribute(input.getUnsetPlayerEntityAttribute());
-		}
-
-		var protoRequest = com.hiddenswitch.spellsource.rpc.Spellsource.DecksUpdateRequest.newBuilder()
-				.setDeckId(input.getDeckId())
-				.setUpdateCommand(updateBuilder)
-				.build();
-
-		// Reuse the same logic as Legacy.decksUpdate but without the gRPC request wrapper.
-		// For now, delegate to the static methods.
-		return withExecutor(queryExecutor -> {
-			var deckId = input.getDeckId();
-			var updateCommand = protoRequest.getUpdateCommand();
-			var futs = new java.util.ArrayList<Future<?>>();
-
-			return queryExecutor.findOneRow(dsl -> dsl
-							.select(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.ID)
-							.from(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS)
-							.where(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.ID.eq(deckId)
-									.and(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.CREATED_BY.eq(userId)))
-							.limit(1))
-					.compose(row -> {
-						if (row == null) {
-							return Future.failedFuture("not authorized to edit this deck");
-						}
-
-						if (updateCommand.hasSetPlayerEntityAttribute() || !updateCommand.getUnsetPlayerEntityAttribute().isEmpty()) {
-							futs.add(queryExecutor.execute(dsl -> Legacy.deckAttributeUpdate(dsl, deckId, updateCommand)));
-						}
-
-						if (updateCommand.hasPushCardIds()) {
-							futs.add(queryExecutor.execute(dsl -> {
-								var insert = dsl.insertInto(com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK,
-										com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK.DECK_ID,
-										com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK.CARD_ID);
-								for (var cardId : updateCommand.getPushCardIds().getEachList()) {
-									insert.values(deckId, cardId);
-								}
-								return insert;
-							}));
-						}
-
-						if (updateCommand.getPullAllCardIdsCount() > 0) {
-							futs.addAll(updateCommand.getPullAllCardIdsList().stream()
-									.collect(java.util.stream.Collectors.groupingBy(java.util.function.Function.identity(), java.util.stream.Collectors.counting()))
-									.entrySet().stream()
-									.map(entry -> queryExecutor.execute(dsl ->
-											dsl.deleteFrom(com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK)
-													.where(com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK.DECK_ID.eq(deckId)
-															.and(com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK.CARD_ID.eq(entry.getKey())))
-													.limit(entry.getValue().intValue())))
-									.toList());
-						}
-
-						var setsHeroClass = !updateCommand.getSetHeroClass().isEmpty();
-						var setsName = !updateCommand.getSetName().isEmpty();
-						if (setsHeroClass || setsName) {
-							futs.add(queryExecutor.execute(dsl -> {
-								var update = (org.jooq.UpdateSetStep<com.hiddenswitch.framework.schema.spellsource.tables.records.DecksRecord>) dsl.update(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS);
-								if (setsHeroClass) {
-									update = update.set(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.HERO_CLASS, updateCommand.getSetHeroClass());
-								}
-								if (setsName) {
-									update = update.set(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.NAME, updateCommand.getSetName());
-								}
-								update = update.set(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.LAST_EDITED_BY, userId);
-								return ((org.jooq.UpdateSetMoreStep<com.hiddenswitch.framework.schema.spellsource.tables.records.DecksRecord>) update)
-										.where(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.ID.eq(deckId));
-							}));
-						}
-
-						if (futs.isEmpty()) {
-							return Future.succeededFuture();
-						}
-						return Future.all(futs);
-					})
-					.compose(v -> Legacy.invalidateDeck(deckId))
-					.compose(v -> Legacy.getDeck(cardCatalogue, deckId, userId));
-		}).map(GraphQLGameBridge::protoToGraphqlDeck);
+		return DeckMutations.update(cardCatalogue, userId, input).map(GraphQLGameBridge::protoToGraphqlDeck);
 	}
 
 	@Override
-	public Future<Boolean> deleteDeck(String deckId) throws Exception {
+	public Future<Boolean> deleteDeck(String deckId) {
 		var userId = Accounts.userId();
-		if (userId == null) {
-			return Future.failedFuture("must be authenticated");
-		}
-
-		return withExecutor(queryExecutor -> queryExecutor.execute(dsl -> dsl.update(com.hiddenswitch.framework.schema.spellsource.tables.DeckShares.DECK_SHARES)
-						.set(com.hiddenswitch.framework.schema.spellsource.tables.DeckShares.DECK_SHARES.TRASHED_BY_RECIPIENT, true)
-						.where(com.hiddenswitch.framework.schema.spellsource.tables.DeckShares.DECK_SHARES.DECK_ID.eq(deckId),
-								com.hiddenswitch.framework.schema.spellsource.tables.DeckShares.DECK_SHARES.SHARE_RECIPIENT_ID.eq(userId)))
-				.compose(updated -> {
-					if (updated != 0) {
-						return Future.succeededFuture();
-					}
-					return queryExecutor.findOneRow(dsl -> dsl.select(
-									com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.IS_PREMADE,
-									com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.CREATED_BY)
-							.from(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS)
-							.where(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.ID.eq(deckId)))
-							.compose(row -> {
-								if (row == null) {
-									return Future.failedFuture("deck not found");
-								}
-								var isPremade = row.getBoolean("is_premade");
-								var isOwner = java.util.Objects.equals(row.getString("created_by"), userId);
-								if (isPremade) {
-									return queryExecutor.execute(dsl -> dsl.insertInto(com.hiddenswitch.framework.schema.spellsource.tables.DeckShares.DECK_SHARES)
-											.set(com.hiddenswitch.framework.schema.spellsource.tables.DeckShares.DECK_SHARES.newRecord()
-													.setDeckId(deckId)
-													.setShareRecipientId(userId)
-													.setTrashedByRecipient(true))).map(v -> (Void) null);
-								} else if (isOwner) {
-									return queryExecutor.execute(dsl -> dsl.update(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS)
-											.set(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.TRASHED, true)
-											.where(com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.ID.eq(deckId),
-													com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS.CREATED_BY.eq(userId))).map(v -> (Void) null);
-								} else {
-									return Future.<Void>failedFuture("not authorized");
-								}
-							});
-				})
-				.compose(v -> Legacy.invalidateDeck(deckId))
-				.map(true));
+		if (userId == null) return Future.failedFuture("must be authenticated");
+		return DeckMutations.delete(userId, deckId);
 	}
 
 	@Override
-	public Future<DecksGetResponse> duplicateDeck(String deckId) throws Exception {
+	public Future<DecksGetResponse> duplicateDeck(String deckId) {
 		var userId = Accounts.userId();
-		if (userId == null) {
-			return Future.failedFuture("must be authenticated");
-		}
-		if (cardCatalogue == null) {
-			return Future.failedFuture("card catalogue not initialized");
-		}
-
-		// Fetch the source deck, then create a copy owned by the current user
-		return Legacy.getDeck(cardCatalogue, deckId, userId)
-				.compose(sourceDeck -> {
-					var coll = sourceDeck.getCollection();
-					var cardIds = coll.getInventoryList().stream()
-							.map(Spellsource.CardRecord::getEntity)
-							.map(Spellsource.Entity::getCardId)
-							.collect(Collectors.toList());
-
-					var createRequest = new DeckCreateRequest()
-							.withName(coll.getName() + " Copy")
-							.withHeroClass(coll.getHeroClass())
-							.withFormat(coll.getFormat())
-							.withCardIds(cardIds);
-
-					return Legacy.createDeck(cardCatalogue, userId, createRequest);
-				})
-				.map(putResponse -> new DecksGetResponse.Builder()
-						.setCollection(GraphQLGameBridge.protoToGraphqlCollection(putResponse.getCollection()))
-						.build());
+		if (userId == null) return Future.failedFuture("must be authenticated");
+		if (cardCatalogue == null) return Future.failedFuture("card catalogue not initialized");
+		return DeckMutations.duplicate(cardCatalogue, userId, deckId).map(GraphQLGameBridge::protoToGraphqlDeck);
 	}
 
 	// ── drafts ───────────────────────────────────────────────

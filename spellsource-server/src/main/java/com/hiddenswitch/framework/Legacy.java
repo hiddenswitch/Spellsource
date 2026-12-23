@@ -1,34 +1,22 @@
 package com.hiddenswitch.framework;
 
-import com.google.common.collect.Iterators;
-import com.google.common.collect.ObjectArrays;
-import com.google.protobuf.Empty;
-import com.google.protobuf.StringValue;
-import com.hiddenswitch.framework.impl.*;
-import com.hiddenswitch.framework.schema.spellsource.tables.daos.DeckPlayerAttributeTuplesDao;
-import com.hiddenswitch.framework.schema.spellsource.tables.daos.DeckSharesDao;
-import com.hiddenswitch.framework.schema.spellsource.tables.daos.DecksDao;
-import com.hiddenswitch.framework.schema.spellsource.tables.pojos.DeckPlayerAttributeTuples;
-import com.hiddenswitch.framework.schema.spellsource.tables.pojos.Decks;
-import com.hiddenswitch.framework.schema.spellsource.tables.records.DecksRecord;
+import com.hiddenswitch.framework.impl.BindAll;
+import com.hiddenswitch.framework.impl.WeakVertxMap;
 import com.hiddenswitch.spellsource.rpc.Spellsource.*;
 import com.hiddenswitch.spellsource.rpc.VertxHiddenSwitchSpellsourceAPIServiceGrpcServer.HiddenSwitchSpellsourceAPIServiceApi;
 import io.github.classgraph.ClassGraph;
 import io.github.classgraph.ScanResult;
-import io.github.jklingsporn.vertx.jooq.classic.reactivepg.ReactiveClassicGenericQueryExecutor;
-import io.grpc.Status;
-import io.micrometer.core.instrument.LongTaskTimer;
-import io.micrometer.core.instrument.Metrics;
 import io.vertx.core.Future;
-import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.streams.ReadStream;
 import io.vertx.core.streams.WriteStream;
 import io.vertx.grpc.server.GrpcServerRequest;
 import io.vertx.sqlclient.Row;
 import io.vertx.sqlclient.SqlClient;
+import io.vertx.sqlclient.Tuple;
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
+import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.cards.CardCatalogue;
 import net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue;
 import net.demilich.metastone.game.decks.DeckCreateRequest;
@@ -36,52 +24,16 @@ import net.demilich.metastone.game.decks.GameDeck;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.spells.desc.condition.Condition;
 import net.demilich.metastone.game.spells.desc.condition.ConditionArg;
-import org.jooq.Record;
-import org.jooq.*;
-import org.jooq.impl.DSL;
-import org.redisson.api.RBucketAsync;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.slf4j.event.Level;
 
 import java.io.IOException;
-import java.time.Duration;
-import java.util.Comparator;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 
-import static com.hiddenswitch.framework.Environment.withExecutor;
-import static com.hiddenswitch.framework.schema.keycloak.Tables.USER_ATTRIBUTE;
-import static com.hiddenswitch.framework.schema.spellsource.Tables.BOT_USERS;
-import static com.hiddenswitch.framework.schema.spellsource.Tables.DECK_SHARES;
-import static com.hiddenswitch.framework.schema.spellsource.tables.Cards.CARDS;
-import static com.hiddenswitch.framework.schema.spellsource.tables.CardsInDeck.CARDS_IN_DECK;
-import static com.hiddenswitch.framework.schema.spellsource.tables.DeckPlayerAttributeTuples.DECK_PLAYER_ATTRIBUTE_TUPLES;
-import static com.hiddenswitch.framework.schema.spellsource.tables.Decks.DECKS;
-import static io.vertx.await.Async.await;
-import static java.util.stream.Collectors.*;
+import static java.util.stream.Collectors.toList;
 
-/**
- * The legacy services for Spellsource, to rapidly transition the game into a new backend.
- */
 public class Legacy {
-	private static final Logger LOGGER = LoggerFactory.getLogger(Legacy.class);
 	private static final WeakVertxMap<List<DeckCreateRequest>> PREMADE_DECKS = new WeakVertxMap<>(Legacy::getPremadeDecksPrivate);
-	private static final java.util.concurrent.ConcurrentHashMap<String, DecksGetResponse> PREMADE_DECK_RESPONSE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-	private static final LongTaskTimer GET_ALL_DECKS_TIME = LongTaskTimer
-			.builder("spellsource_getalldecks_duration")
-			.minimumExpectedValue(Duration.ofMillis(5))
-			.maximumExpectedValue(Duration.ofSeconds(5))
-			.publishPercentileHistogram()
-			.description("the amount of time spent retrieving all the decks")
-			.register(Metrics.globalRegistry);
 
-	public static RBucketAsync<DecksGetResponse> getBucketForDeck(String deckId) {
-		return Environment.redisson().getBucket(String.format("Spellsource:deck:%s", deckId), new RedissonProtobufCodec(DecksGetResponse.parser()));
-	}
-
-	public static BindAll<HiddenSwitchSpellsourceAPIServiceApi> services(SqlCachedCardCatalogue cardCatalogue) {
+	public static BindAll<HiddenSwitchSpellsourceAPIServiceApi> services() {
 		return new HiddenSwitchSpellsourceAPIServiceApi() {
 			@Override
 			public void subscribeGame(GrpcServerRequest<ClientToServerMessage, ServerToClientMessage> grpcServerRequest, ReadStream<ClientToServerMessage> request, WriteStream<ServerToClientMessage> response) {
@@ -89,552 +41,123 @@ public class Legacy {
 				var userId = grpcServerRequest.routingContext().user().subject();
 				Games.subscribeGame(userId, grpcServerRequest, response);
 			}
-
-			@Override
-			public Future<Empty> decksDelete(GrpcServerRequest<DecksDeleteRequest, Empty> grpcServerRequest, DecksDeleteRequest request) {
-				var userId = grpcServerRequest.routingContext().user().subject();
-				var deckId = request.getDeckId();
-				// first, try to trash the share if it exists
-				// otherwise, if it's a premade deck and the trash record does not exist, insert a share record that is trashed
-				// otherwise, if we own the deck, trash the deck.
-				return withExecutor(queryExecutor -> queryExecutor.execute(dsl -> dsl.update(DECK_SHARES)
-								.set(DECK_SHARES.TRASHED_BY_RECIPIENT, true)
-								.where(DECK_SHARES.DECK_ID.eq(deckId), DECK_SHARES.SHARE_RECIPIENT_ID.eq(userId)))
-						.compose(updated -> {
-							if (updated != 0) {
-								return Future.succeededFuture();
-							}
-
-							return queryExecutor
-									.findOneRow(dsl -> dsl.select(DECKS.IS_PREMADE, DECKS.CREATED_BY).from(DECKS).where(DECKS.ID.eq(deckId)))
-									.compose(row -> {
-										if (row == null) {
-											return Future.failedFuture("deck not found");
-										}
-
-										var isPremade = row.getBoolean(DECKS.IS_PREMADE.getName());
-										var isOwner = Objects.equals(row.getString(DECKS.CREATED_BY.getName()), userId);
-										if (isPremade) {
-											// insert a stop sharing premade deck row
-											return queryExecutor.execute(dsl -> dsl.insertInto(DECK_SHARES)
-													.set(DECK_SHARES.newRecord()
-															.setDeckId(deckId)
-															.setShareRecipientId(userId)
-															.setTrashedByRecipient(true)));
-										} else if (isOwner) {
-											return queryExecutor.execute(dsl -> dsl.update(DECKS).set(DECKS.TRASHED, true).where(DECKS.ID.eq(deckId), canEditDeckSql(userId)));
-										} else {
-											return Future.failedFuture("deck not owned by user or shared with user");
-										}
-									});
-						}).compose(v -> {
-							// invalidate cache
-							return invalidateDeck(deckId);
-						})
-						.map(Empty.getDefaultInstance())
-						.recover(Environment.onGrpcFailure()));
-			}
-
-			@Override
-			public Future<DecksGetResponse> decksGet(GrpcServerRequest<DecksGetRequest, DecksGetResponse> grpcServerRequest, DecksGetRequest request) {
-				var deckId = request.getDeckId();
-				var userId = grpcServerRequest.routingContext().user().subject();
-
-				return getDeck(cardCatalogue, deckId, userId).recover(Environment.onGrpcFailure());
-			}
-
-			@Override
-			public Future<DecksGetAllResponse> decksGetAll(GrpcServerRequest<Empty, DecksGetAllResponse> grpcServerRequest, Empty request) {
-				var userId = grpcServerRequest.routingContext().user().subject();
-				return getAllDecks(cardCatalogue, userId).recover(Environment.onGrpcFailure());
-			}
-
-			@Override
-			public Future<DecksPutResponse> decksPut(GrpcServerRequest<DecksPutRequest, DecksPutResponse> grpcServerRequest, DecksPutRequest request) {
-				var userId = grpcServerRequest.routingContext().user().subject();
-
-				DeckCreateRequest createRequest;
-				if (!request.getDeckList().isEmpty()) {
-					createRequest = DeckCreateRequest.fromDeckList(request.getDeckList());
-				} else {
-					createRequest = new DeckCreateRequest()
-							.withName(request.getName())
-							.withFormat(request.getFormat())
-							.withCardIds(request.getCardIdsList())
-							.withHeroClass(request.getHeroClass());
-				}
-
-				return createDeck(cardCatalogue, userId, createRequest).recover(Environment.onGrpcFailure());
-			}
-
-			@Override
-			public Future<DecksGetResponse> decksUpdate(GrpcServerRequest<DecksUpdateRequest, DecksGetResponse> grpcServerRequest, DecksUpdateRequest request) {
-				var deckId = request.getDeckId();
-				var userId = grpcServerRequest.routingContext().user().subject();
-				var updateCommand = request.getUpdateCommand();
-
-				if (deckId.isEmpty()) {
-					return Future.failedFuture(Status.INVALID_ARGUMENT
-							.withCause(new NullPointerException("deckId"))
-							.augmentDescription("You must specify a deckId")
-							.asRuntimeException());
-				}
-
-				if (!request.hasUpdateCommand()) {
-					return getDeck(cardCatalogue, deckId, userId);
-				}
-
-				var futs = new ArrayList<Future<?>>();
-
-
-				// Assert that we have permissions to edit this deck
-				// todo: use RLS instead
-				return withExecutor(queryExecutor -> queryExecutor.execute(dsl -> dsl
-								.select(DECKS.ID)
-								.from(DECKS)
-								.where(DECKS.ID.eq(deckId).and(canEditDeckSql(userId)))
-								.limit(1)
-						).compose(authedCount -> {
-							if (authedCount < 1) {
-								return Future.failedFuture(Status.PERMISSION_DENIED
-										.augmentDescription("You are not authorized to edit this deck because you are not its owner")
-										.asRuntimeException());
-							}
-
-							if (updateCommand.hasSetPlayerEntityAttribute() || !updateCommand.getUnsetPlayerEntityAttribute().isEmpty()) {
-								futs.add(queryExecutor.execute(dsl -> deckAttributeUpdate(dsl, deckId, updateCommand)));
-							}
-
-							// Card records update
-							if (updateCommand.hasPushCardIds()) {
-								futs.add(queryExecutor.execute(dsl -> {
-									var insert = dsl.insertInto(CARDS_IN_DECK,
-											CARDS_IN_DECK.DECK_ID,
-											CARDS_IN_DECK.CARD_ID
-									);
-									for (var cardId : updateCommand.getPushCardIds().getEachList()) {
-										insert.values(deckId, cardId);
-									}
-									return insert;
-								}));
-							}
-
-							if (updateCommand.hasPushInventoryIds()) {
-								futs.add(Future.failedFuture(Status.UNIMPLEMENTED
-										.augmentDescription("Inventory IDs are now unique to each deck and cannot be shared among decks.")
-										.asRuntimeException()));
-							}
-
-							if (updateCommand.getSetInventoryIdsCount() > 0) {
-								futs.add(Future.failedFuture(Status.UNIMPLEMENTED
-										.augmentDescription("Inventory IDs are now unique to each deck and cannot be shared among decks.")
-										.asRuntimeException()));
-							}
-
-							if (updateCommand.getPullAllCardIdsCount() > 0) {
-								futs.addAll(updateCommand.getPullAllCardIdsList().stream()
-										.collect(groupingBy(Function.identity(), counting()))
-										.entrySet()
-										.stream()
-										.map(entry ->
-												queryExecutor.execute(dsl ->
-														dsl.deleteFrom(CARDS_IN_DECK)
-																.where(CARDS_IN_DECK.DECK_ID.eq(deckId).and(CARDS_IN_DECK.CARD_ID.eq(entry.getKey())))
-																.limit(entry.getValue().intValue())))
-										.toList());
-							}
-
-							if (updateCommand.getPullAllInventoryIdsCount() > 0) {
-								var deleteByIds = queryExecutor.execute(dsl -> dsl.deleteFrom(CARDS_IN_DECK).where(CARDS_IN_DECK.ID.in(updateCommand.getPullAllInventoryIdsList())));
-								futs.add(deleteByIds);
-							}
-
-							var setsHeroClass = !updateCommand.getSetHeroClass().isEmpty();
-							var setsName = !updateCommand.getSetName().isEmpty();
-
-							if (setsHeroClass || setsName) {
-								// Deck record update
-								futs.add(queryExecutor
-										.execute(dsl -> {
-											var update = (UpdateSetStep<DecksRecord>) dsl.update(DECKS);
-											if (setsHeroClass) {
-												update = update.set(DECKS.HERO_CLASS, updateCommand.getSetHeroClass());
-											}
-
-											if (setsName) {
-												update = update.set(DECKS.NAME, updateCommand.getSetName());
-											}
-
-											update = update.set(DECKS.LAST_EDITED_BY, userId);
-
-											return ((UpdateSetMoreStep<DecksRecord>) update)
-													.where(DECKS.ID.eq(deckId));
-										}));
-							}
-
-							if (futs.isEmpty()) {
-								return Future.succeededFuture();
-							}
-
-							return Future.all(futs);
-						})
-						.compose(v -> invalidateDeck(deckId))
-						.compose(v -> getDeck(cardCatalogue, deckId, userId))
-						.recover(Environment.onGrpcFailure()));
-			}
-
-			@Override
-			public Future<DecksGetResponse> duplicateDeck(GrpcServerRequest<StringValue, DecksGetResponse> grpcServerRequest, StringValue request) {
-				var userId = grpcServerRequest.routingContext().user().subject();
-				var deckId = request.getValue();
-				var newDeckId = UUID.randomUUID().toString();
-				var promise = Promise.<DecksGetResponse>promise();
-				ReactiveClassicGenericQueryExecutor transaction = null;
-				try {
-					transaction = await(new ReactiveClassicGenericQueryExecutor(Environment.jooqAkaDaoConfiguration(), Environment.transactionPool()).beginTransaction());
-					var decksInserted = await(transaction
-							.execute(dsl -> {
-								// new deckId, deck fields...
-								var newDeckIdAndOtherFields = ObjectArrays.concat(DSL.val(newDeckId), withoutFields(DECKS.fields(), DECKS.ID));
-								// replace owner ID
-								var ownerIdPos = Iterators.indexOf(Iterators.forArray(newDeckIdAndOtherFields), t -> t != null && Objects.equals(t.getName(), DECKS.CREATED_BY.getName()));
-								newDeckIdAndOtherFields[ownerIdPos] = DSL.val(userId);
-								// replace premade
-								var premadePos = Iterators.indexOf(Iterators.forArray(newDeckIdAndOtherFields), f -> Objects.equals(f, DECKS.IS_PREMADE));
-								newDeckIdAndOtherFields[premadePos] = DSL.val(false);
-								return dsl.insertInto(DECKS, DECKS.fields())
-										// retrieve fields from existing deck EXCEPT the ID, which we replaced
-										.select(DSL.using(SQLDialect.POSTGRES).select(newDeckIdAndOtherFields)
-												.from(DECKS)
-												// We can duplicate our own decks, decks that are permitted to duplicate by anyone or premade decks
-												.where(DECKS.ID.eq(deckId).and(canEditDeckSql(userId)
-														.or(DECKS.PERMITTED_TO_DUPLICATE.eq(true))
-														.or(DECKS.IS_PREMADE.eq(true)))));
-							}));
-
-					if (decksInserted != 1) {
-						throw Status.NOT_FOUND.asRuntimeException();
-					}
-
-					await(transaction.execute(dsl -> duplicateAllForeign(deckId, newDeckId, CARDS_IN_DECK.ID, CARDS_IN_DECK.DECK_ID)));
-					await(transaction.execute(dsl -> duplicateAllForeign(deckId, newDeckId, DECK_PLAYER_ATTRIBUTE_TUPLES.ID, DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID)));
-					await(transaction.commit());
-					transaction = null;
-					promise.complete(await(getDeck(cardCatalogue, newDeckId, userId)));
-				} catch (Throwable t) {
-					if (transaction != null) {
-						transaction.rollback();
-					}
-					promise.fail(t);
-				}
-				return promise.future();
-			}
 		}::bindAll;
 	}
 
-	public static Future<Boolean> invalidateDeck(String deckId) {
-		PREMADE_DECK_RESPONSE_CACHE.remove(deckId);
-		return Future.fromCompletionStage(getBucketForDeck(deckId).deleteAsync(), Vertx.currentContext());
-	}
+	// The card list, its owner and its attributes must come from the same database snapshot.
+	// $1 is always the authenticated player. EXISTS avoids multiplying cards by shares.
+	public static final String VISIBLE_DECKS = """
+			select d.* from spellsource.decks d
+			left join spellsource.deck_shares s on s.deck_id=d.id and s.share_recipient_id=$1
+			where not d.trashed and (
+				d.created_by=$1 or
+				(not coalesce(s.trashed_by_recipient,false) and
+					((not d.is_premade and s.deck_id is not null) or
+					 (d.is_premade and (
+						exists(select 1 from keycloak.user_attribute where user_id=$1 and name='%s' and value='%s')
+						or exists(select 1 from spellsource.bot_users where id=$1)
+					 ))))
+			)
+			""".formatted(Accounts.SHOW_PREMADE_DECKS, Accounts.WITH_PREMADE_DECKS);
+	private static final String LISTED = VISIBLE_DECKS + " and d.deck_type <> " + InventoryCollection.InventoryCollectionDeckType.ROGUE_VALUE;
+	private static final String READ_DECKS = """
+			select d.*,
+				coalesce((select jsonb_agg(jsonb_build_array(c.id,c.card_id) order by c.id)
+					from spellsource.cards_in_deck c where c.deck_id=d.id),'[]'::jsonb) cards,
+				coalesce((select jsonb_agg(jsonb_build_array(a.attribute,a.string_value) order by a.attribute)
+					from spellsource.deck_player_attribute_tuples a where a.deck_id=d.id),'[]'::jsonb) attributes
+			from visible d order by d.is_premade, d.name, d.id
+			""";
 
-	public static Future<DecksGetAllResponse> getAllDecks(CardCatalogue cardCatalogue, String userId) {
-		var timer = GET_ALL_DECKS_TIME.start();
-		return getAllValidDeckIds(userId)
-				.compose(rows -> Future.all(rows.stream()
-						.map(deckId -> getDeck(cardCatalogue, deckId, userId)).collect(toList())))
-				.compose(getDeckResponses -> {
-					var reply = DecksGetAllResponse.newBuilder();
-					for (var i = 0; i < getDeckResponses.size(); i++) {
-						var getDeckResponse = getDeckResponses.<DecksGetResponse>resultAt(i);
-						reply.addDecks(getDeckResponse);
-					}
-					return Future.succeededFuture(reply.build());
-				})
-				.onComplete(response -> {
-					var duration = Duration.ofNanos(timer.stop());
-					var tooLong = duration.compareTo(Duration.ofSeconds(1)) > 0;
-					LOGGER.atLevel(tooLong ? Level.WARN : Level.TRACE).log("getting {} deck(s) for userId={} took {}ms", response.succeeded() ? response.result().getDecksCount() : 0, userId, duration.toMillis());
+	public static Future<DecksGetAllResponse> getAllDecks(CardCatalogue catalogue, String userId) {
+		return Environment.sqlClient().preparedQuery("with visible as (" + LISTED + ") " + READ_DECKS)
+				.execute(Tuple.of(userId)).map(rows -> {
+					var result = DecksGetAllResponse.newBuilder();
+					for (var row : rows) result.addDecks(deckFromRow(catalogue, row));
+					return result.build();
 				});
 	}
 
 	public static Future<List<String>> getAllValidDeckIds(String userId) {
-		return getAllValidDeckIds(userId, Environment.sqlClient());
-	}
-
-	private static Future<List<String>> getAllValidDeckIds(String userId, SqlClient client) {
-		return new ReactiveClassicGenericQueryExecutor(Environment.jooqAkaDaoConfiguration(), client)
-				.findManyRow(dsl ->
-						// retrieves all decks that are premade and which the user has not explicitly deleted (the share of)
-						// and all the user's decks they've created and not deleted
-						// and all other decks shared with the user that they have not deleted (the share of)
-						dsl.select(DECKS.ID)
-								.from(DECKS)
-								// check the share settings on the decks
-								.join(DECK_SHARES, JoinType.LEFT_OUTER_JOIN)
-								// if it has a deck share record...
-								.on(DECKS.ID.eq(DECK_SHARES.DECK_ID)
-										// the record must match this user
-										.and(DECK_SHARES.SHARE_RECIPIENT_ID.eq(userId)))
-								// this user is a bot
-								.join(BOT_USERS, JoinType.LEFT_OUTER_JOIN)
-								.on(BOT_USERS.ID.eq(userId))
-								.join(USER_ATTRIBUTE, JoinType.LEFT_OUTER_JOIN)
-								// include the global preferences from the user entity add-ons
-								.on(USER_ATTRIBUTE.USER_ID.eq(userId)
-										.and(USER_ATTRIBUTE.NAME.eq(Accounts.SHOW_PREMADE_DECKS))
-										.and(USER_ATTRIBUTE.VALUE.eq(Accounts.WITH_PREMADE_DECKS)))
-								.where(
-										// the deck is not trashed and, if there is a deck share record, the deck share's trashed
-										// value is null or false
-										DECKS.TRASHED.eq(false),
-										DECKS.DECK_TYPE.ne(InventoryCollection.InventoryCollectionDeckType.ROGUE_VALUE),
-										// the user can edit the deck
-										canEditDeckSql(userId)
-												.or(
-														// this is a premade deck - there's no share record or if there was a share record, it was trashed by the recipient
-														DECKS.IS_PREMADE.eq(true)
-																.and(DECK_SHARES.SHARE_RECIPIENT_ID.isNull().or(DECK_SHARES.TRASHED_BY_RECIPIENT.eq(false)))
-																.and(USER_ATTRIBUTE.VALUE.eq(Accounts.WITH_PREMADE_DECKS).or(BOT_USERS.ID.isNotNull())))
-												.or(
-														// this deck is shared with the user - it is not a premade deck, there is a recipient id, and it has not been trashed by the recipient
-														DECKS.IS_PREMADE.eq(false).and(DECK_SHARES.SHARE_RECIPIENT_ID.isNotNull().and(DECK_SHARES.TRASHED_BY_RECIPIENT.eq(false)))
-												)))
-				.map(rows -> rows.stream().map(row -> row.getString(0)).toList());
-	}
-
-	private static boolean canEditDeck(DecksGetResponse deck, String userId) {
-		return Objects.equals(deck.getCollection().getUserId(), userId);
-	}
-
-	private static org.jooq.Condition canEditDeckSql(String userId) {
-		return DECKS.CREATED_BY.eq(userId);
-	}
-
-	private static <R extends Record, TForeignIdField> Insert<R>
-	duplicateAllForeign(TForeignIdField oldForeignId,
-	                    TForeignIdField newForeignId,
-	                    TableField<R, ?> generatedAlwaysIdField,
-	                    TableField<R, TForeignIdField> foreignReferenceField) {
-		// column_a, ... , id generated always, column_b, column_c, ... , foreign_id_column, column_d, column_e ...
-		var oneToManyTable = generatedAlwaysIdField.getTable();
-		// remove the always generated id field in this one-to-many table
-		// column_a, ... , column_b, column_c, ... , foreign_id_column, column_d, column_e ...
-		var fieldsWithoutId = withoutFields(oneToManyTable.fields(), generatedAlwaysIdField);
-		// find the position of the foreign id column in order to replace the foreign id column name with the literal value
-		// of the new foreign ID
-		var foreignIdPos = Iterators.indexOf(Iterators.forArray(fieldsWithoutId), t -> Objects.equals(t.getName(), foreignReferenceField.getName()));
-		var newForeignIdAndFieldsWithoutAutogeneratedId = Arrays.copyOf(fieldsWithoutId, fieldsWithoutId.length);
-		// replace with the new foreign ID
-		// column_a, ... , column_b, column_c, ... , "new foreign ID", column_d, column_e ...
-		newForeignIdAndFieldsWithoutAutogeneratedId[foreignIdPos] = DSL.val(newForeignId);
-		// insert column_a, ... , column_b, column_c, ... , foreign_id_column, column_d, column_e ... into one_to_many_table
-		//   select (column_a, ... , column_b, column_c, ... , "new foreign ID", column_d, column_e ...) from one_to_many_table
-		//   where foreign_id_column = oldForeignId
-		return DSL.using(SQLDialect.POSTGRES).insertInto(oneToManyTable, fieldsWithoutId)
-				.select(DSL.using(SQLDialect.POSTGRES).select(newForeignIdAndFieldsWithoutAutogeneratedId)
-						.from(oneToManyTable)
-						.where(foreignReferenceField.eq(oldForeignId)));
-	}
-
-	@SafeVarargs
-	public static Field[] withoutFields(Field[] array, Field... withoutElements) {
-		return without(Comparator.comparing(Field::getName), array, withoutElements);
-	}
-
-	@SafeVarargs
-	public static <T extends Comparable<T>> T[] without(T[] array, T... withoutElements) {
-		return without(Comparator.naturalOrder(), array, withoutElements);
-	}
-
-	@SafeVarargs
-	public static <T> T[] without(Comparator<T> comparator, T[] array, T... withoutElements) {
-		var returnArray = Arrays.copyOf(array, array.length);
-		var k = 0;
-		for (var i = 0; i < array.length; i++) {
-			var skip = false;
-			for (var j = 0; j < withoutElements.length; j++) {
-				if (comparator.compare(array[i], withoutElements[j]) == 0) {
-					skip = true;
-					break;
-				}
-			}
-
-			if (skip) {
-				continue;
-			}
-
-			returnArray[k] = array[i];
-			k++;
-		}
-
-		if (k != returnArray.length) {
-			return Arrays.copyOf(returnArray, k);
-		}
-
-		return returnArray;
-	}
-
-	public static Query deckAttributeUpdate(DSLContext dsl, String deckId, DecksUpdateCommand command) {
-		if (!command.getUnsetPlayerEntityAttribute().isEmpty()) {
-			var attribute = PlayerEntityAttributesMessage.PlayerEntityAttributes.valueOf(command.getUnsetPlayerEntityAttribute());
-			return dsl.deleteFrom(DECK_PLAYER_ATTRIBUTE_TUPLES)
-					.where(DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID.eq(deckId), DECK_PLAYER_ATTRIBUTE_TUPLES.ATTRIBUTE.eq(attribute.getNumber()));
-		}
-		var value = command.getSetPlayerEntityAttribute();
-		return dsl.insertInto(DECK_PLAYER_ATTRIBUTE_TUPLES, DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID,
-						DECK_PLAYER_ATTRIBUTE_TUPLES.ATTRIBUTE, DECK_PLAYER_ATTRIBUTE_TUPLES.STRING_VALUE)
-				.values(deckId, value.getAttribute().getNumber(), value.getStringValue())
-				.onConflict(DECK_PLAYER_ATTRIBUTE_TUPLES.DECK_ID, DECK_PLAYER_ATTRIBUTE_TUPLES.ATTRIBUTE)
-				.doUpdate().set(DECK_PLAYER_ATTRIBUTE_TUPLES.STRING_VALUE, value.getStringValue());
-	}
-
-	public static Future<DecksGetResponse> getDeck(CardCatalogue cardCatalogue, String deckId, String userId) {
-		var cachedPremade = PREMADE_DECK_RESPONSE_CACHE.get(deckId);
-		if (cachedPremade != null) {
-			return Future.succeededFuture(cachedPremade);
-		}
-		var serverConfiguration = Environment.getConfiguration();
-		var bucket = getBucketForDeck(deckId);
-		var configuration = Environment.jooqAkaDaoConfiguration();
-		var delegate = Environment.sqlClient();
-		return Future.fromCompletionStage(bucket.getAsync(), Vertx.currentContext())
-				.compose(existing -> {
-					if (existing != null) {
-						if (existing.getCollection().getIsStandardDeck()) {
-							PREMADE_DECK_RESPONSE_CACHE.putIfAbsent(deckId, existing);
-						}
-						return Future.succeededFuture(existing);
-					}
-
-					return getDeck(cardCatalogue, deckId)
-							.compose(deck -> {
-								if (deck.getCollection().getIsStandardDeck()) {
-									PREMADE_DECK_RESPONSE_CACHE.putIfAbsent(deckId, deck);
-								}
-								return Future.fromCompletionStage(bucket.setAsync(deck, serverConfiguration.getDecks().getCachedDeckTimeToLiveMinutes(), TimeUnit.MINUTES), Vertx.currentContext()).map(deck);
-							});
-				}).compose(deck -> {
-					if (deck.getCollection().getIsStandardDeck()
-							|| Objects.equals(deck.getCollection().getUserId(), userId)) {
-						return Future.succeededFuture(deck);
-					}
-					// we must always look up the shares record, though this should be fast
-					var deckSharesDao = new DeckSharesDao(configuration, delegate);
-					var sharesFut = deckSharesDao.queryExecutor()
-							.findOne(dsl -> dsl.selectFrom(DECK_SHARES)
-									.where(DECK_SHARES.SHARE_RECIPIENT_ID.eq(userId).and(DECK_SHARES.DECK_ID.eq(deckId))));
-
-					return sharesFut.compose(shares -> {
-						// Check the deck is premade, owned by the current user, or shared with the user
-						if (shares == null) {
-							return Future.failedFuture("unauthorized");
-						}
-						return Future.succeededFuture(deck);
-					});
+		return Environment.sqlClient().preparedQuery("select id from (" + LISTED + ") visible order by id")
+				.execute(Tuple.of(userId)).map(rows -> {
+					var ids = new ArrayList<String>(rows.size());
+					for (var row : rows) ids.add(row.getString(0));
+					return ids;
 				});
 	}
 
-	/** Validate the current deck contents and access settings, including a rescinded deck share. */
+	public static Future<DecksGetResponse> getDeck(CardCatalogue catalogue, String deckId, String userId) {
+		return readDeck(Environment.sqlClient(), catalogue, userId, deckId);
+	}
+
+	private static Future<DecksGetResponse> readDeck(SqlClient client, CardCatalogue catalogue, String userId, String deckId) {
+		return client.preparedQuery("with visible as (" + VISIBLE_DECKS + " and d.id=$2) " + READ_DECKS)
+				.execute(Tuple.of(userId, deckId)).map(rows -> {
+					if (rows.size() == 0) throw new IllegalStateException("Deck unavailable");
+					return deckFromRow(catalogue, rows.iterator().next());
+				});
+	}
+
 	public static Future<Void> validateConstructedDeck(SqlClient client, CardCatalogue catalogue, String userId, String deckId) {
+		return loadConstructedDeck(client, catalogue, userId, deckId).mapEmpty();
+	}
+
+	/** A pending invitation can outlive an edit, a share, or a change to the published catalogue. */
+	public static Future<DecksGetResponse> loadConstructedDeck(SqlClient client, CardCatalogue catalogue, String userId, String deckId) {
 		if (deckId == null || catalogue == null) return Future.failedFuture("Select a constructed deck");
-		return getAllValidDeckIds(userId, client).compose(ids -> {
-			if (!ids.contains(deckId)) return Future.failedFuture("Deck unavailable");
-			// Re-read the underlying cards instead of using the deck preview cache. An
-			// invitation can outlive a deck edit or a change in the published catalogue.
-			return readDeck(client, catalogue, deckId).compose(response -> {
-				var collection = response.getCollection();
-				if (collection.getDeckType() != InventoryCollection.InventoryCollectionDeckType.CONSTRUCTED) {
-					return Future.failedFuture("Select a constructed deck");
-				}
-				var report = collection.getValidationReport();
-				if (!report.getValid()) return Future.failedFuture("Invalid deck: " + String.join(" ", report.getErrorsList()));
-				return Future.succeededFuture();
-			});
+		return readDeck(client, catalogue, userId, deckId).compose(response -> {
+			var collection = response.getCollection();
+			if (collection.getDeckType() != InventoryCollection.InventoryCollectionDeckType.CONSTRUCTED) {
+				return Future.failedFuture("Select a constructed deck");
+			}
+			var report = collection.getValidationReport();
+			if (!report.getValid()) return Future.failedFuture("Invalid deck: " + String.join(" ", report.getErrorsList()));
+			return Future.succeededFuture(response);
 		});
 	}
 
-	private static Future<DecksGetResponse> getDeck(CardCatalogue cardCatalogue, String deckId) {
-		return Environment.withConnection(conn -> readDeck(conn, cardCatalogue, deckId));
-	}
-
-	private static Future<DecksGetResponse> readDeck(SqlClient delegate, CardCatalogue cardCatalogue, String deckId) {
-		var configuration = Environment.jooqAkaDaoConfiguration();
-		var queryExecutor = new ReactiveClassicGenericQueryExecutor(configuration, delegate);
-		var decks = new DecksDao(configuration, delegate);
-		var playerEntityAttributesDao = new DeckPlayerAttributeTuplesDao(configuration, delegate);
-		var cardsFut = queryExecutor.findManyRow(dsl -> dsl.select(
-								CARDS_IN_DECK.ID,
-								CARDS_IN_DECK.DECK_ID,
-								CARDS_IN_DECK.CARD_ID)
-						.from(CARDS_IN_DECK)
-						.where(CARDS_IN_DECK.DECK_ID.eq(deckId)))
-				.onFailure(Environment.onFailure());
-		var decksFut = decks.findOneById(deckId);
-		var playerEntityAttributesFut = playerEntityAttributesDao.findManyByDeckId(Collections.singletonList(deckId));
-
-		return Future.join(cardsFut, decksFut, playerEntityAttributesFut)
-				.compose(res -> {
-					var cards = res.<List<Row>>resultAt(0);
-					var deck = res.<Decks>resultAt(1);
-					var playerEntityAttributes = res.<List<DeckPlayerAttributeTuples>>resultAt(2);
-					var reply = DecksGetResponse.newBuilder();
-					var inventoryCollection = InventoryCollection.newBuilder();
-
-					var validCardIds = new ArrayList<String>(cards.size());
-					var unavailableCardIds = new LinkedHashSet<String>();
-					var i = 0;
-					for (var cardRecordRow : cards) {
-						var cardId = cardRecordRow.getString(CARDS_IN_DECK.CARD_ID.getName());
-						net.demilich.metastone.game.cards.Card card;
-						try {
-							card = cardCatalogue.getCardById(cardId);
-						} catch (RuntimeException ignored) {
-							card = null;
-						}
-						if (card == null) {
-							unavailableCardIds.add(cardId);
-							continue;
-						}
-						validCardIds.add(cardId);
-						inventoryCollection.addInventory(CardRecord
-								.newBuilder()
-								.setId(cardRecordRow.getLong(CARDS_IN_DECK.ID.getName()))
-								// TODO: Do we really need to transmit the complete entity here?
-								.setEntity(Entity.newBuilder()
-										.setId(i)
-										.setName(card.getName())
-										.setCardId(cardId))
-								.addCollectionIds(deck.getId())
-								.build());
-						i++;
-					}
-
-					var validation = validateDeck(cardCatalogue, validCardIds, deck.getHeroClass(), deck.getFormat());
-					for (var cardId : unavailableCardIds) {
-						validation.setValid(false).addErrors("Unavailable card: " + cardId);
-					}
-
-					inventoryCollection.setId(deck.getId())
-							.setDeckType(InventoryCollection.InventoryCollectionDeckType.forNumber(deck.getDeckType()))
-							.setFormat(deck.getFormat())
-							.setHeroClass(deck.getHeroClass())
-							.setName(deck.getName())
-							.setType(InventoryCollection.InventoryCollectionType.DECK)
-							.setIsStandardDeck(deck.getIsPremade())
-							.setUserId(deck.getCreatedBy())
-							.setValidationReport(validation);
-
-					for (var playerEntityAttribute : playerEntityAttributes) {
-						inventoryCollection.addPlayerEntityAttributes(AttributeValueTuple.newBuilder()
-								.setAttribute(PlayerEntityAttributesMessage.PlayerEntityAttributes.forNumber(playerEntityAttribute.getAttribute()))
-								.setStringValue(playerEntityAttribute.getStringValue())
-								.build());
-					}
-
-					reply.setCollection(inventoryCollection);
-					reply.setInventoryIdsSize(inventoryCollection.getInventoryCount());
-					return Future.succeededFuture(reply.build());
-				});
+	/** Shared decoder for SELECT and the rows returned directly by GraphQL mutations. */
+	public static DecksGetResponse deckFromRow(CardCatalogue catalogue, Row row) {
+		var id = row.getString("id");
+		var inventory = InventoryCollection.newBuilder().setId(id)
+				.setDeckType(InventoryCollection.InventoryCollectionDeckType.forNumber(row.getInteger("deck_type")))
+				.setFormat(Objects.requireNonNullElse(row.getString("format"), "Spellsource"))
+				.setHeroClass(Objects.requireNonNullElse(row.getString("hero_class"), HeroClass.ANY))
+				.setName(Objects.requireNonNullElse(row.getString("name"), "Untitled deck"))
+				.setType(InventoryCollection.InventoryCollectionType.DECK)
+				.setIsStandardDeck(row.getBoolean("is_premade"))
+				.setUserId(row.getString("created_by"));
+		var cards = row.getJsonArray("cards");
+		var valid = new ArrayList<String>(cards.size());
+		var missing = new LinkedHashSet<String>();
+		for (int index = 0; index < cards.size(); index++) {
+			var record = cards.getJsonArray(index);
+			var cardId = record.getString(1);
+			Card card;
+			try {
+				card = catalogue.getCardById(cardId);
+			} catch (RuntimeException unavailable) {
+				card = null;
+			}
+			// Keep unavailable rows visible so the owner can remove them without losing other copies.
+			if (card == null) missing.add(cardId);
+			else valid.add(cardId);
+			inventory.addInventory(CardRecord.newBuilder().setId(record.getLong(0)).setCount(1)
+					.setEntity(Entity.newBuilder().setId(index).setName(card == null ? cardId : card.getName()).setCardId(cardId))
+					.addCollectionIds(id));
+		}
+		var report = validateDeck(catalogue, valid, inventory.getHeroClass(), inventory.getFormat());
+		for (var cardId : missing) report.setValid(false).addErrors("Unavailable card: " + cardId);
+		inventory.setValidationReport(report);
+		var attributes = row.getJsonArray("attributes");
+		for (int i = 0; i < attributes.size(); i++) {
+			var entry = attributes.getJsonArray(i);
+			inventory.addPlayerEntityAttributes(AttributeValueTuple.newBuilder()
+					.setAttribute(PlayerEntityAttributesMessage.PlayerEntityAttributes.forNumber(entry.getInteger(0)))
+					.setStringValue(Objects.requireNonNullElse(entry.getString(1), "")));
+		}
+		return DecksGetResponse.newBuilder().setCollection(inventory).setInventoryIdsSize(cards.size()).build();
 	}
 
 	private static ValidationReport.Builder validateDeck(CardCatalogue cardCatalogue, List<String> cardIds, String heroClass, String deckFormat) {
@@ -671,46 +194,6 @@ public class Legacy {
 		}
 
 		return validationReport;
-	}
-
-	public static Future<DecksPutResponse> createDeck(CardCatalogue cardCatalogue, String userId, DeckCreateRequest request) {
-		if (request.getInventoryIds() != null && !request.getInventoryIds().isEmpty()) {
-			return Future.failedFuture("cannot specify inventory ids");
-		}
-
-		var configuration = Environment.jooqAkaDaoConfiguration();
-		var delegate = Environment.sqlClient();
-		var decksDao = new DecksDao(configuration, delegate);
-		var deckId = UUID.randomUUID().toString();
-		return decksDao.insert(new Decks()
-						.setId(deckId)
-						.setCreatedBy(userId)
-						.setName(request.getName())
-						.setLastEditedBy(userId)
-						.setFormat(request.getFormat())
-						.setIsPremade(request.isStandardDeck())
-						.setHeroClass(request.getHeroClass())
-						.setDeckType(InventoryCollection.InventoryCollectionDeckType.CONSTRUCTED_VALUE))
-				.compose(rowsInserted -> {
-					if (rowsInserted < 1) {
-						return Future.failedFuture("insert failed");
-					}
-
-					if (request.getCardIds().isEmpty()) {
-						return Future.succeededFuture();
-					}
-
-					return withExecutor(executor -> executor.execute(dsl -> {
-						var insert = dsl.insertInto(CARDS_IN_DECK, CARDS_IN_DECK.CARD_ID, CARDS_IN_DECK.DECK_ID);
-						request.getCardIds().forEach(cardId -> insert.values(cardId, deckId));
-						return insert;
-					}));
-				})
-				.compose(ignored -> getDeck(cardCatalogue, deckId, userId))
-				.compose(decksGetResponse -> Future.succeededFuture(DecksPutResponse.newBuilder()
-						.setCollection(decksGetResponse.getCollection())
-						.setDeckId(deckId)
-						.build()));
 	}
 
 	public static List<DeckCreateRequest> getPremadeDecks() {

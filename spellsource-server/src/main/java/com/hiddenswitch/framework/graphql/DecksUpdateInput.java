@@ -7,6 +7,7 @@ public class DecksUpdateInput implements java.io.Serializable {
 
     private String deckId;
     private java.util.List<String> pullAllCardIds;
+    private java.util.List<java.lang.Long> pullAllInventoryIds;
     private java.util.List<String> pushCardIds;
     private String setHeroClass;
     private String setName;
@@ -16,9 +17,10 @@ public class DecksUpdateInput implements java.io.Serializable {
     public DecksUpdateInput() {
     }
 
-    public DecksUpdateInput(String deckId, java.util.List<String> pullAllCardIds, java.util.List<String> pushCardIds, String setHeroClass, String setName, AttributeValueInput setPlayerEntityAttribute, String unsetPlayerEntityAttribute) {
+    public DecksUpdateInput(String deckId, java.util.List<String> pullAllCardIds, java.util.List<java.lang.Long> pullAllInventoryIds, java.util.List<String> pushCardIds, String setHeroClass, String setName, AttributeValueInput setPlayerEntityAttribute, String unsetPlayerEntityAttribute) {
         this.deckId = deckId;
         this.pullAllCardIds = pullAllCardIds;
+        this.pullAllInventoryIds = pullAllInventoryIds;
         this.pushCardIds = pushCardIds;
         this.setHeroClass = setHeroClass;
         this.setName = setName;
@@ -38,6 +40,13 @@ public class DecksUpdateInput implements java.io.Serializable {
     }
     public void setPullAllCardIds(java.util.List<String> pullAllCardIds) {
         this.pullAllCardIds = pullAllCardIds;
+    }
+
+    public java.util.List<java.lang.Long> getPullAllInventoryIds() {
+        return pullAllInventoryIds;
+    }
+    public void setPullAllInventoryIds(java.util.List<java.lang.Long> pullAllInventoryIds) {
+        this.pullAllInventoryIds = pullAllInventoryIds;
     }
 
     public java.util.List<String> getPushCardIds() {
@@ -85,6 +94,7 @@ public class DecksUpdateInput implements java.io.Serializable {
 
         private String deckId;
         private java.util.List<String> pullAllCardIds;
+        private java.util.List<java.lang.Long> pullAllInventoryIds;
         private java.util.List<String> pushCardIds;
         private String setHeroClass;
         private String setName;
@@ -101,6 +111,11 @@ public class DecksUpdateInput implements java.io.Serializable {
 
         public Builder setPullAllCardIds(java.util.List<String> pullAllCardIds) {
             this.pullAllCardIds = pullAllCardIds;
+            return this;
+        }
+
+        public Builder setPullAllInventoryIds(java.util.List<java.lang.Long> pullAllInventoryIds) {
+            this.pullAllInventoryIds = pullAllInventoryIds;
             return this;
         }
 
@@ -131,7 +146,7 @@ public class DecksUpdateInput implements java.io.Serializable {
 
 
         public DecksUpdateInput build() {
-            return new DecksUpdateInput(deckId, pullAllCardIds, pushCardIds, setHeroClass, setName, setPlayerEntityAttribute, unsetPlayerEntityAttribute);
+            return new DecksUpdateInput(deckId, pullAllCardIds, pullAllInventoryIds, pushCardIds, setHeroClass, setName, setPlayerEntityAttribute, unsetPlayerEntityAttribute);
         }
 
     }

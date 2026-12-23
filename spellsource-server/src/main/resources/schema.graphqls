@@ -916,6 +916,7 @@ input DecksPutInput {
 input DecksUpdateInput {
     deckId: String!
     pullAllCardIds: [String!]
+    pullAllInventoryIds: [BigInt!]
     pushCardIds: [String!]
     setHeroClass: String
     setName: String

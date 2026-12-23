@@ -42,7 +42,7 @@ public class Gateway extends AbstractVirtualThreadVerticle {
 
 		this.matchmaking = Matchmaking.services();
 		var services = new BindAll<?>[]{
-				Legacy.services(cardCatalogue),
+				Legacy.services(),
 				Cards.unauthenticatedCards(cardCatalogue),
 				Cards.authenticatedCards(cardCatalogue),
 				matchmaking.binder(),
