@@ -7,6 +7,7 @@
   },
   "workspaces": [
     "spellsource-graphql",
+    "spellsource-cli",
     "spellsource-web",
     "spellsource-protos",
     "spellsource-ts-proto/ts-proto",

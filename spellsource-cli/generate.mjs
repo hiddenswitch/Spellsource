@@ -29,46 +29,69 @@ function remember(type) {
     if (isScalarType(named) && !["ID", "String", "Boolean", "Int", "Float"].includes(named.name))
         scalars.add(named.name);
 }
-function add(parent, name, signature) {
-    if (!fields.has(parent)) fields.set(parent, new Set());
-    fields.get(parent).add(name + signature);
+// PostGraphile leaves the Workshop function and JSON field undocumented.
+// Keep upstream documentation when present and fill gaps for the client.
+const descriptions = {
+    "Query.authoringProjectById":
+        "Read the selected project's current card map and base revision before preparing changes.",
+    "Mutation.commitProjectPatch":
+        "Commit validated JSON Patch operations against a base revision. Check applied and conflictsJson before reporting success.",
+    "AuthoringRevision.cardsMap":
+        "Authoring entries indexed by logical card key. Each entry contains a cardDesc.",
+    "AuthoringProject.headRevisionId":
+        "Use this revision ID as the expected base for edits made from this snapshot.",
+    "CommitProjectPatchInput.cardsPatch":
+        "Validated JSON Patch operations targeting the project card map.",
+    "CommitProjectPatchResult.conflictsJson":
+        "Conflicting changes that require a fresh project read and review.",
+};
+function add(parent, field) {
+    if (!fields.has(parent)) fields.set(parent, new Map());
+    const node = field.astNode;
+    const description = field.description || descriptions[parent.name + "." + field.name];
+    fields.get(parent).set(
+        field.name,
+        description
+            ? {
+                  ...node,
+                  description: { kind: "StringValue", value: description, block: true },
+              }
+            : node,
+    );
 }
-// Keep the complete input contract for the selected fields, even when a
-// document omits optional input properties. Never include adjacent mutations.
+// Keep the entire input contract, plus only the selected output fields.
 visit(
     document,
     visitWithTypeInfo(info, {
         Field() {
             const field = info.getFieldDef();
-            const args = field.args.map((arg) => {
+            for (const arg of field.args) {
                 remember(arg.type);
                 const type = getNamedType(arg.type);
                 if (type.astNode?.kind === "InputObjectTypeDefinition") {
                     for (const member of Object.values(type.getFields())) {
                         remember(member.type);
-                        add("input " + type.name, member.name, ": " + member.type);
+                        add(type, member);
                     }
                 }
-                return arg.name + ": " + arg.type;
-            });
+            }
             remember(field.type);
-            add(
-                "type " + info.getParentType().name,
-                field.name,
-                (args.length ? "(" + args.join(", ") + ")" : "") + ": " + field.type,
-            );
+            add(info.getParentType(), field);
         },
     }),
 );
-const reduced =
-    [
-        ...Array.from(scalars)
-            .sort()
-            .map((s) => "scalar " + s),
-        ...Array.from(fields.keys())
-            .sort()
-            .map((key) => key + " {\n  " + [...fields.get(key)].sort().join("\n  ") + "\n}"),
-    ].join("\n\n") + "\n";
+const definitions = [...scalars].sort().map((name) => schema.getType(name).astNode);
+for (const [type, members] of fields) {
+    // Omit interfaces whose remaining operations are outside the CLI subset.
+    definitions.push({
+        ...type.astNode,
+        interfaces: [],
+        fields: [...members.keys()].sort().map((k) => members.get(k)),
+    });
+}
+const reduced = definitions.map(print).sort().join("\n\n") + "\n";
+const subsetErrors = validate(buildSchema(reduced), document);
+if (subsetErrors.length) throw new AggregateError(subsetErrors, "Invalid reduced CLI schema");
 const commands = {};
 for (const op of document.definitions) {
     const name = op.name.value.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();

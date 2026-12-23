@@ -1,0 +1,77 @@
+"""
+A universally unique identifier as defined by [RFC 4122](https://tools.ietf.org/html/rfc4122).
+"""
+scalar UUID
+
+"""A JSON scalar"""
+scalar JSON
+
+"""All input for the `commitProjectPatch` mutation."""
+input CommitProjectPatchInput {
+  """Validated JSON Patch operations targeting the project card map."""
+  cardsPatch: JSON
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  encounterPatch: JSON
+  expectedBaseRevisionId: UUID
+  projectId: UUID
+  source: String
+  summary: String
+  testsPatch: JSON
+}
+
+"""The output of our `commitProjectPatch` mutation."""
+type CommitProjectPatchPayload {
+  commitProjectPatchResult: CommitProjectPatchResult
+}
+
+"""─── Mutation ─────────────────────────────────────────────────"""
+type Mutation {
+  """
+  Commit validated JSON Patch operations against a base revision. Check applied and conflictsJson before reporting success.
+  """
+  commitProjectPatch(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: CommitProjectPatchInput!
+  ): CommitProjectPatchPayload
+}
+
+"""─── Query ────────────────────────────────────────────────────"""
+type Query {
+  """Get a single `AuthoringProject`."""
+  authoringProjectById(id: UUID!): AuthoringProject
+}
+
+type AuthoringProject {
+  """
+  Reads a single `AuthoringRevision` that is related to this `AuthoringProject`.
+  """
+  authoringRevisionByHeadRevisionId: AuthoringRevision
+  """
+  Use this revision ID as the expected base for edits made from this snapshot.
+  """
+  headRevisionId: UUID
+  id: UUID!
+  title: String!
+}
+
+type AuthoringRevision {
+  """
+  Authoring entries indexed by logical card key. Each entry contains a cardDesc.
+  """
+  cardsMap: JSON!
+  revisionNumber: Int!
+}
+
+type CommitProjectPatchResult {
+  applied: Boolean
+  """Conflicting changes that require a fresh project read and review."""
+  conflictsJson: JSON
+  newRevisionId: UUID
+  revisionNumber: Int
+}

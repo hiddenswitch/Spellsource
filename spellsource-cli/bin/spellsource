@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Same binary in an offline workspace. The runner supplies a private RPC pipe.
-const commands = require("./commands.json");
+const commands = require("../commands.json");
 const fs = require("node:fs");
 const net = require("node:net");
 const args = process.argv.slice(2);

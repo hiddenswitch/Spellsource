@@ -1,0 +1,15 @@
+projects:
+  default:
+    schema: schema.graphql
+    documents: operations.graphql
+    extensions:
+      turms:
+        out_dir: build/python/spellsource
+        plugins:
+          - type: turms.plugins.inputs.InputsPlugin
+          - type: turms.plugins.operations.OperationsPlugin
+          - type: turms.plugins.client.ClientPlugin
+            client_class: SpellsourceClient
+        scalar_definitions:
+          UUID: uuid.UUID
+          JSON: pydantic.JsonValue

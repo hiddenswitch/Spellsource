@@ -1,0 +1,52 @@
+plugins {
+  id 'base'
+  id 'com.github.node-gradle.node'
+}
+apply from: '../gradle/node.gradle'
+
+tasks.register('generate', YarnTask) {
+  group = 'build'
+  description = 'Regenerate the CLI command manifest from the pinned GraphQL operations.'
+  dependsOn ':yarnWorkspace'
+  args = ['run', 'generate']
+}
+
+tasks.register('checkGenerated', YarnTask) {
+  group = 'verification'
+  description = 'Fail if the CLI command manifest or reduced schema has drifted.'
+  dependsOn ':yarnWorkspace'
+  mustRunAfter 'generate'
+  args = ['run', 'check:generated']
+}
+
+tasks.register('test', YarnTask) {
+  group = 'verification'
+  dependsOn 'checkGenerated'
+  args = ['run', 'test']
+}
+
+tasks.register('stageRunner', Sync) {
+  dependsOn 'checkGenerated'
+  into layout.buildDirectory.dir('runner')
+  from('bin') { into 'bin' }
+  from 'commands.json'
+}
+
+tasks.register('stageSidecar', Sync) {
+  dependsOn 'checkGenerated'
+  into layout.buildDirectory.dir('sidecar')
+  from 'sidecar.mjs', 'commands.json'
+}
+
+tasks.named('assemble') { dependsOn 'stageRunner', 'stageSidecar' }
+tasks.named('check') { dependsOn 'test' }
+
+// Keep developer-only Python code generation outside the offline sandbox.
+tasks.register('generatePython', Exec) {
+  group = 'build'
+  description = 'Generate documented Python models and client methods using Turms.'
+  dependsOn 'checkGenerated'
+  inputs.files('schema.graphql', 'operations.graphql', 'graphql.config.yaml')
+  outputs.dir(layout.buildDirectory.dir('python/spellsource'))
+  commandLine 'uvx', '--from', 'turms==3.3.0', 'turms', 'gen'
+}

@@ -9,8 +9,8 @@ import { createConnection } from "node:net";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import * as oidc from "openid-client";
-import { exchange, deviceLogin } from "./host.mjs";
-import { bindTurn, serve, graphqlTransport } from "./sidecar.mjs";
+import { exchange, deviceLogin } from "../host.mjs";
+import { bindTurn, serve, graphqlTransport } from "../sidecar.mjs";
 
 // Simulated provisioning. Only the delegated access token crosses to the sidecar.
 async function openTurn({ config, subject, grant, ...turn }) {
@@ -18,7 +18,7 @@ async function openTurn({ config, subject, grant, ...turn }) {
     return bindTurn({ ...turn, access });
 }
 
-const cwd = fileURLToPath(new URL(".", import.meta.url));
+const cwd = fileURLToPath(new URL("../", import.meta.url));
 const controller = new AbortController();
 const config = new oidc.Configuration(
     { issuer: "https://issuer.invalid", token_endpoint: "https://issuer.invalid/token" },
@@ -133,7 +133,7 @@ test("headless CLI runs as a child with only a private pipe and no bearer", asyn
         rmSync(dir, { force: true, recursive: true });
     });
     async function run(command, input = {}) {
-        const child = spawn(process.execPath, ["spellsource", ...command.split(" ")], {
+        const child = spawn(process.execPath, ["bin/spellsource", ...command.split(" ")], {
             cwd,
             env: { SPELLSOURCE_RPC: path },
         });
@@ -147,9 +147,9 @@ test("headless CLI runs as a child with only a private pipe and no bearer", asyn
     }
     assert.deepEqual(await run("login"), { authorized: true, projectId });
     async function script(args) {
-        const child = spawn("python3", ["-I", "batch.py", ...args], {
+        const child = spawn("python3", ["-I", "examples/batch.py", ...args], {
             cwd,
-            env: { PATH: cwd + ":" + process.env.PATH, SPELLSOURCE_RPC: path },
+            env: { PATH: cwd + "bin:" + process.env.PATH, SPELLSOURCE_RPC: path },
         });
         let output = "";
         child.stdout.on("data", (data) => (output += data));

@@ -1,0 +1,19 @@
+{
+  "name": "spellsource-cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "spellsource": "bin/spellsource"
+  },
+  "scripts": {
+    "generate": "node generate.mjs",
+    "check:generated": "node generate.mjs --check",
+    "test": "node --test test/cli.test.mjs"
+  },
+  "dependencies": {
+    "openid-client": "6.9.1"
+  },
+  "devDependencies": {
+    "graphql": "16.14.2"
+  }
+}

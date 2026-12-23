@@ -1,27 +1,34 @@
-# Spellsource CLI experiment
+# Spellsource CLI
 
 The Workshop agent should use a short program for repetitive card changes. The program reads the project once, computes the changes in the existing isolated workspace and submits one batch against the exact revision it read. The model sees a count, changed keys on request, conflicts or validation issues. Full card JSON stays in the workspace. A single-card edit can still use a direct tool.
 
-This experiment runs locally. It does not install a client, grant a production identity or modify the live Workshop.
+The module runs locally. Production identity and Workshop integration are still pending.
 
-## Reproduce
+## Build and test
 
-Use Node 26, Python 3 and the repository's installed dependencies. In a standalone copy run `npm install` first.
+From the repository root with Node 26 and Python 3 installed, run
 
 ```sh
-node generate.mjs --check
-./spellsource --help
-./spellsource cards apply --help
-node --test pilot.test.mjs
+./gradlew :spellsource-cli:build
+./spellsource-cli/build/runner/bin/spellsource --help
+./spellsource-cli/build/runner/bin/spellsource cards apply --help
 ```
 
-The test runs `python3 -I batch.py` and then `python3 -I batch.py --apply` with a private local socket. It executes both documents through GraphQL.js against the reduced schema, with in-memory resolvers and simulated Keycloak endpoints. The fixture changes 36 minions in one mutation, leaves a spell alone and returns a short receipt. No production credentials or data enter the test. The CLI requires the sidecar socket for login and data commands.
+Gradle checks the committed manifest for drift, runs the CLI tests and stages the runner and sidecar separately. Only the runner directory belongs in the coding workspace. The trusted web application owns `host.mjs`. Run `./gradlew :spellsource-cli:generate` after editing the pinned operations or schema.
+
+### Optional Python generation
+
+Run `./gradlew :spellsource-cli:generatePython` with `uvx` installed on the build machine. [Turms](https://pypi.org/project/turms/) generates a Pydantic 2 model layer and the `SpellsourceClient` mixin in `spellsource-cli/build/python/spellsource/schema.py`. The generator keeps available field descriptions and fills in missing Workshop descriptions. Some arguments have no upstream documentation. UUIDs are typed, while card bodies remain JSON values because the API declares them as JSON scalars.
+
+The generated methods need a transport implementation. Do not give workspace Python a token or map raw mutations directly to the sidecar. The sidecar accepts validated card changes and derives project identity from its grant. The raw GraphQL mutation takes prepared patches. The example uses the working CLI socket protocol through the Python standard library. It needs no Python dependencies in the workspace.
+
+The test runs `python3 -I examples/batch.py` and then `python3 -I examples/batch.py --apply` with a private local socket. It executes both documents through GraphQL.js against the reduced schema, with in-memory resolvers and simulated Keycloak endpoints. The fixture changes 36 minions in one mutation, leaves a spell alone and returns a short receipt. No production credentials or data enter the test. The CLI requires the sidecar socket for login and data commands.
 
 ## Generate a small surface
 
-AppMana's CLI uses a reduced schema, selected operation documents, deterministic generation and drift tests. Adopt those conventions. Login is an OIDC operation independent of the GraphQL schema.
+AppMana's CLI uses a reduced schema, selected operation documents, deterministic generation and drift tests. Login is an OIDC operation independent of the GraphQL schema.
 
-The checked-in Spellsource GraphQL snapshot currently lacks the Workshop project fields. This pilot uses a reduced export from the running GraphQL service under its application role. The export contains types only. Supply an absolute path to a trusted SDL export to refresh with `node generate.mjs /path/to/schema.graphql`. Add `--check` to compare without writing files. A normal build only reads the committed subset. The reducer supports the fields and scalar inputs used by these two operations. It is not a general schema exporter.
+The checked-in Spellsource GraphQL snapshot currently lacks the Workshop project fields. This module uses a reduced export from the running GraphQL service under its application role. The export contains types only. From the module directory, supply an absolute path to a trusted SDL export to refresh with `node generate.mjs /path/to/schema.graphql`. Add `--check` to compare without writing files. A normal build only reads the committed subset. The reducer supports the fields and scalar inputs used by these two operations. It is not a general schema exporter.
 
 Each named operation in `operations.graphql` generates a command, variables and document. The sidecar selects a pinned operation by name. The client cannot supply a GraphQL document or project ID. The trusted Workshop adapter must translate the JSON changes into validated patches. GraphQL's JSON scalar cannot describe a CardDesc or enforce the rules for editing it.
 
@@ -29,7 +36,7 @@ Give the agent one short workspace instruction to run `spellsource --help`, then
 
 ## Authentication and transport
 
-- For a desktop user, register a public Keycloak client named `spellsource-cli` for device authorization with S256 PKCE. The pilot tests the device flow helper. A packaged desktop command still needs a trusted issuer configuration and OS credential storage.
+- For a desktop user, register a public Keycloak client named `spellsource-cli` for device authorization with S256 PKCE. The test suite covers the device flow helper. A packaged desktop command still needs a trusted issuer configuration and OS credential storage.
 - For Workshop, the trusted web host exchanges the current user's access token for a short-lived token with audience `spellsource-workshop` and card scopes. The intended names are proposed configuration. Check signature, issuer, expiration, audience and matching subject before binding it to a project and turn. The pilot injects the signature verifier and project adapter. Check project ownership using the same GraphQL identity and row policies. Reject a failed exchange. Never fall back to a browser token or service account.
 ### Sidecar boundary
 
@@ -48,6 +55,6 @@ Network policies apply to the entire pod. The runner can reach the same listener
 ## Production integration
 
 1. Extract preparation from `SpellsourceToolCore.upsertCards` in `spellsource-web/src/server/authoring/core/tool-core.ts`. Share card checks, class ID assignment, art confirmation, patch construction and revision tracking between the CLI and direct tool. Use the original base revision even if the head changes during generation. Pass the prepared patch to the existing commit path. The test adapter implements only replacements for known fixture keys.
-2. Attach the project and user from the authenticated turn. Allow one submission per pilot turn. A production implementation needs a durable request ID tied to the user, project, base revision and content, with a stored receipt for lost acknowledgements. A timeout after sending a mutation must lead to checking its result before trying again.
+2. Attach the project and user from the authenticated turn. Allow one submission per turn. A production implementation needs a durable request ID tied to the user, project, base revision and content, with a stored receipt for lost acknowledgements. A timeout after sending a mutation must lead to checking its result before trying again.
 3. Return structured validation failures to the program. A malformed draft can be corrected before dispatch. A conflict requires a fresh read and review. Preserve pending artwork approval as a suspended action with immutable arguments and the original tool call ID. Resume only after an authorized decision and a revision check.
 4. Before enabling this in Workshop, test real Keycloak exchange, revoked access, cancellation, cross-project denial, missing scopes, approval after a restart, one revision after a dropped reply and a dry run with no write. Compare the prompt size and revision diff against the direct tool under identical inputs.
