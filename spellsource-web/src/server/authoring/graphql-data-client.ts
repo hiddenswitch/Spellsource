@@ -37,7 +37,7 @@ import type {
 } from "../../lib/authoring-types";
 import { mergeCardEdits } from "../../lib/card-consistency";
 import { getBuiltInCatalogueCards } from "./core/catalogue-loader";
-import { applyProjectStatePatches } from "./core/rfc6902-patch";
+import { applyProjectStatePatches, cardEntryPatches } from "./core/rfc6902-patch";
 import type { UsageLedgerEvent } from "./quotas";
 
 export interface AuthoringUserAuth {
@@ -984,7 +984,7 @@ export class AuthoringGraphQLDataClient {
 
   async commitProjectPatch(input: CommitProjectPatchInput): Promise<CommitProjectPatchOutput> {
     try {
-      const cardsPatch = input.patches?.length ? input.patches : input.proposedCardsMap ?? [];
+      const cardsPatch = input.patches?.length ? cardEntryPatches(input.patches) : input.proposedCardsMap ?? [];
       const data = await this.executeGraphQL<{
         commitProjectPatch: {
           commitProjectPatchResult?: {

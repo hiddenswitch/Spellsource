@@ -89,3 +89,16 @@ test("the offline client matches PostgreSQL for the shared project edit sequence
     }
   }
 });
+
+test("whole-card tool patches have identical entry shapes on the wire and in previews", async () => {
+  const {cardEntryPatches, applyProjectStatePatches} = await import("../../server/authoring/core/rfc6902-patch");
+  const raw = {type:"SPELL", name:"Legacy", baseManaCost:2};
+  const patches = [{op:"add" as const, path:"/cards_map/a~1b", value:raw}];
+  const state = {cardsMap:{}, encounterSpec:null, testsMap:{}};
+  const preview = applyProjectStatePatches(state, patches);
+  expect(cardEntryPatches(patches)[0].value).toEqual(preview.cardsMap["a/b"]);
+  expect(preview.cardsMap["a/b"]).toEqual({cardKey:"a/b",cardDesc:raw});
+  expect(patches[0].value).toEqual(raw);
+  expect(() => applyProjectStatePatches(preview,[{op:"remove",path:"/cardsMap/a~1b/cardDesc"}])).toThrow("cardDesc");
+  expect(() => cardEntryPatches([{op:"add",path:"/cards_map/b",value:{name:"missing type"}}])).toThrow("cardDesc");
+});

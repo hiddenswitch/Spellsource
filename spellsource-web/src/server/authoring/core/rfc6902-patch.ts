@@ -1,3 +1,4 @@
+import {revisionCards} from "../../../lib/revision-cards";
 import type {
   CardsMap,
   Rfc6902PatchOp,
@@ -216,6 +217,29 @@ export interface ProjectEditableState {
   testsMap: TestsMap;
 }
 
+// Run this on the actual outgoing operations too. The server applies patches in
+// preference to proposedCardsMap, even when the preview has already been normalized.
+export function cardEntryPatches(patches: readonly Rfc6902PatchOp[]): Rfc6902PatchOp[] {
+  return patches.map(patch => {
+    if (patch.op !== "add" && patch.op !== "replace") return patch;
+    const [root, key, ...nested] = parsePointer(patch.path);
+    if (normalizeRootSegment(root) !== "cardsMap" || nested.length) return patch;
+    const input = key === undefined ? patch.value : {[key]: patch.value};
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected a cards map or card entry.");
+    const cards = revisionCards(input);
+    assertCardEntries(cards);
+    return {...patch, value: key === undefined ? cards : cards[key]};
+  });
+}
+
+function assertCardEntries(cards: CardsMap) {
+  for (const [key, entry] of Object.entries(cards)) {
+    if (!entry?.cardDesc || typeof entry.cardDesc !== "object" || Array.isArray(entry.cardDesc)) {
+      throw new Error(`Card ${key} requires a cardDesc object. Patch /cards_map/${escapeJsonPointerSegment(key)}/cardDesc for individual fields.`);
+    }
+  }
+}
+
 export function applyProjectStatePatches(
   state: ProjectEditableState,
   patches: readonly Rfc6902PatchOp[]
@@ -234,11 +258,12 @@ export function applyProjectStatePatches(
       encounterSpec: state.encounterSpec ?? null,
       testsMap: state.testsMap ?? {},
     },
-    patches,
+    cardEntryPatches(patches),
     { normalizeProjectRoot: true, autoVivifyParents: false }
   );
   for (const map of [result.cardsMap,result.testsMap]) {
     if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("Project requires cards and tests maps.");
   }
+  assertCardEntries(result.cardsMap);
   return {...result,encounterSpec:result.encounterSpec ?? null};
 }
