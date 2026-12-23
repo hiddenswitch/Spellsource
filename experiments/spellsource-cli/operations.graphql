@@ -1,0 +1,25 @@
+query CardsList($projectId: UUID!) {
+  project: authoringProjectById(id: $projectId) {
+    id
+    title
+    headRevisionId
+    head: authoringRevisionByHeadRevisionId {
+      revisionNumber
+      cardsMap
+    }
+  }
+}
+
+mutation CardsApply($projectId: UUID!, $base: UUID!, $cards: JSON!, $summary: String!) {
+  commitProjectPatch(input: {
+    projectId: $projectId, expectedBaseRevisionId: $base,
+    cardsPatch: $cards, summary: $summary, source: "CHAT_TOOL"
+  }) {
+    commitProjectPatchResult {
+      applied
+      newRevisionId
+      revisionNumber
+      conflictsJson
+    }
+  }
+}

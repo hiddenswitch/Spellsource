@@ -1,0 +1,19 @@
+{
+  "cards list": {
+    "kind": "query",
+    "variables": {
+      "projectId": "UUID!"
+    },
+    "document": "query CardsList($projectId: UUID!) {\n  project: authoringProjectById(id: $projectId) {\n    id\n    title\n    headRevisionId\n    head: authoringRevisionByHeadRevisionId {\n      revisionNumber\n      cardsMap\n    }\n  }\n}"
+  },
+  "cards apply": {
+    "kind": "mutation",
+    "variables": {
+      "projectId": "UUID!",
+      "base": "UUID!",
+      "cards": "JSON!",
+      "summary": "String!"
+    },
+    "document": "mutation CardsApply($projectId: UUID!, $base: UUID!, $cards: JSON!, $summary: String!) {\n  commitProjectPatch(\n    input: {projectId: $projectId, expectedBaseRevisionId: $base, cardsPatch: $cards, summary: $summary, source: \"CHAT_TOOL\"}\n  ) {\n    commitProjectPatchResult {\n      applied\n      newRevisionId\n      revisionNumber\n      conflictsJson\n    }\n  }\n}"
+  }
+}

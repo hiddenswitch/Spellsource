@@ -1,0 +1,45 @@
+scalar JSON
+
+scalar UUID
+
+input CommitProjectPatchInput {
+  cardsPatch: JSON
+  clientMutationId: String
+  encounterPatch: JSON
+  expectedBaseRevisionId: UUID
+  projectId: UUID
+  source: String
+  summary: String
+  testsPatch: JSON
+}
+
+type AuthoringProject {
+  authoringRevisionByHeadRevisionId: AuthoringRevision
+  headRevisionId: UUID
+  id: UUID!
+  title: String!
+}
+
+type AuthoringRevision {
+  cardsMap: JSON!
+  revisionNumber: Int!
+}
+
+type CommitProjectPatchPayload {
+  commitProjectPatchResult: CommitProjectPatchResult
+}
+
+type CommitProjectPatchResult {
+  applied: Boolean
+  conflictsJson: JSON
+  newRevisionId: UUID
+  revisionNumber: Int
+}
+
+type Mutation {
+  commitProjectPatch(input: CommitProjectPatchInput!): CommitProjectPatchPayload
+}
+
+type Query {
+  authoringProjectById(id: UUID!): AuthoringProject
+}

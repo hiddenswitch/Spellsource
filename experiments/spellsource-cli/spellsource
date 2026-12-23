@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+// Same binary in an offline workspace. The runner supplies a private RPC pipe.
+const commands = require("./commands.json");
+const fs = require("node:fs");
+const net = require("node:net");
+const args = process.argv.slice(2);
+const command = args.join(" ");
+if (!args.length || command === "--help") {
+    console.log(["login", ...Object.keys(commands)].join("\n"));
+} else if (args.at(-1) === "--help" && Object.hasOwn(commands, args.slice(0, -1).join(" "))) {
+    const {
+        variables: { projectId, ...fields },
+    } = commands[args.slice(0, -1).join(" ")];
+    console.log(
+        JSON.stringify({
+            stdin: fields,
+            ...(fields.cards ? { cards: "Array of {cardKey, cardDesc} changes" } : {}),
+        }),
+    );
+} else if (command !== "login" && !Object.hasOwn(commands, command)) {
+    console.error("Unknown command. Run spellsource --help.");
+    process.exitCode = 2;
+} else {
+    try {
+        const input = command === "cards apply" ? JSON.parse(fs.readFileSync(0, "utf8")) : {};
+        const socket = net.createConnection(process.env.SPELLSOURCE_RPC || "/run/spellsource/turn.sock");
+        socket.setTimeout(15000, () => socket.destroy(Error("Timeout")));
+        socket.on("connect", () => socket.write(JSON.stringify({ command, input }) + "\n"));
+        let response = "";
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => (response += chunk));
+        socket.on("error", () => {
+            console.error("Workshop connection unavailable. Check the turn before retrying.");
+            process.exitCode = 3;
+        });
+        socket.on("end", () => {
+            try {
+                const result = JSON.parse(response);
+                if (result.error) process.exitCode = 1;
+                console.log(JSON.stringify(result));
+            } catch {
+                console.error("Incomplete reply. Check the project revision before retrying.");
+                process.exitCode = 1;
+            }
+        });
+    } catch {
+        console.error("Expected JSON on stdin.");
+        process.exitCode = 2;
+    }
+}

@@ -1,0 +1,285 @@
+import { readFileSync } from "node:fs";
+import { graphql, buildSchema } from "graphql";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import * as oidc from "openid-client";
+import { openTurn, deviceLogin } from "./host.mjs";
+
+const cwd = fileURLToPath(new URL(".", import.meta.url));
+const controller = new AbortController();
+const config = new oidc.Configuration(
+    { issuer: "https://issuer.invalid", token_endpoint: "https://issuer.invalid/token" },
+    "workshop-host",
+    "example",
+);
+config[oidc.customFetch] = async (url, options) => {
+    const form = new URLSearchParams(options.body);
+    assert.equal(form.get("subject_token"), "test-session");
+    assert.equal(form.get("audience"), "spellsource-workshop");
+    assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:token-exchange");
+    return Response.json({
+        access_token: "test-delegation",
+        expires_in: 60,
+        token_type: "Bearer",
+        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+    });
+};
+const projectId = "10000000-0000-4000-a000-000000000001",
+    base = "10000000-0000-4000-a000-000000000002";
+const options = {
+    config,
+    user: "owner",
+    subject: "test-session",
+    projectId,
+    signal: controller.signal,
+    verify: async (token) => {
+        assert.equal(token, "test-delegation");
+        return {
+            sub: "owner",
+            aud: "spellsource-workshop",
+            scope: "cards:read cards:write",
+            exp: Date.now() / 1000 + 60,
+        };
+    },
+    bind: ({ access, projectId: id }) => {
+        assert.equal(access, "test-delegation");
+        assert.equal(id, projectId);
+        const schema = buildSchema(readFileSync(cwd + "schema.graphql", "utf8"));
+        const cardsMap = Object.fromEntries(
+            Array.from({ length: 37 }, (_, i) => [
+                "card_" + i,
+                {
+                    cardDesc: {
+                        type: i === 36 ? "SPELL" : "MINION",
+                        baseManaCost: 3,
+                    },
+                },
+            ]),
+        );
+        const rootValue = {
+            authoringProjectById({ id }) {
+                assert.equal(id, projectId);
+                return {
+                    id,
+                    title: "Example",
+                    headRevisionId: base,
+                    authoringRevisionByHeadRevisionId: { revisionNumber: 35, cardsMap },
+                };
+            },
+            commitProjectPatch({ input }) {
+                assert.equal(input.projectId, projectId);
+                assert.equal(input.expectedBaseRevisionId, base);
+                assert.equal(input.source, "CHAT_TOOL");
+                assert.equal(input.cardsPatch.length, 36);
+                for (const op of input.cardsPatch) {
+                    const key = op.path.split("/")[2];
+                    assert.equal(cardsMap[key].cardDesc.type, "MINION");
+                    assert.equal(op.value.cardDesc.baseManaCost, 2);
+                    cardsMap[key] = op.value;
+                }
+                assert.equal(cardsMap.card_36.cardDesc.baseManaCost, 3);
+                return {
+                    commitProjectPatchResult: {
+                        applied: true,
+                        newRevisionId: "next",
+                        revisionNumber: 36,
+                    },
+                };
+            },
+        };
+        async function execute(source, variableValues) {
+            const { data, errors } = await graphql({ schema, source, rootValue, variableValues });
+            assert.equal(errors, undefined, errors?.[0]?.message);
+            return data;
+        }
+        return {
+            read: execute,
+            // Fixture for existing card keys only. Production must use ToolCore preparation.
+            validateAndCommit: async (doc, { base, summary, cards }) => {
+                const patches = cards.map(({ cardKey, cardDesc }) => ({
+                    op: "replace",
+                    path: "/cards_map/" + cardKey,
+                    value: { ...cardsMap[cardKey], cardDesc },
+                }));
+                const result = await execute(doc, { projectId, base, summary, cards: patches });
+                return result.commitProjectPatch.commitProjectPatchResult;
+            },
+        };
+    },
+};
+test("pinned schema and operations regenerate without network", () => {
+    execFileSync(process.execPath, ["generate.mjs", "--check"], { cwd });
+});
+test("headless CLI runs as a child with only a private pipe and no bearer", async (t) => {
+    const dir = mkdtempSync(tmpdir() + "/spellsource-test-"),
+        path = dir + "/turn.sock";
+    const rpc = await openTurn(options);
+    const server = createServer((socket) => {
+        let data = "";
+        socket.setEncoding("utf8");
+        socket.on("data", async (chunk) => {
+            data += chunk;
+            if (data.endsWith("\n")) socket.end(JSON.stringify(await rpc(JSON.parse(data))));
+        });
+    });
+    server.listen(path);
+    await once(server, "listening");
+    t.after(() => {
+        server.close();
+        rmSync(dir, { force: true, recursive: true });
+    });
+    async function run(command, input = {}) {
+        const child = spawn(process.execPath, ["spellsource", ...command.split(" ")], {
+            cwd,
+            env: { SPELLSOURCE_RPC: path },
+        });
+        let output = "";
+        child.stdout.on("data", (data) => (output += data));
+        child.stdin.end(JSON.stringify(input));
+        const [code] = await once(child, "close");
+        assert.doesNotMatch(output, /test-session|test-delegation/);
+        assert.equal(code, 0, output);
+        return JSON.parse(output);
+    }
+    assert.deepEqual(await run("login"), { authorized: true, projectId });
+    async function script(args) {
+        const child = spawn("python3", ["-I", "batch.py", ...args], {
+            cwd,
+            env: { PATH: cwd + ":" + process.env.PATH, SPELLSOURCE_RPC: path },
+        });
+        let output = "";
+        child.stdout.on("data", (data) => (output += data));
+        const [code] = await once(child, "close");
+        assert.equal(code, 0, output);
+        assert.ok(output.length < 100);
+        return JSON.parse(output);
+    }
+    assert.deepEqual(await script([]), { base, preview: 36 });
+    assert.deepEqual(await script(["--apply"]), { revision: "next", changed: 36 });
+    assert.match((await rpc({ command: "cards apply", input: { base } })).error, /revision/);
+});
+test("wrong user, audience, expiry or a refused exchange never opens a session", async () => {
+    for (const claims of [{ sub: "elsewhere" }, { aud: "other" }, { exp: 0 }]) {
+        await assert.rejects(
+            openTurn({ ...options, verify: async (t) => ({ ...(await options.verify(t)), ...claims }) }),
+            /Invalid delegation/,
+        );
+    }
+    await assert.rejects(
+        openTurn({
+            ...options,
+            grant: async () => {
+                throw Error("declined");
+            },
+        }),
+        /declined/,
+    );
+});
+test("reject arbitrary requests, other projects, stale bases and duplicate keys", async () => {
+    const run = await openTurn(options);
+    await run({ command: "cards list", input: {} });
+    const card = { cardKey: "one", cardDesc: { type: "MINION" } };
+    const data = { base, cards: [card], summary: "example" };
+    assert.ok((await run({ command: "graphql", input: {} })).error);
+    for (const patch of [{ projectId: "other" }, { base: "old" }, { cards: [card, card] }]) {
+        assert.ok((await run({ command: "cards apply", input: { ...data, ...patch } })).error);
+    }
+});
+test("read-only and cancelled turns cannot submit", async () => {
+    const stop = new AbortController();
+    const run = await openTurn({
+        ...options,
+        signal: stop.signal,
+        verify: async (t) => ({ ...(await options.verify(t)), scope: "cards:read" }),
+    });
+    await run({ command: "cards list", input: {} });
+    assert.equal((await run({ command: "cards apply", input: {} })).error, "Action unavailable");
+    stop.abort();
+    assert.equal((await run({ command: "cards list", input: {} })).error, "Turn expired");
+});
+test("desktop login uses the public device grant and PKCE without a client secret", async () => {
+    const config = new oidc.Configuration(
+        {
+            issuer: "https://issuer.invalid",
+            device_authorization_endpoint: "https://issuer.invalid/device",
+            token_endpoint: "https://issuer.invalid/token",
+        },
+        "spellsource-cli",
+        undefined,
+        oidc.None(),
+    );
+    let challenge, shown;
+    config[oidc.customFetch] = async (url, options) => {
+        const form = new URLSearchParams(options.body);
+        assert.equal(form.get("client_id"), "spellsource-cli");
+        assert.equal(form.has("client_secret"), false);
+        if (String(url).endsWith("/device")) {
+            challenge = form.get("code_challenge");
+            assert.equal(form.get("code_challenge_method"), "S256");
+            return Response.json({
+                device_code: "device",
+                user_code: "DISPLAY",
+                verification_uri: "https://issuer.invalid/verify",
+                expires_in: 60,
+                interval: 1,
+            });
+        }
+        assert.equal(form.get("device_code"), "device");
+        assert.equal(await oidc.calculatePKCECodeChallenge(form.get("code_verifier")), challenge);
+        return Response.json({ access_token: "test-desktop", expires_in: 60, token_type: "Bearer" });
+    };
+    const tokens = await deviceLogin(
+        "https://issuer.invalid",
+        (...args) => {
+            shown = args;
+        },
+        async () => config,
+    );
+    assert.deepEqual(shown, ["https://issuer.invalid/verify", "DISPLAY"]);
+    assert.equal(tokens.access_token, "test-desktop");
+});
+
+test("a lost acknowledgement cannot replay a dispatched batch", async () => {
+    let writes = 0;
+    const run = await openTurn({
+        ...options,
+        bind: (args) => ({
+            ...options.bind(args),
+            validateAndCommit: async () => {
+                writes++;
+                throw Error("Connection lost");
+            },
+        }),
+    });
+    await run({ command: "cards list", input: {} });
+    const request = {
+        command: "cards apply",
+        input: { base, summary: "update", cards: [{ cardKey: "card_1", cardDesc: { type: "MINION" } }] },
+    };
+    await assert.rejects(run(request), /Connection lost/);
+    assert.ok((await run(request)).error);
+    assert.equal(writes, 1);
+});
+
+test("approval is a pending result and cannot be bypassed by repeating apply", async () => {
+    const run = await openTurn({
+        ...options,
+        bind: (args) => ({
+            ...options.bind(args),
+            validateAndCommit: async () => ({ pendingApproval: true }),
+        }),
+    });
+    await run({ command: "cards list", input: {} });
+    const request = {
+        command: "cards apply",
+        input: { base, summary: "update", cards: [{ cardKey: "card_1", cardDesc: { type: "MINION" } }] },
+    };
+    assert.deepEqual(await run(request), { pendingApproval: true });
+    assert.ok((await run(request)).error);
+});
