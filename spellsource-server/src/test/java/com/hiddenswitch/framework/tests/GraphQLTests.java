@@ -344,6 +344,33 @@ public class GraphQLTests extends FrameworkTestBase {
 	}
 
 	@Test
+	public void testDeckShareAndCopyPermissionsAreIndependent(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			await(startAll(vertx));
+			var client = graphqlClient(vertx);
+			var owner = await(createAccountViaGraphQL(client, UUID.randomUUID() + "@test.com", UUID.randomUUID().toString(), "password"));
+			var reader = await(createAccountViaGraphQL(client, UUID.randomUUID() + "@test.com", UUID.randomUUID().toString(), "password"));
+			var created = await(graphql(client, "mutation {createDeck(input:{name:\"Shared draft\",heroClass:\"ANY\"}){deckId}}",
+					new JsonObject(), extractToken(owner)));
+			var id = created.getJsonObject("data").getJsonObject("createDeck").getString("deckId");
+			var sql = Environment.sqlClient();
+			await(sql.preparedQuery("insert into spellsource.deck_shares(deck_id,share_recipient_id) values ($1,$2)")
+					.execute(io.vertx.sqlclient.Tuple.of(id, reader.getJsonObject("userEntity").getString("id"))));
+			var copy = "mutation Copy($id:String!){duplicateDeck(deckId:$id){collection{id userId}}}";
+			var params = new JsonObject().put("id", id);
+			var token = extractToken(reader);
+			assertNotNull(await(graphql(client, copy, params, token)).getJsonArray("errors"));
+			await(sql.preparedQuery("update spellsource.decks set permitted_to_duplicate=true where id=$1")
+					.execute(io.vertx.sqlclient.Tuple.of(id)));
+			var result = await(graphql(client, copy, params, token));
+			assertNull(result.getJsonArray("errors"));
+			var deck = result.getJsonObject("data").getJsonObject("duplicateDeck").getJsonObject("collection");
+			assertNotEquals(id, deck.getString("id"));
+			assertEquals(reader.getJsonObject("userEntity").getString("id"), deck.getString("userId"));
+		});
+	}
+
+	@Test
 	public void testUpdateDeckViaGraphQL(Vertx vertx, VertxTestContext testContext) {
 		testVirtual(vertx, testContext, () -> {
 			await(startAll(vertx));

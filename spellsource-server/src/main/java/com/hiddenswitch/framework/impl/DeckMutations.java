@@ -39,8 +39,11 @@ final class DeckMutations {
 			)
 			""" + RESULT;
 
-	private static final String DUPLICATE = "with source as (" + Legacy.VISIBLE_DECKS + """
-				and d.id=$2 and d.deck_type=1
+	private static final String DUPLICATE = """
+			with source as (
+				select * from spellsource.decks
+				where id=$2 and not trashed and deck_type=1
+					and (created_by=$1 or is_premade or permitted_to_duplicate)
 			), changed as (
 				insert into spellsource.decks(id,created_by,last_edited_by,name,hero_class,format,deck_type)
 				select $3,$1,$1,name || ' Copy',hero_class,format,deck_type from source returning *

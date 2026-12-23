@@ -1632,7 +1632,7 @@ public final class AuthoringMatchManager {
 		private final String opponentSecret = UUID.randomUUID().toString();
 		private volatile String joinTicket;
 		private volatile long challengeDeadline;
-		private long challengeTimer = -1;
+		private volatile long challengeTimer = -1;
 		private volatile String opponentReply;
 		private volatile UnityGameMessages opponentMessages;
 
@@ -1642,14 +1642,17 @@ public final class AuthoringMatchManager {
 			long hour = TimeUnit.HOURS.toMillis(1);
 			challengeDeadline = System.currentTimeMillis() + hour;
 			challengeTimer = vertx.setTimer(hour, timer -> {
-				synchronized (this) {
-					if (challengeTimer != timer || closed.get()) return;
-					if (opponentUser == null) {
+				synchronized (WEBGL_SEATS) {
+					synchronized (this) {
+						if (challengeTimer != timer || closed.get() || gameLoopFinished.isDone()) return;
 						joinTicket = null;
-						if (mode == AuthoringMatchMode.BOT) opponentBehaviour.setMode(AuthoringOpponentMode.AI_AUTO, null);
-						return;
+						if (opponentUser == null) {
+							if (mode == AuthoringMatchMode.BOT) opponentBehaviour.setMode(AuthoringOpponentMode.AI_AUTO, null);
+							return;
+						}
+						if (!markConcession(context.getActivePlayerId())) return;
 					}
-					requestConcession(context.getActivePlayerId());
+					releaseConcession();
 				}
 			});
 		}
@@ -1750,6 +1753,10 @@ public final class AuthoringMatchManager {
 				}
 				onParkedAtActionBoundary();
 				gameLoopFinished.complete(null);
+				// The owner keeps the final board. Free the visitor for their next invitation.
+				synchronized (WEBGL_SEATS) {
+					releaseOpponent();
+				}
 			} catch (Throwable failure) {
 				// Never advertise a partially executed turn as a parked, resumable game.
 				LOGGER.warn("Authoring match {} terminated with error", sessionId, failure);
@@ -1773,10 +1780,18 @@ public final class AuthoringMatchManager {
 
 		private void requestConcession() { requestConcession(0); }
 
-		private synchronized void requestConcession(int player) {
-			if (closed.get() || concessionRequested) return;
+		private void requestConcession(int player) {
+			if (markConcession(player)) releaseConcession();
+		}
+
+		private synchronized boolean markConcession(int player) {
+			if (closed.get() || concessionRequested) return false;
 			concedingPlayer = player;
 			concessionRequested = true;
+			return true;
+		}
+
+		private void releaseConcession() {
 			// Release a parked action. The game thread records and publishes the outcome
 			// before retiring its transport, including when the bot was taking its turn.
 			player0Behaviour.close();
@@ -2266,6 +2281,14 @@ public final class AuthoringMatchManager {
 			});
 		}
 
+		private void releaseOpponent() {
+			if (challengeTimer >= 0) vertx.cancelTimer(challengeTimer);
+			if (opponentUser != null) {
+				var guest = WEBGL_SEATS.get(opponentUser);
+				if (guest != null && guest.active == this && WEBGL_SEATS.remove(opponentUser, guest)) guest.close();
+			}
+		}
+
 		void close() {
 			synchronized (WEBGL_SEATS) {
 				if (!closed.compareAndSet(false, true)) return;
@@ -2273,11 +2296,7 @@ public final class AuthoringMatchManager {
 				SESSIONS_BY_GAME_ID.remove(gameId, this);
 				SESSIONS_BY_ID.remove(sessionId, this);
 				if (isSelected()) WEBGL_SEATS.remove(webglSeat).close();
-				if (challengeTimer >= 0) vertx.cancelTimer(challengeTimer);
-				if (opponentUser != null) {
-					var guest = WEBGL_SEATS.get(opponentUser);
-					if (guest != null && guest.active == this && WEBGL_SEATS.remove(opponentUser, guest)) guest.close();
-				}
+				releaseOpponent();
 				cancelParkedExpiry();
 			}
 			player0Behaviour.close();
