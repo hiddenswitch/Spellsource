@@ -1,3 +1,4 @@
+import {offerDecks, playableDecks, publishSeat, selectedDeck, selectDeck} from "../../../server/authoring/opponent-decks";
 import {requireAuthoringApiAuth} from "../../../server/authoring/request-auth";
 import {recordFailure, exposeMatchTrace} from "../../../server/telemetry/tracing";
 import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
@@ -13,7 +14,7 @@ import { getServerConfig } from "../../../server/config";
 async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: AuthoringGraphQLDataClient, allowCreate = true, opponent = false) {
   const cfg = getServerConfig();
   const secret = cfg.auth.sessionSecret;
-  const cookie = opponent ? "spellsource-opponent-guest" : "spellsource-play-guest";
+  const cookie = opponent ? "spellsource-invited-player" : "spellsource-play-guest";
   if (secret && req.cookies[cookie]) {
     const saved = await decode({ token: req.cookies[cookie], secret }).catch(() => null);
     if (saved && typeof saved.accessToken === "string" && Number(saved.accessTokenExpires) > Date.now() + 30_000) {
@@ -23,7 +24,7 @@ async function guestSeat(req: NextApiRequest, res: NextApiResponse, client: Auth
   if (!allowCreate) return "";
   const data = await client.executeGraphQL<{ createAccount: { accessToken: { token: string } } }>(
     `mutation CreatePlayGuest {
-      createAccount(input: {guest: true, decks: false, email: "", username: "", password: ""}) {
+      createAccount(input: {guest: true, decks: ${opponent ? "true" : "false"}, email: "", username: "", password: ""}) {
         accessToken { token }
       }
     }`, {}, true
@@ -77,8 +78,12 @@ export default async function authoringSharePlayHandler(
       const body = (typeof req.body === "string" ? JSON.parse(req.body) : req.body) as {
         resumeToken?: string;
         opponent?: boolean;
+        opponentDecks?: unknown;
+        lobbyId?: string;
+        deckId?: string;
+        inspect?: boolean;
         previousResumeToken?: string;
-        operation?: "invite_opponent" | "join_opponent" | "resume_match" | "start_shared_match" | "play_action" | "play_snapshot";
+        operation?: "host_decks" | "opponent_ready" | "invite_opponent" | "join_opponent" | "resume_match" | "start_shared_match" | "play_action" | "play_snapshot";
         token?: string;
         projectId?: string | null;
         cardKey?: string;
@@ -90,11 +95,11 @@ export default async function authoringSharePlayHandler(
 
       const op = body.operation ?? "start_shared_match";
 
-      if (op === "invite_opponent" || op === "join_opponent") {
+      if (op === "invite_opponent" || op === "join_opponent" || op === "host_decks" || op === "opponent_ready") {
         res.setHeader("Cache-Control", "private, no-store");
         const secret = getServerConfig().auth.sessionSecret;
         if (!secret) throw Error("Workshop invitations require the configured session secret.");
-        if (op === "invite_opponent") {
+        if (op !== "join_opponent") {
           const host = await requireAuthoringApiAuth(req, res);
           if (!host) return;
           gqlClient = new AuthoringGraphQLDataClient(host);
@@ -103,8 +108,33 @@ export default async function authoringSharePlayHandler(
             res.status(403).json({error: "Open your playtest before inviting an opponent."});
             return;
           }
+          if (op === "host_decks") {
+            const decks = await playableDecks(gqlClient);
+            return res.status(200).json({decks:decks.map(({id,name})=>({id,name}))});
+          }
+          if (op === "opponent_ready") {
+            if (!body.lobbyId) return res.status(400).end();
+            return res.status(200).json({ready:!!await selectedDeck(body.lobbyId, host.userSub, receipt.sessionId)});
+          }
+          if (body.opponentDecks) {
+            const lobbyId = await offerDecks(gqlClient,host.userSub,receipt.sessionId,body.opponentDecks);
+            const token = await encode({secret,maxAge:3600,token:{purpose:"workshop-choice",ticket:lobbyId}});
+            return res.status(200).json({token,lobbyId});
+          }
+          const previous = await readMatchReceipt(host.accessToken,body.previousResumeToken);
+          if (body.lobbyId && (receipt.opponentLobby!==body.lobbyId || !previous?.sessionId || previous.sessionId===receipt.sessionId ||
+            !await selectedDeck(body.lobbyId,host.userSub,previous.sessionId))) return res.status(403).end();
+          if (body.lobbyId) {
+            // Wait for Unity to select the replacement seat before inviting the guest.
+            const {isInMatch}=await gqlClient.executeGraphQL<{isInMatch?:string}>("query {isInMatch}");
+            if (String(isInMatch)!==receipt.serverGameId) return res.status(202).json({ready:false});
+          }
           const result = await gqlClient.executeGraphQL<{inviteAuthoringOpponent: string}>(
             "mutation InviteOpponent($id: String!) { inviteAuthoringOpponent(sessionId: $id) }", {id: receipt.sessionId});
+          if (body.lobbyId && previous?.sessionId) {
+            await publishSeat(body.lobbyId,host.userSub,previous.sessionId,result.inviteAuthoringOpponent);
+            return res.status(200).json({ready:true});
+          }
           const token = await encode({secret, maxAge: 3600, token: {
             purpose: "workshop-opponent", ticket: result.inviteAuthoringOpponent,
           }});
@@ -114,18 +144,28 @@ export default async function authoringSharePlayHandler(
         // Verify the invitation before allocating any anonymous transport.
         const invite = typeof body.token === "string" && body.token.length < 2048
           ? await decode({secret, token: body.token}).catch(() => null) : null;
-        if (invite?.purpose !== "workshop-opponent" || typeof invite.ticket !== "string") {
+        if (!invite || (invite.purpose !== "workshop-opponent" && invite.purpose !== "workshop-choice") || typeof invite.ticket !== "string") {
           res.status(410).json({error: "This invitation has expired. Ask the host for a new link."});
           return;
         }
+        if (body.inspect && invite.purpose === "workshop-opponent") return res.status(200).json({mode:"assigned"});
         if (!accessToken) {
           accessToken = await guestSeat(req, res, gqlClient, true, true);
           gqlClient = new AuthoringGraphQLDataClient({userSub, accessToken}, {allowAnonymous: true});
         }
+        let ticket = invite.ticket;
+        if (invite.purpose === "workshop-choice") {
+          const subject = JSON.parse(Buffer.from(accessToken.split(".")[1],"base64url").toString()).sub;
+          const result = await selectDeck(gqlClient, ticket, subject, body.inspect ? undefined : body.deckId);
+          if (!result) return res.status(409).json({error:"This seat or deck is unavailable."});
+          if (result.choices) return res.status(200).json(result);
+          if (body.inspect || !result.ticket) return res.status(202).json({waiting:true});
+          ticket = result.ticket;
+        }
         const {joinAuthoringOpponent: match} = await gqlClient.executeGraphQL<{
           joinAuthoringOpponent: {sessionId: string; gameId: string; playerKey: string; playerSecret: string}
         }>("mutation JoinOpponent($ticket: String!) { joinAuthoringOpponent(ticket: $ticket) { sessionId gameId playerKey playerSecret } }",
-          {ticket: invite.ticket});
+          {ticket});
         res.status(200).json({match, ...await matchCredentials(accessToken, match)});
         return;
       }
@@ -212,6 +252,9 @@ export default async function authoringSharePlayHandler(
     res.status(405).json({ error: "Method not allowed" });
   } catch (err: unknown) {
     recordFailure(err);
+    if (/Invitation unavailable|Invitation expired|cannot accept another player|Finish the current playtest/.test(String(err))) {
+      return res.status(409).json({error:"This seat is unavailable. Check the current match or ask the host for a new link."});
+    }
     res.status(500).json({ error: /startAuthoringMatch|authoringMatchState/.test(String(err)) ? sanitizeWorkshopErrorText(err, "match") : "The game could not start. Please try again." });
   }
 }

@@ -29,3 +29,16 @@ it("uses supported operations for inspecting, saving, restoring and steering", (
     "inspect_state", "save_snapshot", "start_match", "steer_match", "steer_match",
   ]);
 });
+
+it("keeps the three invitation policies on fresh, fully specified setups",()=>{
+  const setup=JSON.parse(readGuide("references/full-game.json"));
+  const draft={name:"Draft",heroClass:"RED",handCardIds:["minion_moon_fox"],deckCardIds:[]};
+  for(const opponentDecks of [{mode:"assigned"},{mode:"assigned",deck:draft},{mode:"collection"},
+    {mode:"choice",decks:[draft,{deckId:"saved"}]}]) {
+    expect(manageGameSessionInputSchema.parse({...setup,opponentDecks}).opponentDecks).toEqual(opponentDecks);
+  }
+  for(const opponentDecks of [{mode:"choice",decks:[draft]},{mode:"collection",decks:[draft]}]) {
+    expect(manageGameSessionInputSchema.safeParse({...setup,opponentDecks}).success).toBe(false);
+  }
+  expect(manageGameSessionInputSchema.safeParse({...setup,fromSnapshotId:"saved",opponentDecks:{mode:"collection"}}).success).toBe(false);
+});

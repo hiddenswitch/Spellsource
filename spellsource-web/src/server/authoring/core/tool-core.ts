@@ -1,3 +1,4 @@
+import {opponentDecks} from "../../../lib/opponent-decks";
 import { gameSessionDescription, matchScenario, matchStart } from "./match-setup";
 import { assignClassIds } from "./class-ids";
 import {generatedArtBytes, resolveProjectArt} from "../project-art";
@@ -588,6 +589,7 @@ export const manageGameSessionInputSchema = z.object({
   fromSnapshotId: z.string().optional(),
   compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
   scenario: matchScenario.optional(),
+  opponentDecks: opponentDecks.optional(),
   sessionId: z.string().optional(),
   gameId: z.string().optional(),
   playerSecret: z.string().optional(),

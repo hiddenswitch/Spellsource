@@ -565,7 +565,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           const {headRevisionId} = await ctx.getHeadState();
           return {playLabel:input.playLabel, summaryText:"Playtest ready. Press Play to begin.", matchSetup:{
             sourceMessageId:ctx.assistantMessageId, projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode,
-            scenario:input.scenario, fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
+            scenario:input.scenario, opponentDecks:input.opponentDecks, fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
           }};
         }
         if (input.operation === "start_shared_match") {

@@ -1,3 +1,4 @@
+import {selectedDeck} from "../../../server/authoring/opponent-decks";
 import {recordFailure, exposeMatchTrace} from "../../../server/telemetry/tracing";
 import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
 import { matchStart } from "../../../server/authoring/core/match-setup";
@@ -103,6 +104,7 @@ export default async function authoringProjectsHandler(
         webgl?: boolean;
         resumeToken?: string;
         previousResumeToken?: string;
+        opponentLobby?: string;
         deckId?: string;
         queueId?: string;
         botDeckId?: string;
@@ -367,11 +369,20 @@ export default async function authoringProjectsHandler(
           return res.status(400).json({error: "Incomplete match setup. Ask for a new Play button with both players, hands, decks, resources and a seed.", issues: setup.error.issues});
         }
         const sourceMessageId = await awaitMatchSetup(gqlClient, userSub, body);
+        const scenario = setup.data.scenario;
+        if (body.opponentLobby) {
+          const previous = await readMatchReceipt(accessToken,body.previousResumeToken);
+          if (!scenario || !previous?.sessionId || body.fromSnapshotId) return res.status(400).end();
+          const deck = await selectedDeck(body.opponentLobby,userSub,previous.sessionId);
+          if (!deck) return res.status(409).end();
+          const {heroClass,heroCardId,heroPowerCardId,handCardIds,deckCardIds}=deck;
+          scenario.player1 = {...scenario.player1,heroClass,heroCardId,heroPowerCardId,handCardIds,deckCardIds};
+        }
         const matchSession = await gqlClient.startAuthoringMatch({
           projectId: body.projectId!,
           revisionId: body.expectedBaseRevisionId!,
           mode: setup.data.mode,
-          scenario: setup.data.scenario,
+          scenario,
           fromSnapshotId: body.fromSnapshotId,
           compatibilityMode: body.compatibilityMode,
         });
@@ -386,7 +397,7 @@ export default async function authoringProjectsHandler(
         }
         res.setHeader("Cache-Control", "private, no-store");
         await retirePreviousMatch(gqlClient, accessToken, body.previousResumeToken, matchSession.id);
-        res.status(200).json({ session: matchSession, ...(body.webgl === true ? await matchCredentials(accessToken, matchSession) : {}) });
+        res.status(200).json({ session: matchSession, ...(body.webgl === true ? await matchCredentials(accessToken, matchSession, body.opponentLobby) : {}) });
         return;
       }
 

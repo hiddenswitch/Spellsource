@@ -61,3 +61,15 @@ Short lists are useful for testing a specific interaction. This position gives p
 After play begins, use `inspect_state` with the live session ID to verify heroes, resources, hand and deck sizes, active player and legal actions. Leave the designer’s turn to them unless they ask you to play. For steering, saving and replaying, read [snapshot tiers and steering](references/snapshot-tiers-and-steering.md).
 
 Use `search_workshop_artifacts` with kind Match or Snapshot to find prior playtests. Pass the returned messageId, toolCallId and artifactId to `read_workshop_artifact` with `materialize: true` to inspect the replay, content version, seed and available server spans.
+
+## Live opponent decks in Workshop
+
+Use `manage_game_session` with `operation: "start_match"` and a complete scenario. Put `opponentDecks` beside `scenario`. Keep player 1 fully specified for solo play. The host presses Play and then Invite opponent. The link grants one opposing seat. Anyone using the link can join without creating an account.
+
+- To share the current board with its existing opponent, omit `opponentDecks` or set `{"mode":"assigned"}`. Use this for saved positions.
+- To let the opponent choose any playable deck in their Collection, set `{"mode":"collection"}`. Signed-out guests choose from starter decks.
+- To assign a specific saved deck, set `{"mode":"assigned","deck":{"deckId":"saved-id"}}`.
+- To offer a shortlist, set `{"mode":"choice","decks":[{"deckId":"first-id"},{"deckId":"second-id"}]}`. Offer 2 to 24 distinct decks. Replace the example IDs with IDs from the host’s Collection.
+- An explicit draft can replace any deck object above. Supply `name`, `heroClass`, `handCardIds`, and `deckCardIds`. Supply `heroCardId` and `heroPowerCardId` for a custom class. Draft lists may use unpublished cards in this revision. Keep opening cards out of the draw pile.
+
+When the invite supplies a deck or offers a choice, tell the host to leave the playtest open. The guest’s selection starts a fresh match with the scenario’s board and resources. Saved decks are shuffled and dealt four cards. Explicit lists use their specified opening hands and draw piles.

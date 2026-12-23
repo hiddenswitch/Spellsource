@@ -27,12 +27,12 @@ function secret() {
   return sessionSecret;
 }
 
-export async function matchCredentials(accessToken: string, seat: Seat) {
+export async function matchCredentials(accessToken: string, seat: Seat, opponentLobby?:string) {
   const sub = viewer(accessToken);
   const gameId = seat.serverGameId ?? seat.gameId;
   if (!sub || !gameId) throw new Error("The game server did not supply a resumable seat.");
   const resumeToken = await encode({ secret: secret(), maxAge: 7 * 86400, token: {
-    purpose: "authoring-match", sub, serverGameId: String(gameId), sessionId: seat.sessionId ?? seat.id,
+    purpose: "authoring-match", sub, opponentLobby, serverGameId: String(gameId), sessionId: seat.sessionId ?? seat.id,
     playerKey: seat.playerKey, playerSecret: seat.playerSecret,
   } });
   return { webglAccessToken: accessToken, resumeToken };
@@ -45,6 +45,7 @@ export async function readMatchReceipt(accessToken: string, token: unknown) {
       || typeof receipt.serverGameId !== "string") return null;
   return {
     serverGameId: receipt.serverGameId,
+    opponentLobby: typeof receipt.opponentLobby==="string" ? receipt.opponentLobby : undefined,
     sessionId: typeof receipt.sessionId === "string" ? receipt.sessionId : undefined,
     playerKey: typeof receipt.playerKey === "string" ? receipt.playerKey : undefined,
     playerSecret: typeof receipt.playerSecret === "string" ? receipt.playerSecret : undefined,
