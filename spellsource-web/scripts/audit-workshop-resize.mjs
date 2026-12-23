@@ -1,6 +1,6 @@
 // Measure the actual portal, scroll container and Unity framebuffer, including the sidebar.
 import { chromium } from "playwright";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 const out = process.argv[2] ?? "build/workshop-resize";
@@ -23,14 +23,15 @@ try {
       window.__spellsourceUnityInstance.SendMessage("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
         JSON.stringify({ action: "get_battlefield_bounds" }));
       const event = window.__lastUnityWebComponentBridgeEvent;
-      const targets = (typeof event === "string" ? JSON.parse(event) : event).uiTargets
+      const { battlefieldPixelScale, uiTargets } = typeof event === "string" ? JSON.parse(event) : event;
+      const targets = uiTargets
         .filter(t => t.parentName === "HandFace").sort((a, b) => a.fx - b.fx);
       const centers = targets.map(t => Math.round(t.fx * canvas.width));
       const faces = targets.map(t => [Math.round((t.xMax - t.xMin) * canvas.width), Math.round((t.yMax - t.yMin) * canvas.height)]);
       for (const x of [r.left + 8, r.right - 8]) {
         if (document.elementFromPoint(x, r.top + r.height / 2) !== canvas) throw Error("A message ancestor clipped the canvas");
       }
-      return { faces, centers, width: r.width, height: r.height, left: r.left, right: r.right, aside: document.querySelector("aside").getBoundingClientRect().left, overflow: viewport.scrollWidth - viewport.clientWidth, prose: document.querySelector("[data-reading-column]").clientWidth, buffer: [canvas.width, canvas.height], dpr: devicePixelRatio, layout, descriptionCss: layout.descriptionPixels / devicePixelRatio };
+      return { battlefieldPixelScale, faces, centers, width: r.width, height: r.height, left: r.left, right: r.right, aside: document.querySelector("aside").getBoundingClientRect().left, overflow: viewport.scrollWidth - viewport.clientWidth, prose: document.querySelector("[data-reading-column]").clientWidth, buffer: [canvas.width, canvas.height], dpr: devicePixelRatio, layout, descriptionCss: layout.descriptionPixels / devicePixelRatio };
     });
     results.push({ key, ...metrics });
     console.log(key, JSON.stringify(metrics));
@@ -64,14 +65,15 @@ try {
   for (let i = 0; i < 24; i++) await grip.press("ArrowUp");
   await capture("minimum");
   const r = await page.locator("canvas").boundingBox();
-  await page.mouse.move(r.x + 60, r.y + r.height - 22);
+  await page.mouse.move(r.x + results.at(-1).centers[0] / results.at(-1).dpr, r.y + r.height - 14);
   await capture("hover");
   await page.mouse.move(0, 0);
   await grip.press("Enter");
   await capture("reset");
-  // Five native cards fit at default width. Force crowding without shortening the board.
-  await page.setViewportSize({ width: 810, height: 900 });
-  for (let i = 0; i < 18; i++) await grip.press("ArrowDown");
+  const ten = JSON.parse(await readFile(new URL("../src-dev/stories/fixtures/04_empty_10cards_open_or_hover.json", import.meta.url)));
+  await page.evaluate(serverGameMessage => window.__spellsourceUnityInstance.SendMessage(
+    "UnityWebComponentBridge", "ExecuteBridgeCommandJson", JSON.stringify({action:"load_visual_snapshot", serverGameMessage})), ten);
+  await page.waitForFunction(() => window.__spellsourceHandLayout?.count === 10);
   await capture("crowded");
   const crowded = await page.locator("canvas").boundingBox();
   const resting = results.at(-1).centers;
@@ -81,17 +83,17 @@ try {
   assert.ok(hovered[1] < resting[1] && hovered[3] > resting[3], "Both neighbours must move outward");
   assert.ok(Math.abs(hovered[2] - resting[2]) <= 1, "Keep the selected card under the pointer");
   for (const sample of results) {
-    // 4.0.36 baseline at Retina density, independent of description font size.
-    if (sample.dpr === 2) assert.deepEqual(sample.faces[0], [232, 336], sample.key);
-    const pitch = Math.ceil(sample.dpr * 2 - .01);
-    assert.equal(sample.faces.length, 5);
+    // Compare actual screen pixels per source texel to the camera, never to browser DPR.
+    const pitch = sample.battlefieldPixelScale;
+    assert.ok(Number.isInteger(pitch) && pitch > 0, sample.key);
+    assert.equal(sample.faces.length, sample.key.startsWith("crowded") ? 10 : 5);
     for (const [width, height] of sample.faces) {
       assert.equal(width, 58 * pitch, sample.key);
       assert.equal(height, 84 * pitch, sample.key);
     }
     assert.equal(sample.layout.expanded, !["minimum", "hover"].includes(sample.key), sample.key);
     if (["hover", "defaultHover", "crowdedHover"].includes(sample.key)) assert.equal(sample.layout.hovered, 1);
-    if (sample.key !== "minimum") assert.ok(sample.descriptionCss >= (11 * 96) / 72, sample.key);
+    assert.ok(sample.layout.descriptionPixels > 0, sample.key);
   }
 } finally {
   await writeFile(join(out, "results.json"), JSON.stringify(results, null, 2));

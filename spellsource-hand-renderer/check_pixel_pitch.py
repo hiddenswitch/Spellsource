@@ -56,8 +56,8 @@ def render(source, kind):
 
 
 def validate(card, control, kind):
-    # A tall illustration may rise behind the title. Only effects use a mask.
-    bands = [(0, 568, 496, 760)]
+    # A tall illustration may rise behind the title. Both kinds must stay inside the outer frame.
+    bands = [(0, 568, 496, 760), (0, 0, 496, 16)]
     if kind == "effect":
         bands.append((0, 0, 496, 140))
     for band in bands:
