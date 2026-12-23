@@ -69,19 +69,28 @@ try {
   await page.mouse.move(0, 0);
   await grip.press("Enter");
   await capture("reset");
-  const resting = results.find(s => s.key === "default").centers;
-  const hovered = results.find(s => s.key === "defaultHover").centers;
+  // Five native cards fit at default width. Force crowding without shortening the board.
+  await page.setViewportSize({ width: 810, height: 900 });
+  for (let i = 0; i < 18; i++) await grip.press("ArrowDown");
+  await capture("crowded");
+  const crowded = await page.locator("canvas").boundingBox();
+  const resting = results.at(-1).centers;
+  await page.mouse.move(crowded.x + resting[2] / results.at(-1).dpr, crowded.y + crowded.height - 62);
+  await capture("crowdedHover");
+  const hovered = results.find(s => s.key === "crowdedHover").centers;
   assert.ok(hovered[1] < resting[1] && hovered[3] > resting[3], "Both neighbours must move outward");
   assert.ok(Math.abs(hovered[2] - resting[2]) <= 1, "Keep the selected card under the pointer");
   for (const sample of results) {
-    const pitch = Math.ceil(sample.dpr * 3 - .01);
+    // 4.0.36 baseline at Retina density, independent of description font size.
+    if (sample.dpr === 2) assert.deepEqual(sample.faces[0], [232, 336], sample.key);
+    const pitch = Math.ceil(sample.dpr * 2 - .01);
     assert.equal(sample.faces.length, 5);
     for (const [width, height] of sample.faces) {
       assert.equal(width, 58 * pitch, sample.key);
       assert.equal(height, 84 * pitch, sample.key);
     }
     assert.equal(sample.layout.expanded, !["minimum", "hover"].includes(sample.key), sample.key);
-    if (["hover", "defaultHover"].includes(sample.key)) assert.equal(sample.layout.hovered, 1);
+    if (["hover", "defaultHover", "crowdedHover"].includes(sample.key)) assert.equal(sample.layout.hovered, 1);
     if (sample.key !== "minimum") assert.ok(sample.descriptionCss >= (11 * 96) / 72, sample.key);
   }
 } finally {
