@@ -59,7 +59,11 @@ for (const fullscreen of [false, true]) {
       await expect.poll(async () => (await handLayout(page))?.hovered).toBe(1);
       await click(entry.fx, y);
       await expect.poll(async () => (await queryUnityGameState(page))?.selectedCommandEntityId).toBe(entityId);
-      await click(.51, .98);
+      // Move back onto the selected card and let Unity process the pointer
+      // before releasing. Its click origin is always a cancellation point.
+      await page.mouse.move(box.x + box.width * entry.fx, box.y + box.height * y);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await click(entry.fx, y);
       await expect.poll(async () => (await queryUnityGameState(page))?.selectedCommandEntityId).toBe(-1);
     }
 

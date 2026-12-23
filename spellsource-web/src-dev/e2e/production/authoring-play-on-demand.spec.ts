@@ -26,13 +26,13 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
     await expect.poll(() => frame.evaluate(node => {
       const drawing = node.querySelector("canvas")!.getBoundingClientRect();
       return Math.max(Math.abs(node.clientHeight - drawing.height), Math.abs(node.clientWidth - drawing.width),
-        Math.abs(drawing.width * 9 / 16 - drawing.height));
+        Math.abs(drawing.width * 2 / 3 - drawing.height));
     })).toBeLessThan(2);
   }
   await canvas.screenshot({ path: testInfo.outputPath("shared-card-battlefield.png") });
   const firstTurn = (await queryUnityGameState(page))!.turnNumber;
   await expect(async () => {
-    // Unity anchors End Turn at the right-center of its 16:9 battlefield.
+    // Unity anchors End Turn at the right-center of its battlefield.
     const bounds = (await canvas.boundingBox())!;
     await canvas.click({ position: { x: bounds.width * 0.966, y: bounds.height * 0.502 } });
     await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber,
