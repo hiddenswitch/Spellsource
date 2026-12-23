@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Buffer } from "buffer";
 import type { ArtReview } from "../../lib/authoring-art-review";
@@ -91,7 +92,7 @@ export function ArtReviewProvider({
           if (!signal.aborted && data.review.expires > Date.now()) setSprites(images);
         }
       } catch (e) {
-        if (!signal.aborted) setError(e instanceof Error ? e.message : "Preview failed.");
+        if (!signal.aborted) setError(actionFailure(e, "Preview failed."));
       } finally {
         if (!signal.aborted) setBusy(false);
       }

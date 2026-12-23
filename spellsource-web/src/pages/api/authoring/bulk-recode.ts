@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import { SpanKind } from "@opentelemetry/api";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { generateObject } from "ai";
@@ -465,8 +466,8 @@ export default async function bulkRecodeHandler(
       cacheReadTokens: totalCachedPromptTokens,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    res.status(500).json({ error: message });
+    recordFailure(error);
+    res.status(500).json({ error: "Could not update the selected cards. Try again." });
   } finally {
     await lease.release();
   }

@@ -1,3 +1,4 @@
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtworkApproval} from "./ArtworkApproval";
 import {BespritedWorkspaceProvider} from "./BespritedArtwork";
 import {isFollowUp, type FollowUp} from "../../lib/authoring-follow-up";
@@ -669,7 +670,7 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
         body: JSON.stringify({threadId, ...(sending ? {...item, ...(streamId ? {messageId: streamId} : {})} : {id:item.id})}),
       });
       const data = await res.json();
-      if (!res.ok) { setError(data.error ?? "Could not update the queue."); return; }
+      if (!res.ok) { setError(sanitizeWorkshopErrorText(data.error ?? "Could not update the queue.")); return; }
       version.current++;
       setPending(data.pending);
       const composer = aui.composer();

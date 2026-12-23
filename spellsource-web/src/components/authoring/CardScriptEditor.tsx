@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import React, { useState } from "react";
 import type { AuthoringCardEntry, AuthoringCardScriptLanguage } from "../../lib/authoring-types";
 import CodeMirrorEditor from "./CodeMirrorEditor";
@@ -48,7 +49,7 @@ export default function CardScriptEditor({ projectId, cardKey, entry, revisionId
       if (output.persisted) await onSaved();
     } catch (error) {
       setFailed(true);
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(actionFailure(error, "Could not save the card script."));
     } finally {
       setPending(false);
     }

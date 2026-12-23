@@ -1,3 +1,5 @@
+import {actionFailure} from "../../lib/workshop-client-error";
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
 import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
@@ -59,7 +61,7 @@ const AuthoringHubPage: React.FC = () => {
       });
       const json = await res.json();
       if (!res.ok) {
-        setErrorMsg(json.error || "Failed to create project");
+        setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to create project"));
         return;
       }
       const key = "authoring-first-message:" + json.project.id;
@@ -69,7 +71,7 @@ const AuthoringHubPage: React.FC = () => {
       await history?.refresh();
       await router.push(`/authoring/${json.project.id}`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(actionFailure(err, "Could not create the project. Please try again."));
     } finally {
       setCreating(false);
     }

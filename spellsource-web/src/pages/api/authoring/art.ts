@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import { withoutPngText } from "../../../server/comfy-client";
 import { decodePngDataUrlOrBase64, pngDimensions } from "../../../lib/png-dimensions";
 import { createHash } from "crypto";
@@ -114,6 +115,7 @@ export default async function authoringArtUploadHandler(
 
     res.status(200).json({ sha256, artUrl });
   } catch (err: unknown) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    recordFailure(err);
+    res.status(500).json({ error: "Could not save the artwork. Please try again." });
   }
 }

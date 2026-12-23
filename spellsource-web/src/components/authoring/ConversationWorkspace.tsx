@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import {WorkshopSearchProvider} from "./WorkshopSearch";
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from "react";
 import {useRouter} from "next/router";
@@ -95,7 +96,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
         await router.push(next ? conversationHref(next.projectId, next.id, buildId) : "/authoring");
       }
     } catch (cause) {
-      if (!(cause as {cancelled?: boolean}).cancelled) setError(cause instanceof Error ? cause.message : "Could not save the conversation.");
+      if (!(cause as {cancelled?: boolean}).cancelled) setError(actionFailure(cause, "Could not save the conversation."));
     }
   };
   return <Context.Provider value={{threads, ready, newChatRequest, references, removeReference, refresh}}>

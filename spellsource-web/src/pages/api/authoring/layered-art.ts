@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { requireAuthoringApiAuth } from "../../../server/authoring/request-auth";
@@ -41,7 +42,7 @@ export default async function layeredArt(req: NextApiRequest, res: NextApiRespon
           const png = await getRawBody(req,{limit:"6mb"});
           try { effect = await editEffectTexture(entry,texture,asset,png); }
           catch (error) {
-            return res.status(409).json({error:error instanceof Error ? error.message : "Invalid effect sheet"});
+            return res.status(409).json({error:"Invalid effect sheet"});
           }
         }
         const result = await client.commitProjectPatch({
@@ -77,6 +78,7 @@ export default async function layeredArt(req: NextApiRequest, res: NextApiRespon
     if (/no rows|permission|not authorized|access denied|row.level security/i.test(message))
       return res.status(403).json({error: "This project is unavailable for editing"});
     console.error("Layered artwork operation failed", (error as {name?: string}).name);
+    recordFailure(error);
     return res.status(502).json({error: "The project artwork service could not complete the request"});
   }
 }

@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { contentAddressedArtHash } from "../../../lib/assigned-card-art";
 import { uploadedFile } from "../../../lib/authoring-uploads";
@@ -52,7 +53,8 @@ export default async function preview(req: NextApiRequest, res: NextApiResponse)
       }
     }
     return res.json(detail);
-  } catch {
+  } catch (error) {
+    recordFailure(error);
     return res.status(502).end();
   }
 }

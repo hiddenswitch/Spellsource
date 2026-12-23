@@ -1,3 +1,4 @@
+import {actionFailure, reportClientFailure} from "../../lib/workshop-client-error";
 import {ArtworkFallback} from "./ArtworkFallback";
 import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
 import {
@@ -235,7 +236,7 @@ export function BespritedFrame({
       setSaved((previous) => (previous === saved ? undefined : previous));
     } catch (error) {
       setStatus(
-        error instanceof Error ? error.message : "Could not assign this sprite"
+        actionFailure(error, "Could not assign this sprite")
       );
     } finally {
       setAssigning(false);
@@ -266,7 +267,8 @@ export function BespritedFrame({
         setStatus("Saving will create a converted copy of this asset.");
       },
       onOpenFailed(msg) {
-        setStatus(msg || "This file could not be opened.");
+        reportClientFailure("workshop.action", msg, {action:"besprited.open"});
+        setStatus("This file could not be opened.");
       },
       async onSave({ kind, bytes }) {
         const copy = converted || kind === "save-copy";
@@ -305,7 +307,7 @@ export function BespritedFrame({
         return { revision };
       },
       onSaveError(error) {
-        setStatus(error.message || "Could not save artwork");
+        setStatus(actionFailure(error, "Could not save artwork"));
       },
     });
     connection.current = conn;
@@ -437,7 +439,7 @@ export default function BespritedArtwork({
         setOpen({ reference, initial: source, converted: !!copy });
       }
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Could not open artwork");
+      setMessage(actionFailure(e, "Could not open artwork"));
     } finally {
       setPending(false);
     }
@@ -500,7 +502,7 @@ export function IsolatedArtworkEditor() {
       const initial = source || (seed && (await transferFile(seed, "get")));
       if (!initial) throw new Error("Reopen the source image from its conversation.");
       setState({ reference, initial, converted });
-    })().catch((e) => setError(e.message));
+    })().catch((e) => setError(actionFailure(e, "Could not open the artwork.")));
     const clear = () => {
       if (seed) void transferFile(seed, "delete").catch(() => undefined);
     };

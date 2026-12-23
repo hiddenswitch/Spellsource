@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import type {NextApiRequest, NextApiResponse} from "next";
 import {artifactKinds, messageArtifacts, messageUploads} from "../../../lib/authoring-artifacts";
 import {AuthoringGraphQLDataClient} from "../../../server/authoring/graphql-data-client";
@@ -31,7 +32,8 @@ export default async function artifacts(req: NextApiRequest, res: NextApiRespons
       }`, {owner: auth.userSub, after: after ?? null, role:tab === "uploads" ? "user" : "assistant"});
     const items = page.nodes.flatMap(tab === "uploads" ? messageUploads : messageArtifacts);
     return res.json({items:kinds.size ? items.filter(item => kinds.has(item.kind)) : items, after:page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null});
-  } catch {
+  } catch (error) {
+    recordFailure(error);
     return res.status(502).json({error:"Could not load artifacts."});
   }
 }

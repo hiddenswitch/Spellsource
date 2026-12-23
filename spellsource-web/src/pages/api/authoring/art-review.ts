@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import { resolveProjectArt } from "../../../server/authoring/project-art";
 import {
   readWorkshopArtifact,
@@ -181,9 +182,9 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
       throw error;
     }
   } catch (err) {
-    console.error("[art-review] request failed:", err);
+    recordFailure(err);
     if (err instanceof Error && /Artwork unavailable/i.test(err.message)) {
-      return res.status(422).json({ error: err.message });
+      return res.status(422).json({ error: "Artwork unavailable." });
     }
     return res.status(503).json({ error: "Artwork review is unavailable. Try again." });
   }

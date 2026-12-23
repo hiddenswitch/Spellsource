@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import { createHash } from "node:crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
@@ -384,9 +385,8 @@ export default async function pendingChangesHandler(
       });
       return res.status(200).json({ ok: true, items });
     } catch (err) {
-      return res
-        .status(500)
-        .json({ error: err instanceof Error ? err.message : "Could not load pending changes." });
+      recordFailure(err);
+      return res.status(500).json({ error: "Could not load pending changes." });
     }
   }
 
@@ -612,8 +612,7 @@ export default async function pendingChangesHandler(
       items: refreshed.items,
     });
   } catch (err) {
-    return res
-      .status(500)
-      .json({ error: err instanceof Error ? err.message : "Could not publish pending changes." });
+    recordFailure(err);
+    return res.status(500).json({ error: "Could not publish pending changes." });
   }
 }

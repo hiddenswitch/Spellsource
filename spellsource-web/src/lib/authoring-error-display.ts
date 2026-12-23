@@ -110,10 +110,14 @@ export function sanitizeWorkshopErrorText(raw: unknown, toolName?: string): stri
   if (/startAuthoringMatch/i.test(primaryMessage) &&
       /action index .*out of bounds|recorded choice|resume trace|replay did not reach|playable action boundary/i.test(primaryMessage))
     return "The saved moves could not be replayed. Ask the authoring assistant to restore the saved board directly.";
-  if (/Exception while fetching data|GraphQL|\b\w*Exception\b|TypeError:|Internal Server Error|^null$/i.test(primaryMessage)) {
+  if (/out of memory|cannot enlarge memory/i.test(primaryMessage))
+    return "The game ran out of memory. Close other tabs and reload to try again.";
+  if (/\babort\(|\bwebgl\.framework|\bwasm-function|\bRuntimeError:|\bWebAssembly\b/i.test(primaryMessage))
+    return "The game stopped. Reload to restore your session.";
+  if (/Exception while fetching data|GraphQL|\b\w*Exception\b|\b\w*Error:|\bat .+\.(?:js|ts|java):\d+|https?:\/\/|Internal Server Error|^null$/i.test(primaryMessage)) {
+    if (/startAuthoringMatch/i.test(primaryMessage)) return "The game could not start. Please try again.";
     if (toolName === "match" || /authoringMatchState|authoringMatchActive/i.test(primaryMessage))
       return "The game connection was interrupted. Try reconnecting.";
-    if (/startAuthoringMatch/i.test(primaryMessage)) return "The game could not start. Please try again.";
     return "Workshop could not complete this request. Please try again.";
   }
   const cleaned = stripInternalAddresses(primaryMessage);

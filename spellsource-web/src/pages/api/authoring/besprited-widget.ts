@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import type { Server as HttpServer } from "node:http";
 import type { NextApiRequest, NextApiResponse } from "next";
 import sharp from "sharp";
@@ -480,9 +481,8 @@ export default async function bespritedWidgetHandler(
         revisionId: committed.revision.id,
       });
     } catch (err) {
-      return res
-        .status(500)
-        .json({ error: err instanceof Error ? err.message : "Could not process Besprited sprite." });
+      recordFailure(err);
+      return res.status(500).json({ error: "Could not process Besprited sprite." });
     }
   }
 

@@ -1,3 +1,4 @@
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { InlineSpriteSheetSpec } from "../../lib/authoring-types";
 import {
@@ -1179,7 +1180,7 @@ export const PixelCanvasEditor: React.FC<PixelCanvasEditorProps> = (props) => {
     return () => { image.onload = null; image.onerror = null; };
   }, [hash]);
   if (hash && loaded?.hash !== hash) return <p role="status">Loading assigned sprite…</p>;
-  if (hash && loaded?.error) return <p role="alert">{loaded.error}</p>;
+  if (hash && loaded?.error) return <p role="alert">{sanitizeWorkshopErrorText(loaded.error)}</p>;
   return <EditorCanvas key={hash} {...props} initialDocument={props.initialDocument ?? (hash ? loaded?.document : undefined)} />;
 };
 

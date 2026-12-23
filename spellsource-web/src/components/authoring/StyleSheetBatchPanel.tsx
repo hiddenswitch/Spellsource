@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import React, { useEffect, useMemo, useState } from "react";
 import { zlibSync } from "fflate";
 import { contentAddressedArtHash } from "../../lib/assigned-card-art";
@@ -607,7 +608,7 @@ export const StyleSheetBatchPanel: React.FC<StyleSheetBatchPanelProps> = ({
         `Locked 512x512 2x2 style sheet (${json.sha256.slice(0, 12)}) & 16-color palette.`
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(actionFailure(err, "Could not update the selected artwork."));
     } finally {
       setIsComposing(false);
     }
@@ -625,7 +626,7 @@ export const StyleSheetBatchPanel: React.FC<StyleSheetBatchPanelProps> = ({
       });
       setStatusMsg("Locked project style configuration.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(actionFailure(err, "Could not update the selected artwork."));
     }
   };
 

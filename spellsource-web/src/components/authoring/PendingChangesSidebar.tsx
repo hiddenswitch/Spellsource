@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import {SearchControl, useSearchMatches} from "./WorkshopSearch";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -99,7 +100,7 @@ export default function PendingChangesSidebar({
       if (!res.ok) throw new Error(json?.error || "Could not load pending changes.");
       setItems(Array.isArray(json.items) ? json.items : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load pending changes.");
+      setError(actionFailure(err, "Could not load pending changes."));
     } finally {
       setBusy(false);
     }
@@ -151,7 +152,7 @@ export default function PendingChangesSidebar({
       window.dispatchEvent(new Event("spellsource-artifacts-updated"));
       window.dispatchEvent(new Event("spellsource-pending-changes-updated"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not publish changes.");
+      setError(actionFailure(err, "Could not publish changes."));
     } finally {
       setPublishingId(null);
     }

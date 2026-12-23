@@ -1,3 +1,5 @@
+import {actionFailure} from "../../lib/workshop-client-error";
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtReviewProvider, ArtReviewBar} from "../../components/authoring/ArtReview";
 import {ChatTools, ShareProjectDialog} from "../../components/authoring/ChatControls";
 import {FiShare} from "@react-icons/all-files/fi/FiShare";
@@ -360,7 +362,7 @@ const AuthoringWorkspacePage: React.FC = () => {
             : "Project sharing disabled (Private)"
         );
       } else if (json.error) {
-        setStatusBanner(json.error);
+        setStatusBanner(sanitizeWorkshopErrorText(json.error));
       }
     } finally {
       setTogglingShare(false);
@@ -384,7 +386,7 @@ const AuthoringWorkspacePage: React.FC = () => {
       if (!res.ok) throw new Error(result.error || "Treasure submission failed");
       setStatusBanner(`Treasure review for ${activeEntry.cardDesc.name} is ${result.submission.reviewStatus.toLowerCase()}.`);
     } catch (error) {
-      setStatusBanner(error instanceof Error ? error.message : "Treasure submission failed");
+      setStatusBanner(actionFailure(error, "Treasure submission failed"));
     } finally {
       setSubmittingTreasure(false);
     }
@@ -677,7 +679,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                       )}
 
                       {/* Embedded .ase / .aseprite Pixel & Animation Editor */}
-                      {restoredArt.error ? <p role="alert">{restoredArt.error}</p> : <PixelCanvasEditor
+                      {restoredArt.error ? <p role="alert">{sanitizeWorkshopErrorText(restoredArt.error)}</p> : <PixelCanvasEditor
                         key={JSON.stringify([projectId, selectedCardKey, savedSource, assignedArt])}
                         initialDocument={restoredArt.document}
                         assignedArtHash={assignedArt}
@@ -714,7 +716,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                             const errJson = (await uploadRes.json().catch(() => ({}))) as {
                               error?: string;
                             };
-                            setStatusBanner(errJson.error || "Failed to upload assigned card art");
+                            setStatusBanner(sanitizeWorkshopErrorText(errJson.error || "Failed to upload assigned card art"));
                             return;
                           }
 
@@ -751,7 +753,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                             setActiveConflict(commitJson.conflict);
                             setActiveTab("tests_revisions");
                           } else if (!commitRes.ok) {
-                            setStatusBanner(commitJson.error || "Could not save this card’s artwork.");
+                            setStatusBanner(sanitizeWorkshopErrorText(commitJson.error || "Could not save this card’s artwork."));
                           } else if (commitJson.revision) {
                             applyNewRevision(commitJson.revision);
                             setStatusBanner(
@@ -954,7 +956,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                                   color: a.passed ? "#81b29a" : "#e07a5f",
                                 }}
                               >
-                                {a.passed ? "✓" : "✗"} {a.name}: {a.message}
+                                {a.passed ? "✓" : "✗"} {a.name}: {a.message && sanitizeWorkshopErrorText(a.message)}
                               </div>
                             ))}
                           </div>
@@ -1184,7 +1186,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                   });
                   const json = await res.json();
                   if (res.ok && json.revision) applyNewRevision(json.revision);
-                  else setStatusBanner(json.conflict ? "The project changed. Reload before restoring." : json.error || "Could not restore that revision.");
+                  else setStatusBanner(json.conflict ? "The project changed. Reload before restoring." : sanitizeWorkshopErrorText(json.error || "Could not restore that revision."));
                 }}
                 onOpenSnapshot={() => {
                   setSideCanvasPreference("docked");

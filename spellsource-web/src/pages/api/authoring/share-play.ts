@@ -1,3 +1,4 @@
+import {recordFailure, exposeMatchTrace} from "../../../server/telemetry/tracing";
 import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
 import { matchCredentials, resumeMatch, retirePreviousMatch } from "../../../server/authoring/match-receipt";
 import type { NextApiRequest, NextApiResponse } from "next";
@@ -49,6 +50,7 @@ export default async function authoringSharePlayHandler(
     { allowAnonymous: true }
   );
 
+  if (req.method === "POST") exposeMatchTrace(res);
   try {
     if (req.method === "GET") {
       const projectId = Array.isArray(req.query.projectId)
@@ -132,7 +134,7 @@ export default async function authoringSharePlayHandler(
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (/private|not found|unauthorized|42501/i.test(msg)) {
-            res.status(403).json({ error: msg });
+            res.status(403).json({ error: "You don’t have access to this project or match." });
             return;
           }
           throw err;
@@ -157,7 +159,7 @@ export default async function authoringSharePlayHandler(
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (/not authorized|not found/i.test(msg)) {
-            res.status(403).json({ error: msg });
+            res.status(403).json({ error: "You don’t have access to this project or match." });
             return;
           }
           throw err;
@@ -167,6 +169,7 @@ export default async function authoringSharePlayHandler(
 
     res.status(405).json({ error: "Method not allowed" });
   } catch (err: unknown) {
-    res.status(500).json({ error: sanitizeWorkshopErrorText(err, "match") });
+    recordFailure(err);
+    res.status(500).json({ error: /startAuthoringMatch|authoringMatchState/.test(String(err)) ? sanitizeWorkshopErrorText(err, "match") : "The game could not start. Please try again." });
   }
 }

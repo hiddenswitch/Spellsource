@@ -1,3 +1,5 @@
+import {actionFailure} from "../../lib/workshop-client-error";
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   flexRender,
@@ -363,7 +365,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       setArtSelections({});
       commitAndBroadcastRevision(data.revision);
     } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : String(error));
+      setErrorMsg(actionFailure(error, "Could not update the selected cards."));
     } finally {
       setSavingArt(false);
     }
@@ -462,7 +464,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     });
     const json = await res.json();
     if (!res.ok) {
-      setErrorMsg(json.error || "Failed to save stat edits");
+      setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to save stat edits"));
       return;
     }
     setStagedEdits((prev) => {
@@ -491,7 +493,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
       });
       const json = await res.json();
       if (!res.ok) {
-        setErrorMsg(json.error || "Bulk recode failed");
+        setErrorMsg(sanitizeWorkshopErrorText(json.error || "Bulk recode failed"));
         return;
       }
       const batch = json.batch as BulkRecodeBatch;
@@ -500,7 +502,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
         new Set(batch.rows.filter((r) => r.approved !== false).map((r) => r.cardKey))
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(actionFailure(err, "Could not update the selected cards."));
     } finally {
       setIsRecoding(false);
     }
@@ -525,7 +527,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     });
     const json = await res.json();
     if (!res.ok) {
-      setErrorMsg(json.error || "Failed to apply approved rows");
+      setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to apply approved rows"));
       return;
     }
 
@@ -559,7 +561,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     });
     const json = await res.json();
     if (!res.ok) {
-      setErrorMsg(json.error || "Failed to revert batch");
+      setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to revert batch"));
       return;
     }
     setLastAppliedSnapshot(null);
@@ -1472,7 +1474,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
                       ))}
                       {row.sandboxAssertions?.map((a, i) => (
                         <div key={i} style={{ color: a.passed ? "#81b29a" : "#e07a5f" }}>
-                          ✓ {a.name}: {a.message}
+                          ✓ {a.name}: {a.message && sanitizeWorkshopErrorText(a.message)}
                         </div>
                       ))}
                     </div>

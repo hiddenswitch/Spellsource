@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import {useState} from "react";
 import {FiShare} from "@react-icons/all-files/fi/FiShare";
 import {FiLink2} from "@react-icons/all-files/fi/FiLink2";
@@ -20,7 +21,7 @@ export default function SnapshotPlayLink({ snapshotId }: { snapshotId: string })
       setUrl(data.token ? new URL("/playtest/" + data.token, location.origin).href : "");
       setStatus(enabled ? "" : "Revoked");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
+      setStatus(actionFailure(error, "Could not start this match. Please try again."));
     } finally {
       setPending(false);
     }

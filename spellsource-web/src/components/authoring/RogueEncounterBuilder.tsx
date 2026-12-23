@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import React, { useEffect, useMemo, useState } from "react";
 import type {
   AuthoringCardDesc,
@@ -571,7 +572,7 @@ export const RogueEncounterBuilder: React.FC<RogueEncounterBuilderProps> = ({
       parsedSpell = JSON.parse(newSkillSpellJson) as Record<string, unknown>;
       setSkillSpellError(null);
     } catch (err) {
-      setSkillSpellError(err instanceof Error ? err.message : String(err));
+      setSkillSpellError(actionFailure(err, "Check the skill spell and try again."));
       return;
     }
 

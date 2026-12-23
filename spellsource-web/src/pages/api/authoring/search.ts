@@ -1,4 +1,4 @@
-import {runWithChildSpan} from "../../../server/telemetry/tracing";
+import {recordFailure, runWithChildSpan} from "../../../server/telemetry/tracing";
 import type {NextApiRequest, NextApiResponse} from "next";
 import {buildSchema, execute, parse} from "graphql";
 import {encodeIndex, searchEntries, searchOperation} from "../../../lib/workshop-search";
@@ -35,6 +35,9 @@ export default async function search(req: NextApiRequest, res: NextApiResponse) 
         after:page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null};
     })
   }});
-  if (result.errors) return res.status(502).json({errors:[{message:"Search is temporarily unavailable."}]});
+  if (result.errors?.length) {
+    recordFailure(result.errors[0].originalError ?? result.errors[0]);
+    return res.status(502).json({errors:[{message:"Search is temporarily unavailable."}]});
+  }
   res.json(result);
 }

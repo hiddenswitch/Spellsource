@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import type { NextApiRequest, NextApiResponse } from "next";
 import getRawBody from "raw-body";
 import { uploadLimit, uploadUrl } from "../../../lib/authoring-uploads";
@@ -46,6 +47,7 @@ export default async function uploads(req: NextApiRequest, res: NextApiResponse)
     const e = err as {status?: number; $metadata?: {httpStatusCode?: number}};
     const status = err instanceof UserFilesError ? err.status : e.status === 413 ? 413 :
       [403,404].includes(e.$metadata?.httpStatusCode ?? 0) ? 404 : 503;
+    if (status >= 500) recordFailure(err);
     res.status(status).json({error: err instanceof UserFilesError ? err.message : status === 413 ? "Choose a file under 8 MB." : "Attachment unavailable."});
   } finally { store?.close(); }
 }

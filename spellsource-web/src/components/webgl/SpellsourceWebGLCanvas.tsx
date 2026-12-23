@@ -1,3 +1,4 @@
+import {reportClientFailure, unityFailureHandler} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, {
   forwardRef,
@@ -425,6 +426,7 @@ export interface SpellsourceWebGLCanvasHandle {
 
 export interface SpellsourceWebGLCanvasProps {
   layout?: "fullscreen" | "embedded";
+  traceparent?: string;
   canvasId?: string;
   width?: number;
   height?: number;
@@ -520,6 +522,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     width,
     height,
     buildId,
+    traceparent,
     controller: externalController,
     manageControllerWindowLifecycle = true,
     sessionConfig,
@@ -554,6 +557,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onProgressRef = useRef(onProgress);
   const onReadyRef = useRef(onReady);
+  const traceRef = useRef(traceparent);
+  traceRef.current = traceparent;
   const onErrorRef = useRef(onError);
   const onTelemetryChangeRef = useRef(onTelemetryChange);
   onProgressRef.current = onProgress;
@@ -731,12 +736,17 @@ export const SpellsourceWebGLCanvas = forwardRef<
       }
     };
 
+    let resolvedBuild = buildId;
+    const fail = unityFailureHandler(message => {
+      setError(message);
+      bridge.setBootError(message);
+      onErrorRef.current?.(message);
+    }, (source, cause) => reportClientFailure(source, cause, {
+      buildId: resolvedBuild, canvas, traceparent: traceRef.current, heapBytes: instance?.Module?.HEAPU8?.byteLength,
+    }));
     const onContextLost = (event: Event) => {
       event.preventDefault();
-      const msg = "The graphics context was interrupted. Reload to restore your session.";
-      setError(msg);
-      bridge.setBootError(msg);
-      onErrorRef.current?.(msg);
+      fail("unity.context", new Error((event as WebGLContextEvent).statusMessage || "WebGL context lost"));
     };
 
     ensureUnityBrowserGuardsInstalled();
@@ -801,6 +811,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     (async () => {
       const build = await resolveSpellsourceUnityBuild(buildId, unavailableErrorMessage);
       if (cancelled) return;
+      resolvedBuild = build.buildId ?? buildId;
       setVersion(build.productVersion);
       if (isFullscreen) {
         document.documentElement.dataset.webglBuild = build.buildId ?? "legacy";
@@ -812,7 +823,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
       let rawInstance: { Quit: () => Promise<void> } | undefined;
       try {
         await loadUnityLoaderScriptOnce(build.loaderUrl);
-        if (cancelled || !window.createUnityInstance) return;
+        if (cancelled) return;
+        if (!window.createUnityInstance) throw new Error("Unity loader did not register createUnityInstance");
 
         rawInstance = await window.createUnityInstance(
           canvas,
@@ -820,9 +832,18 @@ export const SpellsourceWebGLCanvas = forwardRef<
             arguments: [],
             // Leave embedded DPR unset so Unity follows the browser across displays.
             ...(isFullscreen ? {devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)} : {}),
-            // The loader forwards every page error to its fatal alert. Layout
-            // notifications are retried by the browser on the next frame.
-            errorHandler: (message: string) => /^ResizeObserver loop (?:completed with undelivered notifications\.|limit exceeded)$/.test(message.split("\n", 1)[0]),
+            // Unity forwards unrelated window errors too. Always suppress its native
+            // alert, but only attribute Unity failures to this player.
+            errorHandler: (message: string, filename?: string) => {
+              if (!cancelled && (/\babort\(|\bwasm-function|WebAssembly|out of memory|Unity web content/i.test(message)
+                || [build.frameworkUrl, build.codeUrl, build.loaderUrl].some(url => url && (filename === url || message.includes(url))))) {
+                fail("unity.runtime", message);
+              }
+              return true;
+            },
+            showBanner: (message: string, severity: string) => {
+              if (!cancelled && severity === "error") fail(instance ? "unity.runtime" : "unity.boot", message);
+            },
             webglContextAttributes: {
               preserveDrawingBuffer: false,
               powerPreference: isFullscreen ? 2 : 1,
@@ -863,12 +884,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
       setReady(true);
       onReadyRef.current?.(build, instance);
     })().catch((e: unknown) => {
-      if (!cancelled) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setError(msg);
-        bridge.setBootError(msg);
-        onErrorRef.current?.(msg);
-      }
+      if (!cancelled) fail("unity.boot", e);
     });
 
     return () => {
@@ -1132,6 +1148,7 @@ export interface BattlefieldAuthoringProps {
     stacks?: number;
   };
   previewPointerMode?: UnitySessionConfiguration["pointerMode"];
+  traceparent?: string;
   matchId?: string;
   resumeAttempt?: number;
   onResumeMatch?: () => void | Promise<void>;
@@ -1173,7 +1190,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, recordedCast, liveCards, reviewSprites, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, previewPointerMode },
+  { live, recordedCast, liveCards, reviewSprites, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, traceparent, previewPointerMode },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -1381,6 +1398,7 @@ export const BattlefieldAuthoring = forwardRef<
     <div style={{position:"relative"}}>
     <SpellsourceWebGLCanvas
       ref={ref}
+      traceparent={traceparent}
       canvasRefOut={playerCanvas}
       layout="embedded"
       controller={bridge}

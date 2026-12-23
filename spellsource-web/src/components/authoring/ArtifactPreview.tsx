@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import { useRouter } from "next/router";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -105,7 +106,7 @@ export default function ArtifactPreview({
       window.dispatchEvent(new Event("spellsource-art-review"));
       staged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not start a preview.");
+      setError(actionFailure(e, "Could not start a preview."));
     } finally {
       setStaging(false);
     }

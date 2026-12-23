@@ -1,3 +1,4 @@
+import {recordFailure} from "../../../server/telemetry/tracing";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import {
@@ -143,8 +144,9 @@ export default async function authoringRogueRunHandler(
 
     res.status(200).json(result.authorRogueChoiceCard);
   } catch (err) {
+    recordFailure(err);
     res.status(400).json({
-      error: err instanceof Error ? err.message : "Failed to author card into Rogue Run",
+      error: "Could not add this card to the run.",
     });
   }
 }

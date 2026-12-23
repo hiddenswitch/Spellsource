@@ -29,7 +29,7 @@ it("does not register a card sprite when the configured web object store rejects
     const response = { status: jest.fn().mockReturnThis(), json: jest.fn() };
     await upload(req, response as unknown as NextApiResponse);
     expect(response.status).toHaveBeenCalledWith(500);
-    expect(response.json).toHaveBeenCalledWith({ error: "Storage unavailable" });
+    expect(response.json).toHaveBeenCalledWith({ error: "Could not save the artwork. Please try again." });
     expect((AuthoringGraphQLDataClient as jest.Mock).mock.results[0].value.executeGraphQL).not.toHaveBeenCalled();
   } finally {
     if (previousBucket === undefined) delete process.env.S3_ART_BUCKET;

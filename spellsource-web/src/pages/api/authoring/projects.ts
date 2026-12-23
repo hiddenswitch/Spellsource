@@ -1,3 +1,4 @@
+import {recordFailure, exposeMatchTrace} from "../../../server/telemetry/tracing";
 import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
 import { matchStart } from "../../../server/authoring/core/match-setup";
 import {resolveProjectArt} from "../../../server/authoring/project-art";
@@ -32,6 +33,7 @@ export default async function authoringProjectsHandler(
 
   const gqlClient = new AuthoringGraphQLDataClient({ userSub, accessToken });
 
+  if (req.method === "POST") exposeMatchTrace(res);
   try {
     if (req.method === "GET") {
       if (req.query?.view === "conversations") {
@@ -242,7 +244,7 @@ export default async function authoringProjectsHandler(
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (/owner|permission|unauthorized|not found|42501/i.test(msg)) {
-            res.status(403).json({ error: msg });
+            res.status(403).json({ error: "You don’t have access to this project or match." });
             return;
           }
           throw err;
@@ -279,7 +281,7 @@ export default async function authoringProjectsHandler(
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (/private|not found|permission|unauthorized|42501/i.test(msg)) {
-            res.status(403).json({ error: msg });
+            res.status(403).json({ error: "You don’t have access to this project or match." });
             return;
           }
           throw err;
@@ -487,9 +489,10 @@ export default async function authoringProjectsHandler(
       return;
     }
     if (/Card unavailable for submission|Project not found|unauthorized|permission|row-level security|42501/i.test(msg)) {
-      res.status(403).json({ error: msg });
+      res.status(403).json({ error: "You don’t have access to this project or match." });
       return;
     }
-    res.status(500).json({ error: sanitizeWorkshopErrorText(msg) });
+    recordFailure(e);
+    res.status(500).json({ error: /startAuthoringMatch|authoringMatchState/.test(msg) ? sanitizeWorkshopErrorText(msg, "match") : "Workshop could not complete the request. Please try again." });
   }
 }

@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import {createContext, useContext, useEffect, useState, type RefObject} from "react";
 import {FiDownload} from "@react-icons/all-files/fi/FiDownload";
 import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
@@ -134,7 +135,7 @@ export function EffectReview({
             const selected = reviewFrames(frames,index);
             await critique(await Promise.all(selected.map(frameFile)),reviewPrompt(selected,card,previous,sourceId));
           } catch (error) {
-            setError(error instanceof Error ? error.message : "Could not send this recording.");
+            setError(actionFailure(error, "Could not send this recording."));
           } finally { setSending(false); }
         }}>{sending ? "Sending…" : "Ask for critique"}</button>}
       <a download={`cast-${frame.ms}ms.png`} href={frame.url} aria-label="Download frame"><FiDownload/></a>

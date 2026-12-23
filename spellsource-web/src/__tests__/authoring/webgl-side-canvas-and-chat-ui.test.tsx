@@ -1243,6 +1243,19 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         expect(sentJson[0].action).toBe("configure_session");
         expect(sentJson.some((c) => c.action === "connect_authoring_match")).toBe(true);
         expect(quitSpy).not.toHaveBeenCalled();
+        const config = (window.createUnityInstance as unknown as jest.Mock).mock.calls[0][1];
+        const abort = "abort(InternalError: out of memory) at abort@https://s3-builds.appmana.com/webgl/b1/webgl.framework.js";
+        act(() => {
+          expect(config.errorHandler("ResizeObserver loop completed with undelivered notifications.")).toBe(true);
+          expect(config.errorHandler("Unrelated page error", "other.js")).toBe(true);
+          expect(config.errorHandler(abort)).toBe(true);
+          config.showBanner(abort, "error");
+        });
+        const reports = (global.fetch as jest.Mock).mock.calls.filter(([url]) => url === "/api/authoring/client-error");
+        expect(reports).toHaveLength(1);
+        expect(JSON.parse(reports[0][1].body)).toMatchObject({source:"unity.runtime", message:abort});
+        expect(harness.container.textContent).toContain("ran out of memory");
+        expect(harness.container.textContent).not.toContain("webgl.framework.js");
       } finally {
         appendSpy.mockRestore();
         document
@@ -1319,7 +1332,11 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         expect(
           harness.container.querySelector('[data-testid="webgl-telemetry-last-error"]')
             ?.textContent
-        ).toContain("Failed to load Unity loader");
+        ).toContain("The game could not load.");
+        expect(harness.container.textContent).not.toContain("broken.loader.js");
+        expect(global.fetch).toHaveBeenCalledWith("/api/authoring/client-error", expect.objectContaining({
+          body: expect.stringContaining("Failed to load Unity loader"),
+        }));
         expect(
           harness.container.querySelector('[data-testid="stage-spotlight-card"]')
             ?.textContent

@@ -48,6 +48,7 @@ import { createProjectHeadStateLoader } from "../../../server/authoring/project-
 import {
   ENDUSER_ID_ATTR,
   getSpellsourceTracer,
+  recordFailure,
   withBaggageEntries,
 } from "../../../server/telemetry/tracing";
 import {
@@ -393,11 +394,7 @@ export default async function authoringChatHandler(
     try {
       stream = await otelContext.with(turnContext, () => startTurn(attachments.model));
     } catch (startErr) {
-      if (startErr instanceof Error) turnSpan.recordException(startErr);
-      turnSpan.setStatus({
-        code: SpanStatusCode.ERROR,
-        message: startErr instanceof Error ? startErr.message : String(startErr),
-      });
+      recordFailure(startErr, turnSpan);
       turnSpan.end();
       throw startErr;
     }
@@ -417,7 +414,11 @@ export default async function authoringChatHandler(
         // Keep one resumable stream and lease across turns. Each explicit
         // follow-up starts a fresh model call with its own step and usage budget.
         for (;;) {
-          const status = await response.consume(stream);
+          let streamFailed = false;
+          const status = await response.consume(stream, failure => {
+            streamFailed = true;
+            recordFailure(failure, turnSpan);
+          });
           const turnPrompt = usage?.inputTokens ?? 0, turnCompletion = usage?.outputTokens ?? 0;
           promptTokens += turnPrompt;
           completionTokens += turnCompletion;
@@ -428,7 +429,8 @@ export default async function authoringChatHandler(
           const next = status === "COMPLETE" && !response.signal.aborted ? await queue.nextTurn(assistantMessageId) : undefined;
           if (!next) {
             if (status === "ERROR") {
-              turnSpan.setStatus({ code: SpanStatusCode.ERROR, message: "Chat stream ended with ERROR status" });
+              turnSpan.setAttribute("error", true);
+              if (!streamFailed) turnSpan.setStatus({code: SpanStatusCode.ERROR, message: "Chat stream interrupted"});
             }
             turnSpan.setAttribute("gen_ai.usage.input_tokens", promptTokens);
             turnSpan.setAttribute("gen_ai.usage.output_tokens", completionTokens);
@@ -448,11 +450,7 @@ export default async function authoringChatHandler(
         }
       } catch (error) {
         console.error("Could not complete the chat response:", error);
-        if (error instanceof Error) turnSpan.recordException(error);
-        turnSpan.setStatus({
-          code: SpanStatusCode.ERROR,
-          message: error instanceof Error ? error.message : String(error),
-        });
+        recordFailure(error, turnSpan);
         response.append({type:"message-metadata", messageMetadata:{outcome:"failed"}});
         await gqlClient.upsertChatMessage({...row, partsJson: response.savedParts(), status:"ERROR", producedRevisionId})
           .catch(saveError => console.error("Could not save failed response:", saveError));
@@ -488,8 +486,8 @@ export default async function authoringChatHandler(
     await lease.release();
     if (error instanceof UserFilesError) { res.status(error.status).json({error: error.message}); return; }
     if (error instanceof ChatRunActiveError) { res.status(error.statusCode).json({error: error.message}); return; }
-    const message = error instanceof Error ? error.message : String(error);
-    res.status(500).json({ error: message });
+    recordFailure(error);
+    res.status(500).json({ error: "Could not send the message. Try again." });
   }
 }
 

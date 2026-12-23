@@ -927,7 +927,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
   if (proposed?.kind === "data-artworkConfirmation") return null;
   if (toolName === "save_generated_art") {
     const saved = structured ?? result;
-    if (typeof saved?.error === "string") return <p role="alert">{saved.error}</p>;
+    if (typeof saved?.error === "string") return <p role="alert">{sanitizeWorkshopErrorText(saved.error)}</p>;
     return typeof saved?.filename === "string" ? <p data-tool-call-id={toolCallId}>Saved {saved.filename}</p> : null;
   }
   const distinctArtCards = new Set(artItems.map(item => item.cardKey).filter(Boolean)).size;

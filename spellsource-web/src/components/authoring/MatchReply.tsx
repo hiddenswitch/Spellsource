@@ -1,3 +1,4 @@
+import {reportClientFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {useArtReview} from "./ArtReview";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -39,6 +40,7 @@ interface Connection {
   playerKey?: string;
   playerSecret?: string;
   accessToken: string;
+  traceparent?: string;
   matchId?: string;
 }
 
@@ -244,6 +246,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
       sourceMessageId:setup.sourceMessageId,
       fromSnapshotId:setup.kind === "constructed" ? undefined : setup.fromSnapshotId,
     } : {};
+    let received = false;
     try {
       const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
         method: "POST", headers: {"Content-Type":"application/json"}, signal: controller.signal,
@@ -254,6 +257,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
       if (controller.signal.aborted) return;
       const data = await response.json();
       if (controller.signal.aborted) return;
+      received = true;
       const next = data.session ?? data.match;
       if (!response.ok || !next || (!next.playerKey && !next.serverGameId) || !data.webglAccessToken) {
         if (kind === "resume" && [401, 403, 410].includes(response.status)) {
@@ -273,10 +277,13 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
       if (!shared && kind === "start") window.dispatchEvent(new Event("spellsource-artifacts-updated"));
       selected.current.set(selection, key);
       remember(selection, key);
-      showPlayer({playerKey:next.playerKey, playerSecret:next.playerSecret,
+      showPlayer({traceparent:response.headers?.get?.("traceparent") ?? undefined, playerKey:next.playerKey, playerSecret:next.playerSecret,
         matchId:String(next.serverGameId ?? next.gameId ?? next.playerKey), accessToken:data.webglAccessToken});
     } catch (cause) {
-      if (!controller.signal.aborted) setError({key, message: sanitizeWorkshopErrorText(cause, "match")});
+      if (!controller.signal.aborted) {
+        if (!received) reportClientFailure("match.request", cause, {action:kind});
+        setError({key, message: received ? sanitizeWorkshopErrorText(cause, "match") : "Could not reach the game. Please try again."});
+      }
     } finally {
       window.clearTimeout(timeout);
       if (busy.current === controller) {

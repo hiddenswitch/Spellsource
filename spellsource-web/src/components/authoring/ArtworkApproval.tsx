@@ -1,3 +1,4 @@
+import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {useArtReview} from "./ArtReview";
 import {CurrentCards} from "./DeckReply";
 import React, {useContext, useMemo, useState} from "react";
@@ -338,7 +339,7 @@ function ArtworkApprovalContent() {
         )}
       </div>
       {session && !session.review && session.error && (
-        <p role="alert" className={studio.widgetError}>{session.error}</p>
+        <p role="alert" className={studio.widgetError}>{sanitizeWorkshopErrorText(session.error)}</p>
       )}
       {hovered &&
         typeof document !== "undefined" &&

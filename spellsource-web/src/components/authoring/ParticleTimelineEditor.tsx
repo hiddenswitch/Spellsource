@@ -752,7 +752,7 @@ export function validateParticleHierarchyJson(rawJson: string): {
   } catch (err) {
     return {
       valid: false,
-      errors: [`Malformed JSON: ${err instanceof Error ? err.message : String(err)}`],
+      errors: [`Check the JSON syntax and try again.`],
     };
   }
   if (!obj || typeof obj !== "object") {

@@ -1,3 +1,5 @@
+import {reportClientFailure} from "../../lib/workshop-client-error";
+
 export type UnityAuthoringMode =
   | "card_preview"
   | "board_preview"
@@ -23,6 +25,7 @@ export type UnityBridgeAction =
   | (string & {});
 
 export interface SpellsourceUnityInstance {
+  Module?: {HEAPU8?: Uint8Array};
   Quit: () => Promise<void>;
   SendMessage?: (gameObject: string, methodName: string, jsonPayload?: string) => void;
 }
@@ -852,6 +855,7 @@ export class UnityBridgeController {
           : typeof payload.message === "string"
           ? payload.message
           : "Unity bridge reported an error";
+      reportClientFailure("unity.bridge", this.lastError);
     }
 
     if (normalizedType === "ready" || payload.ready === true) {

@@ -1,3 +1,4 @@
+import {actionFailure} from "../../lib/workshop-client-error";
 import React, { useCallback, useEffect, useState } from "react";
 import { FiChevronLeft } from "@react-icons/all-files/fi/FiChevronLeft";
 import { FiChevronRight } from "@react-icons/all-files/fi/FiChevronRight";
@@ -60,7 +61,7 @@ export default function ArtifactHistoryList({
         return Math.min(cur, maxPage);
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load history.");
+      setError(actionFailure(err, "Could not load history."));
     } finally {
       setLoading(false);
     }
@@ -91,7 +92,7 @@ export default function ArtifactHistoryList({
       onReverted?.({ revisionId: json.revisionId, thumbnailUrl: json.thumbnailUrl });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not revert.");
+      setError(actionFailure(err, "Could not revert."));
     } finally {
       setRevertingId(null);
     }

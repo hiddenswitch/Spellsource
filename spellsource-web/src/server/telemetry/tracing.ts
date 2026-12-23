@@ -132,7 +132,7 @@ export function sanitizeTelemetryString(value: string): string {
       .replace(/\bBearer\s+(?!\[REDACTED\])[^\s"'<>;,\\}]+/gi, "Bearer [REDACTED]")
       // 5. JSON or escaped-JSON `"accessToken" | "playerSecret" | "playerKey": "..."`
       .replace(
-        /(\\*?"(?:accessToken|playerSecret|playerKey)\\*?"\s*:\s*\\*?")(?!\[REDACTED\])[^"\\]*(\\*?")/g,
+        /(\\*?"(?:accessToken|playerSecret|playerKey|resumeToken|joinToken)\\*?"\s*:\s*\\*?")(?!\[REDACTED\])[^"\\]*(\\*?")/g,
         "$1[REDACTED]$2"
       )
   );
@@ -274,6 +274,25 @@ export function injectActiveTraceHeaders<THeaders extends Record<string, string>
   return headers;
 }
 
+// A failed child can propagate through several operation boundaries. Preserve their
+// status, but keep the exception event on the first span that observed the throw.
+const exceptionOwners = new WeakMap<Error, string>();
+export function recordFailure(cause: unknown, span = trace.getActiveSpan()) {
+  if (!span?.isRecording()) return;
+  const error = cause instanceof Error ? cause : new Error(String(cause));
+  const traceId = span.spanContext().traceId;
+  span.setAttribute("error", true);
+  span.setStatus({code: SpanStatusCode.ERROR, message: error.message});
+  if (exceptionOwners.get(error) === traceId) return;
+  exceptionOwners.set(error, traceId);
+  span.recordException(error);
+}
+
+export function exposeMatchTrace(res: {setHeader(name: string, value: string): unknown}) {
+  const parent = injectActiveTraceHeaders<Record<string, string>>({}).traceparent;
+  if (parent) res.setHeader("traceparent", parent);
+}
+
 export async function runWithChildSpan<T>(
   name: string,
   options: {
@@ -293,13 +312,9 @@ export async function runWithChildSpan<T>(
       try {
         return await fn(span);
       } catch (error) {
-        span.setAttribute("error", true);
-        span.recordException(error instanceof Error ? error : new Error(String(error)));
-        span.setStatus({
-          code: SpanStatusCode.ERROR,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
+        const failure = error instanceof Error ? error : new Error(String(error));
+        recordFailure(failure, span);
+        throw failure;
       } finally {
         span.end();
       }

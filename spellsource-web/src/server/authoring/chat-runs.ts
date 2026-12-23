@@ -248,7 +248,7 @@ export class ChatRun {
    * Reads the agent's stream to its end, a failure or a stop. Every ending closes the
    * parts that are still open, so a live view and a saved view settle the same way.
    */
-  async consume(stream: ReadableStream<UIMessageChunk>): Promise<Status> {
+  async consume(stream: ReadableStream<UIMessageChunk>, onFailure?: (cause: unknown) => void): Promise<Status> {
     const reader = stream.getReader();
     const aborted = new Promise<"aborted">(resolve => {
       if (this.signal.aborted) resolve("aborted");
@@ -263,7 +263,7 @@ export class ChatRun {
         const chunk = next.value;
         if (chunk.type === "abort") break;
         if (chunk.type === "error") {
-          console.error("Chat response failed:", chunk.errorText);
+          if (!failed && !this.signal.aborted) onFailure?.(new Error(chunk.errorText));
           failed = true;
         } else if (chunk.type === "finish") finish = chunk;
         else if (chunk.type === "start") {
@@ -272,7 +272,7 @@ export class ChatRun {
         else if (!chunk.type.startsWith("data-")) this.append(chunk);
       }
     } catch (error) {
-      console.error("Chat response failed:", error);
+      if (!failed && !this.signal.aborted) onFailure?.(error);
       failed = true;
     }
     void reader.cancel().catch(() => undefined);

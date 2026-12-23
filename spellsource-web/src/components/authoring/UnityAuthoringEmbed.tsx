@@ -1386,7 +1386,7 @@ export const UnityAuthoringEmbed = forwardRef<
               {bridgeLog.length > 0 && <span>Latest Bridge Event: {bridgeLog[0]}</span>}
               {telemetry.lastError && (
                 <span data-testid="webgl-telemetry-last-error" style={{ color: "#ff8a8a" }}>
-                  Bridge Error: {telemetry.lastError}
+                  {bootError ?? "The game could not complete this action. Please try again."}
                 </span>
               )}
               {lastScreenshotPreview && (

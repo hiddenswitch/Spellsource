@@ -1,6 +1,6 @@
 {
   "name": "spellsource-web",
-  "version": "0.10.81",
+  "version": "0.10.82",
   "description": "Spellsource Internet presence, including documentation, wiki and editor",
   "main": "index.js",
   "private": true,

@@ -4,6 +4,7 @@ import type { ArtProgress } from "../../lib/authoring-chat-stream";
 import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
 import {
   ENDUSER_ID_ATTR,
+  recordFailure,
   stampActiveSpanAndBaggage,
 } from "../telemetry/tracing";
 import {inspectComfyInputSchema, runComfyInputSchema} from "./comfy-tools";
@@ -684,6 +685,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
         } catch (error) {
           const signal = (options as { abortSignal?: AbortSignal } | undefined)?.abortSignal;
           signal?.throwIfAborted();
+          recordFailure(error, activeSpan);
           throw sanitizeWorkshopToolError(error, toolName);
         }
       }) as typeof originalExecute;
