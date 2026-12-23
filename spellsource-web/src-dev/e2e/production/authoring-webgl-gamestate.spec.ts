@@ -1,3 +1,4 @@
+import {useGuestSession} from "./client";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import { expect } from "@playwright/test";
@@ -24,6 +25,7 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
 
     try {
       const graphql = await watchGraphQL(page);
+      const seat = await useGuestSession(page);
       const candidate = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
       await page.goto(candidate ? "/game?buildId=" + encodeURIComponent(candidate) : "/game");
       await waitForClient(page);
@@ -37,44 +39,8 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
       const graphqlHttpUrl = `${graphqlOrigin}/graphql`;
       const graphqlWsUrl = `${graphqlOrigin.replace(/^http/, "ws")}/subscriptions`;
 
-      // 1. Create an authenticated user account & Bearer JWT token on the server (with retry for transient Keycloak 500s)
-      const created = await until(
-        async () => undefined,
-        async () => {
-          const nonce = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
-          const createAcctRes = await request.post(graphqlHttpUrl, {
-            data: {
-              query: `mutation CreateAuthoringTestGuest($input: CreateAccountInput!) {
-                createAccount(input: $input) {
-                  userEntity { id username }
-                  accessToken { token }
-                }
-              }`,
-              variables: {
-                input: {
-                  email: `webgl-e2e-${nonce}@spellsource.com`,
-                  username: `WebglE2E${nonce}`,
-                  password: `Pw!${nonce}99`,
-                  decks: true,
-                  guest: true,
-                },
-              },
-            },
-          });
-          if (!createAcctRes.ok()) throw new Error(`HTTP ${createAcctRes.status()}`);
-          const createAcctBody = await createAcctRes.json();
-          if (createAcctBody.errors) {
-            throw new Error(JSON.stringify(createAcctBody.errors));
-          }
-          return createAcctBody.data.createAccount as {
-            userEntity: { id: string };
-            accessToken: { token: string };
-          };
-        },
-        4
-      );
-      const userId: string = created.userEntity.id;
-      bearerToken = created.accessToken.token;
+      const userId = seat.userId;
+      bearerToken = seat.token;
       expect(userId).toBeTruthy();
       expect(bearerToken).toBeTruthy();
 

@@ -363,13 +363,10 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 		}
 		var lobbySize = (int) configuration.getLobbySize();
 		boolean botOpponent = Boolean.TRUE.equals(configuration.getBotOpponent());
-		var liveStates = mapParallel(tickets, ticket -> await(verifyTicketLive(vertx, ticket, botOpponent)));
-		if (Boolean.TRUE.equals(configuration.getPrivateLobby()) && Boolean.TRUE.equals(configuration.getOnce())
-				&& configuration.getId().startsWith("invite-") && liveStates.contains(false)) {
-			await(com.hiddenswitch.framework.impl.SocialInvites.abandonPrivateQueue(configuration.getId()));
-			for (var ticket : tickets) finishTicketSpanCancelled(ticket.getUserId(), "invitation_disconnected");
-			return;
-		}
+		var invitation = isInvitation(configuration);
+		// An accepted private pair already has both seats. Either browser may be
+		// reconnecting and can discover the allocated game through IsInMatch.
+		var liveStates = mapParallel(tickets, ticket -> invitation || await(verifyTicketLive(vertx, ticket, botOpponent)));
 		List<MatchmakingTickets> liveTickets = new ArrayList<>(tickets.size());
 		int playableCount;
 		try (var scope = openScope(vertx)) {
@@ -429,8 +426,12 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 						"select 1 from spellsource.workshop_constructed_matches where game_id=$1 and ticket_id=$2")
 						.execute(Tuple.of(Long.parseLong(gameId), thisGameTickets[0].getTicketId()))).iterator().hasNext();
 				if (!archived) {
-					forEachParallel(List.of(thisGameTickets), ticket ->
-							await(Matchmaking.notifyGameReady(ticket.getUserId(), gameId, botOpponent)));
+					forEachParallel(List.of(thisGameTickets), ticket -> {
+						var notification = Matchmaking.notifyGameReady(ticket.getUserId(), gameId, botOpponent);
+						// A private seat can reconnect through IsInMatch. Losing the
+						// notification must not concede the game for both players.
+						await(isInvitation(configuration) ? notification.otherwiseEmpty() : notification);
+					});
 				}
 				forEachParallel(List.of(thisGameTickets), ticket -> {
 					await(deleteTicketByUserId(ticket.getUserId()));
@@ -473,6 +474,11 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 		vertx.eventBus().publish(MATCHMAKING_WAKE, "wake");
 	}
 
+	static boolean isInvitation(MatchmakingQueues queue) {
+		return Boolean.TRUE.equals(queue.getPrivateLobby()) && Boolean.TRUE.equals(queue.getOnce())
+				&& queue.getId() != null && queue.getId().startsWith("invite-");
+	}
+
 	@Traced
 	public Future<String> createGame(MatchmakingQueues configuration, MatchmakingTickets... tickets) {
 		Long gameId;
@@ -494,6 +500,7 @@ public class Matchmaking extends AbstractVirtualThreadVerticle {
 			request = configTask.get();
 		}
 		request.setGameId(gameId.toString());
+		request.setInvitation(isInvitation(configuration));
 		try (var scope = openScope(vertx)) {
 			for (var i = 0; i < tickets.length; i++) {
 				var ticket = tickets[i];

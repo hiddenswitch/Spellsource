@@ -1,3 +1,4 @@
+import {useGuestSession} from "../production/client";
 import { expect, _android } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -27,6 +28,7 @@ test("Android Chrome restores a touch match across network, lifecycle, rotation 
     await cdp.send("Storage.clearDataForOrigin", { origin: new URL(baseURL).origin, storageTypes: "all" });
     await cdp.detach();
     const graph = await watchGraphQL(page);
+    await useGuestSession(page);
     await page.goto("/game");
     await waitForClient(page);
     if (process.env.SPELLSOURCE_EXPECTED_BUILD_ID) {
@@ -75,6 +77,7 @@ test("Android Chrome restores a touch match across network, lifecycle, rotation 
     await page.close();
     page = await context.newPage();
     const restored = await watchGraphQL(page);
+    await useGuestSession(page);
     await page.goto("/game");
     await waitForClient(page);
     expect((await restored.waitFor("account", 60_000)).id).toBe(userId);

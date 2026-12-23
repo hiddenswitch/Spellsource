@@ -1,3 +1,4 @@
+import {useGuestSession} from "./client";
 import { expect, type Page } from "@playwright/test";
 import { currentGameId, handLayout, queryUnityUiTargets, test, waitForClient, watchGraphQL } from "./client";
 
@@ -12,6 +13,7 @@ test.beforeEach(async ({ page }) => {
 test("the exact candidate starts at the device viewport", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
+  await useGuestSession(page);
   await page.goto("/game");
   await waitForClient(page);
   await expect(page.getByText("Spellsource could not continue.")).toBeHidden();
@@ -51,6 +53,7 @@ test("a touch session recovers offline and after closing the tab", async ({ page
   test.skip(!isMobile, "Desktop recovery is covered separately");
   test.setTimeout(300_000);
   const graphql = await watchGraphQL(page);
+  await useGuestSession(page);
   await page.goto("/game");
   await waitForClient(page);
   const { userId, token } = await driveGuestIntoMatch(page, graphql, true);
@@ -88,6 +91,7 @@ test("desktop hand stays visible and interactive across board layouts", async ({
   test.skip(isMobile, "Mouse hand layout; touch keeps its existing tray");
   test.setTimeout(300_000);
   const graphql = await watchGraphQL(page);
+  await useGuestSession(page);
   await page.goto("/game");
   await waitForClient(page);
   await driveGuestIntoMatch(page, graphql);

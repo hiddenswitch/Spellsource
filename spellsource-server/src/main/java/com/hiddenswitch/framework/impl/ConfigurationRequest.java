@@ -15,6 +15,13 @@ import java.util.Objects;
  */
 public final class ConfigurationRequest implements Serializable {
 	private String gameId;
+	private boolean invitation;
+
+	public boolean isInvitation() { return invitation; }
+
+	public void setInvitation(boolean invitation) {
+		this.invitation = invitation;
+	}
 	private List<Configuration> configurations = new ArrayList<>();
 	private long noActivityTimeout = Games.getDefaultNoActivityTimeout();
 

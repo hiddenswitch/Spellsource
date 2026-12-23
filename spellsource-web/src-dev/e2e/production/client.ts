@@ -232,17 +232,34 @@ export interface UnityUiTargetSpec {
   interactable: boolean;
 }
 
-// Unity exposes the guest button before the responsive form finishes its first layout.
-export async function clickGuest(page: Page) {
-  let previous: UnityUiTargetSpec | undefined;
-  await expect.poll(async () => {
-    const guest = (await queryUnityUiTargets(page)).find(t => /play as guest/i.test(t.label));
-    const stable = guest && previous && Math.abs(previous.fy-guest.fy)<0.001 && Math.abs(previous.fx-guest.fx)<0.001;
-    previous = guest;
-    return Boolean(stable);
-  }, {intervals:[350],timeout:90000}).toBe(true);
-  const box = (await page.locator("canvas").last().boundingBox())!;
-  await page.mouse.click(box.x+box.width*previous!.fx,box.y+box.height*previous!.fy,{delay:100});
+// Provision a real anonymous game identity. Substitute only the NextAuth browser
+// session response so CI never needs an interactive identity-provider password.
+type TestSeat = {userId:string; token:string; origin:string};
+const seats = new WeakMap<ReturnType<Page["context"]>,TestSeat>();
+export async function useGuestSession(page: Page) {
+  const ctx = page.context();
+  const existing = seats.get(ctx);
+  if (existing) return existing;
+  const origin = process.env.SPELLSOURCE_GRAPHQL_ORIGIN ?? "https://graphql.spellsource.com";
+  const response = await ctx.request.post(origin + "/graphql", {data:{
+    query: 'mutation TestGuest {createAccount(input:{guest:true,decks:true,email:"",username:"",password:""}) {userEntity{id} accessToken{token}}}',
+  }});
+  const guest = (await response.json()).data?.createAccount;
+  if (!guest?.accessToken?.token) throw new Error("Could not provision the browser test seat");
+  const seat = {userId:guest.userEntity.id, token:guest.accessToken.token, origin};
+  seats.set(ctx,seat);
+  await ctx.route("**/api/auth/session*", route => route.fulfill({json:{
+    user:{name:"Browser test"}, expires:new Date(Date.now()+3600000).toISOString(),
+    token:{sub:seat.userId,accessToken:seat.token},
+  }}));
+  return seat;
+}
+
+export async function waitForBrowserAccount(page: Page) {
+  const seat = seats.get(page.context());
+  if (!seat) throw new Error("Browser account was not provisioned");
+  await expect.poll(async () => (await queryUnityGameState(page))?.userId, {timeout:90000}).toBe(seat.userId);
+  return seat;
 }
 
 export const handLayout = (page: Page) => page.evaluate(() => (window as unknown as {
@@ -438,30 +455,8 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
     else await page.mouse.click(x, y);
   };
 
-  const created = await until(
-    async () => {
-      // A slow Android emulator may deliver the account response after the menu renders.
-      // Do not repeat the guest tap on that menu (where it can hit Matchmaking).
-      if (graphql.seen.some(event => event.key === "createAccount")) return;
-      const targets = await queryUnityUiTargets(page);
-      const guestTarget = targets.find(t => /guest/i.test(t.label) || /guest/i.test(t.name));
-      if (guestTarget) {
-        await click(guestTarget.fx, guestTarget.fy);
-        return;
-      }
-      // The form is centered with a fixed pixel-art layout in Unity render pixels.
-      // Account for the browser DPR cap instead of assuming a desktop viewport.
-      const geometry = await page.locator("canvas").evaluate(canvas => ({
-        width: (canvas as HTMLCanvasElement).width, height: (canvas as HTMLCanvasElement).height,
-      }));
-      const uiScale = Math.min(1, geometry.width / 800, geometry.height / 800);
-      await click(0.499, 0.5 + 240 * uiScale / geometry.height);
-    },
-    () => graphql.waitFor("createAccount", 20_000)
-  );
-  const userId: string = created.userEntity.id;
-  const token: string = created.accessToken.token;
-  onAccountCreated(graphql.origin, token);
+  const {userId,token,origin} = await waitForBrowserAccount(page);
+  onAccountCreated(origin, token);
 
   // Canvas screens can be visible before accepting input. Retry the menu/deck
   // selection until the real game connection confirms that setup completed.

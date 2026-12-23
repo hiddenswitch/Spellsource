@@ -25,7 +25,7 @@ export type UnityBridgeAction =
   | (string & {});
 
 export interface SpellsourceUnityInstance {
-  Module?: {HEAPU8?: Uint8Array};
+  Module?: {HEAPU32?: Uint32Array};
   Quit: () => Promise<void>;
   SendMessage?: (gameObject: string, methodName: string, jsonPayload?: string) => void;
 }

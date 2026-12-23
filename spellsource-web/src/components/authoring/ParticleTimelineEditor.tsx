@@ -749,7 +749,7 @@ export function validateParticleHierarchyJson(rawJson: string): {
   let obj: unknown;
   try {
     obj = JSON.parse(rawJson);
-  } catch (err) {
+  } catch {
     return {
       valid: false,
       errors: [`Check the JSON syntax and try again.`],

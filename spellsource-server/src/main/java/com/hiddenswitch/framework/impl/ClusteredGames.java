@@ -100,7 +100,7 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 		var gameIdLong = Long.parseLong(request.getGameId());
 		try (var scope = openScope(vertx)) {
 			for (var configuration : request.getConfigurations()) {
-				if (resumable && !configuration.isBot()) {
+				if ((request.isInvitation() || resumable) && !configuration.isBot()) {
 					configuration.setNoActivityTimeout(0L);
 				}
 				var playerAttributes = new AttributeMap();
@@ -138,6 +138,7 @@ public class ClusteredGames extends AbstractVirtualThreadVerticle {
 				request.getConfigurations(),
 				matchCatalogue,
 				this);
+		if (request.isInvitation()) serverGameContext.enableInvitationClock();
 		serverGameContext.getTrace().setContentVersion(contentVersion);
 		await(vertx.deployVerticle(serverGameContext, new DeploymentOptions().setThreadingModel(ThreadingModel.VIRTUAL_THREAD)));
 		GAMES_CREATED.increment();

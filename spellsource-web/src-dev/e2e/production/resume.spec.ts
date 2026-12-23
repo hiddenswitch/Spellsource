@@ -1,3 +1,4 @@
+import {useGuestSession} from "./client";
 import { expect } from "@playwright/test";
 import { currentGameId, test, waitForClient, watchGraphQL } from "./client";
 
@@ -5,6 +6,7 @@ test.describe("browser client session", () => {
   test("a guest's match survives a page refresh", async ({ page, request, driveGuestIntoMatch }) => {
     const graphql = await watchGraphQL(page);
 
+    await useGuestSession(page);
     await page.goto("/game");
     await waitForClient(page);
     const { userId, token } = await driveGuestIntoMatch(page, graphql);

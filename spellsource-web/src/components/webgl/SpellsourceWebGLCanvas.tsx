@@ -427,6 +427,7 @@ export interface SpellsourceWebGLCanvasHandle {
 export interface SpellsourceWebGLCanvasProps {
   layout?: "fullscreen" | "embedded";
   traceparent?: string;
+  browserAccessToken?: string;
   canvasId?: string;
   width?: number;
   height?: number;
@@ -523,6 +524,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     height,
     buildId,
     traceparent,
+    browserAccessToken,
     controller: externalController,
     manageControllerWindowLifecycle = true,
     sessionConfig,
@@ -557,6 +559,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onProgressRef = useRef(onProgress);
   const onReadyRef = useRef(onReady);
+  const browserToken = useRef(browserAccessToken);
+  browserToken.current = browserAccessToken;
   const traceRef = useRef(traceparent);
   traceRef.current = traceparent;
   const onErrorRef = useRef(onError);
@@ -742,7 +746,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
       bridge.setBootError(message);
       onErrorRef.current?.(message);
     }, (source, cause) => reportClientFailure(source, cause, {
-      buildId: resolvedBuild, canvas, traceparent: traceRef.current, heapBytes: instance?.Module?.HEAPU8?.byteLength,
+      buildId: resolvedBuild, canvas, traceparent: traceRef.current, heapBytes: instance?.Module?.HEAPU32?.byteLength,
     }));
     const onContextLost = (event: Event) => {
       event.preventDefault();
@@ -830,6 +834,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
           canvas,
           {
             arguments: [],
+            // Keep credentials out of command-line arguments, URLs and Unity storage.
+            getBrowserToken: () => browserToken.current ?? "",
             // Leave embedded DPR unset so Unity follows the browser across displays.
             ...(isFullscreen ? {devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)} : {}),
             // Unity forwards unrelated window errors too. Always suppress its native
@@ -881,6 +887,22 @@ export const SpellsourceWebGLCanvas = forwardRef<
       window.__spellsourceInspectUnityGameState = () => inspectUnityGameState(window);
       window.__spellsourceInspectUnitySessionAuth = () => inspectUnitySessionAuth(window);
       bridge.attachUnityInstance(instance);
+      // Older pinned players only support the post-boot bridge. Keep their
+      // account form covered until the host identity has been acknowledged.
+      if (browserToken.current && /^4\.0\.(?:[0-9]|[1-3][0-9]|4[0-3])$/.test(build.productVersion ?? "")) {
+        const deadline = Date.now() + 45000;
+        let nextAttempt = 0;
+        while (!cancelled && bridge.inspectUnitySessionAuth()?.token !== browserToken.current) {
+          if (Date.now() >= deadline) throw new Error("Timed out configuring the browser session");
+          if (Date.now() >= nextAttempt && bridge.inspectUnityGameState()?.ok) {
+            instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
+              JSON.stringify({action:"configure_session",accessToken:browserToken.current,hideMenuNavigation:false}));
+            nextAttempt = Date.now() + 5000;
+          }
+          await new Promise(resolve => window.setTimeout(resolve, 250));
+        }
+        if (cancelled) return;
+      }
       setReady(true);
       onReadyRef.current?.(build, instance);
     })().catch((e: unknown) => {

@@ -92,6 +92,18 @@ public class ServerGameContext extends GameContext implements Deployable {
 	private Vertx vertx;
 	private Context context;
 	private transient Long turnTimerId;
+	static final long INVITATION_IDLE_MS = java.time.Duration.ofHours(1).toMillis();
+	private boolean invitation;
+	private transient ActivityMonitor invitationClock;
+
+	void enableInvitationClock() { invitation = true; }
+
+	void acceptedInput() {
+		if (invitationClock != null && !closed.get()) {
+			timerStartTimeMillis = System.currentTimeMillis();
+			invitationClock.activity();
+		}
+	}
 	private boolean isRunning = false;
 	private Long timerStartTimeMillis;
 	private Long timerLengthMillis;
@@ -233,7 +245,7 @@ public class ServerGameContext extends GameContext implements Deployable {
 	}
 
 	private boolean awaitClientsReady() {
-		var timeout = Math.min(Games.getDefaultNoActivityTimeout(), Games.getDefaultConnectionTime());
+		var timeout = invitation ? INVITATION_IDLE_MS : Math.min(Games.getDefaultNoActivityTimeout(), Games.getDefaultConnectionTime());
 		var allReady = Future.all(clientsReady.values().stream().map(Promise::future).toList());
 		await(com.hiddenswitch.framework.Environment.timeout(allReady, timeout, vertx).otherwiseEmpty());
 		if (!allReady.succeeded()) {
@@ -310,7 +322,12 @@ public class ServerGameContext extends GameContext implements Deployable {
 		getPlayers().forEach(p -> p.getAttributes().put(Attribute.GAME_START_TIME_MILLIS, (int) (System.currentTimeMillis() % Integer.MAX_VALUE)));
 
 		final Long mulliganTimerId;
-		if (getBehaviours().stream().allMatch(Behaviour::isHuman)) {
+		if (invitation) {
+			mulliganTimerId = null;
+			timerLengthMillis = INVITATION_IDLE_MS;
+			invitationClock = new ActivityMonitor(vertx, INVITATION_IDLE_MS, ignored -> concede(getActivePlayerId()));
+			acceptedInput();
+		} else if (getBehaviours().stream().allMatch(Behaviour::isHuman)) {
 			timerLengthMillis = getLogic().getMulliganTimeMillis();
 			timerStartTimeMillis = System.currentTimeMillis();
 			mulliganTimerId = vertx.setTimer(timerLengthMillis, this::endMulligans);
@@ -408,14 +425,14 @@ public class ServerGameContext extends GameContext implements Deployable {
 				}
 			}
 
-			if (getBehaviours().stream().allMatch(Behaviour::isHuman)) {
+			if (!invitation && getBehaviours().stream().allMatch(Behaviour::isHuman)) {
 				var client = getClient(playerId);
 				Objects.requireNonNull(client, "client unexpectedly null");
 
 				timerLengthMillis = (long) getTurnTimeForPlayer(getActivePlayerId());
 				timerStartTimeMillis = System.currentTimeMillis();
 				turnTimerId = vertx.setTimer(timerLengthMillis, v -> client.elapseAwaitingRequests());
-			} else {
+			} else if (!invitation) {
 				timerLengthMillis = null;
 				timerStartTimeMillis = null;
 			}
@@ -819,6 +836,7 @@ public class ServerGameContext extends GameContext implements Deployable {
 			return;
 		}
 		isRunning = false;
+		if (invitationClock != null) invitationClock.cancel();
 		for (var client : getClients()) {
 			client.elapseAwaitingRequests();
 			client.stop();

@@ -41,7 +41,7 @@ export default async function layeredArt(req: NextApiRequest, res: NextApiRespon
         if (texture) {
           const png = await getRawBody(req,{limit:"6mb"});
           try { effect = await editEffectTexture(entry,texture,asset,png); }
-          catch (error) {
+          catch {
             return res.status(409).json({error:"Invalid effect sheet"});
           }
         }

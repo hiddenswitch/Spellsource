@@ -1,3 +1,4 @@
+import {useGuestSession} from "./client";
 import { expect } from "@playwright/test";
 import { promises as dns } from "node:dns";
 import { graphqlHosts } from "./hosts";
@@ -57,6 +58,7 @@ test.describe("gateway outage during a match", () => {
       const console_ = watchConsole(page);
       const sockets = watchSockets(page);
 
+      await useGuestSession(page);
       await page.goto("/game");
       await waitForClient(page);
       const { token } = await driveGuestIntoMatch(page, graphql);

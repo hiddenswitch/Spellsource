@@ -86,7 +86,15 @@ public final class SocialInvites {
 	}
 
 	static Future<InviteResponse> get(String user, String id) {
-		return get(Environment.sqlClient(), user, UUID.fromString(id), false).map(InviteResponse::new);
+		var inviteId = UUID.fromString(id);
+		// Opening a live challenge gives the recipient time to choose a deck. Inbox
+		// polling must never renew an invitation or resurrect an expired link.
+		return Environment.sqlClient().preparedQuery("""
+				update spellsource.social_invites set expires_at=now()+interval '1 hour'
+				where id=$1 and not friend_request and status='PENDING' and expires_at>now()
+				  and sender<>$2 and (recipient is null or recipient=$2)
+				""").execute(Tuple.of(inviteId,user))
+				.compose(v -> get(Environment.sqlClient(), user, inviteId, false)).map(InviteResponse::new);
 	}
 
 	private static Future<String> recipient(SqlClient conn, InvitePostInput input) {
@@ -129,7 +137,7 @@ public final class SocialInvites {
 					if (existing.size() > 0) return get(conn, user, existing.iterator().next().getUUID(0), false);
 					return conn.preparedQuery("""
 							insert into spellsource.social_invites(sender,recipient,friend_request,sender_deck,message,expires_at)
-							select $1,$2,$3,$4,$5,now()+case when $3 then interval '7 days' else interval '15 minutes' end
+							select $1,$2,$3,$4,$5,now()+case when $3 then interval '7 days' else interval '1 hour' end
 							where (select count(*) from spellsource.social_invites where sender=$1 and created_at>now()-interval '15 minutes')<30
 							returning id
 							""").execute(Tuple.of(user, target, friend, deck, input.getMessage()))
@@ -167,7 +175,9 @@ public final class SocialInvites {
 								""").execute(Tuple.of(current.getQueueId(),key,user,deck)));
 			}
 			return action.compose(v -> conn.preparedQuery("""
-					update spellsource.social_invites set status=$2,recipient=case when $4 then coalesce(recipient,$3) else recipient end where id=$1
+					update spellsource.social_invites set status=$2,
+						expires_at=case when $4 and not friend_request then now()+interval '1 hour' else expires_at end,
+						recipient=case when $4 then coalesce(recipient,$3) else recipient end where id=$1
 					""").execute(Tuple.of(key,desired.name(),user,accept))).compose(v -> get(conn,user,key,false));
 		})).onSuccess(invite -> {
 			notifyInvite(invite);

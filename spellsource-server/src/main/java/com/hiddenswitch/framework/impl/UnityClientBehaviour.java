@@ -325,6 +325,7 @@ public class UnityClientBehaviour implements Behaviour {
 			requestsLock.unlock();
 		}
 		if (mulligan != null) {
+			server.acceptedInput();
 			mulligan.resolveIndices(discardedCardIndices);
 		}
 	}
@@ -364,6 +365,7 @@ public class UnityClientBehaviour implements Behaviour {
 		} finally {
 			requestsLock.unlock();
 		}
+		server.acceptedInput();
 		actionRequest.resolveIndex(actionIndex);
 	}
 
