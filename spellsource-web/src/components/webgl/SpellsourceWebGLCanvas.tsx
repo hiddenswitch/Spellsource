@@ -1,4 +1,4 @@
-import {reportClientFailure, unityFailureHandler} from "../../lib/workshop-client-error";
+import {reportClientFailure, unityFailureHandler, unityDiagnostics} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, {
   forwardRef,
@@ -840,6 +840,11 @@ export const SpellsourceWebGLCanvas = forwardRef<
           canvas,
           {
             arguments: [],
+            ...unityDiagnostics(message => {
+              if (!cancelled) reportClientFailure("unity.runtime", message, {
+                buildId: resolvedBuild, canvas, traceparent: traceRef.current,
+              });
+            }, message => { if (!cancelled) fail(instance ? "unity.runtime" : "unity.boot", message); }),
             // A failed heap growth can reject createUnityInstance before it returns a player.
             preRun: [(module: SpellsourceUnityInstance["Module"]) => { startingModule = module; }],
             // Keep credentials out of command-line arguments, URLs and Unity storage.

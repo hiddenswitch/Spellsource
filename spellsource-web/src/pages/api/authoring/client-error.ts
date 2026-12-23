@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
-import { clientFailureSources } from "../../../lib/workshop-client-error";
+import { clientFailureSources, redactClientDiagnostic } from "../../../lib/workshop-client-error";
 import { recordFailure, runWithChildSpan, sanitizeTelemetryString } from "../../../server/telemetry/tracing";
 
 export const config = { api: { bodyParser: { sizeLimit: "32kb" } } };
@@ -20,7 +20,7 @@ const report = z.object({
   heapBytes: z.number().int().nonnegative().optional(),
 });
 function clean(value: string) {
-  return sanitizeTelemetryString(value.replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, "$1").replace(/\b(accessToken|playerKey|playerSecret|resumeToken|joinToken|authorization)\s*[=:]\s*[^\s&]+/gi, "$1=[REDACTED]"));
+  return sanitizeTelemetryString(redactClientDiagnostic(value));
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {

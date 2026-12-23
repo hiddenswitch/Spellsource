@@ -1,3 +1,4 @@
+import { subscriptionToken } from "./subscription-token";
 import { ApolloServer } from "@apollo/server";
 import { expressMiddleware } from "@as-integrations/express5";
 import {
@@ -21,16 +22,6 @@ type Handler = (req: Request, res: Response, next: NextFunction) => void;
 export const setupApolloServer = async (app: Application, httpServer: Server): Promise<ApolloServer> => {
   const schema = await createFullSchema();
 
-  // Strawberry Shake passes the auth token via `?accessToken=<jwt>` on the WS URL
-  // (see SpellsourceClient.ConfigureWebSocketClient on the client). Extract it during
-  // upgrade so subscription operations can forward it to the Java backend.
-  const tokenFromUrl = (url: string | undefined): string | undefined => {
-    if (!url) return undefined;
-    const parsed = new URL(url, "http://localhost");
-    const token = parsed.searchParams.get("accessToken");
-    return token && token !== "0" ? token : undefined;
-  };
-
   // Modern graphql-transport-ws protocol (graphql-ws library)
   const graphqlWsServer = new WebSocketServer({ noServer: true });
   const serverCleanup = useServer(
@@ -39,7 +30,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
       // The context returned here is passed as `executionRequest.context` to
       // schema executors — including the wsExecutor in spellsource.ts which
       // reads `token` to forward auth to the Java backend's connection_init.
-      context: (ctx) => ({ token: tokenFromUrl(ctx.extra.request.url) }),
+      context: (ctx) => ({ token: subscriptionToken(ctx.connectionParams, ctx.extra.request.url) }),
     },
     graphqlWsServer,
   );
@@ -53,7 +44,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
       subscribe: subscribe as any,
       onConnect: (_params: any, _ws: any, connectionContext: any) => {
         // onConnect's return value becomes the operation context for execute/subscribe.
-        const token = tokenFromUrl(connectionContext?.request?.url);
+        const token = subscriptionToken(_params, connectionContext?.request?.url);
         console.log(`[legacy-ws] client connected, hasToken=${!!token}`);
         return { token };
       },

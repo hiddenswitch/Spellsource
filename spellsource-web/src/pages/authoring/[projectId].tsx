@@ -1,3 +1,4 @@
+import {revisionCards} from "../../lib/revision-cards";
 import {actionFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtReviewProvider, ArtReviewBar} from "../../components/authoring/ArtReview";
@@ -139,7 +140,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     if (json.project.defaultStyleSheetArtHash) {
       setLockedStyleSheetHash(json.project.defaultStyleSheetArtHash);
     }
-    const keys = Object.keys(json.project.headRevision?.cardsMap ?? {});
+    const keys = Object.keys(revisionCards(json.project.headRevision?.cardsMap, true));
     if (keys.length > 0) {
       setSelectedCardKey((prev) => {
         if (requestedCardQuery && keys.includes(requestedCardQuery)) {
@@ -157,7 +158,7 @@ const AuthoringWorkspacePage: React.FC = () => {
   }, [loadProject]);
 
   const cardsMap: CardsMap = useMemo(
-    () => project?.headRevision?.cardsMap ?? {},
+    () => revisionCards(project?.headRevision?.cardsMap, true),
     [project?.headRevision?.cardsMap]
   );
 
@@ -245,7 +246,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     if (!project || !targetKey) return;
     const check = validateAndNormalizeCardDesc(targetKey, nextDesc);
     const nextMap: CardsMap = {
-      ...cardsMap,
+      ...project?.headRevision?.cardsMap,
       [targetKey]: {
         ...(cardsMap[targetKey] ?? { cardKey: targetKey }),
         cardKey: targetKey,

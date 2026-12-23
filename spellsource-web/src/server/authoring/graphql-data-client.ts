@@ -46,7 +46,10 @@ export interface AuthoringUserAuth {
   email?: string;
 }
 
+import {revisionCards} from "../../lib/revision-cards";
+
 function normalizeLegacyTestEntries(revision: AuthoringRevision): AuthoringRevision {
+  revision = {...revision, cardsMap: revisionCards(revision.cardsMap)};
   const stray = revision.cardsMap?.tests_map;
   if (!stray || stray.cardDesc || typeof stray !== "object") return revision;
   const tests = Object.entries(stray);
@@ -621,6 +624,15 @@ export class AuthoringGraphQLDataClient {
     }
     const msg = error instanceof Error ? error.message : String(error);
     return /ECONNREFUSED|fetch failed|ENOTFOUND|GraphQL authoring schema not available/i.test(msg);
+  }
+
+  async searchAuthoringCatalogue(catalogueKey: string, formatName: string, query: string | undefined, limit: number) {
+    const {authoringCatalogueCards} = await this.executeGraphQL<{
+      authoringCatalogueCards: Array<{cardId: string} & Record<string, unknown>>;
+    }>(`query InspectAuthoringCatalogue($catalogueKey: String!, $formatName: String!, $query: String, $limit: Int!) {
+      authoringCatalogueCards(catalogueKey: $catalogueKey, formatName: $formatName, query: $query, limit: $limit)
+    }`, {catalogueKey, formatName, query, limit});
+    return {catalogueKey, formatName, items: authoringCatalogueCards.map(({cardId, ...cardDesc}) => ({cardId, cardDesc, source: catalogueKey}))};
   }
 
   async executeGraphQL<TData>(

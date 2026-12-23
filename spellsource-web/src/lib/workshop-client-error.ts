@@ -17,7 +17,7 @@ export function reportClientFailure(
   if (typeof window === "undefined" || typeof fetch !== "function") return;
   const { canvas, traceparent, action, buildId } = details;
   const error = cause instanceof Error ? cause : new Error(String(cause));
-  const message = error.message.slice(0, 4096);
+  const message = redactClientDiagnostic(error.message).slice(0, 4096);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (traceparent) headers.traceparent = traceparent;
   // Never serialize a connection, page URL, request body, or arbitrary bridge payload.
@@ -28,7 +28,7 @@ export function reportClientFailure(
     referrerPolicy: "no-referrer",
     body: JSON.stringify({
       source, buildId, action, name: error.name.slice(0, 100), message,
-      stack: (cause instanceof Error ? error.stack : String(cause))?.slice(0, 8192),
+      stack: redactClientDiagnostic(cause instanceof Error ? error.stack ?? "" : String(cause)).slice(0, 8192),
       width: canvas?.width, height: canvas?.height, dpr: window.devicePixelRatio, heapBytes: details.heapBytes
     }),
   })?.catch(() => undefined);
@@ -54,4 +54,30 @@ export function actionFailure(cause: unknown, fallback: string) {
     reportClientFailure("workshop.action", cause, { action: fallback });
   }
   return fallback;
+}
+
+export function redactClientDiagnostic(value: string) {
+  return value.replace(/((?:https?|wss?):\/\/[^\s?#]+)[?#][^\s]*/gi, "$1")
+    .replace(/\bBearer\s+[^\s"',}]+/gi, "Bearer [REDACTED]")
+    .replace(/\b(accessToken|playerKey|playerSecret|resumeToken|joinToken)["']?\s*[=:]\s*["']?[^\s&"',}]+/gi, "$1=[REDACTED]")
+    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[REDACTED]");
+}
+
+// Scope these overrides to a single Emscripten module. Leave the browser console intact.
+export function unityDiagnostics(report: (message: string) => void, fatal: (message: string) => void) {
+  const seen = new Set<string>();
+  let nextWindow = 0;
+  return {
+    print: () => {},
+    printErr: (raw: unknown) => {
+      const message = redactClientDiagnostic(String(raw)).trim().slice(0,4096);
+      if (/\babort\(|out of memory|WebAssembly\.RuntimeError/i.test(message)) return fatal(message);
+      if (!message || /^(?:PlatformGetStacktrace|GraphQL error:|@?https?:|wasm-function|\s*at |invoke_)/i.test(message)) return;
+      const now = Date.now();
+      if (now >= nextWindow) { seen.clear(); nextWindow = now + 60_000; }
+      if (seen.size >= 6 || seen.has(message)) return;
+      seen.add(message);
+      report(message);
+    },
+  };
 }
