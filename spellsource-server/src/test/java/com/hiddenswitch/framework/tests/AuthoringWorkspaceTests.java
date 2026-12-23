@@ -910,7 +910,7 @@ public class AuthoringWorkspaceTests {
 					assertTrue(rs.getBoolean(2), "ENABLE ROW LEVEL SECURITY missing on " + tbl);
 					assertTrue(rs.getBoolean(3), "FORCE ROW LEVEL SECURITY missing on " + tbl);
 				}
-				assertEquals(13, tableCount, "Expected all authoring tables including private playable content");
+				assertEquals(15, tableCount, "Expected all authoring tables including playable content and optional catalogue releases and formats");
 			}
 
 			// Generate real 2048-bit RSA keypair and sync JWKS into auth.jwt_key
