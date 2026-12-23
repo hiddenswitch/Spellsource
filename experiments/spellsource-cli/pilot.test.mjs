@@ -5,11 +5,18 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createServer } from "node:net";
+import { createConnection } from "node:net";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import * as oidc from "openid-client";
-import { openTurn, deviceLogin } from "./host.mjs";
+import { exchange, deviceLogin } from "./host.mjs";
+import { bindTurn, serve, graphqlTransport } from "./sidecar.mjs";
+
+// Simulated provisioning. Only the delegated access token crosses to the sidecar.
+async function openTurn({ config, subject, grant, ...turn }) {
+    const access = await exchange(config, subject, grant);
+    return bindTurn({ ...turn, access });
+}
 
 const cwd = fileURLToPath(new URL(".", import.meta.url));
 const controller = new AbortController();
@@ -120,16 +127,7 @@ test("headless CLI runs as a child with only a private pipe and no bearer", asyn
     const dir = mkdtempSync(tmpdir() + "/spellsource-test-"),
         path = dir + "/turn.sock";
     const rpc = await openTurn(options);
-    const server = createServer((socket) => {
-        let data = "";
-        socket.setEncoding("utf8");
-        socket.on("data", async (chunk) => {
-            data += chunk;
-            if (data.endsWith("\n")) socket.end(JSON.stringify(await rpc(JSON.parse(data))));
-        });
-    });
-    server.listen(path);
-    await once(server, "listening");
+    const server = await serve(path, rpc, controller.signal);
     t.after(() => {
         server.close();
         rmSync(dir, { force: true, recursive: true });
@@ -282,4 +280,69 @@ test("approval is a pending result and cannot be bypassed by repeating apply", a
     };
     assert.deepEqual(await run(request), { pendingApproval: true });
     assert.ok((await run(request)).error);
+});
+
+test("sidecar hides upstream errors, rejects client credentials and closes with its turn", async (t) => {
+    const dir = mkdtempSync(tmpdir() + "/spellsource-test-");
+    const path = dir + "/turn.sock";
+    const stop = new AbortController();
+    const run = await openTurn({
+        ...options,
+        signal: stop.signal,
+        bind: () => ({
+            read: () => {
+                throw Error("test-delegation");
+            },
+        }),
+    });
+    const server = await serve(path, run, stop.signal);
+    t.after(() => {
+        stop.abort();
+        rmSync(dir, { recursive: true, force: true });
+    });
+    async function ask(request) {
+        const client = createConnection(path);
+        client.write(JSON.stringify(request) + "\n");
+        let data = "";
+        for await (const part of client) data += part;
+        assert.doesNotMatch(data, /test-session|test-delegation/);
+        return JSON.parse(data);
+    }
+    const read = { command: "cards list", input: {} };
+    assert.match((await ask({ ...read, authorization: "test-session" })).error, /Unexpected/);
+    assert.match((await ask(read)).error, /interrupted/);
+    const closed = once(server, "close");
+    stop.abort();
+    await closed;
+    assert.equal(server.listening, false);
+});
+
+test("only the sidecar attaches the delegated bearer to the configured GraphQL operation", async () => {
+    const endpoint = "https://graphql.invalid/graphql";
+    const send = async (url, options) => {
+        assert.equal(url, endpoint);
+        if (!options.headers?.Authorization) return new Response(null, { status: 401 });
+        assert.equal(options.headers.Authorization, "Bearer test-delegation");
+        assert.equal(options.redirect, "error");
+        const { query, variables } = JSON.parse(options.body);
+        assert.match(query, /query CardsList/);
+        assert.deepEqual(variables, { projectId });
+        return Response.json({
+            data: { project: { id: projectId, headRevisionId: base, head: { cardsMap: {} } } },
+        });
+    };
+    assert.equal((await send(endpoint, {})).status, 401);
+    let transport;
+    const run = await openTurn({
+        ...options,
+        bind: (context) => {
+            transport = graphqlTransport({ ...context, endpoint, send });
+            return { read: transport };
+        },
+    });
+    assert.deepEqual(await run({ command: "cards list", input: {} }), { base, cards: {} });
+    await assert.rejects(
+        transport("query Other { query { __typename } }", { projectId }),
+        /Unknown operation/,
+    );
 });
