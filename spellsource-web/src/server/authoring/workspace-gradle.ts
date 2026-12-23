@@ -28,7 +28,7 @@ export interface WorkspaceGradleResult {
 }
 
 export const workspaceGradleDescription =
-  "Run Gradle tasks offline in the designer's writable Spellsource Java checkout at /workspace/java-project when the optional Java workspace volume is mounted. The first run prepares it from /workspace/spellsource. Use project-qualified task paths and optionally a test class or method filter. The build log is saved in /workspace/artifacts.";
+  "Run Gradle tasks offline in the designer's writable Spellsource Java checkout at /workspace/java-project. The first run prepares it from /workspace/spellsource. Use project-qualified task paths and optionally a test class or method filter. The build log is saved in /workspace/artifacts.";
 
 export function buildWorkspaceGradleRunner(options?: {
   javaVolumeDir?: string;

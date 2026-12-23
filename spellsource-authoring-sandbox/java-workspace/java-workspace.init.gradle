@@ -1,19 +1,21 @@
 // The authoring worker builds Java. The upstream protobuf task also emits website and
 // Unity bindings; their independent Node and C# toolchains are outside this workspace.
 gradle.beforeProject { p ->
-  if (p.path != ':spellsource-protos') return
+  if (p.path != ':spellsource-protos' && !p.path.startsWith(':vertx-grpc:')) return
   // Register before the protobuf plugin finalizes tasks, but after the project's
   // own script has declared its generators.
   p.afterEvaluate {
     // Kubernetes image volumes are mounted noexec. Use the copies installed on
     // the private writable volume for native code generators.
     def tools = new File(gradle.gradleUserHomeDir, 'workspace-tools/bin')
+    if (!p.plugins.hasPlugin('com.google.protobuf')) return
     if (new File(tools, 'protoc').isFile()) {
       p.protobuf.protoc { locator -> locator.path = new File(tools, 'protoc').absolutePath }
       p.protobuf.plugins { plugins ->
-        plugins.named('grpc_java').configure { locator -> locator.path = new File(tools, 'protoc-gen-grpc-java').absolutePath }
+        plugins.matching { it.name in ['grpc', 'grpc_java'] }.configureEach { locator -> locator.path = new File(tools, 'protoc-gen-grpc-java').absolutePath }
       }
     }
+    if (p.path != ':spellsource-protos') return
     p.protobuf.generateProtoTasks {
       all().configureEach { task ->
         ['grpc_ts_client', 'grpc_ts_server', 'grpc_csharp'].each { name ->

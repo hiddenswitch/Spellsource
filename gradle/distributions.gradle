@@ -1,0 +1,46 @@
+// Explicit list of redistributable Java libraries and their in-repo runtime closure.
+def libraries = [
+    ':vertx-grpc:vertx-grpc-common', ':vertx-grpc:vertx-grpc-client',
+    ':vertx-grpc:vertx-grpc-server', ':vertx-grpc:vertx-grpc-context-storage',
+    ':spellsource-common', ':spellsource-protos', ':spellsource-game',
+    ':spellsource-cards-git', ':spellsource-testutils'
+]
+def release = providers.gradleProperty('distributionVersion').getOrElse(rootProject.version.toString())
+if (!(release ==~ /[0-9]+(\.[0-9]+){2,3}/)) throw new GradleException('Use a numeric distribution version')
+def revision = providers.gradleProperty('distributionRevision').getOrElse('local')
+def staging = rootProject.layout.buildDirectory.dir('distributions/maven')
+def stage = tasks.register('stageJavaPackages') { group = 'distribution' }
+libraries.each { path ->
+  def library = project(path)
+  library.group = 'com.hiddenswitch'
+  library.version = release
+  library.pluginManager.withPlugin('java') {
+    library.java.withSourcesJar()
+    library.tasks.named("sourcesJar") { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
+    library.tasks.withType(Jar).configureEach {
+      manifest.attributes('Implementation-Title': library.name, 'Implementation-Version': release,
+          'Implementation-Vendor': 'Hidden Switch', 'Build-Revision': revision)
+    }
+    library.publishing {
+      repositories {
+        maven { name = 'Staging'; url = staging.get().asFile.toURI() }
+      }
+      publications {
+        distribution(MavenPublication) {
+          from library.components.java
+          versionMapping { allVariants { fromResolutionResult() } }
+          pom {
+            name = library.name
+            description = "Spellsource library ${library.name}"
+            url = 'https://github.com/hiddenswitch/Spellsource'
+            scm {
+              url = 'https://github.com/hiddenswitch/Spellsource'
+              tag = revision
+            }
+          }
+        }
+      }
+    }
+    stage.configure { dependsOn "${path}:publishDistributionPublicationToStagingRepository" }
+  }
+}

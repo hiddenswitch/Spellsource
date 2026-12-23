@@ -108,7 +108,7 @@ spec:
               drop: [ALL]
           resources:
             requests: {cpu: 250m, memory: 512Mi}
-            limits: {cpu: "2", memory: 2Gi}
+            limits: {cpu: "2", memory: 3Gi}
           env:
             - name: UPLOAD_OWNER
               valueFrom:
@@ -123,6 +123,8 @@ spec:
               mountPath: /workspace/artifacts
               subPathExpr: users/$(UPLOAD_OWNER)/artifacts
             - {name: workspace, mountPath: /workspace}
+            - {name: java-workspace, mountPath: /opt/spellsource-java, readOnly: true}
+            - {name: java-workspace, mountPath: /workspace/spellsource, subPath: checkout, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             - {name: art, mountPath: /workspace/art}
           readinessProbe:
@@ -133,8 +135,12 @@ spec:
         - name: user-files
           persistentVolumeClaim:
             claimName: spellsource-authoring-files
+        - name: java-workspace
+          image:
+            reference: harbor.appmana.com/appmana/spellsource-java-workspace:449efd52-v1@sha256:e4600c75784f018c51029df7daa96a4398eeec2c5e59262e052f8d421bab16cb
+            pullPolicy: IfNotPresent
         - name: workspace
-          emptyDir: {sizeLimit: 256Mi}
+          emptyDir: {sizeLimit: 3Gi}
         - name: tmp
           emptyDir: {sizeLimit: 128Mi}
         - name: art

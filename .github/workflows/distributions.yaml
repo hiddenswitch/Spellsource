@@ -1,0 +1,87 @@
+name: Spellsource packages
+on:
+  push:
+    tags: ['packages-*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Numeric package version for a verification build
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#packages-}}"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          java-version: '25'
+          distribution: corretto
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 26.12.1
+      - name: Build public libraries and wheels
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init vertx-jooq-fork spellsource-ts-proto/ts-proto
+          npm install --global corepack@0.36.0 && corepack enable
+          ./gradlew --no-parallel stageJavaPackages :spellsource-cli:build -PdistributionVersion="$VERSION" -PdistributionRevision="$GITHUB_SHA"
+          python3 -m venv "$RUNNER_TEMP/package-build"
+          source "$RUNNER_TEMP/package-build/bin/activate"
+          pip install build
+          python tools/package-release.py "$VERSION" "$GITHUB_SHA"
+          cd "build/distributions/release/$VERSION"
+          sha256sum -c SHA256SUMS
+          pip install --no-deps ./*.whl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages
+          path: build/distributions/release/${{ steps.version.outputs.value }}/
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/packages-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: packages
+          path: release
+      - name: Publish the verified bytes
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          sha256sum -c SHA256SUMS
+          registry="https://maven.pkg.github.com/${GITHUB_REPOSITORY,,}"
+          cat > "$RUNNER_TEMP/settings.xml" <<'XML'
+          <settings><servers><server><id>github</id><username>${env.GITHUB_ACTOR}</username><password>${env.GH_TOKEN}</password></server></servers></settings>
+          XML
+          for pom in *.pom; do
+            mvn --batch-mode org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
+              -Durl="$registry" -DrepositoryId=github -DpomFile="$pom" -Dfile="${pom%.pom}.jar" \
+              -Dfiles="${pom%.pom}.module,${pom%.pom}-sources.jar" -Dtypes=module,jar -Dclassifiers=,sources \
+              -s "$RUNNER_TEMP/settings.xml"
+          done
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "Spellsource packages $VERSION" --notes "Install from the wheels or GitHub Packages. Verify the release with SHA256SUMS." ./*

@@ -2,7 +2,7 @@ name: Build Server
 on:
   push:
     branches: ['develop', 'upgrade/security-release-*']
-    tags: ['*']
+    tags: ['*', '!packages-*']
     paths:
       - 'spellsource-server/**'
       - 'spellsource-game/**'
