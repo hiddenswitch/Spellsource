@@ -42,7 +42,10 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
     })).toBeLessThan(2);
   }
   await canvas.screenshot({ path: testInfo.outputPath("shared-card-battlefield.png") });
-  if (candidate) await expect(page.locator("html")).toHaveAttribute("data-webgl-build", candidate);
+  if (candidate) {
+    const loaders = await page.evaluate(() => Array.from(document.scripts, script => new URL(script.src || location.href).pathname));
+    expect(loaders.some(path => path.includes("/" + candidate + "/") && path.endsWith(".loader.js"))).toBe(true);
+  }
   // Provide scroll room even on the short standalone share page.
   const spacer = await canvas.evaluateHandle(node => {
     const space = document.createElement("div");

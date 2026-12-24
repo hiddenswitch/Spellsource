@@ -1,3 +1,4 @@
+import {readBuildDescriptor} from "../../lib/webgl-build-request";
 import {reportClientFailure, unityFailureHandler, unityDiagnostics} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, {
@@ -468,6 +469,7 @@ export const FALLBACK_1X1_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
 async function resolveSpellsourceUnityBuild(
+  signal: AbortSignal,
   explicitBuildId?: string,
   unavailableMessage?: string
 ): Promise<UnityBuild> {
@@ -480,7 +482,7 @@ async function resolveSpellsourceUnityBuild(
       : undefined) ??
     process.env.NEXT_PUBLIC_SPELLSOURCE_WEBGL_BUILD_ID;
   const url = `/api/webgl/build${queryBuildId ? `?buildId=${encodeURIComponent(queryBuildId)}` : ""}`;
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await readBuildDescriptor(url, signal);
   if (!response.ok) {
     throw new Error(
       unavailableMessage ?? "The browser build is temporarily unavailable. Please retry."
@@ -818,8 +820,9 @@ export const SpellsourceWebGLCanvas = forwardRef<
       document.documentElement.dataset.unityWebInputHost = "embedded";
     }
 
+    const descriptor = new AbortController();
     (async () => {
-      const build = await resolveSpellsourceUnityBuild(buildId, unavailableErrorMessage);
+      const build = await resolveSpellsourceUnityBuild(descriptor.signal, buildId, unavailableErrorMessage);
       if (cancelled) return;
       resolvedBuild = build.buildId ?? buildId;
       setVersion(build.productVersion);
@@ -924,6 +927,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
 
     return () => {
       cancelled = true;
+      descriptor.abort();
       intersectionObserver?.disconnect();
       releaseGestures?.();
       document.removeEventListener("visibilitychange", onVisibilityChange);
