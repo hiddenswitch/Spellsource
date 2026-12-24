@@ -233,6 +233,9 @@ function ArtworkApprovalContent() {
   const change = proposal.change;
   const items = change.operation === "save" ? [{source:change.source, cardKey:change.filename}] : change.assignments;
   const isAssign = change.operation === "assign";
+  const direct = session && !!proposal.baseRevisionId && isAssign && items.length <= 100 &&
+    new Set(items.map(item => item.cardKey)).size === items.length &&
+    items.every(item => currentCards[item.cardKey]?.cardDesc && !item.source.startsWith("particle effect "));
   const resolveSourceUrl = (source: string) => {
     const hash = extractHash(source);
     if (hash && hashUrls.has(hash)) return hashUrls.get(hash);
@@ -318,8 +321,10 @@ function ArtworkApprovalContent() {
           <button
             type="button"
             className={studio.artAction}
+            disabled={!!direct && (session.busy || !!session.review)}
             onClick={() => {
               if (!aui.thread().getState().isRunning && aui.message().getState().isLast) {
+                if (direct) return session.apply(proposal.toolCallId!);
                 aui.thread().append({role: "user", content: [{type: "text", text: reply}]});
               }
             }}

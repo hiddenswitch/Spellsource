@@ -1430,25 +1430,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       )}
 
       {/* Sandbox JUnit 6 & JIT Test Assertions */}
-      {testReport && (
-        <div
-          data-testid="multimedia-junit-assertions"
-          style={{ display: "flex", flexDirection: "column", gap: 4 }}
-        >
-          {testReport.testAssertions?.map((a, idx) => (
-            <div
-              key={idx}
-              style={{
-                fontSize: 11,
-                color: a.passed ? "#81b29a" : "#e07a5f",
-              }}
-            >
-              {a.passed ? "✓" : "✗"} {a.name}
-              {a.message ? `: ${a.message}` : ""}
-            </div>
-          ))}
-        </div>
-      )}
+      {testReport && <TestReply report={testReport} />}
 
       {decks.length > 0 && <DeckReplies decks={decks}/>}
 

@@ -20,7 +20,7 @@ const request = z.object({
   projectId: z.string().uuid(),
   threadId: z.string().uuid(),
   revision: z.string().uuid(),
-  action: z.enum(["read", "stage", "discard", "finalize"]),
+  action: z.enum(["read", "stage", "discard", "finalize", "apply"]),
   id: z.string().uuid().optional(),
   artifact: readWorkshopArtifactInputSchema.optional(),
   cardKey: z.string().min(1).max(256).optional(),
@@ -61,6 +61,21 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
     const thread = await client.getChatThread(threadId);
     if (!thread || thread.projectId !== projectId || thread.isArchived || thread.createdBySub !== auth.userSub)
       return res.status(403).end();
+    const commit = async (cardsMap: Parameters<typeof reviewItems>[1], items: ArtReview["items"]) => {
+      const cards = { ...cardsMap };
+      for (const { cardKey, hash } of items) cards[cardKey] = assignCardArt(cards[cardKey], hash);
+      for (const { hash, url } of items) await prepareAssignedArt(auth, url, hash);
+      const saved = await client.commitProjectPatch({
+        projectId,
+        expectedBaseRevisionId: revision,
+        patches: [],
+        proposedCardsMap: cards,
+        source: "USER_EDIT",
+        summary: "Assigned " + items.length + " reviewed illustrations",
+      });
+      if (!saved.ok) return conflict();
+      return res.json({ review: null, revision: saved.revision });
+    };
     const stage = async (items: ArtReview["items"], source: string) => {
       const review: ArtReview = {
         id: randomUUID(),
@@ -103,7 +118,8 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
         "artifact/" + artifact.toolCallId
       );
     }
-    if (action === "stage" && proposal) {
+    if (action === "apply" && (prior || !proposal)) return conflict();
+    if ((action === "stage" || action === "apply") && proposal) {
       const { allAuthoringChatMessages } = await client.executeGraphQL<{
         allAuthoringChatMessages: {
           nodes: Array<{
@@ -126,7 +142,9 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
         return conflict();
       const parts = row.partsJson.slice(row.partsJson.findLastIndex((p) => p.type === "data-followUp") + 1);
       const part = parts.find((p) => p.type === "tool-result" && p.toolCallId === proposal);
-      const change = artworkProposal(part?.output, proposal)?.change;
+      const output = part?.output as {baseRevisionId?: string} | undefined;
+      if ((action === "apply" || output?.baseRevisionId) && output?.baseRevisionId !== revision) return conflict();
+      const change = artworkProposal(output, proposal)?.change;
       if (change?.operation !== "assign") return conflict();
       const project = await client.getSharedCardPreview({ projectId, cardKey: change.assignments[0].cardKey });
       if (!project?.canEditProject || project.headRevisionId !== revision) return conflict();
@@ -150,6 +168,8 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
         auth.accessToken
       );
       for (const item of items) item.url = urls.get(item.hash) ?? item.url;
+      // Compare-and-swap on the proposal revision also protects concurrent clicks.
+      if (action === "apply") return await commit(project.cardsMap, items);
       return stage(items, proposal);
     }
     if (!prior) return conflict();
@@ -161,21 +181,9 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
     if (prior.revision !== revision) return conflict();
     if (action === "read") return res.json({ review: prior });
     if (action !== "finalize") return res.status(400).end();
-    const cards = { ...project.cardsMap };
-    for (const { cardKey, hash } of prior.items) cards[cardKey] = assignCardArt(cards[cardKey], hash);
     if (!(await clear())) return conflict();
     try {
-      for (const { hash, url } of prior.items) await prepareAssignedArt(auth, url, hash);
-      const saved = await client.commitProjectPatch({
-        projectId,
-        expectedBaseRevisionId: revision,
-        patches: [],
-        proposedCardsMap: cards,
-        source: "USER_EDIT",
-        summary: "Assigned " + prior.items.length + " reviewed illustrations",
-      });
-      if (!saved.ok) return conflict();
-      return res.json({ review: null, revision: saved.revision });
+      return await commit(project.cardsMap, prior.items);
     } catch (error) {
       const ttl = prior.expires - Date.now();
       if (ttl > 0) await redis.set(key, raw!, "PX", ttl, "NX");

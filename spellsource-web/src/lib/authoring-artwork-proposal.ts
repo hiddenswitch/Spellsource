@@ -5,16 +5,17 @@ export type ArtworkChange =
 export interface ArtworkProposal {
   toolCallId?: string;
   change: ArtworkChange;
+  baseRevisionId?: string;
 }
 
 export function artworkProposal(output: unknown, toolCallId?: string): ArtworkProposal | undefined {
   if (!output || typeof output !== "object") return;
-  const {kind, change} = output as {kind?: string; change?: ArtworkChange};
+  const {kind, change, baseRevisionId} = output as {kind?: string; change?: ArtworkChange; baseRevisionId?: string};
   if (kind !== "data-artworkConfirmation" && kind !== "data-effectProposal") return;
   const named = (value: unknown) => typeof value === "string" && value.trim().length > 0;
   if (change?.operation === "save" && named(change.source) && named(change.filename)) return {change, toolCallId};
   if (change?.operation === "assign" && Array.isArray(change.assignments) && change.assignments.length &&
-      change.assignments.every(item => named(item?.source) && named(item?.cardKey))) return {change, toolCallId};
+      change.assignments.every(item => named(item?.source) && named(item?.cardKey))) return {change, toolCallId, baseRevisionId};
 }
 
 /** Compare multisets, including repeated assignments and different assets on one card. */

@@ -2,12 +2,24 @@ import { expect, test } from "@playwright/test";
 import { queryUnityGameState, queryUnityUiTargets } from "./client";
 
 test("a guest opens a shared card, then plays the inline Unity match", async ({ page }, testInfo) => {
+  const candidate = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
+  const suspension = process.env.SPELLSOURCE_LONG_INVITE_TEST ? 100_000 : 2_000;
+  test.setTimeout(240_000 + suspension);
   let launches = 0;
+  let exposedToken = false;
+  let resizeLoop = false;
+  page.on("websocket", socket => {
+    const url = new URL(socket.url());
+    if (url.pathname === "/subscriptions" && url.searchParams.has("accessToken")) exposedToken = true;
+  });
+  page.on("pageerror", error => {
+    if (/ResizeObserver loop/.test(error.message)) resizeLoop = true;
+  });
   page.on("request", request => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/authoring/share-play"
       && request.postDataJSON()?.operation === "start_shared_match") launches++;
   });
-  await page.goto("/try/minion_beruel");
+  await page.goto("/try/minion_beruel" + (candidate ? "?buildId=" + encodeURIComponent(candidate) : ""));
   const play = page.getByRole("button", { name: "Play this card" });
   await expect(play).toBeVisible();
   expect(launches).toBe(0);
@@ -30,6 +42,31 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
     })).toBeLessThan(2);
   }
   await canvas.screenshot({ path: testInfo.outputPath("shared-card-battlefield.png") });
+  if (candidate) await expect(page.locator("html")).toHaveAttribute("data-webgl-build", candidate);
+  // Provide scroll room even on the short standalone share page.
+  const spacer = await canvas.evaluateHandle(node => {
+    const space = document.createElement("div");
+    space.style.height = "200vh";
+    document.body.append(space);
+    space.scrollIntoView({block: "end", behavior: "instant"});
+    return space;
+  });
+  await expect(canvas).not.toBeInViewport();
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send("Page.setWebLifecycleState", {state: "frozen"});
+    await new Promise(resolve => setTimeout(resolve, suspension));
+  } finally {
+    await cdp.send("Page.setWebLifecycleState", {state: "active"});
+    await cdp.detach();
+    await spacer.evaluate(node => node.remove());
+  }
+  await canvas.scrollIntoViewIfNeeded();
+  await expect.poll(async () => (await queryUnityGameState(page))?.sessionPhase,
+    {timeout: 45_000}).toBe("Live");
+  expect(launches).toBe(1);
+  expect(resizeLoop).toBe(false);
+  if (candidate) expect(exposedToken).toBe(false);
   const firstTurn = (await queryUnityGameState(page))!.turnNumber;
   await expect(async () => {
     // Unity anchors End Turn at the right-center of its battlefield.

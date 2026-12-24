@@ -13,6 +13,7 @@ const Context = createContext<{
   busy: boolean;
   error: string;
   stage: (proposal: string) => void;
+  apply: (proposal: string) => void;
   toggle: () => void;
   discard: () => void;
   finalize: () => void;
@@ -58,7 +59,7 @@ export function ArtReviewProvider({
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const run = useCallback(
-    async (action: "stage" | "read" | "discard" | "finalize", id?: string, proposal?: string) => {
+    async (action: "apply" | "stage" | "read" | "discard" | "finalize", id?: string, proposal?: string) => {
       if (!threadId || !revision) return;
       pending.current?.abort();
       const controller = new AbortController();
@@ -92,7 +93,7 @@ export function ArtReviewProvider({
           if (!signal.aborted && data.review.expires > Date.now()) setSprites(images);
         }
       } catch (e) {
-        if (!signal.aborted) setError(actionFailure(e, "Preview failed."));
+        if (!signal.aborted) setError(actionFailure(e, action === "apply" ? "Could not assign artwork." : "Preview failed."));
       } finally {
         if (!signal.aborted) setBusy(false);
       }
@@ -134,6 +135,7 @@ export function ArtReviewProvider({
         toggle: () => setShow((s) => !s),
         discard: () => void run("discard", active?.id),
         finalize: () => void run("finalize", active?.id, active?.proposal),
+        apply: (proposal) => void run("apply", undefined, proposal),
         stage: (proposal) => void run("stage", active?.id, proposal),
       }}
     >

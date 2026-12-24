@@ -46,7 +46,7 @@ const row = {
       toolCallId: "art",
       output: { items: [{ artUrl, cardKey: "owl", prompt: "Moonlit owl" }] },
     },
-    { type: "tool-result", toolCallId: "batch", output: { kind: "data-artworkConfirmation", change } },
+    { type: "tool-result", toolCallId: "batch", output: { kind: "data-artworkConfirmation", change, baseRevisionId: revision } },
   ],
 };
 const client = {
@@ -162,4 +162,23 @@ test("the card picker resolves a pinned asset server-side and refuses to replace
   expect((await call({ ...request, cardKey: "absent" })).status).toBe(409);
   expect((await call({ ...request, artifact: { ...request.artifact, toolCallId: "wrong" } })).status).toBe(404);
   expect(prepareAssignedArt).not.toHaveBeenCalled();
+});
+
+test("apply uses saved proposal arguments once and rejects a changed head, missing proposal and active review", async () => {
+  const apply = {action: "apply", proposal: "batch"};
+  expect((await call({...apply, proposal: "unknown"})).status).toBe(409);
+  const review = (await call({action: "stage", proposal: "batch"})).review;
+  expect((await call({...apply, id: review.id})).status).toBe(409);
+  await call({action: "discard", id: review.id});
+  client.executeGraphQL.mockResolvedValueOnce({allAuthoringChatMessages: {nodes: [{
+    ...row, partsJson: [{type: "tool-result", toolCallId: "batch",
+      output: {kind: "data-artworkConfirmation", change, baseRevisionId: messageId}}]
+  }]}} as any);
+  expect((await call(apply)).status).toBe(409);
+  expect(client.commitProjectPatch).not.toHaveBeenCalled();
+  expect((await call({...apply, assignments: [{cardKey: "other", source: "fake"}]})).revision.id).toBe("new");
+  expect(client.commitProjectPatch).toHaveBeenCalledTimes(1);
+  expect(client.commitProjectPatch).toHaveBeenCalledWith(expect.objectContaining({
+    expectedBaseRevisionId: revision, proposedCardsMap: {owl: expect.objectContaining({artHash: hash})}
+  }));
 });

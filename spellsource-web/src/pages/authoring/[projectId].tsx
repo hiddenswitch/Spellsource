@@ -1,3 +1,4 @@
+import TestReply from "../../components/authoring/TestReply";
 import {revisionCards} from "../../lib/revision-cards";
 import {actionFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
@@ -931,37 +932,7 @@ const AuthoringWorkspacePage: React.FC = () => {
                           ariaLabel="Sandbox JUnit 6 and Groovy test editor"
                         />
 
-                        {sandboxReport && (
-                          <div
-                            style={{
-                              padding: 10,
-                              borderRadius: 6,
-                              background: "#0f1322",
-                              border:
-                                sandboxReport.status === "PASSED"
-                                  ? "1px solid #48a97b"
-                                  : "1px solid #c95b6b",
-                              fontSize: 12,
-                            }}
-                          >
-                            <div>
-                              <strong>Status: {sandboxReport.status}</strong> (Backend:{" "}
-                              <code>{sandboxReport.sandboxBackend}</code>,{" "}
-                              {sandboxReport.durationMs}ms)
-                            </div>
-                            {sandboxReport.testAssertions.map((a, i) => (
-                              <div
-                                key={i}
-                                style={{
-                                  marginTop: 4,
-                                  color: a.passed ? "#81b29a" : "#e07a5f",
-                                }}
-                              >
-                                {a.passed ? "✓" : "✗"} {a.name}: {a.message && sanitizeWorkshopErrorText(a.message)}
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                        {sandboxReport && <TestReply report={sandboxReport} />}
                       </div>
 
                       {/* Immutable Revision History DAG */}

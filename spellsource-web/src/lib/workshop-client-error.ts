@@ -71,7 +71,13 @@ export function unityDiagnostics(report: (message: string) => void, fatal: (mess
     print: () => {},
     printErr: (raw: unknown) => {
       const message = redactClientDiagnostic(String(raw)).trim().slice(0,4096);
-      if (/\babort\(|out of memory|WebAssembly\.RuntimeError/i.test(message)) return fatal(message);
+      // Emscripten writes the short reason before raising the abort with its stack.
+      // Give the loader the rest of this turn to report the richer error first.
+      if (/^OOM$/i.test(message)) {
+        setTimeout(() => fatal(message), 0);
+        return;
+      }
+      if (isUnityMemoryFailure(message) || /\babort\(|WebAssembly\.RuntimeError/i.test(message)) return fatal(message);
       if (!message || /^(?:PlatformGetStacktrace|GraphQL error:|@?https?:|wasm-function|\s*at |invoke_)/i.test(message)) return;
       const now = Date.now();
       if (now >= nextWindow) { seen.clear(); nextWindow = now + 60_000; }

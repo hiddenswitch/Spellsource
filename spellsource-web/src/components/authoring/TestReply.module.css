@@ -1,0 +1,47 @@
+.report {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  background: #191c24;
+  color: #ebeef4;
+  border: 1px solid #393e4b;
+  border-radius: 6px;
+  font: 15px/1.4 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.report summary, .leaf {
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  list-style: none;
+}
+.report summary::-webkit-details-marker { display: none; }
+.report summary:hover { background: #2a3140; }
+.report summary::before {
+  content: "";
+  border: 5px solid transparent;
+  border-left: 6px solid #bac2d1;
+  flex: none;
+}
+.report[open] > summary::before, .report details[open] > summary::before {
+  border: 5px solid transparent;
+  border-top: 6px solid #bac2d1;
+  transform: translateY(4px);
+}
+.report > summary { font-weight: 600; padding-block: 8px; }
+.report small { color: #b9c2d1; margin-left: auto; white-space: nowrap; font: 14px monospace; }
+.tree {
+  max-height: min(44dvh, 22rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid #393e4b;
+  padding: 4px 0 8px;
+}
+.tree > small { display: block; padding: 6px 10px; white-space: normal; }
+.tree details details, .leaf { margin-left: 15px; border-left: 1px solid #404658; }
+.leaf { cursor: auto; padding-left: 29px; }
+.output { margin: 0 8px 6px 29px; padding: 8px; background: #11141a; font: 14px/1.5 monospace; white-space: pre-wrap; }
+.pass { color: #8fdfaa; }
+.fail { color: #ff998b; }

@@ -1068,6 +1068,7 @@ export class SpellsourceToolCore {
     previous: CardsMap,
     next: CardsMap,
     context: GenerationContextJson,
+    baseRevisionId: string,
     extraPendingUrls?: Map<string, string>
   ) {
     const proposals = Object.values(context?.badges ?? {});
@@ -1098,10 +1099,11 @@ export class SpellsourceToolCore {
     if (!changes.length) return;
     const confirmation = await this.confirmArtwork({operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))});
     if (confirmation) {
-      if (extraPendingUrls?.size && confirmation.structured && typeof confirmation.structured === "object") {
+      if (confirmation.structured && typeof confirmation.structured === "object") {
         confirmation.structured = {
           ...confirmation.structured,
-          resolvedArtUrls: Object.fromEntries(extraPendingUrls),
+          baseRevisionId,
+          ...(extraPendingUrls?.size ? {resolvedArtUrls: Object.fromEntries(extraPendingUrls)} : {}),
         };
       }
       return confirmation;
@@ -1443,6 +1445,7 @@ export class SpellsourceToolCore {
       state.cardsMap,
       nextCardsMap,
       state.generationContext,
+      state.headRevisionId,
       importedArtUrls
     );
     if (confirmation) return confirmation;
@@ -1597,7 +1600,7 @@ export class SpellsourceToolCore {
     }
 
     assignClassIds(this.ctx.projectId, workingState.cardsMap, workingState.encounterSpec, appliedPatches);
-    const confirmation = await this.prepareArtChanges(state.cardsMap, workingState.cardsMap, state.generationContext);
+    const confirmation = await this.prepareArtChanges(state.cardsMap, workingState.cardsMap, state.generationContext, state.headRevisionId);
     if (confirmation) return confirmation;
     const result = await this.ctx.gqlClient.commitProjectPatch({
       projectId: this.ctx.projectId,
@@ -4193,7 +4196,7 @@ export class SpellsourceToolCore {
       };
     }
 
-    const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext);
+    const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext, state.headRevisionId);
     if (confirmation) {
       const visuals = await this.renderSpellVfxVisuals({
         cardKey,

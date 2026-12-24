@@ -1,9 +1,10 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
+const mockAppend = jest.fn();
 let mockAuiStateOverride: Record<string, unknown> | null = null;
 jest.mock("@assistant-ui/react", () => ({
-  useAui: () => ({ composer: () => ({ setText: jest.fn() }), thread: () => ({ append: jest.fn(), getState: () => ({ isRunning: false }) }), message: () => ({ getState: () => ({ isLast: true }) }) }),
+  useAui: () => ({ composer: () => ({ setText: jest.fn() }), thread: () => ({ append: mockAppend, getState: () => ({ isRunning: false }) }), message: () => ({ getState: () => ({ isLast: true }) }) }),
   useAuiState: (sel: (s: unknown) => unknown) =>
     sel(
       mockAuiStateOverride ?? {
@@ -30,6 +31,7 @@ jest.mock("@assistant-ui/react-ai-sdk", () => ({
 
 import { createBlankAsepriteDocument } from "../../lib/aseprite-codec";
 import { rewriteSandboxArtifactUrl } from "../../lib/authoring-uploads";
+import { ArtReviewProvider } from "../../components/authoring/ArtReview";
 import { ArtworkApproval } from "../../components/authoring/ArtworkApproval";
 import { CurrentCards } from "../../components/authoring/DeckReply";
 import { ArtworkResults } from "../../components/authoring/ArtworkReply";
@@ -1379,6 +1381,37 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       expect(await render(answer + " Why?", [proposal])).toBe("");
       expect(await render(answer.replace("123", "456"), [proposal])).toBe("");
     } finally {
+      mockAuiStateOverride = null;
+    }
+  });
+
+  test("a saved illustration proposal commits directly without appending a chat turn", async () => {
+    const original = global.fetch;
+    const saved = jest.fn();
+    const fetchReview = jest.fn().mockResolvedValueOnce({ok: true, json: async () => ({review: null})})
+      .mockResolvedValueOnce({ok: true, json: async () => ({revision: {id: "updated"}})});
+    global.fetch = fetchReview;
+    mockAppend.mockClear();
+    mockAuiStateOverride = {
+      thread: {isRunning: false, messages: []},
+      message: {isLast: true, content: [{type: "tool-call", toolCallId: "batch",
+        result: {kind: "data-artworkConfirmation", baseRevisionId: "original",
+          change: {operation: "assign", assignments: [{source: "A1", cardKey: "owl"}]}}}]}
+    };
+    try {
+      await act(async () => root.render(
+        <ArtReviewProvider projectId="project" threadId="thread" revision="original" onSaved={saved}>
+          <CurrentCards.Provider value={{owl: {cardDesc: {name: "Owl"}} as any}}>
+            <ArtworkApproval />
+          </CurrentCards.Provider>
+        </ArtReviewProvider>));
+      const apply = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "Apply assignment")!;
+      await act(async () => apply.click());
+      expect(JSON.parse(fetchReview.mock.calls[1][1].body)).toMatchObject({action: "apply", revision: "original", proposal: "batch"});
+      expect(saved).toHaveBeenCalledWith({id: "updated"});
+      expect(mockAppend).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = original;
       mockAuiStateOverride = null;
     }
   });
