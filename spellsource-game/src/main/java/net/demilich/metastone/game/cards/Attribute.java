@@ -1580,6 +1580,8 @@ public enum Attribute {
 	MAX_BOARD_SIZE,
 	FIXED_BOARD_SLOTS,
 	BATTLEFIELD_SLOT,
+	/** Choose a new random transformation result this many mana above the proposed one. */
+	TRANSFORM_COST_OFFSET,
 	/**
 	 * The last attribute specially marked as unused, for enumeration purposes.
 	 */

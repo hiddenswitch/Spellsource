@@ -40,7 +40,7 @@ public class Race {
 	 * @return {@code true} if {@code lhs} has the race specified in {@code rhs}, including ALL.
 	 */
 	public static boolean hasRace(GameContext gameContext, Entity entity, String rhs) {
-		if (rhs == null) {
+		if (entity == null || rhs == null) {
 			return false;
 		}
 		if (entity instanceof net.demilich.metastone.game.cards.Card card && !card.getAttributes().containsKey(net.demilich.metastone.game.cards.Attribute.RACE)) {

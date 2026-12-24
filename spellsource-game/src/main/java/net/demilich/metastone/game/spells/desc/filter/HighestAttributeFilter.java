@@ -21,6 +21,7 @@ public class HighestAttributeFilter extends EntityFilter {
 
 	protected boolean test(GameContext context, Player player, Entity entity, Entity host, Attribute attribute, EntityReference targetReference) {
 		List<Entity> entities = context.resolveTarget(player, entity, targetReference);
+		if (entities == null || entities.isEmpty()) return false;
 		int highest = getHighestInList(context, entities, attribute);
 		return AttributeValueProvider.provideValueForAttribute(context, attribute, entity) >= highest;
 	}

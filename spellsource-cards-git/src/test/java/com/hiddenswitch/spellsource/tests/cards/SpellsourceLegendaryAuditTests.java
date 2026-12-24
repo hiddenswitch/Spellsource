@@ -1382,8 +1382,11 @@ public class SpellsourceLegendaryAuditTests extends TestBase {
 
 			Minion kirra = playMinionCard(context, player, "minion_primalist_kirra");
 			assertTrue(kirra.hasAttribute(Attribute.TAUNT));
+			// Other random summons can immediately remove themselves. Provide one stable result per cost.
+			context.setDeckFormat(new FixedCardsDeckFormat("minion_creepy_crawler", "minion_hive_guardian", "minion_dragonfly"));
 			destroy(context, kirra);
-			assertEquals(3, player.getMinions().size());
+			assertEquals(List.of(1, 2, 3), player.getMinions().stream()
+					.map(m -> m.getSourceCard().getBaseManaCost()).sorted().toList());
 		});
 
 		runGym((context, player, opponent) -> {

@@ -473,27 +473,15 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
       .sort((a, b) => (Math.abs(a.fy - b.fy) > 0.04 ? a.fy - b.fy : a.fx - b.fx));
 
   await until(async () => {
-    const geometry = await page.locator("canvas").evaluate(canvas => ({
-      width: (canvas as HTMLCanvasElement).width, height: (canvas as HTMLCanvasElement).height,
-      portrait: canvas.clientHeight > canvas.clientWidth,
-    }));
-    const uiScale = Math.min(1, geometry.width / 800, geometry.height / 800);
+    // Once the queue accepts our seat, retry only the observation. Clicking
+    // through a slow transition can cancel the very match we are waiting for.
+    const queue = graphql.seen.filter(r => r.key === "enqueueMatchmaking" || r.key === "cancelMatchmaking").at(-1);
+    if (queue?.key === "enqueueMatchmaking" && queue.data === true) return;
 
     const menuTargets = await queryUnityUiTargets(page);
     if (menuTargets.length > 0) {
       // Bridge UI targets are available: never use blind coordinates that could hit Matchmaking on portrait
-      const cancelTarget = menuTargets.find(t => /^cancel$/i.test(t.label.trim()));
-      if (cancelTarget) {
-        await click(cancelTarget.fx, cancelTarget.fy);
-        await page.waitForTimeout(600);
-        const afterCancel = await queryUnityUiTargets(page);
-        const backBtn = afterCancel.find(t => /^back$/i.test(t.name) || /^back$/i.test(t.label.trim()));
-        if (backBtn) {
-          await click(backBtn.fx, backBtn.fy);
-          await page.waitForTimeout(600);
-        }
-        return;
-      }
+      if (menuTargets.some(t => /^cancel$/i.test(t.label.trim()))) return;
 
       const stillOnAuth = menuTargets.some(t => /play\s*as\s*guest|login\s*instead/i.test(`${t.name} ${t.label}`));
       if (stillOnAuth) {
@@ -532,13 +520,8 @@ async function startGuestMatch(page: Page, graphql: Awaited<ReturnType<typeof wa
       return;
     }
 
-    // Legacy fallback when UI target bridge is absent
-    await click(geometry.portrait ? 0.5 : 0.55,
-      geometry.portrait ? 1 - 680 * uiScale / geometry.height : 0.25);
-    await page.waitForTimeout(1_000);
-    await click(205 * uiScale / geometry.width, geometry.portrait ? 0.22 : 0.37);
-    await page.waitForTimeout(1_000);
-    await click(1 - 90 * uiScale / geometry.width, 1 - 82 * uiScale / geometry.height);
+    // Wait for the bridge. Portrait and landscape have different menu
+    // positions, so blind taps can enter the multiplayer queue.
   }, () => graphql.waitFor("connectToGame", 5_000, connected => connected === true), 18);
   await page.waitForTimeout(5_000); // let the mulligan render so the match is genuinely under way
   return { userId, token };

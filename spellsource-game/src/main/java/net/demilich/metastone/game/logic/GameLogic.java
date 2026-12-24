@@ -5356,9 +5356,19 @@ card.getZone());
 	public void transformMinion(SpellDesc spellDesc, Entity source, @NotNull Minion minion, @NotNull Minion newMinion,
 	 boolean enchant) {
 		Objects.requireNonNull(newMinion);
+
 		var fixed = context.getPlayer(minion.getOwner()).hasAttribute(Attribute.FIXED_BOARD_SLOTS);
 		if (fixed && minion.getZone() != Zones.BATTLEFIELD && !canSummonMoreMinions(context.getPlayer(minion.getOwner()))) {
 			return;
+		}
+		int offset = minion.getAttributeValue(Attribute.TRANSFORM_COST_OFFSET);
+		if (offset != 0) {
+			int cost = newMinion.getSourceCard().getBaseManaCost() + offset;
+			var pool = context.getCardCatalogue().query(context.getDeckFormat(), CardType.MINION, null, null, null, false)
+					.stream().filter(c -> c.getBaseManaCost() == cost).toList();
+			if (!pool.isEmpty()) {
+				newMinion = getRandom(pool).getCopy().minion();
+			}
 		}
 		Integer slot = fixed && minion.getZone() == Zones.BATTLEFIELD ? minion.getBattlefieldSlot() : null;
 		// Remove any spell triggers associated with the old minion.

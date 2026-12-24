@@ -16,8 +16,9 @@ public final class PlayedCardsSource extends CardSource {
 	@Override
 	protected CardList match(GameContext context, Entity source, Player player) {
 		CardList cards = new CardArrayList();
+		int turn = getDesc().getValue(CardSourceArg.VALUE, context, player, null, source, -1);
 		player.getStatistics().getCardsPlayed().forEach((cardId, playsByTurn) -> {
-			int plays = playsByTurn.values().stream().mapToInt(Integer::intValue).sum();
+			int plays = turn >= 0 ? playsByTurn.getOrDefault(turn, 0) : playsByTurn.values().stream().mapToInt(Integer::intValue).sum();
 			for (int i = 0; i < plays; i++) {
 				cards.add(context.getCardById(cardId));
 			}

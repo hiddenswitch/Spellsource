@@ -33,12 +33,10 @@ public class RemoveCardSpell extends AbstractRemoveCardSpell {
 
 	@Override
 	protected void onCast(GameContext context, Player player, SpellDesc desc, Entity source, Entity target) {
-		if (target == null) {
-			return;
-		}
-		Card card = (Card) target;
+		if (!(target instanceof Card card) || card.getZone() == Zones.GRAVEYARD
+				|| card.getZone() == Zones.REMOVED_FROM_PLAY) return;
 		SpellDesc subSpell = desc.getSpell();
-		card.moveOrAddTo(context, Zones.SET_ASIDE_ZONE);
+		if (card.getZone() != Zones.SET_ASIDE_ZONE) card.moveOrAddTo(context, Zones.SET_ASIDE_ZONE);
 		if (subSpell != null) {
 			SpellUtils.castChildSpell(context, player, subSpell, source, target, card);
 		}

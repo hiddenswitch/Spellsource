@@ -493,7 +493,7 @@ public class AdvancedMechanicTests extends TestBase {
 			assertEquals(attacker.getAttack(), BASE_ATTACK + ENRAGE_ATTACK_BONUS);
 			assertTrue(attacker.hasAttribute(Attribute.ENRAGED));
 
-			// attack should be set to 1, and the active enrage bonus still applies on top of it
+			// The newer set effect overrides the existing bonus until Enrage triggers again.
 			playCard(context, player, "spell_test_set_1_attack", attacker);
 			assertEquals(attacker.getAttack(), 1);
 			assertTrue(attacker.hasAttribute(Attribute.ENRAGED));

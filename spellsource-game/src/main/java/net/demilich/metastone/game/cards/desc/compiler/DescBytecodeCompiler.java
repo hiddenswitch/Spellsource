@@ -1916,7 +1916,8 @@ public final class DescBytecodeCompiler {
 
 		if (clazz == IsDeadCondition.class) {
 			loadSlotOrNull(cob, targetSlot);
-			cob.invokevirtual(CD_ENTITY, "isDestroyed", MethodTypeDesc.of(ConstantDescs.CD_boolean));
+			cob.invokestatic(ClassDesc.of(IsDeadCondition.class.getName()), "isDead",
+					MethodTypeDesc.of(ConstantDescs.CD_boolean, CD_ENTITY));
 			return;
 		}
 

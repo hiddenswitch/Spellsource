@@ -2331,9 +2331,10 @@ public final class GameStateArena implements Serializable {
 	}
 
 	public static int getModifiedManaCostFast(GameContext context, Player player, Card card) {
-		int manaCost = card.getBaseManaCost();
+		// Intrinsic reductions define the starting cost. A later SET modifier overrides them.
+		int manaCost = card.getManaCost(context, player);
 		if (card.getEntityLocation().equals(EntityLocation.UNASSIGNED)) {
-			return manaCost - card.getManaCostModification(context, player);
+			return manaCost;
 		}
 		int minValue = 0;
 		TriggerList trigs = getContextArena(context).triggers;
@@ -2355,7 +2356,6 @@ public final class GameStateArena implements Serializable {
 				}
 			}
 		}
-		manaCost -= card.getManaCostModification(context, player);
 		return net.demilich.metastone.game.utils.MathUtils.clamp(manaCost, minValue, Integer.MAX_VALUE);
 	}
 

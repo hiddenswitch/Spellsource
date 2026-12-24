@@ -6,7 +6,6 @@ import com.google.common.collect.Maps;
 import com.hiddenswitch.spellsource.rpc.Spellsource;
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
 import com.hiddenswitch.spellsource.rpc.Spellsource.RarityMessage.Rarity;
-import net.demilich.metastone.game.cards.catalogues.ClasspathCardCatalogue;
 import net.demilich.metastone.game.cards.desc.CardDesc;
 import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.decks.GameDeck;
@@ -89,25 +88,10 @@ public interface CardCatalogue {
 		return getFormat(FORMAT_NAME_ALL);
 	}
 
-	/**
-	 * The current {@code Spellsource} format containing all Spellsource sets.
-	 *
-	 * @return A format, or {@code null} if either Spellsource cards are not on your classpath or
-	 * {@link ClasspathCardCatalogue#loadCardsFromPackage()} has not been called. OSGi-friendly.
-	 */
+	/** The Spellsource format, or null when this catalogue does not provide it. */
+	@Nullable
 	default DeckFormat spellsource() {
-		var format = getFormat("Spellsource");
-		if (format == null) {
-			if (this instanceof ClasspathCardCatalogue classpathCardCatalogue) {
-				classpathCardCatalogue.loadCardsFromPackage();
-				format = getFormat("Spellsource");
-				if (format == null) {
-					throw new IllegalStateException("???");
-				}
-			}
-			throw new NullPointerException("must load cards first with CardCatalogue.loadCardsFromPackage() (%d)".formatted(this.getCards().size()));
-		}
-		return format;
+		return getFormat("Spellsource");
 	}
 
 	Map<String, DeckFormat> formats();

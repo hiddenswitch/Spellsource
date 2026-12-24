@@ -15,7 +15,12 @@ public class IsDeadCondition extends Condition {
 
 	@Override
 	public boolean isFulfilled(GameContext context, Player player, Entity source, Entity target) {
-		return target.isDestroyed();
+		return isDead(target);
+	}
+
+	/** A non-targeted action cannot have killed its target. Shared by compiled and interpreted rules. */
+	public static boolean isDead(Entity target) {
+		return target != null && target.isDestroyed();
 	}
 
 	@Override

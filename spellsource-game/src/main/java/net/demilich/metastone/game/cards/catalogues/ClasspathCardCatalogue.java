@@ -3,6 +3,7 @@ package net.demilich.metastone.game.cards.catalogues;
 import com.hiddenswitch.spellsource.core.CardResource;
 import com.hiddenswitch.spellsource.core.CardResources;
 import com.hiddenswitch.spellsource.core.ResourceInputStream;
+import net.demilich.metastone.game.decks.DeckFormat;
 import io.github.classgraph.ClassGraph;
 import io.github.classgraph.ScanResult;
 import org.slf4j.Logger;
@@ -20,6 +21,14 @@ public class ClasspathCardCatalogue extends ListCardCatalogue {
 	 */
 	public static final ClasspathCardCatalogue INSTANCE = new ClasspathCardCatalogue();
 	private final Map<String, String> sources = new TreeMap<>();
+
+	@Override
+	public DeckFormat spellsource() {
+		var format = getFormat("Spellsource");
+		if (format != null) return format;
+		loadCardsFromPackage();
+		return getFormat("Spellsource");
+	}
 
 	@Override
 	protected void recordSource(String id, String source) {

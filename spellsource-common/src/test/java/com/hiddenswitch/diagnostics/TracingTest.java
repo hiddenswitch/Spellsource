@@ -10,6 +10,24 @@ import static org.junit.jupiter.api.Assertions.*;
 class TracingTest {
 
 	@Test
+	void recentSpansAreBoundedAndSnapshotsAreStable() {
+		Tracing.clearRecordedSpans();
+		try {
+			for (int i = 0; i < 4100; i++) {
+				Tracing.tracing().buildSpan("buffer/" + i).start().finish();
+			}
+			var snapshot = Tracing.getRecordedSpans();
+			Tracing.clearRecordedSpans();
+			assertTrue(Tracing.getRecordedSpans().isEmpty());
+			assertEquals(4096, snapshot.size());
+			assertEquals("buffer/4", snapshot.getFirst().operationName());
+			assertEquals("buffer/4099", snapshot.getLast().operationName());
+		} finally {
+			Tracing.clearRecordedSpans();
+		}
+	}
+
+	@Test
 	void losslessW3cTraceparentWithLeadingZerosAndBaggageAttributes() {
 		Tracing.clearRecordedSpans();
 		var leadingZeroTraceId = "000030405060708090a0b0c0d0e0f001";

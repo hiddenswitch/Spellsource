@@ -58,3 +58,13 @@ Network policies apply to the entire pod. The runner can reach the same listener
 2. Attach the project and user from the authenticated turn. Allow one submission per turn. A production implementation needs a durable request ID tied to the user, project, base revision and content, with a stored receipt for lost acknowledgements. A timeout after sending a mutation must lead to checking its result before trying again.
 3. Return structured validation failures to the program. A malformed draft can be corrected before dispatch. A conflict requires a fresh read and review. Preserve pending artwork approval as a suspended action with immutable arguments and the original tool call ID. Resume only after an authorized decision and a revision check.
 4. Before enabling this in Workshop, test real Keycloak exchange, revoked access, cancellation, cross-project denial, missing scopes, approval after a restart, one revision after a dropped reply and a dry run with no write. Compare the prompt size and revision diff against the direct tool under identical inputs.
+
+### Live transport check
+
+With workspace dependencies installed, run the following from the repository root to create a disposable guest and a temporary Workshop project on spellsource.com.
+
+```sh
+SPELLSOURCE_LIVE_GUEST=1 node_modules/.bin/tsx spellsource-cli/test/guest.live.mts
+```
+
+The test starts the CLI with only its socket path in the environment. A trusted fixture accepts one fixed 36-card batch, uses the website's card normalization and patch helpers, and submits the generated GraphQL operation. It reads every entry back and archives the project in a cleanup block. This verifies the CLI transport and patch format. It does not test the Keycloak exchange or grant a sandbox access to any existing project.

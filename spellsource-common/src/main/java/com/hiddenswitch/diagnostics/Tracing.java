@@ -64,14 +64,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.ArrayDeque;
 import java.util.function.BiConsumer;
 
 public class Tracing {
 	private static final Logger LOGGER = LoggerFactory.getLogger(Tracing.class);
 	private static final Set<EventBus> INSTRUMENTED_BUSES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 	private static final int MAX_RECORDED_SPANS = 4096;
-	private static final Deque<RecordedSpan> RECORDED_SPANS = new ConcurrentLinkedDeque<>();
+	private static final Deque<RecordedSpan> RECORDED_SPANS = new ArrayDeque<>(MAX_RECORDED_SPANS);
 	private static final ThreadLocal<Boolean> SUPPRESS_SPAN_RECORDING = ThreadLocal.withInitial(() -> false);
 	private static final ConfigurableOtlpSpanProcessor OTLP_PROCESSOR = new ConfigurableOtlpSpanProcessor();
 	private static volatile OpenTelemetrySdk openTelemetrySdk;
@@ -155,17 +155,22 @@ public class Tracing {
 	}
 
 	public static List<RecordedSpan> getRecordedSpans() {
-		return List.copyOf(RECORDED_SPANS);
+		synchronized (RECORDED_SPANS) {
+			return List.copyOf(RECORDED_SPANS);
+		}
 	}
 
 	public static void clearRecordedSpans() {
-		RECORDED_SPANS.clear();
+		synchronized (RECORDED_SPANS) {
+			RECORDED_SPANS.clear();
+		}
 	}
 
 	private static void addRecordedSpan(RecordedSpan recordedSpan) {
-		RECORDED_SPANS.addLast(recordedSpan);
-		while (RECORDED_SPANS.size() > MAX_RECORDED_SPANS) {
-			RECORDED_SPANS.pollFirst();
+		// Keep insertion and eviction atomic and constant-time on the span completion path.
+		synchronized (RECORDED_SPANS) {
+			if (RECORDED_SPANS.size() == MAX_RECORDED_SPANS) RECORDED_SPANS.removeFirst();
+			RECORDED_SPANS.addLast(recordedSpan);
 		}
 	}
 
