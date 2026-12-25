@@ -177,10 +177,15 @@ export function BespritedFrame({
   title?: string;
   onClose?: () => void;
 }) {
+  const sectionRef = useRef<HTMLElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const connection = useRef<BespritedIframeConnection | null>(null);
   const [status, setStatus] = useState("Opening Besprited…");
   const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    sectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }, []);
   const [saved, setSaved] = useState<{
     png: string;
     head: string;
@@ -327,8 +332,9 @@ export function BespritedFrame({
     connection.current = conn;
   }
 
-  const editorSection = (
+  return (
     <section
+      ref={sectionRef}
       aria-label="Artwork editor"
       data-testid="besprited-inline-editor"
       data-fullscreen={fullscreen ? "true" : "false"}
@@ -412,10 +418,6 @@ export function BespritedFrame({
       )}
     </section>
   );
-
-  return fullscreen && typeof document !== "undefined"
-    ? createPortal(editorSection, document.body)
-    : editorSection;
 }
 
 export default function BespritedArtwork({

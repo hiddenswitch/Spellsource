@@ -177,21 +177,23 @@ test("clicking Edit in Besprited replaces the image in place with fullscreen tog
     const editor = container.querySelector('[data-testid="besprited-inline-editor"]')!;
     expect(editor).toBeTruthy();
     expect(editor.getAttribute("data-fullscreen")).toBe("false");
-    expect(editor.querySelector("iframe")?.getAttribute("src")).toBe("/static/besprited/besprited.html");
+    const iframeBefore = editor.querySelector("iframe");
+    expect(iframeBefore?.getAttribute("src")).toBe("/static/besprited/besprited.html");
 
-    // Toggle full screen -> portals editor to document.body with data-fullscreen="true"
+    // Toggle full screen -> expands without remounting/reloading the Besprited iframe
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="besprited-inline-fullscreen-btn"]')!.click();
     });
-    const fsEditor = document.body.querySelector('[data-testid="besprited-inline-editor"]')!;
+    const fsEditor = container.querySelector('[data-testid="besprited-inline-editor"]')!;
     expect(fsEditor).toBeTruthy();
     expect(fsEditor.getAttribute("data-fullscreen")).toBe("true");
+    expect(fsEditor.querySelector("iframe")).toBe(iframeBefore);
 
     // Close editor -> restores image in place
     await act(async () => {
       fsEditor.querySelector<HTMLButtonElement>('[data-testid="besprited-inline-close-btn"]')!.click();
     });
-    expect(document.body.querySelector('[data-testid="besprited-inline-editor"]')).toBeNull();
+    expect(container.querySelector('[data-testid="besprited-inline-editor"]')).toBeNull();
     expect(container.querySelector("figure")!.getAttribute("data-editing")).toBeNull();
     expect(container.querySelector("img")).toBeTruthy();
   } finally {
