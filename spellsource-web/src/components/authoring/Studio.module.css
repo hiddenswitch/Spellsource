@@ -70,6 +70,14 @@
 .assistantMessage:has([data-slot-active="true"], .matchReply:not([data-ready])) {
   content-visibility: visible;
 }
+.viewport:has([data-fullscreen="true"]) {
+  contain: none;
+  will-change: auto;
+}
+.assistantMessage:has([data-fullscreen="true"]) {
+  content-visibility: visible;
+  contain: none;
+}
 .viewport h1, .welcome h1 {
   margin: 0; padding: 0; text-align: center; color: var(--text-light);
   font: 500 clamp(24px, 3vw, 32px)/1.2 'Space Grotesk', system-ui, sans-serif;
