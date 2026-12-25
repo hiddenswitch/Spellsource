@@ -6,8 +6,8 @@
 .brand {display:flex; gap:9px; align-items:center; font-size:15px; color:#f5f5f5; text-decoration:none;}
 .brand img {width:23px; height:23px; object-fit:contain;}
 .sidebar button,.chatList a,.brand {font-family:inherit; color:inherit;}
-.iconButton,.newChat,.chatLink,.projectLink,.share,.composerActions > button {border:0; background:transparent; color:#eee; cursor:pointer;}
-.sidebar .iconButton,.composerActions .iconButton,.composerActions > button {display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; padding:0; border:0; border-radius:8px; color:#ddd;}
+.iconButton,.newChat,.chatLink,.projectLink,.share,.composerActions > button:not(.signIn) {border:0; background:transparent; color:#eee; cursor:pointer;}
+.sidebar .iconButton,.composerActions .iconButton,.composerActions > button:not(.signIn) {display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; padding:0; border:0; border-radius:8px; color:#ddd;}
 .iconButton::after {display:none !important;}
 .sidebar svg,.composerActions svg:not([width="12"]),.share svg,.menu svg {width:18px; height:18px; flex-shrink:0;}
 .newChat,.share {display:inline-flex; gap:9px; align-items:center; border-radius:9px; font-size:14px; padding:7px 10px;}
@@ -15,7 +15,7 @@
 .chatList {margin:18px 0 0; padding:0 0 120px; min-height:0; overflow-y:auto;}
 .chatList h2 {margin:0 0 6px; padding:0 10px; color:#aaa; font-family:inherit; font-size:13px; font-weight:500; line-height:1.5;}
 .row {display:flex; align-items:center; border-radius:9px; padding-right:3px; min-height:33px;}
-.row:hover,.newChat:hover,.brand:hover,.projectLink:hover,.share:hover,.iconButton:hover,.composerActions > button:hover,.composerActions .iconButton:hover {background:#303030; color:#fff;}
+.row:hover,.newChat:hover,.brand:hover,.projectLink:hover,.share:hover,.iconButton:hover,.composerActions > button:not(.signIn):hover,.composerActions .iconButton:hover {background:#303030; color:#fff;}
 .row[data-selected=true],.row:focus-within {background:#303030;}
 .chatLink,.projectLink {flex:1; display:block; min-width:0; text-align:left; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; padding:7px 10px; border-radius:9px; font-size:14px; line-height:1.4; text-decoration:none;}
 .actions {opacity:0;}
@@ -31,10 +31,11 @@
 .column {display:flex; flex:1; flex-direction:column; min-width:0; min-height:0;}
 .column > :last-child {min-height:0; flex:1;}
 .hubActions {display:flex; justify-content:flex-end; align-items:center;}
-.signIn {border:0; background:#eee; color:#171717; padding:5px 14px; border-radius:18px;}
+.signIn {margin-left:auto; display:inline-flex; align-items:center; justify-content:center; border:0; background:#eee; color:#171717; padding:6px 16px; height:34px; border-radius:18px; font-size:14px; font-weight:500; white-space:nowrap; cursor:pointer; flex-shrink:0;}
+.signIn:hover {background:#fff; color:#000;}
 .welcome {flex:1; min-width:0;}
 .composerActions {display:flex; gap:4px; align-items:center; width:100%; justify-content:flex-start !important;}
-.composerActions .iconButton,.composerActions > button {border-radius:50%; height:32px; width:32px; padding:0 !important;}
+.composerActions .iconButton,.composerActions > button:not(.signIn) {border-radius:50%; height:32px; width:32px; padding:0 !important;}
 .composerActions .send,.send {margin-left:auto; border-radius:50%; background:#eee; color:#171717; width:32px; height:32px; border:0; display:inline-grid; place-items:center;}
 .composerActions .send:disabled,.send:disabled {background:#474747; color:#bbb; cursor:default;}
 .composerActions .send:not(:disabled):hover {background:white;color:black;}
