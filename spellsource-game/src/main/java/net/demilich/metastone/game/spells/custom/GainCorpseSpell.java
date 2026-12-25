@@ -23,6 +23,10 @@ public class GainCorpseSpell extends Spell {
 	@Override
 	protected void onCast(GameContext context, Player player, SpellDesc desc, Entity source, Entity target) {
 		int count = desc.getValue(SpellArg.VALUE, context, player, target, source, 1);
+		if (count <= 0) {
+			return;
+		}
+		player.modifyAttribute(Attribute.CORPSES, count);
 		for (int i = 0; i < count; i++) {
 			var card = context.getCardById("token_dk_corpse");
 			if (card == null) {
@@ -33,7 +37,7 @@ public class GainCorpseSpell extends Spell {
 			ghost.setOwner(player.getId());
 			// Add directly to graveyard without triggering death events or kill events
 			player.getGraveyard().add(ghost);
-			// Set DIED_ON_TURN so GraveyardMinionCountValueProvider counts this entity as a corpse
+			// Set DIED_ON_TURN so legacy graveyard checks still observe the corpse
 			ghost.setAttribute(Attribute.DIED_ON_TURN, context.getTurn());
 		}
 	}

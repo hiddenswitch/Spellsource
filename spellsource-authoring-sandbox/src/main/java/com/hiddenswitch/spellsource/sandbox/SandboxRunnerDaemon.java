@@ -3,6 +3,7 @@ package com.hiddenswitch.spellsource.sandbox;
 import com.google.common.base.Throwables;
 import com.hiddenswitch.protos.Serialization;
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
+import com.hiddenswitch.spellsource.testutils.CardDescriptionAlignmentLinter;
 import com.hiddenswitch.spellsource.testutils.CardValidation;
 import groovy.lang.Script;
 import io.vertx.core.json.Json;
@@ -24,6 +25,7 @@ import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.logic.GameLogic;
 import net.demilich.metastone.game.scripting.CardScriptRegistry;
 import net.demilich.metastone.game.scripting.CompiledScriptArtifact;
+import net.demilich.metastone.game.scripting.ScriptedGameLogicPlugin;
 import net.demilich.metastone.game.spells.Spell;
 import net.demilich.metastone.game.spells.SpellUtils;
 import net.demilich.metastone.game.spells.desc.SpellArg;
@@ -252,6 +254,7 @@ public final class SandboxRunnerDaemon {
 	private JsonObject handleValidateAndJitCards(JsonObject request) throws IOException {
 		var rawCards = extractRawCardJsonEntries(request.getValue("cards"));
 		var scriptRegistry = buildScriptRegistryFromRequest(request.getValue("scriptModules"));
+		var scriptedPlugins = extractScriptedPluginsFromRequest(request.getValue("scriptModules"));
 		int smokeGames = request.getInteger("smokeGames", 5);
 		long timeoutMs = request.getLong("timeoutMs", 3000L);
 
@@ -261,11 +264,12 @@ public final class SandboxRunnerDaemon {
 
 		CardScriptRegistry.setThreadOverride(scriptRegistry);
 		try {
-			// Pass 1: JSON schema parse + CardValidation.validateCard
+			// Pass 1: JSON schema parse + CardValidation.validateCard + CardDescriptionAlignmentLinter
 			for (var entry : rawCards.entrySet()) {
 				String cardKey = entry.getKey();
 				String rawJson = entry.getValue();
 				var errors = new ArrayList<String>();
+				var warnings = new ArrayList<String>();
 				Path tempFile = tempDir.resolve(sanitizeFileName(cardKey) + ".json");
 				Files.writeString(tempFile, rawJson, StandardCharsets.UTF_8);
 
@@ -298,19 +302,32 @@ public final class SandboxRunnerDaemon {
 					} catch (AssertionError | Exception validationErr) {
 						errors.add(validationErr.getMessage() != null ? validationErr.getMessage() : validationErr.toString());
 					}
+					for (var finding : CardDescriptionAlignmentLinter.lint(desc)) {
+						if (finding.severity() == CardDescriptionAlignmentLinter.Severity.ERROR) {
+							if (!errors.contains(finding.message())) {
+								errors.add(finding.message());
+							}
+						} else if (!warnings.contains(finding.message())) {
+							warnings.add(finding.message());
+						}
+					}
 					parsedCards.put(desc.getId(), desc);
 				}
 
 				cardReports.put(cardKey, new JsonObject()
 						.put("cardId", desc != null ? desc.getId() : cardKey)
+						.put("warnings", new JsonArray(warnings))
 						.put("errors", new JsonArray(errors))
 						.put("jitCompiledNodes", 0));
 			}
 
-			// Build isolated overlay catalogue (draft cards overlaid onto ClasspathCardCatalogue)
+			// Build isolated overlay catalogue (draft cards + project-scoped lifecycle plugins overlaid onto ClasspathCardCatalogue)
 			var draftListCatalogue = new ListCardCatalogue();
 			if (!parsedCards.isEmpty()) {
 				draftListCatalogue.loadCards(new ArrayList<>(parsedCards.values()));
+			}
+			for (var plugin : scriptedPlugins) {
+				draftListCatalogue.addGameLogicPlugin(plugin);
 			}
 			var overlayCatalogue = new ConcatenatedCardCatalogues(
 					List.of(draftListCatalogue, ClasspathCardCatalogue.INSTANCE));
@@ -590,7 +607,8 @@ public final class SandboxRunnerDaemon {
 	// ─── 2. run_junit_or_groovy_tests ──────────────────────────────────────────
 
 	private JsonObject handleRunJunitOrGroovyTests(JsonObject request) throws Exception {
-		var overlayCatalogue = buildOverlayCatalogueFromRequest(request.getValue("cards"), null);
+		var scriptedPlugins = extractScriptedPluginsFromRequest(request.getValue("scriptModules"));
+		var overlayCatalogue = buildOverlayCatalogueFromRequest(request.getValue("cards"), null, scriptedPlugins);
 		var scriptRegistry = buildScriptRegistryFromRequest(request.getValue("scriptModules"));
 		long timeoutMs = request.getLong("timeoutMs", 5000L);
 		var testSpecs = extractTestSpecs(request);
@@ -969,8 +987,16 @@ public final class SandboxRunnerDaemon {
 			@Nullable Object rawCardsValue,
 			@Nullable ClassLoader contextClassLoader
 	) {
+		return buildOverlayCatalogueFromRequest(rawCardsValue, contextClassLoader, List.of());
+	}
+
+	private static CardCatalogue buildOverlayCatalogueFromRequest(
+			@Nullable Object rawCardsValue,
+			@Nullable ClassLoader contextClassLoader,
+			@NotNull List<ScriptedGameLogicPlugin> scriptedPlugins
+	) {
 		var rawEntries = extractRawCardJsonEntries(rawCardsValue);
-		if (rawEntries.isEmpty()) {
+		if (rawEntries.isEmpty() && scriptedPlugins.isEmpty()) {
 			return ClasspathCardCatalogue.INSTANCE;
 		}
 		ClassLoader prev = Thread.currentThread().getContextClassLoader();
@@ -978,22 +1004,27 @@ public final class SandboxRunnerDaemon {
 			Thread.currentThread().setContextClassLoader(contextClassLoader);
 		}
 		try {
-			var descs = new ArrayList<CardDesc>(rawEntries.size());
-			for (var entry : rawEntries.entrySet()) {
-				var desc = Json.decodeValue(entry.getValue(), CardDesc.class);
-				if (desc.getId() == null || desc.getId().isBlank()) {
-					desc.setId(entry.getKey());
-				}
-				if (desc.getSet() == null || desc.getSet().isBlank()) {
-					desc.setSet("CUSTOM");
-				}
-				if (desc.getHeroClass() == null && (desc.getHeroClasses() == null || desc.getHeroClasses().length == 0)) {
-					desc.setHeroClass(HeroClass.ANY);
-				}
-				descs.add(desc);
-			}
 			var draftList = new ListCardCatalogue();
-			draftList.loadCards(descs);
+			if (!rawEntries.isEmpty()) {
+				var descs = new ArrayList<CardDesc>(rawEntries.size());
+				for (var entry : rawEntries.entrySet()) {
+					var desc = Json.decodeValue(entry.getValue(), CardDesc.class);
+					if (desc.getId() == null || desc.getId().isBlank()) {
+						desc.setId(entry.getKey());
+					}
+					if (desc.getSet() == null || desc.getSet().isBlank()) {
+						desc.setSet("CUSTOM");
+					}
+					if (desc.getHeroClass() == null && (desc.getHeroClasses() == null || desc.getHeroClasses().length == 0)) {
+						desc.setHeroClass(HeroClass.ANY);
+					}
+					descs.add(desc);
+				}
+				draftList.loadCards(descs);
+			}
+			for (var plugin : scriptedPlugins) {
+				draftList.addGameLogicPlugin(plugin);
+			}
 			return new ConcatenatedCardCatalogues(List.of(draftList, ClasspathCardCatalogue.INSTANCE));
 		} finally {
 			if (contextClassLoader != null) {
@@ -1097,9 +1128,9 @@ public final class SandboxRunnerDaemon {
 		return outer;
 	}
 
-	private static @Nullable CardScriptRegistry buildScriptRegistryFromRequest(@Nullable Object rawScripts) {
+	private static List<JsonObject> extractScriptModuleEnvelopes(@Nullable Object rawScripts) {
 		if (rawScripts == null) {
-			return null;
+			return List.of();
 		}
 		List<JsonObject> items = new ArrayList<>();
 		if (rawScripts instanceof JsonArray arr) {
@@ -1124,6 +1155,30 @@ public final class SandboxRunnerDaemon {
 				}
 			}
 		}
+		return items;
+	}
+
+	private static List<ScriptedGameLogicPlugin> extractScriptedPluginsFromRequest(@Nullable Object rawScripts) {
+		var items = extractScriptModuleEnvelopes(rawScripts);
+		if (items.isEmpty()) {
+			return List.of();
+		}
+		var plugins = new ArrayList<ScriptedGameLogicPlugin>();
+		for (JsonObject entry : items) {
+			String moduleId = entry.getString("moduleId", "");
+			if (moduleId.isBlank()) {
+				continue;
+			}
+			ScriptedGameLogicPlugin plugin = ScriptedGameLogicPlugin.fromEnvelope(moduleId, entry);
+			if (plugin != null) {
+				plugins.add(plugin);
+			}
+		}
+		return plugins;
+	}
+
+	private static @Nullable CardScriptRegistry buildScriptRegistryFromRequest(@Nullable Object rawScripts) {
+		List<JsonObject> items = extractScriptModuleEnvelopes(rawScripts);
 		if (items.isEmpty()) {
 			return null;
 		}
@@ -1174,12 +1229,20 @@ public final class SandboxRunnerDaemon {
 			for (var e : artifact.auxiliaryClasses().entrySet()) {
 				auxJson.put(e.getKey(), Base64.getEncoder().encodeToString(e.getValue()));
 			}
+			var loadedModule = CardScriptRegistry.createWithStandardBackends().registerArtifact(artifact);
+			var exportedEntryPoints = new ArrayList<>(loadedModule.entryPointNames());
+			Collections.sort(exportedEntryPoints);
+			var detectedLifecycleHooks = exportedEntryPoints.stream()
+					.filter(ep -> ScriptedGameLogicPlugin.Hook.fromHookName(ep) != null)
+					.toList();
 			out.put("artifactKind", artifact.kind().name())
 					.put("primaryClassName", artifact.primaryClassName())
 					.put("sha256", artifact.sha256())
 					.put("payloadBytesLength", artifact.primaryBytes().length)
 					.put("base64Payload", Base64.getEncoder().encodeToString(artifact.primaryBytes()))
-					.put("auxiliaryClassesBase64", auxJson);
+					.put("auxiliaryClassesBase64", auxJson)
+					.put("exportedEntryPoints", new JsonArray(exportedEntryPoints))
+					.put("lifecycleHooks", new JsonArray(detectedLifecycleHooks));
 		}
 		return out;
 	}

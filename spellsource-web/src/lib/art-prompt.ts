@@ -1,4 +1,4 @@
-import workflow from "./flux3-workflow.json";
+import workflow from "./krea2-workflow.json";
 import type { PromptNode } from "../__generated__/comfyclient";
 
 export interface MutationGenerateArtArgs {
@@ -6,6 +6,8 @@ export interface MutationGenerateArtArgs {
   negativeText: string;
   seed: string | number;
   batchSize?: number;
+  width?: number;
+  height?: number;
 }
 
 export function resolveArtSeed(value: string | number) {
@@ -18,7 +20,8 @@ export function artBatchSize(value = 1) {
   return value;
 }
 
-export const artModelUri = "models:/flux3-pixel/56";
+export const artModelUri = "models:/krea2-sprites-s8-fit/44";
+export const artLoraName = "krea2-sprites-s8-fit-global_step35761.safetensors";
 
 // Use the same named matte for the RGB prompt and Trainer's background key.
 export function spriteMatte(brief: string, palette: string[]) {
@@ -54,25 +57,37 @@ export function getPrompt(args: MutationGenerateArtArgs & {
   const backgroundSource = args.backgroundSource ?? "border";
   const brief = args.positiveText.trim();
   const matte = backgroundSource === "border" ? withSpriteMatte(brief) : {text: brief, hex: undefined};
-  graph.positive.inputs.text = [matte.text, ...references.map(({role}, index) =>
-    `Use the ${index === 0 ? "first" : "second"} image as the ${role} reference.`
+  const activeReferences = references.slice(0, 3);
+  const ordinals = ["first", "second", "third"] as const;
+  const promptText = [matte.text, ...activeReferences.map(({role}, index) =>
+    `Use the ${ordinals[index]} image as the ${role} reference.`
   )].join(" ");
   graph.sampler.inputs.seed = resolveArtSeed(args.seed);
   graph.latent.inputs.batch_size = artBatchSize(args.batchSize);
+  if (typeof args.width === "number") graph.latent.inputs.width = args.width;
+  if (typeof args.height === "number") graph.latent.inputs.height = args.height;
   graph.native.inputs.background_source = backgroundSource;
   graph.native.inputs.background_hex = args.backgroundHex ?? matte.hex ?? "";
   graph.native.inputs.projection = args.projection ?? "orthogonal";
-  for (let i = 0; i < 2; i++) {
-    if (references[i]) graph[`ref${i}`].inputs.value = references[i].url;
-    else {
-      delete graph[`ref${i}`];
-      delete graph.references.inputs[`images.image${i}`];
-    }
-  }
-  if (!references.length) {
-    delete graph.references;
-    graph.sampler.inputs.positive = ["positive", 0];
-    graph.sampler.inputs.negative = ["zero", 0];
+  if (activeReferences.length > 0) {
+    const editInputs: PromptNode["inputs"] = {
+      clip: ["clip", 0],
+      prompt: promptText,
+    };
+    activeReferences.forEach((ref, index) => {
+      const refNodeId = `ref${index}`;
+      graph[refNodeId] = {
+        class_type: "LoadImageFromURL",
+        inputs: { value: ref.url },
+      };
+      editInputs[`image${index + 1}`] = [refNodeId, 0];
+    });
+    graph.positive = {
+      class_type: "TextEncodeQwenImageEditPlus",
+      inputs: editInputs,
+    };
+  } else {
+    graph.positive.inputs.text = promptText;
   }
   return graph;
 }

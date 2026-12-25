@@ -1,6 +1,18 @@
 plugins {
     id 'java-library'
+    id 'jacoco'
     id("cz.habarta.typescript-generator") version "3.1.1185"
+}
+
+jacoco {
+    toolVersion = "0.8.14"
+}
+
+tasks.named('jacocoTestReport') {
+    reports {
+        xml.required = true
+        html.required = true
+    }
 }
 
 apply from: '../gradle/instrument.gradle'

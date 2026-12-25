@@ -7,6 +7,7 @@ import styles from "./art-review.module.css";
 
 export type ReviewSprites = Array<{ cardKey: string; hash: string; base64ArtPng?: string }>;
 const Context = createContext<{
+  revision?: string;
   saved?: string;
   review?: ArtReview;
   sprites?: ReviewSprites;
@@ -126,6 +127,7 @@ export function ArtReviewProvider({
   return (
     <Context.Provider
       value={{
+        revision,
         saved: saved?.revision === revision ? saved.proposal : undefined,
         review: active,
         sprites: active && show ? sprites : undefined,

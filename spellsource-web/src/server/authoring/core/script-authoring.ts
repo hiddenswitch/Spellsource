@@ -22,8 +22,28 @@ export interface CompiledScriptArtifactEnvelope {
   base64Payload?: string;
   auxiliaryClassesBase64?: Record<string, string>;
   exportedEntryPoints: string[];
+  lifecycleHooks?: string[];
   compileTimeMs: number;
   diagnostics: string[];
+}
+
+export const GAME_LOGIC_PLUGIN_HOOK_NAMES: readonly string[] = [
+  "onGameStart",
+  "onTurnStart",
+  "onTurnEnd",
+  "onCardPlayedFromHand",
+  "onMinionSummoned",
+  "onAfterDamage",
+  "onMinionDeathResolved",
+  "onEnchantmentAdded",
+  "onSpellCasted",
+  "onSecretRevealed",
+];
+
+const GAME_LOGIC_PLUGIN_HOOK_SET = new Set<string>(GAME_LOGIC_PLUGIN_HOOK_NAMES);
+
+export function extractLifecycleHooks(entryPoints: readonly string[]): string[] {
+  return entryPoints.filter((ep) => GAME_LOGIC_PLUGIN_HOOK_SET.has(ep));
 }
 
 export interface JvmScriptSandboxDelegate {
@@ -386,6 +406,7 @@ export class AuthoringScriptCompilerService {
       base64Payload: res.base64Payload,
       auxiliaryClassesBase64: res.auxiliaryClassesBase64,
       exportedEntryPoints: extractExportedEntryPoints(request.language, request.source),
+      lifecycleHooks: extractLifecycleHooks(extractExportedEntryPoints(request.language, request.source)),
       compileTimeMs: elapsedMs,
       diagnostics: res.diagnostics,
     };
@@ -452,6 +473,7 @@ export class AuthoringScriptCompilerService {
       base64Payload: Buffer.from(wasmBytes).toString("base64"),
       auxiliaryClassesBase64: {},
       exportedEntryPoints: entryPoints,
+      lifecycleHooks: extractLifecycleHooks(entryPoints),
       compileTimeMs: elapsedMs,
       diagnostics: [],
     };

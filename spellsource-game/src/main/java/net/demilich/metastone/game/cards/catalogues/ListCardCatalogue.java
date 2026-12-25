@@ -14,6 +14,7 @@ import net.demilich.metastone.game.cards.desc.CardDesc;
 import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.logic.GameLogic;
+import net.demilich.metastone.game.logic.GameLogicPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -41,7 +42,34 @@ public class ListCardCatalogue implements CardCatalogue {
 	private final ListCardCatalogue parent;
 	private final Map<String, Card> visibleCards;
 	private final Map<String, Card> visibleEnchantments;
+	private volatile GameLogicPlugin[] localGameLogicPlugins;
 	private static final Logger LOGGER = LoggerFactory.getLogger(ListCardCatalogue.class);
+
+	@Override
+	public GameLogicPlugin[] gameLogicPlugins() {
+		GameLogicPlugin[] local = localGameLogicPlugins;
+		if (local != null) {
+			return local;
+		}
+		return parent != null ? parent.gameLogicPlugins() : GameLogicPlugin.PLUGINS;
+	}
+
+	/**
+	 * Attaches an isolated {@link GameLogicPlugin} to this catalogue instance without mutating any parent or global
+	 * catalogue.
+	 */
+	public void addGameLogicPlugin(@NotNull GameLogicPlugin plugin) {
+		Objects.requireNonNull(plugin, "plugin");
+		lock.writeLock().lock();
+		try {
+			GameLogicPlugin[] current = gameLogicPlugins();
+			GameLogicPlugin[] next = Arrays.copyOf(current, current.length + 1);
+			next[current.length] = plugin;
+			this.localGameLogicPlugins = next;
+		} finally {
+			lock.writeLock().unlock();
+		}
+	}
 
 	/**
 	 * Cached query results. Key is a composite of query parameters, value is an immutable list of cards matching

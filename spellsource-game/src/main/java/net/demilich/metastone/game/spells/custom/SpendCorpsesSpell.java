@@ -4,6 +4,7 @@ import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
 import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.entities.Entity;
+import net.demilich.metastone.game.events.AttributeAppliedEvent;
 import net.demilich.metastone.game.spells.Spell;
 import net.demilich.metastone.game.spells.SpellUtils;
 import net.demilich.metastone.game.spells.desc.SpellArg;
@@ -13,39 +14,76 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Spends up to VALUE corpses (default 1) from the player's graveyard.
- *
- * Corpses are "spent" by removing the {@link Attribute#DIED_ON_TURN} attribute from graveyard
- * entities, which prevents {@link net.demilich.metastone.game.spells.desc.valueprovider.GraveyardMinionCountValueProvider}
- * from counting them as available corpses. This is identical to how
- * {@link net.demilich.metastone.game.spells.DrawCardFromGraveyardSpell} marks corpses consumed.
- *
- * If {@link SpellArg#SPELL} is provided, it is cast once for each corpse actually spent,
- * allowing scaling effects like "deal 2 damage per corpse spent (up to 5)."
+ * Spends up to VALUE corpses (default 1) from the player's spendable {@link Attribute#CORPSES} counter
+ * (falling back to graveyard entities with {@link Attribute#DIED_ON_TURN} when no corpse plugin is active).
+ * <p>
+ * Decrements {@link Attribute#CORPSES}, increments {@link Attribute#CORPSES_SPENT}, fires an
+ * {@link AttributeAppliedEvent} for {@link Attribute#CORPSES_SPENT} per corpse spent (for quests/triggers),
+ * and clears {@link Attribute#DIED_ON_TURN} on spent graveyard entries for legacy compatibility.
+ * <p>
+ * If {@link SpellArg#SPELL} is provided, it is cast once for each corpse actually spent (or once if
+ * {@link SpellArg#EXCLUSIVE} is true and at least {@code VALUE} corpses were spent).
  */
 public class SpendCorpsesSpell extends Spell {
 
 	@Override
 	protected void onCast(GameContext context, Player player, SpellDesc desc, Entity source, Entity target) {
 		int maxToSpend = desc.getValue(SpellArg.VALUE, context, player, target, source, 1);
+		if (maxToSpend <= 0) {
+			return;
+		}
 
-		// Collect available corpses: graveyard entities that died on the battlefield
-		List<Entity> corpses = player.getGraveyard().stream()
+		// Collect graveyard corpses for legacy compatibility
+		List<Entity> graveyardCorpses = player.getGraveyard().stream()
 				.filter(e -> e.hasAttribute(Attribute.DIED_ON_TURN))
 				.collect(Collectors.toList());
 
-		int toSpend = Math.min(maxToSpend, corpses.size());
-
-		// Spend corpses by removing DIED_ON_TURN — same pattern as DrawCardFromGraveyardSpell
-		for (int i = 0; i < toSpend; i++) {
-			corpses.get(i).getAttributes().remove(Attribute.DIED_ON_TURN);
+		int available;
+		boolean hasCounter = player.hasAttribute(Attribute.CORPSES);
+		if (hasCounter) {
+			available = Math.max(0, player.getAttributeValue(Attribute.CORPSES));
+		} else {
+			available = graveyardCorpses.size();
 		}
 
-		// If a sub-spell is provided, cast it once per corpse spent (for scaling effects)
+		boolean requireExact = desc.getBool(SpellArg.EXCLUSIVE);
+		if (requireExact && available < maxToSpend) {
+			SpellDesc fallback = (SpellDesc) desc.get(SpellArg.SPELL1);
+			if (fallback != null) {
+				SpellUtils.castChildSpell(context, player, fallback, source, target);
+			}
+			return;
+		}
+
+		int toSpend = Math.min(maxToSpend, available);
+		if (toSpend <= 0) {
+			return;
+		}
+
+		if (hasCounter) {
+			player.setAttribute(Attribute.CORPSES, Math.max(0, available - toSpend));
+		}
+		player.modifyAttribute(Attribute.CORPSES_SPENT, toSpend);
+
+		// Also clear DIED_ON_TURN on up to toSpend graveyard entries for legacy compatibility
+		int gyToClear = Math.min(toSpend, graveyardCorpses.size());
+		for (int i = 0; i < gyToClear; i++) {
+			graveyardCorpses.get(i).getAttributes().remove(Attribute.DIED_ON_TURN);
+		}
+
+		// Notify listeners (e.g. Reanimate the Terror quest) per corpse spent
+		for (int i = 0; i < toSpend; i++) {
+			context.getLogic().fireGameEvent(new AttributeAppliedEvent(context, player.getId(), player, source, Attribute.CORPSES_SPENT));
+		}
+
 		SpellDesc subSpell = (SpellDesc) desc.get(SpellArg.SPELL);
 		if (subSpell != null) {
-			for (int i = 0; i < toSpend; i++) {
+			if (requireExact) {
 				SpellUtils.castChildSpell(context, player, subSpell, source, target);
+			} else {
+				for (int i = 0; i < toSpend; i++) {
+					SpellUtils.castChildSpell(context, player, subSpell, source, target);
+				}
 			}
 		}
 	}

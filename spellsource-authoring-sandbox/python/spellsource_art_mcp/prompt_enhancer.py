@@ -202,10 +202,10 @@ def _strip_disallowed_hexes(text: str, allowed_lower: set[str]) -> tuple[str, li
 def art_lora_enhance_prompt(
     brief: str,
     *,
-    model: str = "qwen2_1_rgba",
+    model: str = "krea2_rgb",
     artist_style: str = "spellsource",
-    art_width: int = 80,
-    art_height: int = 80,
+    art_width: int = 68,
+    art_height: int = 68,
     art_size: str | None = None,
     scale: int = 8,
     projection: str = "three-quarter front-right",
@@ -333,8 +333,15 @@ def art_lora_enhance_prompt(
             if contrast_report is None:
                 contrast_report = validate_background_contrast(chosen_hex, subj_palette + ["#21215c"])
         face_clause = f", {grammar['face_grammar']}" if has_character_face else ""
+        cw = geometry["canvasWidth"]
+        ch = geometry["canvasHeight"]
+        grid_desc = (
+            f"drawn {cw}x{ch} px at {sc}x scale (64x64-pixel sprite centered on a {aw}x{ah} grid with a 2-cell border margin)"
+            if aw == 68 and ah == 68 and sc == 8
+            else f"{aw}x{ah} art grid ({cw}x{ch} px rendered as crisp {sc}x{sc} square pixel blocks)"
+        )
         final_prompt = (
-            f"{grammar['style_tag']}, {aw}x{ah} art grid rendered as crisp {sc}x{sc} square pixel blocks, "
+            f"{grammar['style_tag']}, {grid_desc}, "
             f"{projection} view. {cleaned_body.rstrip('.')}{face_clause}. "
             f"{grammar['krea_outline_clause'].capitalize()}, top-left 3-step cel shading, zero dithering, "
             f"isolated on a {bg_clause}."
@@ -360,9 +367,16 @@ def art_lora_enhance_prompt(
             warnings.append(f"Stripped body hex codes from Krea Edit RGB prose: {removed_hexes}")
         _, auto_bg_desc = _select_contrasting_background(subj_palette)
         bg_clause, _ = _strip_disallowed_hexes(background_description or auto_bg_desc, set())
+        cw = geometry["canvasWidth"]
+        ch = geometry["canvasHeight"]
+        grid_desc = (
+            f"drawn {cw}x{ch} px at {sc}x scale (64x64-pixel sprite centered on a {aw}x{ah} grid with a 2-cell border margin)"
+            if aw == 68 and ah == 68 and sc == 8
+            else f"on a {aw}x{ah} pixel grid ({cw}x{ch} px, {sc}x{sc} square pixel blocks)"
+        )
         final_prompt = (
-            f"Convert the subject on the solid #FFFFFF reference background into {grammar['style_tag']} "
-            f"on an {aw}x{ah} pixel grid ({sc}x{sc} square pixel blocks), {projection} view. "
+            f"Convert the subject from the reference image into {grammar['style_tag']}, "
+            f"{grid_desc}, {projection} view. "
             f"{cleaned_body.rstrip('.')}. {grammar['krea_outline_clause'].capitalize()}, top-left 3-step cel shading, "
             f"placed on a {bg_clause}."
         )

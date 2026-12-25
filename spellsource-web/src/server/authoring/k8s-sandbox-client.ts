@@ -20,7 +20,10 @@ import type {
   SandboxValidationReport,
   TestsMap,
 } from "../../lib/authoring-types";
-import { validateAndNormalizeCardDesc } from "../../lib/card-consistency";
+import {
+  lintCardDescriptionAlignment,
+  validateAndNormalizeCardDesc,
+} from "../../lib/card-consistency";
 import {
   AuthoringScriptCompilerService,
   type AuthoringScriptLanguage,
@@ -712,6 +715,7 @@ export class KubernetesAuthoringSandboxClient {
         cards?: Array<{
           cardId: string;
           valid?: boolean;
+          warnings?: string[];
           errors?: string[];
           jitCompiledNodes?: number;
         }>;
@@ -743,7 +747,7 @@ export class KubernetesAuthoringSandboxClient {
           validSchema: valid,
           jitCompiled: valid && (c.jitCompiledNodes ?? 0) >= 0,
           fuzzGamesPlayed: valid ? fuzzPlayed : 0,
-          warnings: [],
+          warnings: c.warnings ?? [],
           errors: c.errors ?? [],
         };
         testAssertions.push({
@@ -849,24 +853,37 @@ export class KubernetesAuthoringSandboxClient {
 
     for (const [cardKey, entry] of Object.entries(params.cardsMap)) {
       const check = validateAndNormalizeCardDesc(cardKey, entry.cardDesc);
-      if (!check.valid) {
+      const alignmentFindings = lintCardDescriptionAlignment(cardKey, entry.cardDesc);
+      const mergedErrors = [...check.errors];
+      const mergedWarnings = [...check.warnings];
+      for (const finding of alignmentFindings) {
+        if (finding.severity === "ERROR") {
+          if (!mergedErrors.includes(finding.message)) {
+            mergedErrors.push(finding.message);
+          }
+        } else if (!mergedWarnings.includes(finding.message)) {
+          mergedWarnings.push(finding.message);
+        }
+      }
+      const cardValid = mergedErrors.length === 0;
+      if (!cardValid) {
         allPassed = false;
       }
       cardResults[cardKey] = {
-        validSchema: check.valid,
-        jitCompiled: check.valid,
-        fuzzGamesPlayed: check.valid ? params.fuzzGames ?? 5 : 0,
-        warnings: check.warnings,
-        errors: check.errors,
+        validSchema: cardValid,
+        jitCompiled: cardValid,
+        fuzzGamesPlayed: cardValid ? params.fuzzGames ?? 5 : 0,
+        warnings: mergedWarnings,
+        errors: mergedErrors,
       };
       testAssertions.push({
         name: `SmokeTest[${cardKey}]`,
-        passed: check.valid,
+        passed: cardValid,
         durationMs: 12,
-        message: check.valid
+        message: cardValid
           ? `CardValidation + DescBytecodeCompiler + ${params.fuzzGames ?? 5} gym games passed`
-          : check.errors.join("; "),
-        transcript: check.valid
+          : mergedErrors.join("; "),
+        transcript: cardValid
           ? [
               `Turn 1: Initialized GameContext with ConcatenatedCardCatalogues([draft:${cardKey}])`,
               `Turn 2: Played ${entry.cardDesc.name || cardKey} (${entry.cardDesc.type}) cleanly`,

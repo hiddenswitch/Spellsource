@@ -9,7 +9,6 @@ jest.mock("../../pages/api/art/generate", () => ({
 const enqueue = submitArtPrompt as jest.MockedFunction<typeof submitArtPrompt>;
 
 const reference = "a".repeat(64);
-const sheet = "b".repeat(64);
 const output = "c".repeat(64);
 
 function fixture(dimetricView = false, attachedImageReference?: string) {
@@ -17,15 +16,15 @@ function fixture(dimetricView = false, attachedImageReference?: string) {
   const release = jest.fn();
   const appendArtSeries = jest.fn((_thread, items) => ({nextContext: {}, allocated: items, seriesPrefix: "B"}));
   const execute = createAuthoringAgentTools({
-    projectId: "project", userSub: "artist", dimetricView, attachedImageReference, threadId: "thread", styleSheetReference: sheet,
+    projectId: "project", userSub: "artist", dimetricView, attachedImageReference, threadId: "thread",
     quotaManager: {acquireLease: async () => ({release}), recordUsage: jest.fn()},
     gqlClient: {appendArtSeries},
     sandboxClient: {callInPodArtMcpTool: enhance},
     getHeadState: async () => ({generationContext: {badges: {A1: {sha256: reference}}, nextSeriesIndex: 1}}),
     onGenerationContextUpdated: jest.fn(),
   } as any).generate_card_art_variations.execute!;
-  return {run: (referenceBadge = "A1", view: "2:1 dimetric" | "front-facing" = "2:1 dimetric") => execute({
-    brief: "a green sprite", referenceBadge, batchSize: 1, view, backgroundSource: "border"
+  return {run: (referenceBadge = "A1", view: "2:1 dimetric" | "front-facing" = "2:1 dimetric", extra: Record<string, unknown> = {}) => execute({
+    brief: "a green sprite", referenceBadge, batchSize: 1, view, backgroundSource: "border", ...extra
   }, {} as any), release, appendArtSeries, enhance};
 }
 
@@ -33,28 +32,33 @@ beforeEach(() => {
   jest.resetAllMocks();
 });
 
-test("a variation submits the source image and the locked sheet and registers the worker result", async () => {
+test("an explicit referenceBadge runs ref+t2i on Krea 2 at 68x68 (544x544) and registers the worker result", async () => {
   enqueue.mockResolvedValue({
     jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17, width: 48, height: 32, scale: 8}]
   });
   const {run, appendArtSeries, enhance} = fixture();
   await run("a1");
-  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel", art_width: 64, art_height: 64})}));
+  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({
+    arguments: expect.objectContaining({model: "krea2_edit_rgb", art_width: 68, art_height: 68, scale: 8})
+  }));
   expect(submitArtPrompt).toHaveBeenCalledWith(expect.objectContaining({
-    referenceArtHash: reference, styleSheetArtHash: sheet, projection: "iso_2to1",
-    backgroundSource: "border", modelUri: "models:/flux3-pixel/56"
-  }), undefined, undefined, expect.any(Function), undefined);
+    referenceArtHash: reference, projection: "iso_2to1",
+    backgroundSource: "border", modelUri: "models:/krea2-sprites-s8-fit/44"
+  }), undefined, expect.any(Function), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
 
-test("a locked style sheet alone keeps text generation on Flux", async () => {
+test("omitting reference runs normal t2i on Krea 2 and ignores chat attachments", async () => {
   enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
-  const {run, enhance} = fixture();
+  const bytes = Buffer.from("private pixels");
+  const {run, enhance} = fixture(false, "data:image/png;base64," + bytes.toString("base64"));
   await run("");
-  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({model: "flux3-pixel"})}));
+  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({
+    arguments: expect.objectContaining({model: "krea2_rgb", art_width: 68, art_height: 68, scale: 8})
+  }));
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
-    referenceArtHash: undefined, styleSheetArtHash: sheet, backgroundSource: "border"
-  }), undefined, undefined, expect.any(Function), undefined);
+    referenceArtHash: undefined, backgroundSource: "border", modelUri: "models:/krea2-sprites-s8-fit/44"
+  }), undefined, expect.any(Function), undefined);
 });
 
 test.each(["unknown reference", "missing worker", "empty result"])("%s cannot create a gallery asset", async failure => {
@@ -75,7 +79,7 @@ test.each([
   const {run, enhance, appendArtSeries} = fixture(enabled);
   await run("A1", view);
   expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({view: promptView})}));
-  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined, undefined, expect.any(Function), undefined);
+  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined, expect.any(Function), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({projection})]);
 });
 
@@ -111,7 +115,7 @@ test("set generation keeps completed cards and resumes with the next unsaved car
   const release = jest.fn();
   const acquireLease = jest.fn(async () => ({release}));
   const generate = createAuthoringAgentTools({
-    projectId: "project", userSub: "artist", threadId: "thread", styleSheetReference: sheet,
+    projectId: "project", userSub: "artist", threadId: "thread",
     quotaManager: {acquireLease, recordUsage: jest.fn()},
     sandboxClient: {callInPodArtMcpTool: async ({arguments: args}: any) => ({enhancedPrompt: args.brief})},
     getHeadState: async () => ({cardsMap: {sun: {cardDesc: {type:"SPELL", name: "Sun"}}, moon: {cardDesc: {type:"HERO_POWER", name: "Moon"}}},
@@ -138,7 +142,7 @@ test("set generation keeps completed cards and resumes with the next unsaved car
   await expect(run()).resolves.toMatchObject({items: [{cardKey: "sun", badge: "A1"}, {cardKey: "moon", badge: "B1"}], remainingCardKeys: []});
   expect(enqueue.mock.calls.map(([args]) => args.positiveText)).toEqual(["Sun medallion", "Moon pendant", "Moon pendant"].map(subject => expect.stringContaining(subject)));
   expect(enqueue.mock.calls.map(([, card]) => card)).toEqual(["sun", "moon", "moon"].map(cardKey => ({threadId: "thread", cardKey})));
-  for (const [args] of enqueue.mock.calls) expect(args).toMatchObject({batchSize: 1, styleSheetArtHash: sheet, projection: "iso_2to1"});
+  for (const [args] of enqueue.mock.calls) expect(args).toMatchObject({batchSize: 1, projection: "iso_2to1"});
   expect(release).toHaveBeenCalledTimes(3);
 });
 
@@ -149,12 +153,4 @@ test.each(["SPELL", "HERO_POWER"])("assigning a %s illustration preserves its ca
   const assigned=assignCardArt(card,output);
   expect(handEntity(assigned.cardDesc).art).toMatchObject({sprite:{named:`/art/${output}.png`},particleHierarchyJson:"fixture-effect"});
   expect(handEntity(card.cardDesc).art.sprite).toBeUndefined();
-});
-
-test("supplies private uploaded pixels directly to image generation", async () => {
-  enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
-  const bytes = Buffer.from("private pixels");
-  const {run} = fixture(false, "data:image/png;base64," + bytes.toString("base64"));
-  await run("");
-  expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({styleSheetArtHash: undefined}), undefined, bytes, expect.any(Function), undefined);
 });

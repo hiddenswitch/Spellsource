@@ -148,6 +148,15 @@ public class CardValidation {
 	}
 
 	/**
+	 * Runs the description-vs-implementation alignment linter against a parsed {@link net.demilich.metastone.game.cards.desc.CardDesc}.
+	 */
+	public static List<CardDescriptionAlignmentLinter.LintFinding> lintCardDescriptionAlignment(
+			net.demilich.metastone.game.cards.desc.CardDesc desc
+	) {
+		return CardDescriptionAlignmentLinter.lint(desc);
+	}
+
+	/**
 	 * Creates a new game context with two random decks and random play behaviour.
 	 *
 	 * @return A game context

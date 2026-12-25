@@ -6,7 +6,7 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { getSessionDirect } from "../auth/[...nextauth]";
 import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, withComfyPromptAbortCancel, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
 import { pixelReports } from "../../../lib/comfy-graph";
-import { prepareReference, prepareReferencePixels, prepareUploadedStyle } from "../../../lib/art-reference";
+import { prepareReference, prepareReferencePixels } from "../../../lib/art-reference";
 import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import { pngDimensions } from "../../../lib/png-dimensions";
 import { getRequiredRedisClient } from "../../../lib/redis-client";
@@ -19,7 +19,6 @@ export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
   backgroundHex?: string;
   modelUri?: string;
   projectId?: string;
-  styleSheetArtHash?: string;
   referenceArtHash?: string;
   privatePropIsSprite?: boolean;
   paletteHexes?: string[];
@@ -126,7 +125,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
   }
 }
 
-export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, uploadedStyle?: Buffer, privateSink?: PrivateArtSink, privateProp?: Buffer): Promise<ArtJobResult> {
+export async function submitArtPrompt(args: Request, setCard?: {threadId: string; cardKey: string}, privateSink?: PrivateArtSink, privateProp?: Buffer): Promise<ArtJobResult> {
   return runWithChildSpan(
     "comfy.job",
     {
@@ -147,13 +146,15 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
           : args.referenceArtHash
           ? [prepareReference(args.referenceArtHash, "prop")]
           : []),
-        ...(uploadedStyle ? [prepareUploadedStyle(uploadedStyle)] : args.styleSheetArtHash ? [prepareReference(args.styleSheetArtHash, "style")] : []),
       ]);
       const prompt = getPrompt({...args, seed}, references);
+      const promptText = typeof prompt.positive.inputs.prompt === "string"
+        ? prompt.positive.inputs.prompt
+        : prompt.positive.inputs.text;
       const redis = stateClient();
       const deadline = Date.now() + (args.timeoutMs ?? 90000);
       const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
-        args.positiveText, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), privateProp ? createHash("sha256").update(privateProp).digest("hex") : args.referenceArtHash, uploadedStyle ? createHash("sha256").update(uploadedStyle).digest("hex") : args.styleSheetArtHash, args.batchSize])).digest("hex");
+        args.positiveText, args.width, args.height, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), privateProp ? createHash("sha256").update(privateProp).digest("hex") : args.referenceArtHash, args.batchSize])).digest("hex");
       const reuseKey = `art:card-prompt:${fingerprint}`;
       const reservation = "submitting-" + randomUUID();
       const options = { accessToken: args.accessToken, signal: args.abortSignal, onProgress: args.onProgress };
@@ -176,7 +177,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
         if (!id) {
           id = await submitComfyGraph(prompt, options);
           ownedSubmission = true;
-          await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: prompt.positive.inputs.text, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
+          await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: promptText, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
           if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
         }
         span.setAttribute("comfy.prompt_id", id);
@@ -203,7 +204,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
 }
 
 export async function generateArt(args: Request, prop?: Buffer) {
-  const result = await submitArtPrompt(args, undefined, undefined, bytes=>storePrivateArt(args,bytes), prop);
+  const result = await submitArtPrompt(args, undefined, bytes=>storePrivateArt(args,bytes), prop);
   if (args.async) return result;
   if (result.status === "FAILED") throw new Error(result.error);
   return result.urls;
@@ -236,8 +237,10 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
       negativeText: z.string().max(8192).default(""),
       seed: z.union([z.string().max(32), z.number()]).default(""),
       batchSize: z.coerce.number().int().min(1).max(8).optional(),
+      width: z.coerce.number().int().min(128).max(2048).optional(),
+      height: z.coerce.number().int().min(128).max(2048).optional(),
       privateReference: z.string().max(512).optional(),
-      referenceArtHash: hash.optional(), styleSheetArtHash: hash.optional(),
+      referenceArtHash: hash.optional(),
       projection: z.enum(["orthogonal", "iso_2to1"]).optional(),
       backgroundSource: z.enum(["border", "rect", "none"]).optional(),
       backgroundHex: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),

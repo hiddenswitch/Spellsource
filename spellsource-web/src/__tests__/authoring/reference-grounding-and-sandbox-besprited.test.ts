@@ -10,7 +10,7 @@ import sharp from "sharp";
 import WebSocket from "ws";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
 import { getPrompt } from "../../lib/art-prompt";
-import { prepareReferencePixels, prepareUploadedStyle } from "../../lib/art-reference";
+import { prepareReferencePixels } from "../../lib/art-reference";
 import {
   mintBespritedWidgetWsTicket,
   readOwnedBespritedWidgetGrant,
@@ -168,7 +168,9 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
     const propRef = await prepareReferencePixels(grounded[0].bytes, "prop", {
       isPixelSprite: grounded[0].isPixelSprite,
     });
-    const styleRef = await prepareUploadedStyle(grounded[1].bytes);
+    const styleRef = await prepareReferencePixels(grounded[1].bytes, "style", {
+      isPixelSprite: grounded[1].isPixelSprite,
+    });
     const propDecoded = await sharp(
       Buffer.from(propRef.url.split(",")[1], "base64")
     ).metadata();
@@ -189,9 +191,12 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       },
       [propRef, styleRef]
     );
-    expect(comfyGraph.positive.inputs.text).toContain(
+    expect(comfyGraph.positive.class_type).toBe("TextEncodeQwenImageEditPlus");
+    expect(comfyGraph.positive.inputs.prompt).toContain(
       "Use the first image as the prop reference. Use the second image as the style reference."
     );
+    expect(comfyGraph.positive.inputs.image1).toEqual(["ref0", 0]);
+    expect(comfyGraph.positive.inputs.image2).toEqual(["ref1", 0]);
     expect(comfyGraph.ref0.inputs.value).toBe(propRef.url);
     expect(comfyGraph.ref1.inputs.value).toBe(styleRef.url);
 

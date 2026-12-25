@@ -53,6 +53,21 @@ try {
         if (story.title.startsWith("Unity/")) {
           await page.locator('[data-native-ready="true"]').waitFor({timeout:120000});
         }
+        if (story.id === "unity-battlefield--seven-on-seven-with-weapons-and-statuses") {
+          const clipped = await page.evaluate(() => {
+            window.__spellsourceUnityInstance.SendMessage("UnityWebComponentBridge", "ExecuteBridgeCommandJson", '{"action":"get_battlefield_bounds"}');
+            const raw = window.__lastUnityWebComponentBridgeEvent;
+            const res = typeof raw === "string" ? JSON.parse(raw) : raw;
+            const canvas = document.querySelector("canvas");
+            if (!res?.ok || !Array.isArray(res.uiTargets) || !canvas) return ["Missing battlefield bounds"];
+            const {width, height} = canvas;
+            return res.uiTargets
+              .filter(b => b.parentName === "Board" || b.parentName === "HandFace")
+              .filter(b => !(b.xMin < b.xMax && b.yMin < b.yMax && b.xMin * width >= -0.5 && b.yMin * height >= -0.5 && b.xMax * width <= width + 0.5 && b.yMax * height <= height + 0.5))
+              .map(b => `Clipped ${b.parentName} ${b.name} (${Math.round(b.xMin*width)}..${Math.round(b.xMax*width)} x ${Math.round(b.yMin*height)}..${Math.round(b.yMax*height)} in ${width}x${height})`);
+          });
+          problems.push(...clipped);
+        }
         if (story.id === "unity-hand--pixel-grid") {
           const menuCovered=await page.evaluate(()=>{
             window.__spellsourceUnityInstance.SendMessage("UnityWebComponentBridge","ExecuteBridgeCommandJson",'{"action":"get_ui_targets"}');

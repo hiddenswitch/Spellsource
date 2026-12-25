@@ -1410,6 +1410,19 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       expect(JSON.parse(fetchReview.mock.calls[1][1].body)).toMatchObject({action: "apply", revision: "original", proposal: "batch"});
       expect(saved).toHaveBeenCalledWith({id: "updated"});
       expect(mockAppend).not.toHaveBeenCalled();
+
+      // Simulate a page reload / pod restart after the revision advanced to "updated":
+      // the historical proposal bound to baseRevisionId "original" must stay dismissed.
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      fetchReview.mockResolvedValueOnce({ok: true, json: async () => ({review: null})});
+      await act(async () => root.render(
+        <ArtReviewProvider projectId="project" threadId="thread" revision="updated" onSaved={saved}>
+          <CurrentCards.Provider value={{owl: {cardDesc: {name: "Owl"}} as any}}>
+            <ArtworkApproval />
+          </CurrentCards.Provider>
+        </ArtReviewProvider>));
+      expect(container.querySelector('[data-testid="artwork-approval-review"]')).toBeNull();
     } finally {
       global.fetch = original;
       mockAuiStateOverride = null;

@@ -16,7 +16,7 @@ import {
   type ComfyNodeInfo,
   type ComfyOutput,
 } from "../../lib/comfy-graph";
-import { getPrompt } from "../../lib/art-prompt";
+import flux3Workflow from "../../lib/flux3-workflow.json";
 import { formatComfyReferenceDataUrl } from "../../lib/art-reference";
 import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
 import { followComfy, readComfyImage, submitComfyGraph, waitForComfy, WORKSHOP_ART_TIMEOUT_MS, type ComfyRequestOptions } from "../comfy-client";
@@ -25,35 +25,47 @@ import { resolveSpellsourceSkillsDir } from "../mastra/skills-catalog";
 const GRAPH_BYTES = 256 * 1024;
 
 const WORKFLOWS = {
-  "flux3-pixel": {
-    about: "Spellsource pixel-art sprites with FLUX.3 Klein and the pixel-art LoRA, finished by PixelArtFixSprite.",
-    outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
-  },
   "krea2-pixel": {
-    about: "Krea 2 pixel art with the krea2-s8-c512-cv2 LoRA at 512×512 and native 8× sprite extraction.",
+    about: "Main Spellsource pixel-art sprite workflow (t2i): Krea 2 Turbo with krea2-sprites-s8-fit (step 35761) at 544×544 (68×68 cells at 8× scale, centering a 64×64 sprite with a 2-cell border margin) and native 8× sprite extraction.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+    requiredImages: [] as string[],
+  },
+  "krea2-pixel-ref": {
+    about: "Main Spellsource reference-conditioned sprite workflow (ref+t2i): Krea 2 Turbo with krea2-sprites-s8-fit (step 35761) at 544×544 and TextEncodeQwenImageEditPlus (no VAE). Supply the reference picture as images.ref0 (and optional images.ref1 / images.ref2).",
+    outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+    requiredImages: ["ref0"] as string[],
+  },
+  "flux3-pixel": {
+    about: "Alternative pixel-art sprites with FLUX.3 Klein and the pixel-art LoRA, finished by PixelArtFixSprite.",
+    outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+    requiredImages: [] as string[],
   },
   "moss_image-s16-c1024": {
     about: "MOSS Image Base with its 16× sprite LoRA at 1024×1024.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+    requiredImages: [] as string[],
   },
   "fibo2-s16-c1024": {
     about: "Fibo 2 Dev with its 16× sprite LoRA at 1024×1024.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
+    requiredImages: [] as string[],
   },
   "ideogram-4": {
     about: "Concept art from a JSON caption you write, with exact layout, palette and lettering.",
     outputs: [{ kind: "concept_art", node: "image", slot: 0 }],
+    requiredImages: [] as string[],
   },
   "ideogram-4.6": {
     about: "Concept art from plain language. The model writes its own caption.",
     outputs: [{ kind: "concept_art", node: "image", slot: 0 }, { kind: "text", node: "caption", slot: 0 }],
+    requiredImages: [] as string[],
   },
   "ideogram-4.6-edit": {
     about: "Changes one picture from plain language and keeps the rest. Supply the picture as images.source.",
     outputs: [{ kind: "concept_art", node: "result", slot: 0 }, { kind: "text", node: "caption", slot: 0 }],
+    requiredImages: ["source"] as string[],
   },
-} as const satisfies Record<string, { about: string; outputs: ComfyOutput[] }>;
+} as const satisfies Record<string, { about: string; outputs: ComfyOutput[]; requiredImages: string[] }>;
 type WorkflowName = keyof typeof WORKFLOWS;
 const workflowNames = Object.keys(WORKFLOWS) as [WorkflowName, ...WorkflowName[]];
 
@@ -87,9 +99,14 @@ function starterWorkflow(name: WorkflowName): ComfyGraph {
     const file = path.join(resolveSpellsourceSkillsDir(), "author-comfyui-workflows", "references", "workflows", name + ".json");
     return JSON.parse(fs.readFileSync(file, "utf8"));
   }
-  const graph = getPrompt({ positiveText: "Spellsource pixel art character sprite illustration of a brass owl librarian.", negativeText: "", seed: 42 });
-  for (const id of ["hash", "uris", "save", "report"]) delete graph[id];
-  return graph as ComfyGraph;
+  const graph: ComfyGraph = JSON.parse(JSON.stringify(flux3Workflow));
+  graph.positive.inputs.text = "Spellsource pixel art character sprite illustration of a brass owl librarian. The sprite stands alone on a flat fuchsia background with empty space on every side.";
+  graph.sampler.inputs.seed = 42;
+  graph.sampler.inputs.positive = ["positive", 0];
+  graph.sampler.inputs.negative = ["zero", 0];
+  graph.native.inputs.background_hex = "#ff00ff";
+  for (const id of ["ref0", "ref1", "references", "hash", "uris", "save", "report"]) delete graph[id];
+  return graph;
 }
 
 const MODEL_INPUTS = { diffusion_models: ["UNETLoader", "unet_name"], text_encoders: ["CLIPLoader", "clip_name"],
@@ -119,7 +136,7 @@ export function inspectComfy(catalogue: ComfyCatalogue, raw: z.input<typeof insp
   const result: Record<string, unknown> = {};
   if (workflow) {
     const graph = starterWorkflow(workflow);
-    const missing = checkGraph(graph, catalogue, workflow === "ideogram-4.6-edit" ? ["source"] : [], [...WORKFLOWS[workflow].outputs]);
+    const missing = checkGraph(graph, catalogue, [...WORKFLOWS[workflow].requiredImages], [...WORKFLOWS[workflow].outputs]);
     Object.assign(result, { workflow: graph, outputs: WORKFLOWS[workflow].outputs, ...(missing.length ? { unavailable: missing } : {}) });
   }
   if (query) {

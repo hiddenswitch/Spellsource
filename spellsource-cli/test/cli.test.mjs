@@ -346,3 +346,65 @@ test("only the sidecar attaches the delegated bearer to the configured GraphQL o
         /Unknown operation/,
     );
 });
+
+test("Keycloak array audience claims and scoped exchanges work, while invalid scopes and audiences fail", async () => {
+    const run = await openTurn({
+        ...options,
+        verify: async (t) => ({ ...(await options.verify(t)), aud: ["account", "spellsource-workshop"] }),
+    });
+    assert.deepEqual(await run({ command: "login", input: {} }), { authorized: true, projectId });
+    await assert.rejects(
+        openTurn({
+            ...options,
+            verify: async (t) => ({ ...(await options.verify(t)), aud: ["account", "other"] }),
+        }),
+        /Invalid delegation/,
+    );
+    let requestedScope;
+    const readOnlyToken = await exchange(
+        config,
+        "test-session",
+        async (_cfg, _grant, params) => {
+            requestedScope = params.scope;
+            return {
+                access_token: "test-readonly",
+                token_type: "Bearer",
+                issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            };
+        },
+        { scope: "cards:read" },
+    );
+    assert.equal(readOnlyToken, "test-readonly");
+    assert.equal(requestedScope, "cards:read");
+    await assert.rejects(
+        exchange(config, "test-session", undefined, { scope: "cards:read admin" }),
+        /Invalid delegation scope/,
+    );
+});
+
+test("after a lost write acknowledgement, cards list observes the committed revision without allowing replay", async () => {
+    let head = base;
+    let writes = 0;
+    const run = await openTurn({
+        ...options,
+        bind: (args) => ({
+            ...options.bind(args),
+            read: async () => ({ project: { id: projectId, headRevisionId: head, head: { cardsMap: {} } } }),
+            validateAndCommit: async () => {
+                writes++;
+                head = "committed-rev";
+                throw Error("Socket closed before response");
+            },
+        }),
+    });
+    assert.deepEqual(await run({ command: "cards list", input: {} }), { base, cards: {} });
+    const applyReq = {
+        command: "cards apply",
+        input: { base, summary: "update", cards: [{ cardKey: "card_1", cardDesc: { type: "MINION" } }] },
+    };
+    await assert.rejects(run(applyReq), /Socket closed/);
+    // Runner recovers by reading current head revision, then still cannot replay apply in the same turn.
+    assert.deepEqual(await run({ command: "cards list", input: {} }), { base: "committed-rev", cards: {} });
+    assert.match((await run({ ...applyReq, input: { ...applyReq.input, base: "committed-rev" } })).error, /revision/);
+    assert.equal(writes, 1);
+});

@@ -78,24 +78,6 @@ export async function prepareReference(
   return prepareReferencePixels(body, role, { isPixelSprite: true });
 }
 
-export async function prepareUploadedStyle(body: Buffer): Promise<ArtReference> {
-  const meta = await sharp(body, { limitInputPixels: 16_777_216 }).metadata();
-  const isNativeSprite =
-    Boolean(meta.width && meta.height) &&
-    meta.width! <= AUTO_SPRITE_UPSCALE_MAX_DIMENSION &&
-    meta.height! <= AUTO_SPRITE_UPSCALE_MAX_DIMENSION;
-  if (isNativeSprite) {
-    return prepareReferencePixels(body, "style", { isPixelSprite: true });
-  }
-  const url = await formatComfyReferenceDataUrl(body, {
-    sprite: false,
-    matteRole: "style",
-    maxReferenceDimension: 1024,
-    autoOrient: true,
-  });
-  return { role: "style", url };
-}
-
 export async function prepareReferencePixels(
   body: Buffer,
   role: ArtReference["role"],

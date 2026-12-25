@@ -38,6 +38,7 @@ const DENIED_NODES = new Set(["Painter", "GLSLShader", "StringFormat", "TorchCom
 
 const PIXEL_FIXERS = new Set(["PixelArtFixSprite", "PixelArtSnapAndKeySprite"]);
 const pixelAdapters = new Map([
+  ["krea2-sprites-s8-fit-global_step35761.safetensors", { modelUri: "models:/krea2-sprites-s8-fit/44", scale: 8 }],
   ["krea2-s8-c512-cv2.safetensors", { modelUri: "models:/krea2-s8-c512-cv2/108", scale: 8 }],
   ["moss_image-s16-c1024.safetensors", { modelUri: "models:/moss_image-s16-c1024/42", scale: 16 }],
   ["fibo2-s16-c1024.safetensors", { modelUri: "models:/fibo2-s16-c1024/2", scale: 16 }],

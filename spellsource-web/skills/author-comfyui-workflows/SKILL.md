@@ -1,7 +1,7 @@
 ---
 name: author-comfyui-workflows
 description: >-
-  Generate sprites with MOSS Image or Fibo 2, or Krea 2 pixel art with the krea2-s8-c512-cv2 LoRA. Make concept art with Ideogram 4 and 4.6, edit pictures, turn a concept into a pixel-art sprite, and
+  Generate sprites with Krea 2 (krea2-pixel for t2i and krea2-pixel-ref for ref+t2i using the promoted krea2-sprites-s8-fit step 35761 LoRA), FLUX.3, MOSS Image, or Fibo 2. Make concept art with Ideogram 4 and 4.6, edit pictures, turn a concept into a pixel-art sprite, and
   write custom ComfyUI graphs with the exact nodes and models installed. Activate when the designer asks
   for concept art, a painted or photographic reference, lettering in a picture, a picture edit, or an
   image pipeline the sprite tools do not offer.
@@ -15,8 +15,9 @@ description: >-
 
 | Need | Workflow | Prompt |
 | --- | --- | --- |
-| A sprite in the game's style | `flux3-pixel` | One paragraph of plain description |
-| Krea 2 sprites | `krea2-pixel` | Describe a 64×64 sprite drawn at 8× on a flat, contrasting background |
+| Main Spellsource sprites (`t2i`) | `krea2-pixel` | Describe a 64×64 sprite drawn at 8× on a flat, contrasting background |
+| Main Spellsource sprites with a reference image (`ref+t2i`) | `krea2-pixel-ref` | Describe the sprite and how to use `images.ref0` (encoded via `TextEncodeQwenImageEditPlus`) |
+| Alternative FLUX.3 sprites | `flux3-pixel` | One paragraph of plain description |
 | MOSS Image sprites | `moss_image-s16-c1024` | Describe a 64×64 sprite at 16× scale |
 | Fibo 2 sprites | `fibo2-s16-c1024` | Describe a 64×64 sprite at 16× scale |
 | Concept art with a set layout, exact colors or lettering | `ideogram-4` | A JSON caption you write |
@@ -45,7 +46,7 @@ description: >-
 Generated pixel art is only approximately on a grid. `PixelArtFixSprite` measures the grid, reduces each 8x8 block to one pixel, removes the flat background and cleans the palette.
 
 - Return pixel art as `{"kind": "pixel_art", "node": "native", "slot": 0}`, where the node is a `PixelArtFixSprite`.
-- The canvas is eight times the sprite: 512x512 for 64x64, 1024x1024 for 128x128. Both sides must be multiples of 16.
+- The canvas is eight times the sprite: 544x544 for Krea 2 (68x68 cells at 8x scale, centering a 64x64 sprite with a 2-cell border margin), 512x512 for FLUX.3 64x64, 1024x1024 for 128x128. Both sides must be multiples of 16.
 - For a sprite with a transparent background, use `background_source: "border"`. Name one flat background color in the prompt and put its hex in `background_hex`. The usual pairs are fuchsia `#ff00ff` and, for pink or purple subjects, highlighter green `#aaff00`.
 - For a full scene, use `background_source: "none"`.
 - For a 2:1 dimetric sprite, use `projection: "iso_2to1"`.
@@ -57,16 +58,20 @@ Generated pixel art is only approximately on a grid. `PixelArtFixSprite` measure
 
 1. Make the concept with `ideogram-4.6` or `ideogram-4`. Ask for one subject, a clear silhouette and a plain background.
 2. Show it and agree on the direction if the designer asked for options.
-3. Take the `flux3-pixel` graph. Pass the concept URL in `images`, then attach it with `ReferenceMultiLatent` on both the positive and negative conditioning.
+3. Take the `krea2-pixel-ref` graph (or call `generate_card_art_variations` with `referenceUrl`). Pass the concept URL in `images.ref0`; `TextEncodeQwenImageEditPlus` encodes the reference image alongside the prompt for Krea 2 without needing a VAE latent override.
 4. Ask for a new sprite of the subject in the first image. Name the few shapes and colors that must survive at 64x64.
 
 ## MOSS Image and Fibo 2
 
 Use the requested starter with `inspect_comfy`. Edit `positive.inputs.text`, preserving the sprite scale, a flat contrasting background, and colored edges without a solid black outline. Change `sample.inputs.seed` for MOSS or `noise.inputs.noise_seed` for Fibo. Keep the supplied LoRA at strength 1, 1024×1024 dimensions and the model’s own sampling settings. Return the 64×64 sprite from `native` slot 0 as `pixel_art`.
 
-## Krea 2
+## Krea 2 (`t2i` and `ref+t2i`)
 
-When asked for Krea 2, use `inspect_comfy` with workflow `krea2-pixel`. Keep the model connected through `krea2-s8-c512-cv2.safetensors` at strength 1.0. Edit `positive.inputs.text` and `sample.inputs.seed`. Use Krea 2 Turbo at 512×512 with eight Euler steps and CFG 1. Use colored edges and avoid a solid black outline. Return the native sprite from `native` slot 0.
+Krea 2 Turbo with `krea2-sprites-s8-fit-global_step35761.safetensors` (`models:/krea2-sprites-s8-fit/44`) is the main Spellsource sprite generator, defaulting to **544×544** (68×68 cells at 8× scale, centering a 64×64 sprite with a 2-cell border margin) for both `t2i` and `ref+t2i`:
+
+- **`t2i` (`krea2-pixel`)**: Use `inspect_comfy` with workflow `krea2-pixel` (or call `generate_card_art_variations` with no reference). Uses `CLIPTextEncode` (`qwen3vl_4b_bf16.safetensors`, type `krea2`) at 544×544 with 8 Euler steps, `simple` scheduler, and CFG 1.
+- **`ref+t2i` (`krea2-pixel-ref`)**: Use `inspect_comfy` with workflow `krea2-pixel-ref` (or call `generate_card_art_variations` with an explicit `referenceBadge`, `referenceUrl`, or `autoGroundReference: true`). Encodes up to three reference images (`image1`, `image2`, `image3`) through `TextEncodeQwenImageEditPlus` (omitting `vae` so reference images condition via Qwen3-VL vision tokens) at 544×544 with `ConditioningZeroOut` on the negative branch.
+- Keep `krea2-sprites-s8-fit-global_step35761.safetensors` at strength 1.0, use colored edges without a solid black outline, and return the native sprite from `native` slot 0 as `pixel_art`.
 
 ## Ideogram 4.6
 

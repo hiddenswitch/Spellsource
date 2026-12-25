@@ -1507,6 +1507,26 @@ public enum Attribute {
 	 */
 	HERALD_COUNT,
 	/**
+	 * Marks a card in hand as Temporary: discarded at the end of its owner's turn.
+	 */
+	TEMPORARY,
+	/**
+	 * Spendable Death Knight Corpse counter stored on a {@link net.demilich.metastone.game.Player}.
+	 */
+	CORPSES,
+	/**
+	 * Tracks total Death Knight Corpses spent this game on a {@link net.demilich.metastone.game.Player}.
+	 */
+	CORPSES_SPENT,
+	/**
+	 * Marks a minion (such as Risen tokens) that does not generate a Corpse when it dies.
+	 */
+	DOES_NOT_LEAVE_CORPSE,
+	/**
+	 * Marks a card with the Shatter keyword (Across the Timeways / Cataclysm mechanic).
+	 */
+	SHATTER,
+	/**
 	 * Marks a card with the Fabled keyword (Across the Timeways mechanic), which shuffles associated Fabled tokens into
 	 * the deck at the start of the game.
 	 */

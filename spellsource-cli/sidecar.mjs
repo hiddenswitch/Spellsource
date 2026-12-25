@@ -8,17 +8,20 @@ import commands from "./commands.json" with { type: "json" };
 export async function bindTurn({ access, user, projectId, verify, bind, signal }) {
     signal.throwIfAborted();
     const claims = await verify(access);
+    const hasWorkshopAudience =
+        claims?.aud === "spellsource-workshop" ||
+        (Array.isArray(claims?.aud) && claims.aud.includes("spellsource-workshop"));
     if (
         !user ||
         !projectId ||
-        claims.sub !== user ||
-        claims.aud !== "spellsource-workshop" ||
+        claims?.sub !== user ||
+        !hasWorkshopAudience ||
         !Number.isFinite(claims.exp) ||
         claims.exp * 1000 <= Date.now()
     )
         throw Error("Invalid delegation");
     signal.throwIfAborted();
-    const scopes = new Set(String(claims.scope).split(" "));
+    const scopes = new Set(typeof claims.scope === "string" ? claims.scope.trim().split(/\s+/).filter(Boolean) : []);
     const session = bind({ access, projectId, user, signal });
     let base,
         submitted = false;
@@ -32,6 +35,7 @@ export async function bindTurn({ access, user, projectId, verify, bind, signal }
         if (command === "login") return { authorized: true, projectId };
         if (command === "cards list") {
             const { project } = await session.read(commands[command].document, { projectId });
+            if (signal.aborted || Date.now() >= claims.exp * 1000) return { error: "Turn expired" };
             if (!project || project.id !== projectId || !project.headRevisionId)
                 return { error: "Project unavailable" };
             base = project.headRevisionId;

@@ -401,7 +401,10 @@ export function ensureUnityBrowserGuardsInstalled(): void {
   }
 }
 
+let unityLifecycleQueue: Promise<void> = Promise.resolve();
+
 export function resetUnityBrowserGuardsStateForTesting(): void {
+  unityLifecycleQueue = Promise.resolve();
   unityRuntimeGuardState.mounted = false;
   unityRuntimeGuardState.isEmbedded = false;
   unityRuntimeGuardState.liveMatch = false;
@@ -821,6 +824,19 @@ export const SpellsourceWebGLCanvas = forwardRef<
     }
 
     const descriptor = new AbortController();
+    let bootPromise: Promise<{ Quit: () => Promise<void> }> | undefined;
+    let quitPromise: Promise<void> | undefined;
+    const quitOnce = (target?: { Quit?: () => Promise<void> }): Promise<void> => {
+      if (!target?.Quit) return Promise.resolve();
+      if (!quitPromise) {
+        try {
+          quitPromise = Promise.resolve(target.Quit()).catch(() => undefined);
+        } catch {
+          quitPromise = Promise.resolve();
+        }
+      }
+      return quitPromise;
+    };
     (async () => {
       const build = await resolveSpellsourceUnityBuild(descriptor.signal, buildId, unavailableErrorMessage);
       if (cancelled) return;
@@ -832,6 +848,10 @@ export const SpellsourceWebGLCanvas = forwardRef<
       }
       setStatus("Downloading");
       onProgressRef.current?.(0, "Downloading");
+      // Serialize WebGL player lifecycle so a second WASM heap never allocates
+      // while a previous instance is still booting or tearing down.
+      await unityLifecycleQueue;
+      if (cancelled) return;
       unityRuntimeGuardState.bootDepth += 1;
       let rawInstance: { Quit: () => Promise<void> } | undefined;
       try {
@@ -839,7 +859,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
         if (cancelled) return;
         if (!window.createUnityInstance) throw new Error("Unity loader did not register createUnityInstance");
 
-        rawInstance = await window.createUnityInstance(
+        bootPromise = window.createUnityInstance(
           canvas,
           {
             arguments: [],
@@ -888,13 +908,14 @@ export const SpellsourceWebGLCanvas = forwardRef<
             onProgressRef.current?.(p, nextStatus);
           }
         );
+        rawInstance = await bootPromise;
       } finally {
         unityRuntimeGuardState.bootDepth = Math.max(0, unityRuntimeGuardState.bootDepth - 1);
       }
       if (!rawInstance) return;
 
       if (cancelled) {
-        await rawInstance.Quit();
+        await quitOnce(rawInstance);
         return;
       }
 
@@ -952,7 +973,22 @@ export const SpellsourceWebGLCanvas = forwardRef<
       }
       window.removeEventListener("spellsource-session", onSession);
       canvas.removeEventListener("webglcontextlost", onContextLost);
-      instance?.Quit?.().catch(() => undefined);
+      const pendingBoot = bootPromise;
+      const activeInstance = instance;
+      const immediateQuit = activeInstance ? quitOnce(activeInstance) : undefined;
+      const teardown = async () => {
+        if (immediateQuit) {
+          await immediateQuit;
+        } else if (pendingBoot) {
+          const target = await pendingBoot.catch(() => undefined);
+          await quitOnce(target);
+        }
+        if (!canvas.isConnected) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      };
+      unityLifecycleQueue = unityLifecycleQueue.then(teardown, teardown);
     };
   }, [bridge, buildId, isFullscreen, unavailableErrorMessage]);
 
@@ -1234,9 +1270,10 @@ export const BattlefieldAuthoring = forwardRef<
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
+  const initialModeRef = useRef<UnityAuthoringMode>(isLive ? "live_match" : "board_preview");
   const bridge = useMemo(
-    () => controller ?? new UnityBridgeController(isLive ? "live_match" : "board_preview"),
-    [controller, isLive]
+    () => controller ?? new UnityBridgeController(initialModeRef.current),
+    [controller]
   );
   const [instance, setInstance] = useState<SpellsourceUnityInstance>();
   const [connectionError, setConnectionError] = useState("");
@@ -1260,7 +1297,9 @@ export const BattlefieldAuthoring = forwardRef<
 
   // The seat stays connected while the designer edits. Send only visuals
   // after login, never a replacement card definition or a simulated game state.
-  const primed = useMemo(() => new Set<string>(), [instance, matchId, resumeAttempt]);
+  // Keep primed hashes scoped to the Unity instance so reconnects and match
+  // switches do not re-upload and re-decode the same PNGs into RuntimeCardArtCache.
+  const primed = useMemo(() => new Set<string>(), [instance]);
   const [readySeat, setReadySeat] = useState<string>();
   useEffect(() => {
     if (!instance || !isLive || !matchId || readySeat !== matchId || !liveCards) return;

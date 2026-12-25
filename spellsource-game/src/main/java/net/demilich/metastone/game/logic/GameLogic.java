@@ -2797,6 +2797,11 @@ EntityReference potentialTargets) {
 		if (player.getHero().hasAttribute(attribute)) {
 			total *= player.getHero().getAttributeValue(attribute);
 		}
+		for (Entity weapon : player.getWeaponZone()) {
+			if (weapon.hasAttribute(attribute)) {
+				total *= weapon.getAttributeValue(attribute);
+			}
+		}
 		for (Entity minion : player.getMinions()) {
 			if (minion.hasAttribute(attribute)) {
 				total *= minion.getAttributeValue(attribute);

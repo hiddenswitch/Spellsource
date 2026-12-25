@@ -144,10 +144,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "brief": {"type": "string"},
-                "model": {"type": "string", "default": "qwen2_1_rgba"},
+                "model": {"type": "string", "default": "krea2_rgb"},
                 "artist_style": {"type": "string", "default": "spellsource"},
-                "art_width": {"type": "integer", "default": 80},
-                "art_height": {"type": "integer", "default": 80},
+                "art_width": {"type": "integer", "default": 68},
+                "art_height": {"type": "integer", "default": 68},
                 "scale": {"type": "integer", "default": 8},
                 "projection": {"type": "string", "default": "three-quarter front-right"},
                 "subject_hexes": {"type": "array", "items": {"type": "string"}},

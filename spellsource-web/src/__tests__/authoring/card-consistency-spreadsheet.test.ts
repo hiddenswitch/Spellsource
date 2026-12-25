@@ -6,11 +6,13 @@ import {
   buildBatchApplyPatches,
   buildBatchRevertPatches,
   countRowsNeedingLlmRecode,
+  lintCardDescriptionAlignment,
   stageSpreadsheetRowEdit,
   mergeCardEdits,
   validateAndNormalizeCardDesc,
   type StagedSpreadsheetEditMap,
 } from "../../lib/card-consistency";
+import { extractLifecycleHooks } from "../../server/authoring/core/script-authoring";
 
 describe("Keyword-to-CardDesc consistency & spreadsheet dirty-row staging", () => {
   test("syncs Opener -> battlecry + BATTLECRY: true, unwraps Aftermath -> deathrattle + DEATHRATTLES: true, and syncs Guard/Dash/Drain", () => {
@@ -228,5 +230,65 @@ describe("Keyword-to-CardDesc consistency & spreadsheet dirty-row staging", () =
     } finally {
       global.fetch = originalFetch;
     }
+  });
+
+  test("lintCardDescriptionAlignment detects NullSpell stubs, missing keyword attributes, and Battlecry/Deathrattle mismatches", () => {
+    const nullSpellFindings = lintCardDescriptionAlignment("spell_stub", {
+      name: "Stub Blast",
+      type: "SPELL",
+      baseManaCost: 2,
+      description: "Deal 3 damage.",
+      spell: { class: "NullSpell" },
+    });
+    expect(nullSpellFindings.some((f) => f.code === "NULL_SPELL_STUB")).toBe(true);
+
+    const kwFindings = lintCardDescriptionAlignment("minion_kw_missing", {
+      name: "Keyword Sentinel",
+      type: "MINION",
+      baseManaCost: 5,
+      baseAttack: 4,
+      baseHp: 5,
+      description: "Taunt, Elusive, Rush. Divine Shield, Lifesteal, Reborn.",
+    });
+    const kwMsgs = kwFindings.filter((f) => f.code === "MISSING_KEYWORD_ATTRIBUTE").map((f) => f.message);
+    expect(kwMsgs).toHaveLength(6);
+    expect(kwMsgs.join(" ")).toMatch(/TAUNT/);
+    expect(kwMsgs.join(" ")).toMatch(/UNTARGETABLE_BY_SPELLS/);
+    expect(kwMsgs.join(" ")).toMatch(/RUSH/);
+    expect(kwMsgs.join(" ")).toMatch(/DIVINE_SHIELD/);
+    expect(kwMsgs.join(" ")).toMatch(/LIFESTEAL/);
+    expect(kwMsgs.join(" ")).toMatch(/REBORN/);
+
+    // No false positives when keywords appear inside Opener/Battlecry effect text
+    const effectOnly = lintCardDescriptionAlignment("minion_granter", {
+      name: "Shield Granter",
+      type: "MINION",
+      baseManaCost: 3,
+      baseAttack: 2,
+      baseHp: 3,
+      description: "Guard. Opener: Give a friendly minion Taunt, Divine Shield, and Reborn.",
+      battlecry: { targetSelection: "FRIENDLY_MINIONS", spell: { class: "AddAttributeSpell", attribute: "TAUNT" } },
+      attributes: { TAUNT: true, BATTLECRY: true },
+    });
+    expect(effectOnly).toEqual([]);
+
+    // Mismatched Battlecry/Deathrattle declarations
+    const orphanFindings = lintCardDescriptionAlignment("minion_orphan", {
+      name: "Orphan Attrs",
+      type: "MINION",
+      baseManaCost: 2,
+      baseAttack: 2,
+      baseHp: 2,
+      description: "Vanilla minion.",
+      attributes: { BATTLECRY: true, DEATHRATTLES: true },
+    });
+    expect(orphanFindings.some((f) => f.code === "ORPHAN_BATTLECRY_ATTRIBUTE")).toBe(true);
+    expect(orphanFindings.some((f) => f.code === "ORPHAN_DEATHRATTLE_ATTRIBUTE")).toBe(true);
+  });
+
+  test("extractLifecycleHooks identifies GameLogicPlugin hooks from exported script entry points", () => {
+    expect(
+      extractLifecycleHooks(["onCast", "onTurnStart", "onMinionSummoned", "helperFn", "onAfterDamage"])
+    ).toEqual(["onTurnStart", "onMinionSummoned", "onAfterDamage"]);
   });
 });

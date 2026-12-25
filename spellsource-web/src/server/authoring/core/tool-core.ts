@@ -117,7 +117,6 @@ export interface SpellsourceToolCoreContext {
   accessToken?: string;
   authorizeArtwork?: (change: ArtworkChange) => Promise<boolean>;
   dimetricView?: boolean;
-  styleSheetReference?: string;
   attachedImageReference?: string;
   userSub: string;
   projectId: string;
@@ -416,20 +415,20 @@ export const artVariationsInputSchema = z.object({
   referenceBadge: z
     .string()
     .optional()
-    .describe("Optional prior badge like 'A2' to derive variations from"),
+    .describe("Optional prior badge like 'A2' to derive variations from via ref+t2i"),
   referenceUrl: z
     .string()
     .trim()
     .max(512)
     .optional()
     .describe(
-      "Optional reference image URL returned by search_reference_art (/art/<sha256>.png or private upload URL) to use as the model prop reference."
+      "Optional reference image URL returned by search_reference_art (/art/<sha256>.png or private upload URL) to use as the explicit ref+t2i reference."
     ),
   autoGroundReference: z
     .boolean()
     .optional()
     .describe(
-      "When true, automatically searches and retrieves visual reference art (real-world Wikimedia/Openverse prop reference + canonical Spellsource pixel-art style reference) and conditions the model on them."
+      "When true, automatically searches and retrieves visual reference art and conditions Krea 2 via explicit ref+t2i."
     ),
   groundingQuery: z
     .string()
@@ -783,7 +782,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "generate_card_art_variations",
     description:
-      "Generate pixel-art variations or edit an existing sprite by supplying its reference badge, a search_reference_art referenceUrl, or autoGroundReference: true for automatic visual reference retrieval and conditioning. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
+      "Generate pixel-art variations with the main Krea 2 sprite model (krea2-sprites-s8-fit step 35761) at 544x544 (68x68 cells at 8x scale, centering a 64x64 sprite with a 2-cell border margin). Uses normal t2i (CLIPTextEncode) when no reference is passed, and ref+t2i (TextEncodeQwenImageEditPlus) when an explicit reference is passed via referenceBadge, referenceUrl, or autoGroundReference: true. Returns badged cells (A1..An, B1..Bn) and preview PNG media.",
     zodSchema: artVariationsInputSchema,
     jsonSchema: buildJsonSchema(artVariationsInputSchema),
   },
@@ -1759,8 +1758,6 @@ export class SpellsourceToolCore {
     referenceArtHash?: string;
     privateProp?: Buffer;
     privatePropIsSprite?: boolean;
-    styleSheetArtHash?: string;
-    styleBytes?: Buffer;
     groundedReferences: GroundedReferenceItem[];
   }> {
     const mergedContext = await this.resolveMergedProjectGenerationContext(generationContext);
@@ -1797,17 +1794,6 @@ export class SpellsourceToolCore {
       }
     }
 
-    const uploadedStyle = this.ctx.attachedImageReference
-      ? Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64")
-      : undefined;
-    let styleSheetArtHash = uploadedStyle ? undefined : referenceHash(this.ctx.styleSheetReference);
-    const styleBytes =
-      uploadedStyle ??
-      (await privateArtBytes(
-        this.ctx,
-        proposals.find((p) => p.sha256 === styleSheetArtHash)?.artUrl
-      ));
-
     const groundedReferences: GroundedReferenceItem[] = [];
     if (
       !referenceArtHash &&
@@ -1830,8 +1816,6 @@ export class SpellsourceToolCore {
             privateProp = Buffer.from(bytes);
             privatePropIsSprite = item.isPixelSprite;
           }
-        } else if (!styleBytes && !styleSheetArtHash && item.source === "spellsource") {
-          styleSheetArtHash = item.sha256;
         }
       }
       if (!privateProp && !referenceArtHash && grounded[0]) {
@@ -1849,8 +1833,6 @@ export class SpellsourceToolCore {
       referenceArtHash,
       privateProp,
       privatePropIsSprite,
-      styleSheetArtHash,
-      styleBytes,
       groundedReferences,
     };
   }
@@ -1871,15 +1853,13 @@ export class SpellsourceToolCore {
     count: number,
     baseSeed: number,
     setCard?: Parameters<typeof submitArtPrompt>[1],
-    style?: Buffer,
-    privateSink?: Parameters<typeof submitArtPrompt>[3],
+    privateSink?: Parameters<typeof submitArtPrompt>[2],
     privateProp?: Buffer
   ) {
     if (count <= 1) {
       return submitArtPrompt(
         { ...baseReq, seed: String(baseSeed), batchSize: 1 },
         setCard,
-        style,
         privateSink,
         privateProp
       );
@@ -1933,7 +1913,6 @@ export class SpellsourceToolCore {
             },
           },
           undefined,
-          style,
           privateSink,
           privateProp
         );
@@ -1978,8 +1957,6 @@ export class SpellsourceToolCore {
         referenceArtHash,
         privateProp,
         privatePropIsSprite,
-        styleSheetArtHash,
-        styleBytes: style,
         groundedReferences,
       } = await this.resolveConditioningReferences(input, generationContext, view);
       let paletteColors: string[] = [];
@@ -1990,6 +1967,7 @@ export class SpellsourceToolCore {
         paletteColors = palette.colors;
       }
 
+      const hasReference = Boolean(referenceArtHash || privateProp);
       const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
         enhancedPrompt: string;
         verbatim: boolean;
@@ -1997,9 +1975,10 @@ export class SpellsourceToolCore {
         toolName: "art_lora_enhance_prompt",
         arguments: {
           brief: input.brief,
-          model: "flux3-pixel",
-          art_width: 64,
-          art_height: 64,
+          model: hasReference ? "krea2_edit_rgb" : "krea2_rgb",
+          art_width: 68,
+          art_height: 68,
+          scale: 8,
           view,
           background_mode: input.backgroundSource,
         },
@@ -2020,7 +1999,6 @@ export class SpellsourceToolCore {
           projection,
           referenceArtHash,
           privatePropIsSprite,
-          styleSheetArtHash,
           modelUri,
           projectId: this.ctx.projectId,
           userSub: this.ctx.userSub,
@@ -2032,7 +2010,6 @@ export class SpellsourceToolCore {
         input.batchSize,
         baseSeed,
         reusePending && cardKey ? { threadId: this.ctx.threadId, cardKey } : undefined,
-        style,
         (bytes) => storePrivateArt(this.ctx, bytes),
         privateProp
       );
@@ -2263,8 +2240,6 @@ export class SpellsourceToolCore {
           referenceArtHash,
           privateProp,
           privatePropIsSprite,
-          styleSheetArtHash,
-          styleBytes,
           groundedReferences,
         } = await this.resolveConditioningReferences(
           input,
@@ -2289,12 +2264,11 @@ export class SpellsourceToolCore {
           positiveText: brief, negativeText: "", seed: String(conceptBaseSeed), batchSize: 1,
           referenceArtHash,
           privatePropIsSprite,
-          styleSheetArtHash,
           backgroundSource: input.backgroundSource, modelUri: artModelUri,
           projection: input.view === "2:1 dimetric" ? "iso_2to1" : "orthogonal",
           projectId: this.ctx.projectId, userSub: this.ctx.userSub, timeoutMs: WORKSHOP_ART_TIMEOUT_MS,
           accessToken: this.ctx.accessToken, abortSignal: options?.abortSignal, onProgress: options?.onProgress,
-        }, input.batchSize, conceptBaseSeed, undefined, styleBytes, async bytes => {
+        }, input.batchSize, conceptBaseSeed, undefined, async bytes => {
           const {name} = await store.put("effect-concept.png", bytes);
           return {sha256: name.slice(0, 64), artUrl: uploadUrl(this.ctx.userSub, name)};
         }, privateProp);
@@ -5162,6 +5136,9 @@ export class SpellsourceToolCore {
       base64Payload: compiled.base64Payload,
       auxiliaryClassesBase64: compiled.auxiliaryClassesBase64 ?? {},
       exportedEntryPoints: compiled.exportedEntryPoints,
+      ...(compiled.lifecycleHooks && compiled.lifecycleHooks.length > 0
+        ? { lifecycleHooks: compiled.lifecycleHooks }
+        : {}),
       updatedAt: new Date().toISOString(),
     };
 

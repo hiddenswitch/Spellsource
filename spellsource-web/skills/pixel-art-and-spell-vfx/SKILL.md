@@ -1,9 +1,9 @@
 ---
 name: pixel-art-and-spell-vfx
 description: >-
-  Generate in-distribution -cv3 Spellsource pixel-art sprites via Flux3/Qwen LoRA diffusion, create or
+  Generate in-distribution -cv3 Spellsource pixel-art sprites via Krea 2 (`krea2-sprites-s8-fit` step 35761) in normal `t2i` or explicit `ref+t2i`, create or
   edit non-pixel-art concept studies via Ideogram 4 (T2I) and Ideogram 4.6 (ref + T2I edits), chain
-  referenceBadge and style-sheet conditioning, draw or refine pixel art in Besprited MCP following the
+  explicit `referenceBadge` / `referenceUrl` conditioning, draw or refine pixel art in Besprited MCP following the
   Dinky Diner / Derek Yu craft pipeline (full exterior + interior 1x1 line-art sketch -> jaggies &
   junctions -> region-bounded flat fills -> top-left form shading -> sel-out interior seams -> 8x + 1x
   sign-off), and author 10-FPS stepped ParticleHierarchySpec v1.0 spell VFX for live Unity WebGL preview.
@@ -30,7 +30,7 @@ For hand drawing, edits, or critique of an existing sprite in Besprited, read [r
 
 1. **Real-World & Corpus Grounding (`search_reference_art` / `autoGroundReference: true`)**:
    - For real-world creatures, costumes, weapons, props, or materials, call `search_reference_art({ query: "<concrete subject>", source: "auto", view })` or pass `autoGroundReference: true` on `generate_card_art_variations`.
-   - Retrieves open-licensed photo references plus canonical sprites from the Spellsource corpus to condition `ReferenceMultiLatent` (`ref0` prop + `ref1` style).
+   - Retrieves open-licensed photo references or canonical sprites from the Spellsource corpus to condition Krea 2 via `TextEncodeQwenImageEditPlus` (`ref+t2i`).
 2. **Non-Pixel-Art Concept Studies (`Ideogram 4` & `Ideogram 4.6` via `run_comfy_workflow`)**:
    - When a novel character, complex silhouette, prop interaction, or pose change benefits from an illustrated concept study first, activate `author-comfyui-workflows` and run:
      - `workflow: "ideogram-4"` — structured JSON T2I concept art with layout and lighting control.
@@ -42,8 +42,9 @@ For hand drawing, edits, or critique of an existing sprite in Besprited, read [r
 ## Stage 2: In-Distribution `-cv3` Pixel Generation
 
 When generating sprite variations (`generate_card_art_variations`) or set art (`generate_card_set_art`), follow [references/cv3-caption-guide.md](references/cv3-caption-guide.md):
+0. **`t2i` vs explicit `ref+t2i`**: Call `generate_card_art_variations` with no reference for normal `t2i` (`CLIPTextEncode` at `544x544`), or pass an explicit reference (`referenceBadge`, `referenceUrl`, or `autoGroundReference: true`) for `ref+t2i` (`TextEncodeQwenImageEditPlus` at `544x544`, no `vae`). Implicit style sheets and chat attachments are not used.
 1. **Zero Body Hex Spam**: Describe material colors in natural English (`seafoam-teal`, `warm honey-gold`, `deep plum-indigo`, `bright scarlet`); only the exterior outline hex `1-pixel #21215c deep indigo outline` is allowed.
-2. **Spellsource Craft**: Stocky 2.5–3-head proportions, pupil-less `1x2` dark vertical eye bars, flat 3-step top-left cel shading, hard binary alpha, zero anti-aliasing, ASCII `x` dimensions (`64x64-pixel sprite, drawn 512x512 px at 8x scale`), and `view: "front-facing"` (portraits) or `"2:1 dimetric"` (battlefield).
+2. **Spellsource Craft**: Stocky 2.5–3-head proportions, pupil-less `1x2` dark vertical eye bars, flat 3-step top-left cel shading, hard binary alpha, zero anti-aliasing, ASCII `x` dimensions (`64x64-pixel sprite, drawn 544x544 px at 8x scale` — 68x68 cells with a 2-cell border margin), and `view: "front-facing"` (portraits) or `"2:1 dimetric"` (battlefield).
 3. **Parallel Kueue Dispatch**: Use `batchSize > 1` on `generate_card_art_variations` or `generate_card_set_art` so Kueue fans out GPU jobs in parallel instead of serializing single calls.
 4. **Assignment**: Propose or apply assignments via `upsert_cards` (`cards: [{ cardKey, assignBadgeOrArtHash: "A2" }]`); unconfirmed changes queue in the **Pending Changes** sidebar so the designer can publish individually or **Publish All**.
 
@@ -57,7 +58,7 @@ On your first Besprited call in a turn, Workshop opens and connects the live chr
 
 ### Fix Generated Art First — Don't Redraw Worse From Scratch
 - **Prefer fixing the generated `-cv3` sprite (default)**: Generated `-cv3` sprites already have strong pose, proportions, anatomy, and shading that usually beat a full scratch hand-redraw. Open the generated sprite (`besprited_open` with `source: "A1"`, `layerPreset: "derek_yu"`, `connectWidget: true`), **keep `"Generated base"` visible**, check `"Notes"` for human annotations first, inspect specific defects at `8x` and `1x` (jaggies, mushy `1x2` eyes, muddy props, stray pixels, harsh interior outlines, uneven boots), and paint **surgical `1x1` fixes directly on `"Generated base"` or thin local fix layers**. **Do not hide `"Generated base"` and hand-plot a whole character from scratch** unless the designer explicitly asks to draw from scratch.
-- **For major pose, camera-angle, or style changes** (e.g. turning 3/4 left, switching to a sharper angular style, or changing how a prop is held): **Generate a new `-cv3` candidate first** (via `generate_card_art_variations` with `referenceBadge`/`referenceUrl`, or `ideogram-4.6-edit` → `flux3-pixel`), then open the best generated candidate in Besprited to polish its pixels cleanly.
+- **For major pose, camera-angle, or style changes** (e.g. turning 3/4 left, switching to a sharper angular style, or changing how a prop is held): **Generate a new `-cv3` candidate first** (via `generate_card_art_variations` with `referenceBadge`/`referenceUrl`, or `ideogram-4.6-edit` → `krea2-pixel-ref`), then open the best generated candidate in Besprited to polish its pixels cleanly.
 - **Drawing from scratch (`besprited_create` or explicit scratch request)**: Follow the strict 5-pass craft order below and **never skip ahead to color before the monochrome line drawing reads cleanly**.
 
 ### Strict Craft Order (Dinky Diner + Derek Yu)

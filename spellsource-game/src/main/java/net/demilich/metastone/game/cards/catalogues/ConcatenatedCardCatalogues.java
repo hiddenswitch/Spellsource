@@ -3,9 +3,13 @@ package net.demilich.metastone.game.cards.catalogues;
 import com.hiddenswitch.spellsource.rpc.Spellsource;
 import net.demilich.metastone.game.cards.*;
 import net.demilich.metastone.game.decks.DeckFormat;
+import net.demilich.metastone.game.logic.GameLogicPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +28,30 @@ public final class ConcatenatedCardCatalogues implements CardCatalogue {
 
 	public ConcatenatedCardCatalogues(List<CardCatalogue> cardCatalogues) {
 		this.cardCatalogues = cardCatalogues;
+	}
+
+	@Override
+	public GameLogicPlugin[] gameLogicPlugins() {
+		boolean allDefault = true;
+		for (var cc : cardCatalogues) {
+			if (cc.gameLogicPlugins() != GameLogicPlugin.PLUGINS) {
+				allDefault = false;
+				break;
+			}
+		}
+		if (allDefault) {
+			return GameLogicPlugin.PLUGINS;
+		}
+		var seen = Collections.newSetFromMap(new IdentityHashMap<GameLogicPlugin, Boolean>());
+		var merged = new ArrayList<GameLogicPlugin>();
+		for (var cc : cardCatalogues) {
+			for (var plugin : cc.gameLogicPlugins()) {
+				if (plugin != null && seen.add(plugin)) {
+					merged.add(plugin);
+				}
+			}
+		}
+		return merged.toArray(GameLogicPlugin[]::new);
 	}
 
 	@Override

@@ -14,13 +14,19 @@ export async function deviceLogin(issuer, show, discover = oidc.discovery) {
 }
 
 const tokenType = "urn:ietf:params:oauth:token-type:access_token";
-export async function exchange(config, subject, grant = oidc.genericGrantRequest) {
+const allowedScopes = new Set(["cards:read", "cards:write"]);
+
+export async function exchange(config, subject, grant = oidc.genericGrantRequest, { scope = "cards:read cards:write" } = {}) {
+    const requested = String(scope).trim().split(/\s+/).filter(Boolean);
+    if (!requested.length || requested.some((s) => !allowedScopes.has(s))) {
+        throw Error("Invalid delegation scope");
+    }
     const result = await grant(config, "urn:ietf:params:oauth:grant-type:token-exchange", {
         subject_token: subject,
         subject_token_type: tokenType,
         requested_token_type: tokenType,
         audience: "spellsource-workshop",
-        scope: "cards:read cards:write",
+        scope: requested.join(" "),
     });
     if (
         !result.access_token ||

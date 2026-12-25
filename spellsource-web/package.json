@@ -1,6 +1,6 @@
 {
   "name": "spellsource-web",
-  "version": "0.10.94",
+  "version": "0.10.95",
   "description": "Spellsource Internet presence, including documentation, wiki and editor",
   "main": "index.js",
   "private": true,
@@ -12,7 +12,9 @@
     "test-workspace-files": "TEST_WORKSPACE_FILES_LIVE=1 jest --runInBand --runTestsByPath src/__tests__/authoring/workspace-files.live.test.ts",
     "test": "yarn playwright test",
     "test-unit": "jest",
-    "test-coverage": "jest --coverage --coverageProvider=v8 --collectCoverageFrom='src/server/authoring/core/**/*.ts' --collectCoverageFrom='src/server/mastra/**/*.ts' --collectCoverageFrom='src/server/mcp/**/*.ts' --collectCoverageFrom='src/pages/api/mcp.ts' --collectCoverageFrom='src/components/authoring/{UnityBridgeController,UnityAuthoringEmbed,AuthoringMultimediaCard,ConversationSwitcherBar}.{ts,tsx}'",
+    "test-coverage": "jest --coverage",
+    "test-coverage-authoring": "jest --coverage --coverageDirectory=coverage/authoring --collectCoverageFrom='src/server/authoring/**/*.{ts,tsx}' --collectCoverageFrom='src/server/mastra/**/*.ts' --collectCoverageFrom='src/server/mcp/**/*.ts' --collectCoverageFrom='src/pages/api/authoring/**/*.ts' --collectCoverageFrom='src/pages/authoring/**/*.{ts,tsx}' --collectCoverageFrom='src/components/authoring/**/*.{ts,tsx}' --collectCoverageFrom='src/components/webgl/**/*.{ts,tsx}' --collectCoverageFrom='!**/*.test.{ts,tsx}' --collectCoverageFrom='!**/*.d.ts'",
+    "test-coverage-collections": "jest --coverage --coverageDirectory=coverage/collections --collectCoverageFrom='src/components/collection/**/*.{ts,tsx}' --collectCoverageFrom='src/pages/collection.tsx' --collectCoverageFrom='src/pages/cards/**/*.{ts,tsx}' --collectCoverageFrom='src/lib/collection-*.ts' --collectCoverageFrom='src/lib/constructed-decks.ts' --collectCoverageFrom='!**/*.test.{ts,tsx}' --collectCoverageFrom='!**/*.d.ts'",
     "lint": "eslint --max-warnings=0 \"src/server/authoring/core/**/*.ts\" \"src/server/mastra/**/*.ts\" \"src/server/mcp/**/*.ts\" \"src/pages/api/mcp.ts\" \"src/pages/api/authoring/chat.ts\" \"src/components/authoring/**/*.{ts,tsx}\" \"src/pages/authoring/**/*.{ts,tsx}\" \"src/pages/privacy.tsx\" \"src/pages/dpa.tsx\" \"src/lib/seo.ts\" \"src/components/seo.tsx\"",
     "test-production": "yarn playwright test -c playwright.production.config.ts",
     "test-android": "yarn playwright test -c playwright.android.config.ts",

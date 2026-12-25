@@ -89,7 +89,6 @@ export default async function authoringChatHandler(
     threadId?: string;
     modelId?: string;
     dimetricView?: boolean;
-    styleSheetReference?: string;
     messages?: UIMessage[];
   }>(req);
 
@@ -229,7 +228,6 @@ export default async function authoringChatHandler(
       authorizeArtwork: change => authorizeArtwork(change),
       accessToken,
       dimetricView: body.dimetricView === true,
-      styleSheetReference: body.styleSheetReference,
       attachedImageReference: attachments.attachedImageReference,
       userSub,
       projectId,

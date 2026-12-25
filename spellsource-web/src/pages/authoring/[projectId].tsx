@@ -1095,7 +1095,6 @@ const AuthoringWorkspacePage: React.FC = () => {
                 tools={tools}
                 widget={widgetOpen ? <><button className={navigation.iconButton} aria-label="Close tool" onClick={()=>setWidgetOpen(false)}><FiX /></button>{widget}</> : null}
                 dimetricView={dimetric2to1View}
-                styleSheetReference={lockedStyleSheetHash.trim()}
                 prefillPrompt={chatPrefill}
                 onPrefillConsumed={() => setChatPrefill(null)}
                 onWebglCommands={(cmds) => {

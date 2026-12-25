@@ -184,6 +184,11 @@ public final class JvmBytecodeScriptBackend implements CardScriptBackend {
 		}
 
 		@Override
+		public Set<String> entryPointNames() {
+			return entryPoints.keySet();
+		}
+
+		@Override
 		public void invoke(
 				SpellHost host,
 				SpellBudget budget,

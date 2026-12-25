@@ -13,6 +13,12 @@ export interface CardConsistencyResult {
   valid: boolean;
 }
 
+export interface CardAlignmentFinding {
+  severity: "ERROR" | "WARNING";
+  code: string;
+  message: string;
+}
+
 interface KeywordRule {
   pattern: RegExp;
   attribute: string;
@@ -20,22 +26,264 @@ interface KeywordRule {
 }
 
 const KEYWORD_ATTRIBUTE_RULES: KeywordRule[] = [
-  { pattern: /\bGuard\b/i, attribute: "TAUNT", label: "Guard" },
-  { pattern: /\bDash\b/i, attribute: "RUSH", label: "Dash" },
-  { pattern: /\bCharge\b/i, attribute: "CHARGE", label: "Charge" },
-  { pattern: /\bDodge\b/i, attribute: "DIVINE_SHIELD", label: "Dodge" },
-  { pattern: /\bHidden\b/i, attribute: "STEALTH", label: "Hidden" },
-  { pattern: /\bDrain\b/i, attribute: "LIFESTEAL", label: "Drain" },
-  { pattern: /\bToxic\b/i, attribute: "POISONOUS", label: "Toxic" },
-  { pattern: /\b(?:Double Attack|Windfury)\b/i, attribute: "WINDFURY", label: "Double Attack" },
-  { pattern: /\bElusive\b/i, attribute: "UNTARGETABLE_BY_SPELLS", label: "Elusive" },
+  { pattern: /^(?:Guard|Taunt)$/i, attribute: "TAUNT", label: "Guard/Taunt" },
+  { pattern: /^Elusive$/i, attribute: "UNTARGETABLE_BY_SPELLS", label: "Elusive" },
+  { pattern: /^(?:Dash|Rush)$/i, attribute: "RUSH", label: "Dash/Rush" },
+  { pattern: /^(?:Dodge|Divine\s+Shield)$/i, attribute: "DIVINE_SHIELD", label: "Dodge/Divine Shield" },
+  { pattern: /^(?:Drain|Lifesteal)$/i, attribute: "LIFESTEAL", label: "Drain/Lifesteal" },
+  { pattern: /^Reborn$/i, attribute: "REBORN", label: "Reborn" },
+  { pattern: /^(?:Charge|Blitz)$/i, attribute: "CHARGE", label: "Charge" },
+  { pattern: /^(?:Hidden|Stealth)$/i, attribute: "STEALTH", label: "Hidden/Stealth" },
+  { pattern: /^(?:Toxic|Poisonous)$/i, attribute: "POISONOUS", label: "Toxic/Poisonous" },
+  { pattern: /^(?:Double\s+Attack|Windfury)$/i, attribute: "WINDFURY", label: "Double Attack/Windfury" },
 ];
+
+const OPENER_HEADER_RE = /(?:^|[\s.;!?\n])(?:Opener|Battlecry)\s*:/i;
+const AFTERMATH_HEADER_RE = /(?:^|[\s.;!?\n])(?:Aftermath|Deathrattle)\s*:/i;
+const EFFECT_HEADER_RE =
+  /\b(?:Opener|Battlecry|Aftermath|Deathrattle|Combo|Choose\s+One|Finale|Triggered|Whenever|After|Before|When|At\s+the|Inspire|Overkill|Frenzy|Outcast|Quickdraw|Spellburst|Honorable\s+Kill)\b/i;
+
+function stripMarkup(text: string): string {
+  return text
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\[\/?[a-zA-Z0-9=#_-]+\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Extracts standalone keyword rules declared directly on a card (e.g. "Guard, Elusive. Opener: ...")
+ * without false-positiving on effect text like "Opener: Give a friendly minion Guard."
+ */
+function extractDeclaredKeywords(description: string): KeywordRule[] {
+  const cleaned = stripMarkup(description);
+  if (!cleaned) return [];
+
+  const matched = new Map<string, KeywordRule>();
+  const sentences = cleaned.split(/[.!?\n;]+/);
+  for (const rawSentence of sentences) {
+    const sentence = rawSentence.trim();
+    if (!sentence) continue;
+    // Stop inspecting a sentence if it contains a colon or effect lead-in
+    if (sentence.includes(":") || EFFECT_HEADER_RE.test(sentence)) {
+      continue;
+    }
+    const tokens = sentence
+      .split(/\s*(?:,|\band\b)\s*/i)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) continue;
+
+    const sentenceMatches: KeywordRule[] = [];
+    let allTokensAreKeywords = true;
+    for (const token of tokens) {
+      const rule = KEYWORD_ATTRIBUTE_RULES.find((r) => r.pattern.test(token));
+      if (!rule) {
+        allTokensAreKeywords = false;
+        break;
+      }
+      sentenceMatches.push(rule);
+    }
+    if (allTokensAreKeywords) {
+      for (const rule of sentenceMatches) {
+        matched.set(rule.attribute, rule);
+      }
+    }
+  }
+  return Array.from(matched.values());
+}
+
+function isNullSpellObj(spell: unknown): boolean {
+  if (!spell || typeof spell !== "object" || Array.isArray(spell)) return false;
+  const cls = (spell as Record<string, unknown>).class;
+  return typeof cls === "string" && (cls === "NullSpell" || cls.endsWith(".NullSpell"));
+}
+
+function isTruthyAttribute(attributes: Record<string, unknown>, key: string): boolean {
+  const val = attributes[key];
+  return val === true || (typeof val === "number" && val !== 0);
+}
+
+/**
+ * Non-mutating description-vs-implementation alignment linter.
+ * Detects:
+ * - NullSpell stubs in spell, battlecry.spell, deathrattle, trigger(s), secret, quest
+ * - Missing keyword attributes (TAUNT, UNTARGETABLE_BY_SPELLS/Elusive, RUSH, DIVINE_SHIELD, LIFESTEAL, REBORN, etc.)
+ * - Mismatched Battlecry/Opener and Deathrattle/Aftermath declarations (missing impl, missing attribute, orphan attribute, wrong slot)
+ */
+export function lintCardDescriptionAlignment(
+  cardKey: string,
+  desc: AuthoringCardEntry["cardDesc"] | undefined
+): CardAlignmentFinding[] {
+  const findings: CardAlignmentFinding[] = [];
+  if (!desc) return findings;
+
+  const type = (desc.type || "MINION").toUpperCase();
+  const text = desc.description ?? "";
+  const attributes: Record<string, unknown> = desc.attributes ?? {};
+
+  // 1. NullSpell stub detection
+  const hasAlternateSpellMechanic = Boolean(
+    desc.aura ||
+      (Array.isArray(desc.auras) && desc.auras.length > 0) ||
+      desc.trigger ||
+      (Array.isArray(desc.triggers) && desc.triggers.length > 0)
+  );
+  if (type === "SPELL" && isNullSpellObj(desc.spell) && !hasAlternateSpellMechanic) {
+    findings.push({
+      severity: "ERROR",
+      code: "NULL_SPELL_STUB",
+      message: `Card '${cardKey}' uses a NullSpell stub in 'spell'; implement the described effect instead of NullSpell.`,
+    });
+  }
+  if (desc.battlecry && typeof desc.battlecry === "object") {
+    const bcSpell =
+      "spell" in desc.battlecry ? (desc.battlecry as Record<string, unknown>).spell : desc.battlecry;
+    if (isNullSpellObj(bcSpell)) {
+      findings.push({
+        severity: "ERROR",
+        code: "NULL_SPELL_STUB",
+        message: `Card '${cardKey}' uses a NullSpell stub in 'battlecry.spell'; implement the described Opener/Battlecry effect.`,
+      });
+    }
+  }
+  if (desc.deathrattle) {
+    const drSpell =
+      typeof desc.deathrattle === "object" && "spell" in desc.deathrattle
+        ? (desc.deathrattle as Record<string, unknown>).spell
+        : desc.deathrattle;
+    if (isNullSpellObj(drSpell)) {
+      findings.push({
+        severity: "ERROR",
+        code: "NULL_SPELL_STUB",
+        message: `Card '${cardKey}' uses a NullSpell stub in 'deathrattle'; implement the described Aftermath/Deathrattle effect.`,
+      });
+    }
+  }
+  const triggerSlots: Array<{ label: string; value: unknown }> = [
+    { label: "trigger", value: desc.trigger },
+    { label: "deckTrigger", value: desc.deckTrigger },
+    ...(Array.isArray(desc.triggers)
+      ? desc.triggers.map((t, i) => ({ label: `triggers[${i}]`, value: t }))
+      : []),
+    ...(Array.isArray(desc.passiveTriggers)
+      ? desc.passiveTriggers.map((t, i) => ({ label: `passiveTriggers[${i}]`, value: t }))
+      : []),
+    ...(Array.isArray(desc.gameTriggers)
+      ? desc.gameTriggers.map((t, i) => ({ label: `gameTriggers[${i}]`, value: t }))
+      : []),
+  ];
+  for (const slot of triggerSlots) {
+    if (slot.value && typeof slot.value === "object" && isNullSpellObj((slot.value as Record<string, unknown>).spell)) {
+      findings.push({
+        severity: "ERROR",
+        code: "NULL_SPELL_STUB",
+        message: `Card '${cardKey}' uses a NullSpell stub in '${slot.label}.spell'; implement the triggered effect.`,
+      });
+    }
+  }
+  if (desc.secret && isNullSpellObj(desc.secret)) {
+    findings.push({
+      severity: "ERROR",
+      code: "NULL_SPELL_STUB",
+      message: `Card '${cardKey}' uses a NullSpell stub in 'secret'.`,
+    });
+  }
+  if (desc.quest && isNullSpellObj(desc.quest)) {
+    findings.push({
+      severity: "ERROR",
+      code: "NULL_SPELL_STUB",
+      message: `Card '${cardKey}' uses a NullSpell stub in 'quest'.`,
+    });
+  }
+
+  // 2. Missing keyword attributes (only on MINION, WEAPON, HERO)
+  if (type === "MINION" || type === "WEAPON" || type === "HERO") {
+    const declaredKeywords = extractDeclaredKeywords(text);
+    for (const rule of declaredKeywords) {
+      if (!isTruthyAttribute(attributes, rule.attribute)) {
+        findings.push({
+          severity: "ERROR",
+          code: "MISSING_KEYWORD_ATTRIBUTE",
+          message: `Card '${cardKey}' declares keyword '${rule.label}' in description but is missing attributes.${rule.attribute} = true.`,
+        });
+      }
+    }
+  }
+
+  // 3. Battlecry / Opener alignment
+  const hasOpenerText = OPENER_HEADER_RE.test(stripMarkup(text));
+  const hasBattlecryImpl = Boolean(
+    desc.battlecry ||
+      (Array.isArray(desc.chooseOneBattlecries) && desc.chooseOneBattlecries.length > 0)
+  );
+  const hasBattlecryAttr = isTruthyAttribute(attributes, "BATTLECRY");
+
+  if (hasOpenerText && !hasBattlecryImpl) {
+    findings.push({
+      severity: "ERROR",
+      code: "MISSING_BATTLECRY_IMPL",
+      message: `Card '${cardKey}' description declares 'Opener:'/'Battlecry:' but cardDesc.battlecry is missing.`,
+    });
+  }
+  if ((hasOpenerText || hasBattlecryImpl) && !hasBattlecryAttr) {
+    findings.push({
+      severity: "ERROR",
+      code: "MISSING_BATTLECRY_ATTRIBUTE",
+      message: `Card '${cardKey}' has an Opener/Battlecry but is missing attributes.BATTLECRY = true.`,
+    });
+  }
+  if (hasBattlecryAttr && !hasBattlecryImpl) {
+    findings.push({
+      severity: "ERROR",
+      code: "ORPHAN_BATTLECRY_ATTRIBUTE",
+      message: `Card '${cardKey}' sets attributes.BATTLECRY = true but has no battlecry implementation.`,
+    });
+  }
+  if (hasOpenerText && (type === "MINION" || type === "WEAPON") && desc.spell) {
+    findings.push({
+      severity: "ERROR",
+      code: "BATTLECRY_USES_SPELL_SLOT",
+      message: `Card '${cardKey}' declares 'Opener:'/'Battlecry:' on a ${type} but populates 'spell' instead of 'battlecry'.`,
+    });
+  }
+
+  // 4. Deathrattle / Aftermath alignment
+  const hasAftermathText = AFTERMATH_HEADER_RE.test(stripMarkup(text));
+  const hasDeathrattleImpl = Boolean(desc.deathrattle);
+  const hasDeathrattleAttr = isTruthyAttribute(attributes, "DEATHRATTLES");
+
+  if (hasAftermathText && !hasDeathrattleImpl) {
+    findings.push({
+      severity: "ERROR",
+      code: "MISSING_DEATHRATTLE_IMPL",
+      message: `Card '${cardKey}' description declares 'Aftermath:'/'Deathrattle:' but cardDesc.deathrattle is missing.`,
+    });
+  }
+  if ((hasAftermathText || hasDeathrattleImpl) && !hasDeathrattleAttr) {
+    findings.push({
+      severity: "ERROR",
+      code: "MISSING_DEATHRATTLE_ATTRIBUTE",
+      message: `Card '${cardKey}' has an Aftermath/Deathrattle but is missing attributes.DEATHRATTLES = true.`,
+    });
+  }
+  if (hasDeathrattleAttr && !hasDeathrattleImpl) {
+    findings.push({
+      severity: "ERROR",
+      code: "ORPHAN_DEATHRATTLE_ATTRIBUTE",
+      message: `Card '${cardKey}' sets attributes.DEATHRATTLES = true but has no deathrattle implementation.`,
+    });
+  }
+
+  return findings;
+}
 
 /**
  * Enforces canonical Spellsource CardDesc keyword-to-attribute & structural consistency:
- * - Opener -> battlecry ({ targetSelection?, spell }) + attributes.BATTLECRY: true
- * - Aftermath -> unwrapped deathrattle SpellDesc + attributes.DEATHRATTLES: true
- * - Guard / Dash / Charge / Dodge / Hidden / Drain / Toxic / Double Attack / Elusive -> attributes
+ * - Opener / Battlecry -> battlecry ({ targetSelection?, spell }) + attributes.BATTLECRY: true
+ * - Aftermath / Deathrattle -> unwrapped deathrattle SpellDesc + attributes.DEATHRATTLES: true
+ * - Guard/Taunt, Dash/Rush, Charge, Dodge/Divine Shield, Hidden/Stealth, Drain/Lifesteal, Toxic/Poisonous, Double Attack/Windfury, Elusive, Reborn -> attributes
+ * - NullSpell stub & orphan attribute detection
  * - CardType stat slot checks (MINION, WEAPON, SPELL, HERO, HERO_POWER, CLASS, ENCHANTMENT)
  */
 export function validateAndNormalizeCardDesc(
@@ -73,7 +321,7 @@ export function validateAndNormalizeCardDesc(
   const attributes: Record<string, unknown> = { ...(desc.attributes ?? {}) };
   const text = desc.description ?? "";
 
-  const hasOpenerText = /\bOpener\s*:/i.test(text);
+  const hasOpenerText = OPENER_HEADER_RE.test(stripMarkup(text));
   if (desc.battlecry) {
     // Ensure battlecry is an OpenerDesc { targetSelection, spell } rather than a bare SpellDesc
     if (
@@ -97,7 +345,7 @@ export function validateAndNormalizeCardDesc(
     );
   }
 
-  const hasAftermathText = /\bAftermath\s*:/i.test(text);
+  const hasAftermathText = AFTERMATH_HEADER_RE.test(stripMarkup(text));
   if (desc.deathrattle) {
     // Canonical CardDesc rule: deathrattle is an UNWRAPPED SpellDesc (unlike battlecry!)
     if (
@@ -124,17 +372,30 @@ export function validateAndNormalizeCardDesc(
     );
   }
 
-  for (const rule of KEYWORD_ATTRIBUTE_RULES) {
-    if (rule.pattern.test(text) && attributes[rule.attribute] !== true) {
-      attributes[rule.attribute] = true;
-      warnings.push(
-        `Synced keyword '${rule.label}' in description -> attributes.${rule.attribute} = true.`
-      );
+  if (desc.type === "MINION" || desc.type === "WEAPON" || desc.type === "HERO") {
+    for (const rule of extractDeclaredKeywords(text)) {
+      if (!isTruthyAttribute(attributes, rule.attribute)) {
+        attributes[rule.attribute] = true;
+        warnings.push(
+          `Synced keyword '${rule.label}' in description -> attributes.${rule.attribute} = true.`
+        );
+      }
     }
   }
 
   if (Object.keys(attributes).length > 0) {
     desc.attributes = attributes;
+  }
+
+  // Run non-mutating alignment linter on normalized desc to catch NullSpell stubs & orphan attributes
+  for (const finding of lintCardDescriptionAlignment(cardKey, desc)) {
+    if (finding.severity === "ERROR") {
+      if (!errors.includes(finding.message) && !errors.some((e) => e.includes("cardDesc.battlecry is missing") && finding.code === "MISSING_BATTLECRY_IMPL") && !errors.some((e) => e.includes("cardDesc.deathrattle is missing") && finding.code === "MISSING_DEATHRATTLE_IMPL")) {
+        errors.push(finding.message);
+      }
+    } else if (!warnings.includes(finding.message)) {
+      warnings.push(finding.message);
+    }
   }
 
   if (desc.type === "MINION") {

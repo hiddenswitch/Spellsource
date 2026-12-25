@@ -6,16 +6,20 @@ import net.demilich.metastone.game.logic.GameLogicPlugin;
 import net.demilich.metastone.game.cards.catalogues.ListCardCatalogue;
 import net.demilich.metastone.game.scripting.CardScriptRegistry;
 import net.demilich.metastone.game.scripting.CompiledScriptArtifact;
+import net.demilich.metastone.game.scripting.ScriptedGameLogicPlugin;
 
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** A sparse publication or draft over a pinned release. Only script execution state is game-local. */
 public final class PublishedCardCatalogue extends ListCardCatalogue {
 	private final CardScriptRegistry scripts;
-	private final GameLogicPlugin[] plugins;
+	private final CopyOnWriteArrayList<GameLogicPlugin> plugins;
+	private volatile GameLogicPlugin[] pluginsArray;
 
 	@Override
-	public GameLogicPlugin[] gameLogicPlugins() { return plugins; }
+	public GameLogicPlugin[] gameLogicPlugins() { return pluginsArray; }
 	private static final Set<String> CARD_FIELDS = Set.of("card", "cards", "cardId", "cardIds", "hero", "heroPower");
 
 	PublishedCardCatalogue(ListCardCatalogue base) {
@@ -24,9 +28,20 @@ public final class PublishedCardCatalogue extends ListCardCatalogue {
 
 	PublishedCardCatalogue(ListCardCatalogue base, GameLogicPlugin[] plugins) {
 		super(new Release(base));
-		this.plugins = plugins;
+		this.plugins = new CopyOnWriteArrayList<>(plugins);
+		this.pluginsArray = this.plugins.toArray(GameLogicPlugin[]::new);
 		scripts = base instanceof PublishedCardCatalogue published
 				? published.scripts.newMatchRegistry() : CardScriptRegistry.createWithStandardBackends();
+	}
+
+	/**
+	 * Registers a project-scoped {@link GameLogicPlugin} on this publication/draft catalogue only.
+	 * Never mutates the base catalogue or other concurrent projects/releases.
+	 */
+	public void registerGameLogicPlugin(GameLogicPlugin plugin) {
+		Objects.requireNonNull(plugin, "plugin");
+		plugins.add(plugin);
+		pluginsArray = plugins.toArray(GameLogicPlugin[]::new);
 	}
 
 	@Override
@@ -46,6 +61,10 @@ public final class PublishedCardCatalogue extends ListCardCatalogue {
 			for (String name : modules.fieldNames()) aliases.put(name, modules.getString(name));
 			if (logicalModule != null) aliases.put(logicalModule, cardId);
 			scripts.bindModuleAliases(cardId, aliases);
+			ScriptedGameLogicPlugin lifecyclePlugin = ScriptedGameLogicPlugin.fromEnvelope(cardId, module);
+			if (lifecyclePlugin != null) {
+				registerGameLogicPlugin(lifecyclePlugin);
+			}
 		}
 		bindObject(desc, logicalModule, cardId, cardIds, modules);
 	}

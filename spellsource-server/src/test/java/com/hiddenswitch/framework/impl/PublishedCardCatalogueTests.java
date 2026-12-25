@@ -196,4 +196,77 @@ class PublishedCardCatalogueTests {
 		first.bind("broken", new JsonObject(), bad, ids);
 		assertThrows(IllegalArgumentException.class, () -> first.scriptRegistry().requireModule("broken"));
 	}
+
+	public static final class TurnStartBurnHook {
+		public static void onTurnStart(SpellHost host, int player, int source, int target, int turn) {
+			int enemyHero = host.enemyHero(player);
+			if (enemyHero > 0) {
+				host.dealMagicalDamage(player, enemyHero, 2, source);
+			}
+		}
+
+		public static void handleSummon(SpellHost host, int player, int source, int target, int resolveOpener) {
+			host.drawCards(player, 1);
+		}
+	}
+
+	@Test
+	void projectScopedGameLogicPluginsAreIsolatedPerPublicationAndMatch() throws Exception {
+		var base = new PackagedCardCatalogue(PackagedCardCatalogue.releasePayload(), "cards-owner");
+		int basePluginCount = base.gameLogicPlugins().length;
+
+		var projectARelease = new PublishedCardCatalogue(base);
+		var projectBRelease = new PublishedCardCatalogue(base);
+
+		var hookEnvelope = envelope(TurnStartBurnHook.class)
+				.put("lifecycleHooks", new io.vertx.core.json.JsonObject()
+						.put("onTurnStart", "onTurnStart")
+						.put("onMinionSummoned", "handleSummon"));
+		projectARelease.bind("project_a_mechanic", new JsonObject(), hookEnvelope, new JsonObject());
+
+		// Base and Project B are completely unaffected
+		assertEquals(basePluginCount, base.gameLogicPlugins().length);
+		assertEquals(basePluginCount, projectBRelease.gameLogicPlugins().length);
+		assertEquals(basePluginCount + 1, projectARelease.gameLogicPlugins().length);
+
+		// Child match catalogue inherits release's lifecycle plugin with match-local script state
+		var matchACatalogue = new PublishedCardCatalogue(projectARelease);
+		var matchBCatalogue = new PublishedCardCatalogue(projectBRelease);
+		assertEquals(basePluginCount + 1, matchACatalogue.gameLogicPlugins().length);
+		assertEquals(basePluginCount, matchBCatalogue.gameLogicPlugins().length);
+
+		// Execute a real turn start in a GameContext using matchACatalogue vs matchBCatalogue
+		var format = matchACatalogue.spellsource() != null ? matchACatalogue.spellsource() : matchACatalogue.all();
+		var deckA0 = new net.demilich.metastone.game.decks.GameDeck(matchACatalogue, "BLUE", List.of());
+		deckA0.setFormat(format);
+		var deckA1 = new net.demilich.metastone.game.decks.GameDeck(matchACatalogue, "RED", List.of());
+		deckA1.setFormat(format);
+		var ctxA = new net.demilich.metastone.game.GameContext(matchACatalogue, format);
+		ctxA.setPlayer(0, new net.demilich.metastone.game.Player(deckA0, "P0", matchACatalogue));
+		ctxA.setPlayer(1, new net.demilich.metastone.game.Player(deckA1, "P1", matchACatalogue));
+		var logicA = new net.demilich.metastone.game.logic.GameLogic(new net.demilich.metastone.game.targeting.IdFactoryImpl(), 7L);
+		logicA.setContext(ctxA);
+		ctxA.setLogic(logicA);
+		ctxA.init();
+
+		int enemyHpBeforeA = ctxA.getPlayer2().getHero().getHp();
+		ctxA.startTurn(0);
+		assertEquals(enemyHpBeforeA - 2, ctxA.getPlayer2().getHero().getHp(),
+				"Project A's onTurnStart lifecycle plugin should deal 2 damage to enemy hero");
+		assertEquals(1, matchACatalogue.scriptRegistry().resetAndReadInvocations("project_a_mechanic"));
+
+		// Verify Project B's match does NOT fire Project A's plugin
+		var ctxB = new net.demilich.metastone.game.GameContext(matchBCatalogue, format);
+		ctxB.setPlayer(0, new net.demilich.metastone.game.Player(deckA0, "P0", matchBCatalogue));
+		ctxB.setPlayer(1, new net.demilich.metastone.game.Player(deckA1, "P1", matchBCatalogue));
+		var logicB = new net.demilich.metastone.game.logic.GameLogic(new net.demilich.metastone.game.targeting.IdFactoryImpl(), 7L);
+		logicB.setContext(ctxB);
+		ctxB.setLogic(logicB);
+		ctxB.init();
+
+		int enemyHpBeforeB = ctxB.getPlayer2().getHero().getHp();
+		ctxB.startTurn(0);
+		assertEquals(enemyHpBeforeB, ctxB.getPlayer2().getHero().getHp(),
+				"Project B must not execute Project A's lifecycle plugin");
+	}
 }

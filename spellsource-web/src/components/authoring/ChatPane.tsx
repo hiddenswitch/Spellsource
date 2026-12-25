@@ -274,7 +274,6 @@ export interface ChatPaneProps extends ChatToolCallbacks {
   tools?: React.ReactNode;
   widget?: React.ReactNode;
   dimetricView?: boolean;
-  styleSheetReference?: string;
   prefillPrompt?: string | null;
   onPrefillConsumed?: () => void;
 }
@@ -494,7 +493,6 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   threadId,
   tools, widget,
   dimetricView,
-  styleSheetReference,
   prefillPrompt,
   onPrefillConsumed,
   onCardsPatched,
@@ -522,14 +520,10 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   );
 
   const requestOptions = useRef({
-
     dimetricView,
-    styleSheetReference,
   });
   requestOptions.current = {
-
     dimetricView,
-    styleSheetReference,
   };
 
   const [activeResponse] = useState(() => activeResponseStorage(history.active?.messageId));
@@ -541,9 +535,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
         body: () => ({
           projectId,
           threadId,
-
           dimetricView: requestOptions.current.dimetricView,
-          styleSheetReference: requestOptions.current.styleSheetReference,
         }),
       }),
     [activeResponse, projectId, threadId]

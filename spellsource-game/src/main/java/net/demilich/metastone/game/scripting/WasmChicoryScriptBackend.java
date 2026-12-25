@@ -15,8 +15,11 @@ import com.dylibso.chicory.wasm.types.ValType;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -74,6 +77,23 @@ public final class WasmChicoryScriptBackend implements CardScriptBackend {
 		@Override
 		public CompiledScriptArtifact.ArtifactKind kind() {
 			return CompiledScriptArtifact.ArtifactKind.WASM_BINARY;
+		}
+
+		@Override
+		public Set<String> entryPointNames() {
+			var exports = instrumentedModule.exportSection();
+			if (exports == null) {
+				return Set.of();
+			}
+			Set<String> names = new LinkedHashSet<>();
+			for (int i = 0; i < exports.exportCount(); i++) {
+				var exp = exports.getExport(i);
+				if (exp.exportType() == com.dylibso.chicory.wasm.types.ExternalType.FUNCTION
+						&& !exp.name().startsWith("__")) {
+					names.add(exp.name());
+				}
+			}
+			return Collections.unmodifiableSet(names);
 		}
 
 		@Override

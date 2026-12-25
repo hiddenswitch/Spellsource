@@ -13,14 +13,14 @@
         "model",
         0
       ],
-      "lora_name": "krea2-s8-c512-cv2.safetensors",
+      "lora_name": "krea2-sprites-s8-fit-global_step35761.safetensors",
       "strength_model": 1.0
     }
   },
   "clip": {
     "class_type": "CLIPLoader",
     "inputs": {
-      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "clip_name": "qwen3vl_4b_bf16.safetensors",
       "type": "krea2",
       "device": "default"
     }
@@ -38,7 +38,7 @@
         "clip",
         0
       ],
-      "text": "Spellsource pixel art, drawn 512×512 px at 8× scale, of a 64×64-pixel sprite of a brass owl librarian on a flat vivid magenta background. Center its full silhouette, with a teal scarf and an open book, stepped gold highlights and dark bronze edges. No solid black outline."
+      "text": "Spellsource pixel art, drawn 544x544 px at 8x scale, of a 64x64-pixel sprite of a brass owl librarian centered on a solid fuchsia background. Full silhouette with a teal scarf and an open book, stepped gold highlights, dark bronze edges, and a 1px deep indigo #21215c exterior outline."
     }
   },
   "negative": {
@@ -53,8 +53,8 @@
   "latent": {
     "class_type": "EmptyLatentImage",
     "inputs": {
-      "width": 512,
-      "height": 512,
+      "width": 544,
+      "height": 544,
       "batch_size": 1
     }
   },

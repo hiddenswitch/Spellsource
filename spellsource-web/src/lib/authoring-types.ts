@@ -113,6 +113,7 @@ export interface AuthoringCardScriptModule {
   base64Payload: string;
   auxiliaryClassesBase64?: Record<string, string>;
   exportedEntryPoints: string[];
+  lifecycleHooks?: string[] | Record<string, string>;
   updatedAt: string;
 }
 

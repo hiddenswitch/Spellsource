@@ -229,7 +229,13 @@ function ArtworkApprovalContent() {
   const proposal = pendingArtworkProposal(content);
   if (!proposal) return null;
   const reply = approvalReply(proposal);
-  if (!reply || session?.saved===proposal.toolCallId) return null;
+  if (
+    !reply ||
+    session?.saved === proposal.toolCallId ||
+    (proposal.baseRevisionId && session?.revision && proposal.baseRevisionId !== session.revision)
+  ) {
+    return null;
+  }
   const change = proposal.change;
   const items = change.operation === "save" ? [{source:change.source, cardKey:change.filename}] : change.assignments;
   const isAssign = change.operation === "assign";
