@@ -443,6 +443,8 @@ public final class AuthoringGameStateSerializer {
 			if (card.getCardType() != CardType.MINION) {
 				continue;
 			}
+			card.setOwner(pid);
+			card.setId(logic.generateId());
 			Minion minion = card.minion();
 			boolean summoned = logic.summon(pid, minion, card, -1, false);
 			if (summoned) {

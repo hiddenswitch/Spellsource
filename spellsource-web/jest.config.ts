@@ -52,6 +52,6 @@ export default {
     "\\.(gif|ttf|eot|svg|png|jpg|jpeg|webp|woff|woff2)$": "<rootDir>/__mocks__/file-mock.js",
   },
   transformIgnorePatterns: [
-    "/node_modules/(?!(?:@ai-sdk|ai|zod|@workflow|@standard-schema|@vercel|@mastra|@opentelemetry|yaml|@aws-sdk|@smithy|uuid|@appmana-public|@kubernetes|jsonpath-plus|@jsep-plugin|jsep|openid-client|jose|oauth4webapi|rfc4648|p-map|p-retry|aggregate-error|indent-string|clean-stack|is-network-error|react-dnd|react-dnd-html5-backend|react-dnd-touch-backend|dnd-core|@react-dnd)/)",
+    "/node_modules/(?!(?:@ai-sdk|ai|zod|@workflow|@standard-schema|@vercel|@mastra|@opentelemetry|yaml|@aws-sdk|@smithy|uuid|@appmana-public|@kubernetes|jsonpath-plus|@jsep-plugin|jsep|openid-client|jose|oauth4webapi|rfc4648|p-map|p-retry|aggregate-error|indent-string|clean-stack|is-network-error|react-dnd|react-dnd-html5-backend|react-dnd-touch-backend|dnd-core|@react-dnd|remark(?:-[a-z-]+)?|unified|bail|is-plain-obj|trough|vfile(?:-message)?|unist-util-[a-z-]+|mdast-util-[a-z-]+|hast-util-[a-z-]+|micromark(?:-[a-z-]+)?|decode-named-character-reference|character-entities(?:-[a-z0-9-]+)?|property-information|space-separated-tokens|comma-separated-tokens|html-void-elements|stringify-entities|ccount|escape-string-regexp|markdown-table|longest-streak|zwitch|devlop|dequal|trim-lines|@ungap/structured-clone)/)",
   ],
 } as JestConfigWithTsJest;
