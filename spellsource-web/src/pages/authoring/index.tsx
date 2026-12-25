@@ -40,6 +40,24 @@ const AuthoringHubPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      window.crossOriginIsolated ||
+      /jsdom/i.test(window.navigator?.userAgent ?? "")
+    ) {
+      return;
+    }
+    try {
+      const key = "ss-coi-reload";
+      if (window.sessionStorage.getItem(key) === window.location.pathname) return;
+      window.sessionStorage.setItem(key, window.location.pathname);
+    } catch {
+      return;
+    }
+    window.location.reload();
+  }, []);
+
+  useEffect(() => {
     if (history?.newChatRequest) { setTitle(""); setFiles([]); setErrorMsg(null); composer.current?.focus(); }
   }, [history?.newChatRequest]);
 

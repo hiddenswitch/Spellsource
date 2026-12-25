@@ -112,6 +112,24 @@ const AuthoringWorkspacePage: React.FC = () => {
   const requestedCardQuery =
     typeof router.query.card === "string" ? router.query.card : "";
 
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      window.crossOriginIsolated ||
+      /jsdom/i.test(window.navigator?.userAgent ?? "")
+    ) {
+      return;
+    }
+    try {
+      const key = "ss-coi-reload";
+      if (window.sessionStorage.getItem(key) === window.location.pathname) return;
+      window.sessionStorage.setItem(key, window.location.pathname);
+    } catch {
+      return;
+    }
+    window.location.reload();
+  }, []);
+
   const loadProject = useCallback(async () => {
     if (!projectId) return;
     const request = ++projectRequest.current;

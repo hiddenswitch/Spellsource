@@ -55,7 +55,12 @@ test("generation retains private pixels, the submitted prompt and one unassigned
     await act(async()=>root.render(<MultimediaCard toolName="generate_card_art_variations" toolCallId="original" result={output}/>));
     expect(container.querySelectorAll('img')).toHaveLength(1);
     expect(container.querySelector('[data-tool-call-id="original"] img')?.getAttribute("src")).toBe(url);
-    expect([...container.querySelectorAll("button")].map(b=>b.getAttribute("aria-label"))).toEqual(["Open A1 in Besprited","Show prompt","Edit in Besprited","Download"]);
+    expect([...container.querySelectorAll("button")].map(b=>b.getAttribute("aria-label"))).toEqual(["Inspect A1","Show prompt","Edit in Besprited","Download"]);
+    // Clicking the image opens the zoomed-in modal inspector instead of Besprited
+    await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Inspect A1"]')!.click());
+    expect(document.body.querySelector('[data-testid="artwork-zoom-modal"]')).toBeTruthy();
+    await act(async()=>document.body.querySelector<HTMLButtonElement>('[aria-label="Close inspector"]')!.click());
+    expect(document.body.querySelector('[data-testid="artwork-zoom-modal"]')).toBeNull();
     expect(container.textContent).toBe("A1");
     await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Show prompt"]')!.click());
     expect(container.querySelector("figcaption")?.textContent).toBe(finalPrompt);
@@ -115,6 +120,86 @@ test("paged artwork grid keeps stable height on partial last page and uses icon 
   } finally {
     await act(async () => root.unmount());
     rectSpy.mockRestore();
+    container.remove();
+  }
+});
+
+test("clicking Edit in Besprited replaces the image in place with fullscreen toggle and close restores it", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const projectId = "11111111-2222-3333-4444-555555555555";
+  const prevPath = window.location.pathname;
+  window.history.pushState({}, "", `/authoring/${projectId}`);
+  const prevIsolated = Object.getOwnPropertyDescriptor(window, "crossOriginIsolated");
+  Object.defineProperty(window, "crossOriginIsolated", { value: true, configurable: true });
+  const originalFetch = global.fetch;
+  const aseBytes = new Uint8Array(128);
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/api/authoring/layered-art")) {
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => aseBytes.buffer,
+      } as any;
+    }
+    return { ok: true, status: 200, blob: async () => new Blob([aseBytes]) } as any;
+  }) as any;
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <ArtworkResults
+          items={[
+            {
+              key: "art-1",
+              src: `/art/${"b".repeat(64)}.png`,
+              alt: "Beetle Knight",
+              title: "A1",
+              sha256: "b".repeat(64),
+            },
+          ]}
+        />
+      )
+    );
+    expect(container.querySelector("img")).toBeTruthy();
+    expect(container.querySelector('[data-testid="besprited-inline-editor"]')).toBeNull();
+
+    // Click Edit in Besprited -> replaces image in place with BespritedFrame
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Edit in Besprited"]')!.click();
+    });
+    const figure = container.querySelector("figure")!;
+    expect(figure.getAttribute("data-editing")).toBe("true");
+    expect(container.querySelector("img")).toBeNull();
+    const editor = container.querySelector('[data-testid="besprited-inline-editor"]')!;
+    expect(editor).toBeTruthy();
+    expect(editor.getAttribute("data-fullscreen")).toBe("false");
+    expect(editor.querySelector("iframe")?.getAttribute("src")).toBe("/static/besprited/besprited.html");
+
+    // Toggle full screen -> portals editor to document.body with data-fullscreen="true"
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="besprited-inline-fullscreen-btn"]')!.click();
+    });
+    const fsEditor = document.body.querySelector('[data-testid="besprited-inline-editor"]')!;
+    expect(fsEditor).toBeTruthy();
+    expect(fsEditor.getAttribute("data-fullscreen")).toBe("true");
+
+    // Close editor -> restores image in place
+    await act(async () => {
+      fsEditor.querySelector<HTMLButtonElement>('[data-testid="besprited-inline-close-btn"]')!.click();
+    });
+    expect(document.body.querySelector('[data-testid="besprited-inline-editor"]')).toBeNull();
+    expect(container.querySelector("figure")!.getAttribute("data-editing")).toBeNull();
+    expect(container.querySelector("img")).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    global.fetch = originalFetch;
+    if (prevIsolated) Object.defineProperty(window, "crossOriginIsolated", prevIsolated);
+    else delete (window as any).crossOriginIsolated;
+    window.history.pushState({}, "", prevPath);
     container.remove();
   }
 });

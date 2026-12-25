@@ -168,14 +168,19 @@ export function BespritedFrame({
   reference,
   initial,
   converted = false,
+  title,
+  onClose,
 }: {
   reference: ArtworkRef;
   initial: ArrayBuffer;
   converted?: boolean;
+  title?: string;
+  onClose?: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const connection = useRef<BespritedIframeConnection | null>(null);
   const [status, setStatus] = useState("Opening Besprited…");
+  const [fullscreen, setFullscreen] = useState(false);
   const [saved, setSaved] = useState<{
     png: string;
     head: string;
@@ -188,6 +193,15 @@ export function BespritedFrame({
     revisionId: string;
   }>();
   const [assigning, setAssigning] = useState(false);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen]);
 
   async function assign() {
     if (!saved || !reference.card) return;
@@ -313,26 +327,60 @@ export function BespritedFrame({
     connection.current = conn;
   }
 
-  return (
+  const editorSection = (
     <section
       aria-label="Artwork editor"
-      style={{ width: "100%", minWidth: 0, maxWidth: "none", margin: 0 }}
+      data-testid="besprited-inline-editor"
+      data-fullscreen={fullscreen ? "true" : "false"}
+      className={artworkStyles.inlineEditorSection}
     >
+      <div className={artworkStyles.inlineEditorBar}>
+        <span className={artworkStyles.inlineEditorTitle}>
+          {title || reference.card || "Besprited editor"}
+        </span>
+        {status && (
+          <small className={artworkStyles.inlineEditorStatus} role="status">
+            {status}
+          </small>
+        )}
+        <div className={artworkStyles.inlineEditorControls}>
+          <button
+            type="button"
+            className={artworkStyles.inlineEditorBtn}
+            data-testid="besprited-inline-fullscreen-btn"
+            aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+            title={fullscreen ? "Exit full screen" : "Full screen"}
+            onClick={() => setFullscreen((prev) => !prev)}
+          >
+            {fullscreen ? <FiMinimize2 aria-hidden /> : <FiMaximize2 aria-hidden />}
+            <span>{fullscreen ? "Exit full screen" : "Full screen"}</span>
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              className={artworkStyles.inlineEditorIconBtn}
+              data-testid="besprited-inline-close-btn"
+              aria-label="Close editor"
+              title="Close editor"
+              onClick={() => {
+                setFullscreen(false);
+                onClose();
+              }}
+            >
+              <FiX aria-hidden />
+            </button>
+          )}
+        </div>
+      </div>
       <iframe
         title="Besprited artwork editor"
         ref={frame}
         onLoad={connect}
         src="/static/besprited/besprited.html"
-        style={{
-          width: "100%",
-          height: "min(75vh, 780px)",
-          minHeight: 400,
-          border: 0,
-          display: "block",
-        }}
+        className={artworkStyles.inlineEditorIframe}
       />
       {saved && (
-        <div>
+        <div className={artworkStyles.inlineEditorSaved}>
           <img
             src={saved.png}
             alt="Saved first frame"
@@ -350,7 +398,6 @@ export function BespritedFrame({
           </button>
         </div>
       )}
-      {status && <small role="status">{status}</small>}
       {effect && (
         <MatchReply
           replyId={effect.revisionId}
@@ -365,6 +412,10 @@ export function BespritedFrame({
       )}
     </section>
   );
+
+  return fullscreen && typeof document !== "undefined"
+    ? createPortal(editorSection, document.body)
+    : editorSection;
 }
 
 export default function BespritedArtwork({
@@ -372,21 +423,25 @@ export default function BespritedArtwork({
   sha256,
   card,
   texture,
+  title,
   nativeCard = false,
   nativeSource,
   iconOnly = false,
   openLabel = "Edit in Besprited",
   triggerRef,
+  onOpenChange,
 }: {
   src: string;
   sha256?: string;
   card?: string;
   texture?: string;
+  title?: string;
   nativeCard?: boolean;
   nativeSource?: string;
   iconOnly?: boolean;
   openLabel?: string;
   triggerRef?: React.Ref<HTMLButtonElement>;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState<{
     reference: ArtworkRef;
@@ -395,6 +450,11 @@ export default function BespritedArtwork({
   } | null>(null);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
+
+  const closeEditor = useCallback(() => {
+    setOpen(null);
+    onOpenChange?.(false);
+  }, [onOpenChange]);
 
   async function edit() {
     setPending(true);
@@ -437,6 +497,7 @@ export default function BespritedArtwork({
         location.assign("/artwork-editor?" + query);
       } else {
         setOpen({ reference, initial: source, converted: !!copy });
+        onOpenChange?.(true);
       }
     } catch (e) {
       setMessage(actionFailure(e, "Could not open artwork"));
@@ -446,7 +507,7 @@ export default function BespritedArtwork({
   }
 
   return open ? (
-    <BespritedFrame {...open} />
+    <BespritedFrame {...open} title={title} onClose={closeEditor} />
   ) : (
     <>
       <button

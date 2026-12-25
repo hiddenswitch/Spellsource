@@ -118,3 +118,38 @@
 .documentTile strong { font-weight: 500; color: #bdd9ff; }
 .documentTile:hover { border-color: #bdd9ff; }
 .artworkGrid .imageToggle { display: grid; width: 100%; place-items: center; }
+.artworkGrid > figure[data-editing="true"] { grid-column: 1 / -1; }
+.editorHost { width: 100%; }
+.inlineEditorSection { display: flex; flex-direction: column; width: 100%; border-radius: 10px; overflow: hidden; background: #18181c; border: 1px solid #353540; }
+.inlineEditorSection[data-fullscreen="true"] { position: fixed; inset: 0; z-index: 1400; width: 100vw; height: 100vh; border-radius: 0; border: 0; }
+.inlineEditorBar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #202026; border-bottom: 1px solid #32323d; color: #ecebf2; font-size: 12.5px; }
+.inlineEditorTitle { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlineEditorStatus { color: #a9a7b5; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlineEditorControls { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; flex-shrink: 0; }
+.inlineEditorBtn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border: 1px solid #484857; border-radius: 6px; background: #2b2b34; color: #f2f1f7; font-size: 12px; font-weight: 500; cursor: pointer; }
+.inlineEditorBtn:hover, .inlineEditorBtn:focus-visible { background: #3a3a47; border-color: #6c6c82; color: #fff; }
+.inlineEditorBtn svg, .inlineEditorIconBtn svg { width: 14px; height: 14px; }
+.inlineEditorIconBtn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #cbc9d6; cursor: pointer; }
+.inlineEditorIconBtn:hover, .inlineEditorIconBtn:focus-visible { background: #353541; color: #fff; }
+.inlineEditorIframe { display: block; width: 100%; height: min(72vh, 720px); min-height: 400px; border: 0; background: #18181c; }
+.inlineEditorSection[data-fullscreen="true"] .inlineEditorIframe { flex: 1; height: auto; min-height: 0; }
+.inlineEditorSaved { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 10px; border-top: 1px solid #2e2e38; }
+.zoomBackdrop { position: fixed; inset: 0; z-index: 1350; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(10, 10, 14, .82); backdrop-filter: blur(4px); }
+.zoomDialog { display: flex; flex-direction: column; width: min(92vw, 960px); max-height: 90vh; border-radius: 12px; overflow: hidden; background: #1a1a20; border: 1px solid #393946; box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
+.zoomHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: #212129; border-bottom: 1px solid #32323e; color: #f0eff6; }
+.zoomMeta { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13.5px; }
+.zoomMeta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zoomMeta span { color: #a7a5b5; font-size: 12px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.zoomControls { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.zoomScaleGroup { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 7px; background: #17171d; border: 1px solid #353542; }
+.zoomScaleGroup button { height: 26px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: #c4c2d0; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.zoomScaleGroup button[aria-pressed="true"], .zoomScaleGroup button:hover { background: #343442; color: #fff; }
+.zoomActionBtn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid #4c4c5d; border-radius: 6px; background: #2c2c38; color: #f3f2f8; font-size: 12px; font-weight: 500; cursor: pointer; }
+.zoomActionBtn:hover, .zoomActionBtn:focus-visible { background: #3c3c4c; color: #fff; }
+.zoomActionBtn svg, .zoomIconBtn svg { width: 14px; height: 14px; }
+.zoomIconBtn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #cbc9d6; cursor: pointer; }
+.zoomIconBtn:hover, .zoomIconBtn:focus-visible { background: #343442; color: #fff; }
+.zoomStage { flex: 1; min-height: 280px; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 24px; background: repeating-conic-gradient(#1c1e24 0% 25%, #242730 0% 50%) 50% / 20px 20px; }
+.zoomPixelArt { display: block; width: min(72vh, 76vw, 512px); height: auto; max-width: 100%; max-height: 74vh; object-fit: contain; image-rendering: pixelated; }
+.zoomPainting { display: block; max-width: 100%; max-height: 74vh; width: auto; height: auto; object-fit: contain; border-radius: 6px; }
+.zoomPrompt { margin: 0; padding: 10px 14px; border-top: 1px solid #30303b; background: #18181e; color: #d8d6e2; font-size: 12.5px; line-height: 1.5; max-height: 9rem; overflow-y: auto; white-space: pre-wrap; }
