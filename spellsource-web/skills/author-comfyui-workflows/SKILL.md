@@ -50,9 +50,8 @@ Generated pixel art is only approximately on a grid. `PixelArtFixSprite` measure
 - For a sprite with a transparent background, use `background_source: "border"`. Name one flat background color in the prompt and put its hex in `background_hex`. The usual pairs are fuchsia `#ff00ff` and, for pink or purple subjects, highlighter green `#aaff00`.
 - For a full scene, use `background_source: "none"`.
 - For a 2:1 dimetric sprite, use `projection: "iso_2to1"`.
-- Keep 16 steps, cfg 1, `euler`, `simple`, and `ConditioningZeroOut` as the negative.
-- End the prompt with `Draw each art pixel as a square 8x8 block.`
-- FLUX.3 copies the content of a reference picture. It does not copy a style from one. Describe style in words.
+- For **Krea 2** (`krea2-pixel` / `krea2-pixel-ref`, main model): keep **8 steps**, cfg 1, `euler`, `simple`, `ConditioningZeroOut` as the negative, and `544x544` canvas; open the prompt with `Spellsource pixel art, drawn 544x544 px at 8x scale, of a 64x64-pixel sprite centered on a solid <color> background.`
+- For **FLUX.3** (`flux3-pixel`, alternative): keep 16 steps, cfg 1, `euler`, `simple`, `ConditioningZeroOut`, and end the prompt with `Draw each art pixel as a square 8x8 block.` FLUX.3 copies content from a reference picture rather than style; describe style in words.
 
 ## From concept to sprite
 
