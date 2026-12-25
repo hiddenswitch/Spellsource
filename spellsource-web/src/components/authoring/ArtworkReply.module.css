@@ -27,7 +27,9 @@
 .figure .actions > button { display: inline-grid; position: relative; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--chat-muted, #bcbcbc); cursor: pointer; }
 .figure .actions > button:is(:hover,:focus-visible) { background: var(--chat-panel, #282828); color: #fff; }
 .actions > button svg { width: 16px; height: 16px; }
-.actions > button:is(:hover,:focus-visible)::after { z-index: 12; position: absolute; bottom: 100%; left: 0; content: attr(aria-label); white-space: nowrap; border-radius: 6px; padding: 3px 7px; background: #181818; color: #fff; font-size: 12px; pointer-events: none; }
+@media (hover: hover) and (pointer: fine) {
+  .actions > button:is(:hover,:focus-visible)::after { z-index: 12; position: absolute; bottom: 100%; left: 0; content: attr(aria-label); white-space: nowrap; border-radius: 6px; padding: 3px 7px; background: #181818; color: #fff; font-size: 12px; pointer-events: none; }
+}
 .artifactName { margin: 0 0 4px; color: #e7e7e7; font-size: 13px; font-weight: 500; line-height: 1.35; }
 .imageToggle { display: inline-block; padding: 0; border: 0; background: transparent; cursor: pointer; max-width: 100%; }
 .imageToggle:focus-visible { outline: 2px solid #9ec4f0; outline-offset: 2px; border-radius: 4px; }
@@ -118,13 +120,17 @@
 .documentTile strong { font-weight: 500; color: #bdd9ff; }
 .documentTile:hover { border-color: #bdd9ff; }
 .artworkGrid .imageToggle { display: grid; width: 100%; place-items: center; }
-.artworkGrid > figure[data-editing="true"] { grid-column: 1 / -1; }
+.artworkGrid > figure[data-editing="true"],
+.artworkGrid > figure:has(figcaption) { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .figure figcaption { padding: .6rem .75rem; font-size: .8125rem; line-height: 1.45; }
+}
 .editorHost { width: 100%; }
 .inlineEditorSection { display: flex; flex-direction: column; width: 100%; border-radius: 10px; overflow: hidden; background: #18181c; border: 1px solid #353540; }
 .inlineEditorSection[data-fullscreen="true"] { position: fixed; inset: 0; z-index: 1400; width: 100vw; height: 100vh; border-radius: 0; border: 0; }
 .inlineEditorBar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #202026; border-bottom: 1px solid #32323d; color: #ecebf2; font-size: 12.5px; }
-.inlineEditorTitle { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inlineEditorStatus { color: #a9a7b5; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlineEditorTitle { font-weight: 600; flex-shrink: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlineEditorStatus { color: #a9a7b5; font-size: 12px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inlineEditorControls { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; flex-shrink: 0; }
 .inlineEditorBtn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border: 1px solid #484857; border-radius: 6px; background: #2b2b34; color: #f2f1f7; font-size: 12px; font-weight: 500; cursor: pointer; }
 .inlineEditorBtn:hover, .inlineEditorBtn:focus-visible { background: #3a3a47; border-color: #6c6c82; color: #fff; }

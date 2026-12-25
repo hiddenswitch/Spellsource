@@ -320,7 +320,7 @@ export const ArtworkResults = React.memo(function ArtworkResults({
         }
       }
       if (width > 0) lastGridWidthRef.current = width;
-      if (isFullPage) {
+      if (isFullPage && !el.querySelector('figcaption, [data-editing="true"]')) {
         const height = Math.ceil(el.getBoundingClientRect().height);
         if (height > 0) setLockedGridHeight((prev) => (prev === height ? prev : height));
       }

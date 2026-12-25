@@ -87,8 +87,12 @@
 .viewport :global(.conversation-markdown) pre, .widget pre, .cardDetails pre {
   color: #f0f0f0; background: #1c1c1c; overflow: auto; border-radius: 8px; padding: 12px;
 }
-.viewport :global(.conversation-markdown) code { background: #313131; color: #f0f0f0; }
-.viewport :global(.conversation-markdown) pre code { background: transparent; }
+.viewport :global(.conversation-markdown) code { background: #313131; color: #f0f0f0; padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+.viewport :global(.conversation-markdown) pre code { background: transparent; padding: 0; border-radius: 0; font-size: inherit; }
+.viewport :global(.conversation-markdown) table { display: block; overflow-x: auto; max-width: 100%; border-collapse: collapse; margin: 10px 0 12px; font-size: 13.5px; line-height: 1.4; }
+.viewport :global(.conversation-markdown) th,
+.viewport :global(.conversation-markdown) td { padding: 6px 10px; border-bottom: 1px solid #2e2e36; text-align: left; vertical-align: top; }
+.viewport :global(.conversation-markdown) th { border-bottom-color: #484856; font-weight: 600; white-space: nowrap; }
 .viewport :global(.conversation-markdown) p:first-child { margin-top: 0; }
 .viewport :global(.conversation-markdown) p:last-child { margin-bottom: 0; }
 .viewport :global(.conversation-markdown) blockquote { border-left: 3px solid #777; padding-left: 12px; }
@@ -141,7 +145,7 @@
 }
 .welcome h1 { margin-bottom: 16px; }
 .welcome .composer { margin-bottom: 10px; }
-.welcome textarea { min-height: 28px; height: 28px; }
+.welcome textarea { min-height: 44px; height: auto; }
 .examples { width: min(630px, 100%); display: flex; align-items: flex-start; flex-direction: column; gap: 2px; }
 .examples small { color: var(--chat-muted); margin: 8px; }
 .examples button { background: transparent; border: 0; color: var(--text-light); border-radius: 6px; font-size: 14px; text-align: left; padding: 4px 8px; }
@@ -197,12 +201,15 @@
 .matchFrame button.matchGrip:is(:hover, :focus-visible, :active) { color: white; background: #403b54; }
 .matchReply [role="alert"] { color: #ffbcc5; }
 @media (max-width: 760px) {
-  .viewport { padding: 16px; }
-  .welcome { padding: 20px; }
+  .viewport { padding: 14px 12px; }
+  .assistantMessage { padding: 8px 6px; }
+  .composer { width: calc(100% - 20px); margin: 8px auto 12px; padding: 10px 14px; }
+  .welcome { padding: 20px 16px; }
   .welcome .composer { width: 100%; }
+  .welcome textarea { min-height: 52px; }
 }
 
-.sentAttachment { display: grid; gap: .3rem; margin-bottom: .35rem; overflow-wrap: anywhere; }
+.sentAttachment { display: grid; gap: .3rem; margin-bottom: .5rem; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); font-size: 13px; color: #dcdbe4; overflow-wrap: anywhere; }
 .sentAttachment img { display: block; max-width: min(100%, 20rem); max-height: 16rem; object-fit: contain; border-radius: .5rem; }
 
 .matchReply[data-effect] { position: relative; }

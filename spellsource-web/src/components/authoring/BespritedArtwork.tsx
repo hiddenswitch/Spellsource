@@ -382,7 +382,11 @@ export function BespritedFrame({
         title="Besprited artwork editor"
         ref={frame}
         onLoad={connect}
-        src="/static/besprited/besprited.html"
+        src={
+          typeof window !== "undefined" && window.innerWidth <= 640
+            ? "/static/besprited/besprited.html?uiScale=compact"
+            : "/static/besprited/besprited.html"
+        }
         className={artworkStyles.inlineEditorIframe}
       />
       {saved && (
