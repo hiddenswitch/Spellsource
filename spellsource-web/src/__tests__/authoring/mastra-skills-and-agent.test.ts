@@ -293,10 +293,10 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
         arguments: { goal: "Draw a clockwork owl sprite and 10 FPS teal temporal missile VFX" },
       },
     })) as any;
-    expect(promptGet.result.messages[0].content.text).toContain("Zero Body Hex Spam");
+    expect(promptGet.result.messages[0].content.text).toContain("caption-guide.md");
     expect(promptGet.result.messages[0].content.text).toContain("clockwork owl sprite");
     expect(promptGet.result.messages[0].content.text).toContain(
-      "spellsource://skills/pixel-art-and-spell-vfx/references/cv3-caption-guide.md"
+      "spellsource://skills/pixel-art-and-spell-vfx/references/caption-guide.md"
     );
 
     const unknownPrompt = (await mcp.handlePayload({

@@ -1,6 +1,7 @@
 import React, {act} from "react";
 import {createRoot} from "react-dom/client";
 import MultimediaCard from "../../components/authoring/AuthoringMultimediaCard";
+import {ArtworkResults} from "../../components/authoring/ArtworkReply";
 import {createAuthoringAgentTools} from "../../server/authoring/tools";
 import {submitArtPrompt} from "../../pages/api/art/generate";
 import {userUploadStore} from "../../server/authoring/user-files";
@@ -21,7 +22,7 @@ test("generation retains private pixels, the submitted prompt and one unassigned
   const put = jest.fn(async (file:string) => ({name:hash + "-" + file}));
   (userUploadStore as jest.Mock).mockReturnValue({get:()=>({bytes}),put,close:jest.fn()});
   const finalPrompt = "A beetle. Use the first image as the style reference.";
-  (submitArtPrompt as jest.Mock).mockImplementation(async (_args, _set, _style, write) => {
+  (submitArtPrompt as jest.Mock).mockImplementation(async (_args, _set, write) => {
     const file = await write(bytes);
     return {jobId:"one", status:"COMPLETED", prompt:finalPrompt, urls:[file.artUrl], items:[{url:file.artUrl, sha256:hash}]};
   });
@@ -73,5 +74,47 @@ test("generation retains private pixels, the submitted prompt and one unassigned
   } finally {
     await act(async()=>root.unmount());
     clicked.mockRestore(); URL.createObjectURL=oldCreate; global.fetch=originalFetch;
+  }
+});
+
+test("paged artwork grid keeps stable height on partial last page and uses icon buttons for paging", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    key: `item-${i}`,
+    src: `/art/${String(i).padStart(64, "a")}.png`,
+    alt: `Sprite ${i + 1}`,
+    title: `A${i + 1}`,
+  }));
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const rectSpy = jest.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const isFull = this.querySelectorAll("figure").length === 8;
+    return {
+      width: 640,
+      height: isFull ? 420 : 210,
+      top: 0, left: 0, right: 640, bottom: isFull ? 420 : 210, x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect;
+  });
+  try {
+    await act(async () => root.render(<ArtworkResults items={items} />));
+    const prevBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!;
+    const nextBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!;
+    expect(prevBtn.querySelector("svg")).toBeTruthy();
+    expect(nextBtn.querySelector("svg")).toBeTruthy();
+    expect(prevBtn.disabled).toBe(true);
+    expect(container.querySelectorAll("figure")).toHaveLength(8);
+    expect(container.querySelectorAll('[data-testid="artwork-grid-placeholder"]')).toHaveLength(0);
+
+    await act(async () => nextBtn.click());
+    expect(container.querySelectorAll("figure")).toHaveLength(4);
+    expect(container.querySelectorAll('[data-testid="artwork-grid-placeholder"]')).toHaveLength(4);
+    const grid = container.querySelector<HTMLDivElement>('div[style*="min-height"]')!;
+    expect(grid).toBeTruthy();
+    expect(grid.style.minHeight).toBe("420px");
+  } finally {
+    await act(async () => root.unmount());
+    rectSpy.mockRestore();
+    container.remove();
   }
 });

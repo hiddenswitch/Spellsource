@@ -10,8 +10,14 @@
 .replyToolbar button { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 4px 7px; color: #bcbcbc; background: transparent; border: 1px solid transparent; border-radius: 5px; font-size: 12.5px; cursor: pointer; }
 .replyToolbar button[aria-pressed="true"], .replyToolbar button:hover:not(:disabled), .replyToolbar button:focus-visible { color: #fff; background: #353535; border-color: #6d6d6d; }
 .replyToolbar button:disabled { opacity: .38; cursor: default; }
-.replyPager { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: auto; color: #bdbbc4; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.replyPager { display: inline-flex; align-items: center; gap: 2px; margin-inline-end: auto; padding: 2px; border-radius: 8px; background: #202026; border: 1px solid #393944; color: #d5d3de; font-size: 12px; font-variant-numeric: tabular-nums; }
+.pagerBtn { display: inline-grid; place-items: center; width: 26px; height: 26px; min-width: 26px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #d5d3de; cursor: pointer; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease; }
+.pagerBtn svg { width: 15px; height: 15px; }
+.pagerBtn:hover:not(:disabled), .pagerBtn:focus-visible { background: #343440; border-color: #5a5a6e; color: #fff; }
+.pagerBtn:disabled { opacity: .32; cursor: default; }
+.pagerLabel { padding: 0 7px; font-weight: 500; letter-spacing: .01em; color: #cfcdd8; user-select: none; }
 .artworkGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr)); gap: .75rem; align-items: start; width: 100%; }
+.gridSlotPlaceholder { visibility: hidden; pointer-events: none; min-height: 1px; }
 .artworkGrid .figure { margin: 0; }
 .artworkGrid .image, .artworkGrid .painting { max-width: 100%; max-height: 16rem; }
 .artworkGrid > figure:has(iframe) { grid-column: 1 / -1; }

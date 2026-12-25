@@ -32,31 +32,29 @@ beforeEach(() => {
   jest.resetAllMocks();
 });
 
-test("an explicit referenceBadge runs ref+t2i on Krea 2 at 68x68 (544x544) and registers the worker result", async () => {
+test("an explicit referenceBadge runs ref+t2i on Krea 2 directly without prompt rewriting", async () => {
   enqueue.mockResolvedValue({
     jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17, width: 48, height: 32, scale: 8}]
   });
   const {run, appendArtSeries, enhance} = fixture();
   await run("a1");
-  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({
-    arguments: expect.objectContaining({model: "krea2_edit_rgb", art_width: 68, art_height: 68, scale: 8})
-  }));
+  expect(enhance).not.toHaveBeenCalled();
   expect(submitArtPrompt).toHaveBeenCalledWith(expect.objectContaining({
+    positiveText: "a green sprite",
     referenceArtHash: reference, projection: "iso_2to1",
     backgroundSource: "border", modelUri: "models:/krea2-sprites-s8-fit/44"
   }), undefined, expect.any(Function), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({sha256: output, width: 48, height: 32, scale: 8})]);
 });
 
-test("omitting reference runs normal t2i on Krea 2 and ignores chat attachments", async () => {
+test("omitting reference runs normal t2i on Krea 2 directly and ignores chat attachments", async () => {
   enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
   const bytes = Buffer.from("private pixels");
   const {run, enhance} = fixture(false, "data:image/png;base64," + bytes.toString("base64"));
   await run("");
-  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({
-    arguments: expect.objectContaining({model: "krea2_rgb", art_width: 68, art_height: 68, scale: 8})
-  }));
+  expect(enhance).not.toHaveBeenCalled();
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({
+    positiveText: "a green sprite",
     referenceArtHash: undefined, backgroundSource: "border", modelUri: "models:/krea2-sprites-s8-fit/44"
   }), undefined, expect.any(Function), undefined);
 });
@@ -71,14 +69,14 @@ test.each(["unknown reference", "missing worker", "empty result"])("%s cannot cr
 });
 
 test.each([
-  [true, "front-facing", "2:1 dimetric", "iso_2to1"],
-  [false, "front-facing", "front-facing", "orthogonal"],
-  [false, "2:1 dimetric", "2:1 dimetric", "iso_2to1"],
-] as const)("studio setting %s and tool view %s reach the prompt, worker and gallery", async (enabled, view, promptView, projection) => {
+  [true, "front-facing", "iso_2to1"],
+  [false, "front-facing", "orthogonal"],
+  [false, "2:1 dimetric", "iso_2to1"],
+] as const)("studio setting %s and tool view %s reach the worker and gallery", async (enabled, view, projection) => {
   enqueue.mockResolvedValue({jobId: "job", status: "COMPLETED", urls: [], items: [{sha256: output, url: "/art/result.png", seed: 17}]});
   const {run, enhance, appendArtSeries} = fixture(enabled);
   await run("A1", view);
-  expect(enhance).toHaveBeenCalledWith(expect.objectContaining({arguments: expect.objectContaining({view: promptView})}));
+  expect(enhance).not.toHaveBeenCalled();
   expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({projection}), undefined, expect.any(Function), undefined);
   expect(appendArtSeries).toHaveBeenCalledWith("thread", [expect.objectContaining({projection})]);
 });

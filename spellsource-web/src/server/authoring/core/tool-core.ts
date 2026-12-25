@@ -1967,25 +1967,17 @@ export class SpellsourceToolCore {
         paletteColors = palette.colors;
       }
 
-      const hasReference = Boolean(referenceArtHash || privateProp);
-      const enhanced = await this.ctx.sandboxClient.callInPodArtMcpTool<{
-        enhancedPrompt: string;
-        verbatim: boolean;
-      }>({
-        toolName: "art_lora_enhance_prompt",
-        arguments: {
-          brief: input.brief,
-          model: hasReference ? "krea2_edit_rgb" : "krea2_rgb",
-          art_width: 68,
-          art_height: 68,
-          scale: 8,
-          view,
-          background_mode: input.backgroundSource,
-        },
-      });
-
-      const promptText = [enhanced.enhancedPrompt,
-        paletteColors.length ? "Palette: " + paletteColors.join(", ") : undefined].filter(Boolean).join(" ");
+      const rawBrief = input.brief.trim();
+      const directPrompt =
+        rawBrief.length >= 2 && rawBrief.startsWith("`") && rawBrief.endsWith("`") && !rawBrief.slice(1, -1).includes("`")
+          ? rawBrief.slice(1, -1).trim()
+          : rawBrief;
+      const promptText = [
+        directPrompt,
+        paletteColors.length ? "Palette: " + paletteColors.join(", ") : undefined,
+      ]
+        .filter(Boolean)
+        .join(" ");
       const baseSeed = Math.floor(Math.random() * 900_000_000) + 10_000;
       const modelUri = artModelUri;
       const projection = view === "2:1 dimetric" ? "iso_2to1" : "orthogonal";

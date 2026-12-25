@@ -1,4 +1,6 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { FiChevronLeft } from "@react-icons/all-files/fi/FiChevronLeft";
+import { FiChevronRight } from "@react-icons/all-files/fi/FiChevronRight";
 import { FiDownload } from "@react-icons/all-files/fi/FiDownload";
 import { FiFileText } from "@react-icons/all-files/fi/FiFileText";
 import { FiGrid } from "@react-icons/all-files/fi/FiGrid";
@@ -148,6 +150,9 @@ export const ArtworkResults = React.memo(function ArtworkResults({
 }) {
   const [selectedLayout, setSelectedLayout] = useState<"grid" | "individual">();
   const [page, setPage] = useState(0);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [lockedGridHeight, setLockedGridHeight] = useState<number | undefined>();
+  const lastGridWidthRef = useRef<number>(0);
 
   const total = items.length;
   const defaultLayout: "grid" | "individual" =
@@ -160,6 +165,39 @@ export const ArtworkResults = React.memo(function ArtworkResults({
     if (page !== clampedPage) setPage(clampedPage);
   }, [page, clampedPage]);
 
+  const isPagedGrid = layout === "grid" && total > pageSize;
+  const start = isPagedGrid ? clampedPage * pageSize : 0;
+  const visibleItems = isPagedGrid ? items.slice(start, start + pageSize) : items;
+  const isFullPage = isPagedGrid && visibleItems.length === pageSize;
+
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!isPagedGrid || !el) {
+      setLockedGridHeight(undefined);
+      return;
+    }
+    const measure = () => {
+      const width = Math.round(el.getBoundingClientRect().width);
+      if (lastGridWidthRef.current && Math.abs(width - lastGridWidthRef.current) > 2) {
+        lastGridWidthRef.current = width;
+        if (!isFullPage) {
+          setLockedGridHeight(undefined);
+          return;
+        }
+      }
+      if (width > 0) lastGridWidthRef.current = width;
+      if (isFullPage) {
+        const height = Math.ceil(el.getBoundingClientRect().height);
+        if (height > 0) setLockedGridHeight((prev) => (prev === height ? prev : height));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isPagedGrid, isFullPage, clampedPage]);
+
   if (total === 0) return null;
   if (total === 1) {
     const { key: _k, ...single } = items[0];
@@ -170,9 +208,7 @@ export const ArtworkResults = React.memo(function ArtworkResults({
     );
   }
 
-  const isPagedGrid = layout === "grid" && total > pageSize;
-  const start = isPagedGrid ? clampedPage * pageSize : 0;
-  const visibleItems = isPagedGrid ? items.slice(start, start + pageSize) : items;
+  const trailingPlaceholders = isPagedGrid ? Math.max(0, pageSize - visibleItems.length) : 0;
 
   return (
     <div
@@ -191,22 +227,26 @@ export const ArtworkResults = React.memo(function ArtworkResults({
             <div className={styles.replyPager} data-testid="artwork-results-pager">
               <button
                 type="button"
+                className={styles.pagerBtn}
                 aria-label="Previous page"
+                title="Previous page"
                 disabled={clampedPage === 0}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
               >
-                ‹
+                <FiChevronLeft aria-hidden />
               </button>
-              <span aria-live="polite">
+              <span className={styles.pagerLabel} aria-live="polite">
                 {start + 1}–{start + visibleItems.length} of {total}
               </span>
               <button
                 type="button"
+                className={styles.pagerBtn}
                 aria-label="Next page"
+                title="Next page"
                 disabled={start + pageSize >= total}
                 onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
               >
-                ›
+                <FiChevronRight aria-hidden />
               </button>
             </div>
           )}
@@ -230,11 +270,27 @@ export const ArtworkResults = React.memo(function ArtworkResults({
           </button>
         </div>
       )}
-      <div className={layout === "grid" ? styles.artworkGrid : undefined}>
+      <div
+        ref={gridRef}
+        className={layout === "grid" ? styles.artworkGrid : undefined}
+        style={
+          isPagedGrid && lockedGridHeight
+            ? { minHeight: `${lockedGridHeight}px` }
+            : undefined
+        }
+      >
         {visibleItems.map((item, idx) => {
           const { key, ...props } = item;
           return <ArtworkReply key={key ?? `${props.src}-${start + idx}`} {...props} />;
         })}
+        {Array.from({ length: trailingPlaceholders }, (_, idx) => (
+          <div
+            key={`placeholder-${idx}`}
+            className={styles.gridSlotPlaceholder}
+            aria-hidden="true"
+            data-testid="artwork-grid-placeholder"
+          />
+        ))}
       </div>
     </div>
   );
