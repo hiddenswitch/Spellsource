@@ -1,3 +1,5 @@
+import {VfxFilmstripPreview, type VfxPreviewPayload} from "./VfxFilmstripPreview";
+export type {VfxPreviewPayload} from "./VfxFilmstripPreview";
 import {FiCopy} from "@react-icons/all-files/fi/FiCopy";
 import {FiCheck} from "@react-icons/all-files/fi/FiCheck";
 import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
@@ -312,144 +314,6 @@ export function extractBatchableArtReplyItems(
     }
   }
   return null;
-}
-
-export interface VfxPreviewPayload {
-  renderer?: string;
-  filmstripUrl?: string;
-  animatedUrl?: string;
-  width?: number;
-  height?: number;
-  panelWidth?: number;
-  panelHeight?: number;
-  metrics?: {
-    effectToActorSizeRatio?: number;
-    peakActiveParticles?: number;
-    visibleFlightFrames?: number;
-    apparentVelocityPxPerSec?: number;
-    afterEndOccupiedPixels?: number;
-    warnings?: string[];
-  };
-}
-
-function VfxFilmstripPreview({
-  title,
-  preview,
-  fallbackSrc,
-  onOpenWebgl,
-}: {
-  title: string;
-  preview: VfxPreviewPayload;
-  fallbackSrc?: string | null;
-  onOpenWebgl?: () => void;
-}) {
-  const animatedSrc = preview.animatedUrl || null;
-  const filmstripSrc = preview.filmstripUrl || fallbackSrc || null;
-  const [mode, setMode] = useState<"animated" | "filmstrip">(animatedSrc ? "animated" : "filmstrip");
-  const activeSrc = mode === "animated" && animatedSrc ? animatedSrc : filmstripSrc;
-  const canToggle = Boolean(animatedSrc && filmstripSrc);
-  const m = preview.metrics;
-  const warnings = m?.warnings ?? [];
-  if (!activeSrc) return null;
-  return (
-    <div
-      data-testid="vfx-filmstrip-preview"
-      data-view-mode={mode}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-        padding: 8,
-        borderRadius: 6,
-        background: "#141726",
-        border: "1px solid #353c61",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "#e8ecf8" }}>{title}</span>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          {canToggle && (
-            <button
-              type="button"
-              data-testid="vfx-preview-toggle"
-              onClick={() => setMode((prev) => (prev === "animated" ? "filmstrip" : "animated"))}
-              style={{
-                fontSize: 11,
-                padding: "2px 7px",
-                borderRadius: 4,
-                background: "#222844",
-                border: "1px solid #485386",
-                color: "#dce3f9",
-                cursor: "pointer",
-              }}
-            >
-              {mode === "animated" ? "Filmstrip" : "Animated"}
-            </button>
-          )}
-          {onOpenWebgl && (
-            <button
-              type="button"
-              data-testid="multimedia-preview-vfx-btn"
-              onClick={onOpenWebgl}
-              style={{
-                fontSize: 11,
-                padding: "2px 7px",
-                borderRadius: 4,
-                background: "#312454",
-                border: "1px solid #7c5cd6",
-                color: "#fff",
-                cursor: "pointer",
-              }}
-            >
-              WebGL
-            </button>
-          )}
-        </div>
-      </div>
-      <button
-        type="button"
-        onClick={() => canToggle && setMode((prev) => (prev === "animated" ? "filmstrip" : "animated"))}
-        aria-label={canToggle ? `Toggle ${title} between animated and filmstrip view` : title}
-        style={{
-          padding: 0,
-          border: 0,
-          background: "transparent",
-          cursor: canToggle ? "pointer" : "default",
-          textAlign: "left",
-        }}
-      >
-        <img
-          src={activeSrc}
-          alt={`${title} (${mode})`}
-          loading="lazy"
-          decoding="async"
-          style={{
-            display: "block",
-            width: "100%",
-            maxWidth: mode === "filmstrip" ? 768 : 384,
-            height: "auto",
-            borderRadius: 4,
-            imageRendering: "pixelated",
-          }}
-        />
-      </button>
-      {m && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 10px", fontSize: 11, color: "#a9b4d6" }}>
-          {typeof m.effectToActorSizeRatio === "number" && <span>Scale {m.effectToActorSizeRatio}× actor</span>}
-          {typeof m.peakActiveParticles === "number" && <span>Peak {m.peakActiveParticles} particles</span>}
-          {typeof m.visibleFlightFrames === "number" && m.visibleFlightFrames > 0 && (
-            <span>{m.visibleFlightFrames} flight frames</span>
-          )}
-          {typeof m.apparentVelocityPxPerSec === "number" && m.apparentVelocityPxPerSec > 0 && (
-            <span>{Math.round(m.apparentVelocityPxPerSec)} px/s</span>
-          )}
-          {warnings.length > 0 && (
-            <span style={{ color: "#f6b88e" }}>Check: {warnings.join(", ")}</span>
-          )}
-        </div>
-      )}
-    </div>
-  );
 }
 
 const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
@@ -802,6 +666,11 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
         typeof op?.filePath === "string" ? op.filePath : undefined}
       src={frame && resolveMultimediaImageSrc(frame)}/></div>;
   }
+  const vfxPreviewData = ((structured ?? result)?.vfxPreview ?? undefined) as
+    | VfxPreviewPayload
+    | undefined;
+  const primaryVfxFallback = nonQrMediaItems.find((m) => m.kind === "vfx_preview");
+  const primaryVfxFallbackSrc = primaryVfxFallback ? resolveMultimediaImageSrc(primaryVfxFallback) : null;
   if (toolName === "build_spell_vfx" && vfxSpec && !isRunning && !proposed?.error) {
     const primaryTexture =
       vfxSpec.inlineTextures && vfxSpec.inlineTextures.length > 0
@@ -811,6 +680,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
           }
         : undefined;
     const referenceMedia = nonQrMediaItems.flatMap((item) => {
+      if (vfxPreviewData && item.kind === "vfx_preview") return [];
       const src = resolveMultimediaImageSrc(item);
       return src ? [{ src, title: item.title || item.kind || "Reference frame" }] : [];
     });
@@ -831,6 +701,11 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     ) as AuthoringCardDesc | undefined;
 
     return <div data-tool-call-id={toolCallId}>
+      {vfxPreviewData && <VfxFilmstripPreview
+        title={humanizeArtifactTitle(String(proposed?.cardKey ?? vfxSpec.root.name))}
+        preview={vfxPreviewData}
+        fallbackSrc={primaryVfxFallbackSrc}
+      />}
       {proposed?.kind === "data-effectProposal" && proposed.cardDesc != null &&
         <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/>}
       <MatchReply
@@ -886,11 +761,6 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       </details>}
     </div>;
   }
-  const vfxPreviewData = ((structured ?? result)?.vfxPreview ?? undefined) as
-    | VfxPreviewPayload
-    | undefined;
-  const primaryVfxFallback = nonQrMediaItems.find((m) => m.kind === "vfx_preview");
-  const primaryVfxFallbackSrc = primaryVfxFallback ? resolveMultimediaImageSrc(primaryVfxFallback) : null;
   if (proposed?.kind === "data-vfxPreview" && vfxPreviewData) {
     const label = humanizeArtifactTitle(
       typeof proposed.cardKey === "string" ? proposed.cardKey : "Spell VFX"

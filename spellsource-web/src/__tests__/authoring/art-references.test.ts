@@ -1,4 +1,5 @@
 import { createAuthoringAgentTools } from "../../server/authoring/tools";
+import { SpellsourceToolCore } from "../../server/authoring/core/tool-core";
 import { submitArtPrompt } from "../../pages/api/art/generate";
 
 jest.mock("ai", () => ({tool: (definition: unknown) => definition}));
@@ -15,17 +16,17 @@ function fixture(dimetricView = false, attachedImageReference?: string) {
   const enhance = jest.fn().mockResolvedValue({enhancedPrompt: "a green sprite"});
   const release = jest.fn();
   const appendArtSeries = jest.fn((_thread, items) => ({nextContext: {}, allocated: items, seriesPrefix: "B"}));
-  const execute = createAuthoringAgentTools({
+  const core = new SpellsourceToolCore({
     projectId: "project", userSub: "artist", dimetricView, attachedImageReference, threadId: "thread",
     quotaManager: {acquireLease: async () => ({release}), recordUsage: jest.fn()},
     gqlClient: {appendArtSeries},
     sandboxClient: {callInPodArtMcpTool: enhance},
     getHeadState: async () => ({generationContext: {badges: {A1: {sha256: reference}}, nextSeriesIndex: 1}}),
     onGenerationContextUpdated: jest.fn(),
-  } as any).generate_card_art_variations.execute!;
-  return {run: (referenceBadge = "A1", view: "2:1 dimetric" | "front-facing" = "2:1 dimetric", extra: Record<string, unknown> = {}) => execute({
+  } as any);
+  return {run: (referenceBadge = "A1", view: "2:1 dimetric" | "front-facing" = "2:1 dimetric", extra: Record<string, unknown> = {}) => core.generateCardArtVariations({
     brief: "a green sprite", referenceBadge, batchSize: 1, view, backgroundSource: "border", ...extra
-  }, {} as any), release, appendArtSeries, enhance};
+  }), release, appendArtSeries, enhance};
 }
 
 beforeEach(() => {
@@ -112,7 +113,7 @@ test("set generation keeps completed cards and resumes with the next unsaved car
   const badges: Record<string, any> = {};
   const release = jest.fn();
   const acquireLease = jest.fn(async () => ({release}));
-  const generate = createAuthoringAgentTools({
+  const core = new SpellsourceToolCore({
     projectId: "project", userSub: "artist", threadId: "thread",
     quotaManager: {acquireLease, recordUsage: jest.fn()},
     sandboxClient: {callInPodArtMcpTool: async ({arguments: args}: any) => ({enhancedPrompt: args.brief})},
@@ -124,10 +125,13 @@ test("set generation keeps completed cards and resumes with the next unsaved car
       return {allocated: [badges[badge]], nextContext: {badges}};
     }},
     onGenerationContextUpdated: jest.fn(),
-  } as any).generate_card_set_art.execute!;
+  } as any);
   const input = {cards: [{cardKey: "sun", brief: "Sun medallion"}, {cardKey: "moon", brief: "Moon pendant"}],
     view: "2:1 dimetric" as const, regenerate: false};
-  const run = (cards = input.cards) => generate({...input, cards}, {} as any);
+  const run = async (cards = input.cards) => {
+    const out = await core.generateCardSetArt({...input, cards});
+    return { summaryText: out.summaryText, ...(out.structured ?? {}) };
+  };
 
   await expect(run([input.cards[0], {cardKey: "missing", brief: "Missing"}])).rejects.toThrow("Unknown project card");
   await expect(run([input.cards[0], input.cards[0]])).rejects.toThrow("Duplicate card");

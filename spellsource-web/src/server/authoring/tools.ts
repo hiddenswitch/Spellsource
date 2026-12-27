@@ -24,12 +24,7 @@ import type {
   TestsMap,
 } from "../../lib/authoring-types";
 import {
-  artVariationsInputSchema,
-  saveGeneratedArtInputSchema,
-  authorArtAndVfxInputSchema,
   buildSpellVfxInputSchema,
-  cardSetArtInputSchema,
-  authorPaletteInputSchema,
   searchSourceInputSchema,
   readSourceInputSchema,
   compileCardScriptInputSchema,
@@ -189,9 +184,7 @@ SECTION 4 — COMPOSABLE AUTHORING, PIXEL ART, SANDBOX, LIVE PLAY & PVP TOOLS
 - Use patch_project_state for surgical RFC 6902 JSON Patches (add, replace, remove, copy, move), batch stat/field transforms, or in-slot playtest card replacements across cardsMap, encounterSpec, and testsMap.
 - Use compile_card_script to author, closed-world verify, Soroban fuel-meter, and persist custom card scripts in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API (binding ScriptSpell and dynamic ScriptEnchantment counters without adding engine Attribute enum values).
 - Use validate_and_test_cards or execute_sandbox_check to run CardValidation, DescBytecodeCompiler JIT, fuzz smoke games, Groovy/Java TestBase.runGym unit tests, and custom Spell class experiments in the isolated project sandbox.
-- For SPELL and HERO_POWER VFX call build_spell_vfx (activate author-particle-effects for details).
-- For card sprites, pixel drawing, and Besprited edits, activate pixel-art-and-spell-vfx ONCE per thread and follow its bundled references/caption-guide.md and references/besprited-drawing.md directly (prompts go straight to Krea 2 with no prompt-enhancement node).
-- Use run_comfy_workflow for concept art, picture edits, or custom pipelines (activate author-comfyui-workflows and call inspect_comfy first).
+- For all card sprites, concept art, picture edits, Besprited pixel drawing, and spell VFX, activate spellsource-art ONCE per thread. Use run_comfy_workflow (preset mode for standard Krea 2 / Ideogram / FLUX.3 generation and LoRA overrides, or custom workflow graphs with inspect_comfy), edit_aseprite_asset for Besprited pixel cleanup and animation cels, search_reference_art for optional visual grounding, and build_spell_vfx for 10-FPS stepped Unity Shuriken spell/status VFX.
 - Use manage_game_session to launch BOT, HOTSEAT_STEERED, ROGUE_ENCOUNTER, or constructed AI bot matches, inspect board state and legal actions, step play_action choices, steer mid-match resources/hands, save/fork 3-tier snapshots (PINNED, FAST_FORWARD, TRANSPLANT), and submit Rogue passive treasures.
 - Use manage_collection_decks_and_invites to publish custom cards, build or import 30-card constructed decks (cardIds or community multiline deckList), and generate scannable PvP match invite QR code PNGs.
 
@@ -203,9 +196,7 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - custom-mechanic-and-card: Authoring custom triggers, auras, ValueProviders, safe DiscoverSpell pools, or custom Java/Groovy Spell classes with RED-to-GREEN TestBase.runGym verification.
 - live-playtest-and-rebalance: Launching playtests, mutating live Unity WebGL or server matches via touch_live_game / steer, and saving/forking PINNED, FAST_FORWARD, or TRANSPLANT snapshots across card rebalances.
 - rogue-boss-and-treasures: Designing single-player Rogue dungeon bosses, scaling onInitialized enchantments, passive equipment_* treasures, and /encounterSpec playtests.
-- author-particle-effects: Concept frames, Shuriken source/flight/impact, attached enchantments, AGY Frozen and Shield anchors, animation sheets and native screenshot critique.
-- author-comfyui-workflows: Custom ComfyUI workflows (krea2-pixel, krea2-pixel-ref, flux3-pixel, MOSS, Fibo, Ideogram 4 / 4.6 concept art and edits).
-- pixel-art-and-spell-vfx: Krea 2 sprite generation (caption-guide.md), Besprited pixel drawing (besprited-drawing.md), 50-PPU pivots, spell VFX, and card layouts.
+- spellsource-art: Unified art & VFX guide — ComfyUI presets & custom workflows (Krea 2 t2i/ref+t2i, LoRA overrides, Ideogram 4/4.6), Besprited 1x1 pixel craft (besprited-drawing.md), 10-FPS spell/status VFX (vfx-runtime.md), and card art slots.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
 export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {
@@ -484,18 +475,6 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
   }
 
   const rawTools = {
-    author_art_and_vfx: tool({
-      description: byName.get("author_art_and_vfx")!,
-      inputSchema: authorArtAndVfxInputSchema,
-      execute: async (input) => unwrapToolOutput(await core.authorArtAndVfx(input)),
-      toModelOutput: formatToolResultForModel,
-    }),
-    author_palette: tool({
-      description: byName.get("author_palette")!,
-      inputSchema: authorPaletteInputSchema,
-      execute: async (input) => unwrapToolOutput(await core.authorPalette(input)),
-      toModelOutput: formatToolResultForModel,
-    }),
     build_spell_vfx: tool({
       description: byName.get("build_spell_vfx")!,
       inputSchema: buildSpellVfxInputSchema,
@@ -519,24 +498,6 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       inputSchema: validateAndTestCardsInputSchema,
       execute: async (input) => unwrapToolOutput(await core.validateAndTestCards(input)),
       toModelOutput: formatToolResultForModel,
-    }),
-    generate_card_art_variations: tool({
-      description: byName.get("generate_card_art_variations")!,
-      inputSchema: artVariationsInputSchema,
-      execute: async (input, { abortSignal, toolCallId }) =>
-        unwrapToolOutput(await core.generateCardArtVariations(input, {
-          abortSignal, onProgress: progress => ctx.onToolProgress?.(toolCallId, progress),
-        })),
-      toModelOutput: formatArtOutput,
-    }),
-    generate_card_set_art: tool({
-      description: byName.get("generate_card_set_art")!,
-      inputSchema: cardSetArtInputSchema,
-      execute: async (input, { abortSignal, toolCallId }) =>
-        unwrapToolOutput(await core.generateCardSetArt(input, {
-          abortSignal, onProgress: progress => ctx.onToolProgress?.(toolCallId, progress),
-        })),
-      toModelOutput: formatArtOutput,
     }),
     inspect_comfy: tool({
       description: byName.get("inspect_comfy")!,
@@ -630,11 +591,6 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("run_workspace_python")!,
       inputSchema: workspacePythonInput,
       execute: async input => unwrapToolOutput(await core.runWorkspacePython(input)),
-    }),
-    save_generated_art: tool({
-      description: byName.get("save_generated_art")!,
-      inputSchema: saveGeneratedArtInputSchema,
-      execute: async input => unwrapToolOutput(await core.saveGeneratedArt(input)),
     }),
     search_reference_art: tool({
       description: byName.get("search_reference_art")!,

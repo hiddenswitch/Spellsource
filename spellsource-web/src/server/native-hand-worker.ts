@@ -9,12 +9,27 @@ export interface UnityVfxFrameMetrics {
   effectToActorSizeRatio: number;
   effectBoundsPx?: { x: number; y: number; w: number; h: number };
   centroidPx?: [number, number];
+  inFilmstrip?: boolean;
+  actorCoveragePct?: number;
+  opaqueActorPct?: number;
+  clipped?: boolean;
   base64Png?: string;
 }
 
 export interface UnityVfxMetrics {
   effectToActorSizeRatio: number;
   texelToScreenRatio: number;
+  caster?: string;
+  target?: string;
+  actorSizePx?: number;
+  maxFlightStepPx?: number;
+  castPixels?: number;
+  peakImpactPixels?: number;
+  clippedFrames?: number;
+  peakActorCoveragePct?: number;
+  peakOpaqueActorPct?: number;
+  loopSeamChangedPixels?: number;
+  emptyLoopFrames?: number;
   peakActiveParticles: number;
   peakOccupiedPixels: number;
   peakOccupiedPixelPct: number;
@@ -63,6 +78,8 @@ export async function requestHandPng(payload: string): Promise<Buffer> {
 
 export async function requestVfxFilmstrip(payload: {
   hierarchyJson: string;
+  caster?: string;
+  target?: string;
   effectCategory: string;
   durationSeconds: number;
   frameCount?: number;

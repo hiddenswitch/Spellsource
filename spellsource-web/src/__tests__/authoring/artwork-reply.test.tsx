@@ -2,7 +2,7 @@ import React, {act} from "react";
 import {createRoot} from "react-dom/client";
 import MultimediaCard from "../../components/authoring/AuthoringMultimediaCard";
 import {ArtworkResults} from "../../components/authoring/ArtworkReply";
-import {createAuthoringAgentTools} from "../../server/authoring/tools";
+import {SpellsourceToolCore} from "../../server/authoring/core/tool-core";
 import {submitArtPrompt} from "../../pages/api/art/generate";
 import {userUploadStore} from "../../server/authoring/user-files";
 import {storeContentAddressedArt} from "../../lib/s3-storage";
@@ -29,14 +29,15 @@ test("generation retains private pixels, the submitted prompt and one unassigned
   const badges: Record<string, unknown> = {};
   const commitProjectPatch = jest.fn();
   const registerArtAsset = jest.fn();
-  const tools = createAuthoringAgentTools({
+  const core = new SpellsourceToolCore({
     userSub:owner, accessToken:"signed", threadId:"thread",
     quotaManager:{acquireLease:async()=>({release:jest.fn()}),recordUsage:jest.fn()},
     gqlClient:{commitProjectPatch,registerArtAsset,appendArtSeries:async (_thread: string, [item]:any[])=>({allocated:[badges.A1={...item,badge:"A1"}],nextContext:{badges}})},
     getHeadState:async()=>({generationContext:{badges}}),onGenerationContextUpdated:jest.fn(),
     sandboxClient:{callInPodArtMcpTool:async()=>({enhancedPrompt:"A beetle."})},
   } as any);
-  const output:any = await tools.generate_card_art_variations.execute!({brief:"a beetle",batchSize:1,view:"front-facing",backgroundSource:"border"},{} as any);
+  const rawOut = await core.generateCardArtVariations({brief:"a beetle",batchSize:1,view:"front-facing",backgroundSource:"border"});
+  const output:any = { summaryText: rawOut.summaryText, ...(rawOut.structured ?? {}), media: rawOut.media ?? [] };
   expect(put).toHaveBeenCalledTimes(1);
   expect(storeContentAddressedArt).not.toHaveBeenCalled();
   expect(commitProjectPatch).not.toHaveBeenCalled();
@@ -70,7 +71,8 @@ test("generation retains private pixels, the submitted prompt and one unassigned
     expect(clicked).toHaveBeenCalled();
     expect(put).toHaveBeenCalledTimes(1);
     expect(registerArtAsset).not.toHaveBeenCalled();
-    const saved:any=await tools.save_generated_art.execute!({source:"A1",filename:"beetle.png"},{} as any);
+    const savedRaw = await core.saveGeneratedArt({source:"A1",filename:"beetle.png"});
+    const saved:any = { summaryText: savedRaw.summaryText, ...(savedRaw.structured ?? {}) };
     expect(saved.url).toBe(uploadUrl(owner,hash+"-beetle.png"));
     expect(put).toHaveBeenCalledTimes(2);
     expect(registerArtAsset).toHaveBeenCalledWith(expect.objectContaining({privateUploadName:hash+"-beetle.png"}));

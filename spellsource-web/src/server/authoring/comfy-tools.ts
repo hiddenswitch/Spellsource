@@ -78,25 +78,36 @@ export const inspectComfyInputSchema = z.object({
 });
 
 export const runComfyDescription =
-  "Run a ComfyUI workflow you wrote or edited, in API format. Return sprites as pixel_art from PixelArtFixSprite; they get variation badges. Return Ideogram pictures as concept_art; they get private image URLs. Problems with the graph are reported by node before anything is queued. Activate author-comfyui-workflows first.";
+  "Run ComfyUI generation in either preset mode (pass preset + prompt + optional lora/batchSize/width/height/images/backgroundSource/projection/cardKey) or custom graph mode (pass workflow + outputs). Pixel-art outputs automatically receive variation badges (A1..An); concept-art outputs receive private image URLs. Activate spellsource-art first.";
 export const runComfyInputSchema = z.object({
-  brief: z.string().trim().min(1).max(400).describe("What the picture shows, in a few plain words."),
+  preset: z.enum(workflowNames).optional().describe("Starter preset to run without supplying a full workflow graph (e.g. 'krea2-pixel', 'krea2-pixel-ref', 'ideogram-4.6', 'ideogram-4.6-edit', 'ideogram-4', 'flux3-pixel')."),
+  prompt: z.string().trim().min(1).max(2000).optional().describe("Direct prompt text for preset mode (written per spellsource-art/references/caption-guide.md for sprites, or plain language/JSON for concepts)."),
+  brief: z.string().trim().min(1).max(400).optional().describe("Short label for what the picture shows (defaults to prompt or preset)."),
+  lora: z.string().trim().min(1).max(200).optional().describe("Optional LoRA filename override in preset mode (e.g. 'krea2-sprites-s8-vl-mix-latest.safetensors'). Call inspect_comfy() to list installed LoRAs."),
+  batchSize: z.number().int().min(1).max(8).optional().describe("Number of variations to generate in preset mode (1-8, default 1)."),
+  width: z.number().int().min(64).max(2048).optional().describe("Optional canvas width override in preset mode (e.g. 544, 352, 192, 1024)."),
+  height: z.number().int().min(64).max(2048).optional().describe("Optional canvas height override in preset mode (e.g. 544, 352, 192, 1024)."),
+  seed: z.number().int().min(0).optional().describe("Optional explicit seed in preset mode (random if omitted)."),
+  backgroundSource: z.enum(["border", "none"]).optional().describe("PixelArtFixSprite background removal in preset mode ('border' for transparent sprites, 'none' for full scenes)."),
+  backgroundHex: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Flat background hex named in the prompt ('#ff00ff' fuchsia or '#aaff00' highlighter green)."),
+  projection: z.enum(["orthogonal", "iso_2to1"]).optional().describe("PixelArtFixSprite projection in preset mode ('orthogonal' or 'iso_2to1' for 2:1 dimetric)."),
+  cardKey: z.string().trim().min(1).max(120).optional().describe("Optional project card key to associate with the generated variation badges."),
   workflow: z.record(z.string().min(1).max(60), z.object({
     class_type: z.string().min(1).max(100),
     inputs: z.record(z.string(), z.unknown()).default({}),
-  })).describe("Nodes by ID. Link an input to another node with [nodeId, outputSlot]."),
+  })).optional().describe("Custom ComfyUI API-format graph (omit when using preset mode). Link inputs with [nodeId, outputSlot]."),
   images: z.record(z.string().min(1).max(60), z.string().min(1)).optional()
-    .describe("Reference pictures by node ID. Each value is a variation badge, a private image URL from this chat, or attached for the picture the designer attached. Link to them as [id, 0]."),
+    .describe("Reference pictures by node ID (e.g. { ref0: 'attached' } or { ref0: 'A2' } or { source: '<url>' }). Values can be a variation badge, private chat URL, or 'attached'."),
   outputs: z.array(z.object({
     kind: z.enum(["pixel_art", "concept_art", "text"]),
     node: z.string().min(1).max(60),
     slot: z.number().int().min(0).max(20).default(0),
-  })).min(1).max(6).describe("The results to return."),
+  })).min(1).max(6).optional().describe("Results to return (auto-filled in preset mode; required for custom workflow mode)."),
 });
 
 function starterWorkflow(name: WorkflowName): ComfyGraph {
   if (name !== "flux3-pixel") {
-    const file = path.join(resolveSpellsourceSkillsDir(), "author-comfyui-workflows", "references", "workflows", name + ".json");
+    const file = path.join(resolveSpellsourceSkillsDir(), "spellsource-art", "references", "workflows", name + ".json");
     return JSON.parse(fs.readFileSync(file, "utf8"));
   }
   const graph: ComfyGraph = JSON.parse(JSON.stringify(flux3Workflow));
@@ -181,13 +192,67 @@ export interface ComfyPicture {
   opaque?: boolean;
 }
 
+function applyPresetOverrides(
+  graph: ComfyGraph,
+  input: z.output<typeof runComfyInputSchema>
+): ComfyGraph {
+  const seed = input.seed ?? Math.floor(Math.random() * 2_147_483_647);
+  for (const node of Object.values(graph)) {
+    const inputs = node.inputs;
+    if (input.prompt) {
+      if (node.class_type === "Ideogram46MagicPrompt" && "prompt" in inputs) {
+        inputs.prompt = input.prompt;
+      } else if (
+        (node.class_type === "CLIPTextEncode" ||
+          node.class_type === "TextEncodeQwenImageEditPlus") &&
+        typeof inputs.text === "string"
+      ) {
+        inputs.text = input.prompt;
+      }
+    }
+    if (
+      input.lora &&
+      (node.class_type === "LoraLoader" || node.class_type === "LoraLoaderModelOnly") &&
+      "lora_name" in inputs &&
+      String(inputs.lora_name ?? "").indexOf("magic_prompt") === -1
+    ) {
+      inputs.lora_name = input.lora;
+    }
+    if (typeof inputs.seed === "number") inputs.seed = seed;
+    if (typeof inputs.noise_seed === "number") inputs.noise_seed = seed;
+    if (input.batchSize && "batch_size" in inputs) inputs.batch_size = input.batchSize;
+    if (input.width && "width" in inputs) inputs.width = input.width;
+    if (input.height && "height" in inputs) inputs.height = input.height;
+    if (node.class_type === "PixelArtFixSprite") {
+      if (input.backgroundSource) inputs.background_source = input.backgroundSource;
+      if (input.backgroundHex) inputs.background_hex = input.backgroundHex;
+      if (input.projection) inputs.projection = input.projection;
+    }
+  }
+  return graph;
+}
+
 export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalogue: ComfyCatalogue) {
   const input = runComfyInputSchema.parse(raw);
-  const graph = input.workflow as ComfyGraph;
+  if (!input.workflow && !input.preset) {
+    throw new Error("Provide either a starter preset or a custom workflow graph.");
+  }
+  const graph: ComfyGraph = input.workflow
+    ? (input.workflow as ComfyGraph)
+    : applyPresetOverrides(starterWorkflow(input.preset!), input);
+  const outputs: ComfyOutput[] = input.outputs?.length
+    ? input.outputs
+    : input.preset
+    ? [...WORKFLOWS[input.preset].outputs]
+    : [];
+  if (!outputs.length) {
+    throw new Error("Specify outputs for a custom workflow graph.");
+  }
+  const brief = (input.brief ?? input.prompt ?? input.preset ?? "Generated artwork").slice(0, 400);
   const problems = JSON.stringify(graph).length > GRAPH_BYTES ? ["The workflow is larger than 256 KB."]
-    : checkGraph(graph, catalogue, Object.keys(input.images ?? {}), input.outputs);
+    : checkGraph(graph, catalogue, Object.keys(input.images ?? {}), outputs);
   if (problems.length) throw new Error("The workflow did not run.\n" + problems.slice(0, 20).join("\n"));
-  return { ...input, graph };
+  return { ...input, brief, graph, outputs };
 }
 
 export async function runComfyGraph(graph: ComfyGraph, images: Record<string, string>, outputs: ComfyOutput[], options: ComfyRequestOptions = {}) {

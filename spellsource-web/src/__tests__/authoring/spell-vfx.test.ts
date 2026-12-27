@@ -65,7 +65,7 @@ test("the editor runs the pixel fixer on saved animation pixels and returns its 
   const fs = await import("node:fs");
   const {KubernetesAuthoringSandboxClient} = await import("../../server/authoring/k8s-sandbox-client");
   const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
-  const source = fs.readFileSync("skills/author-particle-effects/assets/spell_arcane_missile.aseprite").toString("base64");
+  const source = fs.readFileSync("skills/spellsource-art/assets/spell_arcane_missile.aseprite").toString("base64");
   const sandbox = new KubernetesAuthoringSandboxClient({userSub:"qa", projectId:"effects"});
   jest.spyOn(sandbox, "isKubernetesMode").mockReturnValue(false);
   const core = new SpellsourceToolCore({
@@ -75,4 +75,112 @@ test("the editor runs the pixel fixer on saved animation pixels and returns its 
   const diagnostics = result.structured.result as {inputSize:number[]; nativeSize:number[]};
   expect(diagnostics.nativeSize).toEqual(diagnostics.inputSize.map(value => value / 2));
   expect(result.media?.map(item => [item.width, item.height])).toEqual([diagnostics.nativeSize]);
+});
+
+test("the local compiler mixes Besprited and library tags, preserving actors without saving a preview", async () => {
+  const fs = await import("node:fs");
+  const {KubernetesAuthoringSandboxClient} = await import("../../server/authoring/k8s-sandbox-client");
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const native = await import("../../server/native-hand-worker");
+  const render = jest.spyOn(native, "requestVfxFilmstrip").mockRejectedValue(new Error("Offline test"));
+  const source = fs.readFileSync("skills/spellsource-art/assets/spell_arcane_missile.aseprite").toString("base64");
+  const sandbox = new KubernetesAuthoringSandboxClient({userSub: "qa", projectId: "effects"});
+  jest.spyOn(sandbox, "isKubernetesMode").mockReturnValue(false);
+  const commit = jest.fn();
+  const core = new SpellsourceToolCore({
+    userSub: "qa", sandboxClient: sandbox, gqlClient: {commitProjectPatch: commit},
+    getHeadState: async () => ({cardsMap: {spell: {cardDesc: {}}, anim: {asepriteBase64: source}}}),
+  } as any);
+  try {
+    const result = await core.buildSpellVfx({
+      cardKey: "spell", previewOnly: true, target: "Floating Eye", caster: "Bogling",
+      clips: [{role: "head", animationCardKey: "anim", tag: "missile_bolt_head"},
+              {role: "hit", referenceSheet: "spell_arcane_missile", tag: "missile_hit_burst"}],
+    });
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({target: "Floating Eye", caster: "Bogling", fps: 10}));
+    expect(result.structured.particleHierarchySpec).toMatchObject({
+      root: {children: [{name: "Cast"}, {name: "Missile", spriteRenderer: {animatedSprites:
+        [4, 5, 6, 7].map(frameIndex => ({frameIndex, assetPath: "inline://anim"}))}},
+        {name: "Hit", particleSystem: {textureSheetAnimation: {sprites:
+          [12, 14, 15].map(frameIndex => ({frameIndex, assetPath: "inline://spell_arcane_missile"}))}}}]},
+    });
+    const fitted = await core.buildSpellVfx({
+      cardKey: "spell", previewOnly: true, referenceSheet: "status_frozen_ice",
+      effectCategory: "BUFF_AURA", fitActor: "Cat", target: "Cat",
+    });
+    expect(fitted.structured.particleHierarchySpec).toMatchObject({
+      effectCategory: "OngoingStatus",
+      root: {particleSystem: {textureSheetAnimation: {sprites: [{frameIndex: 2}]}}},
+    });
+    await expect(core.buildSpellVfx({cardKey: "spell", previewOnly: true,
+      clips: [{role: "head", pngUrl: "/api/authoring/uploads?owner=another&name=head.png"}],
+    })).rejects.toThrow("Reference image unavailable");
+    expect(commit).not.toHaveBeenCalled();
+  } finally {
+    render.mockRestore();
+  }
+});
+
+test("private PNG grids reach the local builder and the HTTP preview keeps 100 ms poses without the removal frame", async () => {
+  const sharp = (await import("sharp")).default;
+  const {KubernetesAuthoringSandboxClient} = await import("../../server/authoring/k8s-sandbox-client");
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const files = await import("../../server/authoring/user-files");
+  const native = await import("../../server/native-hand-worker");
+  const owner = "a9b72478-caa0-4ab5-9d19-2c4ad9ee400b";
+  const name = "a".repeat(64) + "-effect-study.png";
+  const source = await sharp({create: {width: 8, height: 4, channels: 4, background: "#00000000"}})
+    .composite([{input: Buffer.from([255, 204, 20, 255]), raw: {width: 1, height: 1, channels: 4}, left: 1, top: 1}])
+    .png().toBuffer();
+  const poses = await Promise.all(["#bbccff", "#2288ff", "#ccffff", "#ffdd00"].map(background =>
+    sharp({create: {width: 8, height: 4, channels: 4, background}}).png().toBuffer()));
+  const uploads = new Map<string, Buffer>();
+  const get = jest.fn().mockResolvedValue({bytes: source});
+  const store = jest.spyOn(files, "userUploadStore").mockReturnValue({
+    get, put: async (filename: string, bytes: Buffer) => {
+      uploads.set(filename, bytes);
+      return {name: "b".repeat(64) + "-" + filename};
+    }, close: jest.fn(),
+  } as any);
+  const render = jest.spyOn(native, "requestVfxFilmstrip").mockResolvedValue({
+    ok: true, width: 32, height: 20, panelWidth: 8, panelHeight: 4,
+    filmstripBase64Png: poses[0].toString("base64"),
+    metrics: {
+      effectToActorSizeRatio: 1, texelToScreenRatio: 1, peakActiveParticles: 1, peakOccupiedPixels: 1,
+      peakOccupiedPixelPct: 3, visibleFrames: 3, visibleFlightFrames: 0, apparentVelocityPxPerSec: 0,
+      totalFlightTravelPx: 0, afterEndOccupiedPixels: 0, warnings: ["actor_obscured"],
+    },
+    frames: ["apply", "loop", "refresh", "removed"].map((phase, i) => ({
+      phase, ms: i * 100, activeParticles: 1, occupiedPixels: 1, occupiedPixelPct: 3,
+      effectToActorSizeRatio: 1, inFilmstrip: true, base64Png: poses[i].toString("base64"),
+    })),
+  });
+  try {
+    const sandbox = new KubernetesAuthoringSandboxClient({userSub: owner, projectId: "effects"});
+    jest.spyOn(sandbox, "isKubernetesMode").mockReturnValue(false);
+    const core = new SpellsourceToolCore({
+      userSub: owner, sandboxClient: sandbox, getHeadState: async () => ({cardsMap: {spell: {cardDesc: {}}}}),
+    } as any);
+    const build = (user: string) => core.buildSpellVfx({
+      cardKey: "spell", effectCategory: "BUFF_AURA", previewOnly: true,
+      clips: [{role: "aura", pngUrl: "/api/authoring/uploads?owner=" + user + "&name=" + name, columns: 2}],
+    });
+    await expect(build("b" + owner.slice(1))).rejects.toThrow("Reference image unavailable");
+    expect(get).not.toHaveBeenCalled();
+    const result = await build(owner);
+    expect(get).toHaveBeenCalledWith(name);
+    expect(result.structured.particleHierarchySpec).toMatchObject({
+      inlineTextures: [{gridCols: 2, gridRows: 1, pixelsPerUnit: 50}],
+      root: {particleSystem: {main: {startSize: {constant: 4 / 50}}}},
+    });
+    expect(result.structured.vfxPreview).toMatchObject({critique: [expect.stringContaining("face and torso")]});
+    const webp = uploads.get("spell-vfx-preview.webp");
+    expect(webp).toBeDefined();
+    expect(await sharp(webp, {animated: true}).metadata()).toMatchObject({
+      pages: 2, pageHeight: 4, delay: [100, 100],
+    });
+  } finally {
+    render.mockRestore();
+    store.mockRestore();
+  }
 });

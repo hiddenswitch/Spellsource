@@ -1741,7 +1741,13 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
               kind: "data-vfxPreview",
               previewOnly: true,
               cardKey: "spell_frost_bolt",
+              particleHierarchySpec: {schemaVersion: "1.0", root: {name: "Frost Bolt"}, inlineTextures: []},
               vfxPreview: {
+                frames: [
+                  {ms: 0, phase: "cast", inFilmstrip: true, occupiedPixels: 60},
+                  {ms: 100, phase: "flight", inFilmstrip: false, occupiedPixels: 90},
+                  {ms: 200, phase: "flight", inFilmstrip: true, occupiedPixels: 112},
+                ],
                 renderer: "unity-headless",
                 animatedUrl: "/api/authoring/uploads?owner=u1&name=frost-preview.webp",
                 filmstripUrl: "/api/authoring/uploads?owner=u1&name=frost-filmstrip.png",
@@ -1766,9 +1772,17 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     expect(card).toBeTruthy();
     expect(card.getAttribute("data-view-mode")).toBe("animated");
     expect(card.querySelector("img")?.getAttribute("src")).toContain("frost-preview.webp");
-    expect(card.textContent).toContain("Scale 0.95× actor");
+    expect(card.textContent).toContain("Footprint 0.95× actor");
     expect(card.textContent).toContain("Peak 24 particles");
     expect(card.textContent).toContain("4 flight frames");
+
+    expect(card.querySelector('[aria-label="flight at 100 ms"]')).toBeNull();
+    await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="flight at 200 ms"]')!.click());
+    expect(card.getAttribute("data-view-mode")).toBe("frame");
+    expect(card.textContent).toContain("112 px");
+    expect(card.querySelector("img")?.style.left).toBe("-256px");
+    await act(async () => Array.from(card.querySelectorAll("button")).find(b => b.textContent === "Resume")!.click());
+    expect(card.getAttribute("data-view-mode")).toBe("animated");
 
     const toggle = container.querySelector<HTMLButtonElement>('[data-testid="vfx-preview-toggle"]')!;
     await act(async () => {

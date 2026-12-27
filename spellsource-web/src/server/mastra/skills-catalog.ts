@@ -4,14 +4,12 @@ import matter from "gray-matter";
 
 export const SPELLSOURCE_SKILL_NAMES = [
   "author-card-code",
-  "author-comfyui-workflows",
-  "author-particle-effects",
   "custom-mechanic-and-card",
   "live-playtest-and-rebalance",
   "new-hero-class",
-  "pixel-art-and-spell-vfx",
   "rogue-boss-and-treasures",
   "set-skeleton-and-bulk-balance",
+  "spellsource-art",
 ] as const;
 
 export type SpellsourceSkillName = (typeof SPELLSOURCE_SKILL_NAMES)[number];

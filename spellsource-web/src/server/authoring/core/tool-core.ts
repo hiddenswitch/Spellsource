@@ -1,3 +1,4 @@
+import {vfxCritique} from "../../../lib/vfx-critique";
 import {opponentDecks} from "../../../lib/opponent-decks";
 import { gameSessionDescription, matchScenario, matchStart } from "./match-setup";
 import { assignClassIds } from "./class-ids";
@@ -185,7 +186,7 @@ const effectSheetNames = ["spell_arcane_missile", "spell_buff_applied", "spell_f
   "status_enchanted_aura", "status_frozen_ice", "status_shroud_veil"] as const;
 
 function effectAsset(file: string) {
-  return readFile(path.join(resolveSpellsourceSkillsDir(), "author-particle-effects", "assets", file));
+  return readFile(path.join(resolveSpellsourceSkillsDir(), "spellsource-art", "assets", file));
 }
 
 export const inspectProjectInputSchema = z.object({
@@ -497,7 +498,24 @@ export const editAsepriteInputSchema = z.object({
   opArguments: z.record(z.string(), z.unknown()),
 });
 
+const reviewActor = z.enum(["Dryad", "Dreadnaught", "Floating Eye", "Bogling", "Cat", "Tank Demon"]);
+const effectClip = z.object({
+  role: z.enum(["cast", "head", "wake", "hit", "aura"]),
+  referenceSheet: z.enum(effectSheetNames).optional(),
+  animationCardKey: z.string().min(1).optional(),
+  tag: z.string().min(1).optional().describe("Exact Besprited animation tag, including held cels."),
+  pngUrl: z.string().optional().describe("Owner upload URL of a pixel-corrected transparent concept or atlas."),
+  columns: z.number().int().min(1).max(64).default(1),
+  rows: z.number().int().min(1).max(64).default(1),
+  frameCount: z.number().int().min(1).max(256).optional(),
+});
+
 export const buildSpellVfxInputSchema = z.object({
+  clips: z.array(effectClip).min(1).max(4).optional()
+    .describe("Override individual phases with one source per role. Omitted phases use the matching pixel-art defaults."),
+  fitActor: reviewActor.optional().describe("Choose a native shell and glint placement for bundled status art. The review target stays independent."),
+  caster: reviewActor.optional(),
+  target: reviewActor.optional(),
   cardKey: z.string(),
   referenceSheet: z.enum(effectSheetNames).optional().describe("Use a bundled editable Spellsource animation as the emitter texture."),
   animationCardKey: z
@@ -507,8 +525,8 @@ export const buildSpellVfxInputSchema = z.object({
   effectCategory: z
     .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
     .default("PROJECTILE"),
-  durationSeconds: z.number().min(0.2).max(5.0).default(0.8),
-  colorStopsHex: z.array(z.string()).min(1).max(6).default(["#fff3b0", "#e09f3e", "#9e2a2b"]),
+  durationSeconds: z.number().min(0.2).max(5.0).default(0.8).describe("Use 100 ms steps. Allow at least 0.6 seconds for projectile or beam choreography."),
+  colorStopsHex: z.array(z.string()).min(1).max(6).default(["#932654", "#fb664f", "#ffcf62", "#fff3b0"]),
   hierarchySpecOverride: z
     .record(z.string(), z.unknown())
     .optional()
@@ -700,7 +718,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "build_spell_vfx",
     description:
-      "Build or patch a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0), attach it to CardDesc.art.particleHierarchyJson, render a VFX preview PNG, and emit Unity WebGL preview commands.",
+      "Compose 50 PPU, 10 FPS projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
     zodSchema: buildSpellVfxInputSchema,
     jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
   },
@@ -2147,7 +2165,7 @@ export class SpellsourceToolCore {
   }
 
   async runComfyWorkflow(raw: z.input<typeof runComfyInputSchema>, options?: ToolRunOptions): Promise<SpellsourceToolOutput> {
-    const { graph, images = {}, outputs, brief } = prepareComfyRun(raw, await comfyCatalogue({accessToken: this.ctx.accessToken}));
+    const { graph, images = {}, outputs, brief, batchSize, cardKey } = prepareComfyRun(raw, await comfyCatalogue({accessToken: this.ctx.accessToken}));
     const { generationContext } = await this.ctx.getHeadState();
     const mergedComfyContext = await this.resolveMergedProjectGenerationContext(generationContext);
     const references = Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
@@ -2162,7 +2180,7 @@ export class SpellsourceToolCore {
       return [id, await comfyReference(bytes, Boolean(proposal))] as const;
     })));
 
-    const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", outputs.length, true, options?.abortSignal);
+    const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", Math.max(outputs.length, batchSize ?? 1), true, options?.abortSignal);
     try {
       const run = await runComfyGraph(graph, references, outputs, {
         accessToken: this.ctx.accessToken, signal: options?.abortSignal, onProgress: options?.onProgress,
@@ -2180,7 +2198,7 @@ export class SpellsourceToolCore {
           continue;
         }
         if (picture.opaque) warnings.push("A sprite kept its background. Describe a flat background in a color the subject does not use.");
-        sprites.push({ sha256, artUrl, prompt: brief, seed: typeof seed === "number" ? seed : 0, renderJobId: run.id,
+        sprites.push({ sha256, artUrl, ...(cardKey ? { cardKey } : {}), prompt: brief, seed: typeof seed === "number" ? seed : 0, renderJobId: run.id,
           modelUri: adapter?.modelUri ?? (models.some(model => model.startsWith("flux3")) ? artModelUri : models[0] ?? ""), scale: adapter?.scale ?? 8,
           width: picture.width, height: picture.height, rankScore: picture.rankScore, createdAt: new Date().toISOString() });
       }
@@ -3864,6 +3882,8 @@ export class SpellsourceToolCore {
     hierarchyJson: string;
     particleHierarchySpec: ParticleHierarchySpec;
     colorStopsHex: string[];
+    caster?: string;
+    target?: string;
   }): Promise<{
     filmstripBase64: string;
     filmstripWidth: number;
@@ -3888,6 +3908,8 @@ export class SpellsourceToolCore {
           hierarchyJson: params.hierarchyJson,
           effectCategory: params.effectCategory,
           durationSeconds: params.durationSeconds,
+          caster: params.caster,
+          target: params.target,
           frameCount: 8,
           fps: 10,
         })
@@ -3902,6 +3924,8 @@ export class SpellsourceToolCore {
           hierarchyJson: params.hierarchyJson,
           effectCategory: safeCat,
           durationSeconds: params.durationSeconds,
+          caster: params.caster,
+          target: params.target,
           frameCount: 8,
           fps: 10,
           includeFrames: true,
@@ -3920,6 +3944,7 @@ export class SpellsourceToolCore {
         try {
           const frameImgs = await Promise.all(
             unityResult.frames
+              .filter((f) => f.phase !== "removed" && f.phase !== "refresh")
               .filter((f) => typeof f.base64Png === "string" && f.base64Png.length > 0)
               .map(async (f) => ({
                 ms: f.ms,
@@ -3936,17 +3961,16 @@ export class SpellsourceToolCore {
             const delays = frameImgs.map((f, idx) =>
               idx + 1 < frameImgs.length
                 ? Math.max(60, Math.min(600, frameImgs[idx + 1].ms - f.ms || 100))
-                : 300
+                : 100
             );
             animatedBuf = await sharp(stacked, {
-              raw: { width: fw, height: fh * frameImgs.length, channels: 4 },
+              raw: { width: fw, height: fh * frameImgs.length, channels: 4, pageHeight: fh },
             })
               .webp({
                 lossless: true,
                 loop: 0,
-                pageHeight: fh,
                 delay: delays,
-              } as Parameters<ReturnType<typeof sharp>["webp"]>[0])
+              })
               .toBuffer();
           }
         } catch {
@@ -4007,6 +4031,7 @@ export class SpellsourceToolCore {
       panelWidth: visuals.panelWidth,
       panelHeight: visuals.panelHeight,
       metrics: visuals.metrics,
+      critique: vfxCritique(visuals.metrics?.warnings ?? []),
       frames: visuals.frames,
     };
     const previewMedia: SpellsourceMediaAttachment = {
@@ -4038,6 +4063,10 @@ export class SpellsourceToolCore {
       cardKey,
       animationCardKey,
       referenceSheet,
+      clips,
+      fitActor,
+      caster,
+      target,
       effectCategory,
       durationSeconds,
       colorStopsHex,
@@ -4049,11 +4078,43 @@ export class SpellsourceToolCore {
     const state = await this.ctx.getHeadState();
     const entry = state.cardsMap?.[cardKey];
     if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
-    if (referenceSheet && animationCardKey) throw new Error("Choose one animation source.");
-    if (hierarchySpecOverride && (referenceSheet || animationCardKey)) throw new Error("A full hierarchy already supplies its textures.");
-    const source = referenceSheet ? (await effectAsset(referenceSheet + ".aseprite")).toString("base64") : animationCardKey ? state.cardsMap?.[animationCardKey]?.asepriteBase64 : undefined;
-    if (animationCardKey && !source) {
-      throw new Error(`No saved Aseprite animation on ${animationCardKey}`);
+    if ([referenceSheet, animationCardKey, clips, hierarchySpecOverride].filter(Boolean).length > 1) {
+      throw new Error("Choose one animation source, a list of clips, or a complete hierarchy.");
+    }
+    const sprites = [];
+    let documents = 0;
+    for (const clip of clips ?? (referenceSheet || animationCardKey ? [{ referenceSheet, animationCardKey }] : [])) {
+      const role = "role" in clip ? clip.role : undefined;
+      const pngUrl = "pngUrl" in clip ? clip.pngUrl : undefined;
+      if ([clip.referenceSheet, clip.animationCardKey, pngUrl].filter(Boolean).length !== 1) {
+        throw new Error("Each clip needs one bundled sheet, project animation, or private PNG.");
+      }
+      if (pngUrl && "columns" in clip) {
+        const ref = uploadedFile(pngUrl);
+        if (!ref || ref.owner !== this.ctx.userSub) throw new Error("Reference image unavailable.");
+        const { userUploadStore } = await import("../user-files");
+        const store = userUploadStore(this.ctx.userSub, this.ctx.accessToken ?? "");
+        try {
+          const { bytes } = await store.get(ref.name);
+          const png = sharp(bytes, { limitInputPixels: 4194304 });
+          const meta = await png.metadata();
+          if (meta.format !== "png" || !meta.hasAlpha || clip.tag) {
+            throw new Error("Use an RGBA PNG with a transparent background. Tags require Aseprite.");
+          }
+          sprites.push({ role, name: role, base64_png: (await png.png().toBuffer()).toString("base64"),
+            grid_cols: clip.columns, grid_rows: clip.rows, frame_count: clip.frameCount ?? clip.columns * clip.rows });
+        } finally {
+          store.close();
+        }
+      } else {
+        const name = clip.referenceSheet ?? clip.animationCardKey!;
+        const source = clip.referenceSheet ? (await effectAsset(name + ".aseprite")).toString("base64")
+          : state.cardsMap?.[name]?.asepriteBase64;
+        if (!source) throw new Error(`No saved Aseprite animation on ${name}`);
+        sprites.push({ name, aseprite_base64: source, ...(role ? { role } : {}),
+          ...("tag" in clip && clip.tag ? { tag: clip.tag } : {}) });
+        documents++;
+      }
     }
 
     let particleHierarchySpec: ParticleHierarchySpec;
@@ -4071,19 +4132,20 @@ export class SpellsourceToolCore {
           duration_seconds: durationSeconds,
           name: cardKey,
           palette_hexes: colorStopsHex,
-          ...(source ? { sprites: [{ name: referenceSheet ?? animationCardKey, aseprite_base64: source }] } : {}),
+          ...(fitActor ? {fit_actor: fitActor} : {}),
+          ...(sprites.length ? { sprites } : {}),
         },
       });
 
       if (!vfxOut.particleHierarchySpec?.root || !vfxOut.particleHierarchyJson) {
         throw new Error("The art sandbox did not return a playable particle hierarchy.");
       }
-      if (source && vfxOut.embeddedAsepriteCount !== 1) {
+      if (documents && vfxOut.embeddedAsepriteCount !== documents) {
         throw new Error("The art sandbox did not compile the selected animation.");
       }
       particleHierarchySpec = vfxOut.particleHierarchySpec;
-      if (effectCategory === "IMPACT" || effectCategory === "AOE_NOVA") {
-        // The worker returns Cast/Missile/Hit stages. An impact-only spell has no flight event.
+      if ((effectCategory === "IMPACT" || effectCategory === "AOE_NOVA") && !particleHierarchySpec.root.particleSystem) {
+        // Compatibility with older sandbox images which returned three stages for every category.
         const hitNode = particleHierarchySpec.root.children?.find(
           node => node && typeof node === "object" && "name" in node && node.name === "Hit"
         );
@@ -4132,6 +4194,7 @@ export class SpellsourceToolCore {
 
     if (previewOnly) {
       const visuals = await this.renderSpellVfxVisuals({
+        caster, target,
         cardKey,
         effectCategory,
         durationSeconds,
@@ -4155,6 +4218,7 @@ export class SpellsourceToolCore {
           previewOnly: true,
           cardKey,
           effectCategory,
+          durationSeconds,
           particleHierarchySpec,
           vfxPreview,
         },
@@ -4165,6 +4229,7 @@ export class SpellsourceToolCore {
     const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext, state.headRevisionId);
     if (confirmation) {
       const visuals = await this.renderSpellVfxVisuals({
+        caster, target,
         cardKey,
         effectCategory,
         durationSeconds,
@@ -4222,6 +4287,7 @@ export class SpellsourceToolCore {
 
     const [visuals, nativeFace] = await Promise.all([
       this.renderSpellVfxVisuals({
+        caster, target,
         cardKey,
         effectCategory,
         durationSeconds,
@@ -5366,7 +5432,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "build_spell_vfx",
         description:
-          "Build or patch a 50 PPU, 10 FPS stepped Spellsource.Battlefield.ParticleHierarchySpec (v1.0), attach it to CardDesc.art.particleHierarchyJson, render a VFX preview PNG, and emit Unity WebGL preview commands.",
+          "Compose 50 PPU, 10 FPS projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
         zodSchema: buildSpellVfxInputSchema,
         jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
         execute: (input) => this.buildSpellVfx(input),

@@ -83,15 +83,14 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     expect(JSON.stringify(activated)).toContain("New Hero Class End-to-End Authoring");
     expect(JSON.stringify(activated)).toContain("class-triad-template.json");
 
-    const effects = await (skillTools.skill as any).execute({name: "author-particle-effects"});
-    expect(JSON.stringify(effects)).toContain("includeApprovedStatusReference");
+    const skillName = "spellsource-art";
+    const art = await (skillTools.skill as any).execute({ name: skillName });
+    expect(JSON.stringify(art)).toContain("includeApprovedStatusReference");
     const bindings = await (skillTools.skill_read as any).execute({
-      skillName: "author-particle-effects", path: "references/runtime.md",
+      skillName, path: "references/vfx-runtime.md",
     });
     expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
 
-    const skillName = "pixel-art-and-spell-vfx";
-    const art = await (skillTools.skill as any).execute({ name: skillName });
     for (const path of ["references/besprited-drawing.md", "references/besprited-dimetric.md"]) {
       expect(JSON.stringify(art)).toContain(`](${path})`);
       const reference = await (skillTools.skill_read as any).execute({ skillName, path });
@@ -192,7 +191,10 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
         "upsert_cards",
         "validate_and_test_cards",
         "manage_game_session",
-        "generate_card_set_art",
+        "run_comfy_workflow",
+        "inspect_comfy",
+        "edit_aseprite_asset",
+        "build_spell_vfx",
       ])
     );
 
@@ -289,14 +291,14 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
       id: 3,
       method: "prompts/get",
       params: {
-        name: "pixel-art-and-spell-vfx",
+        name: "spellsource-art",
         arguments: { goal: "Draw a clockwork owl sprite and 10 FPS teal temporal missile VFX" },
       },
     })) as any;
     expect(promptGet.result.messages[0].content.text).toContain("caption-guide.md");
     expect(promptGet.result.messages[0].content.text).toContain("clockwork owl sprite");
     expect(promptGet.result.messages[0].content.text).toContain(
-      "spellsource://skills/pixel-art-and-spell-vfx/references/caption-guide.md"
+      "spellsource://skills/spellsource-art/references/caption-guide.md"
     );
 
     const unknownPrompt = (await mcp.handlePayload({
@@ -347,7 +349,7 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     expect(refRead.result.contents[0].text).toContain("hero_boss_furnace_king");
 
     const readDrawingExamples = async (filename: string) => {
-      const uri = `spellsource://skills/pixel-art-and-spell-vfx/references/${filename}`;
+      const uri = `spellsource://skills/spellsource-art/references/${filename}`;
       expect(promptGet.result.messages[0].content.text).toContain(uri);
       expect(uris).toContain(uri);
       const guideRead = (await mcp.handlePayload({
@@ -388,7 +390,7 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
       jsonrpc: "2.0",
       id: "besprited-drawing-rules",
       method: "resources/read",
-      params: { uri: "spellsource://skills/pixel-art-and-spell-vfx/references/besprited-drawing.md" },
+      params: { uri: "spellsource://skills/spellsource-art/references/besprited-drawing.md" },
     }) as Promise<any>);
     const drawingText: string = drawingGuide.result.contents[0].text;
     expect(drawingText).toContain("Never draw only an outer perimeter contour");

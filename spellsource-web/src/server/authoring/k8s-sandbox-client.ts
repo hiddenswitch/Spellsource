@@ -1250,12 +1250,14 @@ export class KubernetesAuthoringSandboxClient {
     let args: Record<string, unknown>;
     if (call.toolName === "art_vfx_build_spell_hierarchy") {
       // Locally, accept inline project art only. Sandbox filesystem operations belong in the pod.
-      const { name, effect_category, duration_seconds, palette_hexes, sprites } = call.arguments;
+      const { name, effect_category, duration_seconds, palette_hexes, fit_actor, sprites } = call.arguments;
       const inputs = Array.isArray(sprites) ? sprites.map(sprite => {
-        if (typeof sprite?.aseprite_base64 !== "string") throw new Error("Expected an inline Aseprite document.");
-        return { name: sprite.name, aseprite_base64: sprite.aseprite_base64 };
+        const { name, role, tag, aseprite_base64, base64_png, grid_cols, grid_rows, frame_count } = sprite ?? {};
+        if (typeof aseprite_base64 === "string") return { name, role, tag, aseprite_base64 };
+        if (typeof base64_png === "string") return { name, role, base64_png, grid_cols, grid_rows, frame_count };
+        throw new Error("Expected an inline Aseprite document or PNG.");
       }) : undefined;
-      args = { name, effect_category, duration_seconds, palette_hexes, sprites: inputs };
+      args = { name, effect_category, duration_seconds, palette_hexes, fit_actor, sprites: inputs };
     } else if (call.toolName.startsWith("art_pixel_") && typeof call.arguments.base64_png === "string" &&
         !call.arguments.path && !call.arguments.output_png_path && !call.arguments.workspace_root) {
       const { base64_png, scale, max_colors, mode, palette, frame_index,
@@ -1332,6 +1334,8 @@ export class KubernetesAuthoringSandboxClient {
       durationSeconds: number;
       frameCount?: number;
       fps?: number;
+      caster?: string;
+      target?: string;
     },
     timeoutMs = 45_000
   ): Promise<import("../native-hand-worker").UnityVfxFilmstripResponse> {
@@ -1352,7 +1356,7 @@ export class KubernetesAuthoringSandboxClient {
         const safeCategory =
           params.effectCategory === "BUFF_AURA"
             ? "STATUS_AURA"
-            : ["PROJECTILE", "IMPACT", "AOE_NOVA", "STATUS_AURA"].includes(params.effectCategory)
+            : ["PROJECTILE", "IMPACT", "AOE_NOVA", "BEAM", "STATUS_AURA"].includes(params.effectCategory)
             ? params.effectCategory
             : "PROJECTILE";
         const cmd = [
@@ -1365,6 +1369,8 @@ export class KubernetesAuthoringSandboxClient {
           params.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 64) || "vfx",
           "--category",
           safeCategory,
+          ...(params.caster ? ["--caster", params.caster] : []),
+          ...(params.target ? ["--target", params.target] : []),
           "--duration",
           String(params.durationSeconds),
           "--frames",
