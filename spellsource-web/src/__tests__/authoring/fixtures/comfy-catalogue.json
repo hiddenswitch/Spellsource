@@ -90,7 +90,7 @@
         "clip_name": [
           [
             "qwen3vl_4b_fp8_scaled.safetensors",
-            "qwen3vl_8b_int8_convrot.safetensors",
+            "qwen3vl_8b_bf16.safetensors",
             "qwen3.5_9b_bf16.safetensors",
             "qwen3vl_4b_bf16.safetensors"
           ]
@@ -1011,6 +1011,7 @@
         "lora_name": [
           [
             "krea2-sprites-s8-fit-global_step35761.safetensors",
+            "krea2-sprites-s8-vl-mix-latest.safetensors",
             "flux3-pixel-v56.safetensors",
             "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
             "krea2-s8-c512-cv2.safetensors",
@@ -1066,6 +1067,7 @@
         "lora_name": [
           [
             "krea2-sprites-s8-fit-global_step35761.safetensors",
+            "krea2-sprites-s8-vl-mix-latest.safetensors",
             "flux3-pixel-v56.safetensors",
             "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
             "krea2-s8-c512-cv2.safetensors",

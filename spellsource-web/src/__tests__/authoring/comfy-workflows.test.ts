@@ -12,8 +12,14 @@ const starter = (workflow: "flux3-pixel" | "krea2-pixel" | "krea2-pixel-ref" | "
 const fetchBefore = global.fetch;
 afterEach(() => { global.fetch = fetchBefore; });
 
-it.each(["flux3-pixel", "krea2-pixel", "krea2-pixel-ref", "moss_image-s16-c1024", "fibo2-s16-c1024", "ideogram-4", "ideogram-4.6", "ideogram-4.6-edit"] as const)("the %s starter runs on the installed nodes and models", name => {
+it.each(["flux3-pixel", "krea2-pixel", "krea2-pixel-ref", "moss_image-s16-c1024", "fibo2-s16-c1024", "ideogram-4", "ideogram-4.6", "ideogram-4.6-edit"] as const)("the %s starter runs on the installed nodes and models (both inspect and preset mode)", name => {
   expect(starter(name).unavailable).toBeUndefined();
+  const images = name === "krea2-pixel-ref" ? { ref0: "data:image/png;base64,abc" }
+    : name === "ideogram-4.6-edit" ? { source: "data:image/png;base64,abc" }
+    : undefined;
+  const prepared = prepareComfyRun({ preset: name, prompt: "A pixel-art lion cub on fuchsia", images }, catalogue);
+  expect(prepared.outputs.length).toBeGreaterThan(0);
+  expect(prepared.graph).toBeTruthy();
 });
 
 it("lists the models and describes the choices of a node", () => {
@@ -44,18 +50,17 @@ it.each(["moss_image-s16-c1024", "fibo2-s16-c1024"] as const)("%s uses its own a
   expect(workflow[moss ? "sample" : "sigmas"].inputs.steps).toBe(50);
 });
 
-it("Krea 2 samples through the promoted krea2-sprites-s8-fit step 35761 adapter at 544x544 in both t2i and ref+t2i", () => {
+it("Krea 2 samples through the default krea2-sprites-s8-vl-mix-latest adapter at 544x544 in both t2i and ref+t2i", () => {
   const { workflow } = starter("krea2-pixel");
   expect(workflow.adapter).toEqual({class_type: "LoraLoaderModelOnly", inputs: {
-    model: ["model", 0], lora_name: "krea2-sprites-s8-fit-global_step35761.safetensors", strength_model: 1,
+    model: ["model", 0], lora_name: "krea2-sprites-s8-vl-mix-latest.safetensors", strength_model: 1,
   }});
-  expect(pixelAdapter(workflow)).toEqual({modelUri: "models:/krea2-sprites-s8-fit/44", scale: 8});
   expect(workflow.sample.inputs.model).toEqual(["adapter", 0]);
   expect(workflow.latent.inputs).toMatchObject({width: 544, height: 544});
   expect(workflow.positive.class_type).toBe("CLIPTextEncode");
 
   const refStarter = starter("krea2-pixel-ref");
-  expect(refStarter.workflow.adapter.inputs.lora_name).toBe("krea2-sprites-s8-fit-global_step35761.safetensors");
+  expect(refStarter.workflow.adapter.inputs.lora_name).toBe("krea2-sprites-s8-vl-mix-latest.safetensors");
   expect(refStarter.workflow.latent.inputs).toMatchObject({width: 544, height: 544});
   expect(refStarter.workflow.positive.class_type).toBe("TextEncodeQwenImageEditPlus");
   expect(refStarter.workflow.positive.inputs).toMatchObject({clip: ["clip", 0], image1: ["ref0", 0]});

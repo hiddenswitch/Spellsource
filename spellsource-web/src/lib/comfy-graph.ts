@@ -44,10 +44,15 @@ const pixelAdapters = new Map([
   ["fibo2-s16-c1024.safetensors", { modelUri: "models:/fibo2-s16-c1024/2", scale: 16 }],
 ]);
 
+const SPRITE_SCALE_LORA_RE = /(?:^|[-_])sprites-s(8|16)(?:[-_.]|$)/i;
+
 export function pixelAdapter(graph: ComfyGraph) {
   for (const { inputs } of Object.values(graph)) {
-    const adapter = typeof inputs.lora_name === "string" && pixelAdapters.get(inputs.lora_name);
+    if (typeof inputs.lora_name !== "string") continue;
+    const adapter = pixelAdapters.get(inputs.lora_name);
     if (adapter) return adapter;
+    const match = SPRITE_SCALE_LORA_RE.exec(inputs.lora_name);
+    if (match) return { modelUri: inputs.lora_name, scale: Number(match[1]) };
   }
 }
 const LIMITS: Record<string, number> = { width: 2048, height: 2048, batch_size: 8, steps: 100, megapixels: 4, amount: 16 };
@@ -83,7 +88,7 @@ function carriesRawPixelArt(graph: ComfyGraph, id: string, seen = new Set<string
   seen.add(id);
   const { class_type, inputs } = graph[id];
   if (PIXEL_FIXERS.has(class_type)) return false;
-  if (typeof inputs.lora_name === "string" && (/flux3-pixel/i.test(inputs.lora_name) || pixelAdapters.has(inputs.lora_name))) return true;
+  if (typeof inputs.lora_name === "string" && (/flux3-pixel/i.test(inputs.lora_name) || pixelAdapters.has(inputs.lora_name) || SPRITE_SCALE_LORA_RE.test(inputs.lora_name))) return true;
   return Object.values(inputs).some(value => isLink(value) && carriesRawPixelArt(graph, value[0], seen));
 }
 
