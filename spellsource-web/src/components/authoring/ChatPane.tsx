@@ -706,6 +706,7 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
         data-workshop-composer
         placeholder={WORKSHOP_COMPOSER_PLACEHOLDER}
         rows={2}
+        enterKeyHint="send"
         aria-label="Message"
         onKeyDownCapture={e => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

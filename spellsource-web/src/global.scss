@@ -63,6 +63,31 @@ body {
   line-height: $base-line-height !important;
 }
 
+html[data-authoring-workspace="true"],
+html[data-authoring-workspace="true"] body {
+  background-color: #121212;
+  color-scheme: dark;
+  overscroll-behavior: none;
+  overflow: hidden;
+  height: 100%;
+}
+
+@supports (-webkit-touch-callout: none) {
+  html[data-authoring-workspace="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  html[data-authoring-workspace="true"] textarea,
+  html[data-authoring-workspace="true"] select {
+    font-size: max(16px, 1em);
+  }
+}
+
+@media (pointer: coarse) {
+  html[data-authoring-workspace="true"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  html[data-authoring-workspace="true"] textarea,
+  html[data-authoring-workspace="true"] select {
+    font-size: max(16px, 1em);
+  }
+}
+
 h1, h2, h3, h4, h5, h6 {
   margin: 0px;
   font-weight: bold;

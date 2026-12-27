@@ -151,13 +151,29 @@ export class AuthoringAgentController {
             const drafting = new Map<string, string>();
             let failed = false;
             let malformed: Error | undefined;
+            let retryCompactionErr: unknown;
+            let retryFromReadThrow = false;
             try {
               while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (!value) continue;
 
-                if (value.type === "error" || value.type === "abort") failed = true;
+                if (value.type === "error") {
+                  if (!compactedOnce && params.onRetryCompaction && !partialText && stepsExecuted === 0) {
+                    const errorText =
+                      "errorText" in value && typeof value.errorText === "string"
+                        ? value.errorText
+                        : JSON.stringify(value);
+                    retryCompactionErr = new Error(errorText);
+                    stepAbort.abort();
+                    void reader.cancel().catch(() => undefined);
+                    break;
+                  }
+                  failed = true;
+                } else if (value.type === "abort") {
+                  failed = true;
+                }
                 if (value.type === "tool-input-start") drafting.set(value.toolCallId, value.toolName);
                 if (value.type === "tool-input-available" || value.type === "tool-input-error" ||
                     value.type === "tool-output-available" || value.type === "tool-output-error")
@@ -202,14 +218,17 @@ export class AuthoringAgentController {
                 } else if (value.type === "finish") {
                   deferredFinish = value;
                   continue;
-                } else if (value.type === "start" && (steerRestarts > 0 || correctedInput)) {
+                } else if (value.type === "start" && (steerRestarts > 0 || correctedInput || compactedOnce)) {
                   continue;
                 }
 
                 controller.enqueue(value);
               }
             } catch (readErr) {
-              if (!(interruptForSteer && !signal.aborted && isAbortLikeError(readErr))) {
+              if (!compactedOnce && params.onRetryCompaction && !partialText && stepsExecuted === 0) {
+                retryCompactionErr = readErr;
+                retryFromReadThrow = true;
+              } else if (!(interruptForSteer && !signal.aborted && isAbortLikeError(readErr))) {
                 throw readErr;
               }
             } finally {
@@ -217,6 +236,23 @@ export class AuthoringAgentController {
             }
 
             activeStepAbort = null;
+
+            if (retryCompactionErr && !signal.aborted && !compactedOnce && params.onRetryCompaction) {
+              const nextMessages = await params.onRetryCompaction(retryCompactionErr);
+              if (nextMessages) {
+                compactedOnce = true;
+                currentMessages = nextMessages;
+                continue;
+              }
+              if (retryFromReadThrow) throw retryCompactionErr;
+              const errMsg =
+                retryCompactionErr instanceof Error
+                  ? retryCompactionErr.message
+                  : String(retryCompactionErr);
+              controller.enqueue({ type: "error", errorText: errMsg });
+              break;
+            }
+
             remainingSteps -= Math.max(1, stepsExecuted + (malformed ? 1 : 0));
 
             if (malformed && !signal.aborted) {

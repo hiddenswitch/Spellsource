@@ -24,9 +24,109 @@ export default function ConversationWorkspace({children}: React.PropsWithChildre
   return <WorkshopSearchProvider key={owner ?? ""}><OwnerWorkspace owner={owner}>{children}</OwnerWorkspace></WorkshopSearchProvider>;
 }
 
+function useAuthoringVisualViewport(workspaceRef: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const html = document.documentElement;
+    html.setAttribute("data-authoring-workspace", "true");
+    let baselineHeight = window.innerHeight;
+    let wasKeyboardOpen = false;
+
+    const sync = () => {
+      const el = workspaceRef.current;
+      if (!el) return;
+      const vv = window.visualViewport;
+      if (!vv) {
+        el.style.removeProperty("--vvh");
+        el.style.removeProperty("--vvt");
+        el.removeAttribute("data-keyboard-open");
+        return;
+      }
+
+      const scale = vv.scale ?? 1;
+      // Preserve native two-finger pinch-zoom & panning when the user zooms in.
+      if (scale > 1.02) {
+        el.style.setProperty("--vvt", "0px");
+        el.style.removeProperty("--vvh");
+        el.removeAttribute("data-keyboard-open");
+        return;
+      }
+
+      if (window.innerHeight > baselineHeight || Math.abs(window.innerHeight - vv.height) < 60) {
+        baselineHeight = Math.max(window.innerHeight, vv.height);
+      }
+
+      const heightPx = Math.max(200, Math.round(vv.height));
+      const topPx = Math.max(0, Math.round(vv.offsetTop));
+      const keyboardLikelyOpen =
+        baselineHeight - vv.height > 120 ||
+        (window.innerHeight - vv.height > 120 &&
+          Boolean(
+            document.activeElement &&
+              /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)
+          ));
+
+      el.style.setProperty("--vvh", `${heightPx}px`);
+      el.style.setProperty("--vvt", `${topPx}px`);
+      if (keyboardLikelyOpen) {
+        el.setAttribute("data-keyboard-open", "true");
+      } else {
+        el.removeAttribute("data-keyboard-open");
+        if (wasKeyboardOpen && window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+      }
+
+      // When keyboard opens and the chat thread was near the bottom, keep the latest message visible.
+      if (keyboardLikelyOpen && !wasKeyboardOpen) {
+        const vp = el.querySelector<HTMLElement>("[data-workshop-viewport]");
+        if (vp && vp.scrollHeight - (vp.scrollTop + vp.clientHeight) < 160) {
+          requestAnimationFrame(() => {
+            vp.scrollTop = vp.scrollHeight;
+          });
+        }
+      }
+      wasKeyboardOpen = keyboardLikelyOpen;
+    };
+
+    const onOrientationChange = () => {
+      baselineHeight = window.innerHeight;
+      requestAnimationFrame(sync);
+      setTimeout(sync, 250);
+    };
+
+    const onFocusOut = () => {
+      setTimeout(() => {
+        sync();
+        const scale = window.visualViewport?.scale ?? 1;
+        if (scale <= 1.02 && window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+      }, 60);
+    };
+
+    sync();
+    window.visualViewport?.addEventListener("resize", sync);
+    window.visualViewport?.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    window.addEventListener("orientationchange", onOrientationChange);
+    document.addEventListener("focusout", onFocusOut);
+
+    return () => {
+      html.removeAttribute("data-authoring-workspace");
+      window.visualViewport?.removeEventListener("resize", sync);
+      window.visualViewport?.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("orientationchange", onOrientationChange);
+      document.removeEventListener("focusout", onFocusOut);
+    };
+  }, [workspaceRef]);
+}
+
 function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: string}>) {
   const router = useRouter();
   const sidebar = useConversationSidebar();
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  useAuthoringVisualViewport(workspaceRef);
   const [showArtifacts, setShowArtifacts] = useState(false);
   const [showPendingChanges, setShowPendingChanges] = useState(false);
   const artifactToggle = useRef<HTMLButtonElement>(null);
@@ -100,7 +200,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
     }
   };
   return <Context.Provider value={{threads, ready, newChatRequest, references, removeReference, refresh}}>
-    <div className={studio.workspace}><div className={navigation.frame}>
+    <div ref={workspaceRef} className={studio.workspace}><div className={navigation.frame}>
       {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
       <ConversationSwitcherBar owner={owner} threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
         artifactAction={owner && <>

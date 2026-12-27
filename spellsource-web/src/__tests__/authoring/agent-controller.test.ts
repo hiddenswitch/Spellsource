@@ -357,4 +357,76 @@ describe("malformed tool generation through Mastra", () => {
   it("stops after one failed regeneration", async () => {
     expect(await scenario("again")).toMatchObject({ status: "ERROR", writes: ["first"], retries: 1 });
   }, 10000);
+
+  it("retries with compacted messages when the upstream stream emits a context_length_exceeded error chunk", async () => {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            stream: convertArrayToReadableStream([
+              {
+                type: "error" as const,
+                error: new Error(
+                  "Your input exceeds the context window of this model. Please adjust your input and try again."
+                ),
+              },
+            ]),
+          };
+        }
+        return {
+          stream: convertArrayToReadableStream([
+            { type: "text-start" as const, id: "t-1" },
+            { type: "text-delta" as const, id: "t-1", delta: "Compacted and resumed cleanly." },
+            { type: "text-end" as const, id: "t-1" },
+            {
+              type: "finish" as const,
+              finishReason: { unified: "stop" as const, raw: undefined },
+              usage: {
+                inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 5, text: 5, reasoning: 0 },
+              },
+            },
+          ]),
+        };
+      },
+    });
+    const agent = new Agent({
+      id: "compact-retry",
+      name: "compact-retry",
+      instructions: "test",
+      model: model as unknown as MastraLanguageModel,
+    });
+    const threadId = "compact-retry-stream-err";
+    const run = await ChatRun.claim({ threadId, messageId: threadId, projectId: "p", gqlClient: null });
+    const onRetryCompaction = jest.fn(async (err: unknown) => {
+      if (!String(err).includes("exceeds the context window")) return null;
+      return [{ role: "user", content: "compacted prompt" }];
+    });
+    const controller = new AuthoringAgentController({
+      agent,
+      queue: new ChatQueue(threadId, "tester"),
+      threadId,
+      messageId: threadId,
+      signal: run.signal,
+      deliver: () => {},
+      maxSteps: 4,
+    });
+    try {
+      const stream = controller.stream({
+        modelMessages: [{ role: "user", content: "giant uncompacted history" }],
+        onRetryCompaction,
+      });
+      const status = await run.consume(stream);
+      expect(status).toBe("COMPLETE");
+      expect(onRetryCompaction).toHaveBeenCalledTimes(1);
+      expect(calls).toBe(2);
+      expect(
+        run.savedParts().some((p) => p.type === "text" && String(p.text).includes("Compacted and resumed cleanly."))
+      ).toBe(true);
+    } finally {
+      await run.finish();
+    }
+  }, 10000);
 });

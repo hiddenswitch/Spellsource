@@ -31,7 +31,7 @@ export function Seo({
   imageHeight,
   type = "website",
   noindex,
-  viewport = "width=device-width, initial-scale=1",
+  viewport = "width=device-width, initial-scale=1, viewport-fit=cover",
   schema,
 }: SeoProps) {
   const router = useRouter();

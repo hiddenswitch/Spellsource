@@ -247,9 +247,18 @@ function canonicalPersistedMessageId(message: UIMessage, threadId: string): stri
 }
 
 export function isContextLengthOverflowError(error: unknown): boolean {
-  const msg = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? "");
+  const parts: string[] = [];
+  if (error instanceof Error) {
+    parts.push(error.name, error.message);
+    const extra = error as unknown as { responseBody?: unknown; data?: unknown; cause?: unknown };
+    if (typeof extra.responseBody === "string") parts.push(extra.responseBody);
+    if (extra.data) parts.push(JSON.stringify(extra.data));
+    if (extra.cause instanceof Error) parts.push(extra.cause.message);
+  } else {
+    parts.push(String(error ?? ""));
+  }
   return /context_length_exceeded|maximum context length|prompt is too long|input.*too long|exceeds the context window|token limit/i.test(
-    msg
+    parts.join(" ")
   );
 }
 

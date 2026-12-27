@@ -113,6 +113,7 @@ const AuthoringHubPage: React.FC = () => {
             data-workshop-composer
             ref={composer}
             value={title}
+            enterKeyHint="send"
             onChange={e => setTitle(e.target.value)}
             onKeyDown={e => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -129,7 +130,7 @@ const AuthoringHubPage: React.FC = () => {
           />
           <div className={navigation.composerActions}>
             {status==="authenticated" && <>
-              <input hidden type="file" multiple ref={picker} accept={acceptedUploads.join(",")} onChange={e=>{
+              <input hidden tabIndex={-1} type="file" multiple ref={picker} accept={acceptedUploads.join(",")} onChange={e=>{
                 addImages(Array.from(e.target.files || [])); e.target.value="";
               }}/>
               <button type="button" aria-label="Attach file" title="Attach image or document" disabled={creating} onClick={()=>picker.current?.click()}><FiImage /></button>

@@ -6,7 +6,11 @@
   --chat-panel: #212121;
   --chat-focus: #a8cbff;
   position: fixed;
-  inset: 0;
+  top: var(--vvt, 0px);
+  left: 0;
+  right: 0;
+  height: var(--vvh, 100dvh);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -201,12 +205,86 @@
 .matchFrame button.matchGrip:is(:hover, :focus-visible, :active) { color: white; background: #403b54; }
 .matchReply [role="alert"] { color: #ffbcc5; }
 @media (max-width: 760px) {
-  .viewport { padding: 14px 12px; }
+  .viewport { padding: 14px 12px max(24px, env(safe-area-inset-bottom)); }
   .assistantMessage { padding: 8px 6px; }
-  .composer { width: calc(100% - 20px); margin: 8px auto 12px; padding: 10px 14px; }
-  .welcome { padding: 20px 16px; }
+  .composer { width: calc(100% - 20px); margin: 8px auto 10px; padding: 10px 14px; }
+  .welcome { padding: 20px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .welcome .composer { width: 100%; }
-  .welcome textarea { min-height: 68px; }
+  .welcome textarea { min-height: 56px; }
+}
+
+@supports (-webkit-touch-callout: none) {
+  .viewport {
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y pinch-zoom;
+    contain: none;
+    will-change: auto;
+  }
+  .userMessage,
+  .assistantMessage {
+    content-visibility: visible;
+    contain: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .viewport {
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y pinch-zoom;
+    contain: none;
+    will-change: auto;
+  }
+  .userMessage,
+  .assistantMessage {
+    content-visibility: visible;
+    contain: none;
+  }
+}
+
+.workspace[data-keyboard-open="true"] .chatFooter {
+  display: none;
+}
+
+.workspace[data-keyboard-open="true"] .composer {
+  margin-top: 6px;
+  margin-bottom: 6px;
+  padding: 8px 12px;
+}
+
+.workspace[data-keyboard-open="true"] .welcome {
+  justify-content: flex-start;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.workspace[data-keyboard-open="true"] .welcome h1 {
+  margin-bottom: 8px;
+}
+
+@media (max-height: 500px) and (pointer: coarse) {
+  .welcome {
+    justify-content: flex-start;
+    padding: 8px 16px;
+    overflow-y: auto;
+  }
+  .welcome h1 {
+    font-size: 20px !important;
+    margin-bottom: 6px;
+  }
+  .workspace[data-keyboard-open="true"] .examples {
+    display: none;
+  }
+  .composer {
+    margin: 4px auto 6px;
+    padding: 6px 12px;
+  }
+  .composer textarea,
+  .welcome textarea {
+    min-height: 36px;
+  }
+  .chatFooter {
+    display: none;
+  }
 }
 
 .sentAttachment { display: grid; gap: .3rem; margin-bottom: .5rem; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); font-size: 13px; color: #dcdbe4; overflow-wrap: anywhere; }
