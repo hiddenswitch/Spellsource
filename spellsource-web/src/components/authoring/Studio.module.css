@@ -245,6 +245,12 @@
   display: none;
 }
 
+@media (max-width: 760px), (pointer: coarse) {
+  .workspace:has(textarea:focus, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus, select:focus) .chatFooter {
+    display: none;
+  }
+}
+
 .workspace[data-keyboard-open="true"] .composer {
   margin-top: 6px;
   margin-bottom: 6px;
