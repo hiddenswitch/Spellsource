@@ -1,19 +1,23 @@
-# Spellsource Sprite Caption Guide (`krea2-sprites-s8-fit`)
+# Spellsource Sprite Caption Guide (`krea2-sprites-s8-vl-mix`)
 
-Write the prompt directly—there is no prompt-enhancement or rewriting stage. Your text goes straight to Krea 2 (`krea2-sprites-s8-fit` step `35761`, `models:/krea2-sprites-s8-fit/44`).
+Write the prompt directly—there is no prompt-enhancement or rewriting stage. Your text goes straight to Krea 2 (`krea2-sprites-s8-vl-mix-latest.safetensors` by default in `krea2-pixel` / `krea2-pixel-ref`).
 
-## 1. Trained Canvas Sizes & Sampling
-- **Base model**: `krea2_turbo_int8_convrot.safetensors` + `krea2-sprites-s8-fit-global_step35761.safetensors` (strength `1.0`), `qwen3vl_4b_bf16.safetensors` (`type: "krea2"`), `qwen_image_vae.safetensors`.
+## 1. Match Creature Size to Trained Canvas Buckets (`width` & `height`)
+Because Spellsource renders all sprites at a **fixed pixel pitch** on the battlefield and cards, the canvas bucket you pass to `run_comfy_workflow` (`width`, `height`) directly determines how big the minion or prop appears in-game. Always pick one of the **4 trained square buckets (all at `8x` scale)** and match the exact `WxH` in your prompt's opening line:
+
+| In-Game Size / Role | Bucket (`width` × `height`) | Native Grid | Typical Subject Size | Examples |
+| --- | --- | --- | --- | --- |
+| Tiny minion, token, critter, small item/prop | **`192x192`** | `24×24` px | ~`15–20px` | Floating Eye (`15×15`), wisp, dagger, gem |
+| Small / compact minion (1–3 mana characters) | **`352x352`** | `44×44` px | ~`24–40px` | Bogling (`22×23`), Cat (`21×32`), Dryad (`28×40`) |
+| Standard / medium-large minion or hero *(default)* | **`544x544`** | `68×68` px | ~`44–64px` | Dreadnaught (`43×59`), Tank Demon (`54×75`), heroes |
+| Massive boss, dragon, giant, colossus, full scene | **`1024x1024`** | `128×128` px | ~`80–116px` | Raid bosses, towering golems, dragons |
+
+- **Never pick arbitrary non-bucket dimensions** (like `400×400` or `700×700`); always align to `192`, `352`, `544`, or `1024`.
 - **Sampling**: `8` steps, `euler`, `simple`, `cfg: 1`, `ConditioningZeroOut` negative, followed by `PixelArtFixSprite` (`scale: 8`, `palette: "drawn:0.02"`, `spec: "spellsource"`).
-- **Trained square canvas buckets (all at `8x` scale)**:
-  - **`544x544`** *(default)*: `68x68` native cells, centering a `64x64` sprite with a 2-cell border margin.
-  - **`192x192`**: `24x24` native cells (small props/items, ~`20x20` sprite).
-  - **`352x352`**: `44x44` native cells (compact characters, ~`34x40` sprite).
-  - **`1024x1024`**: `128x128` native cells (large creatures/bosses, ~`116x100` sprite).
 
 ## 2. Normal `t2i` vs Explicit `ref+t2i`
-- **Normal `t2i`**: Call `generate_card_art_variations` with no reference (or `krea2-pixel` in `run_comfy_workflow`). Encodes your prompt with `CLIPTextEncode`.
-- **Explicit `ref+t2i`**: Pass `referenceBadge`, `referenceUrl`, or `autoGroundReference: true` (or `krea2-pixel-ref` in `run_comfy_workflow` with `images.ref0`). Encodes your prompt and reference image(s) (`image1`..`image3`, no `vae`) with `TextEncodeQwenImageEditPlus`.
+- **Normal `t2i`**: Call `run_comfy_workflow({ preset: "krea2-pixel", prompt: "...", width, height, batchSize })`. Encodes your prompt with `CLIPTextEncode`.
+- **Explicit `ref+t2i`**: Call `run_comfy_workflow({ preset: "krea2-pixel-ref", prompt: "...", images: { ref0: "<badge|url|attached>" }, width, height, batchSize })`. Encodes your prompt and reference image(s) (`image1`..`image3`, no `vae`) with `TextEncodeQwenImageEditPlus`.
 
 ## 3. Caption Grammar (from `krea2_v2` Training & Eval Distribution)
 1. **Opening line**: State style, canvas size, scale, native sprite size, and flat background color using ASCII `x` only (never `×`):
