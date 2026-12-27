@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import type Redis from "ioredis";
 import { getOptionalRedisClient } from "../../lib/redis-client";
+import { recordOpenAiTokenSpend } from "./openai-credit-metrics";
 import { getServerConfig } from "../config";
 import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 
@@ -322,6 +323,15 @@ export class AuthoringQuotaManager {
         .catch((err) => {
           console.warn("Non-fatal: failed to record usage ledger over GraphQL:", err);
         });
+    }
+
+    if (event.kind === "LLM_TURN") {
+      await recordOpenAiTokenSpend(
+        event.modelOrQueue,
+        event.promptTokens ?? 0,
+        event.cachedTokens ?? 0,
+        event.completionTokens ?? 0,
+      );
     }
 
     const { lagoApiUrl, lagoApiKey } = getServerConfig().authoring.billing;

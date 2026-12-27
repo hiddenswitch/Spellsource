@@ -12,6 +12,7 @@ import {artworkConsentForTurn, reviewArtworkRequest} from "../../../server/autho
 import {readWorkshopArtifact, readWorkshopArtifactInputSchema} from "../../../server/authoring/workshop-artifact-tools";
 import { prepareChatAttachments } from "../../../server/authoring/chat-attachments";
 import { UserFilesError } from "../../../server/authoring/user-files";
+import { recordOpenAiQuotaError } from "../../../server/authoring/openai-credit-metrics";
 import {
   context as otelContext,
   SpanKind,
@@ -465,6 +466,7 @@ export default async function authoringChatHandler(
         }
       } catch (error) {
         console.error("Could not complete the chat response:", error);
+        await recordOpenAiQuotaError(error);
         recordFailure(error, turnSpan);
         response.append({type:"message-metadata", messageMetadata:{outcome:"failed"}});
         await gqlClient.upsertChatMessage({...row, partsJson: response.savedParts(), status:"ERROR", producedRevisionId})
