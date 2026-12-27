@@ -1,9 +1,11 @@
 import isEqual from "lodash/isEqual";
-import type {
-  AuthoringCardEntry,
-  BulkRecodeRow,
-  CardsMap,
-  Rfc6902PatchOp,
+import {
+  METADATA_CARD_TYPES,
+  NON_COLLECTIBLE_CARD_TYPES,
+  type AuthoringCardEntry,
+  type BulkRecodeRow,
+  type CardsMap,
+  type Rfc6902PatchOp,
 } from "./authoring-types";
 
 export interface CardConsistencyResult {
@@ -303,7 +305,9 @@ export function validateAndNormalizeCardDesc(
     desc.collectible = !(
       cardKey.startsWith("token_") ||
       cardKey.startsWith("enchantment_") ||
-      desc.type === "ENCHANTMENT"
+      cardKey.startsWith("tooltip_") ||
+      cardKey.startsWith("misc_") ||
+      NON_COLLECTIBLE_CARD_TYPES.has(desc.type)
     );
   }
 
@@ -311,7 +315,7 @@ export function validateAndNormalizeCardDesc(
     errors.push(`Card '${cardKey}' is missing a non-empty name.`);
   }
 
-  if (desc.type !== "CLASS" && desc.type !== "FORMAT" && desc.type !== "ENCHANTMENT") {
+  if (!METADATA_CARD_TYPES.has(desc.type) && desc.type !== "ENCHANTMENT") {
     if (typeof desc.baseManaCost !== "number" || Number.isNaN(desc.baseManaCost)) {
       desc.baseManaCost = 0;
       warnings.push(`Card '${cardKey}' defaulted baseManaCost to 0.`);
@@ -433,9 +437,41 @@ export function validateAndNormalizeCardDesc(
     desc.fileFormatVersion = 1;
   }
   if (typeof desc.collectible !== "boolean") {
-    desc.collectible =
-      desc.type !== "HERO" && desc.type !== "HERO_POWER" && desc.type !== "ENCHANTMENT";
+    desc.collectible = !NON_COLLECTIBLE_CARD_TYPES.has(desc.type);
   }
+
+  // Warn if any spell modifies a RESERVED_* bookkeeping attribute without an explicit
+  // enchantment description (or dynamicDescription on the card), so raw internal names
+  // never leak into player-facing banners.
+  const hasDynamicDesc = Array.isArray(desc.dynamicDescription) && desc.dynamicDescription.length > 0;
+  const checkReservedSpell = (node: unknown) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) checkReservedSpell(item);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    const cls = typeof obj.class === "string" ? obj.class : "";
+    const attr = typeof obj.attribute === "string" ? obj.attribute : "";
+    if (
+      (cls === "ModifyAttributeSpell" || cls === "AddAttributeSpell") &&
+      attr.startsWith("RESERVED_") &&
+      !(typeof obj.description === "string" && obj.description.trim().length > 0) &&
+      !hasDynamicDesc
+    ) {
+      warnings.push(
+        `Card '${cardKey}' uses ${cls} on internal attribute '${attr}' without a 'description' on the spell (or 'dynamicDescription' on the card). Add an explicit 'name' + 'description' so players see readable enchantment text.`
+      );
+    }
+    for (const v of Object.values(obj)) {
+      if (v && typeof v === "object") checkReservedSpell(v);
+    }
+  };
+  checkReservedSpell(desc.spell);
+  checkReservedSpell(desc.battlecry);
+  checkReservedSpell(desc.deathrattle);
+  checkReservedSpell(desc.trigger);
+  checkReservedSpell(desc.triggers);
 
   return {
     normalizedCardDesc: desc,

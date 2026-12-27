@@ -25,7 +25,7 @@ Use this workflow when planning a multi-card set or mini-set, designing symmetri
 
 ### Stage 2: Fill Skeleton Gaps & Multi-Class Signpost Cycles
 1. Plan slot codes before authoring cards (e.g., `CW01` Common 1-drop enabler, `RU03` Rare 3-mana signpost payoff) using `references/asfan-and-skeleton-matrix.md`.
-2. Call `upsert_cards` in clean batches (up to 10–15 cards per revision) ensuring every signpost cycle maintains symmetric mana efficiency and rarity across participating classes.
+2. Call `upsert_cards` in clean batches (up to 10–15 cards per revision) ensuring every signpost cycle maintains symmetric mana efficiency and rarity across participating classes. Follow `custom-mechanic-and-card` for shared `MISC_CONTENT` keyword tooltips.
 
 ### Stage 3: Execute Bulk Balance Sweeps (`patch_project_state`)
 Never rewrite entire 20-card JSON objects to tweak numbers across a set. Use `patch_project_state`:
@@ -34,4 +34,4 @@ Never rewrite entire 20-card JSON objects to tweak numbers across a set. Use `pa
 
 ### Stage 4: Re-Audit & Fuzz-Smoke the Entire Set in the Sandbox
 1. Re-run `inspect_project_and_catalogue` (`mode: "design_audit"`) to confirm zero NWO violations, balanced curve, and target ASFAN.
-2. Call `validate_and_test_cards` (`fuzzGames: 8`) so the warm JDK 25 sandbox JIT-compiles every card in the set and plays automated gym smoke matches across the updated card pool (`status: "PASSED"`).
+2. Call `execute_sandbox_check` (`fuzzGames: 8`) so the warm JDK 25 sandbox JIT-compiles every card in the set and plays automated gym smoke matches across the updated card pool (`status: "PASSED"`).

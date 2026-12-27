@@ -721,7 +721,73 @@ public class ModelConversions {
 		entity.setRush(actor.hasAttribute(Attribute.RUSH) || actor.hasAttribute(Attribute.AURA_RUSH));
 		entity.addAllTribes(Arrays.asList(actor.getRaces()));
 		entity.setHostsTrigger(hasActiveNonAftermathNonAuraTrigger(workingContext, actor.getReference()));
+		addResolvedTooltips(workingContext, card, entity.getDescription(), entity);
 		return entity;
+	}
+
+	/**
+	 * Attaches card-specific tooltips (those with no keywords) and catalogue keyword-indexed tooltips
+	 * (e.g. from {@code MISC_CONTENT} and {@code CLASS} cards) matching {@code description} onto {@code entity}.
+	 */
+	static void addResolvedTooltips(@Nullable GameContext workingContext, @Nullable Card sourceCard, @Nullable String description, Entity.Builder entity) {
+		var seenTexts = new HashSet<String>();
+		for (var existing : entity.getTooltipsList()) {
+			if (existing != null && !existing.getText().isBlank()) {
+				seenTexts.add(existing.getText().trim().toLowerCase(Locale.ROOT));
+			}
+		}
+		java.util.function.Consumer<Tooltip> addIfNew = tooltip -> {
+			if (tooltip != null && !tooltip.getText().isBlank() && seenTexts.add(tooltip.getText().trim().toLowerCase(Locale.ROOT))) {
+				entity.addTooltips(tooltip);
+			}
+		};
+		if (sourceCard != null && sourceCard.getDesc() != null && sourceCard.getDesc().getTooltips() != null) {
+			for (var tooltip : sourceCard.getDesc().getTooltips()) {
+				if (tooltip != null && tooltip.getKeywordsCount() == 0) {
+					addIfNew.accept(tooltip);
+				}
+			}
+		}
+		if (workingContext == null || workingContext.getCardCatalogue() == null || description == null || description.isBlank()) {
+			return;
+		}
+		for (var tooltip : workingContext.getCardCatalogue().getKeywordTooltips()) {
+			if (tooltip == null || tooltip.getText().isBlank()) {
+				continue;
+			}
+			for (var keyword : tooltip.getKeywordsList()) {
+				if (containsWholeWordIgnoreCase(description, keyword)) {
+					addIfNew.accept(tooltip);
+					break;
+				}
+			}
+		}
+	}
+
+	static boolean containsWholeWordIgnoreCase(@Nullable String text, @Nullable String keyword) {
+		if (text == null || keyword == null) {
+			return false;
+		}
+		var needle = keyword.trim();
+		if (needle.isEmpty()) {
+			return false;
+		}
+		int textLen = text.length();
+		int needleLen = needle.length();
+		if (needleLen > textLen) {
+			return false;
+		}
+		for (int i = 0; i <= textLen - needleLen; i++) {
+			if (!text.regionMatches(true, i, needle, 0, needleLen)) {
+				continue;
+			}
+			boolean leftOk = i == 0 || !Character.isLetterOrDigit(text.charAt(i - 1));
+			boolean rightOk = (i + needleLen) == textLen || !Character.isLetterOrDigit(text.charAt(i + needleLen));
+			if (leftOk && rightOk) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean hasActiveNonAftermathNonAuraTrigger(GameContext context, EntityReference entityReference) {
@@ -788,6 +854,7 @@ public class ModelConversions {
 		var runtimeDesc = enchantment.getRuntimeDescription();
 		if (runtimeDesc != null && !runtimeDesc.isEmpty()) {
 			entity.setDescription(runtimeDesc);
+			addResolvedTooltips(workingContext, null, runtimeDesc, entity);
 		}
 		int totalAtkBonus = enchantment.getAttackBonus() + enchantment.getTemporaryAttackBonus();
 		if (totalAtkBonus != 0) {
@@ -900,7 +967,7 @@ public class ModelConversions {
 		if (resolvedArt != null) {
 			entity.setArt(resolvedArt);
 		}
-		entity.addAllTooltips(Arrays.asList(card.getDesc().getTooltips()));
+		addResolvedTooltips(workingContext, card, entity.getDescription(), entity);
 
 		String[] cardHeroClasses = card.getHeroClasses();
 		entity.addAllHeroClasses(Arrays.asList(cardHeroClasses != null && cardHeroClasses.length > 0 ? cardHeroClasses :
@@ -959,6 +1026,8 @@ public class ModelConversions {
 				break;
 			case FORMAT:
 				entity.addAllCardSets(Arrays.asList(card.getCardSets()));
+				break;
+			case MISC_CONTENT:
 				break;
 		}
 

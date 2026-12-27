@@ -80,6 +80,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			.build();
 	private final java.util.concurrent.ConcurrentHashMap<DeckFormat, List<Card>> defaultQueryByFormat = new java.util.concurrent.ConcurrentHashMap<>(16);
 	private final java.util.concurrent.ConcurrentHashMap<DeckFormat, List<Card>> uncollectibleQueryByFormat = new java.util.concurrent.ConcurrentHashMap<>(16);
+	private volatile List<Spellsource.Tooltip> cachedKeywordTooltips;
 
 	private record QueryKey(Set<String> formatSets, Spellsource.CardTypeMessage.CardType cardType,
 	                        Spellsource.RarityMessage.Rarity rarity, String heroClass, Attribute tag) {
@@ -287,8 +288,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			}
 			if (actualCardType == Spellsource.CardTypeMessage.CardType.HERO_POWER
 					|| card.isQuest()
-					|| (actualCardType == Spellsource.CardTypeMessage.CardType.CLASS && cardType != Spellsource.CardTypeMessage.CardType.CLASS)
-					|| (actualCardType == Spellsource.CardTypeMessage.CardType.FORMAT && cardType != Spellsource.CardTypeMessage.CardType.FORMAT)) {
+					|| (GameLogic.isMetadataCardType(actualCardType) && cardType != actualCardType)) {
 				continue;
 			}
 			if (rarity != null && !GameLogic.isRarity(card.getRarity(), rarity)) {
@@ -312,6 +312,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			queryCache.invalidateAll();
 			defaultQueryByFormat.clear();
 			uncollectibleQueryByFormat.clear();
+			cachedKeywordTooltips = null;
 			cachedBaseClassesForFormat.clear();
 			var res = cards.remove(id);
 			if (res != null) {
@@ -388,7 +389,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		try {
 			CardList result = new CardArrayList();
 			for (var card : visibleCards.values()) {
-				if (GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.CLASS) || GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.FORMAT)) {
+				if (GameLogic.isMetadataCardType(card.getCardType())) {
 					continue;
 				}
 
@@ -409,6 +410,33 @@ public class ListCardCatalogue implements CardCatalogue {
 	@Override
 	public Stream<Card> stream() {
 		return visibleCards.values().stream();
+	}
+
+	@Override
+	public List<Spellsource.Tooltip> getKeywordTooltips() {
+		var cached = cachedKeywordTooltips;
+		if (cached != null) {
+			return cached;
+		}
+		lock.readLock().lock();
+		try {
+			var result = new ArrayList<Spellsource.Tooltip>();
+			for (var card : visibleCards.values()) {
+				if (card == null || card.getDesc() == null || card.getDesc().getTooltips() == null) {
+					continue;
+				}
+				for (var tooltip : card.getDesc().getTooltips()) {
+					if (tooltip != null && tooltip.getKeywordsCount() > 0 && !tooltip.getText().isBlank()) {
+						result.add(tooltip);
+					}
+				}
+			}
+			var immutable = List.copyOf(result);
+			cachedKeywordTooltips = immutable;
+			return immutable;
+		} finally {
+			lock.readLock().unlock();
+		}
 	}
 
 	@Override
@@ -502,8 +530,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			return false;
 		}
 		if (cardType == Spellsource.CardTypeMessage.CardType.HERO_POWER
-				|| cardType == Spellsource.CardTypeMessage.CardType.CLASS
-				|| cardType == Spellsource.CardTypeMessage.CardType.FORMAT) {
+				|| GameLogic.isMetadataCardType(cardType)) {
 			return false;
 		}
 		return validCardTypes == null || validCardTypes.contains(cardType);
@@ -521,7 +548,7 @@ public class ListCardCatalogue implements CardCatalogue {
 		try {
 			var matched = new ArrayList<Card>();
 			for (var card : visibleCards.values()) {
-				if (GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.CLASS) || GameLogic.isCardType(card.getCardType(), Spellsource.CardTypeMessage.CardType.FORMAT)) {
+				if (GameLogic.isMetadataCardType(card.getCardType())) {
 					continue;
 				}
 				if (deckFormat != null && !deckFormat.isInFormat(card)) {
@@ -576,6 +603,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			queryCache.invalidateAll();
 			defaultQueryByFormat.clear();
 			uncollectibleQueryByFormat.clear();
+			cachedKeywordTooltips = null;
 			formatsByName.clear();
 			bannedCardIds.clear();
 			hardRemovalCardIds.clear();
@@ -711,6 +739,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			queryCache.invalidateAll();
 			defaultQueryByFormat.clear();
 			uncollectibleQueryByFormat.clear();
+			cachedKeywordTooltips = null;
 			cachedBaseClassesForFormat.clear();
 			var newCards = new ArrayList<Card>(cardDescs.size());
 			// sort so that this is more consistent

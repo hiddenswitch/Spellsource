@@ -29,6 +29,7 @@ Call `upsert_cards` with `"collectible": false` on all boss and treasure artifac
    - Key MUST start with `equipment_`.
    - `"type": "ENCHANTMENT"`, `"collectible": false`, `"attributes": { "EQUIPMENT": true }`.
    - Rules text begins with `"Passive:"` and defines either a continuous `"aura"` (e.g., `CardCostModifierAura`, `BuffAura`) or `"trigger"` (e.g., `TurnStartTrigger`, `AfterSpellCastedTrigger`).
+5. **Custom Boss Mechanics**: Follow `custom-mechanic-and-card` for `MISC_CONTENT` keyword tooltips and explicit enchantment `"name"`/`"description"`.
 
 ### Stage 2: Wire `/encounterSpec` onto the Project Revision
 Call `patch_project_state` (`mode: "json_patch"`) to add or replace `/encounterSpec` with:
@@ -40,13 +41,13 @@ Call `patch_project_state` (`mode: "json_patch"`) to add or replace `/encounterS
 - `encounterLevel` (`1..8`), `startingBossArmor`, and `aiDifficulty`
 
 ### Stage 3: Validate Cards & Run Sandbox Boss Check
-1. Call `validate_and_test_cards` (`fuzzGames: 5`) to confirm the boss hero, hero power, enchantments, passive `equipment_*` cards, and boss deck cards all pass `CardValidation` and `DescBytecodeCompiler` (`status: "PASSED"`).
+1. Call `execute_sandbox_check` (`fuzzGames: 5`) to confirm the boss hero, hero power, enchantments, passive `equipment_*` cards, `MISC_CONTENT` tooltips, and boss deck cards all pass `CardValidation` and `DescBytecodeCompiler` (`status: "PASSED"`).
 
-### Stage 4: Generate Boss & Treasure `-cv3` Pixel Art
-For spells and hero powers, call `build_spell_vfx` with the card key, effect category and colors. Generate sprite proposals for heroes, minions and equipment.
-
-1. Call `generate_card_set_art` with an imposing boss palette anchor so the boss portrait and passive equipment relics share cohesive pixel-art styling.
+### Stage 4: Generate Boss & Treasure Pixel Art & Spell VFX
+Follow the `spellsource-art` skill:
+- For spells and hero powers, call `build_spell_vfx` with the card key, effect category, and colors.
+- For the boss hero, minions, tokens, and passive equipment relics, call `run_comfy_workflow` (`preset: "krea2-pixel"` or `"krea2-pixel-ref"`).
 
 ### Stage 5: Launch Live `ROGUE_ENCOUNTER` Playtest & Test Treasure Draft
-1. Call `manage_game_session` (`action: "start"`, `mode: "ROGUE_ENCOUNTER"`) to spawn the boss encounter with its active `onInitialized` enchantments.
-2. Inspect legal actions (`action: "inspect"`), verify passive triggers fire across turns, and test post-encounter treasure selection via `action: "select_rogue_reward"`.
+1. Call `manage_game_session` (`operation: "start_match"`, `mode: "ROGUE_ENCOUNTER"`) to spawn the boss encounter with its active `onInitialized` enchantments.
+2. Inspect legal actions (`operation: "inspect_state"`), verify passive triggers fire across turns, and test post-encounter treasure selection via `operation: "select_rogue_reward"`.

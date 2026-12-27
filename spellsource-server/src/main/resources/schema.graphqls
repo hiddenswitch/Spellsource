@@ -16,6 +16,7 @@ enum CardType {
     CLASS
     FORMAT
     ROGUE_CHOICE
+    MISC_CONTENT
 }
 
 enum EntityType {

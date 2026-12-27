@@ -375,7 +375,7 @@ public final class AuthoringMatchManager {
 					int startMana = Math.max(1, Math.min(10, targetCard.getBaseManaCost()));
 					var handIds = new JsonArray();
 					var equipIds = new JsonArray();
-					if (targetCard.getCardType() == CardType.HERO_POWER || targetCard.getCardType() == CardType.CLASS || targetCard.getCardType() == CardType.FORMAT) {
+					if (targetCard.getCardType() == CardType.HERO_POWER || GameLogic.isMetadataCardType(targetCard.getCardType())) {
 						equipIds.add(targetCard.getCardId());
 					} else {
 						handIds.add(targetCard.getCardId());

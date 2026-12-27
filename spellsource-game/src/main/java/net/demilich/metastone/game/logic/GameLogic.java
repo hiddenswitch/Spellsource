@@ -343,6 +343,16 @@ public class GameLogic implements Cloneable, Serializable, IdFactory {
 	}
 
 	/**
+	 * Returns {@code true} for non-playable metadata card types ({@link CardType#CLASS}, {@link CardType#FORMAT},
+	 * {@link CardType#MISC_CONTENT}) that should be excluded from gameplay, deck, and random-generation pools.
+	 */
+	public static boolean isMetadataCardType(CardType type) {
+		return type == CardType.CLASS
+				|| type == CardType.FORMAT
+				|| type == CardType.MISC_CONTENT;
+	}
+
+	/**
 	 * Compares two rarities, taking into account that a free and common rarity are the same from a gameplay point of 
 	 * view.
 	 *

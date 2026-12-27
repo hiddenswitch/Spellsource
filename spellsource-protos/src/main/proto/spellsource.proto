@@ -40,6 +40,7 @@ message CardTypeMessage {
         CLASS = 8;
         FORMAT = 9;
         ROGUE_CHOICE = 10;
+        MISC_CONTENT = 11;
     }
 }
 
@@ -1465,13 +1466,11 @@ message Timers {
     int64 millisRemaining = 1;
 }
 
-// Provides an explanation for an effect or keyword that will appear beside the card.
-// 
-// Only delivered in the Entities from the CardRecords.
+// Provides an explanation for an effect or keyword that will appear beside the card or entity.
 message Tooltip {
-    // When set, this tooltip will only show if cards that have the same class as the card this tooltip appears on
-    // has the specified keyword appearing in its description. Typically used on the class card to provide tooltips
-    // for its entire class.
+    // When empty, this tooltip always attaches to the card it is declared on.
+    // When non-empty, this tooltip is indexed across the catalogue (e.g. from MISC_CONTENT or CLASS cards)
+    // and automatically attaches to any card/entity whose description contains one of these keywords.
     repeated string keywords = 1;
 
     // The text that should appear on the tooltip.

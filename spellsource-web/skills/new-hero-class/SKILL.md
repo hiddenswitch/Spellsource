@@ -2,8 +2,8 @@
 name: new-hero-class
 description: >-
   Author a complete, playable custom Spellsource Hero Class end-to-end: CLASS card, 30-HP HERO card,
-  2-mana HERO_POWER card, 10+ card Core set skeleton with explicit tokens, CCG design audit,
-  sandbox compilation/fuzz tests, cohesive -cv3 pixel art, 30-card starter deck, and live WebGL playtest.
+  2-mana HERO_POWER card, 10+ card Core set skeleton with explicit tokens and MISC_CONTENT mechanic tooltips,
+  CCG design audit, sandbox compilation/fuzz tests, cohesive pixel art, 30-card starter deck, and live WebGL playtest.
   Activate whenever the user asks to create, design, build, or prototype a new class, hero, or faction.
 ---
 
@@ -43,6 +43,7 @@ Call `upsert_cards` to author at least **10 collectible class cards** spanning a
   - `"Aftermath:"` requires unwrapped `"deathrattle": { "class": "...", ... }` AND `"attributes": { "DEATHRATTLES": true }`.
   - `"Discover"` (`DiscoverSpell`) MUST set `"excludeSource": true` and target a pool with `>= 3` collectible cards.
 - **NWO Common Cap**: `COMMON` and `FREE` cards must stay `<= 24` words of rules text with single-concept clarity.
+- **Mechanic Tooltips & Enchantment Text**: Follow `custom-mechanic-and-card` (author `MISC_CONTENT` or `CLASS` `tooltips` for custom keywords and explicit `"name"`/`"description"` on player-visible enchantments).
 
 ### Stage 4: Run CCG Design Audit & Fix Findings
 1. Call `inspect_project_and_catalogue` with `mode: "design_audit"` and `primaryKeywords` listing the class's signature mechanic(s).
@@ -54,16 +55,16 @@ Call `upsert_cards` to author at least **10 collectible class cards** spanning a
 3. Apply surgical fixes with `patch_project_state` (`mode: "json_patch"` or `"batch_transform"`) until the audit is clean.
 
 ### Stage 5: Compile, JIT & Fuzz-Test in the Sandbox
-1. Call `validate_and_test_cards` (`fuzzGames: 5`, plus a `testsMap` Groovy/Java `TestBase.runGym` test for the class's signature mechanic or legendary).
+1. Call `execute_sandbox_check` (`fuzzGames: 5`, plus a Groovy/Java `TestBase.runGym` test for the class's signature mechanic or legendary).
 2. Gate: `status` MUST be `"PASSED"` (`validSchema: true` and `jitCompiled: true` on every card). Fix any `CardValidation` or `DescBytecodeCompiler` diagnostics before proceeding.
 
-### Stage 6: Generate Cohesive `-cv3` Pixel Art
-For spells and hero powers, call `build_spell_vfx` with the card key, effect category and colors. Generate sprite proposals for heroes, minions and equipment.
-
-1. Call `generate_card_set_art` across the hero, unit tokens and collectible units using a shared `styleAnchor` (plain natural-English 3-step color ramps, top-left lighting, 1px `#21215c` outline, **zero body hex spam**).
-2. After the designer requests assignment, use `upsert_cards` with the selected badge and destination card.
+### Stage 6: Generate Cohesive Pixel Art & Spell VFX
+Follow the `spellsource-art` skill:
+- For spells and hero powers, call `build_spell_vfx` with the card key, effect category, and colors.
+- For heroes, minions, tokens, and equipment, call `run_comfy_workflow` (`preset: "krea2-pixel"` for first hero/minion anchors, `"krea2-pixel-ref"` for cohesive follow-ups).
+- After the designer picks an image, bind it via `upsert_cards` (`artSelections`).
 
 ### Stage 7: Publish Cards, Build 30-Card Starter Deck & Launch Live Match
-1. Call `manage_collection_decks_and_invites` (`action: "publish_project_cards"`) so the custom class and cards are registered for deckbuilding.
-2. Call `manage_collection_decks_and_invites` (`action: "create_or_update_deck"`) with `heroClass: "<committed UUID>"` and 30 playable cards (2x of commons/rares + 1x legendary + neutral curve fillers if needed).
+1. Call `manage_collection_decks_and_invites` (`operation: "publish_project_cards"`) so the custom class and cards are registered for deckbuilding.
+2. Call `manage_collection_decks_and_invites` (`operation: "create_or_update_deck"`) with `heroClass: "<committed UUID>"` and 30 playable cards (2x of commons/rares + 1x legendary + neutral curve fillers if needed).
 3. Call `manage_game_session` (`operation: "start_match"`, `mode: "BOT"`) with a seed and both players fully specified as described in `live-playtest-and-rebalance`. Include the committed UUID, hero, power, health, mana, opening hands and remaining card IDs for the new starter deck and the selected opponent so the user can immediately playtest their new class in the live `<BattlefieldAuthoring />` WebGL canvas (or offer `create_match_invite_qr` for PvP).

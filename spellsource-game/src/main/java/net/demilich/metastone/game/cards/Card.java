@@ -543,6 +543,8 @@ public class Card extends Entity implements HasChooseOneActions {
 				throw new UnsupportedOperationException("The method .play() should not be called for ClassCard");
 			case FORMAT:
 				throw new UnsupportedOperationException("The method .play() should not be called for FormatCard");
+			case MISC_CONTENT:
+				throw new UnsupportedOperationException("The method .play() should not be called for MiscContentCard");
 		}
 		throw new UnsupportedOperationException();
 	}
@@ -759,6 +761,8 @@ public class Card extends Entity implements HasChooseOneActions {
 				throw new UnsupportedOperationException("class");
 			case FORMAT:
 				throw new UnsupportedOperationException("format");
+			case MISC_CONTENT:
+				throw new UnsupportedOperationException("misc_content");
 		}
 		return new PlayCardAction[0];
 	}

@@ -508,8 +508,16 @@ public class Enchantment extends Entity implements Trigger {
 			if (explicitName != null && !explicitName.isEmpty()) {
 				ench.setName(explicitName);
 			}
+			String explicitDescription = desc.getString(SpellArg.DESCRIPTION);
+			if (explicitDescription != null && !explicitDescription.isEmpty()) {
+				ench.setAttribute(Attribute.DESCRIPTION, explicitDescription);
+			}
 		}
 		return ench;
+	}
+
+	private static boolean isInternalBookkeepingAttribute(Attribute attribute) {
+		return attribute != null && attribute.name().startsWith("RESERVED_");
 	}
 
 	public static void attachBuffEnchantment(
@@ -618,6 +626,9 @@ public class Enchantment extends Entity implements Trigger {
 		Enchantment ench = createInlineEnchantment(desc, source, target);
 		ench.appliedAttribute = attribute;
 		ench.hadNativeAttribute = hadNative;
+		if (isInternalBookkeepingAttribute(attribute) && !ench.hasAttribute(Attribute.DESCRIPTION)) {
+			ench.setAttribute(Attribute.HIDDEN);
+		}
 		context.getLogic().addEnchantment(player, ench, source, target);
 	}
 
@@ -654,6 +665,9 @@ public class Enchantment extends Entity implements Trigger {
 		Enchantment ench = createInlineEnchantment(desc, source, target);
 		ench.modifiedAttribute = attribute;
 		ench.attributeDelta = delta;
+		if (isInternalBookkeepingAttribute(attribute) && !ench.hasAttribute(Attribute.DESCRIPTION)) {
+			ench.setAttribute(Attribute.HIDDEN);
+		}
 		context.getLogic().addEnchantment(player, ench, source, target);
 	}
 
@@ -1095,6 +1109,9 @@ public class Enchantment extends Entity implements Trigger {
 	}
 
 	public String getRuntimeDescription() {
+		if (hasAttribute(Attribute.DESCRIPTION) && getAttribute(Attribute.DESCRIPTION) instanceof String customDesc && !customDesc.isEmpty()) {
+			return customDesc;
+		}
 		if (attackBonus != 0 && hpBonus != 0) {
 			return (attackBonus >= 0 ? "+" : "") + attackBonus + "/" + (hpBonus >= 0 ? "+" : "") + hpBonus + ".";
 		}
@@ -1120,13 +1137,16 @@ public class Enchantment extends Entity implements Trigger {
 			return "Health set to " + setHp + ".";
 		}
 		if (appliedAttribute != null) {
+			if (isInternalBookkeepingAttribute(appliedAttribute)) {
+				return null;
+			}
 			return formatAttributeName(appliedAttribute);
 		}
 		if (modifiedAttribute != null && attributeDelta != 0) {
+			if (isInternalBookkeepingAttribute(modifiedAttribute)) {
+				return null;
+			}
 			return (attributeDelta >= 0 ? "+" : "") + attributeDelta + " " + formatAttributeName(modifiedAttribute) + ".";
-		}
-		if (hasAttribute(Attribute.DESCRIPTION) && getAttribute(Attribute.DESCRIPTION) instanceof String customDesc && !customDesc.isEmpty()) {
-			return customDesc;
 		}
 		return null;
 	}

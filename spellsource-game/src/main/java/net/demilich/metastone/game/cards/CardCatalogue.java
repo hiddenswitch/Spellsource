@@ -30,6 +30,25 @@ public interface CardCatalogue {
 		return net.demilich.metastone.game.scripting.CardScriptRegistry.active();
 	}
 
+	/**
+	 * Returns all keyword-indexed tooltips declared on cards in this catalogue (e.g. {@link CardType#MISC_CONTENT},
+	 * {@link CardType#CLASS}, or any card with non-empty {@link Spellsource.Tooltip#getKeywordsList()}).
+	 */
+	default List<Spellsource.Tooltip> getKeywordTooltips() {
+		var result = new ArrayList<Spellsource.Tooltip>();
+		stream().forEach(card -> {
+			if (card == null || card.getDesc() == null || card.getDesc().getTooltips() == null) {
+				return;
+			}
+			for (var tooltip : card.getDesc().getTooltips()) {
+				if (tooltip != null && tooltip.getKeywordsCount() > 0 && !tooltip.getText().isBlank()) {
+					result.add(tooltip);
+				}
+			}
+		});
+		return result;
+	}
+
 	String[] DEFAULT_RULE_CARDS = new String[]{
 			"enchantment_constructed_rules",
 			"enchantment_rule_mana",

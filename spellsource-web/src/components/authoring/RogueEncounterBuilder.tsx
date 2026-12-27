@@ -1,10 +1,11 @@
 import {actionFailure} from "../../lib/workshop-client-error";
 import React, { useEffect, useMemo, useState } from "react";
-import type {
-  AuthoringCardDesc,
-  AuthoringCardEntry,
-  CardsMap,
-  RogueEncounterSpec,
+import {
+  NON_PLAYABLE_CARD_TYPES,
+  type AuthoringCardDesc,
+  type AuthoringCardEntry,
+  type CardsMap,
+  type RogueEncounterSpec,
 } from "../../lib/authoring-types";
 
 export interface RogueEncounterBuilderProps {
@@ -502,13 +503,7 @@ export const RogueEncounterBuilder: React.FC<RogueEncounterBuilderProps> = ({
   const playableProjectEntries = useMemo(
     () =>
       Object.values(draftCardsMap).filter(
-        (entry) =>
-          entry.cardDesc.type !== "HERO" &&
-          entry.cardDesc.type !== "HERO_POWER" &&
-          entry.cardDesc.type !== "ENCHANTMENT" &&
-          entry.cardDesc.type !== "ROGUE_CHOICE" &&
-          entry.cardDesc.type !== "CLASS" &&
-          entry.cardDesc.type !== "FORMAT"
+        (entry) => !NON_PLAYABLE_CARD_TYPES.has((entry.cardDesc.type ?? "").toUpperCase())
       ),
     [draftCardsMap]
   );

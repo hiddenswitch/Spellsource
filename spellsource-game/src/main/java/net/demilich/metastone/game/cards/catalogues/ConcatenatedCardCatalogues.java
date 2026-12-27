@@ -86,6 +86,15 @@ public final class ConcatenatedCardCatalogues implements CardCatalogue {
 	}
 
 	@Override
+	public List<Spellsource.Tooltip> getKeywordTooltips() {
+		var result = new ArrayList<Spellsource.Tooltip>();
+		for (var cc : cardCatalogues) {
+			result.addAll(cc.getKeywordTooltips());
+		}
+		return result;
+	}
+
+	@Override
 	public @NotNull Map<String, Card> getCards() {
 		return cardCatalogues.stream().flatMap(cc -> cc.getCards().entrySet().stream()).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (card, card2) -> card));
 	}

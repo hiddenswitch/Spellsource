@@ -15,7 +15,8 @@ public enum CardType {
     ENCHANTMENT("ENCHANTMENT"),
     CLASS("CLASS"),
     FORMAT("FORMAT"),
-    ROGUE_CHOICE("ROGUE_CHOICE");
+    ROGUE_CHOICE("ROGUE_CHOICE"),
+    MISC_CONTENT("MISC_CONTENT");
 
     private final String graphqlName;
 

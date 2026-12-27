@@ -340,6 +340,7 @@ export const CardType = {
   Hero: 'HERO',
   HeroPower: 'HERO_POWER',
   Minion: 'MINION',
+  MiscContent: 'MISC_CONTENT',
   RogueChoice: 'ROGUE_CHOICE',
   Spell: 'SPELL',
   Weapon: 'WEAPON'

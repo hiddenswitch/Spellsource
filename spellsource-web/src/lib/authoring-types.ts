@@ -11,6 +11,19 @@ export type RevisionSource =
 
 export type ValidationStatus = "PENDING" | "PASSED" | "FAILED";
 
+/** Non-playable metadata CardTypes excluded from gameplay, decks, and mana-cost checks. */
+export const METADATA_CARD_TYPES = new Set(["CLASS", "FORMAT", "MISC_CONTENT"]);
+/** CardTypes that default to non-collectible. */
+export const NON_COLLECTIBLE_CARD_TYPES = new Set(["HERO", "HERO_POWER", "ENCHANTMENT", "MISC_CONTENT"]);
+/** CardTypes excluded from playable deck/encounter card pickers. */
+export const NON_PLAYABLE_CARD_TYPES = new Set([
+  "HERO",
+  "HERO_POWER",
+  "ENCHANTMENT",
+  "ROGUE_CHOICE",
+  ...METADATA_CARD_TYPES,
+]);
+
 export interface AuthoringCardSprite {
   named?: string;
   shadow?: string;
@@ -80,6 +93,8 @@ export interface AuthoringCardDesc {
   aura?: Record<string, unknown>;
   auras?: Record<string, unknown>[];
   attributes?: Record<string, unknown>;
+  tooltips?: Array<{ keywords?: string[]; text: string }>;
+  dynamicDescription?: Record<string, unknown>[];
   art?: {
     primary?: { r: number; g: number; b: number; a: number };
     secondary?: { r: number; g: number; b: number; a: number };
