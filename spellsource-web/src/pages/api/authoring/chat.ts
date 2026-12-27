@@ -2,6 +2,8 @@ import {nameNewConversation} from "../../../server/authoring/chat-title";
 import {expandFollowUps, userMessage, type FollowUp} from "../../../lib/authoring-follow-up";
 import {restoreAuthoringMessages} from "../../../lib/authoring-chat-history";
 import {
+  DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS,
+  DEFAULT_POST_TURN_RETAINED_TOKENS,
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
@@ -292,18 +294,19 @@ export default async function authoringChatHandler(
       }));
       return [...attachments.model, ...previous];
     };
+    const persistCompaction = async (nextGenCtx: ReturnType<typeof headState.getGenerationContext>) => {
+      await headState.onGenerationContextUpdated(nextGenCtx);
+      await gqlClient
+        .updateChatThread({
+          threadId: thread.id,
+          generationContextJson: nextGenCtx,
+          touchUpdatedAt: false,
+        })
+        .catch(() => undefined);
+    };
+
     const startTurn = async (input: UIMessage[], forceCompact = false): Promise<ReadableStream<UIMessageChunk>> => {
       usage = undefined;
-      const persistCompaction = async (nextGenCtx: ReturnType<typeof headState.getGenerationContext>) => {
-        await headState.onGenerationContextUpdated(nextGenCtx);
-        await gqlClient
-          .updateChatThread({
-            threadId: thread.id,
-            generationContextJson: nextGenCtx,
-            touchUpdatedAt: false,
-          })
-          .catch(() => undefined);
-      };
 
       const buildWindowedMessages = async (compact: boolean) => {
         const windowed = await prepareCachePreservingThreadWindow({
@@ -312,7 +315,10 @@ export default async function authoringChatHandler(
           userSub,
           generationContext: headState.getGenerationContext(),
           model: model as unknown as Parameters<typeof prepareCachePreservingThreadWindow>[0]["model"],
+          // Codex-style prophylactic compaction runs after a completed turn, not on the incoming user message.
+          // Only emergency overflow recovery (`compact === true`) compacts mid-turn.
           forceCompact: compact,
+          skipAutoCompact: !compact,
           onCheckpointPersisted: persistCompaction,
           abortSignal: response.signal,
         });
@@ -451,6 +457,73 @@ export default async function authoringChatHandler(
           });
           const next = status === "COMPLETE" && !response.signal.aborted ? await queue.nextTurn(assistantMessageId) : undefined;
           if (!next) {
+            if (status === "COMPLETE" && !response.signal.aborted) {
+              // Codex-style prophylactic post-turn compaction: after a turn finishes above the threshold,
+              // compact older history while showing live progress so the next user message starts fast.
+              const postTurnMessages = continuedHistory();
+              const preview = await prepareCachePreservingThreadWindow({
+                messages: postTurnMessages,
+                threadId: thread.id,
+                userSub,
+                generationContext: headState.getGenerationContext(),
+                model: model as unknown as Parameters<typeof prepareCachePreservingThreadWindow>[0]["model"],
+                skipAutoCompact: true,
+              });
+              const activeTokens = Math.max(turnPrompt, preview.estimatedActiveTokens);
+              if (activeTokens >= DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS && preview.activeMessages.length >= 2) {
+                const compactionId = `compact-${assistantMessageId}`;
+                response.append({
+                  type: "data-compaction",
+                  id: compactionId,
+                  data: { id: compactionId, status: "running", beforeTokens: activeTokens },
+                });
+                try {
+                  const compacted = await prepareCachePreservingThreadWindow({
+                    messages: postTurnMessages,
+                    threadId: thread.id,
+                    userSub,
+                    generationContext: headState.getGenerationContext(),
+                    model: model as unknown as Parameters<typeof prepareCachePreservingThreadWindow>[0]["model"],
+                    forceCompact: true,
+                    targetRetainedTokens: DEFAULT_POST_TURN_RETAINED_TOKENS,
+                    onCheckpointPersisted: persistCompaction,
+                    abortSignal: response.signal,
+                  });
+                  if (compacted.summarizerUsage) {
+                    await quotaManager
+                      .recordUsage(gqlClient, {
+                        userSub,
+                        projectId,
+                        kind: "LLM_TURN",
+                        modelOrQueue: choice.modelId,
+                        promptTokens: compacted.summarizerUsage.inputTokens ?? 0,
+                        completionTokens: compacted.summarizerUsage.outputTokens ?? 0,
+                        cachedTokens: extractCacheReadTokens(compacted.summarizerUsage),
+                      })
+                      .catch(() => undefined);
+                  }
+                  turnSpan.setAttribute("spellsource.compaction.post_turn", true);
+                  turnSpan.setAttribute("spellsource.compaction.compacted_messages", compacted.compactedMessageCount);
+                  response.append({
+                    type: "data-compaction",
+                    id: compactionId,
+                    data: {
+                      id: compactionId,
+                      status: "done",
+                      compactedMessages: compacted.compactedMessageCount,
+                      beforeTokens: activeTokens,
+                      afterTokens: compacted.estimatedActiveTokens,
+                    },
+                  });
+                } catch {
+                  response.append({
+                    type: "data-compaction",
+                    id: compactionId,
+                    data: { id: compactionId, status: "failed", beforeTokens: activeTokens },
+                  });
+                }
+              }
+            }
             if (status === "ERROR") {
               turnSpan.setAttribute("error", true);
               if (!streamFailed) turnSpan.setStatus({code: SpanStatusCode.ERROR, message: "Chat stream interrupted"});

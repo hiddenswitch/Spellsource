@@ -44,7 +44,8 @@ import { toolActivity } from "../../lib/authoring-activity";
 import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { activeResponseStorage, chatErrorMessage, chatStreamUrl, stopResponse } from "../../lib/authoring-chat-connection";
 import { ArtworkResults } from "./ArtworkReply";
-import { ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
+import { CompactionProgressView, ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
+import { isCompactionProgress } from "../../lib/authoring-chat-stream";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
   type AuthoringMultimediaCallbacks,
@@ -870,11 +871,17 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent() {
         const { part } = block;
         switch (part.type) {
           case "data":
-            return part.name === "followUp" && isFollowUp(part.data) ? (
-              <div key={block.key} className={studio.followUp} data-follow-up-id={part.data.id}>
-                {part.data.text}
-              </div>
-            ) : null;
+            if (part.name === "followUp" && isFollowUp(part.data)) {
+              return (
+                <div key={block.key} className={studio.followUp} data-follow-up-id={part.data.id}>
+                  {part.data.text}
+                </div>
+              );
+            }
+            if (part.name === "compaction" && isCompactionProgress(part.data)) {
+              return <CompactionProgressView key={block.key} progress={part.data} />;
+            }
+            return null;
           case "text":
             return <AssistantText key={block.key} text={part.text} />;
           case "tool-call": {

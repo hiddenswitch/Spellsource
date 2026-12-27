@@ -22,6 +22,23 @@ export interface ActivityTiming {
 
 export type ChatOutcome = "stopped" | "failed" | "interrupted";
 
+export interface CompactionProgress {
+  id: string;
+  status: "running" | "done" | "failed";
+  compactedMessages?: number;
+  beforeTokens?: number;
+  afterTokens?: number;
+}
+
+export function isCompactionProgress(value: unknown): value is CompactionProgress {
+  if (!value || typeof value !== "object") return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.id === "string" &&
+    (rec.status === "running" || rec.status === "done" || rec.status === "failed")
+  );
+}
+
 /** Metadata shared by a live response and the same response reopened later. */
 export interface AuthoringMessageMetadata {
   activity?: Record<string, ActivityTiming>;
@@ -30,6 +47,7 @@ export interface AuthoringMessageMetadata {
 
 export type SavedPart =
   | { type: "data-followUp"; data: FollowUp }
+  | { type: "data-compaction"; id?: string; data: CompactionProgress }
   | { type: "text"; text: string }
   | ({ type: "reasoning"; text: string } & ActivityTiming)
   | ({ type: "tool-result"; toolName: string; toolCallId: string; input: unknown; output: unknown } & ActivityTiming)
@@ -59,6 +77,21 @@ export function savedPartsFromChunks(chunks: UIMessageChunk[]): SavedPart[] {
     switch (chunk.type) {
       case "data-followUp":
         if (isFollowUp(chunk.data)) parts.push({type: "data-followUp", data: chunk.data});
+        break;
+      case "data-compaction":
+        if (isCompactionProgress(chunk.data)) {
+          const progress = chunk.data;
+          const existingIdx = parts.findIndex(
+            (p) => p.type === "data-compaction" && p.data.id === progress.id
+          );
+          const nextPart: SavedPart = {
+            type: "data-compaction",
+            id: progress.id,
+            data: progress,
+          };
+          if (existingIdx >= 0) parts[existingIdx] = nextPart;
+          else parts.push(nextPart);
+        }
         break;
       case "text-start": {
         const part = { type: "text" as const, text: "" };

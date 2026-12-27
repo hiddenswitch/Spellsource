@@ -10,7 +10,7 @@ import {useAuiState, type ThreadAssistantMessagePart} from "@assistant-ui/react"
 import dynamic from "next/dynamic";
 import React, {useEffect, useId, useState} from "react";
 import {activityDetail, activitySpan, durationLabel, partTiming, progressLabels, thoughtTitle, toolActivity, type ActivityIcon} from "../../lib/authoring-activity";
-import type {ActivityTiming, AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
+import type {ActivityTiming, AuthoringMessageMetadata, CompactionProgress} from "../../lib/authoring-chat-stream";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import styles from "./ThinkingSteps.module.css";
 
@@ -34,6 +34,30 @@ export interface StepsViewProps {
   timings: readonly (ActivityTiming | undefined)[];
   /** The response is still running, and these are its newest parts. */
   live: boolean;
+}
+
+export function CompactionProgressView({progress}: {progress: CompactionProgress}) {
+  const running = progress.status === "running";
+  const label = running
+    ? "Compacting conversation context…"
+    : progress.status === "done"
+      ? progress.compactedMessages
+        ? `Context compacted (${progress.compactedMessages} earlier messages summarized)`
+        : "Context compacted"
+      : "Context compaction skipped";
+  return (
+    <div className={styles.steps} role="status" data-testid="compaction-progress" data-status={progress.status}>
+      <div className={styles.summary}>
+        {progress.status === "done" && <FiCheck aria-hidden />}
+        <span>{label}</span>
+      </div>
+      {running && (
+        <div className={styles.bar} data-indeterminate="true" role="progressbar" aria-label={label}>
+          <div />
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** A run of thoughts and behind-the-scenes tool calls, collapsed to one line with a unified progress bar. */

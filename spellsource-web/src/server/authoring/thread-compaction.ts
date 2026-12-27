@@ -17,6 +17,7 @@ import { authoringMessageId } from "./message-id";
  */
 export const DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS = 120_000;
 export const DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS = 40_000;
+export const DEFAULT_POST_TURN_RETAINED_TOKENS = 24_000;
 const ESTIMATED_TOKENS_PER_VISION_IMAGE = 1_500;
 const CHARS_PER_TEXT_TOKEN = 3.8;
 
@@ -271,6 +272,8 @@ export interface PrepareThreadWindowOptions {
   maxActiveTokens?: number;
   targetRetainedTokens?: number;
   forceCompact?: boolean;
+  /** When true, only slice from the persisted checkpoint without running compaction on this call. */
+  skipAutoCompact?: boolean;
   summarizeFn?: typeof summarizeConversation;
   onCheckpointPersisted?: (nextContext: GenerationContextJson) => Promise<void>;
   abortSignal?: AbortSignal;
@@ -327,7 +330,7 @@ export async function prepareCachePreservingThreadWindow(
   const perMsgTokens = activeSlice.map(estimateUIMessageTokens);
   const totalActiveTokens = perMsgTokens.reduce((a, b) => a + b, 0);
 
-  if (!options.forceCompact && totalActiveTokens <= maxActiveTokens) {
+  if (options.skipAutoCompact || (!options.forceCompact && totalActiveTokens <= maxActiveTokens)) {
     return {
       activeMessages: activeSlice,
       observations: existingCheckpoint?.observations || undefined,

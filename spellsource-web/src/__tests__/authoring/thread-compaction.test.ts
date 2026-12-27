@@ -3,6 +3,7 @@
  */
 import { convertToModelMessages, type UIMessage } from "ai";
 import type { GenerationContextJson } from "../../lib/authoring-types";
+import { savedPartsFromChunks } from "../../lib/authoring-chat-stream";
 import {
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
@@ -228,5 +229,32 @@ describe("Codex / Mastra Observational-Memory Cache-Boundary Thread Compaction",
     expect(serializedCleaned).toContain("A1");
     expect(serializedCleaned).not.toContain(hugeBase64);
     expect(serializedCleaned.length).toBeLessThan(1000);
+
+    // 6. skipAutoCompact skips compaction on user-message turn even when over threshold (Codex post-turn mode)
+    const skipped = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2, msgA2, msgU3],
+      threadId,
+      userSub: "designer-1",
+      generationContext: { nextSeriesIndex: 0, badges: {} },
+      model: "openai/gpt-4.1-mini",
+      maxActiveTokens: 100,
+      skipAutoCompact: true,
+      summarizeFn: mockSummarize,
+    });
+    expect(skipped.compactedThisTurn).toBe(false);
+    expect(skipped.activeMessages).toHaveLength(5);
+
+    // 7. data-compaction stream chunks update in place from running -> done
+    const savedCompaction = savedPartsFromChunks([
+      { type: "data-compaction", id: "c-1", data: { id: "c-1", status: "running", beforeTokens: 140_000 } },
+      { type: "data-compaction", id: "c-1", data: { id: "c-1", status: "done", compactedMessages: 6, beforeTokens: 140_000, afterTokens: 20_000 } },
+    ]);
+    expect(savedCompaction).toEqual([
+      {
+        type: "data-compaction",
+        id: "c-1",
+        data: { id: "c-1", status: "done", compactedMessages: 6, beforeTokens: 140_000, afterTokens: 20_000 },
+      },
+    ]);
   });
 });
