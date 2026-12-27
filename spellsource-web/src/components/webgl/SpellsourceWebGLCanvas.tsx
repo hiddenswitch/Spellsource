@@ -1319,7 +1319,13 @@ export const BattlefieldAuthoring = forwardRef<
       const hash = previews.get(key)?.hash ?? contentAddressedArtHash(named ?? artHash);
       const spriteNamed = hash ? "/art/" + hash + ".png" : named || null;
       if (spriteNamed && !hash && /[:/\\]/.test(spriteNamed)) return [];
-      return [{cardId, spriteNamed, particleHierarchyJson: cardDesc.art?.particleHierarchyJson || null}];
+      return [{
+        cardId,
+        spriteNamed,
+        particleHierarchyJson: cardDesc.art?.particleHierarchyJson || null,
+        statusVisualJson: cardDesc.art?.statusVisualJson || null,
+        vfxProgramJson: cardDesc.art?.vfxProgramJson || null,
+      }];
     });
     if (cards.length) instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
       JSON.stringify({action:"update_match_art", sessionId:matchId, cards}));

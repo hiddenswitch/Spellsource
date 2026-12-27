@@ -2722,6 +2722,9 @@ public final class GameStateArena implements Serializable {
 								.setSprite(com.hiddenswitch.spellsource.rpc.Spellsource.Sprite.newBuilder()
 										.setNamed(ownerCard.getName()))
 								.build();
+					} else if (ownerArt != null && !ownerArt.getStatusVisualJson().isEmpty() && !ownerArt.getParticleHierarchyJson().isEmpty()) {
+						// Separate one-shot spell missile/hit particleHierarchyJson from persistent attached statusVisualJson.
+						ownerArt = ownerArt.toBuilder().clearParticleHierarchyJson().build();
 					}
 					enchDesc.setArt(ownerArt);
 					if (spellClass != AddEnchantmentSpell.class) {

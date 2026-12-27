@@ -330,6 +330,8 @@ public final class GraphQLGameBridge {
 				.setCardSprite(proto.hasCardSprite() ? protoToGraphqlSprite(proto.getCardSprite()) : null)
 				.setBattlefieldSprite(proto.hasBattlefieldSprite() ? protoToGraphqlSprite(proto.getBattlefieldSprite()) : null)
 				.setCardLayoutJson(proto.getCardLayoutJson().isEmpty() ? null : proto.getCardLayoutJson())
+				.setStatusVisualJson(proto.getStatusVisualJson().isEmpty() ? null : proto.getStatusVisualJson())
+				.setVfxProgramJson(proto.getVfxProgramJson().isEmpty() ? null : proto.getVfxProgramJson())
 				.build();
 	}
 

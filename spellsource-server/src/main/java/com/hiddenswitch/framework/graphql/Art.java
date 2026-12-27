@@ -22,15 +22,21 @@ public class Art implements java.io.Serializable {
     private ArtSprite cardSprite;
     private ArtSprite battlefieldSprite;
     private String cardLayoutJson;
+    private String statusVisualJson;
+    private String vfxProgramJson;
 
     public Art() {
     }
 
     public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson) {
-        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, null, null, null);
+        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, null, null, null, null, null);
     }
 
     public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson, ArtSprite cardSprite, ArtSprite battlefieldSprite, String cardLayoutJson) {
+        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson, null, null);
+    }
+
+    public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson, ArtSprite cardSprite, ArtSprite battlefieldSprite, String cardLayoutJson, String statusVisualJson, String vfxProgramJson) {
         this.body = body;
         this.highlight = highlight;
         this.loop = loop;
@@ -48,6 +54,8 @@ public class Art implements java.io.Serializable {
         this.cardSprite = cardSprite;
         this.battlefieldSprite = battlefieldSprite;
         this.cardLayoutJson = cardLayoutJson;
+        this.statusVisualJson = statusVisualJson;
+        this.vfxProgramJson = vfxProgramJson;
     }
 
     public ArtFont getBody() {
@@ -169,6 +177,20 @@ public class Art implements java.io.Serializable {
         this.cardLayoutJson = cardLayoutJson;
     }
 
+    public String getStatusVisualJson() {
+        return statusVisualJson;
+    }
+    public void setStatusVisualJson(String statusVisualJson) {
+        this.statusVisualJson = statusVisualJson;
+    }
+
+    public String getVfxProgramJson() {
+        return vfxProgramJson;
+    }
+    public void setVfxProgramJson(String vfxProgramJson) {
+        this.vfxProgramJson = vfxProgramJson;
+    }
+
 
 
     public static Art.Builder builder() {
@@ -194,6 +216,8 @@ public class Art implements java.io.Serializable {
         private ArtSprite cardSprite;
         private ArtSprite battlefieldSprite;
         private String cardLayoutJson;
+        private String statusVisualJson;
+        private String vfxProgramJson;
 
         public Builder() {
         }
@@ -283,9 +307,19 @@ public class Art implements java.io.Serializable {
             return this;
         }
 
+        public Builder setStatusVisualJson(String statusVisualJson) {
+            this.statusVisualJson = statusVisualJson;
+            return this;
+        }
+
+        public Builder setVfxProgramJson(String vfxProgramJson) {
+            this.vfxProgramJson = vfxProgramJson;
+            return this;
+        }
+
 
         public Art build() {
-            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson);
+            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson, statusVisualJson, vfxProgramJson);
         }
 
     }

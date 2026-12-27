@@ -316,6 +316,12 @@ message Art {
     // Optional JSON specification controlling card render dimensions, field visibility,
     // and per-element RectTransform / TextMeshPro / IconTray layout overrides on EntityModelView.
     string card_layout_json = 17;
+    // Declarative 50 PPU custom outline, front/back patterned overlay, anchor emitters,
+    // and optional sandboxed Luau companion program for ongoing actor statuses.
+    string status_visual_json = 18;
+    // Optional companion Luau VFX recipe for spell cast/flight/impact/portrait programs
+    // while keeping particle_hierarchy_json (14) as a mandatory 1.0 fallback.
+    string vfx_program_json = 19;
 }
 
 // This stores extra human-annotated data for the GameStateValueBehaviour bot

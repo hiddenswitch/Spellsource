@@ -260,6 +260,8 @@ type Art {
     cardSprite: ArtSprite
     battlefieldSprite: ArtSprite
     cardLayoutJson: String
+    statusVisualJson: String
+    vfxProgramJson: String
 }
 
 # ─── Core game entity types ──────────────────────────────────

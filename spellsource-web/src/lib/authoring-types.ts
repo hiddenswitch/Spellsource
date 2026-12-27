@@ -101,6 +101,8 @@ export interface AuthoringCardDesc {
     highlight?: { r: number; g: number; b: number; a: number };
     shadow?: { r: number; g: number; b: number; a: number };
     particleHierarchyJson?: string;
+    statusVisualJson?: string;
+    vfxProgramJson?: string;
     sprite?: AuthoringCardSprite;
     cardSprite?: AuthoringCardSprite;
     battlefieldSprite?: AuthoringCardSprite;
