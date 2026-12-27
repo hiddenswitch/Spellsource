@@ -1,23 +1,368 @@
 {
-  "formatVersion": "1.0",
-  "name": "TemporalPulseVfx",
+  "schemaVersion": "1.0",
   "effectCategory": "SpellVfx",
-  "pixelsPerUnit": 50.0,
-  "fps": 10.0,
-  "gradientMode": "Fixed",
-  "paletteHexes": [
-    "#21215c",
-    "#145c6b",
-    "#29adb8",
-    "#8cf0f5",
-    "#fff6c4"
+  "author": "spellsource-art-mcp",
+  "description": "SpellVfx pixel VFX IMPACT_sun_chip",
+  "inlineTextures": [
+    {
+      "name": "combat_fragments",
+      "base64Png": "iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAYAAACbU/80AAAA7ElEQVR4nO2VoQ7CMBCGFx6EN4Egppe9xHBIFC8wWzGPmCKTvAVuiDkEVROVS879M2xZsvbKKGUJ2Wfvev/fXu4aBAsG8DjBV22h0Nde6YRBEsHlbizgYg4kzWc7caSRMckat5wVCthcn4jDbJyHNMJtu2dvZ4tzsOIuhaegFV/4K5KqmNTj8R7g5vQNDmti42WTM3tgMKemnOEWG5JUBcomB0iibHLoXiKpCoCkNtbjOia2FuyOZ79j6F1gYVZqoebrby0U4jADtye+YpAbo1oogKT+O30BkuCMOJmMwwzdS3A5HwtMMeJd5Fe0WkW7ml3kj3cAAAAASUVORK5CYII=",
+      "gridCols": 4,
+      "gridRows": 3,
+      "pixelsPerUnit": 50.0
+    },
+    {
+      "name": "pixel_hit",
+      "base64Png": "iVBORw0KGgoAAAANSUhEUgAAAUAAAABACAYAAABr564eAAAFeklEQVR4nO3dsU8iWxTH8cMLbmflXzDG0Jv3D9jYyouxpFkKosVW/h1buYkbC2ksXzasrc3+BySvJGb5C6zoFpL7CjxwgRkYYebOGeb7qRBFRh1/nHPvnYsIAAAAAAAAAAAAAAAAAAAAAAAAAAAAENa403RFH0OR3KiX6uf/K+8DAYDQaof/1NJ8HQGIvVP16gfp1Ys+AGRj3Gm6g4efqV71sL9cvz0N/5MLcTdHTkSkdvrIeVFFUdSqTCVA1TPl+m3nRj03C4KK4nxIZy8rQA2+4fCJV76KqZ0+1sadN6phpLJXAehXfFUJP1oeYI9s07ZGUctFUcu5fttVqe310fIAH2eqAvxoeOnX//7xSUREji//lKLyu2tcpfo5vwz+3flnuWtcuSy+D7CPTAVgWhp8g/OR1G+ORMR++KUNveuz8ez2l0GY50S23Kjn0q5DQ7HM/JHSjN+tBN/Jhcjrs+nwWxdCftiprAbv9Xmp/oBkpirAwflIGi+HEkUt5weaH46/f3wSOfk8/cBo+PmhFxdyqv718+x2lhXDXePKXZ+N5fuvg6y+5VZYmwjrTARg0tiff/9C1SdS6vDT4MurTVoXuiFo8BF+sK7wAPTb2qT7p8E3r5bKFn4rld7Dz5yPoZjqT2eirQWfLhVieRCWZRaAWS0+1jY4NvhEzIff9dl4IfBUiEFxbX1VqPE/q8EnQvhhvcwCcDh8qul6PP++dY9Jan0H56PYEJncdqXxclia8JvcdoOFQhEzvv7aQ4vhpwg/JMm0BdYQFNGWtukaL4cLn9fb407TNV6mt/32d2GcT70+y+T+zVz4rRvvCxl+y8eQd/tbluCr+vXA2CzzMUANQW1jNdx0dnf+laOVx8ZVfWUKPz3+0OG33PqGYjn8gDRymQRZDkGR1UkOldTuioj58Iub6LCyADav8T/L430+xv6QRm4bompg+S3wMsIvG/6xhJj91atvrKL1RVq57gi9KQTThJ9IOfb1Kyr8Qk5+jDtNV785Kk1VVZbjRHGCnCBR1HK6YcHM+2VscfdN7t8W7k6aSAktqforsu11o56b3HZnH2sFmEcLXIa2sgzHCDuCLIQeDp9qx5fvO7f8dyUi04mC2Arw5ELqX+cfTm67s7WBIrJymVzRvv39VNhzE37xll9AgSRBAnC2bdV7+M0sVYDrTty42WQLQVjUZgNp3/Yvk+cqyZia67fd5P7N/AQN7Mg9ABPDz+MH37pJE5W0aUIIoScc4mj4har+lPXqj8oPH5VrAMaGn1f1JY31bQq1g4fV58k7CC3srTfuNJ2/1lBkMYSr3PqWZXkObMltFjiKWm5wPpqH3+vzLPyOL/8kPm6bICuiFf7+6yBo+1tE+JUFbweAbeVSAc5mfb19+0QWg89fJF0WoS41W+aHnwrR8iqr1V9ZLsnLC/st7i7zAIyilluo+mQefFqplWFd3yYhgiduomNy2w0WfpYnP2h5kYVMAzAp/JJaVL8KtHbFh88f/wvR+vrBtzrRETb8rFV/BN+U67edvhWqtb9RmWTyi1uY7Eio+pIeIzKf1bUcgNr+5vWPFzez62O8j5ZvGb+P3e1cAS5c5fG+WanI5okJf+usNEtfLNAQyurES6r0kp5XpJrhxxb7yMtOJ5QffmmDL+576G3LFaDIPHx2DcC4Wct1EytVDD3Ysq9v9bl1Bajhl9WOLWUJv23HXvzQSzuLTPDZUfV2cx/DT2TLANQ1fseXhzIc7nZS+K2wVX4Q1U4fa+PO24f/GQg9YA/o+35YD608VXXhbcjrjy1x/bZzo56zvCwIAVQ9+FBdVX3R23epW2Br21ABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBi/wNv9Jap1y05VgAAAABJRU5ErkJggg==",
+      "gridCols": 5,
+      "gridRows": 1,
+      "pixelsPerUnit": 50
+    }
   ],
-  "missileViewSpec": {
-    "includeCast": true,
-    "includeMissile": true,
-    "includeHit": true,
-    "missileSpeed": 7.0,
-    "missileHeight": 0.9,
-    "missileCurviness": 0.35
+  "root": {
+    "name": "SunCut",
+    "localScale": {
+      "x": 1.0,
+      "y": 1.0,
+      "z": 1.0
+    },
+    "particleSystem": {
+      "main": {
+        "duration": 0.8,
+        "loop": false,
+        "prewarm": false,
+        "playOnAwake": true,
+        "simulationSpace": "Local",
+        "simulationSpeed": 1.0,
+        "scalingMode": "Local",
+        "maxParticles": 64,
+        "startDelay": {
+          "mode": "Constant",
+          "constant": 0.0
+        },
+        "startLifetime": {
+          "mode": "Constant",
+          "constant": 0.8
+        },
+        "startSpeed": {
+          "mode": "TwoConstants",
+          "constant": 0.0,
+          "constantMin": 0.0,
+          "constantMax": 0.0,
+          "curveKeys": []
+        },
+        "startSize": {
+          "mode": "Constant",
+          "constant": 1.28
+        },
+        "startRotationZ": {
+          "mode": "Constant",
+          "constant": 0.0
+        },
+        "startColor": {
+          "mode": "Color",
+          "gradientMode": "Fixed",
+          "color": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          },
+          "colorMin": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          },
+          "colorMax": {
+            "r": 1.0,
+            "g": 1.0,
+            "b": 1.0,
+            "a": 1.0
+          },
+          "colorKeys": [],
+          "alphaKeys": []
+        },
+        "gravityModifier": {
+          "mode": "Constant",
+          "constant": 0.0
+        }
+      },
+      "emission": {
+        "enabled": true,
+        "rateOverTime": {
+          "mode": "Constant",
+          "constant": 0.0
+        },
+        "rateOverDistance": {
+          "mode": "Constant",
+          "constant": 0.0
+        },
+        "bursts": [
+          {
+            "time": 0.0,
+            "minCount": 1,
+            "maxCount": 1,
+            "cycleCount": 1,
+            "repeatInterval": 0.01,
+            "probability": 1.0
+          }
+        ]
+      },
+      "shape": {
+        "enabled": false
+      },
+      "textureSheetAnimation": {
+        "enabled": true,
+        "mode": "Sprites",
+        "timeMode": "Lifetime",
+        "frameOverTime": {
+          "mode": "Curve",
+          "constant": 1.0,
+          "constantMin": 0.0,
+          "constantMax": 1.0,
+          "curveKeys": [
+            {
+              "time": 0.0,
+              "value": 0.0,
+              "inTangent": 1.0,
+              "outTangent": 1.0
+            },
+            {
+              "time": 1.0,
+              "value": 1.0,
+              "inTangent": 1.0,
+              "outTangent": 1.0
+            }
+          ]
+        },
+        "cycleCount": 1,
+        "sprites": [
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_0",
+            "frameIndex": 0
+          },
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_1",
+            "frameIndex": 1
+          },
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_2",
+            "frameIndex": 2
+          },
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_2",
+            "frameIndex": 2
+          },
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_3",
+            "frameIndex": 3
+          },
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_3",
+            "frameIndex": 3
+          },
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_4",
+            "frameIndex": 4
+          },
+          {
+            "assetPath": "inline://pixel_hit",
+            "spriteName": "pixel_hit_4",
+            "frameIndex": 4
+          }
+        ]
+      },
+      "renderer": {
+        "enabled": true,
+        "renderMode": "Billboard",
+        "materialPath": "",
+        "sortingOrder": 44,
+        "minParticleSize": 0.0,
+        "maxParticleSize": 1.0,
+        "useUIParticle": false,
+        "uiParticleScale": 1.0
+      }
+    },
+    "children": [
+      {
+        "name": "Cinders",
+        "localScale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "particleSystem": {
+          "main": {
+            "duration": 0.3,
+            "loop": false,
+            "prewarm": false,
+            "playOnAwake": true,
+            "simulationSpace": "Local",
+            "simulationSpeed": 1.0,
+            "scalingMode": "Local",
+            "maxParticles": 64,
+            "startDelay": {
+              "mode": "Constant",
+              "constant": 0.0
+            },
+            "startLifetime": {
+              "mode": "Constant",
+              "constant": 0.3
+            },
+            "startSpeed": {
+              "mode": "TwoConstants",
+              "constant": 2.05,
+              "constantMin": 1.12,
+              "constantMax": 2.05,
+              "curveKeys": []
+            },
+            "startSize": {
+              "mode": "Constant",
+              "constant": 0.16
+            },
+            "startRotationZ": {
+              "mode": "Constant",
+              "constant": 0.0
+            },
+            "startColor": {
+              "mode": "Color",
+              "gradientMode": "Fixed",
+              "color": {
+                "r": 1.0,
+                "g": 1.0,
+                "b": 1.0,
+                "a": 1.0
+              },
+              "colorMin": {
+                "r": 1.0,
+                "g": 1.0,
+                "b": 1.0,
+                "a": 1.0
+              },
+              "colorMax": {
+                "r": 1.0,
+                "g": 1.0,
+                "b": 1.0,
+                "a": 1.0
+              },
+              "colorKeys": [],
+              "alphaKeys": []
+            },
+            "gravityModifier": {
+              "mode": "Constant",
+              "constant": 0.38
+            }
+          },
+          "emission": {
+            "enabled": true,
+            "rateOverTime": {
+              "mode": "Constant",
+              "constant": 0.0
+            },
+            "rateOverDistance": {
+              "mode": "Constant",
+              "constant": 0.0
+            },
+            "bursts": [
+              {
+                "time": 0.0,
+                "minCount": 6,
+                "maxCount": 6,
+                "cycleCount": 1,
+                "repeatInterval": 0.01,
+                "probability": 1.0
+              }
+            ]
+          },
+          "shape": {
+            "enabled": true,
+            "shapeType": "Circle",
+            "radius": 0.085,
+            "radiusThickness": 1.0,
+            "angle": 15.0,
+            "arc": 360.0,
+            "position": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "rotation": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0,
+              "z": 1.0
+            },
+            "alignToDirection": false,
+            "randomDirectionAmount": 0.0
+          },
+          "textureSheetAnimation": {
+            "enabled": true,
+            "mode": "Sprites",
+            "timeMode": "Lifetime",
+            "frameOverTime": {
+              "mode": "Curve",
+              "constant": 1.0,
+              "constantMin": 0.0,
+              "constantMax": 1.0,
+              "curveKeys": [
+                {
+                  "time": 0.0,
+                  "value": 0.0,
+                  "inTangent": 1.0,
+                  "outTangent": 1.0
+                },
+                {
+                  "time": 1.0,
+                  "value": 1.0,
+                  "inTangent": 1.0,
+                  "outTangent": 1.0
+                }
+              ]
+            },
+            "cycleCount": 1,
+            "sprites": [
+              {
+                "assetPath": "inline://combat_fragments",
+                "spriteName": "combat_fragments_0",
+                "frameIndex": 0
+              },
+              {
+                "assetPath": "inline://combat_fragments",
+                "spriteName": "combat_fragments_1",
+                "frameIndex": 1
+              },
+              {
+                "assetPath": "inline://combat_fragments",
+                "spriteName": "combat_fragments_2",
+                "frameIndex": 2
+              }
+            ]
+          },
+          "renderer": {
+            "enabled": true,
+            "renderMode": "Billboard",
+            "materialPath": "",
+            "sortingOrder": 46,
+            "minParticleSize": 0.0,
+            "maxParticleSize": 1.0,
+            "useUIParticle": false,
+            "uiParticleScale": 1.0
+          }
+        },
+        "children": []
+      }
+    ]
   }
 }

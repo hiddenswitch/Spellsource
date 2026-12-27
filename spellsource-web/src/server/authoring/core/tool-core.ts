@@ -500,8 +500,9 @@ export const editAsepriteInputSchema = z.object({
 
 const reviewActor = z.enum(["Dryad", "Dreadnaught", "Floating Eye", "Bogling", "Cat", "Tank Demon"]);
 const effectClip = z.object({
-  role: z.enum(["cast", "head", "wake", "hit", "aura"]),
-  referenceSheet: z.enum(effectSheetNames).optional(),
+  role: z.enum(["cast", "head", "wake", "hit", "fragment", "aura"]),
+  directional: z.boolean().optional().describe("Head only. Supply five equal clips facing right through up in 22.5 degree increments."),
+  referenceSheet: z.enum([...effectSheetNames, "combat_fragments"]).optional(),
   animationCardKey: z.string().min(1).optional(),
   tag: z.string().min(1).optional().describe("Exact Besprited animation tag, including held cels."),
   pngUrl: z.string().optional().describe("Owner upload URL of a pixel-corrected transparent concept or atlas."),
@@ -511,9 +512,9 @@ const effectClip = z.object({
 });
 
 export const buildSpellVfxInputSchema = z.object({
-  clips: z.array(effectClip).min(1).max(4).optional()
-    .describe("Override individual phases with one source per role. Omitted phases use the matching pixel-art defaults."),
-  fitActor: reviewActor.optional().describe("Choose a native shell and glint placement for bundled status art. The review target stays independent."),
+  clips: z.array(effectClip).min(1).max(5).optional()
+    .describe("Use one source per role. For fragment, combat_fragments has sun_chip, frost_spall, mint_cross and ink_petal tags. Omitted phases use the matching pixel-art defaults."),
+  fitActor: reviewActor.optional().describe("Fit a status shell or draw a projectile strike, impact or nova for this actor at native pitch. The review target stays independent."),
   caster: reviewActor.optional(),
   target: reviewActor.optional(),
   cardKey: z.string(),
@@ -525,7 +526,7 @@ export const buildSpellVfxInputSchema = z.object({
   effectCategory: z
     .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
     .default("PROJECTILE"),
-  durationSeconds: z.number().min(0.2).max(5.0).default(0.8).describe("Use 100 ms steps. Allow at least 0.6 seconds for projectile or beam choreography."),
+  durationSeconds: z.number().min(0.2).max(5.0).optional().describe("Use 100 ms steps. Defaults to 1.0s for projectiles and 0.8s otherwise. Projectiles and beams require at least 0.6s."),
   colorStopsHex: z.array(z.string()).min(1).max(6).default(["#932654", "#fb664f", "#ffcf62", "#fff3b0"]),
   hierarchySpecOverride: z
     .record(z.string(), z.unknown())
@@ -4068,7 +4069,7 @@ export class SpellsourceToolCore {
       caster,
       target,
       effectCategory,
-      durationSeconds,
+      durationSeconds = effectCategory === "PROJECTILE" ? 1 : 0.8,
       colorStopsHex,
       hierarchySpecOverride,
       hierarchyPatches,
@@ -4086,6 +4087,11 @@ export class SpellsourceToolCore {
     for (const clip of clips ?? (referenceSheet || animationCardKey ? [{ referenceSheet, animationCardKey }] : [])) {
       const role = "role" in clip ? clip.role : undefined;
       const pngUrl = "pngUrl" in clip ? clip.pngUrl : undefined;
+      const directional = "directional" in clip && clip.directional;
+      if (directional && role !== "head") throw new Error("Directional clips require the head role.");
+      if (clip.referenceSheet === "combat_fragments" && (role !== "fragment" || !("tag" in clip && clip.tag))) {
+        throw new Error("Choose a combat_fragments tag for the fragment role.");
+      }
       if ([clip.referenceSheet, clip.animationCardKey, pngUrl].filter(Boolean).length !== 1) {
         throw new Error("Each clip needs one bundled sheet, project animation, or private PNG.");
       }
@@ -4101,7 +4107,7 @@ export class SpellsourceToolCore {
           if (meta.format !== "png" || !meta.hasAlpha || clip.tag) {
             throw new Error("Use an RGBA PNG with a transparent background. Tags require Aseprite.");
           }
-          sprites.push({ role, name: role, base64_png: (await png.png().toBuffer()).toString("base64"),
+          sprites.push({ role, name: role, ...(directional ? { directional } : {}), base64_png: (await png.png().toBuffer()).toString("base64"),
             grid_cols: clip.columns, grid_rows: clip.rows, frame_count: clip.frameCount ?? clip.columns * clip.rows });
         } finally {
           store.close();
@@ -4111,7 +4117,7 @@ export class SpellsourceToolCore {
         const source = clip.referenceSheet ? (await effectAsset(name + ".aseprite")).toString("base64")
           : state.cardsMap?.[name]?.asepriteBase64;
         if (!source) throw new Error(`No saved Aseprite animation on ${name}`);
-        sprites.push({ name, aseprite_base64: source, ...(role ? { role } : {}),
+        sprites.push({ name, aseprite_base64: source, ...(role ? { role } : {}), ...(directional ? { directional } : {}),
           ...("tag" in clip && clip.tag ? { tag: clip.tag } : {}) });
         documents++;
       }

@@ -93,7 +93,7 @@ test("the local compiler mixes Besprited and library tags, preserving actors wit
   } as any);
   try {
     const result = await core.buildSpellVfx({
-      cardKey: "spell", previewOnly: true, target: "Floating Eye", caster: "Bogling",
+      cardKey: "spell", previewOnly: true, target: "Floating Eye", caster: "Bogling", durationSeconds: 0.8,
       clips: [{role: "head", animationCardKey: "anim", tag: "missile_bolt_head"},
               {role: "hit", referenceSheet: "spell_arcane_missile", tag: "missile_hit_burst"}],
     });
@@ -104,6 +104,27 @@ test("the local compiler mixes Besprited and library tags, preserving actors wit
         {name: "Hit", particleSystem: {textureSheetAnimation: {sprites:
           [12, 14, 15].map(frameIndex => ({frameIndex, assetPath: "inline://spell_arcane_missile"}))}}}]},
     });
+    const chip = {role: "fragment", referenceSheet: "combat_fragments"} as const;
+    await expect(core.buildSpellVfx({cardKey: "spell", previewOnly: true, clips: [chip]}))
+      .rejects.toThrow("Choose a combat_fragments tag");
+    const strike = await core.buildSpellVfx({
+      cardKey: "spell", effectCategory: "IMPACT", previewOnly: true, fitActor: "Cat",
+      clips: [{...chip, tag: "mint_cross"}],
+    });
+    expect(strike.structured.particleHierarchySpec).toMatchObject({
+      root: {children: [{name: "Cinders", particleSystem: {
+        main: {startSize: {constant: .16}, startLifetime: {constant: .3}},
+        textureSheetAnimation: {sprites: [6, 7, 8].map(frameIndex => ({frameIndex, assetPath: "inline://combat_fragments"}))},
+      }}]},
+    });
+    const defaultShot = await core.buildSpellVfx({cardKey: "spell", previewOnly: true});
+    expect(render).toHaveBeenLastCalledWith(expect.objectContaining({durationSeconds: 1}));
+    expect(defaultShot.structured.particleHierarchySpec).toMatchObject({
+      root: {children: [{name: "Cast"}, {name: "Missile", spriteRenderer: {facingDirection: "Quadrant5"}}, {name: "Hit"}]},
+    });
+    await expect(core.buildSpellVfx({cardKey: "spell", previewOnly: true,
+      clips: [{role: "wake", directional: true, animationCardKey: "anim"}],
+    })).rejects.toThrow("Directional clips require the head role");
     const fitted = await core.buildSpellVfx({
       cardKey: "spell", previewOnly: true, referenceSheet: "status_frozen_ice",
       effectCategory: "BUFF_AURA", fitActor: "Cat", target: "Cat",

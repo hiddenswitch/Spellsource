@@ -18,7 +18,8 @@ from typing import Any
 from PIL import Image
 
 from .aseprite_codec import read_aseprite
-from .ase_ops import art_ase_export_unity_sheet, pack_unity_sheet, parse_hex_color, resolve_confined_path
+from .vfx_motifs import motif
+from .ase_ops import pack_unity_sheet, parse_hex_color, resolve_confined_path
 
 
 def _unity_color(hex_or_rgba: str | list[int] | tuple[int, ...]) -> dict[str, float]:
@@ -188,125 +189,91 @@ def art_vfx_build_region_glow(
     }
 
 
-def _pack_sprite_input(
-    entry: dict[str, Any],
-    workspace_root: str | Path | None,
-) -> tuple[dict[str, Any], int]:
-    """Resolves an .aseprite or PNG sprite input into an InlineSpriteSheetSpec (50 PPU) and frame count."""
-    ppu = float(entry.get("pixels_per_unit", 50.0))
-    if "aseprite_base64" in entry:
-        doc = read_aseprite(base64.b64decode(entry["aseprite_base64"], validate=True))
-        sheet = pack_unity_sheet(doc, str(entry.get("name") or "spell_sheet"), entry.get("grid_cols"), ppu)
-        return sheet["inlineSpriteSheetSpec"], sheet["frameCount"]
+def _pack_sprite_input(entry: dict[str, Any], workspace_root: str | Path | None):
+    """Keep the editable sheet intact. Clips below are lists of references, including held cels."""
+    path = resolve_confined_path(entry["path"], workspace_root) if entry.get("path") else None
+    name = str(entry.get("name") or (path.stem if path else "spell_sheet"))
+    ppu = float(entry.get("pixels_per_unit", 50))
+    if "aseprite_base64" in entry or (path and path.suffix.lower() in (".ase", ".aseprite")):
+        doc = read_aseprite(base64.b64decode(entry["aseprite_base64"], validate=True)
+                            if "aseprite_base64" in entry else path.read_bytes())
+        sheet = pack_unity_sheet(doc, name, entry.get("grid_cols"), ppu)["inlineSpriteSheetSpec"]
+        def clip(start, end):
+            frames = []
+            for i in range(start, end + 1):
+                # Quantize authored holds to whole 100 ms ticks, without duplicating texture bytes.
+                frames.extend([i] * max(1, round(doc.frames[i].duration_ms / 100)))
+                if len(frames) > 256:
+                    raise ValueError(f"{name}: shorten this clip to 256 ticks or fewer")
+            return frames
+        tags = {t.name: clip(t.from_frame, t.to_frame) for t in doc.tags}
+        indices = clip(0, len(doc.frames) - 1)
+    else:
+        raw = path.read_bytes() if path else base64.b64decode(entry["base64_png"], validate=True)
+        cols, rows = int(entry.get("grid_cols", 1)), int(entry.get("grid_rows", 1))
+        count = int(entry.get("frame_count", cols * rows))
+        if not 1 <= count <= min(256, cols * rows):
+            raise ValueError(f"{name}: frame_count exceeds the PNG grid or 256 frames")
+        sheet = dict(name=name, base64Png=base64.b64encode(raw).decode(), gridCols=cols,
+                     gridRows=rows, pixelsPerUnit=ppu)
+        tags, indices = {}, list(range(count))
+    if entry.get("tag"):
+        tag = entry["tag"]
+        if tag not in tags:
+            raise ValueError(f"{name}: unknown tag {tag!r}, choose from {list(tags)}")
+        indices = tags[tag]
+    return sheet, indices, tags
 
-    if "path" in entry and entry["path"]:
-        resolved = resolve_confined_path(entry["path"], workspace_root)
-        if resolved.suffix.lower() in (".ase", ".aseprite"):
-            exported = art_ase_export_unity_sheet(
-                resolved,
-                grid_cols=entry.get("grid_cols"),
-                pixels_per_unit=ppu,
-                workspace_root=workspace_root,
-            )
-            inline = dict(exported["inlineSpriteSheetSpec"])
-            if entry.get("name"):
-                inline["name"] = str(entry["name"])
-            return inline, max(1, int(exported["frameCount"]))
 
-        img = Image.open(resolved).convert("RGBA")
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        cols = max(1, int(entry.get("grid_cols", 1)))
-        rows = max(1, int(entry.get("grid_rows", 1)))
-        name = str(entry.get("name") or resolved.stem)
-        return (
-            {
-                "name": name,
-                "base64Png": base64.b64encode(buf.getvalue()).decode("ascii"),
-                "gridCols": cols,
-                "gridRows": rows,
-                "pixelsPerUnit": ppu,
-            },
-            max(1, int(entry.get("frame_count", cols * rows))),
-        )
+def _tile_size(sheet: dict[str, Any]) -> tuple[int, int]:
+    cols, rows = sheet["gridCols"], sheet["gridRows"]
+    with Image.open(io.BytesIO(base64.b64decode(sheet["base64Png"], validate=True))) as img:
+        if img.format != "PNG" or not (0 < cols <= img.width and 0 < rows <= img.height
+                                       and img.width % cols == img.height % rows == 0):
+            raise ValueError(f"{sheet['name']}: PNG dimensions must divide evenly into the grid")
+        img.verify()
+        return img.width // cols, img.height // rows
 
-    if "base64_png" in entry and entry["base64_png"]:
-        cols = max(1, int(entry.get("grid_cols", 1)))
-        rows = max(1, int(entry.get("grid_rows", 1)))
-        name = str(entry.get("name") or "inline_vfx_sheet")
-        return (
-            {
-                "name": name,
-                "base64Png": str(entry["base64_png"]),
-                "gridCols": cols,
-                "gridRows": rows,
-                "pixelsPerUnit": ppu,
-            },
-            max(1, int(entry.get("frame_count", cols * rows))),
-        )
 
-    # Default procedural 8x8 crisp pixel spark if no external sprite was provided
-    spark = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
-    px = spark.load()
-    outline = parse_hex_color("#21215c")
-    core = parse_hex_color("#fff3b0")
-    mid = parse_hex_color("#ff9e2c")
-    for cx, cy in ((3, 1), (4, 1), (3, 6), (4, 6), (1, 3), (1, 4), (6, 3), (6, 4)):
-        px[cx, cy] = outline
-    for cx, cy in ((3, 2), (4, 2), (2, 3), (5, 3), (2, 4), (5, 4), (3, 5), (4, 5)):
-        px[cx, cy] = mid
-    for cx, cy in ((3, 3), (4, 3), (3, 4), (4, 4)):
-        px[cx, cy] = core
+def _motif_sheet(role, palette, host):
+    frames = motif(role, palette, host)
+    w, h = frames[0].size
+    atlas = Image.new("RGBA", (w * len(frames), h))
+    for i, frame in enumerate(frames):
+        atlas.paste(frame, (i*w, 0))
     buf = io.BytesIO()
-    spark.save(buf, format="PNG")
-    name = str(entry.get("name") or "default_pixel_spark")
-    return (
-        {
-            "name": name,
-            "base64Png": base64.b64encode(buf.getvalue()).decode("ascii"),
-            "gridCols": 1,
-            "gridRows": 1,
-            "pixelsPerUnit": ppu,
-        },
-        1,
-    )
+    atlas.save(buf, format="PNG")
+    return dict(name="pixel_" + role, base64Png=base64.b64encode(buf.getvalue()).decode(),
+                gridCols=len(frames), gridRows=1, pixelsPerUnit=50), list(range(len(frames)))
+
+
+def _sprite_refs(sheet, indices):
+    name = sheet["name"]
+    return [dict(assetPath=f"inline://{name}", spriteName=f"{name}_{i}", frameIndex=i,
+                 base64Png="", gridCols=sheet["gridCols"], gridRows=sheet["gridRows"]) for i in indices]
 
 
 def _build_vfx_particle_node(
     *,
     node_name: str,
     sheet_spec: dict[str, Any],
-    frame_count: int,
+    indices: list[int],
     palette_hexes: list[str],
     role: str | None,
-    loop: bool,
-    rate_over_time: float,
-    burst_count: int,
     lifetime_sec: float,
-    speed_min: float,
-    speed_max: float,
-    radius: float,
-    fps: float = 10.0,
-    missile_speed: float = 7.0,
-    missile_height: float = 0.9,
-    missile_curviness: float = 0.35,
-    sorting_order: int = 8,
+    loop: bool = False,
+    rate_over_time: float = 0,
+    burst_count: int = 1,
+    speed_min: float = 0,
+    speed_max: float = 0,
+    radius: float = 0,
+    missile_speed: float = 7.5,
+    missile_height: float = 0.25,
+    missile_curviness: float = 0.33,
+    sorting_order: int = 42,
 ) -> dict[str, Any]:
-    sheet_name = sheet_spec["name"]
-    sprites_refs = [
-        {
-            "assetPath": f"inline://{sheet_name}",
-            "spriteName": f"{sheet_name}_{idx}",
-            "frameIndex": idx,
-            "base64Png": "",
-            "gridCols": sheet_spec["gridCols"],
-            "gridRows": sheet_spec["gridRows"],
-        }
-        for idx in range(frame_count)
-    ]
-
-    # Snap animation lifetime to 10 FPS pixel-art cadence when multi-frame
-    resolved_lifetime = round(frame_count / fps, 3) if (frame_count > 1 and not loop) else float(lifetime_sec)
+    sprites_refs = _sprite_refs(sheet_spec, indices)
+    tile_width, _ = _tile_size(sheet_spec)
     bursts = (
         [
             {
@@ -345,18 +312,18 @@ def _build_vfx_particle_node(
         },
         "particleSystem": {
             "main": {
-                "duration": max(0.2, resolved_lifetime),
+                "duration": lifetime_sec,
                 "loop": bool(loop),
-                "prewarm": bool(loop),
+                "prewarm": False,
                 "playOnAwake": True,
                 "simulationSpace": "World" if role == "Missile" else "Local",
                 "simulationSpeed": 1.0,
                 "scalingMode": "Local",
                 "maxParticles": 64,
                 "startDelay": _constant_curve(0.0),
-                "startLifetime": _constant_curve(resolved_lifetime),
+                "startLifetime": _constant_curve(lifetime_sec),
                 "startSpeed": _two_constants_curve(speed_min, speed_max),
-                "startSize": _constant_curve(1.0),
+                "startSize": _constant_curve(tile_width / 50),
                 "startRotationZ": _constant_curve(0.0),
                 "startColor": {
                     "mode": "Color",
@@ -372,11 +339,11 @@ def _build_vfx_particle_node(
             "emission": {
                 "enabled": True,
                 "rateOverTime": _constant_curve(rate_over_time),
-                "rateOverDistance": _constant_curve(6.0 if role == "Missile" else 0.0),
+                "rateOverDistance": _constant_curve(0.0),
                 "bursts": bursts,
             },
             "shape": {
-                "enabled": True,
+                "enabled": radius > 0,
                 "shapeType": "Circle",
                 "radius": float(radius),
                 "radiusThickness": 1.0,
@@ -401,7 +368,7 @@ def _build_vfx_particle_node(
                 "speedModifier": _constant_curve(1.0),
             },
             "colorOverLifetime": {
-                "enabled": True,
+                "enabled": False,
                 "color": _stepped_fixed_gradient(palette_hexes),
             },
             "sizeOverLifetime": {
@@ -449,7 +416,7 @@ def _build_vfx_particle_node(
             "m_Height": float(missile_height),
             "m_Speed": float(missile_speed),
             "m_Curviness": float(missile_curviness),
-            "m_Ease": "InSine",
+            "m_Ease": "Linear",
         },
         "children": [],
     }
@@ -461,13 +428,28 @@ def _validate_hierarchy_fixed_gradients_and_ppu(spec: dict[str, Any]) -> None:
         raise ValueError(f"ParticleHierarchySpec schemaVersion must be '1.0', got {spec.get('schemaVersion')!r}")
     if spec.get("effectCategory") not in ("OngoingStatus", "SpellVfx"):
         raise ValueError(f"effectCategory must be 'OngoingStatus' or 'SpellVfx', got {spec.get('effectCategory')!r}")
+    textures = {}
     for tex in spec.get("inlineTextures", ()):
+        name = tex["name"]
+        if not name or name in textures:
+            raise ValueError(f"Missing or duplicate inline texture name {name!r}")
+        _tile_size(tex)
+        textures[name] = tex["gridCols"] * tex["gridRows"]
         if float(tex.get("pixelsPerUnit", 0.0)) != 50.0:
             raise ValueError(f"InlineSpriteSheetSpec {tex.get('name')!r} must use pixelsPerUnit == 50.0")
 
     def _walk(node: dict[str, Any]) -> None:
         ps = node.get("particleSystem")
+        renderer = node.get("spriteRenderer") or {}
+        references = list(renderer.get("animatedSprites") or [])
+        if renderer.get("facingDirection") == "Quadrant5" and (not references or len(references) % 5):
+            raise ValueError("Directional heads require five equal clips ordered from right to up.")
+        if renderer.get("enabled") and renderer.get("sprite"):
+            references.append(renderer["sprite"])
         if ps:
+            references.extend((ps.get("textureSheetAnimation") or {}).get("sprites") or [])
+            if ps.get("main", {}).get("maxParticles", 64) < 1:
+                raise ValueError(f"{node['name']}: maxParticles must be positive")
             for grad_holder in (
                 ps.get("main", {}).get("startColor"),
                 ps.get("colorOverLifetime", {}).get("color"),
@@ -476,11 +458,26 @@ def _validate_hierarchy_fixed_gradients_and_ppu(spec: dict[str, Any]) -> None:
                     raise ValueError(
                         f"Node {node.get('name')!r} violated stepped pixel-art rule: gradientMode={grad_holder.get('gradientMode')!r} (must be 'Fixed')"
                     )
-        for child in node.get("children", ()):
+        for ref in references:
+            path = ref.get("assetPath") or ""
+            if path.startswith("inline://"):
+                key = path.removeprefix("inline://")
+                index = ref.get("frameIndex", 0)
+                if key not in textures or not 0 <= index < textures[key] or ref.get("spriteName") != f"{key}_{index}":
+                    raise ValueError(f"{node['name']}: unresolved inline cel {key}_{index}")
+        for child in node.get("children", ()) or ():
             _walk(child)
 
     if spec.get("root"):
         _walk(spec["root"])
+
+
+# Native sprite rectangles in the approved AGY fixture. The six shell tags correspond
+# to these sizes in order. Selecting a review target never mutates the saved art.
+ACTOR_SIZES = {
+    "Floating Eye": (15, 15), "Bogling": (22, 23), "Cat": (21, 32),
+    "Dryad": (28, 40), "Dreadnaught": (43, 59), "Tank Demon": (54, 75),
+}
 
 
 def art_vfx_build_spell_hierarchy(
@@ -495,10 +492,11 @@ def art_vfx_build_spell_hierarchy(
     nodes: list[dict[str, Any]] | None = None,
     duration_seconds: float | None = None,
     include_cast_missile_hit: bool | None = None,
+    fit_actor: str | None = None,
     fps: float = 10.0,
-    missile_speed: float = 7.0,
-    missile_height: float = 0.9,
-    missile_curviness: float = 0.35,
+    missile_speed: float | None = None,
+    missile_height: float = 0.25,
+    missile_curviness: float = 0.33,
     output_json_path: str | Path | None = None,
     workspace_root: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -510,12 +508,14 @@ def art_vfx_build_spell_hierarchy(
     - `MinMaxGradientSpec.gradientMode == "Fixed"` (stepped pixel ramps, never smooth RGB Blend)
     - 10 FPS frame timing and `MissileViewSpec` Cast / Missile / Hit child nodes for `SpellVfx`
     """
+    category = effect_category.upper()
     cat_aliases = {
         "PROJECTILE": "SpellVfx",
         "AOE_NOVA": "SpellVfx",
         "BEAM": "SpellVfx",
         "IMPACT": "SpellVfx",
         "BUFF_AURA": "OngoingStatus",
+        "STATUS_AURA": "OngoingStatus",
     }
     effect_category = cat_aliases.get(effect_category.upper(), effect_category)
     if sprites is None and aseprite_sheets is not None:
@@ -527,134 +527,297 @@ def art_vfx_build_spell_hierarchy(
                 if n.get("id") and name == "SpellEffect":
                     name = str(n["id"])
                 break
-    if duration_seconds is not None and duration_seconds > 0 and missile_speed == 7.0:
-        missile_speed = round(max(1.5, min(20.0, 5.6 / float(duration_seconds))), 3)
     if effect_category not in ("OngoingStatus", "SpellVfx"):
-        raise ValueError(f"effect_category must be 'OngoingStatus' or 'SpellVfx', got {effect_category!r}")
-    if fps <= 0.0 or fps > 60.0:
-        raise ValueError(f"fps must be in (0, 60], got {fps}")
-
-    pal = list(palette_hexes or ["#fff3b0", "#ff9e2c", "#d64527"])
-    # Validate all palette hexes early
+        raise ValueError(f"Unknown effect_category {effect_category!r}")
+    if fps != 10:
+        raise ValueError("Spellsource clips use 10 fps. Use cel holds to adjust pacing.")
+    duration = (1.0 if category == "PROJECTILE" else 0.8) if duration_seconds is None else duration_seconds
+    if not 0.2 <= duration <= 6:
+        raise ValueError("duration_seconds must be in [0.2, 6]")
+    ticks = round(duration * fps)
+    status = effect_category == "OngoingStatus"
+    if fit_actor and (not (status or category in ("PROJECTILE", "IMPACT", "AOE_NOVA")) or fit_actor not in ACTOR_SIZES):
+        raise ValueError("fit_actor requires a projectile, impact, nova or status and a known battlefield actor")
+    host_width, host_height = ACTOR_SIZES[fit_actor or "Dreadnaught"]
+    extent = max(host_width, host_height)
+    tiny = extent <= 23
+    compact = extent <= (40 if category == "PROJECTILE" else 32)
+    multi_stage = category in ("PROJECTILE", "SPELLVFX", "BEAM")
+    if include_cast_missile_hit is not None:
+        multi_stage = include_cast_missile_hit
+    if multi_stage and ticks < 6:
+        raise ValueError("Allow at least 0.6s for a cast, three flight poses and two impact poses.")
+    flight_ticks = max(3, round(ticks * 0.5))
+    hit_ticks = ticks - 1 - flight_ticks if multi_stage else ticks
+    if missile_speed is None:
+        # Default review lane spans 150 pixels. Live travel still depends on actual target distance.
+        missile_speed = round(3 * fps / flight_ticks, 5)
+    if not missile_speed > 0:
+        raise ValueError("missile_speed must be positive")
+    if category == "BEAM":
+        missile_height = 0.001
+    pal = list(palette_hexes or ["#932654", "#fb664f", "#ffcf62", "#fff3b0"])
     for hx in pal:
         parse_hex_color(hx)
 
-    sprite_inputs = sprites if sprites else [{}]
-    inline_textures: list[dict[str, Any]] = []
-    frame_counts: list[int] = []
-    seen_names: set[str] = set()
-    for idx, entry in enumerate(sprite_inputs):
-        sheet, f_cnt = _pack_sprite_input(entry, workspace_root)
-        base_name = sheet["name"]
-        if base_name in seen_names:
-            sheet["name"] = f"{base_name}_{idx}"
-        seen_names.add(sheet["name"])
+    inline_textures = []
+    generated_sheets = []
+    clips = {}
+    def register(sheet):
+        names = {t["name"] for t in inline_textures}
+        stem = sheet["name"]
+        suffix = 1
+        while sheet["name"] in names:
+            sheet["name"] = f"{stem}_{suffix}"
+            suffix += 1
         inline_textures.append(sheet)
-        frame_counts.append(f_cnt)
 
-    multi_stage = include_cast_missile_hit if include_cast_missile_hit is not None else (effect_category == "SpellVfx")
+    role_tags = {"missile_cast_flare": "cast", "missile_bolt_head": "head",
+                 "missile_trail_mote": "wake", "missile_hit_burst": "hit",
+                 "frost_nova_shards": "shards", "frost_nova_ring": "ring",
+                 "buff_motif": "hit", "buff_chevron": "crest",
+                 "enchanted_micro_spark": "spark", "enchanted_ember_ring": "perimeter",
+                 "shroud_veil_cyan": "veil", "shroud_wisp_elongated": "spark",
+                 "frozen_ice_jail_s6": "veil", "frozen_shard": "spark"}
+    legacy_sheet = False
+    frozen = arcane = directional = False
+    sprite_inputs = sprites or []
+    roles = ("aura",) if status else ("cast", "head", "hit", "wake", "fragment") if multi_stage else ("hit", "fragment")
+    if len(sprite_inputs) > len(roles):
+        raise ValueError("Choose at most one sheet per role")
+    for idx, entry in enumerate(sprite_inputs):
+        sheet, indices, tags = _pack_sprite_input(entry, workspace_root)
+        # Several roles can use tags of the same document. Embed its atlas only once.
+        existing = next((item for item in inline_textures if item == sheet), None)
+        if existing is None:
+            register(sheet)
+        else:
+            sheet = existing
+        role = entry.get("role")
+        if entry.get("directional"):
+            if role != "head" or len(indices) % 5 or not indices:
+                raise ValueError("Directional heads require five equal clips ordered from right to up.")
+            directional = True
+        if role:
+            if role == "fragment" and not entry.get("tag") and "sun_chip" in tags and "frost_spall" in tags:
+                raise ValueError("Choose one combat_fragments tag for this effect")
+            if role not in roles or role in clips:
+                raise ValueError(f"Invalid or repeated sprite role {role!r}")
+            clips[role] = (sheet, indices)
+        elif not entry.get("tag") and any(tag in tags for tag in role_tags):
+            if status != any(tag.startswith(("frozen_", "enchanted_", "shroud_")) for tag in tags):
+                raise ValueError("Choose a status library for an aura or a spell library for a one-shot")
+            frozen = "frozen_ice_jail_s6" in tags
+            arcane = "missile_hit_burst" in tags
+            for tag, key in role_tags.items():
+                if tag == "missile_hit_burst" and tiny:
+                    # Leave the pupil clear. A single split prism replaces the stock ring.
+                    continue
+                if tag in tags:
+                    clips[key] = (sheet, tags[tag])
+            if status and fit_actor:
+                variant = list(ACTOR_SIZES).index(fit_actor) + 1
+                for prefix in ("frozen_ice_jail_s", "shroud_spectral_veil_s"):
+                    tag = prefix + str(variant)
+                    if tag in tags:
+                        clips["veil"] = (sheet, tags[tag])
+            if "enchanted_micro_spark" in tags:
+                pal = ["#8d526c", "#fd9664", "#ffcf66", "#fff5ae"]
+            if "buff_chevron" in tags:
+                pal = ["#8b3566", "#ff9b54", "#ffd664", "#fffce6"]
+            if "frost_nova_shards" in tags:
+                pal = ["#54439c", "#28b0bd", "#50dfc7", "#e6ffff"]
+            if "missile_bolt_head" in tags:
+                pal = ["#343079", "#3e66a8", "#40d2f0", "#ffffff"]
+        elif category == "SPELLVFX" and len(sprite_inputs) == 1:
+            # Preserve the original low-level single-sheet API for untagged emitter libraries.
+            legacy_sheet = True
+            clips.update({key: (sheet, indices) for key in ("cast", "head", "wake", "hit")})
+        else:
+            key = "aura" if status else "hit" if not multi_stage else "head"
+            if len(sprite_inputs) > 1:
+                key = roles[idx]
+            if key in clips:
+                raise ValueError(f"Invalid or repeated sprite role {key!r}")
+            clips[key] = (sheet, indices)
 
-    if multi_stage:
-        cast_sheet = inline_textures[0]
-        cast_frames = frame_counts[0]
-        missile_sheet = inline_textures[min(1, len(inline_textures) - 1)]
-        missile_frames = frame_counts[min(1, len(frame_counts) - 1)]
-        hit_sheet = inline_textures[min(2, len(inline_textures) - 1)]
-        hit_frames = frame_counts[min(2, len(frame_counts) - 1)]
+    if "fragment" in clips:
+        width, height = _tile_size(clips["fragment"][0])
+        if width != height:
+            raise ValueError("Use square fragment cells with transparent padding for a 50 PPU billboard.")
 
-        cast_node = _build_vfx_particle_node(
-            node_name="Cast",
-            sheet_spec=cast_sheet,
-            frame_count=cast_frames,
-            palette_hexes=pal,
-            role="Cast",
-            loop=False,
-            rate_over_time=0.0,
-            burst_count=8,
-            lifetime_sec=0.4,
-            speed_min=0.25,
-            speed_max=0.65,
-            radius=0.18,
-            fps=fps,
-            missile_speed=missile_speed,
-            missile_height=missile_height,
-            missile_curviness=missile_curviness,
-        )
-        missile_node = _build_vfx_particle_node(
-            node_name="Missile",
-            sheet_spec=missile_sheet,
-            frame_count=missile_frames,
-            palette_hexes=pal,
-            role="Missile",
-            loop=True,
-            rate_over_time=16.0,
-            burst_count=0,
-            lifetime_sec=0.35,
-            speed_min=0.05,
-            speed_max=0.18,
-            radius=0.10,
-            fps=fps,
-            missile_speed=missile_speed,
-            missile_height=missile_height,
-            missile_curviness=missile_curviness,
-        )
-        hit_node = _build_vfx_particle_node(
-            node_name="Hit",
-            sheet_spec=hit_sheet,
-            frame_count=hit_frames,
-            palette_hexes=pal,
-            role="Hit",
-            loop=False,
-            rate_over_time=0.0,
-            burst_count=12,
-            lifetime_sec=0.45,
-            speed_min=0.35,
-            speed_max=1.10,
-            radius=0.22,
-            fps=fps,
-            missile_speed=missile_speed,
-            missile_height=missile_height,
-            missile_curviness=missile_curviness,
-        )
+    def clip(key, fallback=None):
+        if key not in clips:
+            sheet, indices = _motif_sheet(fallback or key, pal, (host_width, host_height))
+            register(sheet)
+            generated_sheets.append(sheet["name"])
+            clips[key] = sheet, indices
+        return clips[key]
 
-        root_node: dict[str, Any] = {
-            "name": name,
-            "active": True,
-            "layer": 0,
-            "isRectTransform": False,
-            "localPosition": _vec3(0.0, 0.0, 0.0),
-            "localEulerAngles": _vec3(0.0, 0.0, 0.0),
-            "localScale": _vec3(1.0, 1.0, 1.0),
-            "anchoredPosition": _vec2(0.0, 0.0),
-            "sizeDelta": _vec2(80.0, 80.0),
-            "spriteRenderer": None,
-            "particleSystem": None,
-            "missileView": {
-                "enabled": True,
-                "role": "Missile",
-                "m_Height": float(missile_height),
-                "m_Speed": float(missile_speed),
-                "m_Curviness": float(missile_curviness),
-                "m_Ease": "InSine",
-            },
-            "children": [cast_node, missile_node, hit_node],
-        }
+    def emitter(name, key, life, role=None, fallback=None, **kwargs):
+        drawn_strike = (fallback or key) in ("prism", "blaze") and key not in clips
+        sheet, indices = clip(key, fallback)
+        # Preserve both bookends when fitting a longer one-shot to a short phase.
+        # Otherwise Shuriken can skip the final dissipation cel entirely.
+        if fallback in ("hit", "nova") and sheet["name"] in generated_sheets and life >= len(indices):
+            # A one-tick contact, a snap open, then a longer decay. Equal spacing
+            # across the whole lifetime would hold the brightest pose over the face.
+            indices = indices[:2] + [indices[2 + round(i*(len(indices)-3)/(life-3))] for i in range(life-2)]
+        elif drawn_strike and life == 3:
+            # The second drawing is the peak. The middle drawing has already broken apart.
+            indices = [indices[0], indices[1], indices[-1]]
+        elif not legacy_sheet and not kwargs.get("loop") and 1 < life < len(indices):
+            indices = [indices[round(i * (len(indices)-1) / (life-1))] for i in range(life)]
+        return _build_vfx_particle_node(node_name=name, sheet_spec=sheet, indices=indices,
+            palette_hexes=pal, role=role, lifetime_sec=round(life / fps, 3),
+            missile_speed=missile_speed, missile_height=missile_height,
+            missile_curviness=missile_curviness, **kwargs)
+
+    if status:
+        # A single registered silhouette. Never spray whole shells or cycle through actor sizes.
+        shell = "veil" in clips
+        if shell:
+            root_node = emitter(name, "veil", ticks, loop=True)
+            root_node["particleSystem"]["main"]["startColor"]["color"]["a"] = 0.62
+            if frozen:
+                # The ice in the source cel is registered high. Ground the base below the knees.
+                # The importer substitutes a 9px radius for zero. Stay well within one pixel.
+                sheet, frames = clips["veil"]
+                w, h = _tile_size(sheet)
+                x, y = frames[0] % sheet["gridCols"] * w, frames[0] // sheet["gridCols"] * h
+                with Image.open(io.BytesIO(base64.b64decode(sheet["base64Png"]))) as atlas:
+                    box = atlas.crop((x, y, x + w, y + h)).getbbox()
+                if not box:
+                    raise ValueError("Frozen shell has no visible pixels")
+                drop = max(0, host_height // 2 - (box[3] - h // 2))
+                root_node["particleSystem"]["shape"].update(enabled=True, radius=0.001, position=_vec3(0, -drop / 50))
+        else:
+            root_node = emitter(name, "aura", ticks, loop=True)
+        if "spark" in clips:
+            for i, side in enumerate((-1, 1)):
+                spark = emitter("Wisp" + str(i), "spark", ticks, loop=True, sorting_order=44)
+                x = min(26, host_width // 2 + (1 if 16 <= host_width < 28 else 0))
+                spark["localPosition"] = _vec3(side * x / 50, side * round(host_height / 10) / 50)
+                # Offset the opposing highlights by half a cycle so the rim twinkles in alternation.
+                frames = spark["particleSystem"]["textureSheetAnimation"]["sprites"]
+                if side > 0:
+                    split = len(frames) // 2
+                    frames[:] = frames[split:] + frames[:split]
+                root_node["children"].append(spark)
+        if "perimeter" in clips and host_height >= 40:
+            ring = emitter("Footlight", "perimeter", ticks, loop=True, sorting_order=40)
+            ring["localPosition"] = _vec3(0, -(host_height // 2 - 7) / 50)
+            root_node["children"].append(ring)
     else:
-        root_node = _build_vfx_particle_node(
-            node_name=name,
-            sheet_spec=inline_textures[0],
-            frame_count=frame_counts[0],
-            palette_hexes=pal,
-            role=None,
-            loop=True,
-            rate_over_time=8.0,
-            burst_count=0,
-            lifetime_sec=1.1,
-            speed_min=0.05,
-            speed_max=0.18,
-            radius=0.24,
-            fps=fps,
-        )
+        generated = "head" not in clips
+        custom_hit = "hit" in clips and not arcane
+        impact_art = {"AOE_NOVA": "nova", "PROJECTILE": "prism" if arcane else "blaze"}.get(category, "hit")
+        impact = emitter("Hit" if multi_stage else name, "hit", hit_ticks, "Hit" if multi_stage else None,
+                         fallback=impact_art, sorting_order=44)
+        if "shards" in clips and not compact:
+            # One low flash. Two ice clusters climb off opposite lips at unequal
+            # speeds, leaving a clear opening through the centre of the crest.
+            ground = -round(host_height * .25) / 50
+            ring = emitter("Ring", "ring", 1, sorting_order=40)
+            ring["localPosition"] = _vec3(0, ground)
+            impact["children"].append(ring)
+            # Leave six pixels for each chip past its pivot after 0.3s of travel.
+            drift = min(1.02, (host_height * .75 - 16 - 6) / (.3 * 50))
+            for side in (-1, 1):
+                shards = emitter("Shards" if side < 0 else "Spall", "shards", min(4, hit_ticks), sorting_order=45)
+                shards["localPosition"] = _vec3(side * .32, ground)
+                ps = shards["particleSystem"]
+                ps["velocityOverLifetime"].update(enabled=True, x=_constant_curve(round(side * drift, 3)),
+                                                   y=_constant_curve(1.6 if side < 0 else 1.08))
+                ps["main"]["gravityModifier"] = _constant_curve(.52)
+                impact["children"].append(shards)
+        if "crest" in clips:
+            # The crest rises through the centre while two smaller echoes open toward the shoulders.
+            for i, x in enumerate((-0.42, 0.42)):
+                chevron = emitter(f"Chevron{i}", "crest", hit_ticks, sorting_order=45)
+                chevron["localPosition"] = _vec3(x, -0.24)
+                chevron["particleSystem"]["velocityOverLifetime"].update(enabled=True, y=_constant_curve(1.05))
+                impact["children"].append(chevron)
+            gleam = emitter("Gleam", "gleam", hit_ticks, fallback="cast")
+            gleam["localPosition"] = _vec3(0, 0.18)
+            gleam["particleSystem"]["velocityOverLifetime"].update(enabled=True, y=_constant_curve(0.64))
+            impact["children"].append(gleam)
+        if multi_stage:
+            cast = emitter("Cast", "cast", min(3, flight_ticks), "Cast",
+                           fallback="sigil" if category == "PROJECTILE" else "cast")
+            generated_wake = "wake" not in clips
+            head_sheet, head_indices = clip("head")
+            head = _sprite_refs(head_sheet, head_indices)
+            missile = emitter("Missile", "wake", min(2, hit_ticks), "Missile",
+                              loop=True, rate_over_time=80, burst_count=0, radius=0.038,
+                              speed_min=0.1, speed_max=0.64, sorting_order=41)
+            missile["spriteRenderer"].update(enabled=True, sprite=head[0], animatedSprites=head, sortingOrder=48)
+            if generated or directional:
+                missile["spriteRenderer"]["facingDirection"] = "Quadrant5"
+            missile["particleSystem"]["main"]["maxParticles"] = 20
+            wake_life = 0.085 if arcane else 0.10
+            if tiny and (arcane or generated_wake):
+                wake_life = 0.04 if extent <= 15 else 0.07
+            if not legacy_sheet:
+                missile["particleSystem"]["main"]["startLifetime"] = _constant_curve(wake_life)
+            if category == "PROJECTILE" and (arcane or (generated and generated_wake)):
+                sparks = emitter("Sparks", "spark", 2, loop=True, burst_count=0,
+                                 rate_over_time=96, speed_min=0.12, speed_max=0.82,
+                                 radius=0.03, sorting_order=40)
+                sparks["particleSystem"]["main"].update(simulationSpace="World",
+                    startLifetime=_constant_curve(wake_life if tiny else 0.09 if compact else 0.15),
+                    gravityModifier=_constant_curve(-0.16), maxParticles=18)
+                missile["children"].append(sparks)
+            if arcane and not directional:
+                # Keep the original four animated cels as the core. A separate, directional
+                # silhouette carries the flame even with the wake completely hidden.
+                mantle, indices = clip("flame", fallback="crystal")
+                flame = _sprite_refs(mantle, indices)
+                missile["children"].append(dict(name="Flame", active=True, layer=0,
+                    localPosition=_vec3(), localEulerAngles=_vec3(), localScale=_vec3(1, 1, 1),
+                    spriteRenderer=dict(enabled=True, sprite=flame[0], animatedSprites=flame,
+                        facingDirection="Quadrant5", sortingOrder=47, color=_unity_color("#ffffff")),
+                    children=[]))
+            if arcane and not tiny:
+                # Bright outer satellites pull focus to the launch without enlarging the source star.
+                cast["children"].append(emitter("Crosslight", "cross", 3, fallback="sigil", sorting_order=43))
+                cast["children"].append(emitter("Glints", "wake", 3, burst_count=4,
+                    speed_min=0.42, speed_max=0.88, radius=0.11, sorting_order=41))
+                impact["children"].append(emitter("Refraction", "prism", hit_ticks, sorting_order=43))
+            if category == "PROJECTILE" and not custom_hit and not tiny and (arcane or generated):
+                # Let smoke and embers drift past the snap of the ring. Keep the debris
+                # inside the same footprint even when the user requests a long finish.
+                tail = min(hit_ticks, 3 if compact else 5)
+                smoke = emitter("Smoke", "smoke", tail, burst_count=2 if compact else 5, speed_min=0.42,
+                                speed_max=1.04, radius=0.15, sorting_order=42)
+                smoke["particleSystem"]["main"]["gravityModifier"] = _constant_curve(-0.24)
+                impact["children"].append(smoke)
+            root_node = dict(name=name, active=True, layer=0, isRectTransform=False,
+                             localPosition=_vec3(), localEulerAngles=_vec3(), localScale=_vec3(1, 1, 1),
+                             children=[cast, missile, impact])
+        else:
+            root_node = impact
+            root_node["missileView"] = None
+
+        # One ballistic layer per contact. A supplied fragment replaces the
+        # procedural art, even when the head and strike are also custom clips.
+        fireball = category == "PROJECTILE" and multi_stage and (arcane or generated)
+        plain_hit = category in ("IMPACT", "AOE_NOVA") and (compact or "shards" not in clips)
+        if "fragment" in clips or (not custom_hit and (fireball or plain_hit)):
+            # At four ticks a fast pin can travel farther than a medium actor is tall.
+            tail = min(hit_ticks, 3 if compact else 4 if host_height <= 40 else 5)
+            if "fragment" in clips:
+                poses = len(clips["fragment"][1])
+                tail = min(tail, poses if poses > 1 else 3)
+            count = (5 if compact else 9) if fireball and not tiny else (3 if compact else 6)
+            cinders = emitter("Cinders", "fragment", tail, fallback="cinder", burst_count=count,
+                              speed_min=0.78 if compact else 1.12,
+                              speed_max=1.35 if compact else 2.05, radius=0.085, sorting_order=46)
+            if fireball and tiny:
+                cinders["particleSystem"]["main"]["startSpeed"] = _two_constants_curve(.45, .76)
+                cinders["particleSystem"]["shape"]["radius"] = .04
+            cinders["particleSystem"]["main"]["gravityModifier"] = _constant_curve(.18 if fireball and tiny else .38)
+            impact["children"].append(cinders)
 
     hierarchy_spec = {
         "schemaVersion": "1.0",
@@ -678,6 +841,7 @@ def art_vfx_build_spell_hierarchy(
         "particleHierarchySpec": hierarchy_spec,
         "particleHierarchyJson": encoded,
         "inlineTextureCount": len(inline_textures),
+        "generatedSheetNames": generated_sheets,
         "embeddedAsepriteCount": sum("aseprite_base64" in entry for entry in sprite_inputs),
         "outputJsonPath": saved_to,
         "json": encoded,

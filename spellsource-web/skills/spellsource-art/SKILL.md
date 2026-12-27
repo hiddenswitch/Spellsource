@@ -16,8 +16,8 @@ Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & c
 - [references/ideogram-4-prompting.md](references/ideogram-4-prompting.md) — Required JSON caption schema when using `ideogram-4`.
 - [references/besprited-drawing.md](references/besprited-drawing.md) — Required before calling `edit_aseprite_asset`: Dinky Diner / Derek Yu `1×1` pixel craft, anti-blob rules, uncolored line-art gate, sel-out, and `besprited_lua` scope.
 - [references/besprited-dimetric.md](references/besprited-dimetric.md) — `1×1` pencil runs and `2:1` dimetric projection rules.
-- [references/vfx-runtime.md](references/vfx-runtime.md) — Unity Shuriken event/status bindings, bundled `.aseprite` sheets, `build_spell_vfx` clip composition, and filmstrip critique metrics.
-- [references/particle-hierarchy-spec.json](references/particle-hierarchy-spec.json) — Canonical 50-PPU, 10-FPS stepped `ParticleHierarchySpec v1.0` template.
+- [references/vfx-runtime.md](references/vfx-runtime.md) — Unity Shuriken, native-pitch lint, editable fragments, sandbox review, `build_spell_vfx` clip composition, and filmstrip critique metrics.
+- [references/particle-hierarchy-spec.json](references/particle-hierarchy-spec.json) — Playable 50-PPU `ParticleHierarchySpec v1.0` example with a diagonal strike and three hand-drawn fragment cels.
 
 ## 1. Visual Grounding (Optional)
 - For real-world creatures, props, or Spellsource style references, call `search_reference_art({ query, source: "auto", view })`. Pass any returned `artUrl` into `run_comfy_workflow` via `images: { ref0: "<artUrl>" }`.
@@ -30,15 +30,16 @@ Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & c
 
 ## 3. Combining ComfyUI + Besprited (`edit_aseprite_asset`)
 Read [references/besprited-drawing.md](references/besprited-drawing.md) before calling `edit_aseprite_asset`.
-- **Generate first, refine second**: Generate candidates with `run_comfy_workflow`, inspect them, then open the strongest candidate in Besprited (`besprited_open`, `connectWidget: true`) for surgical `1×1` fixes (anatomy, eyes, outline gaps, stray matte pixels, palette cleanup) or animation frames. For major pose/angle changes, run a new `krea2-pixel-ref` pass instead of redrawing everything by hand.
+- **For character and concept art, generate first, refine second**: Generate candidates with `run_comfy_workflow`, inspect them, then open the strongest candidate in Besprited (`besprited_open`, `connectWidget: true`) for surgical `1×1` fixes (anatomy, eyes, outline gaps, stray matte pixels, palette cleanup) or animation frames. For major pose/angle changes, run a new `krea2-pixel-ref` pass instead of redrawing everything by hand.
 - **Inspect unchunked `8×` + `1×`**: Never chunk `8×` slices at Spellsource sizes (`≤ 128×128`). Pass the returned `revision` as `expectedRevision`.
 - **Drawing from scratch**: Exterior + interior `1×1` linework first → audit (`besprited_audit_outlines`, `besprited_probe_pixels`) → region-bounded flat fills (`besprited_inspect_fills`) → top-left shading → sel-out interior seams → save (`besprited_save`).
 
 ## 4. Spell & Status VFX (`build_spell_vfx`)
 Read [references/vfx-runtime.md](references/vfx-runtime.md) before authoring VFX.
 - Inspect the approved battlefield reference via `inspect_project_and_catalogue({ includeApprovedStatusReference: true, includeAnalytics: false })`.
-- Optionally generate private VFX keyframe studies with `run_comfy_workflow`, refine cels in `edit_aseprite_asset`, and compose multi-phase cast/head/wake/hit/aura hierarchies with `build_spell_vfx({ cardKey, effectCategory, previewOnly: true, ... })`.
-- Critique the returned 2×4 filmstrip and telemetry (`effectToActorSizeRatio` `0.4–1.6×`, `visibleFlightFrames ≥ 3`, `afterEndOccupiedPixels === 0` for one-shots), iterate until clean, then attach with `previewOnly: false`.
+- Pick one legible gesture. Draw the silhouette and its breakup at 100 ms per cel. Let Shuriken carry the wake, falling chips or rising smoke. A tiny spark can be one pixel. For 3–5 px details start with [the editable fragment sheet](assets/combat_fragments.aseprite) or plot them directly.
+- Use `build_spell_vfx({cardKey, effectCategory, previewOnly: true, ...})`. In the code sandbox run `spellsource-vfx lint effect.json`. **Wrong pitch** needs a mathematical correction. **Too many or too few painted pixels** needs a redraw. **Too much travel** needs motion changes. Keep these decisions separate.
+- Render the exact hierarchy against small and large hosts. Scrub the filmstrip, watch the animated preview at game scale and compare to the approved reference. Iterate on cels or motion. Attach the reviewed hierarchy with `previewOnly: false`.
 
 ## 5. Card Art Slots & Layout Overrides (`cardDesc.art`)
 - `art.sprite` (default), `art.cardSprite` (`artSlot: "cardSprite"`), `art.battlefieldSprite` (`artSlot: "battlefieldSprite"`).

@@ -5,6 +5,7 @@ export interface UnityVfxFrameMetrics {
   phase: string;
   activeParticles: number;
   occupiedPixels: number;
+  headPixels?: number;
   occupiedPixelPct: number;
   effectToActorSizeRatio: number;
   effectBoundsPx?: { x: number; y: number; w: number; h: number };
@@ -23,6 +24,8 @@ export interface UnityVfxMetrics {
   target?: string;
   actorSizePx?: number;
   maxFlightStepPx?: number;
+  minHeadPixels?: number;
+  peakHeadPixels?: number;
   castPixels?: number;
   peakImpactPixels?: number;
   clippedFrames?: number;

@@ -9,6 +9,7 @@ Examples:
   spellsource-vfx build --name spell_frost_bolt --category PROJECTILE --palette "#21215c,#5996cd,#e6ffff" --out /workspace/artifacts/vfx/frost.json
   spellsource-vfx render /workspace/artifacts/vfx/frost.json --category PROJECTILE --out-dir /workspace/artifacts/vfx
   spellsource-vfx inspect /workspace/artifacts/vfx/frost.json
+  spellsource-vfx lint /workspace/artifacts/vfx/frost.json --max-ink pixel_cinder=5x5
   spellsource-vfx validate /workspace/artifacts/vfx/frost.json
   spellsource-vfx hand /workspace/artifacts/card.json --out /workspace/artifacts/card.png
   spellsource-vfx status
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html
 import io
 import json
 import os
@@ -29,6 +31,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+# The installed sandbox uses its venv. A repository checkout can run the same entrypoint directly.
+checkout = Path(__file__).resolve().parents[1] / "python"
+if (checkout / "spellsource_art_mcp").is_dir():
+    sys.path.insert(0, str(checkout))
+
+ACTORS = ["Dryad", "Dreadnaught", "Floating Eye", "Bogling", "Cat", "Tank Demon"]
 DEFAULT_RENDERER_BIN = os.environ.get(
     "SPELLSOURCE_UNITY_RENDERER_BIN",
     "/opt/spellsource-unity-renderer/HandRenderer.x86_64",
@@ -165,6 +173,8 @@ def load_spec_json(source: str) -> tuple[str, dict[str, Any]]:
         stem = p.stem or "vfx"
     parsed = json.loads(raw)
     # Unwrap CardDesc or tool output envelopes automatically
+    if isinstance(parsed, dict) and isinstance(parsed.get("structured"), dict):
+        parsed = parsed["structured"]
     if isinstance(parsed, dict):
         if isinstance(parsed.get("particleHierarchySpec"), dict):
             parsed = parsed["particleHierarchySpec"]
@@ -189,6 +199,8 @@ def build_animated_webp(frames: list[dict[str, Any]], fps: float) -> bytes | Non
     except ImportError:
         return None
 
+    # Removal and refresh are QA samples, not part of a seamlessly looping aura.
+    frames = [f for f in frames if f.get("phase") not in ("refresh", "removed")]
     pil_frames: list[Any] = []
     durations: list[int] = []
     default_ms = max(40, int(round(1000.0 / max(1.0, fps))))
@@ -202,7 +214,7 @@ def build_animated_webp(frames: list[dict[str, Any]], fps: float) -> bytes | Non
             delta = int(frames[idx + 1].get("ms", 0)) - int(frame.get("ms", 0))
             durations.append(max(60, min(600, delta if delta > 0 else default_ms)))
         else:
-            durations.append(max(250, default_ms * 2))
+            durations.append(default_ms)
 
     if not pil_frames:
         return None
@@ -220,46 +232,128 @@ def build_animated_webp(frames: list[dict[str, Any]], fps: float) -> bytes | Non
     return out.getvalue()
 
 
+def write_review(path: Path, results: list[dict], labels: list[str], board: str | None) -> None:
+    """An offline, synchronized contact sheet. All frames are unscaled Unity captures."""
+    tracks = []
+    cards = []
+    font = checkout.parents[1] / "spellsource-web/public/static/assets/compasspro-webfont.woff2"
+    font_face = ""
+    if font.exists():
+        data = base64.b64encode(font.read_bytes()).decode("ascii")
+        font_face = "@font-face{font-family:Compass;src:url(data:font/woff2;base64," + data + ")}"
+    for result, label in zip(results, labels):
+        frames = result["frames"]
+        tracks.append([["data:image/png;base64," + f["base64Png"], f["ms"], f["phase"],
+                        f["occupiedPixels"], f.get("opaqueActorPct", 0)] for f in frames])
+        m = result["metrics"]
+        warnings = html.escape(" · ".join(m["warnings"]))
+        actors = " → ".join(filter(None, (m.get("caster"), m.get("target"))))
+        caption = f'{m["visibleFlightFrames"]} flight poses' if m.get("caster") else actors
+        if m.get("peakHeadPixels"):
+            caption += f' · head {m["minHeadPixels"]}–{m["peakHeadPixels"]} px'
+        cards.append(f'<section><h2>{html.escape(label)} <small>{html.escape(caption)}</small></h2>'
+                     f'<img class="pose" width="{result["panelWidth"] * 2}" height="{result["panelHeight"] * 2}"'
+                     f' alt="Unity frame"><p></p><small>Pitch {m.get("texelToScreenRatio", "–")}× · '
+                     f'Footprint {m["effectToActorSizeRatio"]}× actor · {m["afterEndOccupiedPixels"]} px after end'
+                     f'</small><strong>{warnings}</strong></section>')
+    if board:
+        png = base64.b64encode(Path(board).read_bytes()).decode("ascii")
+        cards.append(f'<section><h2>Approved battlefield</h2><div class="board"><img alt="Approved board" '
+                     f'src="data:image/png;base64,{png}"></div></section>')
+    strips = "".join(f'<h2>{html.escape(label)}</h2><img alt="Unity filmstrip" src="data:image/png;base64,'
+                     f'{result["filmstripBase64Png"]}">' for result, label in zip(results, labels))
+    path.write_text("""<!doctype html><meta charset="utf-8"><title>Spellsource • Motion review</title>
+<style>""" + font_face + """
+body{background:#131327;color:#e7ecff;font:16px/20px Compass,monospace;margin:20px}
+h1{font:inherit;font-size:24px;color:#ffcf79;margin:8px 0 16px}p{margin:10px 0 4px}
+main{display:flex;gap:16px;flex-wrap:wrap}section{background:#212144;padding:12px;border:1px solid #494974}
+h2{font:inherit;color:#75ecdc;margin:6px 0 10px;display:flex;justify-content:space-between}img{image-rendering:pixelated;display:block}
+.board{width:512px;height:384px;overflow:auto}.board img{max-width:none}
+button{background:#252651;color:white;border:1px solid #7785bd;padding:6px 12px;font:inherit}
+nav{display:flex;gap:10px;align-items:center;margin:12px 0}input{width:min(48vw,480px);accent-color:#70ebdc}
+strong{display:block;color:#ffab84}small{color:#b3b6de;font:inherit}button{cursor:pointer;min-width:36px}button:hover{border-color:#75ecdc}
+input{cursor:pointer}#play{width:86px}main+h2{margin-top:24px}
+</style><h1>Spellsource · Motion review</h1>
+<nav><button id="play">Pause</button><button id="prev">−</button><input id="time" type="range" min="0" value="0"
+ aria-label="Frame"><button id="next">+</button><span>10 FPS · 50 PPU · 2×</span></nav>
+<main>""" + "".join(cards) + "</main>" + strips + "<script>const tracks=" +
+        json.dumps(tracks).replace("<", r"\u003c") + """;
+const el=id=>document.getElementById(id), slider=el('time'), poses=document.querySelectorAll('.pose');
+slider.max=Math.max(...tracks.map(t=>t.length))-1;
+function show(i){slider.value=(i+1+Number(slider.max))%(1+Number(slider.max));
+poses.forEach((p,n)=>{let t=tracks[n],loop=t[0][2]==='apply',i=playing&&loop?+slider.value%(t.length-2):+slider.value,
+f=t[Math.min(i,t.length-1)];p.src=f[0];
+p.nextElementSibling.textContent=f[1]+' ms · '+f[2]+' · '+f[3]+' px · '+f[4]+'% opaque overlap'})}
+let playing=true;function setPlay(on){playing=on;el('play').textContent=on?'Pause':'Play'}
+el('play').onclick=()=>setPlay(!playing);slider.oninput=()=>{setPlay(false);show(+slider.value)};
+for(let [id,d] of [['prev',-1],['next',1]])el(id).onclick=()=>{setPlay(false);show(+slider.value+d)};
+let board=document.querySelector('.board');
+if(board){const center=()=>{board.scrollLeft=400;board.scrollTop=120};
+if(board.firstChild.complete)center();else board.firstChild.onload=center}
+document.onkeydown=e=>{if(e.target===slider)return;
+if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();el(e.key==='ArrowRight'?'next':'prev').click()}};
+const end=Math.max(...tracks.map(t=>t.findLastIndex(f=>!['refresh','removed'].includes(f[2]))));
+show(0);setInterval(()=>{if(playing)show(+slider.value>=end?0:+slider.value+1)},100)</script>""", encoding="utf-8")
+
+
 def cmd_render(args: argparse.Namespace) -> int:
     stem, spec = load_spec_json(args.spec)
     name = (args.name or stem).strip().replace("/", "_") or "vfx"
-    category = args.category
-    if not category:
-        raw_cat = str(spec.get("effectCategory", "")).strip()
-        if raw_cat == "OngoingStatus":
-            category = "STATUS_AURA"
-        else:
-            has_missile = any(
-                isinstance(c, dict) and c.get("missileView")
-                for c in (spec.get("root", {}).get("children") or [])
-            )
-            category = "PROJECTILE" if has_missile else "IMPACT"
-
     base_url = renderer_base_url()
     ensure_daemon(base_url)
 
-    status, _, body = post_json(
-        f"{base_url}/render-vfx",
-        {
-            "hierarchyJson": json.dumps(spec),
+    def capture(hierarchy, category=None):
+        root = hierarchy["root"]
+        cues = {c["missileView"].get("role"): c for c in root.get("children") or []
+                if (c.get("missileView") or {}).get("enabled")}
+        missile = cues.get("Missile")
+        if not category:
+            category = ("STATUS_AURA" if hierarchy.get("effectCategory") == "OngoingStatus"
+                        else "PROJECTILE" if missile else "IMPACT")
+        duration = args.duration
+        if duration is None:
+            duration = ((root.get("particleSystem") or {}).get("main") or {}).get("duration") or 0.8
+            if missile and "Hit" in cues:
+                speed = missile["missileView"].get("m_Speed") or 7
+                distance = 2 * min(75, args.panel_width // 2 - 31) / 50
+                ticks = max(3, round(distance * 10 / speed))
+                hit = ((cues["Hit"].get("particleSystem") or {}).get("main") or {}).get("duration") or 0.3
+                duration = (ticks + int("Cast" in cues)) / 10 + hit
+        status, _, body = post_json(f"{base_url}/render-vfx", {
+            "hierarchyJson": json.dumps(hierarchy),
             "effectCategory": category,
-            "durationSeconds": args.duration,
+            "durationSeconds": duration,
             "frameCount": args.frames,
             "fps": args.fps,
             "panelWidth": args.panel_width,
             "panelHeight": args.panel_height,
             "columns": args.columns,
-            "includeFrames": not args.no_webp,
-        },
-    )
-    if status != 200:
-        sys.stderr.write(f"Unity renderer error ({status}): {body.decode('utf-8', errors='replace')}\n")
-        return 1
+            "caster": args.caster,
+            "target": args.target,
+            "includeFrames": not args.no_webp or review,
+        })
+        if status != 200:
+            raise RuntimeError(f"Unity renderer error ({status}): {body.decode('utf-8', errors='replace')}")
+        result = json.loads(body)
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error", "Unity render failed"))
+        return result
 
-    result = json.loads(body.decode("utf-8"))
-    if not result.get("ok"):
-        sys.stderr.write(f"Render failed: {result.get('error', 'unknown error')}\n")
-        return 1
+    review = bool(args.review or args.compare or args.reference_board)
+    if review and not args.out_dir:
+        raise ValueError("Choose --out-dir for the review file")
+    result = capture(spec, args.category)
+    review_path = None
+    if review:
+        others, labels = [result], [name]
+        if args.compare:
+            label, reference = load_spec_json(args.compare)
+            others.append(capture(reference))
+            labels.append(label)
+        path = Path(args.out_dir) / f"{name}-review.html"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_review(path, others, labels, args.reference_board)
+        review_path = str(path)
 
     filmstrip_b64 = result.get("filmstripBase64Png", "")
     filmstrip_bytes = base64.b64decode(filmstrip_b64) if filmstrip_b64 else b""
@@ -314,6 +408,7 @@ def cmd_render(args: argparse.Namespace) -> int:
         "filmstripPath": filmstrip_path,
         "animatedWebpPath": webp_path,
         "metricsPath": metrics_path,
+        "reviewPath": review_path,
         "metrics": result.get("metrics", {}),
         "frames": [
             {k: v for k, v in fr.items() if k != "base64Png"}
@@ -334,6 +429,8 @@ def cmd_render(args: argparse.Namespace) -> int:
             print(f"  filmstrip : {filmstrip_path} ({summary['width']}x{summary['height']})")
         if webp_path:
             print(f"  animated  : {webp_path} ({summary['panelWidth']}x{summary['panelHeight']})")
+        if review_path:
+            print(f"  review    : {review_path}")
         if metrics_path:
             print(f"  metrics   : {metrics_path}")
         print(
@@ -341,6 +438,7 @@ def cmd_render(args: argparse.Namespace) -> int:
             f"peakParticles={m.get('peakActiveParticles')} "
             f"peakPixels={m.get('peakOccupiedPixels')} ({m.get('peakOccupiedPixelPct')}%) "
             f"flightFrames={m.get('visibleFlightFrames')} "
+            f"headPx={m.get('minHeadPixels', 0)}..{m.get('peakHeadPixels', 0)} "
             f"vel={m.get('apparentVelocityPxPerSec')}px/s "
             f"afterEndPx={m.get('afterEndOccupiedPixels')}"
         )
@@ -349,31 +447,97 @@ def cmd_render(args: argparse.Namespace) -> int:
     return 0
 
 
+def editable_cels(result: dict, directory: Path, export: bool) -> None:
+    """Swap drawings in the generated strips, keeping every particle and cel reference in place."""
+    from PIL import Image
+    from spellsource_art_mcp.aseprite_codec import (
+        AsepriteCel, AsepriteDocument, AsepriteFrame, AsepriteLayer, AsepriteTag,
+        read_aseprite, write_aseprite,
+    )
+
+    sheets = [s for s in result["particleHierarchySpec"]["inlineTextures"]
+              if s["name"] in result["generatedSheetNames"]]
+    if not sheets:
+        raise ValueError("This recipe has no generated strips. Edit its supplied sheets directly.")
+    if export:
+        directory.mkdir(parents=True, exist_ok=True)
+    matched = False
+    for sheet in sheets:
+        name, count = sheet["name"], sheet["gridCols"]
+        path = directory / (name + ".aseprite")
+        if not export and not path.is_file():
+            continue
+        matched = True
+        with Image.open(io.BytesIO(base64.b64decode(sheet["base64Png"]))) as strip:
+            w, h = strip.width // count, strip.height
+            if export:
+                doc = AsepriteDocument(w, h, layers=[AsepriteLayer(name)])
+                for i in range(count):
+                    cel = strip.crop((i*w, 0, (i+1)*w, h))
+                    doc.frames.append(AsepriteFrame(cels=[
+                        AsepriteCel(0, width=w, height=h, raw_pixels=cel.tobytes())]))
+                if name in ("pixel_head", "pixel_crystal") and count == 10:
+                    doc.tags = [AsepriteTag(angle, 2*i, 2*i+1) for i, angle in
+                                enumerate(("right", "22.5", "45", "67.5", "up"))]
+                with path.open("xb") as output:
+                    output.write(write_aseprite(doc))
+            else:
+                doc = read_aseprite(path.read_bytes())
+                if ((doc.width, doc.height, len(doc.frames)) != (w, h, count)
+                        or any(frame.duration_ms != 100 for frame in doc.frames)):
+                    raise ValueError(f"{path} needs {count} frames of {w}x{h} at 100 ms. Use --clip for new timing.")
+                for i in range(count):
+                    strip.paste(doc.composite_frame(i), (i*w, 0))
+                png = io.BytesIO()
+                strip.save(png, format="PNG")
+                sheet["base64Png"] = base64.b64encode(png.getvalue()).decode()
+    if not matched:
+        raise ValueError(f"No matching generated strips in {directory}. Start with --export-cels.")
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     from spellsource_art_mcp.vfx_builder import art_vfx_build_spell_hierarchy
 
     palette = [c.strip() for c in args.palette.split(",") if c.strip()] if args.palette else None
-    sprites = None
-    if args.sheet:
-        sheet_path = Path(args.sheet)
-        if sheet_path.is_file():
-            sprites = [
-                {
-                    "name": sheet_path.stem,
-                    "aseprite_base64": base64.b64encode(sheet_path.read_bytes()).decode("ascii"),
-                }
-            ]
+    sprites = []
+    if args.sheet and args.clip:
+        raise ValueError("Choose --sheet or repeat --clip for individual roles")
+    for item in args.clip or ([args.sheet] if args.sheet else []):
+        role, sep, source = item.partition("=") if args.clip else ("", "", item)
+        if args.clip and not sep:
+            raise ValueError("Use --clip role=file.aseprite#tag")
+        filename, _, tag = source.partition("#")
+        path = Path(filename)
+        data = base64.b64encode(path.read_bytes()).decode("ascii")
+        sprite = {"name": path.stem}
+        if path.suffix.lower() == ".png":
+            cols, rows = map(int, args.grid.lower().split("x"))
+            sprite.update(base64_png=data, grid_cols=cols, grid_rows=rows)
+            if args.frame_count is not None:
+                sprite["frame_count"] = args.frame_count
         else:
-            raise FileNotFoundError(f"Sprite sheet file not found: {args.sheet}")
+            sprite["aseprite_base64"] = data
+        if role:
+            sprite["role"] = role
+        if role == "head" and args.directional_head:
+            sprite["directional"] = True
+        if tag:
+            sprite["tag"] = tag
+        sprites.append(sprite)
 
+    if args.directional_head and not any(sprite.get("role") == "head" for sprite in sprites):
+        raise ValueError("--directional-head requires --clip head=...")
     res = art_vfx_build_spell_hierarchy(
         effect_category=args.category,
         duration_seconds=args.duration,
+        fit_actor=args.fit_actor,
         name=args.name,
         palette_hexes=palette,
         sprites=sprites,
     )
     spec = res["particleHierarchySpec"]
+    if args.export_cels or args.use_cels:
+        editable_cels(res, args.export_cels or args.use_cels, export=bool(args.export_cels))
     if args.out:
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -406,6 +570,8 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                 "startSpeed": main.get("startSpeed"),
                 "startLifetime": main.get("startLifetime"),
                 "rateOverTime": emission.get("rateOverTime"),
+                "cels": [ref.get("frameIndex") for ref in (ps.get("textureSheetAnimation") or {}).get("sprites", [])],
+                "headCels": [ref.get("frameIndex") for ref in (node.get("spriteRenderer") or {}).get("animatedSprites", [])],
                 "missileRole": mv.get("role") if mv.get("enabled") else None,
                 "missileSpeed": mv.get("m_Speed") if mv.get("enabled") else None,
             }
@@ -439,6 +605,30 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         )
     )
     return 0
+
+
+def cmd_lint(args: argparse.Namespace) -> int:
+    from spellsource_art_mcp.vfx_lint import lint_vfx
+
+    _, spec = load_spec_json(args.spec)
+    limits = {}
+    for request in args.max_ink:
+        name, _, bounds = request.partition("=")
+        w, h = map(int, bounds.lower().split("x"))
+        if not name or min(w, h) < 1:
+            raise ValueError("Use --max-ink sheet=WIDTHxHEIGHT with positive pixel dimensions")
+        limits[name] = (w, h)
+    if args.metrics and args.fix_pitch:
+        raise ValueError("Render the corrected copy before linting its metrics.")
+    capture = json.loads(args.metrics.read_text()) if args.metrics else None
+    report = lint_vfx(spec, limits=limits, capture=capture, repair=bool(args.fix_pitch))
+    if args.fix_pitch:
+        # Even a CardDesc input yields a standalone hierarchy. Never overwrite its source.
+        with args.fix_pitch.open("x", encoding="utf-8") as output:
+            json.dump(spec, output, indent=2)
+        report["output"] = str(args.fix_pitch)
+    print(json.dumps(report, indent=2))
+    return 0 if report["ok"] else 1
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -500,10 +690,15 @@ def main() -> int:
     p_render.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-' for stdin.")
     p_render.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Output directory (empty string disables writing files).")
     p_render.add_argument("--name", default="", help="Output filename stem.")
-    p_render.add_argument("--category", default="", choices=["", "PROJECTILE", "IMPACT", "AOE_NOVA", "STATUS_AURA"], help="Stage layout & lifecycle category.")
-    p_render.add_argument("--duration", type=float, default=0.9, help="Total effect duration in seconds.")
+    p_render.add_argument("--category", default="", choices=["", "PROJECTILE", "IMPACT", "AOE_NOVA", "BEAM", "BUFF_AURA", "STATUS_AURA"], help="Stage layout & lifecycle category.")
+    p_render.add_argument("--caster", choices=ACTORS, default="Dryad")
+    p_render.add_argument("--target", choices=ACTORS, default="Dreadnaught")
+    p_render.add_argument("--review", action="store_true", help="Write a local frame-by-frame HTML viewer.")
+    p_render.add_argument("--compare", help="Render a second spec alongside this one in the viewer.")
+    p_render.add_argument("--reference-board", help="Include the approved battlefield PNG in the viewer.")
+    p_render.add_argument("--duration", type=float, help="Override the duration inferred from emitter timing and flight distance.")
     p_render.add_argument("--frames", type=int, default=8, help="Number of filmstrip frames (4..16).")
-    p_render.add_argument("--fps", type=float, default=10.0, help="Stepped animation FPS.")
+    p_render.add_argument("--fps", type=int, choices=[10], default=10, help="Stepped animation FPS.")
     p_render.add_argument("--panel-width", type=int, default=256, help="Width of each filmstrip panel in px.")
     p_render.add_argument("--panel-height", type=int, default=192, help="Height of each filmstrip panel in px.")
     p_render.add_argument("--columns", type=int, default=4, help="Columns in the filmstrip contact sheet.")
@@ -514,16 +709,34 @@ def main() -> int:
 
     p_build = sub.add_parser("build", help="Generate a starter ParticleHierarchySpec JSON.")
     p_build.add_argument("--name", required=True, help="Card key or effect name.")
-    p_build.add_argument("--category", default="PROJECTILE", choices=["PROJECTILE", "IMPACT", "AOE_NOVA", "STATUS_AURA"])
-    p_build.add_argument("--duration", type=float, default=0.8)
+    p_build.add_argument("--category", default="PROJECTILE", choices=["PROJECTILE", "IMPACT", "AOE_NOVA", "BEAM", "BUFF_AURA", "STATUS_AURA"])
+    p_build.add_argument("--duration", type=float, help="Seconds (projectiles default to 1.0, other effects to 0.8).")
+    p_build.add_argument("--directional-head", action="store_true",
+                         help="Use five equal head clips facing right through up at 22.5 degree intervals.")
+    p_build.add_argument("--fit-actor", choices=ACTORS, help="Fit a status shell or a projectile strike, impact or nova to the actor at native pitch. The render target is independent.")
     p_build.add_argument("--palette", default="", help="Comma-separated hex color stops.")
-    p_build.add_argument("--sheet", default="", help="Optional .aseprite file path to embed.")
+    p_build.add_argument("--sheet", default="", help="Aseprite document or pixel-corrected PNG atlas.")
+    p_build.add_argument("--grid", default="1x1", help="PNG grid, e.g. 4x2. Use 1x1 for a concept cel.")
+    p_build.add_argument("--frame-count", type=int, help="Number of populated PNG tiles, excluding trailing padding.")
+    p_build.add_argument("--clip", action="append", help="Repeat role=file.aseprite#tag or role=file.png for cast/head/wake/hit/fragment/aura.")
     p_build.add_argument("--out", default="", help="Optional path to write the JSON spec.")
+    cels = p_build.add_mutually_exclusive_group()
+    cels.add_argument("--export-cels", type=Path, metavar="DIR", help="Save generated strips as editable Aseprite files without overwriting edits.")
+    cels.add_argument("--use-cels", type=Path, metavar="DIR", help="Reapply edited strips while preserving projectile timing and emitter settings.")
     p_build.set_defaults(func=cmd_build)
 
     p_inspect = sub.add_parser("inspect", help="Inspect hierarchy nodes, emitter timings, and embedded textures.")
     p_inspect.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-'.")
     p_inspect.set_defaults(func=cmd_inspect)
+
+    p_lint = sub.add_parser("lint", help="Check pitch, visible cel dimensions and optional Unity metrics. JSON output.")
+    p_lint.add_argument("spec", help="ParticleHierarchySpec, CardDesc or '-' for stdin.")
+    p_lint.add_argument("--max-ink", action="append", default=[], metavar="SHEET=WxH",
+                        help="Limit painted bounds on a named sheet. Repeat for other sheets.")
+    p_lint.add_argument("--metrics", type=Path, help="Include the matching render's *-metrics.json.")
+    p_lint.add_argument("--fix-pitch", type=Path, metavar="NEW.json",
+                        help="Write a fresh hierarchy with corrected PPU and unambiguous constant sizes.")
+    p_lint.set_defaults(func=cmd_lint)
 
     p_val = sub.add_parser("validate", help="Validate ParticleHierarchySpec schema and 50-PPU / budget invariants.")
     p_val.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-'.")
@@ -541,7 +754,10 @@ def main() -> int:
     p_status.set_defaults(func=cmd_status)
 
     args = parser.parse_args()
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (OSError, RuntimeError, ValueError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

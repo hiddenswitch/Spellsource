@@ -56,10 +56,11 @@ def render(source, kind):
 
 
 def validate(card, control, kind):
-    # A tall illustration may rise behind the title. Both kinds must stay inside the outer frame.
-    bands = [(0, 568, 496, 760), (0, 0, 496, 16)]
+    # Illustrations have a capped title allowance and overflow under the rules. Effect
+    # portraits keep the stricter mask above the rules. Both stay inside the frame.
+    bands = [(0, 744, 496, 760), (0, 0, 496, 16), (0, 0, 16, 760), (480, 0, 496, 760)]
     if kind == "effect":
-        bands.append((0, 0, 496, 140))
+        bands.extend([(0, 0, 496, 140), (0, 568, 496, 760)])
     for band in bands:
         delta = ImageChops.difference(card.crop(band), control.crop(band))
         if any(channel.getbbox() for channel in delta.split()):
@@ -88,7 +89,7 @@ for kind in ("assigned", "effect"):
         source = Image.new("RGBA", (size, size), (79, 52, 116, 255))
         ImageDraw.Draw(source).rectangle((0, 0, size - 1, size - 1), outline=(163, 141, 186, 255))
         center = size // 2 - 1
-        probe_y = size - 2 if kind == "assigned" else center
+        probe_y = min(size - 2, 28) if kind == "assigned" else center
         for i, color in enumerate(swatches):
             source.putpixel((center + i % 2, probe_y + i // 2), color)
         card = render(source, kind)
