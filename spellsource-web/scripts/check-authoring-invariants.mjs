@@ -118,6 +118,34 @@ export function lintSpellsourceWeb(webRoot) {
     }
   }
 
+  // 6. DRY Dynamic Card Portrait Framing Invariant:
+  //    MouseCardTextLayout.cs must apply ONE unified sprite framing rule (title poke cap +
+  //    downward overflow under description) to all dynamic cards, never a mouse-only m_Hand fork.
+  const repoRoot = path.resolve(webRoot, "..");
+  const cardLayoutFile = path.join(
+    repoRoot,
+    "spellsource-client",
+    "src",
+    "unity",
+    "Assets",
+    "Scripts",
+    "UI",
+    "MouseCardTextLayout.cs"
+  );
+  if (fs.existsSync(cardLayoutFile)) {
+    const layoutSrc = fs.readFileSync(cardLayoutFile, "utf8");
+    if (/if\s*\(\s*sprite\s*!=\s*null\s*&&\s*m_Hand\s*!=\s*null\s*\)/.test(layoutSrc)) {
+      errors.push(
+        "spellsource-client/src/unity/Assets/Scripts/UI/MouseCardTextLayout.cs: sprite portrait framing must be unified for all dynamic cards (do not fork on m_Hand != null)"
+      );
+    }
+    if (!layoutSrc.includes("titlePokeAllowance") || !layoutSrc.includes("Mathf.Min(desiredOffset, maxOffset)")) {
+      errors.push(
+        "spellsource-client/src/unity/Assets/Scripts/UI/MouseCardTextLayout.cs: missing unified top-cap + downward-overflow sprite framing rule"
+      );
+    }
+  }
+
   const footerCandidates = [
     path.join(webRoot, "src", "components", "footer.tsx"),
     path.join(webRoot, "src", "components", "Footer.tsx"),

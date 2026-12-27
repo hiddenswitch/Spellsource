@@ -2,25 +2,55 @@ import pendingArt from "./pending-art.module.css";
 import React from "react";
 import type { AuthoringCardDesc } from "../authoring-types";
 
-// A draft can submit its own pixels and built-in sprite names. Resolve an
-// uploaded reference through the viewer's existing same-origin asset access.
-async function draftBody(payload: string, signal: AbortSignal) {
-  const card = JSON.parse(payload) as AuthoringCardDesc;
-  const named = card.art?.sprite?.named;
-  if (!named) return payload;
-  const hash = named.match(/^(?:\/art\/|\/api\/art\/(?:generated\/)?)?([a-f0-9]{64})(?:\.(?:png|aseprite|ase|webp))?$/i)?.[1];
-  if (!hash) return payload;
-  const result = await fetch("/art/" + hash + ".png", { credentials: "same-origin", signal });
+function resolveDirectArtUrl(named?: string): { primary: string; fallback?: string } | null {
+  if (!named || typeof named !== "string") return null;
+  const trimmed = named.trim();
+  if (!trimmed) return null;
+  if (/^data:image\/(?:png|webp|gif|jpeg);base64,/i.test(trimmed)) {
+    return { primary: trimmed };
+  }
+  if (trimmed.startsWith("/api/authoring/uploads?")) {
+    return { primary: trimmed };
+  }
+  const hash = trimmed.match(/^(?:\/art\/|\/api\/art\/(?:generated\/)?)?([a-f0-9]{64})(?:\.(?:png|aseprite|ase|webp))?$/i)?.[1];
+  if (hash) {
+    return { primary: "/art/" + hash + ".png", fallback: "/api/authoring/uploads?hash=" + hash };
+  }
+  return null;
+}
+
+async function fetchArtDataUrl(ref: { primary: string; fallback?: string }, signal: AbortSignal): Promise<string> {
+  if (ref.primary.startsWith("data:")) return ref.primary;
+  let result = await fetch(ref.primary, { credentials: "same-origin", signal });
+  if (!result.ok && ref.fallback) {
+    result = await fetch(ref.fallback, { credentials: "same-origin", signal });
+  }
   if (!result.ok) throw new Error("Card artwork is unavailable.");
   const blob = await result.blob();
   if (blob.size > 2_000_000) throw new Error("The sprite exceeds the image limit.");
-  const src = await new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error("Could not open the sprite."));
     reader.readAsDataURL(new Blob([blob], { type: "image/png" }));
   });
-  return JSON.stringify({ ...card, art: { ...card.art, sprite: { named: src } } });
+}
+
+// A draft can submit its own pixels and built-in sprite names. Resolve an
+// uploaded or private reference through the viewer's existing same-origin asset access.
+async function draftBody(payload: string, signal: AbortSignal) {
+  const card = JSON.parse(payload) as AuthoringCardDesc;
+  const spriteRef = resolveDirectArtUrl(card.art?.sprite?.named);
+  const cardSpriteRef = resolveDirectArtUrl(card.art?.cardSprite?.named);
+  if (!spriteRef && !cardSpriteRef) return payload;
+  const nextArt = { ...card.art };
+  if (spriteRef) {
+    nextArt.sprite = { ...nextArt.sprite, named: await fetchArtDataUrl(spriteRef, signal) };
+  }
+  if (cardSpriteRef) {
+    nextArt.cardSprite = { ...nextArt.cardSprite, named: await fetchArtDataUrl(cardSpriteRef, signal) };
+  }
+  return JSON.stringify({ ...card, art: nextArt });
 }
 
 function useDraftImage(payload: string | undefined, portraitOnly = false) {
@@ -77,10 +107,42 @@ export function PendingArt({variant, label}: {variant?: "portrait" | "face"; lab
 }
 
 export function DeckPortrait({card, draft}: {card: AuthoringCardDesc; draft?: boolean}) {
-  const rendered = useDraftImage(draft ? JSON.stringify(card) : undefined, true);
+  const direct = resolveDirectArtUrl(card.art?.cardSprite?.named ?? card.art?.sprite?.named);
+  const [directSrc, setDirectSrc] = React.useState<string | undefined>(direct?.primary);
+  const [directFailed, setDirectFailed] = React.useState(false);
+  React.useEffect(() => {
+    setDirectSrc(direct?.primary);
+    setDirectFailed(false);
+  }, [direct?.primary]);
+
+  const needsWorker = Boolean(draft && !direct);
+  const rendered = useDraftImage(needsWorker ? JSON.stringify(card) : undefined, true);
+  if (direct && !directFailed && directSrc) {
+    return (
+      <img
+        width={36}
+        height={36}
+        src={directSrc}
+        alt=""
+        loading="lazy"
+        data-deck-portrait=""
+        style={{ objectFit: "contain", imageRendering: "pixelated" }}
+        onError={() => {
+          if (direct.fallback && directSrc !== direct.fallback) {
+            setDirectSrc(direct.fallback);
+          } else {
+            setDirectFailed(true);
+          }
+        }}
+      />
+    );
+  }
   const src = draft ? rendered.url : "/api/try/card-image?view=portrait&cardId=" + encodeURIComponent(card.id || "");
+  if (rendered.failed || directFailed) {
+    return <span style={{ display: "inline-block", width: 36, height: 36 }} aria-hidden="true" data-deck-portrait-fallback="" />;
+  }
   if (!src) return <PendingArt variant="portrait" label="Loading card artwork" />;
-  return <img width={36} height={36} src={src} alt="" loading="lazy" data-deck-portrait="" />;
+  return <img width={36} height={36} src={src} alt="" loading="lazy" data-deck-portrait="" style={{ objectFit: "contain", imageRendering: "pixelated" }} />;
 }
 
 export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDesc; draft?: boolean; imageUrl?: string }) {
