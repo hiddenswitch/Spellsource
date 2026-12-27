@@ -14,7 +14,7 @@ afterEach(() => { global.fetch = fetchBefore; });
 
 it.each(["flux3-pixel", "krea2-pixel", "krea2-pixel-ref", "moss_image-s16-c1024", "fibo2-s16-c1024", "ideogram-4", "ideogram-4.6", "ideogram-4.6-edit"] as const)("the %s starter runs on the installed nodes and models (both inspect and preset mode)", name => {
   expect(starter(name).unavailable).toBeUndefined();
-  const images = name === "krea2-pixel-ref" ? { ref0: "data:image/png;base64,abc" }
+  const images: Record<string, string> | undefined = name === "krea2-pixel-ref" ? { ref0: "data:image/png;base64,abc" }
     : name === "ideogram-4.6-edit" ? { source: "data:image/png;base64,abc" }
     : undefined;
   const prepared = prepareComfyRun({ preset: name, prompt: "A pixel-art lion cub on fuchsia", images }, catalogue);

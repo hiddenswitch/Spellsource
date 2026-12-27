@@ -28,11 +28,17 @@ describe("Authoring mocked-LLM end-to-end workflow integration", () => {
     expect(overview.models.text_encoders).not.toContain("qwen3vl_8b_int8_convrot.safetensors");
 
     // 2. Mocked LLM Step 2: run_comfy_workflow across all key presets (t2i, ref+t2i, concept, edit)
-    const mockedTurns = [
-      { preset: "ideogram-4.6" as const, prompt: "Golden lion concept study", width: 1024, height: 1024 },
-      { preset: "ideogram-4.6-edit" as const, prompt: "Give Nolan Fabricius style eyes", images: { source: "data:image/png;base64,abc" } },
-      { preset: "krea2-pixel" as const, prompt: "Spellsource pixel art, drawn 544x544 px at 8x scale, of a 60x53-pixel sprite centered on solid fuchsia. Simba.", width: 544, height: 544 },
-      { preset: "krea2-pixel-ref" as const, prompt: "Spellsource pixel art, drawn 352x352 px at 8x scale, of a 36x32-pixel sprite centered on solid fuchsia. Young Simba.", width: 352, height: 352, images: { ref0: "data:image/png;base64,abc" } },
+    const mockedTurns: Array<{
+      preset: "ideogram-4.6" | "ideogram-4.6-edit" | "krea2-pixel" | "krea2-pixel-ref";
+      prompt: string;
+      width?: number;
+      height?: number;
+      images?: Record<string, string>;
+    }> = [
+      { preset: "ideogram-4.6", prompt: "Golden lion concept study", width: 1024, height: 1024 },
+      { preset: "ideogram-4.6-edit", prompt: "Give Nolan Fabricius style eyes", images: { source: "data:image/png;base64,abc" } },
+      { preset: "krea2-pixel", prompt: "Spellsource pixel art, drawn 544x544 px at 8x scale, of a 60x53-pixel sprite centered on solid fuchsia. Simba.", width: 544, height: 544 },
+      { preset: "krea2-pixel-ref", prompt: "Spellsource pixel art, drawn 352x352 px at 8x scale, of a 36x32-pixel sprite centered on solid fuchsia. Young Simba.", width: 352, height: 352, images: { ref0: "data:image/png;base64,abc" } },
     ];
 
     const png = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 220, g: 160, b: 40, alpha: 1 } } })
