@@ -7,6 +7,7 @@ import {
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
+  stripLeakedBinaryToolOutputs,
 } from "../../server/authoring/thread-compaction";
 import { formatToolResultForModel } from "../../server/authoring/tools";
 
@@ -183,5 +184,49 @@ describe("Codex / Mastra Observational-Memory Cache-Boundary Thread Compaction",
       JSON.stringify(compactedMsgs1)
     );
     expect(isContextLengthOverflowError(new Error("400 context_length_exceeded"))).toBe(true);
+
+    // 4. Overflow recovery (`forceCompact: true`) sheds all prior messages and retains ONLY the final user turn
+    const forced = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2, msgA2, msgU3, msgA3, msgU4],
+      threadId,
+      userSub: "designer-1",
+      generationContext: genContext,
+      model: "openai/gpt-4.1-mini",
+      forceCompact: true,
+      summarizeFn: mockSummarize,
+      onCheckpointPersisted: async (next) => {
+        genContext = next;
+      },
+    });
+    expect(forced.compactedThisTurn).toBe(true);
+    expect(forced.activeMessages).toHaveLength(1);
+    expect(forced.activeMessages[0]?.id).toBe("u4");
+
+    // 5. stripLeakedBinaryToolOutputs removes megabyte base64 blobs from retired/unmapped tool-results
+    const hugeBase64 = "A".repeat(40_000);
+    const cleaned = stripLeakedBinaryToolOutputs([
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "retired-1",
+            toolName: "generate_card_art_variations",
+            output: {
+              type: "json",
+              value: {
+                badge: "A1",
+                base64Png: hugeBase64,
+                previewUrl: `data:image/png;base64,${hugeBase64}`,
+              },
+            },
+          },
+        ],
+      },
+    ]);
+    const serializedCleaned = JSON.stringify(cleaned);
+    expect(serializedCleaned).toContain("A1");
+    expect(serializedCleaned).not.toContain(hugeBase64);
+    expect(serializedCleaned.length).toBeLessThan(1000);
   });
 });

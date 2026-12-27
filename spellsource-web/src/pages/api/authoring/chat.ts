@@ -5,6 +5,7 @@ import {
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
+  stripLeakedBinaryToolOutputs,
 } from "../../../server/authoring/thread-compaction";
 import { AuthoringAgentController } from "../../../server/authoring/agent-controller";
 import { ChatQueue } from "../../../server/authoring/chat-queue";
@@ -339,7 +340,9 @@ export default async function authoringChatHandler(
         }
         turnSpan.setAttribute("spellsource.compaction.active_tokens_est", windowed.estimatedActiveTokens);
 
-        const converted = await convertToModelMessages(windowed.activeMessages, { tools });
+        const converted = stripLeakedBinaryToolOutputs(
+          await convertToModelMessages(windowed.activeMessages, { tools })
+        );
         const nextMessages = injectCompactedObservationsPrefix(converted, windowed.observations);
         const latestProjectSummary = buildDeterministicProjectSummary(
           project,

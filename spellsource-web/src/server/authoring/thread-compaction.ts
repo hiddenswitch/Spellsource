@@ -169,7 +169,7 @@ function toObserverMastraDbMessages(
     const textChunks: string[] = [];
     for (const part of msg.parts ?? []) {
       if (!part || typeof part !== "object") continue;
-      const rec = part as Record<string, unknown>;
+      const rec = part as unknown as Record<string, unknown>;
       if (rec.type === "text" && typeof rec.text === "string" && rec.text.trim()) {
         textChunks.push(rec.text.trim());
       } else if ("toolName" in rec && typeof rec.toolName === "string") {
@@ -204,7 +204,7 @@ function buildDeterministicFallbackSummary(messages: UIMessage[]): string {
     const pieces: string[] = [];
     for (const part of msg.parts ?? []) {
       if (!part || typeof part !== "object") continue;
-      const rec = part as Record<string, unknown>;
+      const rec = part as unknown as Record<string, unknown>;
       if (rec.type === "text" && typeof rec.text === "string" && rec.text.trim()) {
         pieces.push(rec.text.trim().replace(/\s+/g, " ").slice(0, 260));
       } else if ("toolName" in rec && typeof rec.toolName === "string") {
@@ -303,9 +303,14 @@ export async function prepareCachePreservingThreadWindow(
   options: PrepareThreadWindowOptions
 ): Promise<PreparedThreadWindowResult> {
   const maxActiveTokens = options.maxActiveTokens ?? DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS;
+  // On overflow recovery (`forceCompact: true`), aggressively compact everything before the final
+  // turn unless an explicit `targetRetainedTokens` was requested, so the retry cannot immediately
+  // overflow again on the same bloated recent messages.
   const targetRetainedTokens =
     options.targetRetainedTokens ??
-    Math.min(DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS, Math.floor(maxActiveTokens * 0.3));
+    (options.forceCompact
+      ? 0
+      : Math.min(DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS, Math.floor(maxActiveTokens * 0.3)));
 
   const existingCheckpoint = options.generationContext.compaction;
   let startIdx = 0;
@@ -435,6 +440,75 @@ export async function prepareCachePreservingThreadWindow(
     estimatedActiveTokens: retainedEstimatedTokens,
     summarizerUsage,
   };
+}
+
+/**
+ * Strips raw base64/binary blobs from `tool-result` JSON payloads (e.g. from retired or unmapped
+ * historical tools that no longer have a `toModelOutput` handler in `tools`), while leaving
+ * legitimate multimodal `{ type: "image-data" | "image" | "file" }` content parts untouched.
+ *
+ * Pure and deterministic so KV prompt cache prefixes remain byte-identical across turns.
+ */
+function stripBinaryStringsFromJson(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    if (value.startsWith("data:image/") && value.length > 256) {
+      return `[omitted data URL (${value.length} chars)]`;
+    }
+    if (value.length > 16_000 && /^[A-Za-z0-9+/=\r\n]+$/.test(value.slice(0, 256))) {
+      return `[omitted base64 (${value.length} chars)]`;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripBinaryStringsFromJson(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (UI_ONLY_OMITTED_ESTIMATE_KEYS.has(k) && typeof v === "string" && v.length > 128) {
+        out[k] = `[omitted ${k} (${v.length} chars)]`;
+      } else {
+        out[k] = stripBinaryStringsFromJson(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+export function stripLeakedBinaryToolOutputs(modelMessages: ModelMessage[]): ModelMessage[] {
+  return modelMessages.map((msg) => {
+    if (msg.role !== "tool" || !Array.isArray(msg.content)) return msg;
+    const nextContent = msg.content.map((part) => {
+      if (!part || typeof part !== "object" || part.type !== "tool-result") return part;
+      const rec = part as unknown as Record<string, unknown>;
+      const output = rec.output as Record<string, unknown> | undefined;
+      if (!output || typeof output !== "object") return part;
+      if (output.type === "json") {
+        return {
+          ...rec,
+          output: { ...output, value: stripBinaryStringsFromJson(output.value) },
+        };
+      }
+      if (output.type === "text" && typeof output.value === "string" && output.value.length > 16_000) {
+        try {
+          const parsed = JSON.parse(output.value);
+          return {
+            ...rec,
+            output: { ...output, value: JSON.stringify(stripBinaryStringsFromJson(parsed)) },
+          };
+        } catch {
+          return {
+            ...rec,
+            output: { ...output, value: stripBinaryStringsFromJson(output.value) },
+          };
+        }
+      }
+      return part;
+    });
+    return { ...msg, content: nextContent } as ModelMessage;
+  });
 }
 
 /**
