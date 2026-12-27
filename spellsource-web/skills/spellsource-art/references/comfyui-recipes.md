@@ -6,7 +6,7 @@ Use `run_comfy_workflow` in **preset mode** for standard generation, or pass a f
 
 | Preset | Model | Purpose | Required `images` |
 | --- | --- | --- | --- |
-| `krea2-pixel` | Krea 2 Turbo + `krea2-sprites-s8-fit` (step 35761) | Default Spellsource `t2i` sprites (`544×544`, `8` Euler steps, CFG `1`, `PixelArtFixSprite`) | none |
+| `krea2-pixel` | Krea 2 Turbo + `krea2-sprites-s8-vl-mix-latest.safetensors` | Default Spellsource `t2i` sprites (`544×544`, `8` Euler steps, CFG `1`, `PixelArtFixSprite`) | none |
 | `krea2-pixel-ref` | Krea 2 Turbo + `TextEncodeQwenImageEditPlus` | Reference-conditioned `ref+t2i` sprites (no VAE) | `ref0` (optional `ref1`, `ref2`) |
 | `flux3-pixel` | FLUX.3 Klein + pixel LoRA | Alternative sprites (`16` Euler steps, CFG `1`; end prompt with `Draw each art pixel as a square 8x8 block.`) | none |
 | `moss_image-s16-c1024` | MOSS Image Base + 16× LoRA | `1024×1024` 16× sprites | none |

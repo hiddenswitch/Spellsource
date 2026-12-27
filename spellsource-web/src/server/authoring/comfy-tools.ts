@@ -26,12 +26,12 @@ const GRAPH_BYTES = 256 * 1024;
 
 const WORKFLOWS = {
   "krea2-pixel": {
-    about: "Main Spellsource pixel-art sprite workflow (t2i): Krea 2 Turbo with krea2-sprites-s8-fit (step 35761) at 544×544 (68×68 cells at 8× scale, centering a 64×64 sprite with a 2-cell border margin) and native 8× sprite extraction.",
+    about: "Main Spellsource pixel-art sprite workflow (t2i): Krea 2 Turbo with krea2-sprites-s8-vl-mix-latest.safetensors at 544×544 (68×68 cells at 8× scale, centering a 64×64 sprite with a 2-cell border margin) and native 8× sprite extraction.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
     requiredImages: [] as string[],
   },
   "krea2-pixel-ref": {
-    about: "Main Spellsource reference-conditioned sprite workflow (ref+t2i): Krea 2 Turbo with krea2-sprites-s8-fit (step 35761) at 544×544 and TextEncodeQwenImageEditPlus (no VAE). Supply the reference picture as images.ref0 (and optional images.ref1 / images.ref2).",
+    about: "Main Spellsource reference-conditioned sprite workflow (ref+t2i): Krea 2 Turbo with krea2-sprites-s8-vl-mix-latest.safetensors at 544×544 and TextEncodeQwenImageEditPlus (no VAE). Supply the reference picture as images.ref0 (and optional images.ref1 / images.ref2).",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
     requiredImages: ["ref0"] as string[],
   },

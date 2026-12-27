@@ -13,7 +13,7 @@
         "model",
         0
       ],
-      "lora_name": "krea2-sprites-s8-fit-global_step35761.safetensors",
+      "lora_name": "krea2-sprites-s8-vl-mix-latest.safetensors",
       "strength_model": 1.0
     }
   },
