@@ -1,4 +1,5 @@
 import {actionFailure, reportClientFailure} from "../../lib/workshop-client-error";
+import {executeAuthoringGraphQL} from "../../lib/authoring-graphql-client";
 import {ArtworkFallback} from "./ArtworkFallback";
 import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
 import {
@@ -868,18 +869,23 @@ export function BespritedWorkspaceProvider({
         const messageText = `Saved edits to ${title} in Besprited (${filePath}).`;
         const streamId = activeResponseRef.current?.getStreamId?.() ?? null;
         if (streamId && threadIdRef.current) {
-          const steerRes = await fetch("/api/authoring/chat-queue", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              threadId: threadIdRef.current,
-              id: crypto.randomUUID(),
-              mode: "steer",
-              messageId: streamId,
-              text: messageText,
-            }),
-          }).catch(() => null);
-          if (steerRes?.ok) return;
+          const steered = await executeAuthoringGraphQL(
+            `mutation EnqueueBespritedSteer($input: EnqueueAuthoringFollowUpInput!) {
+              enqueueAuthoringFollowUp(input: $input) { activeMessageId }
+            }`,
+            {
+              input: {
+                threadId: threadIdRef.current,
+                id: crypto.randomUUID(),
+                mode: "steer",
+                messageId: streamId,
+                text: messageText,
+              },
+            }
+          )
+            .then(() => true)
+            .catch(() => false);
+          if (steered) return;
         }
         await onSendUserMessageRef.current?.(messageText);
       } finally {

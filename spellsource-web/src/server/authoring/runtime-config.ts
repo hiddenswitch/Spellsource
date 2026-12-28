@@ -4,12 +4,10 @@ import os from "node:os";
 import path from "node:path";
 
 export const AUTHORING_AGENT_PROXY_PREFIXES = [
+  "/api/graphql",
   "/api/authoring/chat",
   "/api/authoring/chat-stream",
-  "/api/authoring/stream-resume",
-  "/api/authoring/chat-queue",
   "/api/authoring/bulk-recode",
-  "/api/authoring/stop",
   "/api/mcp",
 ] as const;
 

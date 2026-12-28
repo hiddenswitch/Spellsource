@@ -43,6 +43,7 @@ import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import { toolActivity } from "../../lib/authoring-activity";
 import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { activeResponseStorage, chatErrorMessage, chatStreamUrl, stopResponse } from "../../lib/authoring-chat-connection";
+import { executeAuthoringGraphQL } from "../../lib/authoring-graphql-client";
 import { ArtworkResults } from "./ArtworkReply";
 import { CompactionProgressView, ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
 import { isCompactionProgress } from "../../lib/authoring-chat-stream";
@@ -443,24 +444,39 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
     setHistory(null);
     setFailed(false);
     (async () => {
-      const res = await fetch(
-        `/api/authoring/stream-resume?threadId=${encodeURIComponent(
-          props.threadId
-        )}`,
-        { signal: controller.signal, cache: "no-store" }
-      );
-      if (controller.signal.aborted) return;
-      if (res.status === 404) {
-        setHistory({ messages: [] });
-        return;
-      }
-      if (!res.ok) throw new Error("Could not load chat");
-      const data = (await res.json()) as {
-        messages?: Parameters<typeof restoreAuthoringMessages>[0];
-        active?: LoadedConversation["active"];
-      };
-      if (!controller.signal.aborted) {
-        setHistory({ messages: restoreAuthoringMessages(data.messages ?? []), active: data.active });
+      try {
+        const data = await executeAuthoringGraphQL<{
+          authoringConversation: {
+            threadId: string;
+            activeMessageId: string | null;
+            messagesJson: string;
+          };
+        }>(
+          `query AuthoringConversation($threadId: ID!) {
+            authoringConversation(threadId: $threadId) {
+              threadId
+              activeMessageId
+              messagesJson
+            }
+          }`,
+          { threadId: props.threadId },
+          { signal: controller.signal }
+        );
+        if (controller.signal.aborted) return;
+        const parsedMessages = JSON.parse(data.authoringConversation.messagesJson) as Parameters<
+          typeof restoreAuthoringMessages
+        >[0];
+        const active = data.authoringConversation.activeMessageId
+          ? { messageId: data.authoringConversation.activeMessageId, finishedToolCallIds: [] }
+          : undefined;
+        setHistory({ messages: restoreAuthoringMessages(parsedMessages ?? []), active });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof Error && err.message.includes("NOT_FOUND")) {
+          setHistory({ messages: [] });
+          return;
+        }
+        throw err;
       }
     })().catch(() => {
       if (!controller.signal.aborted) setFailed(true);
@@ -628,17 +644,26 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
   const running = threadRunning || Boolean(activeId);
   const version = useRef(0);
   const attempt = useRef<FollowUp | null>(null);
-  const endpoint = "/api/authoring/chat-queue";
 
   useEffect(() => {
     const controller = new AbortController();
     const refresh = async () => {
       const current = version.current;
       try {
-        const res = await fetch(endpoint + "?" + new URLSearchParams({threadId}), {signal: controller.signal});
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!controller.signal.aborted && current === version.current && Array.isArray(data.pending)) setPending(data.pending);
+        const data = await executeAuthoringGraphQL<{
+          authoringFollowUps: { pending: Array<FollowUp & { messageId: string }> };
+        }>(
+          `query AuthoringFollowUps($threadId: ID!) {
+            authoringFollowUps(threadId: $threadId) {
+              pending { id mode text }
+            }
+          }`,
+          { threadId },
+          { signal: controller.signal }
+        );
+        if (!controller.signal.aborted && current === version.current && Array.isArray(data.authoringFollowUps?.pending)) {
+          setPending(data.authoringFollowUps.pending);
+        }
       } catch { /* Keep pending messages visible during a reconnect. */ }
     };
     void refresh();
@@ -658,15 +683,37 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(endpoint, {
-        method: sending ? "POST" : "DELETE",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({threadId, ...(sending ? {...item, ...(streamId ? {messageId: streamId} : {})} : {id:item.id})}),
-      });
-      const data = await res.json();
-      if (!res.ok) { setError(sanitizeWorkshopErrorText(data.error ?? "Could not update the queue.")); return; }
+      const nextPending = sending
+        ? (
+            await executeAuthoringGraphQL<{
+              enqueueAuthoringFollowUp: { pending: Array<FollowUp & { messageId: string }> };
+            }>(
+              `mutation EnqueueAuthoringFollowUp($input: EnqueueAuthoringFollowUpInput!) {
+                enqueueAuthoringFollowUp(input: $input) { pending { id mode text } }
+              }`,
+              {
+                input: {
+                  threadId,
+                  id: item.id,
+                  mode: item.mode,
+                  text: item.text,
+                  ...(streamId ? { messageId: streamId } : {}),
+                },
+              }
+            )
+          ).enqueueAuthoringFollowUp.pending
+        : (
+            await executeAuthoringGraphQL<{
+              removeAuthoringFollowUp: { pending: Array<FollowUp & { messageId: string }> };
+            }>(
+              `mutation RemoveAuthoringFollowUp($threadId: ID!, $id: ID!) {
+                removeAuthoringFollowUp(threadId: $threadId, id: $id) { pending { id mode text } }
+              }`,
+              { threadId, id: item.id }
+            )
+          ).removeAuthoringFollowUp.pending;
       version.current++;
-      setPending(data.pending);
+      setPending(nextPending);
       const composer = aui.composer();
       if (sending) {
         attempt.current = null;
@@ -675,7 +722,10 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
       } else if (mode === "restore") {
         composer.setText([composer.getState().text, item.text].filter(Boolean).join("\n"));
       }
-    } catch { setError("Could not update the queue. Try again."); }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not update the queue.";
+      setError(sanitizeWorkshopErrorText(msg));
+    }
     finally { setBusy(false); }
   }
 

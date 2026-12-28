@@ -8,8 +8,9 @@ import type { AuthoringCardDesc, BulkRecodeRow, GenerationContextJson } from "..
 import { stageSpreadsheetRowEdit } from "../../lib/card-consistency";
 import bulkRecodeHandler from "../../pages/api/authoring/bulk-recode";
 import authoringProjectsHandler from "../../pages/api/authoring/projects";
+import { graphql } from "graphql";
 import authoringSharePlayHandler from "../../pages/api/authoring/share-play";
-import streamResumeHandler from "../../pages/api/authoring/stream-resume";
+import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 import spellsourceMcpApiHandler from "../../pages/api/mcp";
 import readinessHandler from "../../pages/api/readiness";
 import { computeCcgDesignAnalytics } from "../../server/authoring/core/analytics";
@@ -1481,11 +1482,22 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       role: "assistant" as const, partsJson: [], status: "STREAMING" as const, createdAt: new Date().toISOString(),
     };
     await ws1.gqlClient.upsertChatMessage(streamingRow);
+    const subgraphSchema = createAuthoringAgentGraphQLSchema({
+      createDataClient: () => ws1.gqlClient,
+    });
     const openThread = async () => {
-      const mock = createMockRes();
-      await streamResumeHandler({ method: "GET", query: { threadId: ws1.thread.id } } as any, mock.res);
-      expect(mock.getStatus()).toBe(200);
-      return mock.getJson();
+      const res = await graphql({
+        schema: subgraphSchema,
+        source: `query($t: ID!) { authoringConversation(threadId: $t) { activeMessageId messagesJson } }`,
+        variableValues: { t: ws1.thread.id },
+        contextValue: { auth: { userSub: "scen10-architect", accessToken: "test-token" } },
+      });
+      expect(res.errors).toBeUndefined();
+      const conv = res.data?.authoringConversation as { activeMessageId: string | null; messagesJson: string };
+      return {
+        active: conv.activeMessageId ? { messageId: conv.activeMessageId, finishedToolCallIds: [] } : undefined,
+        messages: JSON.parse(conv.messagesJson),
+      };
     };
     expect((await openThread()).active).toEqual({ messageId: "msg-stream-10", finishedToolCallIds: [] });
     await ws1.gqlClient.upsertChatMessage({ ...streamingRow, status: "COMPLETE", partsJson: [{ type: "text", text: "Done" }] });

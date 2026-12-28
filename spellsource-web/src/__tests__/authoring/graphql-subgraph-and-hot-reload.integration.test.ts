@@ -62,6 +62,7 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
       {
         id: "33333333-3333-4333-8333-333333333333",
         threadId,
+        projectId: "proj-1",
         authorSub: "user-1",
         role: "user" as const,
         status: "COMPLETE" as const,
@@ -71,6 +72,7 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
       {
         id: assistantMsgId,
         threadId,
+        projectId: "proj-1",
         authorSub: "user-1",
         role: "assistant" as const,
         status: "STREAMING" as const,

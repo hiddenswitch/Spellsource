@@ -25,12 +25,10 @@ const BESPRITED_WS_PATHNAME = "/api/authoring/besprited-ws";
 const GRAPHQL_WS_PATHNAME = "/subscriptions";
 const AGENT_UPSTREAM_URL = (process.env.AUTHORING_AGENT_UPSTREAM_URL || "").trim().replace(/\/+$/, "");
 const AGENT_PROXY_PREFIXES = [
+  "/api/graphql",
   "/api/authoring/chat",
   "/api/authoring/chat-stream",
-  "/api/authoring/stream-resume",
-  "/api/authoring/chat-queue",
   "/api/authoring/bulk-recode",
-  "/api/authoring/stop",
   "/api/mcp",
 ];
 const HANDLER_SYMBOL = Symbol.for("spellsource.bespritedWsUpgradeHandler");

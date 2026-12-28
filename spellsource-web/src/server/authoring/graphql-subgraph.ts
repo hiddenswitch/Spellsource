@@ -47,7 +47,7 @@ export interface AuthoringGraphQLContext {
 export interface AuthoringSubgraphDeps {
   createDataClient?: (auth: ResolvedAuthoringAuth) => Pick<
     AuthoringGraphQLDataClient,
-    "canReadThread" | "getThreadMessages" | "updateChatMessage"
+    "canReadThread" | "getThreadMessages" | "upsertChatMessage"
   >;
   createQueue?: (threadId: string, userSub: string) => Pick<ChatQueue, "add" | "remove" | "list">;
   loadConversationFn?: typeof loadConversation;
@@ -451,15 +451,18 @@ export function createAuthoringGraphQLWsServer(
       schema,
       execute,
       subscribe,
-      context: async (ctx): Promise<AuthoringGraphQLContext> => {
-        const params = ctx.connectionParams as Record<string, unknown> | undefined;
+      context: async (ctx: {
+        connectionParams?: Record<string, unknown>;
+        extra?: { request?: IncomingMessage };
+      }): Promise<AuthoringGraphQLContext> => {
+        const params = ctx.connectionParams;
         const authParam =
           (typeof params?.Authorization === "string" && params.Authorization) ||
           (typeof params?.authorization === "string" && params.authorization) ||
           (typeof params?.token === "string" && `Bearer ${params.token}`) ||
           "";
         const headers: IncomingMessage["headers"] = {
-          ...(ctx.extra.request?.headers ?? {}),
+          ...ctx.extra?.request?.headers,
           ...(authParam ? { authorization: authParam } : {}),
         };
         const auth = await resolveAuth(headers);

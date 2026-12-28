@@ -1,5 +1,6 @@
 import type { ResumableClientStorage } from "@assistant-ui/react-ai-sdk";
 import { sanitizeWorkshopErrorText } from "./authoring-error-display";
+import { executeAuthoringGraphQL } from "./authoring-graphql-client";
 
 /** Remembers the response this conversation is attached to. The server names it, so every tab can attach. */
 export function activeResponseStorage(initial?: string): ResumableClientStorage {
@@ -26,9 +27,15 @@ export const chatStreamUrl = (threadId: string, messageId?: string) =>
 /** A message sent a moment ago may not have reached the server, so a missing response is retried briefly. */
 export async function stopResponse(threadId: string, attempts = 10): Promise<boolean> {
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const response = await fetch(chatStreamUrl(threadId), { method: "DELETE" });
-    if (response.ok) return true;
-    if (response.status !== 404) return false;
+    try {
+      const data = await executeAuthoringGraphQL<{ stopAuthoringChatRun: boolean }>(
+        `mutation StopAuthoringChatRun($threadId: ID!) { stopAuthoringChatRun(threadId: $threadId) }`,
+        { threadId }
+      );
+      if (data.stopAuthoringChatRun) return true;
+    } catch {
+      return false;
+    }
     await new Promise(resolve => setTimeout(resolve, 400));
   }
   return false;

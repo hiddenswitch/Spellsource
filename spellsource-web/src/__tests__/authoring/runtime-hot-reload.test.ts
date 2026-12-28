@@ -133,17 +133,14 @@ describe("Decoupled Mastra runtime hot-reload (ConfigMap / overlay) & WebUI prox
 
   it("routes Mastra chat/stream/MCP paths to AUTHORING_AGENT_UPSTREAM_URL while keeping WebUI local", () => {
     const env = { AUTHORING_AGENT_UPSTREAM_URL: "http://spellsource-authoring-agent.spellsource.svc:3000/" };
+    expect(resolveAuthoringAgentProxyTarget("/api/graphql", env)).toBe(
+      "http://spellsource-authoring-agent.spellsource.svc:3000/api/graphql"
+    );
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat", env)).toBe(
       "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat"
     );
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat-stream?threadId=abc", env)).toBe(
       "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat-stream?threadId=abc"
-    );
-    expect(resolveAuthoringAgentProxyTarget("/api/authoring/stream-resume?threadId=abc", env)).toBe(
-      "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/stream-resume?threadId=abc"
-    );
-    expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat-queue?threadId=abc", env)).toBe(
-      "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat-queue?threadId=abc"
     );
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/bulk-recode", env)).toBe(
       "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/bulk-recode"

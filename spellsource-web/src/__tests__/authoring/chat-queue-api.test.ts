@@ -1,49 +1,68 @@
 /** @jest-environment node */
-import type {NextApiRequest, NextApiResponse} from "next";
-import {randomUUID} from "crypto";
-import {ChatRun} from "../../server/authoring/chat-runs";
-import handler from "../../pages/api/authoring/chat-queue";
+import { randomUUID } from "crypto";
+import { graphql } from "graphql";
+import { ChatRun } from "../../server/authoring/chat-runs";
+import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 
 const mockThread = jest.fn();
 const mockHistory = jest.fn();
-jest.mock("../../server/authoring/graphql-data-client", () => ({
-  AuthoringGraphQLDataClient: jest.fn(() => ({getThreadMessages:mockHistory, canReadThread:mockThread})),
-}));
-jest.mock("../../server/authoring/request-auth", () => ({
-  requireAuthoringApiAuth: async () => ({userSub:"owner",accessToken:"token"}),
-  parseNextApiJsonBody: (req:NextApiRequest) => req.body,
-}));
+
+const schema = createAuthoringAgentGraphQLSchema({
+  createDataClient: () => ({
+    canReadThread: mockThread,
+    getThreadMessages: mockHistory,
+    upsertChatMessage: async () => undefined,
+  }),
+});
 
 const threadId = "testThread";
 const messageId = "testMessage";
-const send = async (method: string, fields: Record<string,unknown> = {}) => {
-  const req = {method, query:{threadId}, body:{threadId,...fields}} as unknown as NextApiRequest;
-  const res = {setHeader:jest.fn(),status:jest.fn().mockReturnThis(),json:jest.fn()};
-  await handler(req, res as unknown as NextApiResponse);
-  return {status:res.status.mock.calls[0][0], body:res.json.mock.calls[0][0]};
-};
-it("defaults to steer, guards ownership and rejects malformed, stale, and unauthorized edits", async () => {
-  const run = await ChatRun.claim({threadId, messageId, projectId:"p", gqlClient:null});
-  const item = {messageId,id:randomUUID(),text:"please revise"};
+
+const execGql = (source: string, variableValues: Record<string, unknown>) =>
+  graphql({
+    schema,
+    source,
+    variableValues,
+    contextValue: { auth: { userSub: "owner", accessToken: "token" } },
+  });
+
+it("defaults to steer, guards ownership and rejects malformed, stale, and unauthorized follow-up edits via GraphQL", async () => {
+  const run = await ChatRun.claim({ threadId, messageId, projectId: "p", gqlClient: null });
+  const id = randomUUID();
+  const item = { threadId, messageId, id, text: "please revise" };
+  const listQ = `query($t: ID!) { authoringFollowUps(threadId: $t) { activeMessageId pending { id mode text } } }`;
+  const enqM = `mutation($input: EnqueueAuthoringFollowUpInput!) { enqueueAuthoringFollowUp(input: $input) { activeMessageId pending { id mode text } } }`;
+  const rmM = `mutation($t: ID!, $id: ID!) { removeAuthoringFollowUp(threadId: $t, id: $id) { activeMessageId pending { id } } }`;
   try {
     mockThread.mockResolvedValue(false);
-    expect((await send("GET")).status).toBe(404);
+    expect((await execGql(listQ, { t: threadId })).errors?.[0]?.message).toContain("NOT_FOUND");
+
     mockThread.mockResolvedValue(true);
-    mockHistory.mockResolvedValue([{role:"assistant",authorSub:"stranger",id:messageId}]);
-    expect((await send("POST",item)).status).toBe(403);
-    mockHistory.mockResolvedValue([{role:"assistant",authorSub:"owner",id:messageId}]);
-    expect((await send("POST",{...item,text:"  "})).status).toBe(400);
-    expect((await send("POST",{...item,mode:"system"})).status).toBe(400);
-    expect((await send("POST",item)).body).toEqual({activeId:messageId,pending:[{...item, mode:"steer"}]});
-    expect((await send("GET")).body.pending).toHaveLength(1);
-    expect((await send("DELETE",{id:item.id})).body.pending).toEqual([]);
+    mockHistory.mockResolvedValue([{ role: "assistant", authorSub: "stranger", id: messageId }]);
+    expect((await execGql(enqM, { input: item })).errors?.[0]?.message).toContain("FORBIDDEN");
+
+    mockHistory.mockResolvedValue([{ role: "assistant", authorSub: "owner", id: messageId }]);
+    expect((await execGql(enqM, { input: { ...item, text: "  " } })).errors?.[0]?.message).toContain(
+      "BAD_REQUEST"
+    );
+
+    const added = await execGql(enqM, { input: item });
+    expect(added.errors).toBeUndefined();
+    expect(added.data?.enqueueAuthoringFollowUp).toEqual({
+      activeMessageId: messageId,
+      pending: [{ id, mode: "steer", text: "please revise" }],
+    });
+
+    const listed = await execGql(listQ, { t: threadId });
+    expect((listed.data?.authoringFollowUps as { pending: unknown[] }).pending).toHaveLength(1);
+
+    const removed = await execGql(rmM, { t: threadId, id });
+    expect((removed.data?.removeAuthoringFollowUp as { pending: unknown[] }).pending).toEqual([]);
     await run.finish();
-    expect((await send("POST",{...item,id:randomUUID()})).status).toBe(409);
-    // Omitting messageId queues an unbound steer immediately without waiting for the response to start
-    const preStart = {id:randomUUID(),text:"queue before start"};
-    const preStartRes = await send("POST", preStart);
-    expect(preStartRes.status).toBe(200);
-    expect(preStartRes.body.pending).toEqual([{...preStart, messageId:"", mode:"steer"}]);
-    expect((await send("DELETE",{id:preStart.id})).body.pending).toEqual([]);
-  } finally {await run.finish();}
+
+    const stale = await execGql(enqM, { input: item });
+    expect(stale.errors?.[0]?.message).toContain("ended");
+  } finally {
+    await run.finish();
+  }
 });
