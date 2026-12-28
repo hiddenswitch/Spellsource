@@ -109,7 +109,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
   app.use("/graphql", addGraphqlCorsHeaders);
   app.use(
     "/graphql",
-    express.json({ limit: "10mb" }),
+    express.json({ limit: "20mb" }),
     expressMiddleware(apolloServer, {
       context: async ({ req }) => req as AuthRequest,
     }),

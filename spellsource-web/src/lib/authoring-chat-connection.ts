@@ -46,11 +46,15 @@ export async function stopResponse(
   return false;
 }
 
-/** API errors arrive as the JSON body in the error's message. */
+/** API errors arrive either as a JSON body or as a direct GraphQL error message. */
 export function chatErrorMessage(error: Error): string {
   try {
     const body = JSON.parse(error.message) as { error?: unknown };
     if (typeof body.error === "string") return sanitizeWorkshopErrorText(body.error);
-  } catch { /* Not an API error. */ }
+  } catch { /* Not a JSON-wrapped API error. */ }
+  const direct = error.message?.trim();
+  if (direct && !/^failed to fetch$/i.test(direct)) {
+    return sanitizeWorkshopErrorText(direct);
+  }
   return "Could not send the message. Try again.";
 }

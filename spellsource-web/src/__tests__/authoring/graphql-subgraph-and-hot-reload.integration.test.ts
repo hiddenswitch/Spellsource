@@ -380,6 +380,29 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
         transportChunks.some((c) => c.type === "text-delta" && c.delta === "Pure GraphQL stream!")
       ).toBe(true);
       expect(storage.getStreamId()).toBeNull();
+
+      // 8. Large (>3 MB) thread payloads must succeed through GraphQL HTTP without Payload too large
+      const largeRes = await postGraphQL(
+        httpUrl,
+        {
+          query: `mutation($input: SendAuthoringChatMessageInput!) {
+            sendAuthoringChatMessage(input: $input) { threadId messageId }
+          }`,
+          variables: {
+            input: {
+              projectId: "proj-1",
+              threadId,
+              messagesJson: JSON.stringify([
+                { id: "u-large", role: "user", parts: [{ type: "text", text: "x".repeat(3_200_000) }] },
+              ]),
+            },
+          },
+        },
+        "valid-test-token"
+      );
+      expect(largeRes.status).toBe(200);
+      expect(largeRes.json.errors).toBeUndefined();
+      expect((largeRes.json.data?.sendAuthoringChatMessage as { messageId: string }).messageId).toBe(assistantMsgId);
     } finally {
       await dispose();
       await new Promise<void>((resolve) => server.close(() => resolve()));
