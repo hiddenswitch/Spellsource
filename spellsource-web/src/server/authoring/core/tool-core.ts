@@ -1169,20 +1169,19 @@ export class SpellsourceToolCore {
     for (const key of updatedKeys.slice(0, 8)) {
       const entry = cardsMap[key];
       if (!entry) continue;
-      // The revision has already committed. A temporarily unavailable hand
-      // renderer must not turn that success into a failed write or a duplicate retry.
-      const png = await renderCardFramePng(key, entry, {
-        embeddedArtBase64Png: isRealPngBase64(entry.asepriteBase64) ? entry.asepriteBase64 : undefined,
-      }).catch(() => undefined);
-      if (!png) continue;
+      // Card previews are rendered client-side via LargeCardPreview and served on-demand by URL.
+      // Never inline base64 PNGs here: they bloat Postgres parts_json and are not sent to LLM vision.
+      const cardImageUrl =
+        `/api/authoring/card-image?projectId=${encodeURIComponent(this.ctx.projectId)}` +
+        `&cardKey=${encodeURIComponent(key)}` +
+        `&revisionId=${encodeURIComponent(revisionId)}`;
       media.push({
         kind: "card_render",
         label: `${entry.cardDesc.name || key} (${key})`,
         mimeType: "image/png",
-        base64Data: png.base64Data,
-        width: png.width,
-        height: png.height,
-        metadata: { cardKey: key, revisionId },
+        url: cardImageUrl,
+        base64Data: "",
+        metadata: { cardKey: key, revisionId, uiOnly: true },
       });
     }
 
@@ -4431,7 +4430,7 @@ export class SpellsourceToolCore {
           base64Data: diagram.base64Data,
           width: diagram.width,
           height: diagram.height,
-          metadata: { sessionId: session.id, mode: session.mode },
+          metadata: { sessionId: session.id, mode: session.mode, uiOnly: true },
         });
       }
 
@@ -4943,7 +4942,7 @@ export class SpellsourceToolCore {
                 base64Data: qr.base64Data,
                 width: qr.width,
                 height: qr.height,
-                metadata: { joinUrl, cardKey, qrVersion: qr.version },
+                metadata: { joinUrl, cardKey, qrVersion: qr.version, uiOnly: true },
               },
             ],
           };
@@ -4983,6 +4982,7 @@ export class SpellsourceToolCore {
                 inviteId: invite.id,
                 joinUrl: invite.joinUrl,
                 matrixSize: qr.matrixSize,
+                uiOnly: true,
                 qrVersion: qr.version,
               },
             },

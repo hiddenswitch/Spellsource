@@ -322,24 +322,31 @@ export function formatToolResultForModel(argument: unknown) {
     summaryText?: string;
     media?: SpellsourceMediaAttachment[];
   };
-  const { media, ...restWithoutMedia } = obj;
+  const { media, cardsMap: _cardsMap, resources: _resources, webglCommands: _webglCommands, ...restWithoutMedia } = obj;
   const cleanRest = elideJsonBinaryStringsDeterministically(restWithoutMedia);
   const textPayload = obj.summaryText
     ? `${obj.summaryText}\n${canonicalJsonStringify(cleanRest)}`
     : canonicalJsonStringify(cleanRest);
 
-  if (Array.isArray(media) && media.length > 0) {
+  const modelMedia = Array.isArray(media)
+    ? media.filter(
+        (m) =>
+          m.mimeType === "image/png" &&
+          Boolean(m.base64Data) &&
+          (m.metadata as { uiOnly?: unknown } | undefined)?.uiOnly !== true
+      )
+    : [];
+
+  if (modelMedia.length > 0) {
     return {
       type: "content" as const,
       value: [
         { type: "text" as const, text: textPayload },
-        ...media
-          .filter((m) => m.mimeType === "image/png" && Boolean(m.base64Data))
-          .map((m) => ({
-            type: "file" as const,
-            mediaType: m.mimeType,
-            data: { type: "data" as const, data: m.base64Data },
-          })),
+        ...modelMedia.map((m) => ({
+          type: "file" as const,
+          mediaType: m.mimeType,
+          data: { type: "data" as const, data: m.base64Data },
+        })),
       ],
     };
   }

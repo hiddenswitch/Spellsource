@@ -301,5 +301,26 @@ describe("Codex / Mastra Observational-Memory Cache-Boundary Thread Compaction",
     expect(resolveCompactionMaxActiveTokens(400_000)).toBe(380_000);
     expect(resolveCompactionMaxActiveTokens(1_000_000)).toBe(380_000);
     expect(resolveCompactionMaxActiveTokens(131_072)).toBe(Math.floor(131_072 * 0.9));
+
+    // 10. UI-only card renders (upsert_cards / patch_project_state) and UI-only cardsMap/resources/webglCommands
+    //     are stripped from model tool output so bulk card creation never floods vision context.
+    const upsertModelOut = formatToolResultForModel({
+      summaryText: "Upserted 8 cards.",
+      cardsMap: { huge: "x".repeat(50_000) },
+      resources: [{ uri: "spellsource://x", text: "y".repeat(20_000) }],
+      webglCommands: [{ type: "upsert", payload: "z".repeat(20_000) }],
+      media: [
+        {
+          kind: "card_render",
+          label: "UI Card Preview",
+          mimeType: "image/png",
+          base64Data: turn1Png8x,
+          metadata: { cardKey: "minion_a", uiOnly: true },
+        },
+      ],
+    });
+    expect(upsertModelOut.type).toBe("text");
+    expect(String((upsertModelOut as { value: string }).value)).toContain("Upserted 8 cards.");
+    expect(String((upsertModelOut as { value: string }).value)).not.toContain("huge");
   });
 });

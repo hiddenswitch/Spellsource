@@ -64,6 +64,9 @@ const UI_ONLY_OMITTED_ESTIMATE_KEYS = new Set([
   "beforeUrl",
   "afterUrl",
   "grantToken",
+  "cardsMap",
+  "resources",
+  "webglCommands",
 ]);
 
 const AUTHORING_OBSERVER_INSTRUCTIONS = [
@@ -99,13 +102,19 @@ function estimateStructuredTokens(value: unknown, depth = 0): number {
       }
       sum += Math.ceil(k.length / CHARS_PER_TEXT_TOKEN);
       if (k === "media" && Array.isArray(v)) {
-        // formatToolResultForModel converts `media` PNG entries into vision image blocks (~1,500 tokens each)
+        // formatToolResultForModel converts non-uiOnly `media` PNG entries into vision image blocks (~1,500 tokens each)
         for (const item of v) {
-          if (item && typeof item === "object" && (item as { mimeType?: unknown }).mimeType === "image/png") {
-            sum += ESTIMATED_TOKENS_PER_VISION_IMAGE;
-          } else {
-            sum += estimateStructuredTokens(item, depth + 1);
+          if (item && typeof item === "object") {
+            const recItem = item as { mimeType?: unknown; metadata?: { uiOnly?: unknown } };
+            if (recItem.metadata?.uiOnly === true) {
+              continue;
+            }
+            if (recItem.mimeType === "image/png") {
+              sum += ESTIMATED_TOKENS_PER_VISION_IMAGE;
+              continue;
+            }
           }
+          sum += estimateStructuredTokens(item, depth + 1);
         }
         continue;
       }

@@ -1,4 +1,5 @@
 import { createSpellsourceSchema } from "./spellsource";
+import { createAuthoringAgentSchema } from "./authoring-agent";
 import { stitchSchemas } from "@graphql-tools/stitch";
 import { printSchema } from "graphql/utilities";
 import { writeFile } from "node:fs/promises";
@@ -7,8 +8,8 @@ import { isProduction } from "../config";
 
 export const createFullSchema = async () => {
   const postgraphile = await createPostgraphileSchema();
-
   const spellsource = await createSpellsourceSchema();
+  const authoringAgent = await createAuthoringAgentSchema();
 
   const schema = stitchSchemas({
     subschemas: [
@@ -25,6 +26,7 @@ export const createFullSchema = async () => {
       {
         schema: spellsource,
       },
+      ...(authoringAgent ? [{ schema: authoringAgent }] : []),
     ],
   });
 

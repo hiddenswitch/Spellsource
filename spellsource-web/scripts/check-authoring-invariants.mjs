@@ -157,6 +157,72 @@ export function lintSpellsourceWeb(webRoot) {
     }
   }
 
+  // 7. GraphQL-Only API Invariant (ratcheting allowlist — no new Next.js REST API endpoints).
+  //    All application APIs must be exposed through GraphQL (spellsource-graphql / authoring-agent subgraph).
+  //    Only protocol necessities (NextAuth, probes, metrics, MCP, binary image delivery, WS upgrade)
+  //    plus legacy routes queued for GraphQL migration are permitted. Removing a legacy route requires
+  //    removing it from LEGACY_REST_API_ALLOWLIST so the ratchet only tightens.
+  const PROTOCOL_REQUIRED_API_ROUTES = new Set([
+    "src/pages/api/graphql.ts",
+    "src/pages/api/auth/[...nextauth].ts",
+    "src/pages/api/readiness.ts",
+    "src/pages/api/metrics.ts",
+    "src/pages/api/mcp.ts",
+    "src/pages/api/art/[...name].ts",
+    "src/pages/api/art/generated/[hash].ts",
+    "src/pages/api/art/uploaded/[userId]/[uuid].ts",
+    "src/pages/api/authoring/besprited-widget.ts",
+  ]);
+  const LEGACY_REST_API_ALLOWLIST = new Set([
+    "src/pages/api/art/generate.ts",
+    "src/pages/api/art/publish.ts",
+    "src/pages/api/art/upload.ts",
+    "src/pages/api/auth/profile.ts",
+    "src/pages/api/authoring/art-review.ts",
+    "src/pages/api/authoring/art.ts",
+    "src/pages/api/authoring/artifact-history.ts",
+    "src/pages/api/authoring/artifact-preview.ts",
+    "src/pages/api/authoring/artifacts.ts",
+    "src/pages/api/authoring/besprited.ts",
+    "src/pages/api/authoring/bulk-recode.ts",
+    "src/pages/api/authoring/card-image.ts",
+    "src/pages/api/authoring/chat-queue.ts",
+    "src/pages/api/authoring/chat-stream.ts",
+    "src/pages/api/authoring/chat.ts",
+    "src/pages/api/authoring/client-error.ts",
+    "src/pages/api/authoring/layered-art.ts",
+    "src/pages/api/authoring/pending-changes.ts",
+    "src/pages/api/authoring/projects.ts",
+    "src/pages/api/authoring/rogue-run.ts",
+    "src/pages/api/authoring/sandbox-test.ts",
+    "src/pages/api/authoring/search.ts",
+    "src/pages/api/authoring/share-play.ts",
+    "src/pages/api/authoring/stream-resume.ts",
+    "src/pages/api/authoring/uploads.ts",
+    "src/pages/api/public-config.ts",
+    "src/pages/api/try/card-image.ts",
+    "src/pages/api/try/deck-cards.ts",
+    "src/pages/api/webgl/build.ts",
+    "src/pages/api/whats-new.ts",
+  ]);
+  const discoveredApiRoutes = new Set(
+    walkFiles(apiDir).map((f) => path.relative(webRoot, f).replace(/\\/g, "/"))
+  );
+  for (const route of discoveredApiRoutes) {
+    if (!PROTOCOL_REQUIRED_API_ROUTES.has(route) && !LEGACY_REST_API_ALLOWLIST.has(route)) {
+      errors.push(
+        `${route}: new Next.js REST API route is forbidden by the GraphQL-only invariant. Expose this operation via GraphQL (spellsource-graphql / authoring-agent subgraph) instead.`
+      );
+    }
+  }
+  for (const legacy of LEGACY_REST_API_ALLOWLIST) {
+    if (!discoveredApiRoutes.has(legacy)) {
+      errors.push(
+        `${legacy}: listed in LEGACY_REST_API_ALLOWLIST but already deleted — remove it from the allowlist to tighten the GraphQL-only ratchet.`
+      );
+    }
+  }
+
   return errors;
 }
 

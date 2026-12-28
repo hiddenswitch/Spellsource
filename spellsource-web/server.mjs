@@ -22,6 +22,7 @@ const { default: https } = await import("node:https");
 const { default: next } = await import("next");
 
 const BESPRITED_WS_PATHNAME = "/api/authoring/besprited-ws";
+const GRAPHQL_WS_PATHNAME = "/subscriptions";
 const AGENT_UPSTREAM_URL = (process.env.AUTHORING_AGENT_UPSTREAM_URL || "").trim().replace(/\/+$/, "");
 const AGENT_PROXY_PREFIXES = [
   "/api/authoring/chat",
@@ -33,6 +34,7 @@ const AGENT_PROXY_PREFIXES = [
   "/api/mcp",
 ];
 const HANDLER_SYMBOL = Symbol.for("spellsource.bespritedWsUpgradeHandler");
+const GRAPHQL_WS_SYMBOL = Symbol.for("spellsource.authoringGraphQLWsServer");
 const CUSTOM_DISPATCHER_SYMBOL = Symbol.for("spellsource.customUpgradeDispatcher");
 
 function proxyToAgentUpstream(req, res) {
@@ -112,8 +114,33 @@ async function warmBespritedUpgradeHandler() {
   await initRes.body?.cancel();
 }
 
+async function warmGraphQLSubscriptionsHandler() {
+  const initRes = await fetch(`http://127.0.0.1:${port}/api/graphql?init=1`);
+  await initRes.body?.cancel();
+}
+
 server.on("upgrade", (req, socket, head) => {
   const pathname = (req.url || "").split("?")[0];
+  if (pathname === GRAPHQL_WS_PATHNAME) {
+    void (async () => {
+      try {
+        if (!server[GRAPHQL_WS_SYMBOL]) {
+          await warmGraphQLSubscriptionsHandler();
+        }
+        const wss = server[GRAPHQL_WS_SYMBOL];
+        if (wss && typeof wss.handleUpgrade === "function") {
+          wss.handleUpgrade(req, socket, head, (ws) => {
+            wss.emit("connection", ws, req);
+          });
+        } else {
+          socket.destroy();
+        }
+      } catch {
+        socket.destroy();
+      }
+    })();
+    return;
+  }
   if (pathname === BESPRITED_WS_PATHNAME) {
     void (async () => {
       try {
@@ -146,6 +173,12 @@ try {
   await warmBespritedUpgradeHandler();
 } catch (err) {
   console.warn("[spellsource-web] Warning: could not pre-warm besprited-ws upgrade listener:", err);
+}
+
+try {
+  await warmGraphQLSubscriptionsHandler();
+} catch (err) {
+  console.warn("[spellsource-web] Warning: could not pre-warm GraphQL subscriptions listener:", err);
 }
 
 console.log(`[spellsource-web] Ready on http://${listenHost}:${port} (dev=${dev})`);

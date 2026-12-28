@@ -72,6 +72,18 @@ export let pgAuthoringRole: "website" | "spellsource_authoring_app" = getPgAutho
 export const spellsourceHost = process.env.SPELLSOURCE_HOST || "host.docker.internal";
 export const spellsourcePort = process.env.SPELLSOURCE_PORT || 4000;
 
+export const authoringAgentGraphqlUrl = (process.env.AUTHORING_AGENT_GRAPHQL_URL || "").trim();
+export const authoringAgentWsUrl = (
+  process.env.AUTHORING_AGENT_WS_URL ||
+  (authoringAgentGraphqlUrl
+    ? authoringAgentGraphqlUrl
+        .replace(/^http:\/\//, "ws://")
+        .replace(/^https:\/\//, "wss://")
+        .replace(/\/(?:api\/)?graphql\/?$/, "/subscriptions")
+    : "")
+).trim();
+export const authoringAgentRequired = process.env.AUTHORING_AGENT_REQUIRED === "true";
+
 export const schemaRetryAttempts = parseInt(
   process.env.SPELLSOURCE_SCHEMA_RETRY_ATTEMPTS || "60"
 );
