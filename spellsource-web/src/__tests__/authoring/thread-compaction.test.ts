@@ -5,9 +5,11 @@ import { convertToModelMessages, type UIMessage } from "ai";
 import type { GenerationContextJson } from "../../lib/authoring-types";
 import { savedPartsFromChunks } from "../../lib/authoring-chat-stream";
 import {
+  DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS,
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
+  resolveCompactionMaxActiveTokens,
   stripLeakedBinaryToolOutputs,
 } from "../../server/authoring/thread-compaction";
 import { formatToolResultForModel } from "../../server/authoring/tools";
@@ -292,5 +294,12 @@ describe("Codex / Mastra Observational-Memory Cache-Boundary Thread Compaction",
     expect(nextAfterWhole.compactedThisTurn).toBe(false);
     expect(nextAfterWhole.activeMessages).toHaveLength(1);
     expect(nextAfterWhole.activeMessages[0]?.id).toBe("u4");
+
+    // 9. Compaction threshold defaults to 380k (near 400k context) for frontier models, and scales down for smaller self-hosted models.
+    expect(DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS).toBe(380_000);
+    expect(resolveCompactionMaxActiveTokens(undefined)).toBe(380_000);
+    expect(resolveCompactionMaxActiveTokens(400_000)).toBe(380_000);
+    expect(resolveCompactionMaxActiveTokens(1_000_000)).toBe(380_000);
+    expect(resolveCompactionMaxActiveTokens(131_072)).toBe(Math.floor(131_072 * 0.9));
   });
 });

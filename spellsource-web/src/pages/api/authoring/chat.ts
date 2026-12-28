@@ -2,10 +2,10 @@ import {nameNewConversation} from "../../../server/authoring/chat-title";
 import {expandFollowUps, userMessage, type FollowUp} from "../../../lib/authoring-follow-up";
 import {restoreAuthoringMessages} from "../../../lib/authoring-chat-history";
 import {
-  DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS,
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
+  resolveCompactionMaxActiveTokens,
   stripLeakedBinaryToolOutputs,
 } from "../../../server/authoring/thread-compaction";
 import { AuthoringAgentController } from "../../../server/authoring/agent-controller";
@@ -286,6 +286,7 @@ export default async function authoringChatHandler(
     let turnLoopLaunched = false;
 
     let usage: { inputTokens?: number; outputTokens?: number } | undefined;
+    let lastStepContextTokens = 0;
     const continuedHistory = () => {
       const history = restoreAuthoringMessages([{...currentAssistantRow, partsJson: response.savedParts()}]);
       const previous = expandFollowUps(history).map(message => ({
@@ -306,6 +307,7 @@ export default async function authoringChatHandler(
 
     const startTurn = async (input: UIMessage[], forceCompact = false): Promise<ReadableStream<UIMessageChunk>> => {
       usage = undefined;
+      lastStepContextTokens = 0;
 
       const buildWindowedMessages = async (compact: boolean) => {
         const windowed = await prepareCachePreservingThreadWindow({
@@ -405,6 +407,10 @@ export default async function authoringChatHandler(
           if (forceCompact || input.length < 2 || !isContextLengthOverflowError(streamErr)) return null;
           return buildWindowedMessages(true);
         },
+        onStepUsage: (stepUsage) => {
+          const stepContext = (stepUsage.inputTokens ?? 0) + (stepUsage.outputTokens ?? 0);
+          if (stepContext > 0) lastStepContextTokens = stepContext;
+        },
         messageMetadata: ({ part }) => {
           if (part.type !== "finish") return undefined;
           usage = part.totalUsage;
@@ -468,8 +474,11 @@ export default async function authoringChatHandler(
                 model: model as unknown as Parameters<typeof prepareCachePreservingThreadWindow>[0]["model"],
                 skipAutoCompact: true,
               });
-              const activeTokens = Math.max(turnPrompt, preview.estimatedActiveTokens);
-              if (activeTokens >= DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS && preview.activeMessages.length >= 1) {
+              // Measure single-step context size (last step's input+output tokens), NEVER cumulative
+              // `part.totalUsage.inputTokens` which sums across all tool-calling steps in a turn.
+              const activeTokens = Math.max(lastStepContextTokens, preview.estimatedActiveTokens);
+              const compactionThreshold = resolveCompactionMaxActiveTokens(choice.contextTokens);
+              if (activeTokens >= compactionThreshold && preview.activeMessages.length >= 1) {
                 const compactionId = `compact-${assistantMessageId}`;
                 response.append({
                   type: "data-compaction",

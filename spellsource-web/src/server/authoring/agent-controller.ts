@@ -33,6 +33,8 @@ export interface AuthoringControllerStreamParams {
   tracingOptions?: { metadata?: Record<string, unknown> };
   providerOptions?: Record<string, unknown>;
   messageMetadata?: (args: { part: { type: string; totalUsage?: StreamUsage } }) => Record<string, unknown> | undefined;
+  /** Called after each individual LLM step with that step's single-call token usage (not cumulative across steps). */
+  onStepUsage?: (usage: StreamUsage) => void;
   onMalformedInput?: (error: Error) => Promise<unknown[]>;
   onRetryCompaction?: (err: unknown) => Promise<unknown[] | null>;
 }
@@ -122,6 +124,13 @@ export class AuthoringAgentController {
                   prepareStep: steeringStep(queue, messageId, stepAbort.signal, deliver),
                   maxSteps: remainingSteps,
                   abortSignal: stepAbort.signal,
+                  ...(params.onStepUsage
+                    ? {
+                        onStepFinish: (step: { usage?: StreamUsage }) => {
+                          if (step?.usage) params.onStepUsage?.(step.usage);
+                        },
+                      }
+                    : {}),
                   ...(params.providerOptions ? { providerOptions: params.providerOptions as never } : {}),
                 }
               );

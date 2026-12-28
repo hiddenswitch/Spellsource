@@ -30,7 +30,7 @@ export interface PublicModelDescriptor {
   selfHosted: boolean;
 }
 
-export const FALLBACK_CONTEXT_TOKENS = 128_000;
+export const FALLBACK_CONTEXT_TOKENS = 400_000;
 
 export function buildPromptCacheProviderOptions(
   namespace: "spellsource-authoring" | "spellsource-bulk-recode",
@@ -199,7 +199,7 @@ export function parseAuthoringModelChoices(
         providerId: "openai",
         modelId: defaultModelId,
         apiKeyEnvVar: "OPENAI_API_KEY",
-        contextTokens: 128_000,
+        contextTokens: 400_000,
       },
     ];
   }

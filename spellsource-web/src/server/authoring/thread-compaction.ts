@@ -12,11 +12,32 @@ import { authoringMessageId } from "./message-id";
  * Default high-water token budget for active (uncompacted) messages in an authoring thread
  * before triggering a single Codex / Mastra Observational-Memory compaction step.
  *
- * Below `DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS`, zero historical messages or binary/image parts
- * are modified, preserving 100% byte-identical prefixes for KV prompt caching across turns.
+ * Tuned near a 400k context window (~380k active context tokens) for frontier models so
+ * multi-turn authoring sessions keep full KV-cached context before compacting.
+ * Below the threshold, zero historical messages or binary/image parts are modified,
+ * preserving 100% byte-identical prefixes for KV prompt caching across turns.
  */
-export const DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS = 120_000;
-export const DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS = 40_000;
+export const DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS = 380_000;
+export const DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS = 80_000;
+
+/**
+ * Resolves the post-turn compaction threshold for the active model.
+ * Uses `DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS` (380k) for 400k+ models, and caps at
+ * 90% of `modelContextTokens` (or `modelContextTokens - 20k`, whichever is smaller)
+ * for smaller self-hosted models (e.g. 128k/256k vLLM).
+ */
+export function resolveCompactionMaxActiveTokens(modelContextTokens?: number): number {
+  if (typeof modelContextTokens === "number" && Number.isFinite(modelContextTokens) && modelContextTokens > 0) {
+    if (modelContextTokens >= 400_000) {
+      return DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS;
+    }
+    return Math.min(
+      DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS,
+      Math.max(32_000, Math.floor(modelContextTokens * 0.9))
+    );
+  }
+  return DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS;
+}
 /** Matches OpenAI Codex's `COMPACT_USER_MESSAGE_MAX_TOKENS` (codex-rs/core/src/compact.rs). */
 export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 const ESTIMATED_TOKENS_PER_VISION_IMAGE = 1_500;

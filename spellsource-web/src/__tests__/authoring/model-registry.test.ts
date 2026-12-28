@@ -23,7 +23,7 @@ describe("AuthoringModelRegistry OpenAI default & self-hosted vLLM switching", (
         label: "OpenAI (gpt-4.1)",
         provider: "openai",
         modelId: "gpt-4.1",
-        contextTokens: 128_000,
+        contextTokens: 400_000,
         selfHosted: false,
       },
     ]);
