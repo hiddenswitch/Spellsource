@@ -19,7 +19,7 @@ import {
   authoringSandboxTemplate,
 } from "../authoring/k8s-sandbox-client";
 import { getServerConfig } from "../config";
-import { resolveSpellsourceWebRoot } from "./skills-catalog";
+import { resolveEffectiveSkillsBaseRoot } from "./skills-catalog";
 
 export const MASTRA_CTX_USER_SUB = "spellsource.userSub";
 export const MASTRA_CTX_PROJECT_ID = "spellsource.projectId";
@@ -120,7 +120,7 @@ export function createSpellsourceAuthoringWorkspace(options?: {
 }): Workspace {
   const useKubernetes = options?.forceKubernetes ?? isKubernetesSandboxEnvironment();
   const skillSource = new LocalSkillSource({
-    basePath: resolveSpellsourceWebRoot(),
+    basePath: resolveEffectiveSkillsBaseRoot(),
   });
 
   if (useKubernetes) {

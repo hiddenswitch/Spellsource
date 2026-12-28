@@ -25,8 +25,10 @@ const BESPRITED_WS_PATHNAME = "/api/authoring/besprited-ws";
 const AGENT_UPSTREAM_URL = (process.env.AUTHORING_AGENT_UPSTREAM_URL || "").trim().replace(/\/+$/, "");
 const AGENT_PROXY_PREFIXES = [
   "/api/authoring/chat",
+  "/api/authoring/chat-stream",
   "/api/authoring/stream-resume",
   "/api/authoring/chat-queue",
+  "/api/authoring/bulk-recode",
   "/api/authoring/stop",
   "/api/mcp",
 ];
@@ -36,7 +38,11 @@ const CUSTOM_DISPATCHER_SYMBOL = Symbol.for("spellsource.customUpgradeDispatcher
 function proxyToAgentUpstream(req, res) {
   const targetUrl = new URL(AGENT_UPSTREAM_URL + (req.url || "/"));
   const transport = targetUrl.protocol === "https:" ? https : http;
-  const headers = { ...req.headers, host: targetUrl.host };
+  const headers = {
+    ...req.headers,
+    host: targetUrl.host,
+    ...(req.headers.host ? { "x-forwarded-host": req.headers.host } : {}),
+  };
   const upstreamReq = transport.request(
     {
       protocol: targetUrl.protocol,
@@ -45,12 +51,14 @@ function proxyToAgentUpstream(req, res) {
       path: targetUrl.pathname + targetUrl.search,
       method: req.method,
       headers,
+      timeout: 0,
     },
     (upstreamRes) => {
       res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
       upstreamRes.pipe(res);
     }
   );
+  upstreamReq.setTimeout(0);
   upstreamReq.on("error", (err) => {
     console.error("[spellsource-web] Agent upstream proxy error:", err);
     if (!res.headersSent) {

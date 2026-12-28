@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   computeDirectoryFingerprint,
+  decodeConfigMapSkillRelativePath,
   readAuthoringConfigOverride,
   resolveAuthoringAgentProxyTarget,
   resolveAuthoringSystemPrompt,
@@ -15,6 +16,8 @@ import {
 import {
   listSpellsourceSkillsCatalog,
   readSpellsourceSkillFile,
+  resolveEffectiveSkillsBaseRoot,
+  resolveSpellsourceSkillsDir,
 } from "../../server/mastra/skills-catalog";
 
 describe("Decoupled Mastra runtime hot-reload (ConfigMap / overlay) & WebUI proxy routing", () => {
@@ -133,11 +136,17 @@ describe("Decoupled Mastra runtime hot-reload (ConfigMap / overlay) & WebUI prox
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat", env)).toBe(
       "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat"
     );
+    expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat-stream?threadId=abc", env)).toBe(
+      "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat-stream?threadId=abc"
+    );
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/stream-resume?threadId=abc", env)).toBe(
       "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/stream-resume?threadId=abc"
     );
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat-queue?threadId=abc", env)).toBe(
       "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat-queue?threadId=abc"
+    );
+    expect(resolveAuthoringAgentProxyTarget("/api/authoring/bulk-recode", env)).toBe(
+      "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/bulk-recode"
     );
     expect(resolveAuthoringAgentProxyTarget("/api/mcp", env)).toBe(
       "http://spellsource-authoring-agent.spellsource.svc:3000/api/mcp"
@@ -146,5 +155,42 @@ describe("Decoupled Mastra runtime hot-reload (ConfigMap / overlay) & WebUI prox
     expect(resolveAuthoringAgentProxyTarget("/authoring/project-1", env)).toBeNull();
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/card-image", env)).toBeNull();
     expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat", {})).toBeNull();
+  });
+
+  it("materializes flat Kubernetes ConfigMap __-encoded skill keys while preserving unpatched bundled skills & workflows", () => {
+    expect(decodeConfigMapSkillRelativePath("spellsource-art__SKILL.md")).toBe("spellsource-art/SKILL.md");
+    expect(
+      decodeConfigMapSkillRelativePath("spellsource-art__references__workflows__ideogram-4.6.json")
+    ).toBe("spellsource-art/references/workflows/ideogram-4.6.json");
+    expect(decodeConfigMapSkillRelativePath("spellsource-art__..__secret.txt")).toBeNull();
+    expect(decodeConfigMapSkillRelativePath("../escape.md")).toBeNull();
+
+    const flatMount = path.join(tmpRoot, "flat-configmap");
+    fs.mkdirSync(flatMount, { recursive: true });
+    fs.writeFileSync(
+      path.join(flatMount, "spellsource-art__SKILL.md"),
+      "---\nname: spellsource-art\ndescription: Flat ConfigMap V1\n---\n# Flat Body V1\n"
+    );
+    fs.writeFileSync(
+      path.join(flatMount, "spellsource-art__references__hot-guide.md"),
+      "Live hot-patched reference via flat ConfigMap key"
+    );
+
+    process.env.AUTHORING_SKILLS_DIR = flatMount;
+
+    // Skills catalog and Mastra LocalSkillSource base dir both see the flat ConfigMap overlay
+    expect(readSpellsourceSkillFile("spellsource-art", "SKILL.md")?.content).toContain("Flat Body V1");
+    expect(readSpellsourceSkillFile("spellsource-art", "references/hot-guide.md")?.content).toContain(
+      "Live hot-patched reference"
+    );
+    const effectiveBase = resolveEffectiveSkillsBaseRoot();
+    expect(fs.readFileSync(path.join(effectiveBase, "skills", "spellsource-art", "SKILL.md"), "utf8")).toContain(
+      "Flat Body V1"
+    );
+    // Unpatched bundled workflows & other skills are preserved in the merged skills dir!
+    expect(
+      fs.existsSync(path.join(resolveSpellsourceSkillsDir(), "spellsource-art", "references", "workflows", "krea2-pixel.json"))
+    ).toBe(true);
+    expect(readSpellsourceSkillFile("new-hero-class", "SKILL.md")?.content).toContain("Hero");
   });
 });
