@@ -8,6 +8,12 @@ export type AssistantRenderBlock =
   | { type: "art-batch"; items: ArtworkReplyItem[]; toolCallIds: string[]; key: string }
   | { type: "part"; index: number; part: ThreadAssistantMessagePart; key: string };
 
+function isNonVisualToolResult(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): boolean {
+  const res = part.result as Record<string, unknown> | undefined;
+  const kind = (res?.structured as Record<string, unknown> | undefined)?.kind ?? res?.kind;
+  return kind === "data-artworkConfirmation" || kind === "data-effectProposal";
+}
+
 function isBespritedToolPart(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): boolean {
   if (part.toolName === "edit_aseprite_asset" && !part.isError) return true;
   const res = part.result as Record<string, unknown> | undefined;
@@ -165,7 +171,7 @@ export function groupAssistantRenderBlocks(
 
     if (part.type === "tool-call") {
       const args = part.args as Record<string, unknown> | undefined;
-      if (toolActivity(part.toolName, args)) {
+      if (toolActivity(part.toolName, args) || isNonVisualToolResult(part)) {
         thinkingIndices.push(i);
         continue;
       }

@@ -1037,8 +1037,11 @@ export class SpellsourceToolCore {
 
   private async confirmArtwork(change: ArtworkChange): Promise<SpellsourceToolOutput | undefined> {
     if (!this.ctx.authorizeArtwork || await this.ctx.authorizeArtwork(change)) return;
-    return {summaryText:"No artwork was saved or assigned. If the designer wants this operation, ask one short, specific confirmation question and wait for their next message. Honor a refusal.",
-      structured:{kind:"data-artworkConfirmation", change}};
+    return {
+      summaryText:
+        "STOP: No artwork was saved or assigned because the designer must approve it first. An approval prompt is already shown to the designer. Do NOT retry artwork assignment in this turn—reply now with one short confirmation question and wait for the designer's next message. Honor a refusal.",
+      structured: { kind: "data-artworkConfirmation", change },
+    };
   }
 
   private async resolveMergedProjectGenerationContext(

@@ -1271,6 +1271,32 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     ] as unknown as readonly import("@assistant-ui/react").ThreadAssistantMessagePart[]);
     expect(terminalErrorBlocks.map((b) => b.type)).toEqual(["thinking", "part"]);
 
+    // Adjacent no-user-facing-response tool calls (e.g. data-artworkConfirmation) collapse into one Thinking block
+    const noUiBlocks = groupAssistantRenderBlocks([
+      { type: "reasoning", text: "Confirming assignment details" },
+      {
+        type: "tool-call",
+        toolCallId: "tc-confirm-1",
+        toolName: "upsert_cards",
+        args: { cards: [] },
+        argsText: "{}",
+        result: { kind: "data-artworkConfirmation", change: { kind: "assign" } },
+      },
+      { type: "reasoning", text: "Confirming image assignments" },
+      {
+        type: "tool-call",
+        toolCallId: "tc-confirm-2",
+        toolName: "upsert_cards",
+        args: { cards: [] },
+        argsText: "{}",
+        result: { structured: { kind: "data-artworkConfirmation", change: { kind: "assign" } } },
+      },
+      { type: "reasoning", text: "Waiting for approval" },
+    ] as unknown as readonly import("@assistant-ui/react").ThreadAssistantMessagePart[]);
+    expect(noUiBlocks.map((b) => b.type)).toEqual(["thinking"]);
+    if (noUiBlocks[0].type !== "thinking") throw new Error("expected single thinking block");
+    expect(noUiBlocks[0].indices).toEqual([0, 1, 2, 3, 4]);
+
     // Render single-image variation D1 and verify its badge label "D1" is shown
     const singleBlocks = groupAssistantRenderBlocks([
       {
