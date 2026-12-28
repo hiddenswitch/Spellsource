@@ -262,6 +262,7 @@ type Art {
     cardLayoutJson: String
     statusVisualJson: String
     vfxProgramJson: String
+    skinOverridesJson: String
 }
 
 # ─── Core game entity types ──────────────────────────────────
@@ -577,6 +578,7 @@ type GameState {
     timestamp: BigInt!
     powerHistory: [GameEvent!]
     hasPowerHistory: Boolean!
+    skinOverridesJson: String
 }
 
 type Emote {

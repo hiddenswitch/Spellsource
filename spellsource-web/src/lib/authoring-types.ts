@@ -103,6 +103,7 @@ export interface AuthoringCardDesc {
     particleHierarchyJson?: string;
     statusVisualJson?: string;
     vfxProgramJson?: string;
+    skinOverridesJson?: string;
     sprite?: AuthoringCardSprite;
     cardSprite?: AuthoringCardSprite;
     battlefieldSprite?: AuthoringCardSprite;

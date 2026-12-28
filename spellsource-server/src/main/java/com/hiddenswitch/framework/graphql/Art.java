@@ -24,19 +24,24 @@ public class Art implements java.io.Serializable {
     private String cardLayoutJson;
     private String statusVisualJson;
     private String vfxProgramJson;
+    private String skinOverridesJson;
 
     public Art() {
     }
 
     public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson) {
-        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, null, null, null, null, null);
+        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, null, null, null, null, null, null);
     }
 
     public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson, ArtSprite cardSprite, ArtSprite battlefieldSprite, String cardLayoutJson) {
-        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson, null, null);
+        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson, null, null, null);
     }
 
     public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson, ArtSprite cardSprite, ArtSprite battlefieldSprite, String cardLayoutJson, String statusVisualJson, String vfxProgramJson) {
+        this(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson, statusVisualJson, vfxProgramJson, null);
+    }
+
+    public Art(ArtFont body, ArtColor highlight, ArtPrefab loop, ArtPrefab missile, ArtPrefab onCast, ArtPrefab onHit, ArtColor primary, ArtColor secondary, ArtColor shadow, ArtPrefab spell, ArtSprite sprite, ArtSprite spriteShadow, String statusIcon, String particleHierarchyJson, ArtSprite cardSprite, ArtSprite battlefieldSprite, String cardLayoutJson, String statusVisualJson, String vfxProgramJson, String skinOverridesJson) {
         this.body = body;
         this.highlight = highlight;
         this.loop = loop;
@@ -56,6 +61,7 @@ public class Art implements java.io.Serializable {
         this.cardLayoutJson = cardLayoutJson;
         this.statusVisualJson = statusVisualJson;
         this.vfxProgramJson = vfxProgramJson;
+        this.skinOverridesJson = skinOverridesJson;
     }
 
     public ArtFont getBody() {
@@ -191,6 +197,13 @@ public class Art implements java.io.Serializable {
         this.vfxProgramJson = vfxProgramJson;
     }
 
+    public String getSkinOverridesJson() {
+        return skinOverridesJson;
+    }
+    public void setSkinOverridesJson(String skinOverridesJson) {
+        this.skinOverridesJson = skinOverridesJson;
+    }
+
 
 
     public static Art.Builder builder() {
@@ -218,6 +231,7 @@ public class Art implements java.io.Serializable {
         private String cardLayoutJson;
         private String statusVisualJson;
         private String vfxProgramJson;
+        private String skinOverridesJson;
 
         public Builder() {
         }
@@ -317,9 +331,14 @@ public class Art implements java.io.Serializable {
             return this;
         }
 
+        public Builder setSkinOverridesJson(String skinOverridesJson) {
+            this.skinOverridesJson = skinOverridesJson;
+            return this;
+        }
+
 
         public Art build() {
-            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson, statusVisualJson, vfxProgramJson);
+            return new Art(body, highlight, loop, missile, onCast, onHit, primary, secondary, shadow, spell, sprite, spriteShadow, statusIcon, particleHierarchyJson, cardSprite, battlefieldSprite, cardLayoutJson, statusVisualJson, vfxProgramJson, skinOverridesJson);
         }
 
     }

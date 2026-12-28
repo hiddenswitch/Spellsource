@@ -81,6 +81,7 @@ public class ListCardCatalogue implements CardCatalogue {
 	private final java.util.concurrent.ConcurrentHashMap<DeckFormat, List<Card>> defaultQueryByFormat = new java.util.concurrent.ConcurrentHashMap<>(16);
 	private final java.util.concurrent.ConcurrentHashMap<DeckFormat, List<Card>> uncollectibleQueryByFormat = new java.util.concurrent.ConcurrentHashMap<>(16);
 	private volatile List<Spellsource.Tooltip> cachedKeywordTooltips;
+	private volatile String cachedSkinOverridesJson;
 
 	private record QueryKey(Set<String> formatSets, Spellsource.CardTypeMessage.CardType cardType,
 	                        Spellsource.RarityMessage.Rarity rarity, String heroClass, Attribute tag) {
@@ -313,6 +314,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			defaultQueryByFormat.clear();
 			uncollectibleQueryByFormat.clear();
 			cachedKeywordTooltips = null;
+			cachedSkinOverridesJson = null;
 			cachedBaseClassesForFormat.clear();
 			var res = cards.remove(id);
 			if (res != null) {
@@ -434,6 +436,22 @@ public class ListCardCatalogue implements CardCatalogue {
 			var immutable = List.copyOf(result);
 			cachedKeywordTooltips = immutable;
 			return immutable;
+		} finally {
+			lock.readLock().unlock();
+		}
+	}
+
+	@Override
+	public String getSkinOverridesJson() {
+		var cached = cachedSkinOverridesJson;
+		if (cached != null) {
+			return cached;
+		}
+		lock.readLock().lock();
+		try {
+			var merged = SkinOverrideMerger.mergeFromCatalogueCards(visibleCards.values().stream());
+			cachedSkinOverridesJson = merged;
+			return merged;
 		} finally {
 			lock.readLock().unlock();
 		}
@@ -604,6 +622,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			defaultQueryByFormat.clear();
 			uncollectibleQueryByFormat.clear();
 			cachedKeywordTooltips = null;
+			cachedSkinOverridesJson = null;
 			formatsByName.clear();
 			bannedCardIds.clear();
 			hardRemovalCardIds.clear();
@@ -740,6 +759,7 @@ public class ListCardCatalogue implements CardCatalogue {
 			defaultQueryByFormat.clear();
 			uncollectibleQueryByFormat.clear();
 			cachedKeywordTooltips = null;
+			cachedSkinOverridesJson = null;
 			cachedBaseClassesForFormat.clear();
 			var newCards = new ArrayList<Card>(cardDescs.size());
 			// sort so that this is more consistent

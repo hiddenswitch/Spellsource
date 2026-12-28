@@ -1312,9 +1312,15 @@ export const BattlefieldAuthoring = forwardRef<
         JSON.stringify({action:"upsert_draft_cards", cards:[{cardId:hash, base64ArtPng}]}));
       primed.add(hash);
     }
+    const skinLayers: Array<{ priority: number; id: string; json: string }> = [];
     const cards = Object.entries(liveCards).flatMap(([key, {cardDesc, artHash}]) => {
       const cardId = cardDesc.id || key;
       if (!cardId || cardId === "hidden") return [];
+      if (cardDesc.art?.skinOverridesJson) {
+        const type = String(cardDesc.type ?? "").toUpperCase();
+        const priority = type === "FORMAT" ? 2 : type === "MISC_CONTENT" ? 1 : 3;
+        skinLayers.push({ priority, id: cardId, json: cardDesc.art.skinOverridesJson });
+      }
       const named = cardDesc.art?.sprite?.named;
       const hash = previews.get(key)?.hash ?? contentAddressedArtHash(named ?? artHash);
       const spriteNamed = hash ? "/art/" + hash + ".png" : named || null;
@@ -1327,8 +1333,34 @@ export const BattlefieldAuthoring = forwardRef<
         vfxProgramJson: cardDesc.art?.vfxProgramJson || null,
       }];
     });
-    if (cards.length) instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
-      JSON.stringify({action:"update_match_art", sessionId:matchId, cards}));
+    let mergedSkinOverridesJson: string | null = null;
+    if (skinLayers.length > 0) {
+      skinLayers.sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+      const merged: Record<string, unknown> = {};
+      for (const layer of skinLayers) {
+        try {
+          const parsed = JSON.parse(layer.json) as Record<string, unknown>;
+          for (const section of ["slots", "sprites", "paths"]) {
+            if (parsed[section] && typeof parsed[section] === "object" && !Array.isArray(parsed[section])) {
+              merged[section] = {
+                ...(merged[section] as Record<string, unknown> | undefined),
+                ...(parsed[section] as Record<string, unknown>),
+              };
+            }
+          }
+        } catch {
+          // Ignore malformed draft skin JSON until fixed.
+        }
+      }
+      if (Object.keys(merged).length > 0) mergedSkinOverridesJson = JSON.stringify(merged);
+    }
+    if (cards.length || mergedSkinOverridesJson) instance.SendMessage?.("UnityWebComponentBridge", "ExecuteBridgeCommandJson",
+      JSON.stringify({
+        action: "update_match_art",
+        sessionId: matchId,
+        cards,
+        ...(mergedSkinOverridesJson ? { skinOverridesJson: mergedSkinOverridesJson } : {}),
+      }));
   }, [instance, isLive, liveCards, reviewSprites, primed, matchId, readySeat]);
 
   // Unity signals bridge availability before its GraphQL client has finished

@@ -162,6 +162,7 @@ public final class GraphQLGameBridge {
 						.map(GraphQLGameBridge::toGraphQLEvent)
 						.collect(Collectors.toList()))
 				.setHasPowerHistory(proto.getHasPowerHistory())
+				.setSkinOverridesJson(proto.getSkinOverridesJson().isEmpty() ? null : proto.getSkinOverridesJson())
 				.build();
 	}
 
@@ -332,6 +333,7 @@ public final class GraphQLGameBridge {
 				.setCardLayoutJson(proto.getCardLayoutJson().isEmpty() ? null : proto.getCardLayoutJson())
 				.setStatusVisualJson(proto.getStatusVisualJson().isEmpty() ? null : proto.getStatusVisualJson())
 				.setVfxProgramJson(proto.getVfxProgramJson().isEmpty() ? null : proto.getVfxProgramJson())
+				.setSkinOverridesJson(proto.getSkinOverridesJson().isEmpty() ? null : proto.getSkinOverridesJson())
 				.build();
 	}
 

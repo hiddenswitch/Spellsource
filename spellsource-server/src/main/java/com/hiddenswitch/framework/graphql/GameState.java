@@ -12,11 +12,16 @@ public class GameState implements java.io.Serializable {
     private java.lang.Long timestamp;
     private java.util.List<GameEvent> powerHistory;
     private boolean hasPowerHistory;
+    private String skinOverridesJson;
 
     public GameState() {
     }
 
     public GameState(java.util.List<Entity> entities, boolean isLocalPlayerTurn, int turnNumber, String turnState, java.lang.Long timestamp, java.util.List<GameEvent> powerHistory, boolean hasPowerHistory) {
+        this(entities, isLocalPlayerTurn, turnNumber, turnState, timestamp, powerHistory, hasPowerHistory, null);
+    }
+
+    public GameState(java.util.List<Entity> entities, boolean isLocalPlayerTurn, int turnNumber, String turnState, java.lang.Long timestamp, java.util.List<GameEvent> powerHistory, boolean hasPowerHistory, String skinOverridesJson) {
         this.entities = entities;
         this.isLocalPlayerTurn = isLocalPlayerTurn;
         this.turnNumber = turnNumber;
@@ -24,6 +29,7 @@ public class GameState implements java.io.Serializable {
         this.timestamp = timestamp;
         this.powerHistory = powerHistory;
         this.hasPowerHistory = hasPowerHistory;
+        this.skinOverridesJson = skinOverridesJson;
     }
 
     public java.util.List<Entity> getEntities() {
@@ -75,6 +81,13 @@ public class GameState implements java.io.Serializable {
         this.hasPowerHistory = hasPowerHistory;
     }
 
+    public String getSkinOverridesJson() {
+        return skinOverridesJson;
+    }
+    public void setSkinOverridesJson(String skinOverridesJson) {
+        this.skinOverridesJson = skinOverridesJson;
+    }
+
 
 
     public static GameState.Builder builder() {
@@ -90,6 +103,7 @@ public class GameState implements java.io.Serializable {
         private java.lang.Long timestamp;
         private java.util.List<GameEvent> powerHistory;
         private boolean hasPowerHistory;
+        private String skinOverridesJson;
 
         public Builder() {
         }
@@ -129,9 +143,14 @@ public class GameState implements java.io.Serializable {
             return this;
         }
 
+        public Builder setSkinOverridesJson(String skinOverridesJson) {
+            this.skinOverridesJson = skinOverridesJson;
+            return this;
+        }
+
 
         public GameState build() {
-            return new GameState(entities, isLocalPlayerTurn, turnNumber, turnState, timestamp, powerHistory, hasPowerHistory);
+            return new GameState(entities, isLocalPlayerTurn, turnNumber, turnState, timestamp, powerHistory, hasPowerHistory, skinOverridesJson);
         }
 
     }

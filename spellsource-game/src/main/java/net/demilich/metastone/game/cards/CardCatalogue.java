@@ -49,6 +49,14 @@ public interface CardCatalogue {
 		return result;
 	}
 
+	/**
+	 * Returns the merged {@code art.skinOverridesJson} resolved from {@link CardType#MISC_CONTENT} and
+	 * {@link CardType#FORMAT} cards in this catalogue, or {@code ""} when none are declared.
+	 */
+	default String getSkinOverridesJson() {
+		return SkinOverrideMerger.mergeFromCatalogueCards(stream());
+	}
+
 	String[] DEFAULT_RULE_CARDS = new String[]{
 			"enchantment_constructed_rules",
 			"enchantment_rule_mana",

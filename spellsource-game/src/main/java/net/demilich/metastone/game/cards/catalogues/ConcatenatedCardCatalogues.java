@@ -95,6 +95,20 @@ public final class ConcatenatedCardCatalogues implements CardCatalogue {
 	}
 
 	@Override
+	public String getSkinOverridesJson() {
+		var layers = new ArrayList<String>();
+		// Later catalogues in the list override earlier ones (or reverse? ConcatenatedCardCatalogues
+		// resolves getCardById from first to last, so index 0 is highest priority overlay!).
+		for (int i = cardCatalogues.size() - 1; i >= 0; i--) {
+			var json = cardCatalogues.get(i).getSkinOverridesJson();
+			if (json != null && !json.isBlank()) {
+				layers.add(json);
+			}
+		}
+		return net.demilich.metastone.game.cards.SkinOverrideMerger.mergeJsonLayers(layers);
+	}
+
+	@Override
 	public @NotNull Map<String, Card> getCards() {
 		return cardCatalogues.stream().flatMap(cc -> cc.getCards().entrySet().stream()).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (card, card2) -> card));
 	}

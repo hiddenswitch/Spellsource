@@ -322,6 +322,10 @@ message Art {
     // Optional companion Luau VFX recipe for spell cast/flight/impact/portrait programs
     // while keeping particle_hierarchy_json (14) as a mandatory 1.0 fallback.
     string vfx_program_json = 19;
+    // Declarative JSON overrides replacing board backgrounds, base tiles, icons, frames,
+    // or any built-in sprite/element by semantic slot, sprite name, or hierarchy path.
+    // Typically declared on MISC_CONTENT, FORMAT, or game-rules setup cards.
+    string skin_overrides_json = 20;
 }
 
 // This stores extra human-annotated data for the GameStateValueBehaviour bot
@@ -1016,6 +1020,9 @@ message GameState {
     int32 turnNumber = 5;
     string turnState = 6;
     bool hasPowerHistory = 7;
+    // Merged declarative visual/skin overrides resolved from the active match's FORMAT,
+    // game-rules setup, and MISC_CONTENT cards.
+    string skin_overrides_json = 8;
 }
 
 message GetAccountRequest {

@@ -146,4 +146,49 @@ class MiscContentAndTooltipTests extends TestBase {
 			assertEquals("Fuse -1.", visibleEnch.getRuntimeDescription());
 		});
 	}
+
+	@Test
+	void miscContentAndFormatCardsDriveMergedGameStateSkinOverrides() {
+		var overlay = new ListCardCatalogue();
+
+		var miscTheme = new CardDesc();
+		miscTheme.setId("misc_theme_savannah");
+		miscTheme.setName("Savannah Board Theme");
+		miscTheme.setType(CardType.MISC_CONTENT);
+		miscTheme.setHeroClass(HeroClass.ANY);
+		miscTheme.setRarity(Rarity.FREE);
+		miscTheme.setCollectible(false);
+		miscTheme.setSet("CUSTOM");
+		miscTheme.setArt(Spellsource.Art.newBuilder()
+				.setSkinOverridesJson("{\"slots\":{\"board.background\":\"/art/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png\",\"board.tile\":\"/art/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png\"}}")
+				.build());
+
+		var formatRules = new CardDesc();
+		formatRules.setId("format_savannah_rules");
+		formatRules.setName("Savannah Rules");
+		formatRules.setType(CardType.FORMAT);
+		formatRules.setHeroClass(HeroClass.ANY);
+		formatRules.setRarity(Rarity.FREE);
+		formatRules.setCollectible(false);
+		formatRules.setSet("CUSTOM");
+		formatRules.setSets(new String[]{"CUSTOM"});
+		formatRules.setArt(Spellsource.Art.newBuilder()
+				.setSkinOverridesJson("{\"slots\":{\"board.tile\":\"/art/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.png\",\"mana.available\":\"/art/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.png\"}}")
+				.build());
+
+		overlay.addOrReplaceCard(miscTheme);
+		overlay.addOrReplaceCard(formatRules);
+
+		var combined = new ConcatenatedCardCatalogues(List.of(overlay, ClasspathCardCatalogue.INSTANCE));
+		runGym((context, player, opponent) -> {
+			context.setCardCatalogue(combined);
+			var gs = ModelConversions.getGameState(context, player, opponent).build();
+			var skinJson = gs.getSkinOverridesJson();
+			assertNotNull(skinJson);
+			assertTrue(skinJson.contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "Expected MISC_CONTENT background slot");
+			assertTrue(skinJson.contains("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"), "Expected FORMAT card to override board.tile");
+			assertTrue(skinJson.contains("dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"), "Expected FORMAT card mana.available slot");
+			assertFalse(skinJson.contains("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), "Overridden MISC_CONTENT board.tile should be replaced by FORMAT");
+		});
+	}
 }

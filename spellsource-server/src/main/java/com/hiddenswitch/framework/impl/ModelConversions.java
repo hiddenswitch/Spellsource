@@ -575,13 +575,46 @@ public class ModelConversions {
 		// Sort the entities by ID
 		entities.sort(Comparator.comparingInt(Entity::getId));
 
-		return GameState.newBuilder()
+		var gameStateBuilder = GameState.newBuilder()
 			.setIsLocalPlayerTurn(localPlayerId == workingContext.getActivePlayerId())
 			.addAllEntities(entities)
 			.setTurnNumber(workingContext.getTurn())
 			// Always use millis consistently everywhere
 			.setTimestamp(System.currentTimeMillis())
 			.setTurnState(workingContext.getTurnState().toString());
+		var skinOverrides = resolveMatchSkinOverridesJson(workingContext);
+		if (!skinOverrides.isEmpty()) {
+			gameStateBuilder.setSkinOverridesJson(skinOverrides);
+		}
+		return gameStateBuilder;
+	}
+
+	private static String resolveMatchSkinOverridesJson(GameContext workingContext) {
+		if (workingContext == null || workingContext.getCardCatalogue() == null) {
+			return "";
+		}
+		var catalogue = workingContext.getCardCatalogue();
+		var layers = new ArrayList<String>();
+		var baseSkin = catalogue.getSkinOverridesJson();
+		if (baseSkin != null && !baseSkin.isBlank()) {
+			layers.add(baseSkin);
+		}
+		var format = workingContext.getDeckFormat();
+		if (format != null && format.getRuleCards() != null) {
+			for (var ruleCardId : format.getRuleCards()) {
+				if (ruleCardId == null || ruleCardId.isBlank()) {
+					continue;
+				}
+				var ruleCard = catalogue.getCardById(ruleCardId);
+				if (ruleCard != null && ruleCard.getDesc() != null && ruleCard.getDesc().getArt() != null) {
+					var ruleSkin = ruleCard.getDesc().getArt().getSkinOverridesJson();
+					if (ruleSkin != null && !ruleSkin.isBlank()) {
+						layers.add(ruleSkin);
+					}
+				}
+			}
+		}
+		return layers.isEmpty() ? "" : net.demilich.metastone.game.cards.SkinOverrideMerger.mergeJsonLayers(layers);
 	}
 
 	// Deck replacement and hand transformations can remove a card silently.
