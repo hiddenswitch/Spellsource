@@ -106,9 +106,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
 
   await apolloServer.start();
 
-  if (isProduction) {
-    app.use("/graphql", addGraphiqlHeaders);
-  }
+  app.use("/graphql", addGraphqlCorsHeaders);
   app.use(
     "/graphql",
     express.json({ limit: "10mb" }),
@@ -120,11 +118,32 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
   return apolloServer;
 };
 
-// Just some headers that the special Apollo Server graphiql asked for
-const addGraphiqlHeaders: Handler = (req, res, next) => {
-  res.setHeader("access-control-allow-origin", "https://studio.apollographql.com");
-  res.setHeader("access-control-allow-credentials", "true");
-  res.setHeader("access-control-allow-methods", "POST");
+const ALLOWED_GRAPHQL_ORIGINS = new Set([
+  "https://spellsource.com",
+  "https://www.spellsource.com",
+  "https://playspellsource.com",
+  "https://studio.apollographql.com",
+]);
 
+export const addGraphqlCorsHeaders: Handler = (req, res, next) => {
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+  if (ALLOWED_GRAPHQL_ORIGINS.has(origin)) {
+    res.setHeader("access-control-allow-origin", origin);
+    res.setHeader("vary", "Origin");
+    res.setHeader("access-control-allow-credentials", "true");
+    res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+    res.setHeader(
+      "access-control-allow-headers",
+      "Content-Type, Authorization, traceparent, tracestate, baggage"
+    );
+  } else if (isProduction) {
+    res.setHeader("access-control-allow-origin", "https://studio.apollographql.com");
+    res.setHeader("access-control-allow-credentials", "true");
+    res.setHeader("access-control-allow-methods", "POST");
+  }
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return;
+  }
   next();
 };

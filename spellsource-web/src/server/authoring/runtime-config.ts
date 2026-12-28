@@ -3,14 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const AUTHORING_AGENT_PROXY_PREFIXES = [
-  "/api/graphql",
-  "/api/authoring/chat",
-  "/api/authoring/chat-stream",
-  "/api/authoring/bulk-recode",
-  "/api/mcp",
-] as const;
-
 /**
  * Returns the optional directory mounted from a live-updating Kubernetes ConfigMap or git-sync volume
  * containing modifiable authoring runtime config (`models.json`, `system-prompt.md`).
@@ -223,22 +215,4 @@ export function materializeMergedSkillsBaseDir(
 
   cachedMergedSkills = { key: cacheKey, baseDir };
   return baseDir;
-}
-
-/**
- * When `AUTHORING_AGENT_UPSTREAM_URL` is configured on the WebUI deployment, routes long-running
- * Mastra agent & MCP endpoints to the decoupled agent service so WebUI deploys never interrupt chats.
- */
-export function resolveAuthoringAgentProxyTarget(
-  requestUrl: string | undefined,
-  env: Record<string, string | undefined> = process.env
-): string | null {
-  const upstream = env.AUTHORING_AGENT_UPSTREAM_URL?.trim();
-  if (!upstream || !requestUrl) return null;
-  const pathname = requestUrl.split("?")[0] || "";
-  const matches = AUTHORING_AGENT_PROXY_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(prefix + "/")
-  );
-  if (!matches) return null;
-  return upstream.replace(/\/+$/, "") + requestUrl;
 }

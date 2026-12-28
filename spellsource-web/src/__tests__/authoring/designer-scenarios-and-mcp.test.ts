@@ -333,14 +333,9 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
 
       expect(upsertMcp.isError).toBe(false);
       expect(upsertMcp.structuredContent.status).toBe("COMMITTED");
+      // upsert_cards emits URL-only UI card previews (no inline base64 PNG bloat in LLM/MCP context).
       const imageBlocks = upsertMcp.content.filter((c) => c.type === "image");
-      expect(imageBlocks).toHaveLength(2);
-      for (const img of imageBlocks) {
-        expect(img.mimeType).toBe("image/png");
-        const dims = assertValidPngBuffer(img.data!);
-        expect(dims.width).toBe(408);
-        expect(dims.height).toBe(632);
-      }
+      expect(imageBlocks).toHaveLength(0);
 
       // Verify MCP resources/list and resources/read for both .json and .png
       const resList = await stdio.request<{ resources: Array<{ uri: string; mimeType: string }> }>(
@@ -1495,7 +1490,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       expect(res.errors).toBeUndefined();
       const conv = res.data?.authoringConversation as { activeMessageId: string | null; messagesJson: string };
       return {
-        active: conv.activeMessageId ? { messageId: conv.activeMessageId, finishedToolCallIds: [] } : undefined,
+        active: conv.activeMessageId ? { messageId: conv.activeMessageId, finishedToolCallIds: [] } : null,
         messages: JSON.parse(conv.messagesJson),
       };
     };

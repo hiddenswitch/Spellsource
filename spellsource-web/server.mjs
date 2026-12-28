@@ -18,61 +18,13 @@ if (!dev) {
 }
 
 const { default: http } = await import("node:http");
-const { default: https } = await import("node:https");
 const { default: next } = await import("next");
 
 const BESPRITED_WS_PATHNAME = "/api/authoring/besprited-ws";
 const GRAPHQL_WS_PATHNAME = "/subscriptions";
-const AGENT_UPSTREAM_URL = (process.env.AUTHORING_AGENT_UPSTREAM_URL || "").trim().replace(/\/+$/, "");
-const AGENT_PROXY_PREFIXES = [
-  "/api/graphql",
-  "/api/authoring/chat",
-  "/api/authoring/chat-stream",
-  "/api/authoring/bulk-recode",
-  "/api/mcp",
-];
 const HANDLER_SYMBOL = Symbol.for("spellsource.bespritedWsUpgradeHandler");
 const GRAPHQL_WS_SYMBOL = Symbol.for("spellsource.authoringGraphQLWsServer");
 const CUSTOM_DISPATCHER_SYMBOL = Symbol.for("spellsource.customUpgradeDispatcher");
-
-function proxyToAgentUpstream(req, res) {
-  const targetUrl = new URL(AGENT_UPSTREAM_URL + (req.url || "/"));
-  const transport = targetUrl.protocol === "https:" ? https : http;
-  const headers = {
-    ...req.headers,
-    host: targetUrl.host,
-    ...(req.headers.host ? { "x-forwarded-host": req.headers.host } : {}),
-  };
-  const upstreamReq = transport.request(
-    {
-      protocol: targetUrl.protocol,
-      hostname: targetUrl.hostname,
-      port: targetUrl.port || (targetUrl.protocol === "https:" ? 443 : 80),
-      path: targetUrl.pathname + targetUrl.search,
-      method: req.method,
-      headers,
-      timeout: 0,
-    },
-    (upstreamRes) => {
-      res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
-      upstreamRes.pipe(res);
-    }
-  );
-  upstreamReq.setTimeout(0);
-  upstreamReq.on("error", (err) => {
-    console.error("[spellsource-web] Agent upstream proxy error:", err);
-    if (!res.headersSent) {
-      res.writeHead(502, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "Authoring agent backend unavailable" }));
-    } else {
-      res.end();
-    }
-  });
-  res.on("close", () => {
-    if (!upstreamReq.destroyed && !res.writableEnded) upstreamReq.destroy();
-  });
-  req.pipe(upstreamReq);
-}
 
 const listenHost = process.env.LISTEN_HOST || "0.0.0.0";
 const port = Number(process.env.PORT || 3000);
@@ -92,13 +44,6 @@ if ("didWebSocketSetup" in app) {
 const getUpgradeHandler = typeof app.getUpgradeHandler === "function" ? app.getUpgradeHandler() : null;
 
 const server = http.createServer((req, res) => {
-  if (AGENT_UPSTREAM_URL) {
-    const pathname = (req.url || "").split("?")[0];
-    if (AGENT_PROXY_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
-      proxyToAgentUpstream(req, res);
-      return;
-    }
-  }
   void handle(req, res);
 });
 // Allow long-running authoring SSE streams & multi-step tool turns without Node's 5m request timeout.
@@ -197,13 +142,17 @@ function handleShutdown(signal) {
   server.close(() => {
     httpClosed = true;
   });
+  server.closeIdleConnections?.();
 
   const poll = setInterval(() => {
     const remaining = activeRuns instanceof Set ? activeRuns.size : 0;
-    if (remaining === 0 && httpClosed) {
-      clearInterval(poll);
-      console.log("[spellsource-web] All active chat runs drained; exiting cleanly.");
-      process.exit(0);
+    if (remaining === 0) {
+      server.closeIdleConnections?.();
+      if (httpClosed) {
+        clearInterval(poll);
+        console.log("[spellsource-web] All active chat runs drained; exiting cleanly.");
+        process.exit(0);
+      }
     }
   }, 500);
   poll.unref();

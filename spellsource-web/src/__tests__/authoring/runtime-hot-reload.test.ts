@@ -6,7 +6,6 @@ import {
   computeDirectoryFingerprint,
   decodeConfigMapSkillRelativePath,
   readAuthoringConfigOverride,
-  resolveAuthoringAgentProxyTarget,
   resolveAuthoringSystemPrompt,
 } from "../../server/authoring/runtime-config";
 import {
@@ -129,29 +128,6 @@ describe("Decoupled Mastra runtime hot-reload (ConfigMap / overlay) & WebUI prox
 
     expect(getAuthoringModelRegistry().listPublicModels()[0]?.id).toBe("model-v2");
     expect(resolveAuthoringSystemPrompt("default")).toBe("Prompt V2");
-  });
-
-  it("routes Mastra chat/stream/MCP paths to AUTHORING_AGENT_UPSTREAM_URL while keeping WebUI local", () => {
-    const env = { AUTHORING_AGENT_UPSTREAM_URL: "http://spellsource-authoring-agent.spellsource.svc:3000/" };
-    expect(resolveAuthoringAgentProxyTarget("/api/graphql", env)).toBe(
-      "http://spellsource-authoring-agent.spellsource.svc:3000/api/graphql"
-    );
-    expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat", env)).toBe(
-      "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat"
-    );
-    expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat-stream?threadId=abc", env)).toBe(
-      "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/chat-stream?threadId=abc"
-    );
-    expect(resolveAuthoringAgentProxyTarget("/api/authoring/bulk-recode", env)).toBe(
-      "http://spellsource-authoring-agent.spellsource.svc:3000/api/authoring/bulk-recode"
-    );
-    expect(resolveAuthoringAgentProxyTarget("/api/mcp", env)).toBe(
-      "http://spellsource-authoring-agent.spellsource.svc:3000/api/mcp"
-    );
-    // WebUI pages & non-agent APIs remain local
-    expect(resolveAuthoringAgentProxyTarget("/authoring/project-1", env)).toBeNull();
-    expect(resolveAuthoringAgentProxyTarget("/api/authoring/card-image", env)).toBeNull();
-    expect(resolveAuthoringAgentProxyTarget("/api/authoring/chat", {})).toBeNull();
   });
 
   it("materializes flat Kubernetes ConfigMap __-encoded skill keys while preserving unpatched bundled skills & workflows", () => {
