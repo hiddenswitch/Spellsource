@@ -2957,16 +2957,69 @@ export class SpellsourceToolCore {
       }
     }
 
-    const { mcpResult, relayedOtelSpanCount } = await callSandboxBespritedMcp({
-      userSub: this.ctx.userSub,
-      projectId: this.ctx.projectId,
-      sandboxClient: this.ctx.sandboxClient,
-      toolName: effectiveTool,
-      toolArguments: forwardArgs,
-      workspaceFilePath: workspacePath,
-      seedAsepriteBytes,
-      overwriteSeed,
-    });
+    let mcpResult: Awaited<ReturnType<typeof callSandboxBespritedMcp>>["mcpResult"];
+    let relayedOtelSpanCount = 0;
+    try {
+      const res = await callSandboxBespritedMcp({
+        userSub: this.ctx.userSub,
+        projectId: this.ctx.projectId,
+        sandboxClient: this.ctx.sandboxClient,
+        toolName: effectiveTool,
+        toolArguments: forwardArgs,
+        workspaceFilePath: workspacePath,
+        seedAsepriteBytes,
+        overwriteSeed,
+      });
+      mcpResult = res.mcpResult;
+      relayedOtelSpanCount = res.relayedOtelSpanCount;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        operation === "besprited_review_notes" &&
+        /Target layer or group not found/i.test(msg)
+      ) {
+        mcpResult = {
+          isError: false,
+          structuredContent: {
+            ok: true,
+            hasNotes: false,
+            noteLayerFound: false,
+            message: "No Notes layer exists in this document; no human annotations to review.",
+          },
+          content: [
+            {
+              type: "text",
+              text: "No Notes layer exists in this document; no human annotations to review.",
+            },
+          ],
+        };
+      } else {
+        throw err;
+      }
+    }
+    if (
+      operation === "besprited_review_notes" &&
+      mcpResult.isError &&
+      mcpResult.content?.some(
+        (item) => item.type === "text" && /Target layer or group not found/i.test(item.text ?? "")
+      )
+    ) {
+      mcpResult = {
+        isError: false,
+        structuredContent: {
+          ok: true,
+          hasNotes: false,
+          noteLayerFound: false,
+          message: "No Notes layer exists in this document; no human annotations to review.",
+        },
+        content: [
+          {
+            type: "text",
+            text: "No Notes layer exists in this document; no human annotations to review.",
+          },
+        ],
+      };
+    }
     let reportedFilePath =
       typeof (mcpResult.structuredContent as { filePath?: unknown } | undefined)?.filePath ===
         "string" &&
