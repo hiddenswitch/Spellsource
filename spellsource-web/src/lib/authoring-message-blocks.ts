@@ -24,14 +24,95 @@ function isRunningArtToolPart(part: Extract<ThreadAssistantMessagePart, { type: 
   );
 }
 
+function isInvisiblePart(part: ThreadAssistantMessagePart): boolean {
+  if (part.type === "text") {
+    return !part.text || !part.text.trim();
+  }
+  if (part.type === "data") {
+    return part.name !== "followUp" && part.name !== "compaction";
+  }
+  return false;
+}
+
+function hasSubstantivePartAfter(
+  content: readonly ThreadAssistantMessagePart[],
+  index: number
+): boolean {
+  for (let j = index + 1; j < content.length; j++) {
+    const next = content[j];
+    if (!next) continue;
+    if (next.type === "reasoning" && !next.text?.trim()) continue;
+    if (isInvisiblePart(next)) continue;
+    return true;
+  }
+  return false;
+}
+
+function isSingleBridgeableInterrupt(block: AssistantRenderBlock): boolean {
+  if (block.type === "art-batch") return true;
+  if (block.type !== "part") return false;
+  // Never reorder real prose text or user follow-ups across thinking blocks.
+  return block.part.type === "tool-call";
+}
+
+function coalesceThinkingBlocks(input: AssistantRenderBlock[]): AssistantRenderBlock[] {
+  let blocks = input.slice();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const next: AssistantRenderBlock[] = [];
+    for (let i = 0; i < blocks.length; i++) {
+      const cur = blocks[i];
+      // 1. Merge directly adjacent thinking blocks into one expander.
+      if (cur.type === "thinking" && next.length > 0 && next[next.length - 1].type === "thinking") {
+        const prev = next[next.length - 1] as Extract<AssistantRenderBlock, { type: "thinking" }>;
+        next[next.length - 1] = {
+          type: "thinking",
+          indices: [...prev.indices, ...cur.indices],
+          key: prev.key,
+        };
+        changed = true;
+        continue;
+      }
+
+      // 2. When a single non-text tool/artifact block sits between two thinking blocks
+      // (`thinking -> [single item] -> thinking`), collapse the two thinking blocks together
+      // above the item so the user sees one unified thinking toggle instead of two fragments.
+      if (
+        cur.type === "thinking" &&
+        i + 2 < blocks.length &&
+        isSingleBridgeableInterrupt(blocks[i + 1]) &&
+        blocks[i + 2].type === "thinking"
+      ) {
+        const after = blocks[i + 2] as Extract<AssistantRenderBlock, { type: "thinking" }>;
+        next.push({
+          type: "thinking",
+          indices: [...cur.indices, ...after.indices],
+          key: cur.key,
+        });
+        next.push(blocks[i + 1]);
+        i += 2;
+        changed = true;
+        continue;
+      }
+
+      next.push(cur);
+    }
+    blocks = next;
+  }
+  return blocks;
+}
+
 /**
  * Groups an assistant message's raw parts into clean display blocks:
- * - Collapses all `reasoning` and behind-the-scenes `toolActivity` steps within a
- *   non-text segment into ONE `ThinkingSteps` expander instead of repeating noisy
+ * - Collapses all `reasoning`, behind-the-scenes `toolActivity` steps, and recovered
+ *   intermediate tool errors into ONE `ThinkingSteps` expander instead of repeating noisy
  *   "Thought for 1s" / "Worked for 2s" lines between image batches or Besprited steps.
+ * - Merges adjacent thinking blocks and gracefully collapses thinking blocks separated by
+ *   a single non-text artifact/tool item into one unified expander.
  * - Batches multiple artwork generation calls (e.g. A1..A3 + B1..B2, or D1 + C1)
  *   within the same segment into ONE `ArtworkResults` grid with every reference badge preserved.
- * - Keeps text, follow-ups, errors, cards, matches, and Besprited widgets cleanly ordered.
+ * - Keeps text, follow-ups, terminal errors, cards, matches, and Besprited widgets cleanly ordered.
  */
 export function groupAssistantRenderBlocks(
   content: readonly ThreadAssistantMessagePart[]
@@ -54,8 +135,6 @@ export function groupAssistantRenderBlocks(
       thinkingIndices = [];
     }
     if (artItems.length > 0) {
-      // If all items across the combined batch share one cardKey, keep crisp badge titles;
-      // if multiple distinct cards exist across calls, preserve card disambiguation.
       blocks.push({
         type: "art-batch",
         items: artItems,
@@ -77,7 +156,7 @@ export function groupAssistantRenderBlocks(
 
   for (let i = 0; i < content.length; i++) {
     const part = content[i];
-    if (!part) continue;
+    if (!part || isInvisiblePart(part)) continue;
 
     if (part.type === "reasoning") {
       thinkingIndices.push(i);
@@ -87,6 +166,13 @@ export function groupAssistantRenderBlocks(
     if (part.type === "tool-call") {
       const args = part.args as Record<string, unknown> | undefined;
       if (toolActivity(part.toolName, args)) {
+        thinkingIndices.push(i);
+        continue;
+      }
+
+      // A recovered intermediate tool error (followed by more assistant steps) belongs inside
+      // the collapsed ThinkingSteps accordion rather than shattering it into separate blocks.
+      if (part.isError && hasSubstantivePartAfter(content, i)) {
         thinkingIndices.push(i);
         continue;
       }
@@ -110,7 +196,7 @@ export function groupAssistantRenderBlocks(
         continue;
       }
 
-      // Non-art, non-Besprited visible tool reply (or tool error): flush accumulated segment first
+      // Non-art, non-Besprited visible tool reply (or terminal tool error): flush accumulated segment first
       flushSegment();
       blocks.push({ type: "part", index: i, part, key: `tool-${part.toolCallId}` });
       continue;
@@ -122,5 +208,5 @@ export function groupAssistantRenderBlocks(
   }
 
   flushSegment();
-  return blocks;
+  return coalesceThinkingBlocks(blocks);
 }

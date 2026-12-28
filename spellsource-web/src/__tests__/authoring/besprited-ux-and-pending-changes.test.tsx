@@ -1225,6 +1225,52 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     expect(blocks[0].indices).toEqual([0, 2, 3, 5]);
     expect(blocks[1].items.map((i) => i.title)).toEqual(["A1", "A2", "A3", "B1", "B2"]);
 
+    // Adjacent thinking blocks across invisible parts, recovered errors, and single interrupting tool items collapse cleanly
+    const collapsedBlocks = groupAssistantRenderBlocks([
+      { type: "reasoning", text: "Step 1: inspect" },
+      { type: "text", text: "   " }, // whitespace-only invisible text
+      { type: "data", name: "internalDebug", data: {} }, // non-rendering data part
+      {
+        type: "tool-call",
+        toolCallId: "tc-err-recovered",
+        toolName: "edit_aseprite_asset",
+        args: { operation: "besprited_import_layer" },
+        argsText: "{}",
+        isError: true,
+        result: { error: "Invalid Lua source or params" },
+      },
+      { type: "reasoning", text: "Step 2: retry via direct import" },
+      {
+        type: "tool-call",
+        toolCallId: "tc-card-patch",
+        toolName: "upsert_cards",
+        args: { cards: [] },
+        argsText: "{}",
+        result: { kind: "data-cardPatch", updatedCardKeys: ["soundstage_12"] },
+      },
+      { type: "reasoning", text: "Step 3: verify result" },
+      { type: "text", text: "All set!" },
+    ] as unknown as readonly import("@assistant-ui/react").ThreadAssistantMessagePart[]);
+
+    expect(collapsedBlocks.map((b) => b.type)).toEqual(["thinking", "part", "part"]);
+    if (collapsedBlocks[0].type !== "thinking") throw new Error("expected collapsed thinking");
+    expect(collapsedBlocks[0].indices).toEqual([0, 3, 4, 6]);
+
+    // A terminal unrecovered error stays visible outside the thinking block
+    const terminalErrorBlocks = groupAssistantRenderBlocks([
+      { type: "reasoning", text: "Attempting edit" },
+      {
+        type: "tool-call",
+        toolCallId: "tc-err-terminal",
+        toolName: "edit_aseprite_asset",
+        args: {},
+        argsText: "{}",
+        isError: true,
+        result: { error: "Fatal failure" },
+      },
+    ] as unknown as readonly import("@assistant-ui/react").ThreadAssistantMessagePart[]);
+    expect(terminalErrorBlocks.map((b) => b.type)).toEqual(["thinking", "part"]);
+
     // Render single-image variation D1 and verify its badge label "D1" is shown
     const singleBlocks = groupAssistantRenderBlocks([
       {

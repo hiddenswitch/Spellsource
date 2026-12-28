@@ -120,15 +120,23 @@ function finishedLabel(parts: readonly ThreadAssistantMessagePart[], timings: St
 
 function ToolStep({part, live}: {part: ToolPart; live: boolean}) {
   const activity = toolActivity(part.toolName, part.args as Record<string, unknown> | undefined);
-  if (!activity) return null;
   const running = live && part.result === undefined;
-  const detail = activityDetail(activity, part.args as Record<string, unknown>);
-  const error = part.isError && part.result && typeof part.result === "object" && "error" in part.result
-    ? sanitizeWorkshopErrorText(part.result.error, part.toolName) : undefined;
-  const Icon = error ? FiAlertCircle : icons[activity.icon];
+  const rawError =
+    part.isError
+      ? (part.result && typeof part.result === "object" && "error" in part.result
+          ? (part.result as { error?: unknown }).error
+          : part.result)
+      : undefined;
+  const error = rawError !== undefined ? sanitizeWorkshopErrorText(rawError, part.toolName) : undefined;
+  if (!activity && !part.isError) return null;
+  const detail = activity ? activityDetail(activity, part.args as Record<string, unknown>) : undefined;
+  const label = activity
+    ? (running ? activity.running : activity.done)
+    : part.toolName.replace(/_/g, " ");
+  const Icon = error || part.isError ? FiAlertCircle : icons[activity!.icon];
   return <div className={styles.step} data-tool-call-id={part.toolCallId}>
     <Icon aria-hidden/>
-    <span className={running ? styles.activeStep : undefined}>{running ? activity.running : activity.done}</span>
+    <span className={running ? styles.activeStep : undefined}>{label}</span>
     {detail && <span className={styles.detail} title={detail}>{detail}</span>}
     {error && <span className={styles.error}>{error}</span>}
   </div>;
