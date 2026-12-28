@@ -13,7 +13,7 @@ Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & c
 ## Reference Files (Read On Demand)
 - [references/caption-guide.md](references/caption-guide.md) — Canonical Krea 2 sprite caption grammar (`544×544` default, trained buckets, `t2i` vs `ref+t2i`, real eval examples).
 - [references/comfyui-recipes.md](references/comfyui-recipes.md) — Starter presets (`krea2-pixel`, `krea2-pixel-ref`, `flux3-pixel`, `ideogram-4.6`, `ideogram-4.6-edit`, `ideogram-4`, `moss_image-s16-c1024`, `fibo2-s16-c1024`), LoRA/checkpoint overrides, and custom graph rules.
-- [references/ideogram-4-prompting.md](references/ideogram-4-prompting.md) — Required JSON caption schema when using `ideogram-4`.
+- [references/ideogram-4-prompting.md](references/ideogram-4-prompting.md) — Required minified JSON caption schema when using `ideogram-4.6` (T2I), `ideogram-4.6-edit` (Edit), or `ideogram-4` (write the JSON directly; no ComfyUI magic-prompt LLM node).
 - [references/besprited-drawing.md](references/besprited-drawing.md) — Required before calling `edit_aseprite_asset`: Dinky Diner / Derek Yu `1×1` pixel craft, anti-blob rules, uncolored line-art gate, sel-out, and `besprited_lua` scope.
 - [references/besprited-dimetric.md](references/besprited-dimetric.md) — `1×1` pencil runs and `2:1` dimetric projection rules.
 - [references/backgrounds.md](references/backgrounds.md) — Battlefield background & tile guide (`960×600` / `1088×640` bleed / `32×16` tiles, flat play zone vs raised perimeter framing, value/saturation budget, textures, and `art.skinOverridesJson` assignment).
@@ -22,7 +22,7 @@ Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & c
 
 ## 1. Visual Grounding (Optional)
 - For real-world creatures, props, or Spellsource style references, call `search_reference_art({ query, source: "auto", view })`. Pass any returned `artUrl` into `run_comfy_workflow` via `images: { ref0: "<artUrl>" }`.
-- For non-pixel concept studies or pose/composition edits, run `run_comfy_workflow({ preset: "ideogram-4.6", prompt: "..." })` (or `"ideogram-4.6-edit"` with `images: { source: "..." }`). Never downscale concept art into production pixels; pass its URL into `krea2-pixel-ref` (`ref+t2i`).
+- For non-pixel concept studies or pose/composition edits, read [references/ideogram-4-prompting.md](references/ideogram-4-prompting.md) and pass a bare minified Ideogram 4.6 JSON caption directly to `run_comfy_workflow({ preset: "ideogram-4.6", prompt: "{...}" })` (or `"ideogram-4.6-edit"` with `images: { source: "..." }` and an `{"instruction_caption":{...}}` JSON prompt). Never downscale concept art into production pixels; pass its URL into `krea2-pixel-ref` (`ref+t2i`).
 
 ## 2. Sprite & Concept Generation (`run_comfy_workflow` + `inspect_comfy`)
 - **Preset mode (shortest path)**: Call `run_comfy_workflow` with `preset` (`"krea2-pixel"` for `t2i`, `"krea2-pixel-ref"` for `ref+t2i` with `images: { ref0: ... }`), your full `prompt` written directly per [references/caption-guide.md](references/caption-guide.md), optional `lora` (defaults to `krea2-sprites-s8-vl-mix-latest.safetensors`), `batchSize` (`1..8`), and **`width`/`height` matched to the creature's in-game size bucket** (`192` tiny/token/item, `352` small 1–3 mana minion, `544` standard minion/hero default, `1024` giant/boss) so sprites stay at consistent pixel pitch! Also pass `backgroundSource` (`"border"` or `"none"`), `backgroundHex` (`"#ff00ff"` or `"#aaff00"`), `projection` (`"orthogonal"` or `"iso_2to1"`), and optional `cardKey`.

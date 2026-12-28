@@ -56,12 +56,12 @@ const WORKFLOWS = {
     requiredImages: [] as string[],
   },
   "ideogram-4.6": {
-    about: "Fast concept art directly from your prompt (no slow magic-prompt LLM rewrite).",
+    about: "Fast concept art directly from a bare minified Ideogram 4.6 T2I JSON caption you write per spellsource-art/references/ideogram-4-prompting.md (no slow magic-prompt LLM rewrite).",
     outputs: [{ kind: "concept_art", node: "image", slot: 0 }],
     requiredImages: [] as string[],
   },
   "ideogram-4.6-edit": {
-    about: "Changes one picture directly from your prompt and keeps the rest. Supply the picture as images.source.",
+    about: "Edits one picture directly from a bare minified Ideogram 4.6 instruction_caption JSON you write per spellsource-art/references/ideogram-4-prompting.md. Supply the picture as images.source.",
     outputs: [{ kind: "concept_art", node: "result", slot: 0 }],
     requiredImages: ["source"] as string[],
   },
@@ -81,7 +81,7 @@ export const runComfyDescription =
   "Run ComfyUI generation in either preset mode (pass preset + prompt + optional lora/batchSize/width/height/images/backgroundSource/projection/cardKey) or custom graph mode (pass workflow + outputs). Pixel-art outputs automatically receive variation badges (A1..An); concept-art outputs receive private image URLs. Activate spellsource-art first.";
 export const runComfyInputSchema = z.object({
   preset: z.enum(workflowNames).optional().describe("Starter preset to run without supplying a full workflow graph (e.g. 'krea2-pixel', 'krea2-pixel-ref', 'ideogram-4.6', 'ideogram-4.6-edit', 'ideogram-4', 'flux3-pixel')."),
-  prompt: z.string().trim().min(1).max(2000).optional().describe("Direct prompt text for preset mode (written per spellsource-art/references/caption-guide.md for sprites, or plain language/JSON for concepts)."),
+  prompt: z.string().trim().min(1).max(4000).optional().describe("Direct prompt text for preset mode: write per spellsource-art/references/caption-guide.md for sprites, or a bare minified JSON caption per spellsource-art/references/ideogram-4-prompting.md for ideogram-4.6 / ideogram-4.6-edit / ideogram-4."),
   brief: z.string().trim().min(1).max(400).optional().describe("Short label for what the picture shows (defaults to prompt or preset)."),
   lora: z.string().trim().min(1).max(200).optional().describe("Optional LoRA filename override in preset mode (e.g. 'krea2-sprites-s8-vl-mix-latest.safetensors'). Call inspect_comfy() to list installed LoRAs."),
   batchSize: z.number().int().min(1).max(8).optional().describe("Number of variations to generate in preset mode (1-8, default 1)."),

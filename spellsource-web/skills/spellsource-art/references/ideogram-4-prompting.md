@@ -1,3 +1,41 @@
+# Ideogram 4 & 4.6 prompting guide
+
+## Ideogram 4.6 Direct JSON Prompting (T2I & Edit — Write Directly, No Magic-Prompt Node)
+
+The `ideogram-4.6` and `ideogram-4.6-edit` presets feed your `prompt` string **directly** into `CLIPTextEncode` (the slow local `Ideogram46MagicPrompt` Qwen3-VL rewrite node has been removed). You act as the prompt composer yourself: emit a **single bare minified JSON object** (no markdown fences, no preamble, no `bbox` or coordinates, UTF-8 characters rather than `\uXXXX` escapes, compact `,` and `:` separators).
+
+### 1. Text-to-Image (`preset: "ideogram-4.6"`)
+
+Follow the verbatim Ideogram 4.6 magic-prompt training rules (`MAGIC_PROMPT_T2I_BRIEF` + `MAGIC_PROMPT_T2I_CAPTION`):
+- First mentally expand the concept into medium (`photograph | illustration | 3D render | graphic design`), one-sentence `scene` (setting, atmosphere, mood), `elements` (subjects with key modifiers), exact `text` (only when the scene genuinely has on-image lettering), and prose visual treatment (composition, palette, lighting, materials).
+- Emit a **single bare minified JSON object** with these top-level keys in order (omit `aspect_ratio` in the final JSON sent to `CLIPTextEncode` — output dimensions come from `width`/`height`):
+  ```json
+  {"high_level_description":"...","compositional_deconstruction":{"background":"...","elements":[{"type":"obj","desc":"..."},{"type":"text","text":"...","desc":"..."}]}}
+  ```
+- Optional `style_description` (see Ideogram 4 schema below) may appear between `high_level_description` and `compositional_deconstruction`.
+- **Element key order is strict**: `("type", "text", "desc", "color_palette")`. Omit `"text"` for `"type":"obj"` and omit `"color_palette"` unless steering per-element hex colors (`#RRGGBB` uppercase). **Never emit `"bbox"`.**
+- **`background`** is the scene shell plus atmospheric and ground-surface context; distinct subjects, products, signs, props, and figures live in **`elements`**.
+- **Single subject = single element.** On-object text is its own `"type":"text"` element (keep `"text"` exact; keep all other fields in English). Translate the brief cleanly — don't pad with unrelated objects.
+
+### 2. Image Edit (`preset: "ideogram-4.6-edit"`, `images: { source: "<url>" }`)
+
+Follow the verbatim Ideogram 4.6 edit magic-prompt training instructions (`MAGIC_PROMPT_EDIT`):
+- Given one or more reference images (the first — `images.source` — is the image being edited) and the desired edit, emit a **single bare minified JSON object** wrapping `"instruction_caption"` (omit `"target_canvas"` in the final JSON sent to `CLIPTextEncode` — output size comes from the reference latent):
+  ```json
+  {"instruction_caption":{"high_level_instruction":"...","content_change_instructions":[{"type":"...","desc":"..."}],"content_that_stay_the_same":[{"type":"...","desc":"..."}],"style_change_instructions":[{"type":"...","desc":"..."}],"style_that_stay_the_same":[{"type":"...","desc":"..."}]}}
+  ```
+- **Key order inside `instruction_caption` is strict**:
+  1. `high_level_instruction` (string)
+  2. `content_change_instructions` (list of `{"type":"...","desc":"..."}`)
+  3. `content_that_stay_the_same` (list of `{"type":"...","desc":"..."}`)
+  4. `style_change_instructions` (list of `{"type":"...","desc":"..."}`)
+  5. `style_that_stay_the_same` (list of `{"type":"...","desc":"..."}`)
+- Each list entry contains **only** `("type", "desc")` in that order.
+- **Never emit a bounding box or any coordinate field**; state spatial position in words (e.g. `"in the lower left"`, `"behind the rider's shoulder"`).
+- Describe only the edit requested; state explicitly what content and style stay unchanged so `Ideogram46Snapback` preserves untouched regions.
+
+---
+
 # Ideogram 4 prompting guide
 
 Vendored snapshot from: https://github.com/ideogram-oss/ideogram4/blob/main/docs/prompting.md (commit 990fe1c, 2026-06-30)
