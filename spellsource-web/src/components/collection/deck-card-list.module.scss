@@ -83,9 +83,9 @@
 .toolbar button { display: grid; place-items: center; padding: 4px 6px; color: #bcbcbc; background: transparent; border: 1px solid transparent; border-radius: 5px; }
 .toolbar button[aria-expanded] { margin-inline-end: auto; border-color: #555; }
 .toolbar button[aria-expanded]:hover, .toolbar button[aria-expanded="true"], .toolbar button[aria-pressed="true"], .toolbar button:focus-visible { color: #fff; background: #353535; border-color: #6d6d6d; }
-.grid, .deckGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(220px,100%),1fr)); gap: .75rem; list-style: none; padding: 0; }
+.grid, .deckGrid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(176px,100%),1fr)); gap: .6rem; list-style: none; padding: 0; }
 @media (max-width: 520px) {
-  .grid { grid-template-columns: repeat(auto-fill,minmax(min(156px,100%),1fr)); gap: .5rem; }
+  .grid { grid-template-columns: repeat(auto-fill,minmax(min(148px,100%),1fr)); gap: .45rem; }
 }
 .grid > li { position: relative; }
 .grid > li > span { display: block; text-align: center; font-weight: 600; }

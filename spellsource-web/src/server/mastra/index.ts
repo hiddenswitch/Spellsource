@@ -6,6 +6,12 @@ import type { Workspace } from "@mastra/core/workspace";
 import { Observability } from "@mastra/observability";
 import { OtelBridge } from "@mastra/otel-bridge";
 import { getAuthoringModelRegistry } from "../authoring/model-registry";
+import {
+  computeDirectoryFingerprint,
+  resolveAuthoringConfigDir,
+  resolveAuthoringSkillsOverlayDir,
+  resolveAuthoringSystemPrompt,
+} from "../authoring/runtime-config";
 import { AUTHORING_SYSTEM_PROMPT } from "../authoring/tools";
 import { getServerConfig } from "../config";
 import {
@@ -48,6 +54,13 @@ export interface SpellsourceMastraBundle {
 
 let singletonBundle: SpellsourceMastraBundle | null = null;
 let initPromise: Promise<SpellsourceMastraBundle> | null = null;
+let singletonFingerprint = "";
+
+function computeMastraRuntimeFingerprint(): string {
+  const skillsFp = computeDirectoryFingerprint(resolveAuthoringSkillsOverlayDir());
+  const configFp = computeDirectoryFingerprint(resolveAuthoringConfigDir());
+  return `${skillsFp}\0${configFp}`;
+}
 
 export function createSpellsourceMastraBundle(options?: {
   forceKubernetes?: boolean;
@@ -58,9 +71,9 @@ export function createSpellsourceMastraBundle(options?: {
     id: SPELLSOURCE_AUTHORING_AGENT_ID,
     name: "Spellsource Authoring Architect",
     description:
-      "Headless Mastra authoring agent for Spellsource cards, Hero Classes, Rogue encounters, -cv3 pixel art, 10-FPS spell VFX, sandbox tests, and live WebGL playtesting.",
+      "Headless Mastra authoring agent for Spellsource cards, Hero Classes, Rogue encounters, pixel art, 10-FPS spell VFX, sandbox tests, and live WebGL playtesting.",
     editor: false,
-    instructions: AUTHORING_SYSTEM_PROMPT,
+    instructions: () => resolveAuthoringSystemPrompt(AUTHORING_SYSTEM_PROMPT),
     workspace,
     model: ({ requestContext }) => {
       const injected = requestContext?.get(MASTRA_CTX_MODEL) as
@@ -97,10 +110,12 @@ export function createSpellsourceMastraBundle(options?: {
 }
 
 export async function getSpellsourceMastra(): Promise<SpellsourceMastraBundle> {
-  if (singletonBundle) {
+  const fp = computeMastraRuntimeFingerprint();
+  if (singletonBundle && singletonFingerprint === fp) {
     return singletonBundle;
   }
-  if (!initPromise) {
+  if (!initPromise || singletonFingerprint !== fp) {
+    singletonFingerprint = fp;
     initPromise = (async () => {
       const bundle = createSpellsourceMastraBundle();
       await bundle.workspace.init();
@@ -114,6 +129,7 @@ export async function getSpellsourceMastra(): Promise<SpellsourceMastraBundle> {
 export function resetSpellsourceMastraForTests(): void {
   singletonBundle = null;
   initPromise = null;
+  singletonFingerprint = "";
 }
 
 export * from "./skills-catalog";

@@ -149,7 +149,7 @@ export function HandCardImage({
   card,
   draft,
   imageUrl,
-  maxWidth = 248,
+  maxWidth = 186,
 }: {
   card: AuthoringCardDesc;
   draft?: boolean;

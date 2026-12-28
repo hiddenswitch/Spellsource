@@ -2,6 +2,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
 import { assertServerOnlyBundle, getServerConfig } from "../config";
+import { readAuthoringConfigOverride } from "./runtime-config";
 
 export type AuthoringProviderKind = "openai" | "openai-compatible";
 
@@ -186,7 +187,8 @@ export function parseAuthoringModelChoices(
     );
   }
 
-  const raw = env.AUTHORING_MODELS_JSON?.trim();
+  const fileOverride = readAuthoringConfigOverride("models.json", env);
+  const raw = fileOverride?.content.trim() || env.AUTHORING_MODELS_JSON?.trim();
   if (!raw) {
     const defaultModelId = (env.AUTHORING_OPENAI_MODEL ?? "gpt-6.2-sol").trim() || "gpt-6.2-sol";
     return [
@@ -404,7 +406,8 @@ export function getAuthoringModelRegistry(
   env: Record<string, string | undefined> = process.env
 ): AuthoringModelRegistry {
   const { models } = getServerConfig(env).authoring;
-  const cacheKey = `${models.modelsJson}\0${models.defaultOpenAiModel}`;
+  const fileOverride = readAuthoringConfigOverride("models.json", env);
+  const cacheKey = `${fileOverride?.mtimeMs ?? ""}\0${fileOverride?.content ?? ""}\0${models.modelsJson}\0${models.defaultOpenAiModel}`;
   if (!defaultRegistry || defaultRegistryKey !== cacheKey || env !== process.env) {
     if (env !== process.env) {
       return new AuthoringModelRegistry(env);

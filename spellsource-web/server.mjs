@@ -18,11 +18,53 @@ if (!dev) {
 }
 
 const { default: http } = await import("node:http");
+const { default: https } = await import("node:https");
 const { default: next } = await import("next");
 
 const BESPRITED_WS_PATHNAME = "/api/authoring/besprited-ws";
+const AGENT_UPSTREAM_URL = (process.env.AUTHORING_AGENT_UPSTREAM_URL || "").trim().replace(/\/+$/, "");
+const AGENT_PROXY_PREFIXES = [
+  "/api/authoring/chat",
+  "/api/authoring/stream-resume",
+  "/api/authoring/chat-queue",
+  "/api/authoring/stop",
+  "/api/mcp",
+];
 const HANDLER_SYMBOL = Symbol.for("spellsource.bespritedWsUpgradeHandler");
 const CUSTOM_DISPATCHER_SYMBOL = Symbol.for("spellsource.customUpgradeDispatcher");
+
+function proxyToAgentUpstream(req, res) {
+  const targetUrl = new URL(AGENT_UPSTREAM_URL + (req.url || "/"));
+  const transport = targetUrl.protocol === "https:" ? https : http;
+  const headers = { ...req.headers, host: targetUrl.host };
+  const upstreamReq = transport.request(
+    {
+      protocol: targetUrl.protocol,
+      hostname: targetUrl.hostname,
+      port: targetUrl.port || (targetUrl.protocol === "https:" ? 443 : 80),
+      path: targetUrl.pathname + targetUrl.search,
+      method: req.method,
+      headers,
+    },
+    (upstreamRes) => {
+      res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+      upstreamRes.pipe(res);
+    }
+  );
+  upstreamReq.on("error", (err) => {
+    console.error("[spellsource-web] Agent upstream proxy error:", err);
+    if (!res.headersSent) {
+      res.writeHead(502, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "Authoring agent backend unavailable" }));
+    } else {
+      res.end();
+    }
+  });
+  req.on("close", () => {
+    if (!upstreamReq.destroyed && !res.writableEnded) upstreamReq.destroy();
+  });
+  req.pipe(upstreamReq);
+}
 
 const listenHost = process.env.LISTEN_HOST || "0.0.0.0";
 const port = Number(process.env.PORT || 3000);
@@ -42,6 +84,13 @@ if ("didWebSocketSetup" in app) {
 const getUpgradeHandler = typeof app.getUpgradeHandler === "function" ? app.getUpgradeHandler() : null;
 
 const server = http.createServer((req, res) => {
+  if (AGENT_UPSTREAM_URL) {
+    const pathname = (req.url || "").split("?")[0];
+    if (AGENT_PROXY_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
+      proxyToAgentUpstream(req, res);
+      return;
+    }
+  }
   void handle(req, res);
 });
 // Allow long-running authoring SSE streams & multi-step tool turns without Node's 5m request timeout.
