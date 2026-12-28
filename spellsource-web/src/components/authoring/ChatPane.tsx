@@ -34,7 +34,13 @@ import {
   useAuiState,
   type PendingAttachment,
 } from "@assistant-ui/react";
-import { useSession } from "next-auth/react";
+import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import {
+  AuthoringConversationDocument,
+  AuthoringFollowUpsDocument,
+  EnqueueAuthoringFollowUpDocument,
+  RemoveAuthoringFollowUpDocument,
+} from "../../__generated__/client";
 import { useAISDKChat, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
 import {messageArtifacts} from "../../lib/authoring-artifacts";
@@ -44,7 +50,6 @@ import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import { toolActivity } from "../../lib/authoring-activity";
 import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { activeResponseStorage, chatErrorMessage, stopResponse } from "../../lib/authoring-chat-connection";
-import { executeAuthoringGraphQL } from "../../lib/authoring-graphql-client";
 import { GraphQLAuthoringChatTransport } from "../../lib/authoring-graphql-transport";
 import { ArtworkResults } from "./ArtworkReply";
 import { CompactionProgressView, ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
@@ -437,8 +442,7 @@ interface LoadedConversation {
 }
 
 const SavedConversation: React.FC<ChatPaneProps> = (props) => {
-  const { data: session } = useSession();
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
+  const apolloClient = useApolloClient();
   const [history, setHistory] = useState<LoadedConversation | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -449,29 +453,22 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
     setFailed(false);
     (async () => {
       try {
-        const data = await executeAuthoringGraphQL<{
-          authoringConversation: {
-            threadId: string;
-            activeMessageId: string | null;
-            messagesJson: string;
-          };
-        }>(
-          `query AuthoringConversation($threadId: ID!) {
-            authoringConversation(threadId: $threadId) {
-              threadId
-              activeMessageId
-              messagesJson
-            }
-          }`,
-          { threadId: props.threadId },
-          { signal: controller.signal, accessToken }
-        );
+        const result = await apolloClient.query({
+          query: AuthoringConversationDocument,
+          variables: { threadId: props.threadId },
+          fetchPolicy: "network-only",
+          context: { fetchOptions: { signal: controller.signal } },
+        });
         if (controller.signal.aborted) return;
-        const parsedMessages = JSON.parse(data.authoringConversation.messagesJson) as Parameters<
+        const conv = result.data?.authoringConversation;
+        if (!conv) {
+          throw new Error("Could not load this conversation.");
+        }
+        const parsedMessages = JSON.parse(conv.messagesJson) as Parameters<
           typeof restoreAuthoringMessages
         >[0];
-        const active = data.authoringConversation.activeMessageId
-          ? { messageId: data.authoringConversation.activeMessageId, finishedToolCallIds: [] }
+        const active = conv.activeMessageId
+          ? { messageId: conv.activeMessageId, finishedToolCallIds: [] }
           : undefined;
         setHistory({ messages: restoreAuthoringMessages(parsedMessages ?? []), active });
       } catch (err) {
@@ -486,7 +483,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
       if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
-  }, [props.threadId, attempt]);
+  }, [apolloClient, props.threadId, attempt]);
 
   if (failed) {
     return (
@@ -547,21 +544,19 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
     dimetricView,
   };
 
-  const { data: session } = useSession();
-  const accessTokenRef = useRef<string | undefined>(undefined);
-  accessTokenRef.current = (session?.token?.accessToken as string | undefined) ?? undefined;
+  const apolloClient = useApolloClient();
 
   const [activeResponse] = useState(() => activeResponseStorage(history.active?.messageId));
   const transport = useMemo(
     () =>
       new GraphQLAuthoringChatTransport({
+        client: apolloClient,
         projectId,
         threadId,
         storage: activeResponse,
-        getAccessToken: () => accessTokenRef.current,
         getDimetricView: () => Boolean(requestOptions.current.dimetricView),
       }),
-    [activeResponse, projectId, threadId]
+    [activeResponse, apolloClient, projectId, threadId]
   );
 
   const conversations = useConversationHistory();
@@ -643,41 +638,49 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
   const threadRunning = useAuiState(s => s.thread.isRunning);
   const text = useAuiState(s => s.composer.text);
   const files = useAuiState(s => s.composer.attachments.length);
-  const [pending, setPending] = useState<Array<FollowUp & {messageId: string}>>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const activeId = React.useSyncExternalStore(activeResponse.subscribe!, activeResponse.getStreamId, () => null);
   const running = threadRunning || Boolean(activeId);
-  const { data: session } = useSession();
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
-  const version = useRef(0);
   const attempt = useRef<FollowUp | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const refresh = async () => {
-      const current = version.current;
-      try {
-        const data = await executeAuthoringGraphQL<{
-          authoringFollowUps: { pending: Array<FollowUp & { messageId: string }> };
-        }>(
-          `query AuthoringFollowUps($threadId: ID!) {
-            authoringFollowUps(threadId: $threadId) {
-              pending { id mode text }
-            }
-          }`,
-          { threadId },
-          { signal: controller.signal, accessToken }
-        );
-        if (!controller.signal.aborted && current === version.current && Array.isArray(data.authoringFollowUps?.pending)) {
-          setPending(data.authoringFollowUps.pending);
-        }
-      } catch { /* Keep pending messages visible during a reconnect. */ }
-    };
-    void refresh();
-    const timer = running ? setInterval(refresh, 2000) : undefined;
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [threadId, running]);
+  const { data: followUpsData } = useQuery(AuthoringFollowUpsDocument, {
+    variables: { threadId },
+    fetchPolicy: "cache-and-network",
+    pollInterval: running ? 2000 : 0,
+  });
+
+  const pending: FollowUp[] = useMemo(
+    () =>
+      (followUpsData?.authoringFollowUps?.pending ?? []).map((row) => ({
+        id: row.id,
+        mode: row.mode === "queue" ? "queue" : "steer",
+        text: row.text,
+      })),
+    [followUpsData]
+  );
+
+  const [enqueueFollowUp] = useMutation(EnqueueAuthoringFollowUpDocument, {
+    update(cache, { data }) {
+      if (!data?.enqueueAuthoringFollowUp) return;
+      cache.writeQuery({
+        query: AuthoringFollowUpsDocument,
+        variables: { threadId },
+        data: { authoringFollowUps: data.enqueueAuthoringFollowUp },
+      });
+    },
+  });
+
+  const [removeFollowUp] = useMutation(RemoveAuthoringFollowUpDocument, {
+    update(cache, { data }) {
+      if (!data?.removeAuthoringFollowUp) return;
+      cache.writeQuery({
+        query: AuthoringFollowUpsDocument,
+        variables: { threadId },
+        data: { authoringFollowUps: data.removeAuthoringFollowUp },
+      });
+    },
+  });
 
   async function update(mode: FollowUp["mode"] | "remove" | "restore", row?: FollowUp) {
     if (busy) return;
@@ -691,39 +694,23 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
     setBusy(true);
     setError("");
     try {
-      const nextPending = sending
-        ? (
-            await executeAuthoringGraphQL<{
-              enqueueAuthoringFollowUp: { pending: Array<FollowUp & { messageId: string }> };
-            }>(
-              `mutation EnqueueAuthoringFollowUp($input: EnqueueAuthoringFollowUpInput!) {
-                enqueueAuthoringFollowUp(input: $input) { pending { id mode text } }
-              }`,
-              {
-                input: {
-                  threadId,
-                  id: item.id,
-                  mode: item.mode,
-                  text: item.text,
-                  ...(streamId ? { messageId: streamId } : {}),
-                },
-              },
-              { accessToken }
-            )
-          ).enqueueAuthoringFollowUp.pending
-        : (
-            await executeAuthoringGraphQL<{
-              removeAuthoringFollowUp: { pending: Array<FollowUp & { messageId: string }> };
-            }>(
-              `mutation RemoveAuthoringFollowUp($threadId: ID!, $id: ID!) {
-                removeAuthoringFollowUp(threadId: $threadId, id: $id) { pending { id mode text } }
-              }`,
-              { threadId, id: item.id },
-              { accessToken }
-            )
-          ).removeAuthoringFollowUp.pending;
-      version.current++;
-      setPending(nextPending);
+      if (sending) {
+        await enqueueFollowUp({
+          variables: {
+            input: {
+              threadId,
+              id: item.id,
+              mode: item.mode,
+              text: item.text,
+              ...(streamId ? { messageId: streamId } : {}),
+            },
+          },
+        });
+      } else {
+        await removeFollowUp({
+          variables: { threadId, id: item.id },
+        });
+      }
       const composer = aui.composer();
       if (sending) {
         attempt.current = null;
@@ -751,7 +738,8 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
     }}>
     {pending.length > 0 && <div className={studio.pendingMessages} aria-live="polite">
       {pending.map(item => {
-        const active = running && (item.messageId === activeId || item.messageId === "");
+        const queueActiveId = followUpsData?.authoringFollowUps?.activeMessageId ?? "";
+        const active = running && (!queueActiveId || queueActiveId === activeId);
         return <div key={item.id} data-queue-id={item.id}>
           <strong>{!active ? "Paused" : item.mode === "steer" ? "Steering" : "Queued"}</strong>
           <span title={item.text}>{item.text}</span>
@@ -824,8 +812,7 @@ function SendOrStop({
   activeId: string | null;
   activeResponse: ReturnType<typeof activeResponseStorage>;
 }) {
-  const { data: session } = useSession();
-  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
+  const apolloClient = useApolloClient();
   const aui = useAui();
   const running = useAuiState(state => state.thread.isRunning) || Boolean(activeId);
   const [stopping, setStopping] = useState(false);
@@ -835,7 +822,7 @@ function SendOrStop({
     onClick={async () => {
       setStopping(true);
       // The server ends the stream after it saves the partial answer.
-      if (!(await stopResponse(threadId, accessToken).catch(() => false))) {
+      if (!(await stopResponse(apolloClient, threadId).catch(() => false))) {
         activeResponse.clear();
         aui.thread().cancelRun();
       }

@@ -1,4 +1,6 @@
-schema: ../spellsource-graphql/schema.graphql
+schema:
+  - ../spellsource-graphql/schema.graphql
+  - ../spellsource-graphql/authoring-agent.schema.graphql
 extensions:
   endpoints:
     Default GraphQL Endpoint:

@@ -1,6 +1,9 @@
-import { useSession } from "next-auth/react";
+import { useApolloClient } from "@apollo/client/react";
+import {
+  AuthoringFollowUpsDocument,
+  EnqueueAuthoringFollowUpDocument,
+} from "../../__generated__/client";
 import {actionFailure, reportClientFailure} from "../../lib/workshop-client-error";
-import {executeAuthoringGraphQL} from "../../lib/authoring-graphql-client";
 import {ArtworkFallback} from "./ArtworkFallback";
 import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
 import {
@@ -739,9 +742,9 @@ export function BespritedWorkspaceProvider({
   onSendUserMessage?: (text: string) => void | Promise<void>;
   children: React.ReactNode;
 }) {
-  const { data: session } = useSession();
-  const accessTokenRef = useRef<string | undefined>(undefined);
-  accessTokenRef.current = (session?.token?.accessToken as string | undefined) ?? undefined;
+  const apolloClient = useApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const [slots, setSlots] = useState<RegisteredSlot[]>([]);
   const slotCounterRef = useRef(0);
   const slotOrderMapRef = useRef<Map<string, number>>(new Map());
@@ -873,21 +876,28 @@ export function BespritedWorkspaceProvider({
         const messageText = `Saved edits to ${title} in Besprited (${filePath}).`;
         const streamId = activeResponseRef.current?.getStreamId?.() ?? null;
         if (streamId && threadIdRef.current) {
-          const steered = await executeAuthoringGraphQL(
-            `mutation EnqueueBespritedSteer($input: EnqueueAuthoringFollowUpInput!) {
-              enqueueAuthoringFollowUp(input: $input) { activeMessageId }
-            }`,
-            {
-              input: {
-                threadId: threadIdRef.current,
-                id: crypto.randomUUID(),
-                mode: "steer",
-                messageId: streamId,
-                text: messageText,
+          const targetThreadId = threadIdRef.current;
+          const steered = await apolloClientRef.current
+            .mutate({
+              mutation: EnqueueAuthoringFollowUpDocument,
+              variables: {
+                input: {
+                  threadId: targetThreadId,
+                  id: crypto.randomUUID(),
+                  mode: "steer",
+                  messageId: streamId,
+                  text: messageText,
+                },
               },
-            },
-            { accessToken: accessTokenRef.current }
-          )
+              update(cache, { data }) {
+                if (!data?.enqueueAuthoringFollowUp) return;
+                cache.writeQuery({
+                  query: AuthoringFollowUpsDocument,
+                  variables: { threadId: targetThreadId },
+                  data: { authoringFollowUps: data.enqueueAuthoringFollowUp },
+                });
+              },
+            })
             .then(() => true)
             .catch(() => false);
           if (steered) return;

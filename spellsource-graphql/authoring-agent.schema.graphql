@@ -1,0 +1,76 @@
+type Query {
+  authoringConversation(threadId: ID!): AuthoringConversationState!
+  authoringFollowUps(threadId: ID!): AuthoringFollowUpQueue!
+  authoringAgentStatus: AuthoringAgentStatus!
+}
+
+type AuthoringConversationState {
+  threadId: ID!
+  activeMessageId: ID
+  messagesJson: String!
+}
+
+type AuthoringFollowUpQueue {
+  activeMessageId: ID
+  pending: [AuthoringFollowUp!]!
+}
+
+type AuthoringFollowUp {
+  id: ID!
+  mode: String!
+  text: String!
+}
+
+type AuthoringAgentStatus {
+  activeRuns: Int!
+  draining: Boolean!
+  skillsFingerprint: String!
+  configFingerprint: String!
+  skillNames: [String!]!
+  models: [AuthoringModelInfo!]!
+}
+
+type AuthoringModelInfo {
+  id: ID!
+  label: String!
+  provider: String!
+  modelId: String!
+  contextTokens: Int!
+  selfHosted: Boolean!
+}
+
+type Mutation {
+  sendAuthoringChatMessage(input: SendAuthoringChatMessageInput!): AuthoringChatRunStarted!
+  enqueueAuthoringFollowUp(input: EnqueueAuthoringFollowUpInput!): AuthoringFollowUpQueue!
+  removeAuthoringFollowUp(threadId: ID!, id: ID!): AuthoringFollowUpQueue!
+  stopAuthoringChatRun(threadId: ID!): Boolean!
+}
+
+type AuthoringChatRunStarted {
+  threadId: ID!
+  messageId: ID!
+}
+
+input SendAuthoringChatMessageInput {
+  projectId: ID!
+  threadId: ID
+  dimetricView: Boolean
+  messagesJson: String!
+}
+
+input EnqueueAuthoringFollowUpInput {
+  threadId: ID!
+  id: ID!
+  messageId: ID
+  text: String!
+  mode: String
+}
+
+type Subscription {
+  authoringChatStream(threadId: ID!, messageId: ID!): AuthoringChatChunk!
+}
+
+type AuthoringChatChunk {
+  sequence: Int!
+  chunkJson: String!
+}

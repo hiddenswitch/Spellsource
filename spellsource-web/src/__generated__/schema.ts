@@ -127,6 +127,58 @@ export type AttributeValueTuple = {
   stringValue: Scalars['String']['output'];
 };
 
+export type AuthoringAgentStatus = {
+  __typename?: 'AuthoringAgentStatus';
+  activeRuns: Scalars['Int']['output'];
+  configFingerprint: Scalars['String']['output'];
+  draining: Scalars['Boolean']['output'];
+  models: Array<AuthoringModelInfo>;
+  skillNames: Array<Scalars['String']['output']>;
+  skillsFingerprint: Scalars['String']['output'];
+};
+
+export type AuthoringChatChunk = {
+  __typename?: 'AuthoringChatChunk';
+  chunkJson: Scalars['String']['output'];
+  sequence: Scalars['Int']['output'];
+};
+
+export type AuthoringChatRunStarted = {
+  __typename?: 'AuthoringChatRunStarted';
+  messageId: Scalars['ID']['output'];
+  threadId: Scalars['ID']['output'];
+};
+
+export type AuthoringConversationState = {
+  __typename?: 'AuthoringConversationState';
+  activeMessageId?: Maybe<Scalars['ID']['output']>;
+  messagesJson: Scalars['String']['output'];
+  threadId: Scalars['ID']['output'];
+};
+
+export type AuthoringFollowUp = {
+  __typename?: 'AuthoringFollowUp';
+  id: Scalars['ID']['output'];
+  mode: Scalars['String']['output'];
+  text: Scalars['String']['output'];
+};
+
+export type AuthoringFollowUpQueue = {
+  __typename?: 'AuthoringFollowUpQueue';
+  activeMessageId?: Maybe<Scalars['ID']['output']>;
+  pending: Array<AuthoringFollowUp>;
+};
+
+export type AuthoringModelInfo = {
+  __typename?: 'AuthoringModelInfo';
+  contextTokens: Scalars['Int']['output'];
+  id: Scalars['ID']['output'];
+  label: Scalars['String']['output'];
+  modelId: Scalars['String']['output'];
+  provider: Scalars['String']['output'];
+  selfHosted: Scalars['Boolean']['output'];
+};
+
 /** A filter to be used against BigInt fields. All fields are combined with a logical ‘and.’ */
 export type BigIntFilter = {
   /** Not equal to the specified value, treating null like an ordinary value. */
@@ -340,7 +392,6 @@ export const CardType = {
   Hero: 'HERO',
   HeroPower: 'HERO_POWER',
   Minion: 'MINION',
-  MiscContent: 'MISC_CONTENT',
   RogueChoice: 'ROGUE_CHOICE',
   Spell: 'SPELL',
   Weapon: 'WEAPON'
@@ -1518,6 +1569,14 @@ export type EndRogueRunPayloadRogueRunEdgeArgs = {
   orderBy?: Array<RogueRunsOrderBy>;
 };
 
+export type EnqueueAuthoringFollowUpInput = {
+  id: Scalars['ID']['input'];
+  messageId?: InputMaybe<Scalars['ID']['input']>;
+  mode?: InputMaybe<Scalars['String']['input']>;
+  text: Scalars['String']['input'];
+  threadId: Scalars['ID']['input'];
+};
+
 export type Entity = {
   __typename?: 'Entity';
   armor?: Maybe<Scalars['Int']['output']>;
@@ -2113,6 +2172,7 @@ export type Mutation = {
   draftsChooseHero: DraftState;
   duplicateDeck: DecksGetResponse;
   endRogueRun?: Maybe<EndRogueRunPayload>;
+  enqueueAuthoringFollowUp: AuthoringFollowUpQueue;
   /** matchmaking */
   enqueueMatchmaking: Scalars['Boolean']['output'];
   /** Probe the game engine; a matching PINGPONG message arrives on gameMessages. */
@@ -2124,11 +2184,13 @@ export type Mutation = {
   publishCard?: Maybe<PublishCardPayload>;
   /** cards (editable) */
   putCard: PutCardResult;
+  removeAuthoringFollowUp: AuthoringFollowUpQueue;
   removeFriend: Scalars['Boolean']['output'];
   requestPasswordResetEmail: Scalars['Boolean']['output'];
   reroll: RogueRun;
   saveCard?: Maybe<SaveCardPayload>;
   saveGeneratedArt?: Maybe<SaveGeneratedArtPayload>;
+  sendAuthoringChatMessage: AuthoringChatRunStarted;
   /** friends */
   sendChatMessage: ChatMessage;
   /** Send an emote during a game. */
@@ -2145,6 +2207,7 @@ export type Mutation = {
   startOrModifyDraft: DraftState;
   /** rogue (existing) */
   startRogueRun: RogueRun;
+  stopAuthoringChatRun: Scalars['Boolean']['output'];
   /** Notify the opponent that a local entity is being hovered. */
   touchEntity: Scalars['Boolean']['output'];
   trashCard: RogueRun;
@@ -2314,6 +2377,12 @@ export type MutationEndRogueRunArgs = {
 
 
 /** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationEnqueueAuthoringFollowUpArgs = {
+  input: EnqueueAuthoringFollowUpInput;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationEnqueueMatchmakingArgs = {
   input: MatchmakingEnqueueInput;
 };
@@ -2363,6 +2432,13 @@ export type MutationPutCardArgs = {
 
 
 /** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationRemoveAuthoringFollowUpArgs = {
+  id: Scalars['ID']['input'];
+  threadId: Scalars['ID']['input'];
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationRemoveFriendArgs = {
   friendId: Scalars['String']['input'];
 };
@@ -2383,6 +2459,12 @@ export type MutationSaveCardArgs = {
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationSaveGeneratedArtArgs = {
   input: SaveGeneratedArtInput;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationSendAuthoringChatMessageArgs = {
+  input: SendAuthoringChatMessageInput;
 };
 
 
@@ -2443,6 +2525,12 @@ export type MutationStartOrModifyDraftArgs = {
 export type MutationStartRogueRunArgs = {
   heroClass: Scalars['String']['input'];
   seed?: InputMaybe<Scalars['BigInt']['input']>;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationStopAuthoringChatRunArgs = {
+  threadId: Scalars['ID']['input'];
 };
 
 
@@ -2707,6 +2795,9 @@ export type Query = Node & {
   allRogueChoices?: Maybe<RogueChoicesConnection>;
   /** Reads and enables pagination through a set of `RogueRun`. */
   allRogueRuns?: Maybe<RogueRunsConnection>;
+  authoringAgentStatus: AuthoringAgentStatus;
+  authoringConversation: AuthoringConversationState;
+  authoringFollowUps: AuthoringFollowUpQueue;
   backendVersion: Scalars['String']['output'];
   canSeeDeck?: Maybe<Scalars['Boolean']['output']>;
   /** Reads a single `Card` using its globally unique `ID`. */
@@ -2783,6 +2874,7 @@ export type Query = Node & {
   rogueRunByGame?: Maybe<RogueRun>;
   /** Get a single `RogueRun`. */
   rogueRunById?: Maybe<RogueRun>;
+  rogueStarterDeck: Array<Scalars['String']['output']>;
   steamFriends: Array<Friend>;
   trashCardCost: Scalars['Int']['output'];
   upgradeCardCost: Scalars['Int']['output'];
@@ -2928,6 +3020,18 @@ export type QueryAllRogueRunsArgs = {
 
 
 /** ─── Query ──────────────────────────────────────────────────── */
+export type QueryAuthoringConversationArgs = {
+  threadId: Scalars['ID']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryAuthoringFollowUpsArgs = {
+  threadId: Scalars['ID']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
 export type QueryCanSeeDeckArgs = {
   deck?: InputMaybe<DeckInput>;
   userId?: InputMaybe<Scalars['String']['input']>;
@@ -2975,6 +3079,8 @@ export type QueryCatalogueCardArgs = {
   id: Scalars['String']['input'];
 };
 
+
+/** ─── Query ──────────────────────────────────────────────────── */
 export type QueryChatMessagesArgs = {
   friendId: Scalars['String']['input'];
 };
@@ -3094,6 +3200,12 @@ export type QueryRogueRunByGameArgs = {
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryRogueRunByIdArgs = {
   id: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryRogueStarterDeckArgs = {
+  heroClass: Scalars['String']['input'];
 };
 
 
@@ -3274,6 +3386,7 @@ export type RogueChoicesOrderBy = typeof RogueChoicesOrderBy[keyof typeof RogueC
 /** ─── Rogue types (existing) ────────────────────────────────── */
 export type RogueRun = Node & {
   __typename?: 'RogueRun';
+  bossNames?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   bossesDefeated: Scalars['Int']['output'];
   currentChoice?: Maybe<RogueChoice>;
   deck: Scalars['String']['output'];
@@ -3281,7 +3394,6 @@ export type RogueRun = Node & {
   deckByDeck?: Maybe<Deck>;
   /** Reads a single `Deck` that is related to this `RogueRun`. */
   deckByOpponentDeck?: Maybe<Deck>;
-  bossNames?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   endedAt?: Maybe<Scalars['Datetime']['output']>;
   game?: Maybe<Scalars['BigInt']['output']>;
   gold: Scalars['Int']['output'];
@@ -3356,6 +3468,8 @@ export type RogueRunCondition = {
 export type RogueRunFilter = {
   /** Checks for all expressions in this list. */
   and?: InputMaybe<Array<RogueRunFilter>>;
+  /** Filter by the object’s `bossNames` field. */
+  bossNames?: InputMaybe<StringListFilter>;
   /** Filter by the object’s `bossesDefeated` field. */
   bossesDefeated?: InputMaybe<IntFilter>;
   /** Filter by the object’s `deck` field. */
@@ -3363,8 +3477,6 @@ export type RogueRunFilter = {
   /** Filter by the object’s `deckByDeck` relation. */
   deckByDeck?: InputMaybe<DeckFilter>;
   /** Filter by the object’s `deckByOpponentDeck` relation. */
-  /** Filter by the object’s `bossNames` field. */
-  bossNames?: InputMaybe<StringListFilter>;
   deckByOpponentDeck?: InputMaybe<DeckFilter>;
   /** A related `deckByOpponentDeck` exists. */
   deckByOpponentDeckExists?: InputMaybe<Scalars['Boolean']['input']>;
@@ -3569,6 +3681,13 @@ export type SaveGeneratedArtPayload = {
   query?: Maybe<Query>;
 };
 
+export type SendAuthoringChatMessageInput = {
+  dimetricView?: InputMaybe<Scalars['Boolean']['input']>;
+  messagesJson: Scalars['String']['input'];
+  projectId: Scalars['ID']['input'];
+  threadId?: InputMaybe<Scalars['ID']['input']>;
+};
+
 /**
  * A message from the server during a game. The messageType field indicates which
  * fields are populated. Clients should switch on messageType to process the message.
@@ -3757,6 +3876,7 @@ export type StringListFilter = {
 /** ─── Subscription ───────────────────────────────────────────── */
 export type Subscription = {
   __typename?: 'Subscription';
+  authoringChatStream: AuthoringChatChunk;
   /** Emits when an editable card is added, changed, or removed. */
   chatMessageReceived: ChatMessage;
   editableCardUpdated: EditableCard;
@@ -3774,6 +3894,13 @@ export type Subscription = {
   inviteUpdated: Invite;
   /** Emits when the current user is matched into a game. */
   matchFound: MatchFound;
+};
+
+
+/** ─── Subscription ───────────────────────────────────────────── */
+export type SubscriptionAuthoringChatStreamArgs = {
+  messageId: Scalars['ID']['input'];
+  threadId: Scalars['ID']['input'];
 };
 
 
@@ -4153,6 +4280,13 @@ export type ResolversTypes = {
   ArtSprite: ResolverTypeWrapper<Partial<ArtSprite>>;
   AttributeValueInput: ResolverTypeWrapper<Partial<AttributeValueInput>>;
   AttributeValueTuple: ResolverTypeWrapper<Partial<AttributeValueTuple>>;
+  AuthoringAgentStatus: ResolverTypeWrapper<Partial<AuthoringAgentStatus>>;
+  AuthoringChatChunk: ResolverTypeWrapper<Partial<AuthoringChatChunk>>;
+  AuthoringChatRunStarted: ResolverTypeWrapper<Partial<AuthoringChatRunStarted>>;
+  AuthoringConversationState: ResolverTypeWrapper<Partial<AuthoringConversationState>>;
+  AuthoringFollowUp: ResolverTypeWrapper<Partial<AuthoringFollowUp>>;
+  AuthoringFollowUpQueue: ResolverTypeWrapper<Partial<AuthoringFollowUpQueue>>;
+  AuthoringModelInfo: ResolverTypeWrapper<Partial<AuthoringModelInfo>>;
   BigInt: ResolverTypeWrapper<Partial<Scalars['BigInt']['output']>>;
   BigIntFilter: ResolverTypeWrapper<Partial<BigIntFilter>>;
   Boolean: ResolverTypeWrapper<Partial<Scalars['Boolean']['output']>>;
@@ -4245,6 +4379,7 @@ export type ResolversTypes = {
   EmoteType: ResolverTypeWrapper<Partial<EmoteType>>;
   EndRogueRunInput: ResolverTypeWrapper<Partial<EndRogueRunInput>>;
   EndRogueRunPayload: ResolverTypeWrapper<Partial<Omit<EndRogueRunPayload, 'query'> & { query?: Maybe<ResolversTypes['Query']> }>>;
+  EnqueueAuthoringFollowUpInput: ResolverTypeWrapper<Partial<EnqueueAuthoringFollowUpInput>>;
   Entity: ResolverTypeWrapper<Partial<Entity>>;
   EntityLocation: ResolverTypeWrapper<Partial<EntityLocation>>;
   EntityType: ResolverTypeWrapper<Partial<EntityType>>;
@@ -4329,6 +4464,7 @@ export type ResolversTypes = {
   SaveCardPayload: ResolverTypeWrapper<Partial<Omit<SaveCardPayload, 'query'> & { query?: Maybe<ResolversTypes['Query']> }>>;
   SaveGeneratedArtInput: ResolverTypeWrapper<Partial<SaveGeneratedArtInput>>;
   SaveGeneratedArtPayload: ResolverTypeWrapper<Partial<Omit<SaveGeneratedArtPayload, 'query'> & { query?: Maybe<ResolversTypes['Query']> }>>;
+  SendAuthoringChatMessageInput: ResolverTypeWrapper<Partial<SendAuthoringChatMessageInput>>;
   ServerGameMessage: ResolverTypeWrapper<Partial<ServerGameMessage>>;
   SetCardsInDeckInput: ResolverTypeWrapper<Partial<SetCardsInDeckInput>>;
   SetCardsInDeckPayload: ResolverTypeWrapper<Partial<Omit<SetCardsInDeckPayload, 'query'> & { query?: Maybe<ResolversTypes['Query']> }>>;
@@ -4372,6 +4508,13 @@ export type ResolversParentTypes = {
   ArtSprite: Partial<ArtSprite>;
   AttributeValueInput: Partial<AttributeValueInput>;
   AttributeValueTuple: Partial<AttributeValueTuple>;
+  AuthoringAgentStatus: Partial<AuthoringAgentStatus>;
+  AuthoringChatChunk: Partial<AuthoringChatChunk>;
+  AuthoringChatRunStarted: Partial<AuthoringChatRunStarted>;
+  AuthoringConversationState: Partial<AuthoringConversationState>;
+  AuthoringFollowUp: Partial<AuthoringFollowUp>;
+  AuthoringFollowUpQueue: Partial<AuthoringFollowUpQueue>;
+  AuthoringModelInfo: Partial<AuthoringModelInfo>;
   BigInt: Partial<Scalars['BigInt']['output']>;
   BigIntFilter: Partial<BigIntFilter>;
   Boolean: Partial<Scalars['Boolean']['output']>;
@@ -4453,6 +4596,7 @@ export type ResolversParentTypes = {
   Emote: Partial<Emote>;
   EndRogueRunInput: Partial<EndRogueRunInput>;
   EndRogueRunPayload: Partial<Omit<EndRogueRunPayload, 'query'> & { query?: Maybe<ResolversParentTypes['Query']> }>;
+  EnqueueAuthoringFollowUpInput: Partial<EnqueueAuthoringFollowUpInput>;
   Entity: Partial<Entity>;
   EntityLocation: Partial<EntityLocation>;
   Float: Partial<Scalars['Float']['output']>;
@@ -4523,6 +4667,7 @@ export type ResolversParentTypes = {
   SaveCardPayload: Partial<Omit<SaveCardPayload, 'query'> & { query?: Maybe<ResolversParentTypes['Query']> }>;
   SaveGeneratedArtInput: Partial<SaveGeneratedArtInput>;
   SaveGeneratedArtPayload: Partial<Omit<SaveGeneratedArtPayload, 'query'> & { query?: Maybe<ResolversParentTypes['Query']> }>;
+  SendAuthoringChatMessageInput: Partial<SendAuthoringChatMessageInput>;
   ServerGameMessage: Partial<ServerGameMessage>;
   SetCardsInDeckInput: Partial<SetCardsInDeckInput>;
   SetCardsInDeckPayload: Partial<Omit<SetCardsInDeckPayload, 'query'> & { query?: Maybe<ResolversParentTypes['Query']> }>;
@@ -4579,6 +4724,7 @@ export type ArtResolvers<ContextType = any, ParentType extends ResolversParentTy
   missile?: Resolver<Maybe<ResolversTypes['ArtPrefab']>, ParentType, ContextType>;
   onCast?: Resolver<Maybe<ResolversTypes['ArtPrefab']>, ParentType, ContextType>;
   onHit?: Resolver<Maybe<ResolversTypes['ArtPrefab']>, ParentType, ContextType>;
+  particleHierarchyJson?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   primary?: Resolver<Maybe<ResolversTypes['ArtColor']>, ParentType, ContextType>;
   secondary?: Resolver<Maybe<ResolversTypes['ArtColor']>, ParentType, ContextType>;
   shadow?: Resolver<Maybe<ResolversTypes['ArtColor']>, ParentType, ContextType>;
@@ -4609,6 +4755,51 @@ export type ArtSpriteResolvers<ContextType = any, ParentType extends ResolversPa
 export type AttributeValueTupleResolvers<ContextType = any, ParentType extends ResolversParentTypes['AttributeValueTuple'] = ResolversParentTypes['AttributeValueTuple']> = {
   attribute?: Resolver<ResolversTypes['PlayerEntityAttribute'], ParentType, ContextType>;
   stringValue?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringAgentStatusResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringAgentStatus'] = ResolversParentTypes['AuthoringAgentStatus']> = {
+  activeRuns?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  configFingerprint?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  draining?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  models?: Resolver<Array<ResolversTypes['AuthoringModelInfo']>, ParentType, ContextType>;
+  skillNames?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType>;
+  skillsFingerprint?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringChatChunkResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringChatChunk'] = ResolversParentTypes['AuthoringChatChunk']> = {
+  chunkJson?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  sequence?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+};
+
+export type AuthoringChatRunStartedResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringChatRunStarted'] = ResolversParentTypes['AuthoringChatRunStarted']> = {
+  messageId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  threadId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
+export type AuthoringConversationStateResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringConversationState'] = ResolversParentTypes['AuthoringConversationState']> = {
+  activeMessageId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  messagesJson?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  threadId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
+export type AuthoringFollowUpResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringFollowUp'] = ResolversParentTypes['AuthoringFollowUp']> = {
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  mode?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  text?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringFollowUpQueueResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringFollowUpQueue'] = ResolversParentTypes['AuthoringFollowUpQueue']> = {
+  activeMessageId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  pending?: Resolver<Array<ResolversTypes['AuthoringFollowUp']>, ParentType, ContextType>;
+};
+
+export type AuthoringModelInfoResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringModelInfo'] = ResolversParentTypes['AuthoringModelInfo']> = {
+  contextTokens?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  label?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  modelId?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  provider?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  selfHosted?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
 };
 
 export interface BigIntScalarConfig extends GraphQLScalarTypeConfig<ResolversTypes['BigInt'], any> {
@@ -5191,6 +5382,7 @@ export type MutationResolvers<ContextType = any, ParentType extends ResolversPar
   draftsChooseHero?: Resolver<ResolversTypes['DraftState'], ParentType, ContextType, RequireFields<MutationDraftsChooseHeroArgs, 'heroIndex'>>;
   duplicateDeck?: Resolver<ResolversTypes['DecksGetResponse'], ParentType, ContextType, RequireFields<MutationDuplicateDeckArgs, 'deckId'>>;
   endRogueRun?: Resolver<Maybe<ResolversTypes['EndRogueRunPayload']>, ParentType, ContextType, RequireFields<MutationEndRogueRunArgs, 'input'>>;
+  enqueueAuthoringFollowUp?: Resolver<ResolversTypes['AuthoringFollowUpQueue'], ParentType, ContextType, RequireFields<MutationEnqueueAuthoringFollowUpArgs, 'input'>>;
   enqueueMatchmaking?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationEnqueueMatchmakingArgs, 'input'>>;
   gameHeartbeat?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationGameHeartbeatArgs, 'nonce'>>;
   getClasses?: Resolver<Maybe<ResolversTypes['GetClassesPayload']>, ParentType, ContextType, RequireFields<MutationGetClassesArgs, 'input'>>;
@@ -5199,11 +5391,13 @@ export type MutationResolvers<ContextType = any, ParentType extends ResolversPar
   makeRogueChoice?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationMakeRogueChoiceArgs, 'choiceId' | 'choices'>>;
   publishCard?: Resolver<Maybe<ResolversTypes['PublishCardPayload']>, ParentType, ContextType, RequireFields<MutationPublishCardArgs, 'input'>>;
   putCard?: Resolver<ResolversTypes['PutCardResult'], ParentType, ContextType, RequireFields<MutationPutCardArgs, 'input'>>;
+  removeAuthoringFollowUp?: Resolver<ResolversTypes['AuthoringFollowUpQueue'], ParentType, ContextType, RequireFields<MutationRemoveAuthoringFollowUpArgs, 'id' | 'threadId'>>;
   removeFriend?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationRemoveFriendArgs, 'friendId'>>;
   requestPasswordResetEmail?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   reroll?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationRerollArgs, 'choiceId'>>;
   saveCard?: Resolver<Maybe<ResolversTypes['SaveCardPayload']>, ParentType, ContextType, RequireFields<MutationSaveCardArgs, 'input'>>;
   saveGeneratedArt?: Resolver<Maybe<ResolversTypes['SaveGeneratedArtPayload']>, ParentType, ContextType, RequireFields<MutationSaveGeneratedArtArgs, 'input'>>;
+  sendAuthoringChatMessage?: Resolver<ResolversTypes['AuthoringChatRunStarted'], ParentType, ContextType, RequireFields<MutationSendAuthoringChatMessageArgs, 'input'>>;
   sendChatMessage?: Resolver<ResolversTypes['ChatMessage'], ParentType, ContextType, RequireFields<MutationSendChatMessageArgs, 'clientMessageId' | 'friendId' | 'message'>>;
   sendEmote?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationSendEmoteArgs, 'entityId' | 'message'>>;
   sendGameAction?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationSendGameActionArgs, 'actionIndex' | 'repliesTo'>>;
@@ -5213,6 +5407,7 @@ export type MutationResolvers<ContextType = any, ParentType extends ResolversPar
   skipBoss?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationSkipBossArgs, 'rogueId'>>;
   startOrModifyDraft?: Resolver<ResolversTypes['DraftState'], ParentType, ContextType, RequireFields<MutationStartOrModifyDraftArgs, 'input'>>;
   startRogueRun?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationStartRogueRunArgs, 'heroClass'>>;
+  stopAuthoringChatRun?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationStopAuthoringChatRunArgs, 'threadId'>>;
   touchEntity?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationTouchEntityArgs, 'entityId'>>;
   trashCard?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationTrashCardArgs, 'cardId' | 'rogueId'>>;
   untouchEntity?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationUntouchEntityArgs, 'entityId'>>;
@@ -5288,6 +5483,9 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   allPublishedCards?: Resolver<Maybe<ResolversTypes['PublishedCardsConnection']>, ParentType, ContextType, RequireFields<QueryAllPublishedCardsArgs, 'orderBy'>>;
   allRogueChoices?: Resolver<Maybe<ResolversTypes['RogueChoicesConnection']>, ParentType, ContextType, RequireFields<QueryAllRogueChoicesArgs, 'orderBy'>>;
   allRogueRuns?: Resolver<Maybe<ResolversTypes['RogueRunsConnection']>, ParentType, ContextType, RequireFields<QueryAllRogueRunsArgs, 'orderBy'>>;
+  authoringAgentStatus?: Resolver<ResolversTypes['AuthoringAgentStatus'], ParentType, ContextType>;
+  authoringConversation?: Resolver<ResolversTypes['AuthoringConversationState'], ParentType, ContextType, RequireFields<QueryAuthoringConversationArgs, 'threadId'>>;
+  authoringFollowUps?: Resolver<ResolversTypes['AuthoringFollowUpQueue'], ParentType, ContextType, RequireFields<QueryAuthoringFollowUpsArgs, 'threadId'>>;
   backendVersion?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   canSeeDeck?: Resolver<Maybe<ResolversTypes['Boolean']>, ParentType, ContextType, Partial<QueryCanSeeDeckArgs>>;
   card?: Resolver<Maybe<ResolversTypes['Card']>, ParentType, ContextType, RequireFields<QueryCardArgs, 'nodeId'>>;
@@ -5333,6 +5531,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   rogueRunByDeck?: Resolver<Maybe<ResolversTypes['RogueRun']>, ParentType, ContextType, RequireFields<QueryRogueRunByDeckArgs, 'deck'>>;
   rogueRunByGame?: Resolver<Maybe<ResolversTypes['RogueRun']>, ParentType, ContextType, RequireFields<QueryRogueRunByGameArgs, 'game'>>;
   rogueRunById?: Resolver<Maybe<ResolversTypes['RogueRun']>, ParentType, ContextType, RequireFields<QueryRogueRunByIdArgs, 'id'>>;
+  rogueStarterDeck?: Resolver<Array<ResolversTypes['String']>, ParentType, ContextType, RequireFields<QueryRogueStarterDeckArgs, 'heroClass'>>;
   steamFriends?: Resolver<Array<ResolversTypes['Friend']>, ParentType, ContextType>;
   trashCardCost?: Resolver<ResolversTypes['Int'], ParentType, ContextType, RequireFields<QueryTrashCardCostArgs, 'cardId' | 'rogueId'>>;
   upgradeCardCost?: Resolver<ResolversTypes['Int'], ParentType, ContextType, RequireFields<QueryUpgradeCardCostArgs, 'cardId' | 'rogueId'>>;
@@ -5366,6 +5565,7 @@ export type RogueChoicesEdgeResolvers<ContextType = any, ParentType extends Reso
 };
 
 export type RogueRunResolvers<ContextType = any, ParentType extends ResolversParentTypes['RogueRun'] = ResolversParentTypes['RogueRun']> = {
+  bossNames?: Resolver<Maybe<Array<Maybe<ResolversTypes['String']>>>, ParentType, ContextType>;
   bossesDefeated?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   currentChoice?: Resolver<Maybe<ResolversTypes['RogueChoice']>, ParentType, ContextType>;
   deck?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
@@ -5374,7 +5574,6 @@ export type RogueRunResolvers<ContextType = any, ParentType extends ResolversPar
   endedAt?: Resolver<Maybe<ResolversTypes['Datetime']>, ParentType, ContextType>;
   game?: Resolver<Maybe<ResolversTypes['BigInt']>, ParentType, ContextType>;
   gold?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
-  bossNames?: Resolver<Maybe<Array<Maybe<ResolversTypes['String']>>>, ParentType, ContextType>;
   heroClass?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   id?: Resolver<ResolversTypes['BigInt'], ParentType, ContextType>;
   lives?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
@@ -5448,6 +5647,7 @@ export type SpellActionResolvers<ContextType = any, ParentType extends Resolvers
 };
 
 export type SubscriptionResolvers<ContextType = any, ParentType extends ResolversParentTypes['Subscription'] = ResolversParentTypes['Subscription']> = {
+  authoringChatStream?: SubscriptionResolver<ResolversTypes['AuthoringChatChunk'], "authoringChatStream", ParentType, ContextType, RequireFields<SubscriptionAuthoringChatStreamArgs, 'messageId' | 'threadId'>>;
   chatMessageReceived?: SubscriptionResolver<ResolversTypes['ChatMessage'], "chatMessageReceived", ParentType, ContextType>;
   editableCardUpdated?: SubscriptionResolver<ResolversTypes['EditableCard'], "editableCardUpdated", ParentType, ContextType>;
   friendUpdated?: SubscriptionResolver<ResolversTypes['Friend'], "friendUpdated", ParentType, ContextType>;
@@ -5528,6 +5728,13 @@ export type Resolvers<ContextType = any> = {
   ArtPrefab?: ArtPrefabResolvers<ContextType>;
   ArtSprite?: ArtSpriteResolvers<ContextType>;
   AttributeValueTuple?: AttributeValueTupleResolvers<ContextType>;
+  AuthoringAgentStatus?: AuthoringAgentStatusResolvers<ContextType>;
+  AuthoringChatChunk?: AuthoringChatChunkResolvers<ContextType>;
+  AuthoringChatRunStarted?: AuthoringChatRunStartedResolvers<ContextType>;
+  AuthoringConversationState?: AuthoringConversationStateResolvers<ContextType>;
+  AuthoringFollowUp?: AuthoringFollowUpResolvers<ContextType>;
+  AuthoringFollowUpQueue?: AuthoringFollowUpQueueResolvers<ContextType>;
+  AuthoringModelInfo?: AuthoringModelInfoResolvers<ContextType>;
   BigInt?: GraphQLScalarType;
   Card?: CardResolvers<ContextType>;
   CardEvent?: CardEventResolvers<ContextType>;

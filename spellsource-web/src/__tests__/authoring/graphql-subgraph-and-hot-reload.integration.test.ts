@@ -6,10 +6,18 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { printSchema } from "graphql";
 import { createClient } from "graphql-ws";
 import WebSocket from "ws";
 import type { UIMessage, UIMessageChunk } from "ai";
-import { activeResponseStorage } from "../../lib/authoring-chat-connection";
+import {
+  AuthoringConversationDocument,
+  AuthoringFollowUpsDocument,
+  EnqueueAuthoringFollowUpDocument,
+  RemoveAuthoringFollowUpDocument,
+} from "../../__generated__/client";
+import { createApolloClientWithDispose } from "../../lib/apollo";
+import { activeResponseStorage, stopResponse } from "../../lib/authoring-chat-connection";
 import { GraphQLAuthoringChatTransport } from "../../lib/authoring-graphql-transport";
 import {
   createAuthoringAgentGraphQLSchema,
@@ -351,35 +359,101 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
       expect(stopRes.json.data?.stopAuthoringChatRun).toBe(true);
       await run2.finish();
 
-      // 7. End-to-end GraphQLAuthoringChatTransport (sendMessages -> mutation + graphql-ws subscription)
-      const storage = activeResponseStorage();
-      const transport = new GraphQLAuthoringChatTransport({
-        projectId: "proj-1",
-        threadId,
-        storage,
-        getAccessToken: () => "valid-test-token",
-        graphqlEndpoint: httpUrl,
-        wsEndpoint: wsUrl,
-        webSocketImpl: WebSocket,
-      });
-      const transportStream = await transport.sendMessages({
-        trigger: "submit-message",
-        chatId: threadId,
-        messageId: undefined,
-        messages: [{ id: "u-gql", role: "user", parts: [{ type: "text", text: "Hi GraphQL" }] } as UIMessage],
-        abortSignal: undefined,
-      });
-      const transportChunks: UIMessageChunk[] = [];
-      const reader = transportStream.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        transportChunks.push(value);
+      // 7. End-to-end Apollo Client (HttpLink + GraphQLWsLink + InMemoryCache + TypedDocumentNodes)
+      const tokenRef = { current: "valid-test-token" as string | null };
+      const { client: apolloClient, dispose: disposeApollo } = createApolloClientWithDispose(
+        tokenRef,
+        {
+          httpUri: httpUrl,
+          wsUri: wsUrl,
+          webSocketImpl: WebSocket,
+        }
+      );
+      try {
+        // 7a. Query populates normalized InMemoryCache keyed by AuthoringConversationState:<threadId>
+        const convResult = await apolloClient.query({
+          query: AuthoringConversationDocument,
+          variables: { threadId },
+          fetchPolicy: "network-only",
+        });
+        expect(convResult.data?.authoringConversation.threadId).toBe(threadId);
+        const cachedConv = apolloClient.readQuery({
+          query: AuthoringConversationDocument,
+          variables: { threadId },
+        });
+        expect(cachedConv?.authoringConversation.threadId).toBe(threadId);
+        expect(
+          apolloClient.cache.identify({
+            __typename: "AuthoringConversationState",
+            threadId,
+          })
+        ).toBe(`AuthoringConversationState:${JSON.stringify({ threadId })}`);
+
+        // 7b. Typed follow-up mutations + cache updates
+        const enqFollowUp = await apolloClient.mutate({
+          mutation: EnqueueAuthoringFollowUpDocument,
+          variables: {
+            input: { threadId, id: "apollo-f1", mode: "queue", text: "Apollo cached follow-up" },
+          },
+          update(cache, { data }) {
+            if (!data?.enqueueAuthoringFollowUp) return;
+            cache.writeQuery({
+              query: AuthoringFollowUpsDocument,
+              variables: { threadId },
+              data: { authoringFollowUps: data.enqueueAuthoringFollowUp },
+            });
+          },
+        });
+        expect(enqFollowUp.data?.enqueueAuthoringFollowUp.pending).toHaveLength(1);
+        const cachedQueue = apolloClient.readQuery({
+          query: AuthoringFollowUpsDocument,
+          variables: { threadId },
+        });
+        expect(cachedQueue?.authoringFollowUps.pending[0]?.text).toBe("Apollo cached follow-up");
+        await apolloClient.mutate({
+          mutation: RemoveAuthoringFollowUpDocument,
+          variables: { threadId, id: "apollo-f1" },
+        });
+
+        // 7c. GraphQLAuthoringChatTransport over Apollo Client (mutation + GraphQLWsLink subscription)
+        const storage = activeResponseStorage();
+        const transport = new GraphQLAuthoringChatTransport({
+          client: apolloClient,
+          projectId: "proj-1",
+          threadId,
+          storage,
+        });
+        const transportStream = await transport.sendMessages({
+          trigger: "submit-message",
+          chatId: threadId,
+          messageId: undefined,
+          messages: [{ id: "u-gql", role: "user", parts: [{ type: "text", text: "Hi GraphQL" }] } as UIMessage],
+          abortSignal: undefined,
+        });
+        const transportChunks: UIMessageChunk[] = [];
+        const reader = transportStream.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          transportChunks.push(value);
+        }
+        expect(
+          transportChunks.some((c) => c.type === "text-delta" && c.delta === "Pure GraphQL stream!")
+        ).toBe(true);
+        expect(storage.getStreamId()).toBeNull();
+
+        // 7d. stopResponse over Apollo Client
+        const run3 = await ChatRun.claim({
+          threadId,
+          messageId: assistantMsgId,
+          projectId: "proj-1",
+          gqlClient: fakeDataClient as never,
+        });
+        expect(await stopResponse(apolloClient, threadId, 2)).toBe(true);
+        await run3.finish();
+      } finally {
+        disposeApollo();
       }
-      expect(
-        transportChunks.some((c) => c.type === "text-delta" && c.delta === "Pure GraphQL stream!")
-      ).toBe(true);
-      expect(storage.getStreamId()).toBeNull();
 
       // 8. Large (>3 MB) thread payloads must succeed through GraphQL HTTP without Payload too large
       const largeRes = await postGraphQL(
@@ -407,6 +481,16 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
       await dispose();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  test("authoring-agent.schema.graphql stays in exact sync with createAuthoringAgentGraphQLSchema()", () => {
+    const schemaPath = path.resolve(
+      __dirname,
+      "../../../../spellsource-graphql/authoring-agent.schema.graphql"
+    );
+    const committedSdl = fs.readFileSync(schemaPath, "utf8").trim();
+    const liveSdl = printSchema(createAuthoringAgentGraphQLSchema()).trim();
+    expect(committedSdl).toBe(liveSdl);
   });
 
   test("hot-reloads getSpellsourceMastra() singleton live when ConfigMap skills or system prompt change", async () => {

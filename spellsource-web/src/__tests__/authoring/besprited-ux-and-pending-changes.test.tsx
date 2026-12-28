@@ -29,6 +29,15 @@ jest.mock("@assistant-ui/react-ai-sdk", () => ({
   useAISDKChat: () => undefined,
 }));
 
+jest.mock("@apollo/client/react", () => ({
+  useApolloClient: () => ({
+    query: jest.fn().mockResolvedValue({ data: {} }),
+    mutate: jest.fn().mockResolvedValue({ data: {} }),
+  }),
+  useQuery: () => ({ data: undefined, loading: false, error: undefined }),
+  useMutation: () => [jest.fn().mockResolvedValue({ data: {} }), { loading: false }],
+}));
+
 import { createBlankAsepriteDocument } from "../../lib/aseprite-codec";
 import { rewriteSandboxArtifactUrl } from "../../lib/authoring-uploads";
 import { ArtReviewProvider } from "../../components/authoring/ArtReview";

@@ -1,9 +1,24 @@
 import { ApolloProvider } from "@apollo/client/react";
-import { ApolloClient, createHttpLink, InMemoryCache } from "@apollo/client";
+import { ApolloClient, ApolloLink, HttpLink, InMemoryCache } from "@apollo/client";
 import { setContext } from "@apollo/client/link/context";
-import { FunctionComponent, PropsWithChildren, RefObject, useMemo } from "react";
+import { GraphQLWsLink } from "@apollo/client/link/subscriptions";
+import { getMainDefinition } from "@apollo/client/utilities";
+import { createClient as createGraphQLWsClient, type Client as GraphQLWsClient } from "graphql-ws";
+import { FunctionComponent, PropsWithChildren, RefObject, useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { graphqlHost } from "./config";
+
+export function toGraphQLWsUri(httpBaseOrUri: string): string {
+  const normalized = httpBaseOrUri.replace(/\/+$/, "").replace(/\/graphql$/, "");
+  return `${normalized.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://")}/subscriptions`;
+}
+
+export interface CreateApolloClientOptions {
+  httpUri?: string;
+  wsUri?: string;
+  webSocketImpl?: unknown;
+  fetchImpl?: typeof fetch;
+}
 
 export const ApolloClientProvider: FunctionComponent<PropsWithChildren> = ({ children }) => {
   const { data: session } = useSession();
@@ -11,28 +26,84 @@ export const ApolloClientProvider: FunctionComponent<PropsWithChildren> = ({ chi
   // Each identity gets its own cache. Token refreshes for the same user keep that cache.
   const connection = useMemo(() => {
     const tokenRef = { current: null as string | null };
-    return { tokenRef, client: createApolloClient(tokenRef) };
+    return { tokenRef, ...createApolloClientWithDispose(tokenRef) };
   }, [owner]);
   connection.tokenRef.current = session?.token?.accessToken ?? null;
+  useEffect(() => () => {
+    connection.dispose();
+  }, [connection]);
   return <ApolloProvider client={connection.client}>{children}</ApolloProvider>;
 };
 
-export const createApolloClient = (tokenRef: RefObject<string | null>) => {
-  return new ApolloClient({
-    link: setContext((_, { headers, ...context }) => ({
-      headers: {
-        ...headers,
-        Authorization: tokenRef.current ? `Bearer ${tokenRef.current}` : "",
+export function createApolloClientWithDispose(
+  tokenRef: RefObject<string | null>,
+  options?: CreateApolloClientOptions
+): { client: ApolloClient; dispose: () => void } {
+  const httpUri = options?.httpUri ?? `${graphqlHost.replace(/\/+$/, "")}/graphql`;
+  const wsUri = options?.wsUri ?? toGraphQLWsUri(httpUri);
+
+  const authLink = setContext((_, { headers, ...context }) => ({
+    headers: {
+      ...headers,
+      ...(tokenRef.current ? { Authorization: `Bearer ${tokenRef.current}` } : {}),
+    },
+    ...context,
+  }));
+
+  const httpLink = authLink.concat(
+    new HttpLink({
+      uri: httpUri,
+      fetch: options?.fetchImpl ?? fetch,
+    })
+  );
+
+  let wsClient: GraphQLWsClient | null = null;
+  let link: ApolloLink = httpLink;
+
+  if (typeof window !== "undefined" || options?.webSocketImpl) {
+    wsClient = createGraphQLWsClient({
+      url: wsUri,
+      ...(options?.webSocketImpl ? { webSocketImpl: options.webSocketImpl } : {}),
+      connectionParams: () =>
+        tokenRef.current ? { Authorization: `Bearer ${tokenRef.current}` } : {},
+      lazy: true,
+      retryAttempts: 5,
+    });
+    const wsLink = new GraphQLWsLink(wsClient);
+    link = ApolloLink.split(
+      ({ query }) => {
+        const definition = getMainDefinition(query);
+        return (
+          definition.kind === "OperationDefinition" &&
+          definition.operation === "subscription"
+        );
       },
-      ...context,
-    })).concat(
-      createHttpLink({
-        uri: graphqlHost + "/graphql",
-        fetch,
-      })
-    ),
+      wsLink,
+      httpLink
+    );
+  }
+
+  const client = new ApolloClient({
+    link,
     devtools: { enabled: process.env.NODE_ENV !== "production" },
-    cache: new InMemoryCache(),
+    cache: new InMemoryCache({
+      typePolicies: {
+        AuthoringConversationState: {
+          keyFields: ["threadId"],
+        },
+        AuthoringFollowUp: {
+          keyFields: ["id"],
+        },
+        AuthoringFollowUpQueue: {
+          merge(_existing, incoming) {
+            return incoming;
+          },
+        },
+        AuthoringModelInfo: {
+          keyFields: ["id"],
+        },
+      },
+    }),
     defaultOptions: {
       query: {
         fetchPolicy: "cache-first",
@@ -47,4 +118,17 @@ export const createApolloClient = (tokenRef: RefObject<string | null>) => {
       },
     },
   });
-};
+
+  return {
+    client,
+    dispose: () => {
+      void Promise.resolve(wsClient?.dispose()).catch(() => undefined);
+      client.stop();
+    },
+  };
+}
+
+export const createApolloClient = (
+  tokenRef: RefObject<string | null>,
+  options?: CreateApolloClientOptions
+) => createApolloClientWithDispose(tokenRef, options).client;

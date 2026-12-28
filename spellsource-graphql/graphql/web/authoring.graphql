@@ -1,0 +1,76 @@
+fragment AuthoringFollowUpFields on AuthoringFollowUp {
+  id
+  mode
+  text
+}
+
+query AuthoringConversation($threadId: ID!) {
+  authoringConversation(threadId: $threadId) {
+    threadId
+    activeMessageId
+    messagesJson
+  }
+}
+
+query AuthoringFollowUps($threadId: ID!) {
+  authoringFollowUps(threadId: $threadId) {
+    activeMessageId
+    pending {
+      ...AuthoringFollowUpFields
+    }
+  }
+}
+
+query AuthoringAgentStatus {
+  authoringAgentStatus {
+    activeRuns
+    draining
+    skillsFingerprint
+    configFingerprint
+    skillNames
+    models {
+      id
+      label
+      provider
+      modelId
+      contextTokens
+      selfHosted
+    }
+  }
+}
+
+mutation SendAuthoringChatMessage($input: SendAuthoringChatMessageInput!) {
+  sendAuthoringChatMessage(input: $input) {
+    threadId
+    messageId
+  }
+}
+
+mutation EnqueueAuthoringFollowUp($input: EnqueueAuthoringFollowUpInput!) {
+  enqueueAuthoringFollowUp(input: $input) {
+    activeMessageId
+    pending {
+      ...AuthoringFollowUpFields
+    }
+  }
+}
+
+mutation RemoveAuthoringFollowUp($threadId: ID!, $id: ID!) {
+  removeAuthoringFollowUp(threadId: $threadId, id: $id) {
+    activeMessageId
+    pending {
+      ...AuthoringFollowUpFields
+    }
+  }
+}
+
+mutation StopAuthoringChatRun($threadId: ID!) {
+  stopAuthoringChatRun(threadId: $threadId)
+}
+
+subscription AuthoringChatStream($threadId: ID!, $messageId: ID!) {
+  authoringChatStream(threadId: $threadId, messageId: $messageId) {
+    sequence
+    chunkJson
+  }
+}

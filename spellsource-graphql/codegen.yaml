@@ -1,5 +1,6 @@
 schema:
 - schema.graphql
+- authoring-agent.schema.graphql
 config:
   pluckConfig:
     gqlMagicComment: __never__

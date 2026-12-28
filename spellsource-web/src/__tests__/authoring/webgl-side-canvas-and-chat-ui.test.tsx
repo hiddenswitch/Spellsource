@@ -1,5 +1,7 @@
 import React, { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { ApolloProvider } from "@apollo/client/react";
+import { createApolloClientWithDispose } from "../../lib/apollo";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
   extractWebglCommandsFromToolResult,
@@ -352,8 +354,14 @@ function mountElement(element: React.ReactElement): MountedHarness {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
+  const tokenRef = { current: null as string | null };
+  const { client, dispose } = createApolloClientWithDispose(tokenRef, {
+    httpUri: "http://localhost/graphql",
+    fetchImpl: ((...args: Parameters<typeof fetch>) =>
+      global.fetch(...args)) as typeof fetch,
+  });
   act(() => {
-    root.render(element);
+    root.render(<ApolloProvider client={client}>{element}</ApolloProvider>);
   });
   return {
     container,
@@ -362,6 +370,7 @@ function mountElement(element: React.ReactElement): MountedHarness {
       act(() => {
         root.unmount();
       });
+      dispose();
       container.remove();
     },
   };
@@ -1683,8 +1692,48 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         },
       };
 
-      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/graphql") && init?.body) {
+          const body = JSON.parse(String(init.body)) as {
+            operationName?: string;
+            variables?: { threadId?: string };
+          };
+          const tid = body.variables?.threadId ?? "";
+          const jsonResp = (payload: unknown) =>
+            ({
+              ok: true,
+              status: 200,
+              headers: new Headers({ "content-type": "application/json" }),
+              text: async () => JSON.stringify(payload),
+              json: async () => payload,
+            }) as Response;
+          if (body.operationName === "AuthoringFollowUps") {
+            return jsonResp({
+              data: {
+                authoringFollowUps: {
+                  __typename: "AuthoringFollowUpQueue",
+                  activeMessageId: null,
+                  pending: [],
+                },
+              },
+            });
+          }
+          const found = threadPayloads[tid];
+          if (!found) {
+            return jsonResp({ errors: [{ message: "NOT_FOUND: Thread not found." }] });
+          }
+          return jsonResp({
+            data: {
+              authoringConversation: {
+                __typename: "AuthoringConversationState",
+                threadId: tid,
+                activeMessageId: null,
+                messagesJson: JSON.stringify(found.messages),
+              },
+            },
+          });
+        }
         const parsed = new URL(url, "http://localhost");
         const tid = parsed.searchParams.get("threadId") ?? "";
         const found = threadPayloads[tid];

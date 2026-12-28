@@ -1,41 +1,24 @@
+import type { ApolloClient } from "@apollo/client";
 import type { ResumableClientStorage } from "@assistant-ui/react-ai-sdk";
 import type { ChatTransport, UIMessage, UIMessageChunk } from "ai";
-import { createClient } from "graphql-ws";
 import {
-  executeAuthoringGraphQL,
-  resolveAuthoringGraphQLWsEndpoint,
-} from "./authoring-graphql-client";
-
-const SEND_CHAT_MUTATION = `mutation SendAuthoringChatMessage($input: SendAuthoringChatMessageInput!) {
-  sendAuthoringChatMessage(input: $input) {
-    threadId
-    messageId
-  }
-}`;
-
-const STREAM_CHAT_SUBSCRIPTION = `subscription AuthoringChatStream($threadId: ID!, $messageId: ID!) {
-  authoringChatStream(threadId: $threadId, messageId: $messageId) {
-    sequence
-    chunkJson
-  }
-}`;
+  AuthoringChatStreamDocument,
+  SendAuthoringChatMessageDocument,
+} from "../__generated__/client";
 
 export interface GraphQLAuthoringChatTransportOptions {
+  client: ApolloClient;
   projectId: string;
   threadId: string;
   storage: ResumableClientStorage;
-  getAccessToken: () => string | undefined;
   getDimetricView?: () => boolean;
-  graphqlEndpoint?: string;
-  wsEndpoint?: string;
-  webSocketImpl?: unknown;
 }
 
 /**
- * Pure GraphQL ChatTransport for `@assistant-ui/react-ai-sdk`:
- * - Sends user turns via `mutation sendAuthoringChatMessage`
- * - Streams & resumes live chunks via `graphql-ws` `subscription authoringChatStream`
- * Zero REST `/api/authoring/chat` or SSE proxy hops required.
+ * Pure Apollo Client GraphQL ChatTransport for `@assistant-ui/react-ai-sdk`:
+ * - Sends user turns via `SendAuthoringChatMessageDocument` (`client.mutate`)
+ * - Streams & resumes live chunks via `AuthoringChatStreamDocument` (`client.subscribe` over `GraphQLWsLink`)
+ * Auth, WebSocket multiplexing, and caching are managed centrally by `ApolloClientProvider`.
  */
 export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
   constructor(private readonly opts: GraphQLAuthoringChatTransportOptions) {}
@@ -45,19 +28,10 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
     messageId: string,
     abortSignal?: AbortSignal
   ): ReadableStream<UIMessageChunk> {
-    const accessToken = this.opts.getAccessToken();
-    const wsUrl = this.opts.wsEndpoint || resolveAuthoringGraphQLWsEndpoint(accessToken);
-    let disposeClient: (() => void) | null = null;
+    let cleanup: (() => void) | null = null;
 
     return new ReadableStream<UIMessageChunk>({
       start: (controller) => {
-        const client = createClient({
-          url: wsUrl,
-          ...(this.opts.webSocketImpl ? { webSocketImpl: this.opts.webSocketImpl } : {}),
-          connectionParams: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-          lazy: false,
-        });
-
         let closed = false;
         const finish = () => {
           if (closed) return;
@@ -67,23 +41,20 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
           } catch {
             // Stream already closed
           }
-          void Promise.resolve(client.dispose()).catch(() => undefined);
         };
 
-        const unsubscribe = client.subscribe(
-          {
-            query: STREAM_CHAT_SUBSCRIPTION,
+        const subscription = this.opts.client
+          .subscribe({
+            query: AuthoringChatStreamDocument,
             variables: { threadId, messageId },
-          },
-          {
+          })
+          .subscribe({
             next: (payload) => {
               if (closed) return;
-              const item = (
-                payload.data as { authoringChatStream?: { chunkJson?: string } } | undefined
-              )?.authoringChatStream;
-              if (!item?.chunkJson) return;
+              const chunkJson = payload.data?.authoringChatStream?.chunkJson;
+              if (!chunkJson) return;
               try {
-                controller.enqueue(JSON.parse(item.chunkJson) as UIMessageChunk);
+                controller.enqueue(JSON.parse(chunkJson) as UIMessageChunk);
               } catch {
                 // Ignore malformed chunk JSON
               }
@@ -100,30 +71,28 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
               } catch {
                 // Already errored
               }
-              void Promise.resolve(client.dispose()).catch(() => undefined);
             },
             complete: () => {
               this.opts.storage.clear();
               finish();
             },
-          }
-        );
+          });
 
-        disposeClient = () => {
-          unsubscribe();
+        cleanup = () => {
+          subscription.unsubscribe();
           finish();
         };
 
         if (abortSignal) {
           if (abortSignal.aborted) {
-            disposeClient();
+            cleanup();
           } else {
-            abortSignal.addEventListener("abort", () => disposeClient?.(), { once: true });
+            abortSignal.addEventListener("abort", () => cleanup?.(), { once: true });
           }
         }
       },
       cancel: () => {
-        disposeClient?.();
+        cleanup?.();
       },
     });
   }
@@ -131,12 +100,9 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
   async sendMessages(
     options: Parameters<ChatTransport<UIMessage>["sendMessages"]>[0]
   ): Promise<ReadableStream<UIMessageChunk>> {
-    const accessToken = this.opts.getAccessToken();
-    const data = await executeAuthoringGraphQL<{
-      sendAuthoringChatMessage: { threadId: string; messageId: string };
-    }>(
-      SEND_CHAT_MUTATION,
-      {
+    const result = await this.opts.client.mutate({
+      mutation: SendAuthoringChatMessageDocument,
+      variables: {
         input: {
           projectId: this.opts.projectId,
           threadId: this.opts.threadId,
@@ -144,15 +110,16 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
           messagesJson: JSON.stringify(options.messages),
         },
       },
-      {
-        signal: options.abortSignal,
-        endpoint: this.opts.graphqlEndpoint,
-        accessToken,
-      }
-    );
-    const { threadId, messageId } = data.sendAuthoringChatMessage;
-    this.opts.storage.setStreamId(messageId);
-    return this.subscribeStream(threadId, messageId, options.abortSignal);
+      context: options.abortSignal
+        ? { fetchOptions: { signal: options.abortSignal } }
+        : undefined,
+    });
+    const started = result.data?.sendAuthoringChatMessage;
+    if (!started) {
+      throw new Error("GraphQL response contained no started run.");
+    }
+    this.opts.storage.setStreamId(started.messageId);
+    return this.subscribeStream(started.threadId, started.messageId, options.abortSignal);
   }
 
   async reconnectToStream(
