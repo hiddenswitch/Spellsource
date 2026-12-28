@@ -145,7 +145,17 @@ export function DeckPortrait({card, draft}: {card: AuthoringCardDesc; draft?: bo
   return <img width={36} height={36} src={src} alt="" loading="lazy" data-deck-portrait="" style={{ objectFit: "contain", imageRendering: "pixelated" }} />;
 }
 
-export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDesc; draft?: boolean; imageUrl?: string }) {
+export function HandCardImage({
+  card,
+  draft,
+  imageUrl,
+  maxWidth = 248,
+}: {
+  card: AuthoringCardDesc;
+  draft?: boolean;
+  imageUrl?: string;
+  maxWidth?: number;
+}) {
   const payload = draft || (!imageUrl && !card.id) ? JSON.stringify(card) : undefined;
   const rendered = useDraftImage(payload);
   const face = React.useRef<HTMLImageElement>(null);
@@ -167,21 +177,32 @@ export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDe
     if (!image || !container || typeof ResizeObserver === "undefined") return;
     let frame = 0;
     const fit = () => {
-      // The canonical hand capture is 124 UI units wide, two per frame texel.
+      // The canonical hand capture is 124 UI units wide (62 frame texels at 2x).
+      // Measure the nearest non-shrinking ancestor so Safari HiDPI never collapses to 1x (124px)
+      // when wrapped in a fit-content button or summary.
       const ratio = window.devicePixelRatio || 1;
-      const width = Math.min(container.clientWidth, 204);
-      const pitch = Math.floor(width * ratio / 62);
-      if (pitch) image.style.width = (pitch * 62 / ratio) + "px";
+      const host = container.parentElement && container.clientWidth < maxWidth
+        ? container.parentElement
+        : container;
+      const available = host.clientWidth || container.clientWidth || maxWidth;
+      const width = Math.min(available, maxWidth);
+      const pitch = Math.floor((width * ratio) / 62);
+      if (pitch) image.style.width = (pitch * 62) / ratio + "px";
     };
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(fit);
     });
     observer.observe(container);
-    window.addEventListener("resize",fit);
+    if (container.parentElement) observer.observe(container.parentElement);
+    window.addEventListener("resize", fit);
     fit();
-    return () => {observer.disconnect();cancelAnimationFrame(frame);window.removeEventListener("resize",fit);};
-  },[src,failed]);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", fit);
+    };
+  }, [src, failed, maxWidth]);
   const label = [card.name || card.id, card.type, (card.baseManaCost ?? 0) + " mana", card.description].filter(Boolean).join(". ");
   if (rendered.failed || failed)
     return (
@@ -198,6 +219,7 @@ export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDe
       </button>
     );
   if (!src) return <PendingArt variant="face" label={`Loading ${card.name || "card"} preview`} />;
+  const intrinsicHeight = Math.round((maxWidth * 316) / 204);
   return (
     <img
       ref={face}
@@ -205,8 +227,8 @@ export function HandCardImage({ card, draft, imageUrl }: { card: AuthoringCardDe
       data-renderer="unity-hand"
       alt={label}
       aria-busy={!src}
-      width={204}
-      height={316}
+      width={maxWidth}
+      height={intrinsicHeight}
       loading="lazy"
       src={src}
       style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle", imageRendering: "pixelated" }}

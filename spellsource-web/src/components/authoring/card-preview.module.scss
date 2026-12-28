@@ -1,31 +1,261 @@
 .cardDetails {
   max-width: 100%;
   min-width: 0;
+  width: 100%;
+  display: flex;
+  justify-content: center;
 }
-.cardDetails > summary {
-  --text-dark: #1b1b1b;
-  line-height: 1.2;
-  color: var(--bs-body-color);
-  font-family: var(--bs-body-font-family);
-  width: fit-content;
-  max-width: 100%;
-  list-style: none;
-  cursor: pointer;
-}
-.cardDetails > summary:hover {
-  background: transparent;
-  color: inherit;
-}
-.cardDetails > summary img {
+
+.cardTrigger {
   display: block;
+  width: 100%;
+  max-width: 248px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  line-height: 0;
+  text-align: center;
 }
+
+.cardTrigger:focus-visible {
+  outline: 2px solid #a8cbff;
+  outline-offset: 4px;
+  border-radius: 10px;
+}
+
+.cardTrigger img {
+  display: block;
+  margin-inline: auto;
+}
+
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .cardDetails > summary img {
+  .cardTrigger img {
     transition: transform 140ms ease-out;
   }
-  .cardDetails > summary:hover img {
+  .cardTrigger:hover img {
     transform: translateY(-4px);
   }
 }
-.cardDetails > summary::-webkit-details-marker { display: none; }
-.cardDetails pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(10, 10, 14, 0.82);
+  backdrop-filter: blur(6px);
+}
+
+.modalDialog {
+  width: min(1080px, 100%);
+  max-height: min(88dvh, 860px);
+  display: flex;
+  flex-direction: column;
+  background: #16161b;
+  color: #f0f0f4;
+  border: 1px solid #353542;
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #2b2b36;
+  background: #1c1c23;
+}
+
+.modalTitleGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.modalTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.modalCardId {
+  font-size: 12px;
+  color: #b4b4c6;
+  background: #272733;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.modalClose {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #272733;
+  color: #eee;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.modalClose:hover {
+  background: #383848;
+  color: #fff;
+}
+
+.modalBody {
+  display: grid;
+  grid-template-columns: minmax(280px, 420px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.modalCardPane {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 18px;
+  overflow-y: auto;
+  border-inline-end: 1px solid #2b2b36;
+  background: #131318;
+}
+
+.modalCardStage {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.modalTooltips {
+  width: 100%;
+  background: #1c1c24;
+  border: 1px solid #2f2f3c;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #dcdce6;
+}
+
+.modalTooltips h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #a6a6ba;
+}
+
+.modalTooltips ul {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.modalArtworkTools {
+  width: 100%;
+}
+
+.modalCodeSidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #111116;
+}
+
+.codeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #262632;
+  background: #181820;
+}
+
+.codeTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.codeTab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #b4b4c6;
+  font: 500 13px/1.3 inherit;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.codeTab[aria-selected="true"] {
+  background: #272736;
+  border-color: #3f3f54;
+  color: #ffffff;
+}
+
+.copyButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #3c3c4f;
+  background: #232330;
+  color: #e6e6f0;
+  font: 500 12.5px/1.2 inherit;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.copyButton:hover {
+  background: #313142;
+  color: #ffffff;
+}
+
+.codeBlock {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  font: 400 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #e4e4ef;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.tokKey { color: #8ec7ff; }
+.tokString { color: #a7e3a1; }
+.tokNumber { color: #f6bd78; }
+.tokBool { color: #d6a4ff; }
+.tokNull { color: #f29ca3; }
+
+@media (max-width: 760px) {
+  .modalBody {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .modalCardPane {
+    border-inline-end: 0;
+    border-bottom: 1px solid #2b2b36;
+    overflow-y: visible;
+  }
+  .modalCodeSidebar {
+    min-height: 260px;
+  }
+}

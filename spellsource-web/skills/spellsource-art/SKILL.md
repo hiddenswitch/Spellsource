@@ -16,6 +16,7 @@ Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & c
 - [references/ideogram-4-prompting.md](references/ideogram-4-prompting.md) — Required JSON caption schema when using `ideogram-4`.
 - [references/besprited-drawing.md](references/besprited-drawing.md) — Required before calling `edit_aseprite_asset`: Dinky Diner / Derek Yu `1×1` pixel craft, anti-blob rules, uncolored line-art gate, sel-out, and `besprited_lua` scope.
 - [references/besprited-dimetric.md](references/besprited-dimetric.md) — `1×1` pencil runs and `2:1` dimetric projection rules.
+- [references/backgrounds.md](references/backgrounds.md) — Battlefield background & tile guide (`960×600` / `1088×640` bleed / `32×16` tiles, flat play zone vs raised perimeter framing, value/saturation budget, textures, and `art.skinOverridesJson` assignment).
 - [references/vfx-runtime.md](references/vfx-runtime.md) — Unity Shuriken, native-pitch lint, editable fragments, sandbox review, `build_spell_vfx` clip composition, and filmstrip critique metrics.
 - [references/particle-hierarchy-spec.json](references/particle-hierarchy-spec.json) — Playable 50-PPU `ParticleHierarchySpec v1.0` example with a diagonal strike and three hand-drawn fragment cels.
 

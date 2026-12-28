@@ -1,0 +1,74 @@
+# Spellsource Battlefield Background & Tile Guide
+
+Use this guide whenever designing, generating, or pixel-editing a Spellsource battlefield background (`board.background`) or seamless base ground tile (`board.tile`).
+
+## 1. Dimensions & Cover Resolutions
+Spellsource renders actors and UI on a crisp `50 PPU` pixel grid (`FilterMode.Point`). Match one of two canonical formats:
+
+| Asset Type | Native Pixel Canvas | Aspect | When to Use |
+|---|---|---|---|
+| **Full Illustrated Battleground** (`board.background`) | **`960 × 600` px** (canonical, matches *Battleground City* and *Swamp Battlefield*) or **`1088 × 640` px** (with `64 px` bleed margin on all 4 sides) | `16:10` (bleed covers `16:9` & `4:3`/iPad) | Custom themed arenas (plaza, saloon, swamp, dungeon, rooftop) |
+| **Seamless Base Ground Tile** (`board.tile`) | **`32 × 16` px** (canonical `ground.png`, `2:1` dimetric) or **`64 × 32` px** / **`64 × 64` px** | `2:1` or `1:1` | Infinite `Image.Type.Tiled` coverage across any screen aspect ratio |
+
+### Covering Modern Displays Without Stretching
+- **Desktop `16:9` (`1920×1080`, `2560×1440`, `3840×2160`)**: A `960 × 600` canvas at `2×` integer scale fills `1920 × 1200` (cropping `60 px` top/bottom on `1080p` cleanly into the raised border). Adding a `64 px` perimeter bleed (`1088 × 640`) guarantees zero edge clipping on ultra-wide desktop, iPad `4:3`, and mobile portrait/landscape viewports.
+- **Pixel Pitch Consistency**: Never mix soft high-res paintings with `50 PPU` pixel sprites. Every background texel must sit on the same crisp integer pixel grid as the minions and heroes standing on it (`1×` native pixels upscaled cleanly with nearest-neighbor / `FilterMode.Point`).
+- **ComfyUI Workflow**: Generate concept/layout at `1024 × 640` (`ideogram-4.6`), then convert/redraw on the exact native pixel grid (`960 × 600` or `64 × 32` tile) in Besprited or pixel-art pass — never ship raw blurred concept art directly as a background.
+
+## 2. Flat Play Surface vs. Raised Perimeter Framing
+A Spellsource battleground is strictly divided into two zones so characters, stat pills, targeting arrows, and 10-FPS VFX remain effortlessly readable:
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  RAISED PERIMETER (top ~100–110 px: eaves, canopies,     │
+│  walls, cliffs, lanterns, overhanging props)             │
+│   ┌──────────────────────────────────────────────────┐   │
+│ R │                                                  │ R │
+│ A │           FLAT PLAY SURFACE (~65–70%)            │ A │
+│ I │        Center ~660 × 380 px (x:150..810,         │ I │
+│ S │        y:110..490 on a 960×600 canvas)           │ S │
+│ E │                                                  │ E │
+│ D │  Heroes, 7+7 minions, shadows, targeting arrows  │ D │
+│   │  & spell VFX live here. MUST STAY FLAT & CALM.   │   │
+│   └──────────────────────────────────────────────────┘   │
+│  RAISED PERIMETER (bottom ~100–110 px: ledges, water     │
+│  banks, deck railings, barrels, corner props)            │
+└──────────────────────────────────────────────────────────┘
+  Left/Right raised margins: ~140–150 px each side
+```
+
+- **Flat Play Surface (≥ 65–70% of the canvas, center `~660 × 380` px)**:
+  - **Allowed**: Flagstones, worn dirt/sand, cobbles, wood planks, low carpet, shallow still water, flat stepped circular stone dais rings, subtle floor cracks, faint carved sigils.
+  - **Forbidden**: Vertical walls, tall pillars, standing furniture, high-contrast `#21215c` outlines, bright specular hotspots, or dense 1×1 noise. Keep local value contrast inside the flat play zone **`≤ 15%`**.
+- **Raised Perimeter Framing (outer ~15–18% border & all four corners)**:
+  - **Allowed**: Three-dimensional architectural framing (pagoda roofs, stone pillars, barred windows, overhanging fern/palm canopies, gnarled roots, wooden decks and stairs, hanging glowing lanterns, canal edges, saloon porches).
+  - Keep raised silhouettes anchored outside the central minion lanes so they frame the arena and anchor the deck/graveyard/mana UI corners without ever occluding a minion or hero.
+
+## 3. Colors, Value Budget & Textures
+- **Value & Saturation Discipline**:
+  - **Flat play surface**: Low-to-mid luminance (**18–38% luma**) and muted saturation (**15–35%**). Characters (45–85% luma), attack/health numbers, and bright spell VFX must pop effortlessly off the floor.
+  - **Raised perimeter**: Can dip slightly darker (**10–28% luma**) with small, controlled warm/cool accent lights (e.g. pale blue paper lanterns, amber candle/saloon glow) strictly in the corners.
+- **Shadow Hue**: Anchor darks in cool deep indigo/plum/slate (`#16162e`–`#242442`) or rich dark teal/umber matching Spellsource's `#21215c` ink palette. Avoid flat `#000000` black or muddy neutral grey.
+- **Texture Craft**:
+  - Paint broad, readable pixel clusters (`2–4 px` flagstone bevels, soft mottled turf patches, wood grain seams, quiet water bands).
+  - **No 1×1 checkerboard noise** across the floor — high-frequency dither shimmers at HiDPI and destroys minion silhouette separation.
+- **Lighting**: Match all Spellsource sprites with **upper-left directional light**; cast soft dark ground shadows from raised perimeter structures toward the lower-right.
+
+## 4. Assigning Backgrounds & Tiles in a Match (`art.skinOverridesJson`)
+Attach `art.skinOverridesJson` to a `MISC_CONTENT` or `FORMAT` card (via `upsert_cards`). It merges automatically into `GameState.skin_overrides_json`, hot-swaps live in WebGL matches, and restores losslessly on match exit:
+
+```json
+{
+  "slots": {
+    "board.background": {
+      "sprite": "/art/<sha256>.png",
+      "imageType": "Simple",
+      "color": "#ffffff"
+    },
+    "board.tile": {
+      "sprite": "/art/<sha256>.png",
+      "imageType": "Tiled"
+    }
+  }
+}
+```

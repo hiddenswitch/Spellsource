@@ -13,6 +13,11 @@ type FixCardDesc<T> = T extends object
 
 export type CardDef = FixCardDesc<CardDesc>;
 
-export default function CardDisplay({ draft, imageUrl, ...card }: DeepPartial<CardDef> & {draft?:boolean;imageUrl?:string}) {
-  return <HandCardImage card={card as AuthoringCardDesc} draft={draft} imageUrl={imageUrl} />;
+export default function CardDisplay({
+  draft,
+  imageUrl,
+  maxWidth,
+  ...card
+}: DeepPartial<CardDef> & { draft?: boolean; imageUrl?: string; maxWidth?: number }) {
+  return <HandCardImage card={card as AuthoringCardDesc} draft={draft} imageUrl={imageUrl} maxWidth={maxWidth} />;
 }
