@@ -820,9 +820,59 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
     const { normalizeBespritedPaintOrPreviewArgs } = await import(
       "../../server/authoring/core/tool-core"
     );
-    const { buildBespritedImportLayerLuaPayload } = await import(
+    const {
+      applyImportLayerToAsepriteDocument,
+      BESPRITED_LUA_MAX_PARAM_BYTES,
+      buildBespritedImportLayerLuaPayload,
+      buildBlankLayeredAsepriteBytes,
+    } = await import(
       "../../server/authoring/sandbox-besprited-client"
     );
+    const { readAsepriteDocument } = await import("../../lib/aseprite-codec");
+
+    // Large high-color background import exceeds Besprited Lua param cap -> direct .aseprite codec import
+    const bgWidth = 160;
+    const bgHeight = 96;
+    const noiseRgba = Buffer.alloc(bgWidth * bgHeight * 4);
+    for (let i = 0; i < bgWidth * bgHeight; i++) {
+      noiseRgba[i * 4] = (i * 37) & 255;
+      noiseRgba[i * 4 + 1] = (i * 73) & 255;
+      noiseRgba[i * 4 + 2] = (i * 113) & 255;
+      noiseRgba[i * 4 + 3] = 255;
+    }
+    const noisePng = await sharp(noiseRgba, {
+      raw: { width: bgWidth, height: bgHeight, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+    const bigLuaPayload = await buildBespritedImportLayerLuaPayload(noisePng, {
+      layerName: "Saloon flat — backstage",
+      mode: "new_layer",
+      x: 26,
+      y: 104,
+      targetWidth: 512,
+      targetHeight: 288,
+    });
+    expect(JSON.stringify(bigLuaPayload.params).length).toBeGreaterThan(
+      BESPRITED_LUA_MAX_PARAM_BYTES
+    );
+    const baseBg = buildBlankLayeredAsepriteBytes({ width: 512, height: 288, frames: 1 });
+    const importedBg = await applyImportLayerToAsepriteDocument(baseBg.asepriteBytes, noisePng, {
+      layerName: "Saloon flat — backstage",
+      mode: "new_layer",
+      x: 26,
+      y: 104,
+      targetWidth: 512,
+      targetHeight: 288,
+    });
+    const decodedBg = readAsepriteDocument(importedBg.asepriteBytes);
+    const addedLayerIdx = decodedBg.layers.findIndex((l) => l.name === "Saloon flat — backstage");
+    expect(addedLayerIdx).toBeGreaterThanOrEqual(0);
+    const addedCel = decodedBg.frames[0].cels.find((c) => c.layerIndex === addedLayerIdx);
+    expect(addedCel?.x).toBe(26);
+    expect(addedCel?.y).toBe(104);
+    expect(addedCel?.width).toBe(bgWidth);
+    expect(addedCel?.height).toBe(bgHeight);
 
     // Reviewed paint with previewId strips extraneous keys like deduplicate
     const reviewedPaint: Record<string, unknown> = {

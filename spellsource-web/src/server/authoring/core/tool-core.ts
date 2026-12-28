@@ -13,6 +13,8 @@ import {
   searchReferenceArtInputSchema,
 } from "../reference-art-grounding";
 import {
+  applyImportLayerToAsepriteDocument,
+  BESPRITED_LUA_MAX_PARAM_BYTES,
   type BespritedLayerPreset,
   type BespritedSandboxMcpToolName,
   buildAsepriteFromPngBytes,
@@ -2875,20 +2877,20 @@ export class SpellsourceToolCore {
           : typeof opArguments.layerPath === "string" && opArguments.layerPath.trim().length > 0
           ? opArguments.layerPath.trim()
           : `Imported (${resolved.sourceLabel})`;
-      const mode =
+      const mode: "replace_layer" | "new_layer" | "overlay" =
         opArguments.mode === "new_layer" ||
         opArguments.mode === "overlay" ||
         opArguments.mode === "replace_layer"
           ? opArguments.mode
           : "replace_layer";
-      const fit =
+      const fit: "auto" | "native" | "contain" | "stretch" =
         opArguments.fit === "native" ||
         opArguments.fit === "contain" ||
         opArguments.fit === "stretch" ||
         opArguments.fit === "auto"
           ? opArguments.fit
           : "auto";
-      const payload = await buildBespritedImportLayerLuaPayload(importPngBytes, {
+      const importOptions = {
         layerName,
         mode,
         x: typeof opArguments.x === "number" ? opArguments.x : 0,
@@ -2900,19 +2902,37 @@ export class SpellsourceToolCore {
         fit,
         visible: opArguments.visible === false ? false : true,
         opacity: typeof opArguments.opacity === "number" ? opArguments.opacity : undefined,
-      });
+      };
       const targetFrame =
         typeof opArguments.frame === "number" ? Math.max(0, Math.trunc(opArguments.frame)) : 0;
       const expectedRevision =
         typeof opArguments.expectedRevision === "number"
           ? opArguments.expectedRevision
           : undefined;
-      effectiveTool = "besprited_lua";
-      for (const k of Object.keys(forwardArgs)) delete forwardArgs[k];
-      forwardArgs.frame = targetFrame;
-      if (expectedRevision !== undefined) forwardArgs.expectedRevision = expectedRevision;
-      forwardArgs.params = payload.params;
-      forwardArgs.source = payload.source;
+      const payload = await buildBespritedImportLayerLuaPayload(importPngBytes, importOptions);
+      const luaParamBytes = JSON.stringify(payload.params).length;
+
+      if (preAseBytes && luaParamBytes > BESPRITED_LUA_MAX_PARAM_BYTES) {
+        // Large canvases/backgrounds exceed Besprited's Lua param limit ("Invalid Lua source or params").
+        // Mutate the .aseprite document directly in-process and reload it cleanly in Besprited.
+        const updated = await applyImportLayerToAsepriteDocument(preAseBytes, importPngBytes, {
+          ...importOptions,
+          frame: targetFrame,
+        });
+        seedAsepriteBytes = updated.asepriteBytes;
+        overwriteSeed = true;
+        await this.persistSandboxAsepriteArtifact(artifactName, seedAsepriteBytes);
+        effectiveTool = "besprited_open";
+        for (const k of Object.keys(forwardArgs)) delete forwardArgs[k];
+        forwardArgs.filePath = workspacePath;
+      } else {
+        effectiveTool = "besprited_lua";
+        for (const k of Object.keys(forwardArgs)) delete forwardArgs[k];
+        forwardArgs.frame = targetFrame;
+        if (expectedRevision !== undefined) forwardArgs.expectedRevision = expectedRevision;
+        forwardArgs.params = payload.params;
+        forwardArgs.source = payload.source;
+      }
     }
 
     // At Spellsource sprite resolutions (<= 128x128 -> <= 1024x1024 at 8x), never chunk 8x sub-slices!

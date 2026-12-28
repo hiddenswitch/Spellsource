@@ -170,16 +170,18 @@ export interface BespritedImportLayerLuaOptions {
   opacity?: number;
 }
 
-export async function buildBespritedImportLayerLuaPayload(
+/**
+ * Besprited's `besprited_lua` enforces a strict cap on `params` size and rejects
+ * larger payloads with "Invalid Lua source or params". Above this threshold,
+ * `besprited_import_layer` mutates the `.aseprite` document directly via
+ * `applyImportLayerToAsepriteDocument` and reloads it in Besprited.
+ */
+export const BESPRITED_LUA_MAX_PARAM_BYTES = 24_000;
+
+async function decodeResizedImportPng(
   pngBytes: Buffer,
   options: BespritedImportLayerLuaOptions
-): Promise<{
-  source: string;
-  params: Record<string, string>;
-  width: number;
-  height: number;
-  colorCount: number;
-}> {
+): Promise<{ width: number; height: number; data: Buffer }> {
   const meta = await sharp(pngBytes, { limitInputPixels: 16_777_216 }).metadata();
   const srcW = meta.width ?? 0;
   const srcH = meta.height ?? 0;
@@ -206,9 +208,149 @@ export async function buildBespritedImportLayerLuaPayload(
   }
 
   const decoded = await pipeline.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const w = decoded.info.width;
-  const h = decoded.info.height;
-  const data = decoded.data;
+  return { width: decoded.info.width, height: decoded.info.height, data: decoded.data };
+}
+
+/**
+ * Directly imports PNG bytes into an `.aseprite` document in-process (supporting
+ * arbitrary canvas sizes such as 512x288 backgrounds without hitting Besprited's
+ * Lua `params` size cap).
+ */
+export async function applyImportLayerToAsepriteDocument(
+  asepriteBytes: Buffer,
+  pngBytes: Buffer,
+  options: BespritedImportLayerLuaOptions & { frame?: number }
+): Promise<{
+  asepriteBytes: Buffer;
+  width: number;
+  height: number;
+  layerName: string;
+  layerIndex: number;
+}> {
+  const doc = readAsepriteDocument(asepriteBytes);
+  const { width: w, height: h, data } = await decodeResizedImportPng(pngBytes, options);
+  const mode = options.mode ?? "replace_layer";
+  const ox = Math.trunc(options.x ?? 0);
+  const oy = Math.trunc(options.y ?? 0);
+  const frameIdx = Math.max(0, Math.min(Math.max(0, doc.frames.length - 1), Math.trunc(options.frame ?? 0)));
+  const opacity =
+    typeof options.opacity === "number"
+      ? Math.max(0, Math.min(255, Math.trunc(options.opacity)))
+      : 255;
+  const visible = options.visible !== false;
+
+  let layerIndex = -1;
+  if (mode !== "new_layer") {
+    layerIndex = doc.layers.findIndex((l) => !l.isGroup && l.name === options.layerName);
+  }
+  if (layerIndex < 0) {
+    layerIndex = doc.layers.length;
+    doc.layers.push({
+      name: options.layerName,
+      visible,
+      editable: true,
+      isGroup: false,
+      layerType: 0,
+      childLevel: 0,
+      blendMode: 0,
+      opacity,
+    });
+  } else {
+    doc.layers[layerIndex].visible = visible;
+    if (typeof options.opacity === "number") {
+      doc.layers[layerIndex].opacity = opacity;
+    }
+  }
+
+  if (doc.frames.length === 0) {
+    doc.frames.push({ durationMs: 100, cels: [] });
+  }
+  const frame = doc.frames[frameIdx];
+  const existingCelIdx = frame.cels.findIndex((c) => c.layerIndex === layerIndex);
+  const importedRgba = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+
+  if (mode === "overlay" && existingCelIdx >= 0) {
+    const existing = frame.cels[existingCelIdx];
+    const canvas = new Uint8Array(doc.width * doc.height * 4);
+    for (let y = 0; y < existing.height; y++) {
+      const dy = existing.y + y;
+      if (dy < 0 || dy >= doc.height) continue;
+      for (let x = 0; x < existing.width; x++) {
+        const dx = existing.x + x;
+        if (dx < 0 || dx >= doc.width) continue;
+        const srcOff = (y * existing.width + x) * 4;
+        const dstOff = (dy * doc.width + dx) * 4;
+        canvas[dstOff] = existing.rgba[srcOff];
+        canvas[dstOff + 1] = existing.rgba[srcOff + 1];
+        canvas[dstOff + 2] = existing.rgba[srcOff + 2];
+        canvas[dstOff + 3] = existing.rgba[srcOff + 3];
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const dy = oy + y;
+      if (dy < 0 || dy >= doc.height) continue;
+      for (let x = 0; x < w; x++) {
+        const dx = ox + x;
+        if (dx < 0 || dx >= doc.width) continue;
+        const srcOff = (y * w + x) * 4;
+        const sa = importedRgba[srcOff + 3] / 255;
+        if (sa <= 0) continue;
+        const dstOff = (dy * doc.width + dx) * 4;
+        const da = canvas[dstOff + 3] / 255;
+        const outA = sa + da * (1 - sa);
+        if (outA <= 0) continue;
+        canvas[dstOff] = Math.round((importedRgba[srcOff] * sa + canvas[dstOff] * da * (1 - sa)) / outA);
+        canvas[dstOff + 1] = Math.round((importedRgba[srcOff + 1] * sa + canvas[dstOff + 1] * da * (1 - sa)) / outA);
+        canvas[dstOff + 2] = Math.round((importedRgba[srcOff + 2] * sa + canvas[dstOff + 2] * da * (1 - sa)) / outA);
+        canvas[dstOff + 3] = Math.round(outA * 255);
+      }
+    }
+    frame.cels[existingCelIdx] = {
+      layerIndex,
+      x: 0,
+      y: 0,
+      width: doc.width,
+      height: doc.height,
+      opacity: 255,
+      rgba: canvas,
+    };
+  } else {
+    const newCel = {
+      layerIndex,
+      x: ox,
+      y: oy,
+      width: w,
+      height: h,
+      opacity: 255,
+      rgba: new Uint8Array(importedRgba),
+    };
+    if (existingCelIdx >= 0) {
+      frame.cels[existingCelIdx] = newCel;
+    } else {
+      frame.cels.push(newCel);
+    }
+  }
+
+  return {
+    asepriteBytes: Buffer.from(writeAsepriteDocument(doc)),
+    width: w,
+    height: h,
+    layerName: options.layerName,
+    layerIndex,
+  };
+}
+
+export async function buildBespritedImportLayerLuaPayload(
+  pngBytes: Buffer,
+  options: BespritedImportLayerLuaOptions
+): Promise<{
+  source: string;
+  params: Record<string, string>;
+  width: number;
+  height: number;
+  colorCount: number;
+}> {
+  const { width: w, height: h, data } = await decodeResizedImportPng(pngBytes, options);
 
   const paletteMap = new Map<string, number>();
   const paletteHex: string[] = [];
