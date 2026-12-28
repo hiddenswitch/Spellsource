@@ -449,6 +449,8 @@ export interface SpellsourceWebGLCanvasProps {
   showDefaultLoadingOverlay?: boolean;
   showSessionRecoveryOverlay?: boolean;
   onResumeMatch?: () => void | Promise<void>;
+  /** Invoked when the embedded Unity end-game / menu Replay button emits `replay_requested`. */
+  onReplayMatch?: () => void | Promise<void>;
   unavailableErrorMessage?: string;
   containerStyle?: CSSProperties;
   canvasStyle?: CSSProperties;
@@ -543,6 +545,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
     showDefaultLoadingOverlay,
     showSessionRecoveryOverlay,
     onResumeMatch,
+    onReplayMatch,
     unavailableErrorMessage,
     containerStyle,
     canvasStyle,
@@ -593,6 +596,9 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const resumeRequested = useRef<symbol | undefined>(undefined);
   const resumeMatchRef = useRef(onResumeMatch);
   resumeMatchRef.current = onResumeMatch;
+  const replayMatchRef = useRef(onReplayMatch);
+  replayMatchRef.current = onReplayMatch;
+  const lastHandledReplayEventRef = useRef<object | null>(null);
   const resumeWhenOnline = useCallback(async () => {
     if (resumeRequested.current || !resumeMatchRef.current || !navigator.onLine || document.hidden) return;
     const attempt = Symbol();
@@ -681,6 +687,16 @@ export const SpellsourceWebGLCanvas = forwardRef<
     const detach = bridge.attachToWindow();
     const unsubscribe = bridge.subscribe((nextTelemetry, nextStage) => {
       onTelemetryChangeRef.current?.(nextTelemetry, nextStage);
+      const evt = nextTelemetry.lastBridgeEvent;
+      if (
+        evt &&
+        evt !== lastHandledReplayEventRef.current &&
+        (evt.type.toLowerCase() === "replay_requested" ||
+          String(evt.payload?.action ?? "").toLowerCase() === "replay_requested")
+      ) {
+        lastHandledReplayEventRef.current = evt;
+        void replayMatchRef.current?.();
+      }
     });
     return () => {
       unsubscribe();
@@ -1228,6 +1244,8 @@ export interface BattlefieldAuthoringProps {
   matchId?: string;
   resumeAttempt?: number;
   onResumeMatch?: () => void | Promise<void>;
+  /** Invoked when the embedded Unity end-game / menu Replay button emits `replay_requested`. */
+  onReplayMatch?: () => void | Promise<void>;
   live?: boolean;
   liveCards?: CardsMap;
   reviewSprites?: import("../authoring/ArtReview").ReviewSprites;
@@ -1266,7 +1284,7 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, recordedCast, liveCards, reviewSprites, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, resumeAttempt = 0, matchId, traceparent, previewPointerMode },
+  { live, recordedCast, liveCards, reviewSprites, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, onReplayMatch, resumeAttempt = 0, matchId, traceparent, previewPointerMode },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
@@ -1525,6 +1543,7 @@ export const BattlefieldAuthoring = forwardRef<
       showDefaultLoadingOverlay
       showSessionRecoveryOverlay
       onResumeMatch={onResumeMatch}
+      onReplayMatch={onReplayMatch}
       containerStyle={{ height: height ?? "auto", minHeight: 0, aspectRatio: height ? undefined : "var(--battlefield-aspect, 16 / 9)" }}
       canvasStyle={{ position: "absolute", inset: 0 }}
     />

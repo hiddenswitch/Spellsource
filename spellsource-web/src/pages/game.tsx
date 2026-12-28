@@ -103,6 +103,7 @@ function WorkshopOpponent({ token }: { token: string }) {
           height={height}
           resumeAttempt={connection.attempt}
           onResumeMatch={() => join()}
+          onReplayMatch={() => join(true)}
         />
       ) : (
         <div style={{ padding: "20vh 16px 16px" }}>

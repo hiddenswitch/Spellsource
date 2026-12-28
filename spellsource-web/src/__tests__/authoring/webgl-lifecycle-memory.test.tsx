@@ -219,4 +219,61 @@ describe("SpellsourceWebGLCanvas lifecycle serialization & memory safety", () =>
       container.remove();
     }
   });
+
+  test("BattlefieldAuthoring invokes onReplayMatch once per Unity replay_requested bridge event", async () => {
+    const onReplayMatch = jest.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          <BattlefieldAuthoring
+            live={true}
+            matchId="match-replay-1"
+            playerKey="pk"
+            playerSecret="ps"
+            accessToken="tok"
+            onReplayMatch={onReplayMatch}
+          />
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const win = window as unknown as {
+        onUnityWebComponentBridgeEvent?: (payload: string) => void;
+      };
+      expect(typeof win.onUnityWebComponentBridgeEvent).toBe("function");
+
+      await act(async () => {
+        win.onUnityWebComponentBridgeEvent?.(
+          JSON.stringify({ ok: true, type: "replay_requested", action: "replay_requested", reason: "end_game" })
+        );
+      });
+      expect(onReplayMatch).toHaveBeenCalledTimes(1);
+
+      // Unrelated telemetry event must NOT re-trigger replay
+      await act(async () => {
+        win.onUnityWebComponentBridgeEvent?.(
+          JSON.stringify({ ok: true, type: "fps_tick", fps: 60 })
+        );
+      });
+      expect(onReplayMatch).toHaveBeenCalledTimes(1);
+
+      // A second explicit replay click triggers a second replay
+      await act(async () => {
+        win.onUnityWebComponentBridgeEvent?.(
+          JSON.stringify({ ok: true, type: "replay_requested", action: "replay_requested", reason: "overwatch_menu" })
+        );
+      });
+      expect(onReplayMatch).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });

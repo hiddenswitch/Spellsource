@@ -345,7 +345,12 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     {children}
     <div hidden ref={parking} />
     {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} liveCards={liveCards} reviewSprites={liveCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
-      onResumeMatch={receipt(seat.reply) ? () => { if (activeSeat.current?.key === seat.key) return request(seat.reply, "resume"); } : undefined} />, host)}
+      onResumeMatch={receipt(seat.reply) ? () => { if (activeSeat.current?.key === seat.key) return request(seat.reply, "resume"); } : undefined}
+      onReplayMatch={() => {
+        if (activeSeat.current?.key !== seat.key) return;
+        const inv = (!seat.reply.setup.kind || seat.reply.setup.kind === "draft") ? seat.reply.setup.invitation : undefined;
+        return request(inv ? { ...seat.reply, opponentLobby: inv } : seat.reply, "start");
+      }} />, host)}
   </MatchPlayerContext.Provider>;
 }
 
