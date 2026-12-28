@@ -1,3 +1,4 @@
+import { useSession } from "next-auth/react";
 import {actionFailure, reportClientFailure} from "../../lib/workshop-client-error";
 import {executeAuthoringGraphQL} from "../../lib/authoring-graphql-client";
 import {ArtworkFallback} from "./ArtworkFallback";
@@ -738,6 +739,9 @@ export function BespritedWorkspaceProvider({
   onSendUserMessage?: (text: string) => void | Promise<void>;
   children: React.ReactNode;
 }) {
+  const { data: session } = useSession();
+  const accessTokenRef = useRef<string | undefined>(undefined);
+  accessTokenRef.current = (session?.token?.accessToken as string | undefined) ?? undefined;
   const [slots, setSlots] = useState<RegisteredSlot[]>([]);
   const slotCounterRef = useRef(0);
   const slotOrderMapRef = useRef<Map<string, number>>(new Map());
@@ -881,7 +885,8 @@ export function BespritedWorkspaceProvider({
                 messageId: streamId,
                 text: messageText,
               },
-            }
+            },
+            { accessToken: accessTokenRef.current }
           )
             .then(() => true)
             .catch(() => false);

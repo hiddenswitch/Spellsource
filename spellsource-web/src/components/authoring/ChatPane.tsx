@@ -34,7 +34,8 @@ import {
   useAuiState,
   type PendingAttachment,
 } from "@assistant-ui/react";
-import { AssistantChatTransport, useAISDKChat, useChatRuntime } from "@assistant-ui/react-ai-sdk";
+import { useSession } from "next-auth/react";
+import { useAISDKChat, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
 import {messageArtifacts} from "../../lib/authoring-artifacts";
 import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} from "../../lib/authoring-artifact-reference";
@@ -42,8 +43,9 @@ import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, upload
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import { toolActivity } from "../../lib/authoring-activity";
 import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
-import { activeResponseStorage, chatErrorMessage, chatStreamUrl, stopResponse } from "../../lib/authoring-chat-connection";
+import { activeResponseStorage, chatErrorMessage, stopResponse } from "../../lib/authoring-chat-connection";
 import { executeAuthoringGraphQL } from "../../lib/authoring-graphql-client";
+import { GraphQLAuthoringChatTransport } from "../../lib/authoring-graphql-transport";
 import { ArtworkResults } from "./ArtworkReply";
 import { CompactionProgressView, ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
 import { isCompactionProgress } from "../../lib/authoring-chat-stream";
@@ -435,6 +437,8 @@ interface LoadedConversation {
 }
 
 const SavedConversation: React.FC<ChatPaneProps> = (props) => {
+  const { data: session } = useSession();
+  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
   const [history, setHistory] = useState<LoadedConversation | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -460,7 +464,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
             }
           }`,
           { threadId: props.threadId },
-          { signal: controller.signal }
+          { signal: controller.signal, accessToken }
         );
         if (controller.signal.aborted) return;
         const parsedMessages = JSON.parse(data.authoringConversation.messagesJson) as Parameters<
@@ -543,17 +547,19 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
     dimetricView,
   };
 
+  const { data: session } = useSession();
+  const accessTokenRef = useRef<string | undefined>(undefined);
+  accessTokenRef.current = (session?.token?.accessToken as string | undefined) ?? undefined;
+
   const [activeResponse] = useState(() => activeResponseStorage(history.active?.messageId));
   const transport = useMemo(
     () =>
-      new AssistantChatTransport({
-        api: "/api/authoring/chat",
-        resumable: { storage: activeResponse, resumeApi: messageId => chatStreamUrl(threadId, messageId) },
-        body: () => ({
-          projectId,
-          threadId,
-          dimetricView: requestOptions.current.dimetricView,
-        }),
+      new GraphQLAuthoringChatTransport({
+        projectId,
+        threadId,
+        storage: activeResponse,
+        getAccessToken: () => accessTokenRef.current,
+        getDimetricView: () => Boolean(requestOptions.current.dimetricView),
       }),
     [activeResponse, projectId, threadId]
   );
@@ -642,6 +648,8 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
   const [busy, setBusy] = useState(false);
   const activeId = React.useSyncExternalStore(activeResponse.subscribe!, activeResponse.getStreamId, () => null);
   const running = threadRunning || Boolean(activeId);
+  const { data: session } = useSession();
+  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
   const version = useRef(0);
   const attempt = useRef<FollowUp | null>(null);
 
@@ -659,7 +667,7 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
             }
           }`,
           { threadId },
-          { signal: controller.signal }
+          { signal: controller.signal, accessToken }
         );
         if (!controller.signal.aborted && current === version.current && Array.isArray(data.authoringFollowUps?.pending)) {
           setPending(data.authoringFollowUps.pending);
@@ -699,7 +707,8 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
                   text: item.text,
                   ...(streamId ? { messageId: streamId } : {}),
                 },
-              }
+              },
+              { accessToken }
             )
           ).enqueueAuthoringFollowUp.pending
         : (
@@ -709,7 +718,8 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
               `mutation RemoveAuthoringFollowUp($threadId: ID!, $id: ID!) {
                 removeAuthoringFollowUp(threadId: $threadId, id: $id) { pending { id mode text } }
               }`,
-              { threadId, id: item.id }
+              { threadId, id: item.id },
+              { accessToken }
             )
           ).removeAuthoringFollowUp.pending;
       version.current++;
@@ -814,6 +824,8 @@ function SendOrStop({
   activeId: string | null;
   activeResponse: ReturnType<typeof activeResponseStorage>;
 }) {
+  const { data: session } = useSession();
+  const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
   const aui = useAui();
   const running = useAuiState(state => state.thread.isRunning) || Boolean(activeId);
   const [stopping, setStopping] = useState(false);
@@ -823,7 +835,7 @@ function SendOrStop({
     onClick={async () => {
       setStopping(true);
       // The server ends the stream after it saves the partial answer.
-      if (!(await stopResponse(threadId).catch(() => false))) {
+      if (!(await stopResponse(threadId, accessToken).catch(() => false))) {
         activeResponse.clear();
         aui.thread().cancelRun();
       }
