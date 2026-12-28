@@ -490,11 +490,25 @@ public final class AuthoringMatchManager {
 				.compose(result -> persistLiveSessionAsync(session).map(v -> result));
 	}
 
+	public enum SeatClientMode {
+		DUAL_CONTROLLER,
+		SPECTATOR
+	}
+
+	public enum SpectatorHandVisibility {
+		/** Default for spectator invitees: shows the inviter's (Seat 0) hand only. Never hides both hands. */
+		INVITER_HAND_ONLY,
+		/** Optional match setting: allows spectators to see both players' hands. */
+		BOTH_HANDS
+	}
+
 	// Receipt recovery checks the exact transport, including a parked seat. It must
 	// never clone the running simulation or serialize its action/history graph.
 	public static boolean isSeatActive(String user, String sessionId, String gameId) {
 		var session = SESSIONS_BY_ID.get(sessionId);
-		return session != null && (user.equals(session.webglSeat) || user.equals(session.opponentUser)) && gameId.equals(session.gameId)
+		return session != null
+				&& (user.equals(session.webglSeat) || user.equals(session.opponentUser) || session.sharedClients.containsKey(user))
+				&& gameId.equals(session.gameId)
 				&& !session.closed.get() && !session.concessionRequested && !session.gameLoopFinished.isDone();
 	}
 
@@ -1739,6 +1753,10 @@ public final class AuthoringMatchManager {
 		}
 
 		private volatile @Nullable String webglSeat;
+		private final ConcurrentHashMap<String, SeatClientMode> sharedClients = new ConcurrentHashMap<>();
+		private volatile SpectatorHandVisibility spectatorHandVisibility = SpectatorHandVisibility.INVITER_HAND_ONLY;
+		private final Object seat0ActionLock = new Object();
+		private volatile @Nullable String lastSeat0ActorSub;
 
 		void start(@Nullable Vertx vertx, @Nullable String authenticatedSeat) {
 			this.vertx = vertx;
@@ -2186,12 +2204,35 @@ public final class AuthoringMatchManager {
 
 		// Recheck selection when the simulation actually emits, including effects that finished after a switch.
 		private void publish(Spellsource.ServerToClientMessage frame) {
+			if (closed.get()) return;
+			if (frame.getMessageType() == MessageType.ON_REQUEST_ACTION) {
+				synchronized (seat0ActionLock) {
+					pendingReply = frame.getId();
+				}
+			}
 			var seat = webglSeat == null ? null : WEBGL_SEATS.get(webglSeat);
-			if (seat == null) return;
-			synchronized (seat) {
-				if (!closed.get() && seat.active == this) {
-					if (frame.getMessageType() == MessageType.ON_REQUEST_ACTION) pendingReply = frame.getId();
-					seat.writer.write(frame);
+			if (seat != null) {
+				synchronized (seat) {
+					if (!closed.get() && seat.active == this) {
+						seat.writer.write(frame);
+					}
+				}
+			}
+			if (!sharedClients.isEmpty()) {
+				for (var entry : sharedClients.entrySet()) {
+					var subUser = entry.getKey();
+					var clientMode = entry.getValue();
+					if (subUser.equals(webglSeat)) continue;
+					if (clientMode == SeatClientMode.SPECTATOR && frame.getMessageType() == MessageType.ON_REQUEST_ACTION) {
+						continue;
+					}
+					var subSeat = WEBGL_SEATS.get(subUser);
+					if (subSeat == null) continue;
+					synchronized (subSeat) {
+						if (!closed.get() && subSeat.active == this) {
+							subSeat.writer.write(frame);
+						}
+					}
 				}
 			}
 		}
@@ -2245,33 +2286,60 @@ public final class AuthoringMatchManager {
 				if (!closed.get()) handleOpponentMessage(message);
 				return;
 			}
-			if (!user.equals(webglSeat)) return;
+			var sharedMode = sharedClients.get(user);
+			boolean isPrimarySeat0 = user.equals(webglSeat);
+			if (!isPrimarySeat0 && sharedMode == null) return;
 			if (closed.get()) {
+				return;
+			}
+			if (sharedMode == SeatClientMode.SPECTATOR && !isPrimarySeat0) {
+				if (message.getMessageType() == MessageType.PINGPONG) {
+					var subSeat = WEBGL_SEATS.get(user);
+					if (subSeat != null) {
+						synchronized (subSeat) {
+							if (!closed.get() && subSeat.active == this) {
+								subSeat.writer.write(Spellsource.ServerToClientMessage.newBuilder()
+										.setMessageType(MessageType.PINGPONG)
+										.setLocalPlayerId(0)
+										.setId(message.getRepliesTo())
+										.build());
+							}
+						}
+					}
+				}
 				return;
 			}
 			switch (message.getMessageType()) {
 				case PINGPONG -> {
-					if (isSelected()) {
-						publish(Spellsource.ServerToClientMessage.newBuilder()
-								.setMessageType(MessageType.PINGPONG)
-								.setLocalPlayerId(0)
-								.setId(message.getRepliesTo())
-								.build());
+					var subSeat = WEBGL_SEATS.get(user);
+					if (subSeat != null) {
+						synchronized (subSeat) {
+							if (!closed.get() && subSeat.active == this) {
+								subSeat.writer.write(Spellsource.ServerToClientMessage.newBuilder()
+										.setMessageType(MessageType.PINGPONG)
+										.setLocalPlayerId(0)
+										.setId(message.getRepliesTo())
+										.build());
+							}
+						}
 					}
 				}
 				case FIRST_MESSAGE -> { /* Authoring connects are routed by the credentialed GraphQL handshake. */ }
 				case UPDATE_ACTION -> {
-					var seat = WEBGL_SEATS.get(webglSeat);
-					if (seat == null) return;
-					synchronized (seat) {
-						if (closed.get() || seat.active != this || !message.getRepliesTo().equals(pendingReply)
+					var subSeat = WEBGL_SEATS.get(user);
+					if (subSeat == null || subSeat.active != this) return;
+					synchronized (seat0ActionLock) {
+						if (closed.get() || pendingReply == null || !message.getRepliesTo().equals(pendingReply)
 								|| message.getActionIndex() < 0 || message.getActionIndex() >= player0Behaviour.getPendingActions().size()) return;
 						pendingReply = null;
+						lastSeat0ActorSub = user;
 						resetQuiescent();
 						if (player0Behaviour.deliverAction(message.getActionIndex())) renewChallenge();
 					}
 				}
-				case CONCEDE -> requestConcession();
+				case CONCEDE -> {
+					if (isPrimarySeat0) requestConcession();
+				}
 				default -> {
 				}
 			}
@@ -2301,7 +2369,14 @@ public final class AuthoringMatchManager {
 				}
 				messages.onUpdate(stateCopy);
 				if (context.getActivePlayerId() == 0 && player0Behaviour.isAwaitingAction()) {
-					messages.onRequestAction(sessionId + ":" + callbackSeq.getAndIncrement(), stateCopy, player0Behaviour.getPendingActions());
+					String requestId;
+					synchronized (seat0ActionLock) {
+						if (pendingReply == null) {
+							pendingReply = sessionId + ":" + callbackSeq.getAndIncrement();
+						}
+						requestId = pendingReply;
+					}
+					messages.onRequestAction(requestId, stateCopy, player0Behaviour.getPendingActions());
 				}
 				return null;
 			});
@@ -2322,6 +2397,13 @@ public final class AuthoringMatchManager {
 				SESSIONS_BY_GAME_ID.remove(gameId, this);
 				SESSIONS_BY_ID.remove(sessionId, this);
 				if (isSelected()) WEBGL_SEATS.remove(webglSeat).close();
+				for (var subUser : List.copyOf(sharedClients.keySet())) {
+					sharedClients.remove(subUser);
+					var subSeat = WEBGL_SEATS.get(subUser);
+					if (subSeat != null && subSeat.active == this && WEBGL_SEATS.remove(subUser, subSeat)) {
+						subSeat.close();
+					}
+				}
 				releaseOpponent();
 				cancelParkedExpiry();
 			}
@@ -2426,6 +2508,79 @@ public final class AuthoringMatchManager {
 			session.pushClientStateAndActionsIfParked();
 			return Future.succeededFuture();
 		});
+	}
+
+	public static Future<Void> attachSharedSeatClient(String user, String sessionId, SeatClientMode mode) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		if (session == null || session.closed.get() || session.concessionRequested || session.gameLoopFinished.isDone()) {
+			return Future.failedFuture("Saved match has ended.");
+		}
+		if (session.vertx == null) {
+			return Future.failedFuture("Workshop transport is unavailable.");
+		}
+		return requireAvailableWorkshopTransport(user).compose(ignored -> {
+			synchronized (WEBGL_SEATS) {
+				if (session.closed.get() || session.concessionRequested || session.gameLoopFinished.isDone()) {
+					return Future.failedFuture("Saved match has ended.");
+				}
+				session.sharedClients.put(user, mode);
+				var seat = WEBGL_SEATS.computeIfAbsent(user, u -> new WebglSeat(session.vertx, u));
+				synchronized (seat) {
+					seat.active = session;
+				}
+			}
+			session.pushClientStateAndActionsIfParked();
+			return Future.succeededFuture();
+		});
+	}
+
+	public static Future<Void> detachSharedSeatClient(String user, String sessionId) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		if (session != null) {
+			session.sharedClients.remove(user);
+			synchronized (WEBGL_SEATS) {
+				var seat = WEBGL_SEATS.get(user);
+				if (seat != null && seat.active == session && !user.equals(session.webglSeat) && WEBGL_SEATS.remove(user, seat)) {
+					seat.close();
+				}
+			}
+		}
+		return Future.succeededFuture();
+	}
+
+	public static Future<Void> setSharedSeatClientMode(String user, String sessionId, SeatClientMode mode) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		if (session == null || session.closed.get()) {
+			return Future.failedFuture("Saved match has ended.");
+		}
+		session.sharedClients.put(user, mode);
+		return Future.succeededFuture();
+	}
+
+	public static Future<Void> setSpectatorHandVisibility(String actorSub, String sessionId, SpectatorHandVisibility visibility) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		if (session == null || session.closed.get()) {
+			return Future.failedFuture("Saved match has ended.");
+		}
+		if (!actorSub.equals(session.ownerSub)) {
+			return Future.failedFuture("FORBIDDEN: Only the match owner can change spectator hand visibility.");
+		}
+		session.spectatorHandVisibility = visibility;
+		session.withSnapshotContext(() -> {
+			session.messages.onUpdate(session.context.getGameStateCopy());
+			return null;
+		});
+		return Future.succeededFuture();
+	}
+
+	public static SpectatorHandVisibility getSpectatorHandVisibility(String sessionId) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		return session == null ? SpectatorHandVisibility.INVITER_HAND_ONLY : session.spectatorHandVisibility;
+	}
+
+	public static @Nullable String getLastSeat0ActorSubForTesting(String sessionId) {
+		var session = SESSIONS_BY_ID.get(sessionId);
+		return session == null ? null : session.lastSeat0ActorSub;
 	}
 
 	public static Future<Boolean> retireSeat(String user, String sessionId, String secret) {

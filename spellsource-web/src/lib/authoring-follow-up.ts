@@ -4,6 +4,8 @@ export interface FollowUp {
   id: string;
   mode: "steer" | "queue";
   text: string;
+  authorSub?: string;
+  authorDisplayName?: string;
 }
 
 export function isFollowUp(value: unknown): value is FollowUp {

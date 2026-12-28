@@ -39,6 +39,10 @@ import {
 } from "@assistant-ui/react";
 import { useApolloClient, useMutation, useQuery, useSubscription } from "@apollo/client/react";
 import {
+  hasActiveTextSelection,
+  shouldAutoScrollChat,
+} from "../../lib/authoring-chat-scroll";
+import {
   AuthoringConversationDocument,
   AuthoringFollowUpsDocument,
   AuthoringThreadEventsDocument,
@@ -1030,13 +1034,27 @@ function ConnectionStatus({activeResponse}: {activeResponse: ReturnType<typeof a
 export const WORKSHOP_COMPOSER_PLACEHOLDER =
   "Describe a card, ask for a change, start a game... (Shift+Enter for new line)";
 
-export function scrollWorkshopViewportToBottom(behavior: ScrollBehavior = "smooth"): void {
+export function scrollWorkshopViewportToBottom(
+  behavior: ScrollBehavior = "smooth",
+  options?: { force?: boolean },
+): void {
   if (typeof document === "undefined") return;
   const run = () => {
     const el = document.querySelector<HTMLElement>("[data-workshop-viewport]");
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior });
+    if (!el) return;
+    if (
+      !options?.force &&
+      !shouldAutoScrollChat({
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+        hasNonCollapsedSelection: hasActiveTextSelection(),
+        isOwnSend: false,
+      })
+    ) {
+      return;
     }
+    el.scrollTo({ top: el.scrollHeight, behavior });
   };
   if (typeof requestAnimationFrame === "function") {
     requestAnimationFrame(() => {
@@ -1061,7 +1079,7 @@ function AutoScrollOnUserTurn({ scrollOnMount = false }: { scrollOnMount?: boole
   useEffect(() => {
     if (initialRef.current === null) {
       initialRef.current = lastUserId;
-      if (scrollOnMount) scrollWorkshopViewportToBottom("auto");
+      if (scrollOnMount) scrollWorkshopViewportToBottom("auto", { force: true });
       return;
     }
     if (lastUserId && lastUserId !== initialRef.current) {

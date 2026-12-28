@@ -73,8 +73,9 @@ return 1`;
 
 export class ChatQueue {
   private readonly key: string;
-  constructor(private readonly threadId: string, userSub: string) {
-    this.key = "spellsource:chat-queue:" + JSON.stringify([threadId, userSub]);
+  constructor(private readonly threadId: string, _userSub?: string) {
+    // Shared across all collaborators on the same thread; each FollowUp carries its own authorSub.
+    this.key = "spellsource:chat-queue:" + threadId;
   }
 
   private async read() {
@@ -126,11 +127,34 @@ export class ChatQueue {
     }
   }
 
-  remove(id: string) {
+  remove(id: string, options?: { actorSub?: string; canModerateAll?: boolean }) {
     return this.change("", state => {
       const index = state.pending.findIndex(item => item.id === id);
       if (index < 0) throw new QueueError("This message has already left the queue.");
+      const target = state.pending[index];
+      if (
+        options?.actorSub &&
+        !options.canModerateAll &&
+        target.authorSub &&
+        target.authorSub !== options.actorSub
+      ) {
+        throw new QueueError("FORBIDDEN: Only the conversation owner can remove another collaborator's queued message.");
+      }
       state.pending.splice(index, 1);
+    });
+  }
+
+  removeByAuthor(authorSub: string): Promise<string[]> {
+    return this.change("", state => {
+      const removed: string[] = [];
+      state.pending = state.pending.filter(item => {
+        if (item.authorSub === authorSub) {
+          removed.push(item.id);
+          return false;
+        }
+        return true;
+      });
+      return removed;
     });
   }
 
@@ -146,10 +170,16 @@ export class ChatQueue {
   }
 
   /** Steers with no more tool calls become ordinary follow-ups. Stopped
-   * responses retain their own pending entries until edited or removed. */
-  nextTurn(messageId: string) {
+   * responses retain their own pending entries until edited or removed.
+   * When `forAuthorSub` is set, only dequeues entries authored by that user (or unattributed legacy entries)
+   * so another collaborator's queued turn never executes inside the initiator's sandbox. */
+  nextTurn(messageId: string, options?: { forAuthorSub?: string }) {
     return this.change(messageId, state => {
-      const index = state.pending.findIndex(item => item.messageId === messageId || item.messageId === "");
+      const index = state.pending.findIndex(
+        item =>
+          (item.messageId === messageId || item.messageId === "") &&
+          (!options?.forAuthorSub || !item.authorSub || item.authorSub === options.forAuthorSub),
+      );
       if (index >= 0) return state.pending.splice(index, 1)[0];
       state.closed = messageId;
       return undefined;
@@ -160,12 +190,25 @@ export class ChatQueue {
 /** Mastra calls prepareStep once before generation and again after executing
  * the preceding step's tools. Deliver pre-start unbound steers immediately on
  * step 0 and bound steers at each tool boundary. */
-export function steeringStep(queue: ChatQueue, messageId: string, signal: AbortSignal, deliver: (item: FollowUp) => void) {
+export function steeringStep(
+  queue: ChatQueue,
+  messageId: string,
+  signal: AbortSignal,
+  deliver: (item: FollowUp) => void,
+  options?: { initiatorSub?: string },
+) {
   return async ({stepNumber, messageList}: import("@mastra/core/processors").ProcessInputStepArgs) => {
     if (signal.aborted) return;
     const ready = await queue.takeSteers(messageId, {unboundOnly: !stepNumber});
     for (const item of ready) {
-      messageList.add({role:"user", content:item.text}, "input");
+      const isCollaboratorSteer =
+        Boolean(options?.initiatorSub) &&
+        Boolean(item.authorSub) &&
+        item.authorSub !== options?.initiatorSub;
+      const content = isCollaboratorSteer
+        ? `[Steer from ${item.authorDisplayName?.trim() || item.authorSub}]: ${item.text}`
+        : item.text;
+      messageList.add({role:"user", content}, "input");
       deliver(item);
     }
   };

@@ -12,6 +12,7 @@ import com.hiddenswitch.framework.impl.ArtBrokerService;
 import com.hiddenswitch.framework.impl.AuthoringMatchManager;
 import com.hiddenswitch.framework.impl.S3ArtStorage;
 import com.hiddenswitch.spellsource.rpc.Spellsource.ActionTypeMessage.ActionType;
+import com.hiddenswitch.spellsource.rpc.Spellsource.MessageTypeMessage.MessageType;
 import com.hiddenswitch.spellsource.rpc.Spellsource.CardTypeMessage.CardType;
 import com.hiddenswitch.spellsource.rpc.Spellsource.RarityMessage.Rarity;
 import com.sun.net.httpserver.HttpServer;
@@ -2141,6 +2142,148 @@ public class AuthoringWorkspaceTests {
 				sql.execute("reset role");
 			}
 			conn.rollback();
+		}
+	}
+
+	@Test
+	void testSharedUnitySeatSpectatorHandVisibilityAndDualControllerFirstActionWins() throws Exception {
+		AuthoringMatchManager.clearInMemoryStateForTesting();
+		String ownerA = "owner-coop-1";
+		String editorB = "editor-coop-2";
+		String spectatorC = "spectator-coop-3";
+		String projectId = "proj-coop-" + UUID.randomUUID();
+		var sharedSpell = buildDamageSpellCard("spell_coop_spark", "Co-op Spark", 1, 3);
+		AuthoringMatchManager.registerRevisionForTesting(
+				projectId, "rev-coop-1", ownerA, Map.of("spell_coop_spark", sharedSpell), null, true);
+		AuthoringMatchManager.setProjectSharedForTesting(projectId, true);
+
+		var conn = runOnVertx(() ->
+				AuthoringMatchManager.startSharedAuthoringMatch(ownerA, projectId, "spell_coop_spark", null));
+		String sessionId = conn.getSessionId();
+
+		// Default spectator visibility is INVITER_HAND_ONLY (never hides both hands)
+		assertEquals(
+				AuthoringMatchManager.SpectatorHandVisibility.INVITER_HAND_ONLY,
+				AuthoringMatchManager.getSpectatorHandVisibility(sessionId));
+
+		var ownerActions = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
+		var editorActions = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
+		var editorUpdates = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
+		var spectatorFrames = new java.util.concurrent.LinkedBlockingQueue<Spellsource.ServerToClientMessage>();
+		var spectatorActions = new java.util.concurrent.ConcurrentLinkedQueue<Spellsource.ServerToClientMessage>();
+
+		var consumers = runOnVertx(() -> {
+			CodecRegistration.register(Spellsource.ClientToServerMessage.getDefaultInstance());
+			CodecRegistration.register(Spellsource.ServerToClientMessage.getDefaultInstance());
+			var cOwner = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(
+					Games.getMessagesFromServerAddress(ownerA),
+					msg -> { if (msg.body().hasActions()) ownerActions.add(msg.body()); });
+			var cEditor = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(
+					Games.getMessagesFromServerAddress(editorB),
+					msg -> {
+						if (msg.body().hasActions()) editorActions.add(msg.body());
+						if (msg.body().hasEvent()) {
+							editorUpdates.add(msg.body());
+						}
+					});
+			var cSpec = vertx.eventBus().<Spellsource.ServerToClientMessage>consumer(
+					Games.getMessagesFromServerAddress(spectatorC),
+					msg -> {
+						spectatorFrames.add(msg.body());
+						if (msg.body().hasActions()) spectatorActions.add(msg.body());
+					});
+			return io.vertx.core.Future.all(cOwner.completion(), cEditor.completion(), cSpec.completion())
+					.map(ignored -> List.of(cOwner, cEditor, cSpec));
+		});
+
+		try {
+			// Connect Owner A (primary Seat 0), Editor B (DUAL_CONTROLLER Seat 0), and Spectator C (SPECTATOR)
+			runOnVertx(() -> AuthoringMatchManager.connectSeat(ownerA, conn.getPlayerKey(), conn.getPlayerSecret()));
+			runOnVertx(() -> AuthoringMatchManager.attachSharedSeatClient(
+					editorB, sessionId, AuthoringMatchManager.SeatClientMode.DUAL_CONTROLLER));
+			runOnVertx(() -> AuthoringMatchManager.attachSharedSeatClient(
+					spectatorC, sessionId, AuthoringMatchManager.SeatClientMode.SPECTATOR));
+
+			assertTrue(AuthoringMatchManager.isSeatActive(editorB, sessionId, conn.getGameId()));
+			assertTrue(AuthoringMatchManager.isSeatActive(spectatorC, sessionId, conn.getGameId()));
+
+			// Both Owner A and Dual-Controller Editor B receive the exact same ON_REQUEST_ACTION id
+			var ownerReq = ownerActions.poll(5, TimeUnit.SECONDS);
+			var editorReq = editorActions.poll(5, TimeUnit.SECONDS);
+			assertNotNull(ownerReq, "Primary seat must receive action request");
+			assertNotNull(editorReq, "Dual-controller co-pilot must receive identical action request");
+			assertEquals(ownerReq.getId(), editorReq.getId());
+
+			// Spectator C receives state updates, NEVER receives ON_REQUEST_ACTION
+			var specFrame = spectatorFrames.poll(5, TimeUnit.SECONDS);
+			assertNotNull(specFrame, "Spectator must receive live game state updates");
+			assertTrue(spectatorActions.isEmpty(), "Spectator must never receive interactive action prompts");
+
+			// Spectator C attempting to submit UPDATE_ACTION is ignored (pending action remains live)
+			vertx.eventBus().send(Games.getMessagesFromClientAddress(spectatorC),
+					Spellsource.ClientToServerMessage.newBuilder()
+							.setMessageType(MessageType.UPDATE_ACTION)
+							.setRepliesTo(ownerReq.getId())
+							.setActionIndex(0)
+							.build());
+			Thread.sleep(150);
+			assertNull(AuthoringMatchManager.getLastSeat0ActorSubForTesting(sessionId),
+					"Spectator action submission must be strictly ignored");
+
+			// Non-owner Editor B cannot change spectator hand visibility; Owner A can switch to BOTH_HANDS
+			ExecutionErrorGuard.expectFailure(
+					() -> runOnVertx(() -> AuthoringMatchManager.setSpectatorHandVisibility(
+							editorB, sessionId, AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS)),
+					"forbidden");
+			runOnVertx(() -> AuthoringMatchManager.setSpectatorHandVisibility(
+					ownerA, sessionId, AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS));
+			assertEquals(
+					AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS,
+					AuthoringMatchManager.getSpectatorHandVisibility(sessionId));
+
+			// Dual-Controller First-Valid-Action-Wins: Editor B submits first, Owner A submits stale action immediately after
+			ownerActions.clear();
+			editorActions.clear();
+			vertx.eventBus().send(Games.getMessagesFromClientAddress(editorB),
+					Spellsource.ClientToServerMessage.newBuilder()
+							.setMessageType(MessageType.UPDATE_ACTION)
+							.setRepliesTo(editorReq.getId())
+							.setActionIndex(0)
+							.build());
+			vertx.eventBus().send(Games.getMessagesFromClientAddress(ownerA),
+					Spellsource.ClientToServerMessage.newBuilder()
+							.setMessageType(MessageType.UPDATE_ACTION)
+							.setRepliesTo(ownerReq.getId())
+							.setActionIndex(0)
+							.build());
+
+			// Next action request arrives cleanly (single execution, no double-action error)
+			var nextOwnerReq = ownerActions.poll(5, TimeUnit.SECONDS);
+			var nextEditorReq = editorActions.poll(5, TimeUnit.SECONDS);
+			assertNotNull(nextOwnerReq, "Match must advance cleanly after first valid action wins");
+			assertNotNull(nextEditorReq, "Co-pilot must stay in sync after winning action");
+			assertNotEquals(ownerReq.getId(), nextOwnerReq.getId());
+			assertNotNull(AuthoringMatchManager.getLastSeat0ActorSubForTesting(sessionId));
+
+			// Live role demotion (Scenario 18): demoting Editor B -> SPECTATOR blocks further actions
+			runOnVertx(() -> AuthoringMatchManager.setSharedSeatClientMode(
+					editorB, sessionId, AuthoringMatchManager.SeatClientMode.SPECTATOR));
+			String prevActor = AuthoringMatchManager.getLastSeat0ActorSubForTesting(sessionId);
+			vertx.eventBus().send(Games.getMessagesFromClientAddress(editorB),
+					Spellsource.ClientToServerMessage.newBuilder()
+							.setMessageType(MessageType.UPDATE_ACTION)
+							.setRepliesTo(nextOwnerReq.getId())
+							.setActionIndex(0)
+							.build());
+			Thread.sleep(150);
+			assertEquals(prevActor, AuthoringMatchManager.getLastSeat0ActorSubForTesting(sessionId),
+					"Demoted spectator must not be able to execute actions");
+		} finally {
+			runOnVertx(() -> AuthoringMatchManager.detachSharedSeatClient(editorB, sessionId));
+			runOnVertx(() -> AuthoringMatchManager.detachSharedSeatClient(spectatorC, sessionId));
+			for (var c : consumers) {
+				runOnVertx(c::unregister);
+			}
 		}
 	}
 

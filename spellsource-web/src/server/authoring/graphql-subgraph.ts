@@ -282,6 +282,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
       : rewind
       ? rows.slice(targetIdx).map((m) => m.id)
       : [messageId];
+    sharing.purgeMessageAttachments(threadId, removed);
     sharing.publishThreadEvent({
       type: rewind ? "THREAD_REWOUND" : "MESSAGE_DELETED",
       threadId,

@@ -22,6 +22,7 @@ export interface AuthoringAgentControllerOptions {
   queue: ChatQueue;
   threadId: string;
   messageId: string;
+  initiatorSub?: string;
   signal: AbortSignal;
   deliver: (item: FollowUp) => void;
   maxSteps?: number;
@@ -68,7 +69,7 @@ export class AuthoringAgentController {
   }
 
   stream(params: AuthoringControllerStreamParams): ReadableStream<UIMessageChunk> {
-    const { agent, queue, threadId, messageId, signal, deliver } = this.options;
+    const { agent, queue, threadId, messageId, initiatorSub, signal, deliver } = this.options;
     const maxSteps = this.maxSteps;
     const maxSteerRestarts = 8;
 
@@ -121,7 +122,7 @@ export class AuthoringAgentController {
                 {
                   ...(params.requestContext ? { requestContext: params.requestContext } : {}),
                   ...(params.tracingOptions ? { tracingOptions: params.tracingOptions } : {}),
-                  prepareStep: steeringStep(queue, messageId, stepAbort.signal, deliver),
+                  prepareStep: steeringStep(queue, messageId, stepAbort.signal, deliver, { initiatorSub }),
                   maxSteps: remainingSteps,
                   abortSignal: stepAbort.signal,
                   ...(params.onStepUsage

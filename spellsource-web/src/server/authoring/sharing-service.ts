@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   fgaArtifact,
   fgaProject,
@@ -81,13 +81,46 @@ export interface AuthoringThreadBroadcastEvent {
     | "RUN_FINISHED"
     | "MESSAGE_DELETED"
     | "THREAD_REWOUND"
-    | "ACCESS_CHANGED";
+    | "ACCESS_CHANGED"
+    | "QUEUE_UPDATED"
+    | "REVISION_UPDATED"
+    | "PROPOSAL_RESOLVED";
   threadId: string;
   actorSub?: string | null;
   actorDisplayName?: string | null;
+  targetUserSub?: string | null;
+  newRole?: AuthoringAccessRole | "NONE" | null;
   messageId?: string | null;
+  revisionId?: string | null;
+  proposalId?: string | null;
   removedMessageIds?: string[];
   timestamp: string;
+}
+
+export interface AuthoringNotificationRecord {
+  id: string;
+  recipientSub: string;
+  actorSub: string;
+  actorDisplayName: string;
+  projectId: string;
+  threadId: string;
+  threadTitle: string;
+  role: "VIEWER" | "EDITOR";
+  kind: "THREAD_INVITE" | "ROLE_CHANGED";
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface SharedMessageAttachmentRecord {
+  id: string;
+  ownerSub: string;
+  projectId: string;
+  threadId: string;
+  messageId: string;
+  sourcePath: string;
+  displayName: string;
+  mediaType: string;
+  createdAt: string;
 }
 
 export interface SharingPersistenceAdapter {
@@ -170,6 +203,9 @@ export class AuthoringSharingService {
     string,
     Set<(event: AuthoringThreadBroadcastEvent) => void>
   >();
+  private readonly notificationsByUser = new Map<string, AuthoringNotificationRecord[]>();
+  private readonly claimedProposals = new Map<string, { claimedBySub: string; claimedAt: string }>();
+  private readonly sharedAttachmentsById = new Map<string, SharedMessageAttachmentRecord>();
 
   constructor(
     private readonly fga: OpenFgaClient = getAuthoringOpenFgaClient(),
@@ -351,8 +387,28 @@ export class AuthoringSharingService {
       type: "ACCESS_CHANGED",
       threadId: params.threadId,
       actorSub: params.actorSub,
+      targetUserSub: params.targetUserSub,
+      newRole: params.role,
       timestamp: new Date().toISOString(),
     });
+    if (params.targetUserSub !== params.actorSub) {
+      const actorProfile = this.getProfile(params.actorSub, "OWNER");
+      const list = this.notificationsByUser.get(params.targetUserSub) ?? [];
+      list.unshift({
+        id: randomUUID(),
+        recipientSub: params.targetUserSub,
+        actorSub: params.actorSub,
+        actorDisplayName: actorProfile.displayName,
+        projectId: params.projectId,
+        threadId: params.threadId,
+        threadTitle: meta?.title ?? "Shared conversation",
+        role: params.role,
+        kind: "THREAD_INVITE",
+        createdAt: new Date().toISOString(),
+        readAt: null,
+      });
+      this.notificationsByUser.set(params.targetUserSub, list.slice(0, 100));
+    }
     return this.getThreadShareSummary(params.actorSub, params.threadId);
   }
 
@@ -379,6 +435,8 @@ export class AuthoringSharingService {
       type: "ACCESS_CHANGED",
       threadId: params.threadId,
       actorSub: params.actorSub,
+      targetUserSub: params.targetUserSub,
+      newRole: "NONE",
       timestamp: new Date().toISOString(),
     });
     return this.getThreadShareSummary(params.actorSub, params.threadId);
@@ -759,6 +817,101 @@ export class AuthoringSharingService {
         cleanup();
       }
     })();
+  }
+
+  listNotifications(userSub: string): AuthoringNotificationRecord[] {
+    return [...(this.notificationsByUser.get(userSub) ?? [])];
+  }
+
+  unreadNotificationCount(userSub: string): number {
+    return (this.notificationsByUser.get(userSub) ?? []).filter((n) => n.readAt === null).length;
+  }
+
+  markNotificationRead(userSub: string, notificationId: string): boolean {
+    const list = this.notificationsByUser.get(userSub);
+    if (!list) return false;
+    const target = list.find((n) => n.id === notificationId);
+    if (!target) return false;
+    if (!target.readAt) target.readAt = new Date().toISOString();
+    return true;
+  }
+
+  async claimProposal(
+    actorSub: string,
+    threadId: string,
+    proposalId: string
+  ): Promise<{ claimed: boolean; claimedBySub: string }> {
+    const access = await this.getConversationAccess(actorSub, threadId);
+    if (!access.canEdit) {
+      throw new Error("FORBIDDEN: Only editors or the owner can apply staged proposals.");
+    }
+    const key = `${threadId}:${proposalId}`;
+    const existing = this.claimedProposals.get(key);
+    if (existing) {
+      return { claimed: false, claimedBySub: existing.claimedBySub };
+    }
+    this.claimedProposals.set(key, {
+      claimedBySub: actorSub,
+      claimedAt: new Date().toISOString(),
+    });
+    this.publishThreadEvent({
+      type: "PROPOSAL_RESOLVED",
+      threadId,
+      actorSub,
+      proposalId,
+      timestamp: new Date().toISOString(),
+    });
+    return { claimed: true, claimedBySub: actorSub };
+  }
+
+  promoteMessageAttachment(params: {
+    ownerSub: string;
+    projectId: string;
+    threadId: string;
+    messageId: string;
+    sourcePath: string;
+    displayName: string;
+    mediaType: string;
+  }): SharedMessageAttachmentRecord {
+    const record: SharedMessageAttachmentRecord = {
+      id: randomUUID(),
+      ownerSub: params.ownerSub,
+      projectId: params.projectId,
+      threadId: params.threadId,
+      messageId: params.messageId,
+      sourcePath: params.sourcePath,
+      displayName: params.displayName,
+      mediaType: params.mediaType,
+      createdAt: new Date().toISOString(),
+    };
+    this.sharedAttachmentsById.set(record.id, record);
+    return record;
+  }
+
+  async resolveSharedAttachment(
+    callerSub: string | null | undefined,
+    attachmentId: string,
+    shareToken?: string | null
+  ): Promise<SharedMessageAttachmentRecord | null> {
+    const record = this.sharedAttachmentsById.get(attachmentId);
+    if (!record) return null;
+    const access = await this.getConversationAccess(callerSub, record.threadId, shareToken);
+    if (!access.canView) {
+      throw new Error("FORBIDDEN: You do not have access to this attachment.");
+    }
+    return record;
+  }
+
+  purgeMessageAttachments(threadId: string, messageIds: string[]): number {
+    const idSet = new Set(messageIds);
+    let purged = 0;
+    for (const [id, rec] of this.sharedAttachmentsById.entries()) {
+      if (rec.threadId === threadId && idSet.has(rec.messageId)) {
+        this.sharedAttachmentsById.delete(id);
+        purged++;
+      }
+    }
+    return purged;
   }
 }
 

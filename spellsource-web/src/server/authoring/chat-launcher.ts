@@ -345,6 +345,7 @@ export async function launchAuthoringChatTurn(
         queue,
         threadId: thread.id,
         messageId: assistantMessageId,
+        initiatorSub: userSub,
         signal: response.signal,
         deliver,
         maxSteps: 32,
@@ -439,7 +440,7 @@ export async function launchAuthoringChatTurn(
             });
           const next =
             status === "COMPLETE" && !response.signal.aborted
-              ? await queue.nextTurn(assistantMessageId)
+              ? await queue.nextTurn(assistantMessageId, { forAuthorSub: userSub })
               : undefined;
           if (!next) {
             if (status === "COMPLETE" && !response.signal.aborted) {
