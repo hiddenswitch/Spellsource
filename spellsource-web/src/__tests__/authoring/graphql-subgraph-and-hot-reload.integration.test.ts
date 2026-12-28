@@ -108,9 +108,10 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
       },
     });
 
-    const resolveAuth = async (headers: http.IncomingMessage["headers"]) => {
-      const authHeader = String(headers.authorization || "");
-      if (authHeader === "Bearer valid-test-token") {
+    const resolveAuth = async (req: http.IncomingMessage & { cookies?: Record<string, string> }) => {
+      const authHeader = String(req.headers.authorization || "");
+      const cookieHeader = String(req.headers.cookie || "");
+      if (authHeader === "Bearer valid-test-token" || cookieHeader.includes("next-auth.session-token=valid-cookie")) {
         return { userSub: "user-1", accessToken: "valid-test-token" };
       }
       return null;
@@ -151,6 +152,19 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
         query: "{ authoringAgentStatus { activeRuns draining } }",
       });
       expect(unauth.json.errors?.[0]?.message).toContain("UNAUTHENTICATED");
+
+      // 2b. Browser cookie-authenticated GraphQL request succeeds without Bearer header
+      const cookieRes = await fetch(httpUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: "next-auth.session-token=valid-cookie",
+        },
+        body: JSON.stringify({ query: "{ authoringAgentStatus { draining } }" }),
+      });
+      const cookieJson = (await cookieRes.json()) as GqlJsonResponse;
+      expect(cookieJson.errors).toBeUndefined();
+      expect((cookieJson.data?.authoringAgentStatus as { draining: boolean }).draining).toBe(false);
 
       // 3. Authenticated agent status returns skills + models + runtime state
       process.env.OPENAI_API_KEY = "sk-test-gql";

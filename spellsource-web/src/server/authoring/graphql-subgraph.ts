@@ -358,12 +358,38 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
   });
 }
 
-export type AuthFromHeadersFn = (
-  headers: IncomingMessage["headers"]
+export type AuthFromRequestFn = (
+  req: IncomingMessage & { cookies?: Record<string, string> }
 ) => Promise<ResolvedAuthoringAuth | null>;
 
-export const defaultAuthFromHeaders: AuthFromHeadersFn = (headers) =>
-  resolveAuthoringCallerAuth({ headers } as never, { allowBearerHeader: true });
+function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const rawVal = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
+    }
+  }
+  return cookies;
+}
+
+export const defaultAuthFromRequest: AuthFromRequestFn = (req) => {
+  const cookies =
+    req.cookies && Object.keys(req.cookies).length > 0
+      ? req.cookies
+      : parseCookieHeader(typeof req.headers?.cookie === "string" ? req.headers.cookie : undefined);
+  return resolveAuthoringCallerAuth(
+    { headers: req.headers, cookies } as never,
+    { allowBearerHeader: true }
+  );
+};
 
 async function readJsonBody(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -382,7 +408,7 @@ async function readJsonBody(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 
 export function createAuthoringGraphQLHttpHandler(
   schema: GraphQLSchema,
-  resolveAuth: AuthFromHeadersFn = defaultAuthFromHeaders
+  resolveAuth: AuthFromRequestFn = defaultAuthFromRequest
 ) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (req.method !== "POST") {
@@ -422,7 +448,9 @@ export function createAuthoringGraphQLHttpHandler(
       return;
     }
 
-    const auth = isIntrospectionOnlyDocument(document) ? null : await resolveAuth(req.headers);
+    const auth = isIntrospectionOnlyDocument(document)
+      ? null
+      : await resolveAuth(req as IncomingMessage & { cookies?: Record<string, string> });
     const result = await execute({
       schema,
       document,
@@ -443,7 +471,7 @@ export function createAuthoringGraphQLHttpHandler(
 
 export function createAuthoringGraphQLWsServer(
   schema: GraphQLSchema,
-  resolveAuth: AuthFromHeadersFn = defaultAuthFromHeaders
+  resolveAuth: AuthFromRequestFn = defaultAuthFromRequest
 ): { wss: WebSocketServer; dispose: () => Promise<void> } {
   const wss = new WebSocketServer({ noServer: true });
   const serverCleanup = useServer(
@@ -465,7 +493,7 @@ export function createAuthoringGraphQLWsServer(
           ...ctx.extra?.request?.headers,
           ...(authParam ? { authorization: authParam } : {}),
         };
-        const auth = await resolveAuth(headers);
+        const auth = await resolveAuth({ headers } as IncomingMessage & { cookies?: Record<string, string> });
         return { auth };
       },
     },

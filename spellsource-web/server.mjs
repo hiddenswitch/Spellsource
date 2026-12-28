@@ -68,7 +68,7 @@ function proxyToAgentUpstream(req, res) {
       res.end();
     }
   });
-  req.on("close", () => {
+  res.on("close", () => {
     if (!upstreamReq.destroyed && !res.writableEnded) upstreamReq.destroy();
   });
   req.pipe(upstreamReq);
