@@ -320,7 +320,7 @@ export class AuthoringSharingService {
     if (!access.canManageSharing) {
       throw new Error("FORBIDDEN: Only the owner can manage sharing for this conversation.");
     }
-    if (params.targetUsername || params.targetDisplayName) {
+    if ((params.targetUsername || params.targetDisplayName) && !this.profiles.has(params.targetUserSub)) {
       this.registerProfile(
         params.targetUserSub,
         params.targetUsername ?? params.targetUserSub,

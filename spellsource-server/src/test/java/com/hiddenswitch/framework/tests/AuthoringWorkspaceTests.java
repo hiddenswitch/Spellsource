@@ -910,7 +910,7 @@ public class AuthoringWorkspaceTests {
 					assertTrue(rs.getBoolean(2), "ENABLE ROW LEVEL SECURITY missing on " + tbl);
 					assertTrue(rs.getBoolean(3), "FORCE ROW LEVEL SECURITY missing on " + tbl);
 				}
-				assertEquals(15, tableCount, "Expected all authoring tables including playable content and optional catalogue releases and formats");
+				assertEquals(17, tableCount, "Expected all authoring tables including playable content, optional catalogue releases/formats, and V54 sharing tables");
 			}
 
 			// Generate real 2048-bit RSA keypair and sync JWKS into auth.jwt_key
@@ -1545,6 +1545,291 @@ public class AuthoringWorkspaceTests {
 					}
 				}
 				conn.commit();
+
+				// ── V54 Conversation & Artifact Sharing, FORCE RLS, and Atomic Delete/Rewind ──
+				UUID thread2Id = UUID.randomUUID();
+				UUID thread1OwnerMsgId = UUID.randomUUID();
+				UUID thread2OwnerMsgId = UUID.randomUUID();
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"INSERT INTO spellsource.authoring_chat_threads (id, project_id, created_by_sub, title) VALUES (?, ?, 'user-a-uuid-0001', 'Private Thread 2')")) {
+					ps.setObject(1, thread2Id);
+					ps.setObject(2, projectAId);
+					assertEquals(1, ps.executeUpdate());
+				}
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_chat_messages (id, thread_id, project_id, author_sub, role, parts_json, status)
+						VALUES (?, ?, ?, 'user-a-uuid-0001', 'user', '[{"type":"text","text":"Owner thread 1 msg"}]'::jsonb, 'COMPLETE'),
+						       (?, ?, ?, 'user-a-uuid-0001', 'user', '[{"type":"text","text":"Owner secret thread 2 msg"}]'::jsonb, 'COMPLETE')
+						""")) {
+					ps.setObject(1, thread1OwnerMsgId);
+					ps.setObject(2, threadId);
+					ps.setObject(3, projectAId);
+					ps.setObject(4, thread2OwnerMsgId);
+					ps.setObject(5, thread2Id);
+					ps.setObject(6, projectAId);
+					assertEquals(2, ps.executeUpdate());
+				}
+				conn.commit();
+
+				// User B initially sees 0 rows in V54 tables and cannot self-insert into authoring_thread_members
+				enterAuthoringAppTx(conn, tokenB);
+				for (String tbl : List.of("authoring_thread_members", "authoring_share_links")) {
+					try (Statement st = conn.createStatement();
+					     ResultSet rs = st.executeQuery("SELECT count(*) FROM spellsource." + tbl)) {
+						assertTrue(rs.next());
+						assertEquals(0, rs.getInt(1), "User B should see 0 rows in " + tbl);
+					}
+				}
+				var beforeSpoof = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_thread_members (thread_id, project_id, user_sub, project_owner_sub, role, invited_by_sub)
+						VALUES (?, ?, 'user-b-uuid-0002', 'user-a-uuid-0001', 'EDITOR', 'user-b-uuid-0002')
+						""")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, projectAId);
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeUpdate).getSQLState());
+				}
+				conn.rollback(beforeSpoof);
+				conn.rollback();
+
+				// Owner grants User B VIEWER on threadId only (NOT thread2Id)
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_thread_members (thread_id, project_id, user_sub, project_owner_sub, role, invited_by_sub)
+						VALUES (?, ?, 'user-b-uuid-0002', 'user-a-uuid-0001', 'VIEWER', 'user-a-uuid-0001')
+						""")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, projectAId);
+					assertEquals(1, ps.executeUpdate());
+				}
+				conn.commit();
+
+				// As VIEWER: User B can read threadId & its messages, sees 0 rows on thread2Id, and cannot write to threadId
+				enterAuthoringAppTx(conn, tokenB);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT count(*) FROM spellsource.authoring_chat_threads WHERE id = ?")) {
+					ps.setObject(1, threadId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(1, rs.getInt(1), "VIEWER must see shared thread");
+					}
+					ps.setObject(1, thread2Id);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(0, rs.getInt(1), "VIEWER must NOT see unshared thread2Id");
+					}
+				}
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT count(*) FROM spellsource.authoring_chat_messages WHERE thread_id = ?")) {
+					ps.setObject(1, threadId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertTrue(rs.getInt(1) >= 1, "VIEWER must read messages in shared thread");
+					}
+					ps.setObject(1, thread2Id);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(0, rs.getInt(1), "VIEWER must NOT read messages in unshared thread2Id");
+					}
+				}
+				var beforeViewerInsert = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_chat_messages (id, thread_id, project_id, author_sub, role, parts_json, status)
+						VALUES (?, ?, ?, 'user-b-uuid-0002', 'user', '[{"type":"text","text":"Blocked viewer write"}]'::jsonb, 'COMPLETE')
+						""")) {
+					ps.setObject(1, UUID.randomUUID());
+					ps.setObject(2, threadId);
+					ps.setObject(3, projectAId);
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeUpdate).getSQLState(),
+							"VIEWER must be blocked by FORCE RLS from inserting messages");
+				}
+				conn.rollback(beforeViewerInsert);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"UPDATE spellsource.authoring_chat_threads SET title = 'Viewer Hijack' WHERE id = ?")) {
+					ps.setObject(1, threadId);
+					assertEquals(0, ps.executeUpdate(), "VIEWER must not update shared thread");
+				}
+				conn.rollback();
+
+				// Owner upgrades User B to EDITOR on threadId
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"UPDATE spellsource.authoring_thread_members SET role = 'EDITOR' WHERE thread_id = ? AND user_sub = 'user-b-uuid-0002'")) {
+					ps.setObject(1, threadId);
+					assertEquals(1, ps.executeUpdate());
+				}
+				conn.commit();
+
+				// As EDITOR: User B can insert into threadId, still cannot see thread2Id, can delete own message,
+				// but CANNOT delete Owner's message or rewind the thread
+				UUID editorMsgId = UUID.randomUUID();
+				enterAuthoringAppTx(conn, tokenB);
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_chat_messages (id, thread_id, project_id, author_sub, role, parts_json, status)
+						VALUES (?, ?, ?, 'user-b-uuid-0002', 'user', '[{"type":"text","text":"Editor B message"}]'::jsonb, 'COMPLETE')
+						""")) {
+					ps.setObject(1, editorMsgId);
+					ps.setObject(2, threadId);
+					ps.setObject(3, projectAId);
+					assertEquals(1, ps.executeUpdate(), "EDITOR must be allowed to insert messages into shared thread");
+				}
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT count(*) FROM spellsource.authoring_chat_threads WHERE id = ?")) {
+					ps.setObject(1, thread2Id);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals(0, rs.getInt(1), "EDITOR on thread1 must still see 0 rows for thread2Id");
+					}
+				}
+				var beforeForbiddenDelete = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.delete_or_rewind_authoring_messages(?, ?, false)")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, thread1OwnerMsgId);
+					SQLException ex = assertThrows(SQLException.class, ps::executeQuery);
+					assertTrue(ex.getMessage().contains("FORBIDDEN"), "EDITOR must not delete Owner's message: " + ex.getMessage());
+				}
+				conn.rollback(beforeForbiddenDelete);
+				var beforeForbiddenRewind = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.delete_or_rewind_authoring_messages(?, ?, true)")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, editorMsgId);
+					SQLException ex = assertThrows(SQLException.class, ps::executeQuery);
+					assertTrue(ex.getMessage().contains("FORBIDDEN"), "EDITOR must not rewind thread: " + ex.getMessage());
+				}
+				conn.rollback(beforeForbiddenRewind);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.delete_or_rewind_authoring_messages(?, ?, false)")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, editorMsgId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						UUID[] deleted = (UUID[]) rs.getArray(1).getArray();
+						assertEquals(1, deleted.length);
+						assertEquals(editorMsgId, deleted[0]);
+					}
+				}
+				conn.commit();
+
+				// Owner appends two messages and rewinds from the first of them (atomic multi-message delete)
+				UUID rewindTargetId = UUID.randomUUID();
+				UUID rewindTrailingId = UUID.randomUUID();
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_chat_messages (id, thread_id, project_id, author_sub, role, parts_json, status, created_at)
+						VALUES (?, ?, ?, 'user-a-uuid-0001', 'user', '[{"type":"text","text":"Rewind start"}]'::jsonb, 'COMPLETE', clock_timestamp() + interval '1 second'),
+						       (?, ?, ?, 'user-a-uuid-0001', 'assistant', '[{"type":"text","text":"Rewind tail"}]'::jsonb, 'COMPLETE', clock_timestamp() + interval '2 seconds')
+						""")) {
+					ps.setObject(1, rewindTargetId);
+					ps.setObject(2, threadId);
+					ps.setObject(3, projectAId);
+					ps.setObject(4, rewindTrailingId);
+					ps.setObject(5, threadId);
+					ps.setObject(6, projectAId);
+					assertEquals(2, ps.executeUpdate());
+				}
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.delete_or_rewind_authoring_messages(?, ?, true)")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, rewindTargetId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						Set<UUID> deleted = Set.of((UUID[]) rs.getArray(1).getArray());
+						assertTrue(deleted.contains(rewindTargetId));
+						assertTrue(deleted.contains(rewindTrailingId));
+						assertFalse(deleted.contains(thread1OwnerMsgId));
+					}
+				}
+
+				// authoring_share_links: CHECK constraint rejects anonymous EDITOR link
+				var beforeBadLink = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, thread_id, role, requires_auth, created_by_sub)
+						VALUES ('tok_bad_anon_editor_123456', 'THREAD', ?, ?, 'EDITOR', false, 'user-a-uuid-0001')
+						""")) {
+					ps.setObject(1, projectAId);
+					ps.setObject(2, threadId);
+					assertEquals("23514", assertThrows(SQLException.class, ps::executeUpdate).getSQLState(),
+							"Anonymous EDITOR link must be rejected by CHECK constraint");
+				}
+				conn.rollback(beforeBadLink);
+
+				// Valid active THREAD share link + expired ARTIFACT share link
+				String activeToken = "tok_active_thread_share_0001";
+				String expiredToken = "tok_expired_artifact_0000001";
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, thread_id, role, requires_auth, created_by_sub)
+						VALUES (?, 'THREAD', ?, ?, 'VIEWER', false, 'user-a-uuid-0001')
+						""")) {
+					ps.setString(1, activeToken);
+					ps.setObject(2, projectAId);
+					ps.setObject(3, threadId);
+					assertEquals(1, ps.executeUpdate());
+				}
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, artifact_key, artifact_kind, role, requires_auth, created_by_sub, expires_at)
+						VALUES (?, 'ARTIFACT', ?, 'minion_pyro_adept', 'CARD', 'VIEWER', false, 'user-a-uuid-0001', clock_timestamp() - interval '1 minute')
+						""")) {
+					ps.setString(1, expiredToken);
+					ps.setObject(2, projectAId);
+					assertEquals(1, ps.executeUpdate());
+				}
+				conn.commit();
+
+				// Anonymous resolves active link via SECURITY DEFINER RPC, gets 0 rows for expired link, and 0 rows on direct table SELECT
+				enterAuthoringAppTx(conn, "");
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT scope, thread_id, role FROM spellsource.resolve_authoring_share_link(?)")) {
+					ps.setString(1, activeToken);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals("THREAD", rs.getString(1));
+						assertEquals(threadId, rs.getObject(2, UUID.class));
+						assertEquals("VIEWER", rs.getString(3));
+					}
+					ps.setString(1, expiredToken);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertFalse(rs.next(), "Expired share link must not resolve");
+					}
+				}
+				try (Statement st = conn.createStatement();
+				     ResultSet rs = st.executeQuery("SELECT count(*) FROM spellsource.authoring_share_links")) {
+					assertTrue(rs.next());
+					assertEquals(0, rs.getInt(1), "Anonymous must see 0 rows on direct authoring_share_links SELECT");
+				}
+				conn.rollback();
+
+				// Revoking the active link immediately prevents resolution
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"UPDATE spellsource.authoring_share_links SET revoked_at = clock_timestamp() WHERE token = ?")) {
+					ps.setString(1, activeToken);
+					assertEquals(1, ps.executeUpdate());
+				}
+				conn.commit();
+
+				enterAuthoringAppTx(conn, "");
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT id FROM spellsource.resolve_authoring_share_link(?)")) {
+					ps.setString(1, activeToken);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertFalse(rs.next(), "Revoked share link must not resolve");
+					}
+				}
+				conn.rollback();
+
+				// lookup_authoring_collaborator resolves User B by sub
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT user_sub FROM spellsource.lookup_authoring_collaborator('user-b-uuid-0002')")) {
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals("user-b-uuid-0002", rs.getString(1));
+					}
+				}
+				conn.rollback();
 			}
 		}
 	}

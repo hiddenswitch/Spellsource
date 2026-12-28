@@ -279,7 +279,7 @@ SET search_path = pg_catalog, keycloak
 AS $$
   SELECT u.id::varchar(36) AS user_sub,
          COALESCE(u.username, '')::text AS username,
-         COALESCE(NULLIF(btrim(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), u.username, 'Designer')::text AS display_name
+         COALESCE(NULLIF(btrim(u.username), ''), 'Designer')::text AS display_name
   FROM keycloak.user_entity u
   WHERE lower(u.username) = lower(btrim(p_query))
      OR lower(u.email) = lower(btrim(p_query))
