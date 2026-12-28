@@ -7,7 +7,9 @@ import ConversationSwitcherBar, {type AuthoringChatThreadSummary, conversationHr
 import navigation from "./AuthoringNavigation.module.css";
 import {FiCheckCircle} from "@react-icons/all-files/fi/FiCheckCircle";
 import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
+import {FiUsers} from "@react-icons/all-files/fi/FiUsers";
 import ArtifactSidebar, {useArtifactNavigation} from "./ArtifactSidebar";
+import ManageSharingSidebar from "./ManageSharingSidebar";
 import PendingChangesSidebar, {usePendingChangesCount} from "./PendingChangesSidebar";
 import Footer from "../footer";
 import studio from "./Studio.module.css";
@@ -129,8 +131,10 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   useAuthoringVisualViewport(workspaceRef);
   const [showArtifacts, setShowArtifacts] = useState(false);
   const [showPendingChanges, setShowPendingChanges] = useState(false);
+  const [showSharing, setShowSharing] = useState(false);
   const artifactToggle = useRef<HTMLButtonElement>(null);
   const pendingToggle = useRef<HTMLButtonElement>(null);
+  const sharingToggle = useRef<HTMLButtonElement>(null);
   useArtifactNavigation();
   const closeArtifacts = () => {
     setShowArtifacts(false);
@@ -139,6 +143,10 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   const closePendingChanges = () => {
     setShowPendingChanges(false);
     pendingToggle.current?.focus();
+  };
+  const closeSharing = () => {
+    setShowSharing(false);
+    sharingToggle.current?.focus();
   };
   const [threads, setThreads] = useState<Conversation[]>([]);
   const [ready, setReady] = useState(false);
@@ -215,10 +223,28 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
             onClick={() => {
               setShowPendingChanges((open) => !open);
               setShowArtifacts(false);
+              setShowSharing(false);
               sidebar.dismissMobile();
             }}
           >
             <FiCheckCircle />
+          </button>
+          <button
+            ref={sharingToggle}
+            type="button"
+            className={navigation.iconButton}
+            data-testid="manage-sharing-toggle"
+            aria-label="Manage sharing"
+            aria-expanded={showSharing}
+            title="Manage sharing"
+            onClick={() => {
+              setShowSharing((open) => !open);
+              setShowArtifacts(false);
+              setShowPendingChanges(false);
+              sidebar.dismissMobile();
+            }}
+          >
+            <FiUsers />
           </button>
           <button
             ref={artifactToggle}
@@ -230,6 +256,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
             onClick={() => {
               setShowArtifacts((open) => !open);
               setShowPendingChanges(false);
+              setShowSharing(false);
               sidebar.dismissMobile();
             }}
           >
@@ -252,6 +279,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
       </section>
       {showArtifacts && <ArtifactSidebar onReference={reference} onClose={closeArtifacts} buildId={buildId}/>}
       {showPendingChanges && <PendingChangesSidebar projectId={projectId} threadId={currentId} onClose={closePendingChanges}/>}
+      {showSharing && <ManageSharingSidebar open={showSharing} onClose={closeSharing} currentThreadId={currentId}/>}
     </div>
     <Footer compact />
     </div>

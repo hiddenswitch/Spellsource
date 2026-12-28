@@ -151,8 +151,12 @@ export type AuthoringChatRunStarted = {
 
 export type AuthoringConversationState = {
   __typename?: 'AuthoringConversationState';
+  accessRole: Scalars['String']['output'];
   activeMessageId?: Maybe<Scalars['ID']['output']>;
+  canEdit: Scalars['Boolean']['output'];
+  canManageSharing: Scalars['Boolean']['output'];
   messagesJson: Scalars['String']['output'];
+  participants: Array<AuthoringParticipant>;
   threadId: Scalars['ID']['output'];
 };
 
@@ -169,6 +173,12 @@ export type AuthoringFollowUpQueue = {
   pending: Array<AuthoringFollowUp>;
 };
 
+export type AuthoringManagedShares = {
+  __typename?: 'AuthoringManagedShares';
+  owned: Array<AuthoringShareSummary>;
+  sharedWithMe: Array<AuthoringSharedWithMeItem>;
+};
+
 export type AuthoringModelInfo = {
   __typename?: 'AuthoringModelInfo';
   contextTokens: Scalars['Int']['output'];
@@ -177,6 +187,69 @@ export type AuthoringModelInfo = {
   modelId: Scalars['String']['output'];
   provider: Scalars['String']['output'];
   selfHosted: Scalars['Boolean']['output'];
+};
+
+export type AuthoringParticipant = {
+  __typename?: 'AuthoringParticipant';
+  avatarColor: Scalars['String']['output'];
+  avatarInitials: Scalars['String']['output'];
+  displayName: Scalars['String']['output'];
+  role: Scalars['String']['output'];
+  userSub: Scalars['ID']['output'];
+  username: Scalars['String']['output'];
+};
+
+export type AuthoringShareLink = {
+  __typename?: 'AuthoringShareLink';
+  artifactKey?: Maybe<Scalars['String']['output']>;
+  artifactKind?: Maybe<Scalars['String']['output']>;
+  createdAt: Scalars['String']['output'];
+  createdBySub: Scalars['ID']['output'];
+  expiresAt?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  projectId: Scalars['ID']['output'];
+  requiresAuth: Scalars['Boolean']['output'];
+  role: Scalars['String']['output'];
+  scope: Scalars['String']['output'];
+  threadId?: Maybe<Scalars['ID']['output']>;
+  title: Scalars['String']['output'];
+  token: Scalars['String']['output'];
+};
+
+export type AuthoringShareSummary = {
+  __typename?: 'AuthoringShareSummary';
+  artifactKey?: Maybe<Scalars['String']['output']>;
+  artifactKind?: Maybe<Scalars['String']['output']>;
+  links: Array<AuthoringShareLink>;
+  ownerSub: Scalars['ID']['output'];
+  participants: Array<AuthoringParticipant>;
+  projectId: Scalars['ID']['output'];
+  scope: Scalars['String']['output'];
+  threadId?: Maybe<Scalars['ID']['output']>;
+  title: Scalars['String']['output'];
+};
+
+export type AuthoringSharedWithMeItem = {
+  __typename?: 'AuthoringSharedWithMeItem';
+  artifactKey?: Maybe<Scalars['String']['output']>;
+  artifactKind?: Maybe<Scalars['String']['output']>;
+  owner: AuthoringParticipant;
+  projectId: Scalars['ID']['output'];
+  role: Scalars['String']['output'];
+  scope: Scalars['String']['output'];
+  threadId?: Maybe<Scalars['ID']['output']>;
+  title: Scalars['String']['output'];
+};
+
+export type AuthoringThreadEvent = {
+  __typename?: 'AuthoringThreadEvent';
+  actorDisplayName?: Maybe<Scalars['String']['output']>;
+  actorSub?: Maybe<Scalars['ID']['output']>;
+  messageId?: Maybe<Scalars['ID']['output']>;
+  removedMessageIds: Array<Scalars['ID']['output']>;
+  threadId: Scalars['ID']['output'];
+  timestamp: Scalars['String']['output'];
+  type: Scalars['String']['output'];
 };
 
 /** A filter to be used against BigInt fields. All fields are combined with a logical ‘and.’ */
@@ -2049,6 +2122,15 @@ export type Invite = {
   toUserId: Scalars['String']['output'];
 };
 
+export type InviteAuthoringCollaboratorInput = {
+  projectId: Scalars['ID']['input'];
+  role: Scalars['String']['input'];
+  targetDisplayName?: InputMaybe<Scalars['String']['input']>;
+  targetUserSub: Scalars['ID']['input'];
+  targetUsername?: InputMaybe<Scalars['String']['input']>;
+  threadId: Scalars['ID']['input'];
+};
+
 export type InvitePostInput = {
   deckId?: InputMaybe<Scalars['String']['input']>;
   friend?: InputMaybe<Scalars['Boolean']['input']>;
@@ -2135,6 +2217,7 @@ export type MessageType = typeof MessageType[keyof typeof MessageType];
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type Mutation = {
   __typename?: 'Mutation';
+  acceptAuthoringShareLink: AuthoringShareLink;
   acceptInvite: InviteResponse;
   addFriend: Friend;
   archiveCard?: Maybe<ArchiveCardPayload>;
@@ -2157,6 +2240,7 @@ export type Mutation = {
   createGeneratedArt?: Maybe<CreateGeneratedArtPayload>;
   /** Creates a single `PublishedCard`. */
   createPublishedCard?: Maybe<CreatePublishedCardPayload>;
+  deleteAuthoringMessage: Array<Scalars['ID']['output']>;
   deleteCard: Scalars['Boolean']['output'];
   /** Deletes a single `CardsInDeck` using its globally unique id. */
   deleteCardsInDeck?: Maybe<DeleteCardsInDeckPayload>;
@@ -2179,15 +2263,19 @@ export type Mutation = {
   gameHeartbeat: Scalars['Boolean']['output'];
   getClasses?: Maybe<GetClassesPayload>;
   getCollectionCards?: Maybe<GetCollectionCardsPayload>;
+  inviteAuthoringCollaborator: AuthoringShareSummary;
   login: LoginOrCreateReply;
   makeRogueChoice: RogueRun;
   publishCard?: Maybe<PublishCardPayload>;
   /** cards (editable) */
   putCard: PutCardResult;
+  removeAuthoringCollaborator: AuthoringShareSummary;
   removeAuthoringFollowUp: AuthoringFollowUpQueue;
   removeFriend: Scalars['Boolean']['output'];
   requestPasswordResetEmail: Scalars['Boolean']['output'];
   reroll: RogueRun;
+  revokeAuthoringShareLink: Scalars['Boolean']['output'];
+  rewindAuthoringThread: Array<Scalars['ID']['output']>;
   saveCard?: Maybe<SaveCardPayload>;
   saveGeneratedArt?: Maybe<SaveGeneratedArtPayload>;
   sendAuthoringChatMessage: AuthoringChatRunStarted;
@@ -2231,6 +2319,13 @@ export type Mutation = {
   /** Updates a single `PublishedCard` using a unique key and a patch. */
   updatePublishedCardById?: Maybe<UpdatePublishedCardPayload>;
   upgradeCard: RogueRun;
+  upsertAuthoringShareLink: AuthoringShareLink;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationAcceptAuthoringShareLinkArgs = {
+  token: Scalars['String']['input'];
 };
 
 
@@ -2306,6 +2401,13 @@ export type MutationCreateGeneratedArtArgs = {
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationCreatePublishedCardArgs = {
   input: CreatePublishedCardInput;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationDeleteAuthoringMessageArgs = {
+  messageId: Scalars['ID']['input'];
+  threadId: Scalars['ID']['input'];
 };
 
 
@@ -2407,6 +2509,12 @@ export type MutationGetCollectionCardsArgs = {
 
 
 /** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationInviteAuthoringCollaboratorArgs = {
+  input: InviteAuthoringCollaboratorInput;
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationLoginArgs = {
   input: LoginInput;
 };
@@ -2432,6 +2540,13 @@ export type MutationPutCardArgs = {
 
 
 /** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationRemoveAuthoringCollaboratorArgs = {
+  threadId: Scalars['ID']['input'];
+  userSub: Scalars['ID']['input'];
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationRemoveAuthoringFollowUpArgs = {
   id: Scalars['ID']['input'];
   threadId: Scalars['ID']['input'];
@@ -2447,6 +2562,19 @@ export type MutationRemoveFriendArgs = {
 /** ─── Mutation ───────────────────────────────────────────────── */
 export type MutationRerollArgs = {
   choiceId: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationRevokeAuthoringShareLinkArgs = {
+  linkId: Scalars['ID']['input'];
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationRewindAuthoringThreadArgs = {
+  messageId: Scalars['ID']['input'];
+  threadId: Scalars['ID']['input'];
 };
 
 
@@ -2611,6 +2739,12 @@ export type MutationUpdatePublishedCardByIdArgs = {
 export type MutationUpgradeCardArgs = {
   cardId: Scalars['String']['input'];
   rogueId: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Mutation ───────────────────────────────────────────────── */
+export type MutationUpsertAuthoringShareLinkArgs = {
+  input: UpsertAuthoringShareLinkInput;
 };
 
 /** An object with a globally unique `ID`. */
@@ -2796,8 +2930,10 @@ export type Query = Node & {
   /** Reads and enables pagination through a set of `RogueRun`. */
   allRogueRuns?: Maybe<RogueRunsConnection>;
   authoringAgentStatus: AuthoringAgentStatus;
+  authoringAllShares: AuthoringManagedShares;
   authoringConversation: AuthoringConversationState;
   authoringFollowUps: AuthoringFollowUpQueue;
+  authoringThreadSharing: AuthoringShareSummary;
   backendVersion: Scalars['String']['output'];
   canSeeDeck?: Maybe<Scalars['Boolean']['output']>;
   /** Reads a single `Card` using its globally unique `ID`. */
@@ -2862,6 +2998,7 @@ export type Query = Node & {
    */
   query: Query;
   rerollCost: Scalars['Int']['output'];
+  resolveAuthoringShareLink?: Maybe<AuthoringShareLink>;
   /** Reads a single `RogueChoice` using its globally unique `ID`. */
   rogueChoice?: Maybe<RogueChoice>;
   /** Get a single `RogueChoice`. */
@@ -3021,12 +3158,19 @@ export type QueryAllRogueRunsArgs = {
 
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryAuthoringConversationArgs = {
+  shareToken?: InputMaybe<Scalars['String']['input']>;
   threadId: Scalars['ID']['input'];
 };
 
 
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryAuthoringFollowUpsArgs = {
+  threadId: Scalars['ID']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryAuthoringThreadSharingArgs = {
   threadId: Scalars['ID']['input'];
 };
 
@@ -3164,6 +3308,12 @@ export type QueryPublishedCardByIdArgs = {
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryRerollCostArgs = {
   rogueId: Scalars['BigInt']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryResolveAuthoringShareLinkArgs = {
+  token: Scalars['String']['input'];
 };
 
 
@@ -3877,6 +4027,7 @@ export type StringListFilter = {
 export type Subscription = {
   __typename?: 'Subscription';
   authoringChatStream: AuthoringChatChunk;
+  authoringThreadEvents: AuthoringThreadEvent;
   /** Emits when an editable card is added, changed, or removed. */
   chatMessageReceived: ChatMessage;
   editableCardUpdated: EditableCard;
@@ -3900,6 +4051,13 @@ export type Subscription = {
 /** ─── Subscription ───────────────────────────────────────────── */
 export type SubscriptionAuthoringChatStreamArgs = {
   messageId: Scalars['ID']['input'];
+  threadId: Scalars['ID']['input'];
+};
+
+
+/** ─── Subscription ───────────────────────────────────────────── */
+export type SubscriptionAuthoringThreadEventsArgs = {
+  shareToken?: InputMaybe<Scalars['String']['input']>;
   threadId: Scalars['ID']['input'];
 };
 
@@ -4147,6 +4305,18 @@ export type UpdatePublishedCardPayloadPublishedCardEdgeArgs = {
   orderBy?: Array<PublishedCardsOrderBy>;
 };
 
+export type UpsertAuthoringShareLinkInput = {
+  artifactKey?: InputMaybe<Scalars['String']['input']>;
+  artifactKind?: InputMaybe<Scalars['String']['input']>;
+  projectId: Scalars['ID']['input'];
+  requiresAuth?: InputMaybe<Scalars['Boolean']['input']>;
+  role: Scalars['String']['input'];
+  rotate?: InputMaybe<Scalars['Boolean']['input']>;
+  scope: Scalars['String']['input'];
+  threadId?: InputMaybe<Scalars['ID']['input']>;
+  title?: InputMaybe<Scalars['String']['input']>;
+};
+
 /** ─── Account / Auth types ───────────────────────────────────── */
 export type UserEntity = {
   __typename?: 'UserEntity';
@@ -4286,7 +4456,13 @@ export type ResolversTypes = {
   AuthoringConversationState: ResolverTypeWrapper<Partial<AuthoringConversationState>>;
   AuthoringFollowUp: ResolverTypeWrapper<Partial<AuthoringFollowUp>>;
   AuthoringFollowUpQueue: ResolverTypeWrapper<Partial<AuthoringFollowUpQueue>>;
+  AuthoringManagedShares: ResolverTypeWrapper<Partial<AuthoringManagedShares>>;
   AuthoringModelInfo: ResolverTypeWrapper<Partial<AuthoringModelInfo>>;
+  AuthoringParticipant: ResolverTypeWrapper<Partial<AuthoringParticipant>>;
+  AuthoringShareLink: ResolverTypeWrapper<Partial<AuthoringShareLink>>;
+  AuthoringShareSummary: ResolverTypeWrapper<Partial<AuthoringShareSummary>>;
+  AuthoringSharedWithMeItem: ResolverTypeWrapper<Partial<AuthoringSharedWithMeItem>>;
+  AuthoringThreadEvent: ResolverTypeWrapper<Partial<AuthoringThreadEvent>>;
   BigInt: ResolverTypeWrapper<Partial<Scalars['BigInt']['output']>>;
   BigIntFilter: ResolverTypeWrapper<Partial<BigIntFilter>>;
   Boolean: ResolverTypeWrapper<Partial<Scalars['Boolean']['output']>>;
@@ -4412,6 +4588,7 @@ export type ResolversTypes = {
   IntFilter: ResolverTypeWrapper<Partial<IntFilter>>;
   InventoryCollection: ResolverTypeWrapper<Partial<InventoryCollection>>;
   Invite: ResolverTypeWrapper<Partial<Invite>>;
+  InviteAuthoringCollaboratorInput: ResolverTypeWrapper<Partial<InviteAuthoringCollaboratorInput>>;
   InvitePostInput: ResolverTypeWrapper<Partial<InvitePostInput>>;
   InviteResponse: ResolverTypeWrapper<Partial<InviteResponse>>;
   InviteStatus: ResolverTypeWrapper<Partial<InviteStatus>>;
@@ -4490,6 +4667,7 @@ export type ResolversTypes = {
   UpdatePublishedCardByIdInput: ResolverTypeWrapper<Partial<UpdatePublishedCardByIdInput>>;
   UpdatePublishedCardInput: ResolverTypeWrapper<Partial<UpdatePublishedCardInput>>;
   UpdatePublishedCardPayload: ResolverTypeWrapper<Partial<Omit<UpdatePublishedCardPayload, 'query'> & { query?: Maybe<ResolversTypes['Query']> }>>;
+  UpsertAuthoringShareLinkInput: ResolverTypeWrapper<Partial<UpsertAuthoringShareLinkInput>>;
   UserEntity: ResolverTypeWrapper<Partial<UserEntity>>;
   ValidationReport: ResolverTypeWrapper<Partial<ValidationReport>>;
   Zone: ResolverTypeWrapper<Partial<Zone>>;
@@ -4514,7 +4692,13 @@ export type ResolversParentTypes = {
   AuthoringConversationState: Partial<AuthoringConversationState>;
   AuthoringFollowUp: Partial<AuthoringFollowUp>;
   AuthoringFollowUpQueue: Partial<AuthoringFollowUpQueue>;
+  AuthoringManagedShares: Partial<AuthoringManagedShares>;
   AuthoringModelInfo: Partial<AuthoringModelInfo>;
+  AuthoringParticipant: Partial<AuthoringParticipant>;
+  AuthoringShareLink: Partial<AuthoringShareLink>;
+  AuthoringShareSummary: Partial<AuthoringShareSummary>;
+  AuthoringSharedWithMeItem: Partial<AuthoringSharedWithMeItem>;
+  AuthoringThreadEvent: Partial<AuthoringThreadEvent>;
   BigInt: Partial<Scalars['BigInt']['output']>;
   BigIntFilter: Partial<BigIntFilter>;
   Boolean: Partial<Scalars['Boolean']['output']>;
@@ -4625,6 +4809,7 @@ export type ResolversParentTypes = {
   IntFilter: Partial<IntFilter>;
   InventoryCollection: Partial<InventoryCollection>;
   Invite: Partial<Invite>;
+  InviteAuthoringCollaboratorInput: Partial<InviteAuthoringCollaboratorInput>;
   InvitePostInput: Partial<InvitePostInput>;
   InviteResponse: Partial<InviteResponse>;
   JSON: Partial<Scalars['JSON']['output']>;
@@ -4693,6 +4878,7 @@ export type ResolversParentTypes = {
   UpdatePublishedCardByIdInput: Partial<UpdatePublishedCardByIdInput>;
   UpdatePublishedCardInput: Partial<UpdatePublishedCardInput>;
   UpdatePublishedCardPayload: Partial<Omit<UpdatePublishedCardPayload, 'query'> & { query?: Maybe<ResolversParentTypes['Query']> }>;
+  UpsertAuthoringShareLinkInput: Partial<UpsertAuthoringShareLinkInput>;
   UserEntity: Partial<UserEntity>;
   ValidationReport: Partial<ValidationReport>;
 };
@@ -4777,8 +4963,12 @@ export type AuthoringChatRunStartedResolvers<ContextType = any, ParentType exten
 };
 
 export type AuthoringConversationStateResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringConversationState'] = ResolversParentTypes['AuthoringConversationState']> = {
+  accessRole?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   activeMessageId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  canEdit?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  canManageSharing?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   messagesJson?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  participants?: Resolver<Array<ResolversTypes['AuthoringParticipant']>, ParentType, ContextType>;
   threadId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
 
@@ -4793,6 +4983,11 @@ export type AuthoringFollowUpQueueResolvers<ContextType = any, ParentType extend
   pending?: Resolver<Array<ResolversTypes['AuthoringFollowUp']>, ParentType, ContextType>;
 };
 
+export type AuthoringManagedSharesResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringManagedShares'] = ResolversParentTypes['AuthoringManagedShares']> = {
+  owned?: Resolver<Array<ResolversTypes['AuthoringShareSummary']>, ParentType, ContextType>;
+  sharedWithMe?: Resolver<Array<ResolversTypes['AuthoringSharedWithMeItem']>, ParentType, ContextType>;
+};
+
 export type AuthoringModelInfoResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringModelInfo'] = ResolversParentTypes['AuthoringModelInfo']> = {
   contextTokens?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
@@ -4800,6 +4995,64 @@ export type AuthoringModelInfoResolvers<ContextType = any, ParentType extends Re
   modelId?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   provider?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   selfHosted?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+};
+
+export type AuthoringParticipantResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringParticipant'] = ResolversParentTypes['AuthoringParticipant']> = {
+  avatarColor?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  avatarInitials?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  displayName?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  role?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  userSub?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  username?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringShareLinkResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringShareLink'] = ResolversParentTypes['AuthoringShareLink']> = {
+  artifactKey?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  artifactKind?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  createdAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  createdBySub?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  expiresAt?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  projectId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  requiresAuth?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  role?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  scope?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  threadId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  title?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  token?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringShareSummaryResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringShareSummary'] = ResolversParentTypes['AuthoringShareSummary']> = {
+  artifactKey?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  artifactKind?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  links?: Resolver<Array<ResolversTypes['AuthoringShareLink']>, ParentType, ContextType>;
+  ownerSub?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  participants?: Resolver<Array<ResolversTypes['AuthoringParticipant']>, ParentType, ContextType>;
+  projectId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  scope?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  threadId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  title?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringSharedWithMeItemResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringSharedWithMeItem'] = ResolversParentTypes['AuthoringSharedWithMeItem']> = {
+  artifactKey?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  artifactKind?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  owner?: Resolver<ResolversTypes['AuthoringParticipant'], ParentType, ContextType>;
+  projectId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  role?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  scope?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  threadId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  title?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringThreadEventResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringThreadEvent'] = ResolversParentTypes['AuthoringThreadEvent']> = {
+  actorDisplayName?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  actorSub?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  messageId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
+  removedMessageIds?: Resolver<Array<ResolversTypes['ID']>, ParentType, ContextType>;
+  threadId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  timestamp?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  type?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
 };
 
 export interface BigIntScalarConfig extends GraphQLScalarTypeConfig<ResolversTypes['BigInt'], any> {
@@ -5357,6 +5610,7 @@ export type MatchmakingQueueRequiresResolvers<ContextType = any, ParentType exte
 };
 
 export type MutationResolvers<ContextType = any, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = {
+  acceptAuthoringShareLink?: Resolver<ResolversTypes['AuthoringShareLink'], ParentType, ContextType, RequireFields<MutationAcceptAuthoringShareLinkArgs, 'token'>>;
   acceptInvite?: Resolver<ResolversTypes['InviteResponse'], ParentType, ContextType, RequireFields<MutationAcceptInviteArgs, 'input'>>;
   addFriend?: Resolver<ResolversTypes['Friend'], ParentType, ContextType, Partial<MutationAddFriendArgs>>;
   archiveCard?: Resolver<Maybe<ResolversTypes['ArchiveCardPayload']>, ParentType, ContextType, RequireFields<MutationArchiveCardArgs, 'input'>>;
@@ -5371,6 +5625,7 @@ export type MutationResolvers<ContextType = any, ParentType extends ResolversPar
   createDeckWithCards?: Resolver<Maybe<ResolversTypes['CreateDeckWithCardsPayload']>, ParentType, ContextType, RequireFields<MutationCreateDeckWithCardsArgs, 'input'>>;
   createGeneratedArt?: Resolver<Maybe<ResolversTypes['CreateGeneratedArtPayload']>, ParentType, ContextType, RequireFields<MutationCreateGeneratedArtArgs, 'input'>>;
   createPublishedCard?: Resolver<Maybe<ResolversTypes['CreatePublishedCardPayload']>, ParentType, ContextType, RequireFields<MutationCreatePublishedCardArgs, 'input'>>;
+  deleteAuthoringMessage?: Resolver<Array<ResolversTypes['ID']>, ParentType, ContextType, RequireFields<MutationDeleteAuthoringMessageArgs, 'messageId' | 'threadId'>>;
   deleteCard?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationDeleteCardArgs, 'editableCardId'>>;
   deleteCardsInDeck?: Resolver<Maybe<ResolversTypes['DeleteCardsInDeckPayload']>, ParentType, ContextType, RequireFields<MutationDeleteCardsInDeckArgs, 'input'>>;
   deleteCardsInDeckById?: Resolver<Maybe<ResolversTypes['DeleteCardsInDeckPayload']>, ParentType, ContextType, RequireFields<MutationDeleteCardsInDeckByIdArgs, 'input'>>;
@@ -5387,14 +5642,18 @@ export type MutationResolvers<ContextType = any, ParentType extends ResolversPar
   gameHeartbeat?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationGameHeartbeatArgs, 'nonce'>>;
   getClasses?: Resolver<Maybe<ResolversTypes['GetClassesPayload']>, ParentType, ContextType, RequireFields<MutationGetClassesArgs, 'input'>>;
   getCollectionCards?: Resolver<Maybe<ResolversTypes['GetCollectionCardsPayload']>, ParentType, ContextType, RequireFields<MutationGetCollectionCardsArgs, 'input'>>;
+  inviteAuthoringCollaborator?: Resolver<ResolversTypes['AuthoringShareSummary'], ParentType, ContextType, RequireFields<MutationInviteAuthoringCollaboratorArgs, 'input'>>;
   login?: Resolver<ResolversTypes['LoginOrCreateReply'], ParentType, ContextType, RequireFields<MutationLoginArgs, 'input'>>;
   makeRogueChoice?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationMakeRogueChoiceArgs, 'choiceId' | 'choices'>>;
   publishCard?: Resolver<Maybe<ResolversTypes['PublishCardPayload']>, ParentType, ContextType, RequireFields<MutationPublishCardArgs, 'input'>>;
   putCard?: Resolver<ResolversTypes['PutCardResult'], ParentType, ContextType, RequireFields<MutationPutCardArgs, 'input'>>;
+  removeAuthoringCollaborator?: Resolver<ResolversTypes['AuthoringShareSummary'], ParentType, ContextType, RequireFields<MutationRemoveAuthoringCollaboratorArgs, 'threadId' | 'userSub'>>;
   removeAuthoringFollowUp?: Resolver<ResolversTypes['AuthoringFollowUpQueue'], ParentType, ContextType, RequireFields<MutationRemoveAuthoringFollowUpArgs, 'id' | 'threadId'>>;
   removeFriend?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationRemoveFriendArgs, 'friendId'>>;
   requestPasswordResetEmail?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   reroll?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationRerollArgs, 'choiceId'>>;
+  revokeAuthoringShareLink?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType, RequireFields<MutationRevokeAuthoringShareLinkArgs, 'linkId'>>;
+  rewindAuthoringThread?: Resolver<Array<ResolversTypes['ID']>, ParentType, ContextType, RequireFields<MutationRewindAuthoringThreadArgs, 'messageId' | 'threadId'>>;
   saveCard?: Resolver<Maybe<ResolversTypes['SaveCardPayload']>, ParentType, ContextType, RequireFields<MutationSaveCardArgs, 'input'>>;
   saveGeneratedArt?: Resolver<Maybe<ResolversTypes['SaveGeneratedArtPayload']>, ParentType, ContextType, RequireFields<MutationSaveGeneratedArtArgs, 'input'>>;
   sendAuthoringChatMessage?: Resolver<ResolversTypes['AuthoringChatRunStarted'], ParentType, ContextType, RequireFields<MutationSendAuthoringChatMessageArgs, 'input'>>;
@@ -5421,6 +5680,7 @@ export type MutationResolvers<ContextType = any, ParentType extends ResolversPar
   updatePublishedCard?: Resolver<Maybe<ResolversTypes['UpdatePublishedCardPayload']>, ParentType, ContextType, RequireFields<MutationUpdatePublishedCardArgs, 'input'>>;
   updatePublishedCardById?: Resolver<Maybe<ResolversTypes['UpdatePublishedCardPayload']>, ParentType, ContextType, RequireFields<MutationUpdatePublishedCardByIdArgs, 'input'>>;
   upgradeCard?: Resolver<ResolversTypes['RogueRun'], ParentType, ContextType, RequireFields<MutationUpgradeCardArgs, 'cardId' | 'rogueId'>>;
+  upsertAuthoringShareLink?: Resolver<ResolversTypes['AuthoringShareLink'], ParentType, ContextType, RequireFields<MutationUpsertAuthoringShareLinkArgs, 'input'>>;
 };
 
 export type NodeResolvers<ContextType = any, ParentType extends ResolversParentTypes['Node'] = ResolversParentTypes['Node']> = {
@@ -5484,8 +5744,10 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   allRogueChoices?: Resolver<Maybe<ResolversTypes['RogueChoicesConnection']>, ParentType, ContextType, RequireFields<QueryAllRogueChoicesArgs, 'orderBy'>>;
   allRogueRuns?: Resolver<Maybe<ResolversTypes['RogueRunsConnection']>, ParentType, ContextType, RequireFields<QueryAllRogueRunsArgs, 'orderBy'>>;
   authoringAgentStatus?: Resolver<ResolversTypes['AuthoringAgentStatus'], ParentType, ContextType>;
+  authoringAllShares?: Resolver<ResolversTypes['AuthoringManagedShares'], ParentType, ContextType>;
   authoringConversation?: Resolver<ResolversTypes['AuthoringConversationState'], ParentType, ContextType, RequireFields<QueryAuthoringConversationArgs, 'threadId'>>;
   authoringFollowUps?: Resolver<ResolversTypes['AuthoringFollowUpQueue'], ParentType, ContextType, RequireFields<QueryAuthoringFollowUpsArgs, 'threadId'>>;
+  authoringThreadSharing?: Resolver<ResolversTypes['AuthoringShareSummary'], ParentType, ContextType, RequireFields<QueryAuthoringThreadSharingArgs, 'threadId'>>;
   backendVersion?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   canSeeDeck?: Resolver<Maybe<ResolversTypes['Boolean']>, ParentType, ContextType, Partial<QueryCanSeeDeckArgs>>;
   card?: Resolver<Maybe<ResolversTypes['Card']>, ParentType, ContextType, RequireFields<QueryCardArgs, 'nodeId'>>;
@@ -5525,6 +5787,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   publishedCardById?: Resolver<Maybe<ResolversTypes['PublishedCard']>, ParentType, ContextType, RequireFields<QueryPublishedCardByIdArgs, 'id'>>;
   query?: Resolver<ResolversTypes['Query'], ParentType, ContextType>;
   rerollCost?: Resolver<ResolversTypes['Int'], ParentType, ContextType, RequireFields<QueryRerollCostArgs, 'rogueId'>>;
+  resolveAuthoringShareLink?: Resolver<Maybe<ResolversTypes['AuthoringShareLink']>, ParentType, ContextType, RequireFields<QueryResolveAuthoringShareLinkArgs, 'token'>>;
   rogueChoice?: Resolver<Maybe<ResolversTypes['RogueChoice']>, ParentType, ContextType, RequireFields<QueryRogueChoiceArgs, 'nodeId'>>;
   rogueChoiceById?: Resolver<Maybe<ResolversTypes['RogueChoice']>, ParentType, ContextType, RequireFields<QueryRogueChoiceByIdArgs, 'id'>>;
   rogueRun?: Resolver<Maybe<ResolversTypes['RogueRun']>, ParentType, ContextType, RequireFields<QueryRogueRunArgs, 'nodeId'>>;
@@ -5648,6 +5911,7 @@ export type SpellActionResolvers<ContextType = any, ParentType extends Resolvers
 
 export type SubscriptionResolvers<ContextType = any, ParentType extends ResolversParentTypes['Subscription'] = ResolversParentTypes['Subscription']> = {
   authoringChatStream?: SubscriptionResolver<ResolversTypes['AuthoringChatChunk'], "authoringChatStream", ParentType, ContextType, RequireFields<SubscriptionAuthoringChatStreamArgs, 'messageId' | 'threadId'>>;
+  authoringThreadEvents?: SubscriptionResolver<ResolversTypes['AuthoringThreadEvent'], "authoringThreadEvents", ParentType, ContextType, RequireFields<SubscriptionAuthoringThreadEventsArgs, 'threadId'>>;
   chatMessageReceived?: SubscriptionResolver<ResolversTypes['ChatMessage'], "chatMessageReceived", ParentType, ContextType>;
   editableCardUpdated?: SubscriptionResolver<ResolversTypes['EditableCard'], "editableCardUpdated", ParentType, ContextType>;
   friendUpdated?: SubscriptionResolver<ResolversTypes['Friend'], "friendUpdated", ParentType, ContextType>;
@@ -5734,7 +5998,13 @@ export type Resolvers<ContextType = any> = {
   AuthoringConversationState?: AuthoringConversationStateResolvers<ContextType>;
   AuthoringFollowUp?: AuthoringFollowUpResolvers<ContextType>;
   AuthoringFollowUpQueue?: AuthoringFollowUpQueueResolvers<ContextType>;
+  AuthoringManagedShares?: AuthoringManagedSharesResolvers<ContextType>;
   AuthoringModelInfo?: AuthoringModelInfoResolvers<ContextType>;
+  AuthoringParticipant?: AuthoringParticipantResolvers<ContextType>;
+  AuthoringShareLink?: AuthoringShareLinkResolvers<ContextType>;
+  AuthoringShareSummary?: AuthoringShareSummaryResolvers<ContextType>;
+  AuthoringSharedWithMeItem?: AuthoringSharedWithMeItemResolvers<ContextType>;
+  AuthoringThreadEvent?: AuthoringThreadEventResolvers<ContextType>;
   BigInt?: GraphQLScalarType;
   Card?: CardResolvers<ContextType>;
   CardEvent?: CardEventResolvers<ContextType>;

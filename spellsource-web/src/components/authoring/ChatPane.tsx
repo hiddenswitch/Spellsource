@@ -10,7 +10,10 @@ import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiX} from "@react-icons/all-files/fi/FiX";
 import {FiImage} from "@react-icons/all-files/fi/FiImage";
 import {FiArrowUp} from "@react-icons/all-files/fi/FiArrowUp";
+import {FiRotateCcw} from "@react-icons/all-files/fi/FiRotateCcw";
 import {FiSquare} from "@react-icons/all-files/fi/FiSquare";
+import {FiTrash2} from "@react-icons/all-files/fi/FiTrash2";
+import {ConversantAvatar} from "./ChatControls";
 import dynamic from "next/dynamic";
 import studio from "./Studio.module.css";
 import React, {
@@ -34,12 +37,16 @@ import {
   useAuiState,
   type PendingAttachment,
 } from "@assistant-ui/react";
-import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
+import { useApolloClient, useMutation, useQuery, useSubscription } from "@apollo/client/react";
 import {
   AuthoringConversationDocument,
   AuthoringFollowUpsDocument,
+  AuthoringThreadEventsDocument,
+  DeleteAuthoringMessageDocument,
   EnqueueAuthoringFollowUpDocument,
   RemoveAuthoringFollowUpDocument,
+  RewindAuthoringThreadDocument,
+  type AuthoringParticipantFieldsFragment,
 } from "../../__generated__/client";
 import { useAISDKChat, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
@@ -68,6 +75,26 @@ import {useConversationHistory} from "./ConversationWorkspace";
 export type ChatToolCallbacks = AuthoringMultimediaCallbacks;
 
 const ChatToolCallbacksContext = createContext<ChatToolCallbacks>({});
+
+interface ConversationAccessState {
+  threadId: string;
+  accessRole: string;
+  canEdit: boolean;
+  canManageSharing: boolean;
+  participants: readonly AuthoringParticipantFieldsFragment[];
+  authorByMessageId: ReadonlyMap<string, string>;
+  onDeleteMessage?: (messageId: string) => void;
+  onRewindToMessage?: (messageId: string) => void;
+}
+
+const ConversationAccessContext = createContext<ConversationAccessState>({
+  threadId: "",
+  accessRole: "OWNER",
+  canEdit: true,
+  canManageSharing: true,
+  participants: [],
+  authorByMessageId: new Map(),
+});
 
 const ConversationMarkdown = dynamic(() => import("./ConversationMarkdown"));
 class ChatAttachments extends SimpleImageAttachmentAdapter {
@@ -439,6 +466,11 @@ interface LoadedConversation {
   messages: UIMessage[];
   /** The response still running when this conversation was opened. */
   active?: { messageId: string; finishedToolCallIds: string[] } | null;
+  accessRole: string;
+  canEdit: boolean;
+  canManageSharing: boolean;
+  participants: readonly AuthoringParticipantFieldsFragment[];
+  authorByMessageId: ReadonlyMap<string, string>;
 }
 
 const SavedConversation: React.FC<ChatPaneProps> = (props) => {
@@ -451,14 +483,35 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
     const controller = new AbortController();
     setFailed(false);
 
-    const parseConv = (conv: { activeMessageId?: string | null; messagesJson: string }): LoadedConversation => {
-      const parsedMessages = JSON.parse(conv.messagesJson) as Parameters<
-        typeof restoreAuthoringMessages
-      >[0];
+    const parseConv = (conv: {
+      activeMessageId?: string | null;
+      messagesJson: string;
+      accessRole?: string | null;
+      canEdit?: boolean | null;
+      canManageSharing?: boolean | null;
+      participants?: readonly AuthoringParticipantFieldsFragment[] | null;
+    }): LoadedConversation => {
+      const parsedMessages = JSON.parse(conv.messagesJson) as Array<
+        Parameters<typeof restoreAuthoringMessages>[0][number] & { authorSub?: string }
+      >;
+      const authorByMessageId = new Map<string, string>();
+      for (const m of parsedMessages ?? []) {
+        if (m && typeof m.id === "string" && typeof m.authorSub === "string") {
+          authorByMessageId.set(m.id, m.authorSub);
+        }
+      }
       const active = conv.activeMessageId
         ? { messageId: conv.activeMessageId, finishedToolCallIds: [] }
         : undefined;
-      return { messages: restoreAuthoringMessages(parsedMessages ?? []), active };
+      return {
+        messages: restoreAuthoringMessages(parsedMessages ?? []),
+        active,
+        accessRole: conv.accessRole ?? "OWNER",
+        canEdit: conv.canEdit ?? true,
+        canManageSharing: conv.canManageSharing ?? true,
+        participants: conv.participants ?? [],
+        authorByMessageId,
+      };
     };
 
     // Instant 0ms render from Apollo InMemoryCache when switching back to a visited thread,
@@ -499,7 +552,14 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof Error && err.message.includes("NOT_FOUND")) {
-          setHistory({ messages: [] });
+          setHistory({
+            messages: [],
+            accessRole: "OWNER",
+            canEdit: true,
+            canManageSharing: true,
+            participants: [],
+            authorByMessageId: new Map(),
+          });
           return;
         }
         if (cachedSignature !== null) return;
@@ -528,11 +588,12 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
       </div>
     );
   }
-  return <AuthoringConversation {...props} key={props.threadId} history={history} />;
+  return <AuthoringConversation {...props} key={props.threadId} history={history} onReloadConversation={() => setAttempt((n) => n + 1)} />;
 };
 
-const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversation }> = ({
+const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversation; onReloadConversation: () => void }> = ({
   history,
+  onReloadConversation,
   projectId,
   threadId,
   tools, widget,
@@ -620,7 +681,76 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
     ]
   );
 
+  const [deleteMessage] = useMutation(DeleteAuthoringMessageDocument);
+  const [rewindThread] = useMutation(RewindAuthoringThreadDocument);
+
+  useSubscription(AuthoringThreadEventsDocument, {
+    variables: { threadId },
+    skip: !threadId || typeof window === "undefined",
+    onData: ({ data }) => {
+      const evt = data.data?.authoringThreadEvents;
+      if (!evt) return;
+      if (evt.type === "RUN_STARTED" && evt.messageId && !activeResponse.getStreamId()) {
+        activeResponse.setStreamId(evt.messageId);
+      } else if (
+        evt.type === "MESSAGE_DELETED" ||
+        evt.type === "THREAD_REWOUND" ||
+        evt.type === "ACCESS_CHANGED"
+      ) {
+        onReloadConversation();
+      }
+    },
+  });
+
+  const handleDeleteMessage = useCallback(
+    async (messageId: string) => {
+      try {
+        await deleteMessage({ variables: { threadId, messageId } });
+        onReloadConversation();
+      } catch {
+        // Ignore if already deleted or unauthorized
+      }
+    },
+    [deleteMessage, onReloadConversation, threadId]
+  );
+
+  const handleRewindToMessage = useCallback(
+    async (messageId: string) => {
+      try {
+        await rewindThread({ variables: { threadId, messageId } });
+        onReloadConversation();
+      } catch {
+        // Ignore if already rewound or unauthorized
+      }
+    },
+    [onReloadConversation, rewindThread, threadId]
+  );
+
+  const accessValue = useMemo<ConversationAccessState>(
+    () => ({
+      threadId,
+      accessRole: history.accessRole,
+      canEdit: history.canEdit,
+      canManageSharing: history.canManageSharing,
+      participants: history.participants,
+      authorByMessageId: history.authorByMessageId,
+      onDeleteMessage: (mid) => void handleDeleteMessage(mid),
+      onRewindToMessage: (mid) => void handleRewindToMessage(mid),
+    }),
+    [
+      handleDeleteMessage,
+      handleRewindToMessage,
+      history.accessRole,
+      history.authorByMessageId,
+      history.canEdit,
+      history.canManageSharing,
+      history.participants,
+      threadId,
+    ]
+  );
+
   return (
+    <ConversationAccessContext.Provider value={accessValue}>
     <ChatToolCallbacksContext.Provider value={callbacksValue}>
       <AssistantRuntimeProvider runtime={runtime}>
         <FirstMessage projectId={projectId} />
@@ -649,11 +779,32 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
               {widget}
             </ThreadPrimitive.Viewport>
 
-            <ConversationComposer threadId={threadId} activeResponse={activeResponse} tools={tools} />
+            {history.canEdit ? (
+              <ConversationComposer threadId={threadId} activeResponse={activeResponse} tools={tools} />
+            ) : (
+              <div
+                role="status"
+                data-testid="viewer-readonly-bar"
+                style={{
+                  padding: "10px 16px",
+                  borderTop: "1px solid rgba(255,255,255,0.1)",
+                  background: "rgba(255,255,255,0.03)",
+                  color: "#c5c2da",
+                  fontSize: 13,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <span>You have view-only access to this conversation.</span>
+              </div>
+            )}
           </ThreadPrimitive.Root>
         </BespritedChatWorkspaceBridge>
       </AssistantRuntimeProvider>
     </ChatToolCallbacksContext.Provider>
+    </ConversationAccessContext.Provider>
   );
 };
 
@@ -1030,6 +1181,7 @@ const AssistantText = React.memo(function AssistantText({text}: {text: string}) 
 
 export const UserMessageView = React.memo(function UserMessageView() {
   const id = useAuiState(s => s.message.id);
+  const access = useContext(ConversationAccessContext);
   const approval = useAuiState(({message, thread}) => {
     const [part] = message.content;
     if (message.content.length !== 1 || part?.type !== "text" || !part.text.includes(" from proposal ") ||
@@ -1043,8 +1195,33 @@ export const UserMessageView = React.memo(function UserMessageView() {
       {approval}
     </MessagePrimitive.Root>
   );
+  const authorSub = access.authorByMessageId.get(id);
+  const authorProfile = authorSub
+    ? access.participants.find((p) => p.userSub === authorSub)
+    : undefined;
   return (
     <MessagePrimitive.Root data-message-id={id} className={studio.userMessage}>
+      {access.participants.length > 1 && authorProfile && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            marginBottom: 4,
+            fontSize: 11.5,
+            color: "#c5c2da",
+          }}
+        >
+          <ConversantAvatar
+            initials={authorProfile.avatarInitials}
+            color={authorProfile.avatarColor}
+            displayName={authorProfile.displayName}
+            role={authorProfile.role}
+            size={18}
+          />
+          <span>{authorProfile.displayName}</span>
+        </div>
+      )}
       <MessagePrimitive.Attachments components={{Attachment: AttachmentChip}} />
       <MessagePrimitive.Parts components={{data:{by_name:{artifactReference: ({data}) => isArtifactReference(data)
         ? <span aria-label={`Referenced ${data.kind} ${data.title}`} className={studio.sentAttachment}>{data.title}</span> : null}}}} />
@@ -1054,12 +1231,64 @@ export const UserMessageView = React.memo(function UserMessageView() {
 
 const AssistantMessageView = React.memo(function AssistantMessageView() {
   const id = useAuiState(s => s.message.id);
+  const running = useAuiState(s => s.message.status?.type === "running");
+  const access = useContext(ConversationAccessContext);
   return (
     <MessagePrimitive.Root data-message-id={id} className={studio.assistantMessage}>
       <AssistantMessageContent />
       <ArtworkApproval />
       <WaitingForResponse />
       <ResponseOutcome />
+      {!running && access.canManageSharing && (
+        <div
+          data-testid="message-moderation-actions"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            marginTop: 6,
+            opacity: 0.65,
+            fontSize: 11.5,
+          }}
+        >
+          <button
+            type="button"
+            aria-label="Delete response"
+            title="Delete this response"
+            onClick={() => access.onDeleteMessage?.(id)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#b7b5c8",
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              padding: "2px 4px",
+            }}
+          >
+            <FiTrash2 size={12} aria-hidden="true" /> Delete
+          </button>
+          <button
+            type="button"
+            aria-label="Rewind to before this response"
+            title="Rewind conversation to before this response"
+            onClick={() => access.onRewindToMessage?.(id)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#b7b5c8",
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              padding: "2px 4px",
+            }}
+          >
+            <FiRotateCcw size={12} aria-hidden="true" /> Rewind
+          </button>
+        </div>
+      )}
     </MessagePrimitive.Root>
   );
 });

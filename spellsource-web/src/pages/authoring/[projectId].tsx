@@ -3,7 +3,7 @@ import {revisionCards} from "../../lib/revision-cards";
 import {actionFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtReviewProvider, ArtReviewBar} from "../../components/authoring/ArtReview";
-import {ChatTools, ShareProjectDialog} from "../../components/authoring/ChatControls";
+import {ChatTools, ShareConversationDialog} from "../../components/authoring/ChatControls";
 import {FiShare} from "@react-icons/all-files/fi/FiShare";
 import {FiX} from "@react-icons/all-files/fi/FiX";
 import navigation from "../../components/authoring/AuthoringNavigation.module.css";
@@ -105,8 +105,6 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [shareOpen,setShareOpen] = useState(false);
-  const [shareCopied,setShareCopied] = useState(false);
-  const [togglingShare, setTogglingShare] = useState(false);
   const [submittingTreasure, setSubmittingTreasure] = useState(false);
 
   const requestedCardQuery =
@@ -349,45 +347,6 @@ const AuthoringWorkspacePage: React.FC = () => {
       })
     )}`;
   }, [activeEntry, selectedCardKey]);
-
-  const handleToggleProjectSharing = async () => {
-    if (!project || togglingShare) return;
-    setTogglingShare(true);
-    try {
-      const nextShared = !project.isShared;
-      const res = await fetch("/api/authoring/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operation: "set_sharing",
-          projectId: project.id,
-          isShared: nextShared,
-          sharedCardKey: selectedCardKey || project.sharedCardKey || null,
-        }),
-      });
-      const json = await res.json();
-      if (res.ok && json.project) {
-        setProject((prev) =>
-          prev
-            ? {
-                ...prev,
-                isShared: json.project.isShared,
-                sharedCardKey: json.project.sharedCardKey,
-              }
-            : prev
-        );
-        setStatusBanner(
-          json.project.isShared
-            ? `Shared preview enabled for ${selectedCardKey}`
-            : "Project sharing disabled (Private)"
-        );
-      } else if (json.error) {
-        setStatusBanner(sanitizeWorkshopErrorText(json.error));
-      }
-    } finally {
-      setTogglingShare(false);
-    }
-  };
 
   const _submitTreasure = async () => {
     if (!project || !activeEntry || submittingTreasure) return;
@@ -1093,20 +1052,19 @@ const AuthoringWorkspacePage: React.FC = () => {
   </div>;
   return <main className={navigation.column}>
     <Seo title={project.title + " | Spellsource Authoring"} />
-    <ShareProjectDialog open={shareOpen} onClose={()=>setShareOpen(false)} name={project.title}
-      sharedUrl={project.isShared ? `${typeof window === "undefined" ? "" : window.location.origin}/try/${encodeURIComponent(project.sharedCardKey || selectedCardKey)}?projectId=${encodeURIComponent(project.id)}` : undefined}
-      status={statusBanner} disabled={togglingShare || !selectedCardKey} copied={shareCopied}
-      onToggle={()=>void handleToggleProjectSharing()} onCopy={async ()=>{
-        const url = new URL("/try/" + encodeURIComponent(project.sharedCardKey || selectedCardKey), location.origin);
-        url.searchParams.set("projectId",project.id);
-        try {await navigator.clipboard.writeText(url.href);setShareCopied(true);} catch {setStatusBanner("Select and copy the link above.");}
-      }}/>
+    <ShareConversationDialog
+      open={shareOpen}
+      onClose={() => setShareOpen(false)}
+      projectId={project.id}
+      threadId={resolvedThreadId || project.id}
+      title={chatTitle || project.title}
+    />
               <ArtReviewProvider key={resolvedThreadId} projectId={project.id} threadId={resolvedThreadId}
                 revision={project.headRevisionId} onSaved={applyNewRevision}>
               <CurrentCards.Provider value={cardsMap}>
               <ChatPane
                 header={<><header className={navigation.header}><strong>{chatTitle || project.title}</strong>
-                  <button className={navigation.share} onClick={()=>{setShareCopied(false);setShareOpen(true);}}><FiShare />Share</button>
+                  <button className={navigation.share} onClick={()=>{setShareOpen(true);}}><FiShare />Share</button>
                 </header><ArtReviewBar/>{statusBanner && !shareOpen && <output className={studio.status}>{statusBanner}</output>}</>}
                 projectId={project.id}
                 threadId={resolvedThreadId || project.id}

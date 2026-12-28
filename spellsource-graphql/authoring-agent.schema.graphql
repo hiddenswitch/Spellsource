@@ -1,5 +1,8 @@
 type Query {
-  authoringConversation(threadId: ID!): AuthoringConversationState!
+  authoringConversation(threadId: ID!, shareToken: String): AuthoringConversationState!
+  authoringThreadSharing(threadId: ID!): AuthoringShareSummary!
+  authoringAllShares: AuthoringManagedShares!
+  resolveAuthoringShareLink(token: String!): AuthoringShareLink
   authoringFollowUps(threadId: ID!): AuthoringFollowUpQueue!
   authoringAgentStatus: AuthoringAgentStatus!
 }
@@ -8,6 +11,63 @@ type AuthoringConversationState {
   threadId: ID!
   activeMessageId: ID
   messagesJson: String!
+  accessRole: String!
+  canEdit: Boolean!
+  canManageSharing: Boolean!
+  participants: [AuthoringParticipant!]!
+}
+
+type AuthoringParticipant {
+  userSub: ID!
+  username: String!
+  displayName: String!
+  avatarInitials: String!
+  avatarColor: String!
+  role: String!
+}
+
+type AuthoringShareSummary {
+  scope: String!
+  projectId: ID!
+  threadId: ID
+  artifactKey: String
+  artifactKind: String
+  title: String!
+  ownerSub: ID!
+  participants: [AuthoringParticipant!]!
+  links: [AuthoringShareLink!]!
+}
+
+type AuthoringShareLink {
+  id: ID!
+  token: String!
+  scope: String!
+  projectId: ID!
+  threadId: ID
+  artifactKey: String
+  artifactKind: String
+  title: String!
+  role: String!
+  requiresAuth: Boolean!
+  createdBySub: ID!
+  createdAt: String!
+  expiresAt: String
+}
+
+type AuthoringManagedShares {
+  owned: [AuthoringShareSummary!]!
+  sharedWithMe: [AuthoringSharedWithMeItem!]!
+}
+
+type AuthoringSharedWithMeItem {
+  scope: String!
+  projectId: ID!
+  threadId: ID
+  artifactKey: String
+  artifactKind: String
+  title: String!
+  role: String!
+  owner: AuthoringParticipant!
 }
 
 type AuthoringFollowUpQueue {
@@ -44,6 +104,13 @@ type Mutation {
   enqueueAuthoringFollowUp(input: EnqueueAuthoringFollowUpInput!): AuthoringFollowUpQueue!
   removeAuthoringFollowUp(threadId: ID!, id: ID!): AuthoringFollowUpQueue!
   stopAuthoringChatRun(threadId: ID!): Boolean!
+  inviteAuthoringCollaborator(input: InviteAuthoringCollaboratorInput!): AuthoringShareSummary!
+  removeAuthoringCollaborator(threadId: ID!, userSub: ID!): AuthoringShareSummary!
+  upsertAuthoringShareLink(input: UpsertAuthoringShareLinkInput!): AuthoringShareLink!
+  revokeAuthoringShareLink(linkId: ID!): Boolean!
+  acceptAuthoringShareLink(token: String!): AuthoringShareLink!
+  deleteAuthoringMessage(threadId: ID!, messageId: ID!): [ID!]!
+  rewindAuthoringThread(threadId: ID!, messageId: ID!): [ID!]!
 }
 
 type AuthoringChatRunStarted {
@@ -66,11 +133,43 @@ input EnqueueAuthoringFollowUpInput {
   mode: String
 }
 
+input InviteAuthoringCollaboratorInput {
+  projectId: ID!
+  threadId: ID!
+  targetUserSub: ID!
+  targetUsername: String
+  targetDisplayName: String
+  role: String!
+}
+
+input UpsertAuthoringShareLinkInput {
+  scope: String!
+  projectId: ID!
+  threadId: ID
+  artifactKey: String
+  artifactKind: String
+  title: String
+  role: String!
+  requiresAuth: Boolean
+  rotate: Boolean
+}
+
 type Subscription {
   authoringChatStream(threadId: ID!, messageId: ID!): AuthoringChatChunk!
+  authoringThreadEvents(threadId: ID!, shareToken: String): AuthoringThreadEvent!
 }
 
 type AuthoringChatChunk {
   sequence: Int!
   chunkJson: String!
+}
+
+type AuthoringThreadEvent {
+  type: String!
+  threadId: ID!
+  actorSub: ID
+  actorDisplayName: String
+  messageId: ID
+  removedMessageIds: [ID!]!
+  timestamp: String!
 }

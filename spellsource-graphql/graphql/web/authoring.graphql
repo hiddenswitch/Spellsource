@@ -4,11 +4,90 @@ fragment AuthoringFollowUpFields on AuthoringFollowUp {
   text
 }
 
-query AuthoringConversation($threadId: ID!) {
-  authoringConversation(threadId: $threadId) {
+fragment AuthoringParticipantFields on AuthoringParticipant {
+  userSub
+  username
+  displayName
+  avatarInitials
+  avatarColor
+  role
+}
+
+fragment AuthoringShareLinkFields on AuthoringShareLink {
+  id
+  token
+  scope
+  projectId
+  threadId
+  artifactKey
+  artifactKind
+  title
+  role
+  requiresAuth
+  createdBySub
+  createdAt
+  expiresAt
+}
+
+fragment AuthoringShareSummaryFields on AuthoringShareSummary {
+  scope
+  projectId
+  threadId
+  artifactKey
+  artifactKind
+  title
+  ownerSub
+  participants {
+    ...AuthoringParticipantFields
+  }
+  links {
+    ...AuthoringShareLinkFields
+  }
+}
+
+query AuthoringConversation($threadId: ID!, $shareToken: String) {
+  authoringConversation(threadId: $threadId, shareToken: $shareToken) {
     threadId
     activeMessageId
     messagesJson
+    accessRole
+    canEdit
+    canManageSharing
+    participants {
+      ...AuthoringParticipantFields
+    }
+  }
+}
+
+query AuthoringThreadSharing($threadId: ID!) {
+  authoringThreadSharing(threadId: $threadId) {
+    ...AuthoringShareSummaryFields
+  }
+}
+
+query AuthoringAllShares {
+  authoringAllShares {
+    owned {
+      ...AuthoringShareSummaryFields
+    }
+    sharedWithMe {
+      scope
+      projectId
+      threadId
+      artifactKey
+      artifactKind
+      title
+      role
+      owner {
+        ...AuthoringParticipantFields
+      }
+    }
+  }
+}
+
+query ResolveAuthoringShareLink($token: String!) {
+  resolveAuthoringShareLink(token: $token) {
+    ...AuthoringShareLinkFields
   }
 }
 
@@ -68,9 +147,57 @@ mutation StopAuthoringChatRun($threadId: ID!) {
   stopAuthoringChatRun(threadId: $threadId)
 }
 
+mutation InviteAuthoringCollaborator($input: InviteAuthoringCollaboratorInput!) {
+  inviteAuthoringCollaborator(input: $input) {
+    ...AuthoringShareSummaryFields
+  }
+}
+
+mutation RemoveAuthoringCollaborator($threadId: ID!, $userSub: ID!) {
+  removeAuthoringCollaborator(threadId: $threadId, userSub: $userSub) {
+    ...AuthoringShareSummaryFields
+  }
+}
+
+mutation UpsertAuthoringShareLink($input: UpsertAuthoringShareLinkInput!) {
+  upsertAuthoringShareLink(input: $input) {
+    ...AuthoringShareLinkFields
+  }
+}
+
+mutation RevokeAuthoringShareLink($linkId: ID!) {
+  revokeAuthoringShareLink(linkId: $linkId)
+}
+
+mutation AcceptAuthoringShareLink($token: String!) {
+  acceptAuthoringShareLink(token: $token) {
+    ...AuthoringShareLinkFields
+  }
+}
+
+mutation DeleteAuthoringMessage($threadId: ID!, $messageId: ID!) {
+  deleteAuthoringMessage(threadId: $threadId, messageId: $messageId)
+}
+
+mutation RewindAuthoringThread($threadId: ID!, $messageId: ID!) {
+  rewindAuthoringThread(threadId: $threadId, messageId: $messageId)
+}
+
 subscription AuthoringChatStream($threadId: ID!, $messageId: ID!) {
   authoringChatStream(threadId: $threadId, messageId: $messageId) {
     sequence
     chunkJson
+  }
+}
+
+subscription AuthoringThreadEvents($threadId: ID!, $shareToken: String) {
+  authoringThreadEvents(threadId: $threadId, shareToken: $shareToken) {
+    type
+    threadId
+    actorSub
+    actorDisplayName
+    messageId
+    removedMessageIds
+    timestamp
   }
 }
