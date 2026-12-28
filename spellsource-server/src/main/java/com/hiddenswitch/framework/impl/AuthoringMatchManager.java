@@ -2219,6 +2219,12 @@ public final class AuthoringMatchManager {
 				}
 			}
 			if (!sharedClients.isEmpty()) {
+				Spellsource.ServerToClientMessage bothHandsFrame = null;
+				if (spectatorHandVisibility == SpectatorHandVisibility.BOTH_HANDS
+						&& frame.hasGameState()
+						&& sharedClients.containsValue(SeatClientMode.SPECTATOR)) {
+					bothHandsFrame = buildBothHandsSpectatorFrame(frame);
+				}
 				for (var entry : sharedClients.entrySet()) {
 					var subUser = entry.getKey();
 					var clientMode = entry.getValue();
@@ -2228,13 +2234,24 @@ public final class AuthoringMatchManager {
 					}
 					var subSeat = WEBGL_SEATS.get(subUser);
 					if (subSeat == null) continue;
+					var outgoing = (clientMode == SeatClientMode.SPECTATOR && bothHandsFrame != null) ? bothHandsFrame : frame;
 					synchronized (subSeat) {
 						if (!closed.get() && subSeat.active == this) {
-							subSeat.writer.write(frame);
+							subSeat.writer.write(outgoing);
 						}
 					}
 				}
 			}
+		}
+
+		private Spellsource.ServerToClientMessage buildBothHandsSpectatorFrame(Spellsource.ServerToClientMessage baseFrame) {
+			var unmaskedState = withSnapshotContext(() -> {
+				var copy = GameContext.fromState(context.getGameStateCopy());
+				copy.setIgnoreEvents(true);
+				return ScopedValue.where(net.demilich.metastone.game.GameScope.CURRENT_CONTEXT, copy)
+						.call(() -> ModelConversions.getGameState(copy, copy.getPlayer1(), copy.getPlayer2(), true));
+			});
+			return baseFrame.toBuilder().setGameState(unmaskedState).build();
 		}
 
 		private void scheduleParkedExpiry() {

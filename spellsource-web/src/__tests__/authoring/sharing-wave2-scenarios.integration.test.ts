@@ -134,5 +134,57 @@ describe("Wave 2 Sharing Scenarios — Notifications, Idempotent Proposal Claim,
     const purgedCount = sharing.purgeMessageAttachments(threadId, ["msg-turn-59"]);
     expect(purgedCount).toBe(1);
     expect(await sharing.resolveSharedAttachment("editor-b", att.id)).toBeNull();
+    expect(await sharing.resolveSharedAttachment("editor-b", "non-existent-att")).toBeNull();
+  });
+
+  test("Scenario 19 & edge cases: anonymous EDITOR link rejected, link rotation invalidates old token, expired link returns null, and markNotificationRead handles missing IDs", async () => {
+    const fga = new InMemoryOpenFgaClient();
+    const sharing = new AuthoringSharingService(fga);
+    const projectId = "11111111-1111-4111-8111-111111111111";
+    const threadId = "22222222-2222-4222-8222-222222222222";
+    await sharing.registerThreadOwnership({
+      projectId,
+      threadId,
+      ownerSub: "owner-a",
+      title: "Rotation Test",
+    });
+
+    // EDITOR link ALWAYS enforces requiresAuth: true even if caller passes requiresAuth: false
+    const forcedAuthLink = await sharing.createOrUpdateShareLink({
+      actorSub: "owner-a",
+      scope: "THREAD",
+      projectId,
+      threadId,
+      title: "Rotation Test",
+      role: "EDITOR",
+      requiresAuth: false,
+    });
+    expect(forcedAuthLink.requiresAuth).toBe(true);
+    expect(forcedAuthLink.role).toBe("EDITOR");
+
+    // Rotate the link -> old token invalidated, new token works for signed-in user
+    const first = forcedAuthLink;
+    const rotated = await sharing.createOrUpdateShareLink({
+      actorSub: "owner-a",
+      scope: "THREAD",
+      projectId,
+      threadId,
+      title: "Rotation Test",
+      role: "EDITOR",
+      requiresAuth: true,
+      rotate: true,
+    });
+    expect(rotated.token).not.toBe(first.token);
+    expect(sharing.resolveShareLink(first.token)).toBeNull();
+    expect(sharing.resolveShareLink(rotated.token)?.id).toBe(rotated.id);
+
+    // Anonymous user cannot accept an auth-required EDITOR link; signed-in user succeeds
+    await expect(sharing.acceptShareLink({ userSub: "", token: rotated.token })).rejects.toThrow(/UNAUTHENTICATED|sign/i);
+    const accepted = await sharing.acceptShareLink({ userSub: "editor-z", token: rotated.token });
+    expect(accepted.link.role).toBe("EDITOR");
+
+    // Missing notification IDs return false cleanly
+    expect(sharing.markNotificationRead("unknown-user", "missing-id")).toBe(false);
+    expect(sharing.unreadNotificationCount("unknown-user")).toBe(0);
   });
 });

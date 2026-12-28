@@ -2214,10 +2214,20 @@ public class AuthoringWorkspaceTests {
 			assertNotNull(editorReq, "Dual-controller co-pilot must receive identical action request");
 			assertEquals(ownerReq.getId(), editorReq.getId());
 
-			// Spectator C receives state updates, NEVER receives ON_REQUEST_ACTION
+			// Spectator C receives state updates, NEVER receives ON_REQUEST_ACTION, and under default INVITER_HAND_ONLY
+			// sees Seat 0's hand cards (non-empty cardId) while Seat 1's hand cards are censored (empty cardId)
 			var specFrame = spectatorFrames.poll(5, TimeUnit.SECONDS);
 			assertNotNull(specFrame, "Spectator must receive live game state updates");
 			assertTrue(spectatorActions.isEmpty(), "Spectator must never receive interactive action prompts");
+			assertTrue(specFrame.getGameState().getEntitiesList().stream()
+					.anyMatch(e -> e.getOwner() == 0
+							&& e.getLocation().getZone() == Spellsource.ZonesMessage.Zones.HAND
+							&& !e.getCardId().isEmpty()),
+					"INVITER_HAND_ONLY must reveal Seat 0 (inviter) hand cards");
+			assertTrue(specFrame.getGameState().getEntitiesList().stream()
+					.filter(e -> e.getOwner() == 1 && e.getLocation().getZone() == Spellsource.ZonesMessage.Zones.HAND)
+					.allMatch(e -> e.getCardId().isEmpty()),
+					"INVITER_HAND_ONLY must censor Seat 1 (opponent) hand cards");
 
 			// Spectator C attempting to submit UPDATE_ACTION is ignored (pending action remains live)
 			vertx.eventBus().send(Games.getMessagesFromClientAddress(spectatorC),
@@ -2235,11 +2245,24 @@ public class AuthoringWorkspaceTests {
 					() -> runOnVertx(() -> AuthoringMatchManager.setSpectatorHandVisibility(
 							editorB, sessionId, AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS)),
 					"forbidden");
+			spectatorFrames.clear();
 			runOnVertx(() -> AuthoringMatchManager.setSpectatorHandVisibility(
 					ownerA, sessionId, AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS));
 			assertEquals(
 					AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS,
 					AuthoringMatchManager.getSpectatorHandVisibility(sessionId));
+			var bothHandsFrame = spectatorFrames.poll(5, TimeUnit.SECONDS);
+			assertNotNull(bothHandsFrame, "Spectator must receive refreshed state when switched to BOTH_HANDS");
+			assertTrue(bothHandsFrame.getGameState().getEntitiesList().stream()
+					.anyMatch(e -> e.getOwner() == 0
+							&& e.getLocation().getZone() == Spellsource.ZonesMessage.Zones.HAND
+							&& !e.getCardId().isEmpty()),
+					"BOTH_HANDS must reveal Seat 0 hand cards");
+			assertTrue(bothHandsFrame.getGameState().getEntitiesList().stream()
+					.anyMatch(e -> e.getOwner() == 1
+							&& e.getLocation().getZone() == Spellsource.ZonesMessage.Zones.HAND
+							&& !e.getCardId().isEmpty()),
+					"BOTH_HANDS must reveal Seat 1 hand cards");
 
 			// Dual-Controller First-Valid-Action-Wins: Editor B submits first, Owner A submits stale action immediately after
 			ownerActions.clear();

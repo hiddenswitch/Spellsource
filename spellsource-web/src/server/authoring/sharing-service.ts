@@ -601,6 +601,9 @@ export class AuthoringSharingService {
     link: AuthoringShareLinkRecord;
     role: AuthoringAccessRole;
   }> {
+    if (!params.userSub || !params.userSub.trim()) {
+      throw new Error("UNAUTHENTICATED: Sign in required to accept a share link.");
+    }
     const link = this.resolveShareLink(params.token);
     if (!link) {
       throw new Error("NOT_FOUND: Share link is invalid or has been revoked.");

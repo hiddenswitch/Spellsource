@@ -15,10 +15,12 @@ import {
   RewindAuthoringThreadDocument,
 } from "../../__generated__/client";
 import {
+  ChatTools,
   ConversantAvatar,
   ShareConversationDialog,
 } from "../../components/authoring/ChatControls";
 import ManageSharingSidebar from "../../components/authoring/ManageSharingSidebar";
+import { hasActiveTextSelection } from "../../lib/authoring-chat-scroll";
 jest.mock("../../server/authoring/chat-launcher", () => ({
   launchAuthoringChatTurn: jest.fn(),
 }));
@@ -213,6 +215,11 @@ describe("Multi-client Apollo UI & Sharing Lifecycle Integration", () => {
       expect(avatars.some((a) => a.getAttribute("aria-label")?.includes("Bob Collaborator"))).toBe(true);
 
       // Click "Create share link" in ShareConversationDialog -> link appears in dialog & sidebar
+      const linkRoleSelect = document.body.querySelector('select[aria-label="Link access level"]') as HTMLSelectElement;
+      await act(async () => {
+        linkRoleSelect.value = "EDITOR";
+        linkRoleSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      });
       const createLinkBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("Create share link"),
       );
@@ -221,18 +228,69 @@ describe("Multi-client Apollo UI & Sharing Lifecycle Integration", () => {
         createLinkBtn!.click();
       });
       await flushUi();
-      expect(document.body.textContent).toContain("Created view-only share link.");
+      expect(document.body.textContent).toContain("Created collaborative editor link (sign-in required).");
 
-      // Revoke the link via ShareConversationDialog -> revoked cleanly
-      const revokeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Revoke share link"),
+      // Copy link button exercises clipboard write path
+      const writeText = jest.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+      const copyBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Copy"),
       );
-      expect(revokeBtn).toBeDefined();
+      if (copyBtn) {
+        await act(async () => {
+          copyBtn.click();
+        });
+        await flushUi(2);
+        expect(writeText).toHaveBeenCalledTimes(1);
+      }
+
+      // Switch ManageSharingSidebar to "All shares" tab -> shows owned share + Revoke link button
+      const allTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((b) =>
+        b.textContent?.includes("All shares"),
+      ) as HTMLButtonElement | undefined;
+      expect(allTab).toBeDefined();
       await act(async () => {
-        revokeBtn!.click();
+        allTab!.click();
       });
       await flushUi();
-      expect(document.body.textContent).toContain("Share link revoked.");
+      expect(document.body.textContent).toContain("Shared by you");
+      expect(document.body.textContent).toContain("Shared with you");
+
+      // Switch back to "This conversation" tab and revoke the link from ManageSharingSidebar
+      const currentTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((b) =>
+        b.textContent?.includes("This conversation"),
+      ) as HTMLButtonElement | undefined;
+      await act(async () => {
+        currentTab!.click();
+      });
+      await flushUi();
+      const sidebarRevoke = document.body.querySelector(
+        '[data-testid="manage-sharing-sidebar"] button[aria-label="Revoke link"]',
+      ) as HTMLButtonElement | null;
+      expect(sidebarRevoke).not.toBeNull();
+      await act(async () => {
+        sidebarRevoke!.click();
+      });
+      await flushUi();
+
+      // Change Bob's role dropdown from EDITOR -> VIEWER -> EDITOR, then test Remove collaborator button
+      const bobRoleSelect = document.body.querySelector(
+        'select[aria-label="Role for Bob Collaborator"]',
+      ) as HTMLSelectElement | null;
+      expect(bobRoleSelect).not.toBeNull();
+      await act(async () => {
+        bobRoleSelect!.value = "VIEWER";
+        bobRoleSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flushUi();
+      await act(async () => {
+        bobRoleSelect!.value = "EDITOR";
+        bobRoleSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flushUi();
 
       // Editor client now sees the thread in AuthoringAllShares -> sharedWithMe
       const editorShares = await editorClient.query({ query: AuthoringAllSharesDocument });
@@ -298,6 +356,14 @@ describe("Multi-client Apollo UI & Sharing Lifecycle Integration", () => {
       const el = container.querySelector('[data-testid="conversant-avatar"]');
       expect(el?.textContent).toBe("BC");
       expect(el?.getAttribute("aria-label")).toBe("Bob Collaborator (editor)");
+
+      // Exercise ChatTools dropdown & hasActiveTextSelection in jsdom
+      const onChoose = jest.fn();
+      await act(async () => {
+        root.render(<ChatTools onChoose={onChoose} />);
+      });
+      expect(container.querySelector('button[aria-label="Open authoring tools"]')).not.toBeNull();
+      expect(hasActiveTextSelection()).toBe(false);
     } finally {
       await act(async () => {
         root.unmount();

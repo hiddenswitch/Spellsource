@@ -388,8 +388,17 @@ public class ModelConversions {
 	 * @return A client view game state.
 	 */
 	public static GameState.Builder getGameState(GameContext workingContext, Player local, Player opponent) {
+		return getGameState(workingContext, local, opponent, false);
+	}
+
+	public static GameState.Builder getGameState(
+			GameContext workingContext,
+			Player local,
+			Player opponent,
+			boolean revealOpponentHand
+	) {
 		List<Entity> entities = new ArrayList<>();
-		// Censor the opponent hand and deck entities
+		// Censor the opponent hand and deck entities unless revealOpponentHand is enabled (e.g. BOTH_HANDS spectator mode).
 		// All minions are visible
 		// Heroes and players are visible
 		var localPlayerId = local.getId();
@@ -402,6 +411,13 @@ public class ModelConversions {
 
 		// Add complete information for the local hand
 		entities.addAll(localHand);
+
+		if (revealOpponentHand) {
+			for (var card : opponent.getHand()) {
+				var entity = getEntity(workingContext, card, localPlayerId);
+				entities.add(entity.build());
+			}
+		}
 
 		for (var battlefield : Arrays.asList(local.getMinions(), opponent.getMinions())) {
 			List<Entity> minions = new ArrayList<>();

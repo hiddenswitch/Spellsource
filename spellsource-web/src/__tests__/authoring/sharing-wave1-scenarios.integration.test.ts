@@ -1,7 +1,13 @@
 /**
  * @jest-environment node
  */
-import { ChatQueue, QueueError, steeringStep } from "../../server/authoring/chat-queue";
+import {
+  ChatQueue,
+  QueueError,
+  notifyThreadSteer,
+  steeringStep,
+  subscribeThreadSteers,
+} from "../../server/authoring/chat-queue";
 import { InMemoryOpenFgaClient } from "../../server/authoring/openfga-client";
 import {
   AuthoringSharingService,
@@ -226,5 +232,38 @@ describe("Wave 1 Sharing Scenarios — Shared Queue, Cross-User Steering, Modera
         isOwnSend: true,
       }),
     ).toBe(true);
+  });
+
+  test("ChatQueue edge cases: idempotent duplicate add, 16-item cap, non-existent remove, and subscribeThreadSteers lifecycle", async () => {
+    const threadId = `thread-wave1-edge-${Date.now()}`;
+    const q = new ChatQueue(threadId, "owner-a");
+
+    let steerCount = 0;
+    const unsub = subscribeThreadSteers(threadId, () => {
+      steerCount++;
+    });
+    try {
+      await q.add("", { id: "dup-1", mode: "steer", text: "First" });
+      await q.add("", { id: "dup-1", mode: "steer", text: "Duplicate ignored" });
+      expect(await q.list()).toHaveLength(1);
+      expect(steerCount).toBe(1);
+
+      notifyThreadSteer(threadId);
+      expect(steerCount).toBe(2);
+    } finally {
+      unsub();
+    }
+    notifyThreadSteer(threadId);
+    expect(steerCount).toBe(2);
+
+    // Fill up to 16 items, then 17th throws QueueError
+    for (let i = 1; i < 16; i++) {
+      await q.add("", { id: `fill-${i}`, mode: "queue", text: `Item ${i}` });
+    }
+    await expect(
+      q.add("", { id: "overflow-17", mode: "queue", text: "Overflow" }),
+    ).rejects.toThrow(/queue is full/i);
+
+    await expect(q.remove("does-not-exist")).rejects.toThrow(QueueError);
   });
 });
