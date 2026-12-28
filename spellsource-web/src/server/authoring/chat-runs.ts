@@ -77,6 +77,15 @@ export class ChatRun {
   private flushing: Promise<void> = Promise.resolve();
   private heartbeat?: NodeJS.Timeout;
 
+  private static activeRunRegistry(): Set<string> {
+    const key = Symbol.for("spellsource.activeChatRuns");
+    const g = globalThis as Record<symbol, unknown>;
+    if (!(g[key] instanceof Set)) {
+      g[key] = new Set<string>();
+    }
+    return g[key] as Set<string>;
+  }
+
   private constructor(readonly options: ChatRunOptions) {
     this.persistHandler = options.onPersist;
   }
@@ -96,6 +105,7 @@ export class ChatRun {
     }
     run.heartbeat = setInterval(() => void run.renew(), HEARTBEAT_MS);
     run.heartbeat.unref?.();
+    ChatRun.activeRunRegistry().add(messageId);
     return run;
   }
 
@@ -315,6 +325,7 @@ export class ChatRun {
       1, runKey(threadId), this.messageId).catch(() => undefined);
     this.chunks.push(this.ending);
     this.finished = true;
+    ChatRun.activeRunRegistry().delete(this.messageId);
     this.notify();
     setTimeout(() => { if (runs.get(threadId) === this) runs.delete(threadId); }, FINISHED_MS).unref?.();
   }

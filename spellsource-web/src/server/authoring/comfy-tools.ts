@@ -56,13 +56,13 @@ const WORKFLOWS = {
     requiredImages: [] as string[],
   },
   "ideogram-4.6": {
-    about: "Concept art from plain language. The model writes its own caption.",
-    outputs: [{ kind: "concept_art", node: "image", slot: 0 }, { kind: "text", node: "caption", slot: 0 }],
+    about: "Fast concept art directly from your prompt (no slow magic-prompt LLM rewrite).",
+    outputs: [{ kind: "concept_art", node: "image", slot: 0 }],
     requiredImages: [] as string[],
   },
   "ideogram-4.6-edit": {
-    about: "Changes one picture from plain language and keeps the rest. Supply the picture as images.source.",
-    outputs: [{ kind: "concept_art", node: "result", slot: 0 }, { kind: "text", node: "caption", slot: 0 }],
+    about: "Changes one picture directly from your prompt and keeps the rest. Supply the picture as images.source.",
+    outputs: [{ kind: "concept_art", node: "result", slot: 0 }],
     requiredImages: ["source"] as string[],
   },
 } as const satisfies Record<string, { about: string; outputs: ComfyOutput[]; requiredImages: string[] }>;

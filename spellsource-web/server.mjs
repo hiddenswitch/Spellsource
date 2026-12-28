@@ -44,6 +44,10 @@ const getUpgradeHandler = typeof app.getUpgradeHandler === "function" ? app.getU
 const server = http.createServer((req, res) => {
   void handle(req, res);
 });
+// Allow long-running authoring SSE streams & multi-step tool turns without Node's 5m request timeout.
+server.requestTimeout = 0;
+server.headersTimeout = 0;
+server.keepAliveTimeout = 65_000;
 server[CUSTOM_DISPATCHER_SYMBOL] = true;
 
 async function warmBespritedUpgradeHandler() {
@@ -88,3 +92,34 @@ try {
 }
 
 console.log(`[spellsource-web] Ready on http://${listenHost}:${port} (dev=${dev})`);
+
+const DRAINING_SYMBOL = Symbol.for("spellsource.draining");
+const ACTIVE_RUNS_SYMBOL = Symbol.for("spellsource.activeChatRuns");
+
+let shuttingDown = false;
+function handleShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  globalThis[DRAINING_SYMBOL] = true;
+  const activeRuns = globalThis[ACTIVE_RUNS_SYMBOL];
+  const initialCount = activeRuns instanceof Set ? activeRuns.size : 0;
+  console.log(`[spellsource-web] Received ${signal}; draining (${initialCount} active chat runs)...`);
+
+  let httpClosed = false;
+  server.close(() => {
+    httpClosed = true;
+  });
+
+  const poll = setInterval(() => {
+    const remaining = activeRuns instanceof Set ? activeRuns.size : 0;
+    if (remaining === 0 && httpClosed) {
+      clearInterval(poll);
+      console.log("[spellsource-web] All active chat runs drained; exiting cleanly.");
+      process.exit(0);
+    }
+  }, 500);
+  poll.unref();
+}
+
+process.on("SIGTERM", () => handleShutdown("SIGTERM"));
+process.on("SIGINT", () => handleShutdown("SIGINT"));
