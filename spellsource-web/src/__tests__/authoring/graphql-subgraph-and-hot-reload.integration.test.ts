@@ -8,7 +8,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { createClient } from "graphql-ws";
 import WebSocket from "ws";
-import type { UIMessageChunk } from "ai";
+import type { UIMessage, UIMessageChunk } from "ai";
+import { activeResponseStorage } from "../../lib/authoring-chat-connection";
+import { GraphQLAuthoringChatTransport } from "../../lib/authoring-graphql-transport";
 import {
   createAuthoringAgentGraphQLSchema,
   createAuthoringGraphQLHttpHandler,
@@ -95,6 +97,7 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
     };
 
     const queues = new Map<string, ChatQueue>();
+    let launchedRun: ChatRun | null = null;
     const schema = createAuthoringAgentGraphQLSchema({
       createDataClient: () => fakeDataClient,
       createQueue: (tid, sub) => {
@@ -105,6 +108,30 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
           queues.set(key, q);
         }
         return q;
+      },
+      launchChatTurnFn: async ({ threadId: tid }) => {
+        const resolvedTid = tid || threadId;
+        launchedRun = await ChatRun.claim({
+          threadId: resolvedTid,
+          messageId: assistantMsgId,
+          projectId: "proj-1",
+          gqlClient: fakeDataClient as never,
+        });
+        const stream = new ReadableStream<UIMessageChunk>({
+          start(controller) {
+            controller.enqueue({ type: "start" } as UIMessageChunk);
+            controller.enqueue({ type: "text-start", id: "t-gql" } as UIMessageChunk);
+            controller.enqueue({ type: "text-delta", id: "t-gql", delta: "Pure GraphQL stream!" } as UIMessageChunk);
+            controller.enqueue({ type: "text-end", id: "t-gql" } as UIMessageChunk);
+            controller.enqueue({ type: "finish" } as UIMessageChunk);
+            controller.close();
+          },
+        });
+        void launchedRun.consume(stream).then(async () => {
+          await fakeDataClient.upsertChatMessage();
+          await launchedRun?.finish();
+        });
+        return { threadId: resolvedTid, messageId: assistantMsgId };
       },
     });
 
@@ -323,6 +350,36 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
       );
       expect(stopRes.json.data?.stopAuthoringChatRun).toBe(true);
       await run2.finish();
+
+      // 7. End-to-end GraphQLAuthoringChatTransport (sendMessages -> mutation + graphql-ws subscription)
+      const storage = activeResponseStorage();
+      const transport = new GraphQLAuthoringChatTransport({
+        projectId: "proj-1",
+        threadId,
+        storage,
+        getAccessToken: () => "valid-test-token",
+        graphqlEndpoint: httpUrl,
+        wsEndpoint: wsUrl,
+        webSocketImpl: WebSocket,
+      });
+      const transportStream = await transport.sendMessages({
+        trigger: "submit-message",
+        chatId: threadId,
+        messageId: undefined,
+        messages: [{ id: "u-gql", role: "user", parts: [{ type: "text", text: "Hi GraphQL" }] } as UIMessage],
+        abortSignal: undefined,
+      });
+      const transportChunks: UIMessageChunk[] = [];
+      const reader = transportStream.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        transportChunks.push(value);
+      }
+      expect(
+        transportChunks.some((c) => c.type === "text-delta" && c.delta === "Pure GraphQL stream!")
+      ).toBe(true);
+      expect(storage.getStreamId()).toBeNull();
     } finally {
       await dispose();
       await new Promise<void>((resolve) => server.close(() => resolve()));

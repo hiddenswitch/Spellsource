@@ -28,8 +28,8 @@ test("createRemoteSubschema stitches remote HTTP queries & graphql-ws subscripti
     },
     authoringChatStream: async function* (args: { threadId: string }, ctx: { auth: string }) {
       observedWsAuth = ctx.auth;
-      yield `chunk-1:${args.threadId}`;
-      yield `chunk-2:${args.threadId}`;
+      yield { authoringChatStream: `chunk-1:${args.threadId}` };
+      yield { authoringChatStream: `chunk-2:${args.threadId}` };
     },
   };
 

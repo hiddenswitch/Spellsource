@@ -24,6 +24,7 @@ import {
   loadConversation,
   stopActiveRun,
 } from "./chat-runs";
+import { launchAuthoringChatTurn, type LaunchAuthoringChatParams } from "./chat-launcher";
 import { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import { getAuthoringModelRegistry } from "./model-registry";
 import {
@@ -54,6 +55,7 @@ export interface AuthoringSubgraphDeps {
   followRunFn?: typeof followRun;
   stopActiveRunFn?: typeof stopActiveRun;
   activeMessageIdFn?: typeof activeMessageId;
+  launchChatTurnFn?: (params: LaunchAuthoringChatParams) => Promise<{ threadId: string; messageId: string }>;
 }
 
 function requireAuth(ctx: AuthoringGraphQLContext): ResolvedAuthoringAuth {
@@ -92,6 +94,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
   const follow = deps.followRunFn ?? followRun;
   const stopRun = deps.stopActiveRunFn ?? stopActiveRun;
   const getActiveId = deps.activeMessageIdFn ?? activeMessageId;
+  const launchChatTurn = deps.launchChatTurnFn ?? launchAuthoringChatTurn;
 
   const AuthoringFollowUpType = new GraphQLObjectType({
     name: "AuthoringFollowUp",
@@ -148,6 +151,24 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
     fields: {
       sequence: { type: new GraphQLNonNull(GraphQLInt) },
       chunkJson: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringChatRunStartedType = new GraphQLObjectType({
+    name: "AuthoringChatRunStarted",
+    fields: {
+      threadId: { type: new GraphQLNonNull(GraphQLID) },
+      messageId: { type: new GraphQLNonNull(GraphQLID) },
+    },
+  });
+
+  const SendAuthoringChatMessageInput = new GraphQLInputObjectType({
+    name: "SendAuthoringChatMessageInput",
+    fields: {
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      threadId: { type: GraphQLID },
+      dimetricView: { type: GraphQLBoolean },
+      messagesJson: { type: new GraphQLNonNull(GraphQLString) },
     },
   });
 
@@ -226,6 +247,33 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
   const MutationType = new GraphQLObjectType<unknown, AuthoringGraphQLContext>({
     name: "Mutation",
     fields: {
+      sendAuthoringChatMessage: {
+        type: new GraphQLNonNull(AuthoringChatRunStartedType),
+        args: { input: { type: new GraphQLNonNull(SendAuthoringChatMessageInput) } },
+        resolve: async (_root, { input }, ctx) => {
+          const auth = requireAuth(ctx);
+          let messages: unknown;
+          try {
+            messages = JSON.parse(String(input.messagesJson ?? "[]"));
+          } catch {
+            throw new Error("BAD_REQUEST: messagesJson must be valid JSON.");
+          }
+          if (!Array.isArray(messages) || messages.length === 0) {
+            throw new Error("BAD_REQUEST: messagesJson must be a non-empty array.");
+          }
+          const launched = await launchChatTurn({
+            auth,
+            projectId: String(input.projectId ?? ""),
+            threadId: input.threadId ? String(input.threadId) : undefined,
+            dimetricView: input.dimetricView === true,
+            messages,
+          });
+          return {
+            threadId: launched.threadId,
+            messageId: launched.messageId,
+          };
+        },
+      },
       enqueueAuthoringFollowUp: {
         type: new GraphQLNonNull(AuthoringFollowUpQueueType),
         args: { input: { type: new GraphQLNonNull(EnqueueAuthoringFollowUpInput) } },
