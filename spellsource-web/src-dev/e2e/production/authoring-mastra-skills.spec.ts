@@ -8,7 +8,7 @@ const graphqlOrigin =
 
 test.use({trace:"off"});
 
-test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource-users sandbox", () => {
+test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-users sandbox", () => {
   test("executes live MCP skill prompts, RLS project creation, real spellsource-users K8s sandbox runGym validation, and live Mastra /api/authoring/chat stream", async ({
     page,
     request,
@@ -17,7 +17,7 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
     test.skip(isMobile, "Backend Mastra + MCP + K8s sandbox integration runs once on desktop");
     test.setTimeout(300_000);
 
-    // 1. Verify GET /api/authoring/chat advertises engine='mastra' and all 9 SKILL.md bundles
+    // 1. Verify GET /api/authoring/chat advertises engine='mastra' and all SKILL.md bundles
     const chatMetaRes = await request.get(`${siteURL}/api/authoring/chat`);
     expect(chatMetaRes.ok()).toBe(true);
     const chatMeta = (await chatMetaRes.json()) as {
@@ -29,14 +29,12 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
     expect(chatMeta.models.length).toBeGreaterThan(0);
     expect(chatMeta.skills.map((s) => s.name)).toEqual([
       "author-card-code",
-      "author-comfyui-workflows",
-      "author-particle-effects",
       "custom-mechanic-and-card",
       "live-playtest-and-rebalance",
       "new-hero-class",
-      "pixel-art-and-spell-vfx",
       "rogue-boss-and-treasures",
       "set-skeleton-and-bulk-balance",
+      "spellsource-art",
     ]);
 
     // 2. Mint a real Keycloak user + Bearer JWT via GraphQL createAccount
@@ -148,7 +146,7 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
 
     // A guessed symbol can be absent. Exercise semantic lookup, then verify an
     // actual implementation can be read from the same compiler revision.
-    const sourceTool = async (name: string, args: Record<string, unknown>) => {
+    const callTool = async (name: string, args: Record<string, unknown>) => {
       const response = await request.post(`${siteURL}/api/mcp`, {
         headers: authHeaders,
         timeout: 100_000,
@@ -162,15 +160,15 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
       expect(result?.isError, result?.content?.[0]?.text).toBe(false);
       return result.structuredContent;
     };
-    const probe = await sourceTool("search_spellsource", { query: "FreezeSpell" });
+    const probe = await callTool("search_spellsource", { query: "FreezeSpell" });
     expect(probe.commit).toMatch(/^[0-9a-f]{40}$/);
     expect(Array.isArray(probe.result)).toBe(true);
-    const matches = await sourceTool("search_spellsource", { query: "AddAttributeSpell" });
+    const matches = await callTool("search_spellsource", { query: "AddAttributeSpell" });
     expect(matches.commit).toBe(probe.commit);
     const hit = matches.result.find((entry: { excerpt: string }) => entry.excerpt.includes("AddAttributeSpell"));
     expect(hit).toBeDefined();
     expect(hit.commit).toBe(matches.commit);
-    const read = await sourceTool("read_spellsource_source", { commit: hit.commit, path: hit.path, start: hit.start });
+    const read = await callTool("read_spellsource_source", { commit: hit.commit, path: hit.path, start: hit.start });
     expect(read.result).toMatchObject({ commit: hit.commit, path: hit.path, start: hit.start });
     expect(read.result.excerpt).toContain("AddAttributeSpell");
 
@@ -197,6 +195,32 @@ test.describe("headless Mastra backend, 9 SKILL.md bundles, MCP, and spellsource
     expect(upsertRes.ok()).toBe(true);
     const upsertJson = await upsertRes.json();
     expect(upsertJson.result.isError).toBe(false);
+
+    // The web skill and the sandbox compiler ship separately. Exercise both with
+    // a tagged fragment, since older workers silently spread the whole atlas over every phase.
+    const preview = await callTool("build_spell_vfx", {
+      cardKey: "token_chrono_wisp",
+      effectCategory: "IMPACT",
+      fitActor: "Cat",
+      target: "Cat",
+      previewOnly: true,
+      clips: [{ role: "fragment", referenceSheet: "combat_fragments", tag: "mint_cross" }],
+    });
+    expect(preview.vfxPreview).toMatchObject({
+      renderer: "unity-headless",
+      metrics: { texelToScreenRatio: 1, afterEndOccupiedPixels: 0, target: "Cat" },
+    });
+    expect(preview.particleHierarchySpec.root.children).toContainEqual(expect.objectContaining({
+      name: "Cinders",
+      particleSystem: expect.objectContaining({
+        main: expect.objectContaining({ startSize: expect.objectContaining({ constant: 0.16 }) }),
+        textureSheetAnimation: expect.objectContaining({
+          sprites: [6, 7, 8].map(frameIndex => expect.objectContaining({
+            assetPath: "inline://combat_fragments", frameIndex,
+          })),
+        }),
+      }),
+    }));
 
     // 6. Compile, JIT & execute a real Groovy TestBase.runGym test in the isolated
     //    spellsource-users Kubernetes sandbox pod via /api/mcp -> validate_and_test_cards!

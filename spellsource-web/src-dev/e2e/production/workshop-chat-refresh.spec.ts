@@ -70,7 +70,7 @@ test("a live response survives refreshes, stops on request and can look up image
   await expect(answer.nth(2)).toBeVisible();
 
   const models = await newChat("Image models");
-  await ask("Read the author-comfyui-workflows guide, then use inspect_comfy to list the installed image models. Do not make any pictures.");
+  await ask("Read the spellsource-art guide, then use inspect_comfy to list the installed image models. Do not make any pictures.");
   await done();
   const parts = (await saved(models)).messages.at(-1).partsJson;
   await info.attach("image models", {body: JSON.stringify(parts, null, 1), contentType: "application/json"});
