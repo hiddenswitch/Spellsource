@@ -24,7 +24,7 @@ import {
   loadConversation,
   stopActiveRun,
 } from "./chat-runs";
-import { launchAuthoringChatTurn, type LaunchAuthoringChatParams } from "./chat-launcher";
+import type { LaunchAuthoringChatParams } from "./chat-launcher";
 import { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import { getAuthoringModelRegistry } from "./model-registry";
 import {
@@ -108,7 +108,10 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
   const follow = deps.followRunFn ?? followRun;
   const stopRun = deps.stopActiveRunFn ?? stopActiveRun;
   const getActiveId = deps.activeMessageIdFn ?? activeMessageId;
-  const launchChatTurn = deps.launchChatTurnFn ?? launchAuthoringChatTurn;
+  const launchChatTurn =
+    deps.launchChatTurnFn ??
+    (async (params: LaunchAuthoringChatParams) =>
+      (await import("./chat-launcher")).launchAuthoringChatTurn(params));
   const sharing = deps.sharingService ?? getAuthoringSharingService();
 
   const AuthoringParticipantType = new GraphQLObjectType({
@@ -574,6 +577,10 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         args: { input: { type: new GraphQLNonNull(EnqueueAuthoringFollowUpInput) } },
         resolve: async (_root, { input }, ctx) => {
           const auth = requireAuth(ctx);
+          const access = await resolveThreadAccess(auth, String(input.threadId));
+          if (access.canView && !access.canEdit) {
+            throw new Error("FORBIDDEN: View-only conversants cannot steer or queue messages.");
+          }
           const text = String(input.text ?? "").trim();
           if (!text || text.length > 16_000) {
             throw new Error("BAD_REQUEST: Follow-up text must be 1..16,000 characters.");
@@ -587,11 +594,11 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
             const row = (await client.getThreadMessages(input.threadId)).find(
               (r) => r.id === targetMessageId
             );
-            if (!row || row.authorSub !== auth.userSub || row.role !== "assistant") {
-              throw new Error("FORBIDDEN: You can only steer your own response.");
+            if (!row || row.role !== "assistant" || (!access.canEdit && row.authorSub !== auth.userSub)) {
+              throw new Error("FORBIDDEN: You do not have permission to steer this response.");
             }
           } else {
-            if (!(await client.canReadThread(input.threadId))) {
+            if (!access.canEdit && !(await client.canReadThread(input.threadId))) {
               throw new Error("NOT_FOUND: Thread not found.");
             }
             const currentActiveId = await getActiveId(input.threadId);
@@ -599,16 +606,28 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
               const row = (await client.getThreadMessages(input.threadId)).find(
                 (r) => r.id === currentActiveId
               );
-              if (row) {
-                if (row.authorSub !== auth.userSub || row.role !== "assistant") {
-                  throw new Error("FORBIDDEN: You can only steer your own response.");
-                }
+              if (row && row.role === "assistant") {
                 targetMessageId = currentActiveId;
               }
             }
           }
 
-          await queue.add(targetMessageId, { id: String(input.id), mode, text });
+          const profile = sharing.getProfile(auth.userSub, access.role === "OWNER" ? "OWNER" : "EDITOR");
+          await queue.add(targetMessageId, {
+            id: String(input.id),
+            mode,
+            text,
+            authorSub: auth.userSub,
+            authorDisplayName: profile.displayName,
+          });
+          sharing.publishThreadEvent({
+            type: "QUEUE_UPDATED",
+            threadId: String(input.threadId),
+            actorSub: auth.userSub,
+            actorDisplayName: profile.displayName,
+            messageId: targetMessageId || null,
+            timestamp: new Date().toISOString(),
+          });
           return {
             activeMessageId: (await getActiveId(input.threadId)) ?? null,
             pending: await queue.list(),
@@ -623,12 +642,16 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         },
         resolve: async (_root, args, ctx) => {
           const auth = requireAuth(ctx);
+          const access = await resolveThreadAccess(auth, String(args.threadId));
           const client = createDataClient(auth);
-          if (!(await client.canReadThread(args.threadId))) {
+          if (!access.canEdit && !(await client.canReadThread(args.threadId))) {
             throw new Error("NOT_FOUND: Thread not found.");
           }
           const queue = createQueue(args.threadId, auth.userSub);
-          await queue.remove(args.id);
+          await queue.remove(args.id, {
+            actorSub: auth.userSub,
+            canModerateAll: access.canManageSharing,
+          });
           return {
             activeMessageId: (await getActiveId(args.threadId)) ?? null,
             pending: await queue.list(),

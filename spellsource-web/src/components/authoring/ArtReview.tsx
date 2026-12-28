@@ -128,7 +128,7 @@ export function ArtReviewProvider({
     <Context.Provider
       value={{
         revision,
-        saved: saved?.revision === revision ? saved.proposal : undefined,
+        saved: saved && saved.revision === revision ? saved.proposal : undefined,
         review: active,
         sprites: active && show ? sprites : undefined,
         busy,
