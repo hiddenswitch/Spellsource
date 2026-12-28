@@ -10,6 +10,7 @@ import {
 } from "./thread-compaction";
 import { AuthoringAgentController } from "./agent-controller";
 import { ChatQueue } from "./chat-queue";
+import { getAuthoringSharingService } from "./sharing-service";
 import { artworkConsentForTurn, reviewArtworkRequest } from "./artwork-consent";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema } from "./workshop-artifact-tools";
 import { prepareChatAttachments } from "./chat-attachments";
@@ -457,6 +458,13 @@ export async function launchAuthoringChatTurn(
               const compactionThreshold = resolveCompactionMaxActiveTokens(choice.contextTokens);
               if (activeTokens >= compactionThreshold && preview.activeMessages.length >= 1) {
                 const compactionId = `compact-${assistantMessageId}`;
+                getAuthoringSharingService().publishThreadEvent({
+                  type: "COMPACTING",
+                  threadId: thread.id,
+                  actorSub: userSub,
+                  messageId: assistantMessageId,
+                  timestamp: new Date().toISOString(),
+                });
                 response.append({
                   type: "data-compaction",
                   id: compactionId,
@@ -498,6 +506,13 @@ export async function launchAuthoringChatTurn(
                       beforeTokens: activeTokens,
                       afterTokens: compacted.estimatedActiveTokens,
                     },
+                  });
+                  getAuthoringSharingService().publishThreadEvent({
+                    type: "COMPACTED",
+                    threadId: thread.id,
+                    actorSub: userSub,
+                    messageId: assistantMessageId,
+                    timestamp: new Date().toISOString(),
                   });
                 } catch {
                   response.append({

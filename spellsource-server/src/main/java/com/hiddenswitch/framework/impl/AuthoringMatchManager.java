@@ -2368,7 +2368,7 @@ public final class AuthoringMatchManager {
 
 		private void pushClientStateAndActionsIfParked(boolean opponentOnly) {
 			var guest = opponentMessages;
-			if (!isSelected() && guest == null) return;
+			if (!isSelected() && guest == null && sharedClients.isEmpty()) return;
 			withSnapshotContext(() -> {
 				var stateCopy = context.getGameStateCopy();
 				if (guest != null) {
@@ -2379,7 +2379,7 @@ public final class AuthoringMatchManager {
 							guest.onRequestAction(sessionId + ":" + callbackSeq.getAndIncrement(), stateCopy, opponentBehaviour.getPendingActions());
 					}
 				}
-				if (opponentOnly || !isSelected()) return null;
+				if (opponentOnly || (!isSelected() && sharedClients.isEmpty())) return null;
 				if (context.updateAndGetGameOver()) {
 					messages.onGameOver(stateCopy, context.getWinner());
 					return null;
@@ -2571,6 +2571,36 @@ public final class AuthoringMatchManager {
 			return Future.failedFuture("Saved match has ended.");
 		}
 		session.sharedClients.put(user, mode);
+		return Future.succeededFuture();
+	}
+
+	/**
+	 * Seamlessly transfers all connected Spectators and Dual-Controller co-pilots (plus spectator
+	 * hand-visibility configuration) when a match is reloaded/transplanted with updated art or cards.
+	 */
+	public static Future<Void> transferSharedClients(String fromSessionId, String toSessionId) {
+		var from = SESSIONS_BY_ID.get(fromSessionId);
+		var to = SESSIONS_BY_ID.get(toSessionId);
+		if (from == null || to == null || to.closed.get() || to.concessionRequested || to.gameLoopFinished.isDone()) {
+			return Future.failedFuture("Target match session is unavailable.");
+		}
+		if (to.vertx == null) {
+			return Future.failedFuture("Workshop transport is unavailable.");
+		}
+		to.spectatorHandVisibility = from.spectatorHandVisibility;
+		synchronized (WEBGL_SEATS) {
+			for (var entry : Map.copyOf(from.sharedClients).entrySet()) {
+				var subUser = entry.getKey();
+				var mode = entry.getValue();
+				from.sharedClients.remove(subUser);
+				to.sharedClients.put(subUser, mode);
+				var seat = WEBGL_SEATS.computeIfAbsent(subUser, u -> new WebglSeat(to.vertx, u));
+				synchronized (seat) {
+					seat.active = to;
+				}
+			}
+		}
+		to.pushClientStateAndActionsIfParked();
 		return Future.succeededFuture();
 	}
 

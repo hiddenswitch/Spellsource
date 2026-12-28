@@ -79,12 +79,16 @@ export interface AuthoringThreadBroadcastEvent {
     | "USER_MESSAGE_ADDED"
     | "RUN_STARTED"
     | "RUN_FINISHED"
+    | "RUN_STOPPED"
     | "MESSAGE_DELETED"
     | "THREAD_REWOUND"
     | "ACCESS_CHANGED"
     | "QUEUE_UPDATED"
     | "REVISION_UPDATED"
-    | "PROPOSAL_RESOLVED";
+    | "PROPOSAL_RESOLVED"
+    | "COMPACTING"
+    | "COMPACTED";
+  seq?: number;
   threadId: string;
   actorSub?: string | null;
   actorDisplayName?: string | null;
@@ -95,6 +99,27 @@ export interface AuthoringThreadBroadcastEvent {
   proposalId?: string | null;
   removedMessageIds?: string[];
   timestamp: string;
+}
+
+/**
+ * Applies missed thread broadcast events (after reconnect / mobile sleep) to a local cached
+ * message array, pruning any messages deleted or rewound while offline.
+ */
+export function reconcileThreadMessagesFromEvents<T extends { id: string }>(
+  cachedMessages: T[],
+  missedEvents: AuthoringThreadBroadcastEvent[],
+): T[] {
+  const removed = new Set<string>();
+  for (const ev of missedEvents) {
+    if (ev.type === "MESSAGE_DELETED" || ev.type === "THREAD_REWOUND") {
+      for (const id of ev.removedMessageIds ?? []) removed.add(id);
+      if (ev.messageId && (!ev.removedMessageIds || ev.removedMessageIds.length === 0)) {
+        removed.add(ev.messageId);
+      }
+    }
+  }
+  if (removed.size === 0) return cachedMessages;
+  return cachedMessages.filter((m) => !removed.has(m.id));
 }
 
 export interface AuthoringNotificationRecord {
@@ -206,6 +231,9 @@ export class AuthoringSharingService {
   private readonly notificationsByUser = new Map<string, AuthoringNotificationRecord[]>();
   private readonly claimedProposals = new Map<string, { claimedBySub: string; claimedAt: string }>();
   private readonly sharedAttachmentsById = new Map<string, SharedMessageAttachmentRecord>();
+  private readonly eventSeqByThread = new Map<string, number>();
+  private readonly recentEventsByThread = new Map<string, AuthoringThreadBroadcastEvent[]>();
+  private readonly activeRunOwnerByThread = new Map<string, string>();
 
   constructor(
     private readonly fga: OpenFgaClient = getAuthoringOpenFgaClient(),
@@ -763,16 +791,39 @@ export class AuthoringSharingService {
     return { owned, sharedWithMe };
   }
 
-  publishThreadEvent(event: AuthoringThreadBroadcastEvent): void {
+  publishThreadEvent(event: AuthoringThreadBroadcastEvent): AuthoringThreadBroadcastEvent {
+    const nextSeq = (this.eventSeqByThread.get(event.threadId) ?? 0) + 1;
+    this.eventSeqByThread.set(event.threadId, nextSeq);
+    const stamped: AuthoringThreadBroadcastEvent = { ...event, seq: nextSeq };
+    const log = this.recentEventsByThread.get(event.threadId) ?? [];
+    log.push(stamped);
+    if (log.length > 200) log.splice(0, log.length - 200);
+    this.recentEventsByThread.set(event.threadId, log);
+
     const listeners = this.threadEventListeners.get(event.threadId);
-    if (!listeners) return;
+    if (!listeners) return stamped;
     for (const listener of listeners) {
       try {
-        listener(event);
+        listener(stamped);
       } catch {
         // Isolate subscriber errors
       }
     }
+    return stamped;
+  }
+
+  getThreadEventsSince(threadId: string, afterSeq: number): AuthoringThreadBroadcastEvent[] {
+    const log = this.recentEventsByThread.get(threadId) ?? [];
+    return log.filter((e) => (e.seq ?? 0) > afterSeq);
+  }
+
+  setActiveRunOwner(threadId: string, ownerSub: string | null): void {
+    if (ownerSub) this.activeRunOwnerByThread.set(threadId, ownerSub);
+    else this.activeRunOwnerByThread.delete(threadId);
+  }
+
+  getActiveRunOwner(threadId: string): string | null {
+    return this.activeRunOwnerByThread.get(threadId) ?? null;
   }
 
   subscribeThreadEvents(

@@ -510,6 +510,43 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           if (!Array.isArray(messages) || messages.length === 0) {
             throw new Error("BAD_REQUEST: messagesJson must be a non-empty array.");
           }
+          const profile = sharing.getProfile(auth.userSub, "EDITOR");
+          if (input.threadId) {
+            const tid = String(input.threadId);
+            const active = await getActiveId(tid);
+            if (active) {
+              const last = messages[messages.length - 1] as {
+                parts?: Array<{ type?: string; text?: string }>;
+                content?: string;
+              };
+              const text =
+                last?.parts
+                  ?.filter((p) => p?.type === "text" && typeof p.text === "string")
+                  .map((p) => p.text)
+                  .join("\n")
+                  .trim() ||
+                (typeof last?.content === "string" ? last.content.trim() : "");
+              if (text) {
+                const queue = createQueue(tid, auth.userSub);
+                await queue.add("", {
+                  id: `steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                  mode: "steer",
+                  text,
+                  authorSub: auth.userSub,
+                  authorDisplayName: profile.displayName,
+                });
+                sharing.publishThreadEvent({
+                  type: "QUEUE_UPDATED",
+                  threadId: tid,
+                  actorSub: auth.userSub,
+                  actorDisplayName: profile.displayName,
+                  messageId: active,
+                  timestamp: new Date().toISOString(),
+                });
+              }
+              return { threadId: tid, messageId: active };
+            }
+          }
           const launched = await launchChatTurn({
             auth,
             projectId: String(input.projectId ?? ""),
@@ -517,7 +554,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
             dimetricView: input.dimetricView === true,
             messages,
           });
-          const profile = sharing.getProfile(auth.userSub, "EDITOR");
+          sharing.setActiveRunOwner(launched.threadId, auth.userSub);
           sharing.publishThreadEvent({
             type: "RUN_STARTED",
             threadId: launched.threadId,
@@ -607,14 +644,29 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           if (access.canView && !access.canEdit) {
             throw new Error("FORBIDDEN: View-only conversants cannot stop runs.");
           }
+          const activeOwner = sharing.getActiveRunOwner(args.threadId);
+          if (activeOwner && activeOwner !== auth.userSub && !access.canManageSharing) {
+            throw new Error("FORBIDDEN: Only the conversation owner or the user who started this run can stop it.");
+          }
           const client = createDataClient(auth);
-          return stopRun(args.threadId, async (active) => {
+          const stopped = await stopRun(args.threadId, async (active) => {
             if (access.canManageSharing) return true;
+            if (activeOwner) return activeOwner === auth.userSub;
             const row = (await client.getThreadMessages(args.threadId)).find(
               (m) => m.id === active
             );
             return row?.authorSub === auth.userSub;
           });
+          if (stopped) {
+            sharing.setActiveRunOwner(args.threadId, null);
+            sharing.publishThreadEvent({
+              type: "RUN_STOPPED",
+              threadId: args.threadId,
+              actorSub: auth.userSub,
+              timestamp: new Date().toISOString(),
+            });
+          }
+          return stopped;
         },
       },
       inviteAuthoringCollaborator: {

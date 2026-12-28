@@ -2301,6 +2301,30 @@ public class AuthoringWorkspaceTests {
 			Thread.sleep(150);
 			assertEquals(prevActor, AuthoringMatchManager.getLastSeat0ActorSubForTesting(sessionId),
 					"Demoted spectator must not be able to execute actions");
+
+			// Scenario 17: Mid-match art/card hot-reload (transplant) seamlessly transfers Spectator (preserving BOTH_HANDS)
+			// and Dual-Controller co-pilot to the new match session without freezing their Unity seats
+			runOnVertx(() -> AuthoringMatchManager.setSharedSeatClientMode(
+					editorB, sessionId, AuthoringMatchManager.SeatClientMode.DUAL_CONTROLLER));
+			var reloadedConn = runOnVertx(() ->
+					AuthoringMatchManager.startSharedAuthoringMatch(ownerA, projectId, "spell_coop_spark", null));
+			String newSessionId = reloadedConn.getSessionId();
+			spectatorFrames.clear();
+			editorActions.clear();
+
+			runOnVertx(() -> AuthoringMatchManager.transferSharedClients(sessionId, newSessionId));
+			assertTrue(AuthoringMatchManager.isSeatActive(editorB, newSessionId, reloadedConn.getGameId()),
+					"Dual-controller co-pilot must be active on transplanted session");
+			assertTrue(AuthoringMatchManager.isSeatActive(spectatorC, newSessionId, reloadedConn.getGameId()),
+					"Spectator must be active on transplanted session");
+			assertEquals(
+					AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS,
+					AuthoringMatchManager.getSpectatorHandVisibility(newSessionId),
+					"Transplanted session must preserve BOTH_HANDS spectator visibility");
+			var transplantedSpecFrame = spectatorFrames.poll(5, TimeUnit.SECONDS);
+			var transplantedEditorReq = editorActions.poll(5, TimeUnit.SECONDS);
+			assertNotNull(transplantedSpecFrame, "Spectator must immediately receive transplanted board state");
+			assertNotNull(transplantedEditorReq, "Dual-controller must immediately receive transplanted action prompt");
 		} finally {
 			runOnVertx(() -> AuthoringMatchManager.detachSharedSeatClient(editorB, sessionId));
 			runOnVertx(() -> AuthoringMatchManager.detachSharedSeatClient(spectatorC, sessionId));
