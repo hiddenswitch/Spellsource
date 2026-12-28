@@ -303,7 +303,7 @@ export class ChatRun {
     if (outcome) this.push({ type: "message-metadata", messageMetadata: { outcome } });
   }
 
-  savedParts(): SavedPart[] { return savedPartsFromChunks(this.chunks); }
+  savedParts(): SavedPart[] { return compactSavedPartsForWire(savedPartsFromChunks(this.chunks)); }
 
   reasoningSummary(): string {
     return this.savedParts()
@@ -439,6 +439,95 @@ async function activeChatInfo(client: Reader, threadId: string, messageId: strin
   };
 }
 
+function compactToolOutputPayload(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  let changed = false;
+  const next: Record<string, unknown> = { ...obj };
+
+  // 1. Historical webglCommands are never re-dispatched for restoredToolIds.
+  if ("webglCommands" in next) {
+    delete next.webglCommands;
+    changed = true;
+  }
+
+  // 2. Strip duplicate base64Data / dataUrl from media items that already have a URL.
+  if (Array.isArray(next.media)) {
+    let mediaChanged = false;
+    const compactedMedia = next.media.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const m = item as Record<string, unknown>;
+      const hasUrl = typeof m.url === "string" && m.url.trim().length > 0;
+      if (hasUrl && ("base64Data" in m || "dataUrl" in m)) {
+        const copy = { ...m };
+        delete copy.base64Data;
+        delete copy.dataUrl;
+        mediaChanged = true;
+        return copy;
+      }
+      return item;
+    });
+    if (mediaChanged) {
+      next.media = compactedMedia;
+      changed = true;
+    }
+  }
+
+  // 3. Prune full-project cardsMap snapshots down to only updatedCardKeys when present.
+  if (
+    Array.isArray(next.updatedCardKeys) &&
+    next.updatedCardKeys.length > 0 &&
+    next.cardsMap &&
+    typeof next.cardsMap === "object" &&
+    !Array.isArray(next.cardsMap)
+  ) {
+    const keep = new Set(next.updatedCardKeys.filter((k): k is string => typeof k === "string"));
+    const fullMap = next.cardsMap as Record<string, unknown>;
+    const fullKeys = Object.keys(fullMap);
+    if (fullKeys.length > keep.size) {
+      const pruned: Record<string, unknown> = {};
+      for (const k of keep) {
+        if (k in fullMap) pruned[k] = fullMap[k];
+      }
+      next.cardsMap = pruned;
+      changed = true;
+    }
+  }
+
+  // 4. Recurse into structuredContent if present.
+  if (next.structuredContent && typeof next.structuredContent === "object" && !Array.isArray(next.structuredContent)) {
+    const compactedStructured = compactToolOutputPayload(next.structuredContent);
+    if (compactedStructured !== next.structuredContent) {
+      next.structuredContent = compactedStructured;
+      changed = true;
+    }
+  }
+
+  return changed ? next : raw;
+}
+
+/**
+ * Strips redundant historical bloat (base64Data duplicated next to a URL, full-project
+ * cardsMap copies for unrelated cards, and already-dispatched webglCommands) from saved
+ * conversation parts so multi-megabyte threads load in milliseconds.
+ */
+export function compactSavedPartsForWire(parts: SavedPart[]): SavedPart[] {
+  if (!Array.isArray(parts) || parts.length === 0) return parts;
+  let anyChanged = false;
+  const out = parts.map((part) => {
+    if (!part || typeof part !== "object") return part;
+    if (part.type === "tool-result" && "output" in part) {
+      const compacted = compactToolOutputPayload(part.output);
+      if (compacted !== part.output) {
+        anyChanged = true;
+        return { ...part, output: compacted };
+      }
+    }
+    return part;
+  });
+  return anyChanged ? out : parts;
+}
+
 /** Saved messages, plus the response a browser should attach to. The caller must have checked access. */
 export async function loadConversation(client: Reader, threadId: string, rows: AuthoringChatMessageRecord[]):
   Promise<{ messages: AuthoringChatMessageRecord[]; active: ActiveChat | null }> {
@@ -461,7 +550,12 @@ export async function loadConversation(client: Reader, threadId: string, rows: A
   if (activeId && !sawActiveRow) {
     active = await activeChatInfo(client, threadId, activeId);
   }
-  return { messages, active };
+  const compactedMessages = messages.map((msg) => {
+    if (!Array.isArray(msg.partsJson) || msg.partsJson.length === 0) return msg;
+    const compactedParts = compactSavedPartsForWire(msg.partsJson as SavedPart[]);
+    return compactedParts === msg.partsJson ? msg : { ...msg, partsJson: compactedParts };
+  });
+  return { messages: compactedMessages, active };
 }
 
 /** Replays a response from its start and follows it to its end, or returns null when it does not exist. */

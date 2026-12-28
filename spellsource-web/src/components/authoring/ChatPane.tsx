@@ -449,8 +449,36 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
 
   useEffect(() => {
     const controller = new AbortController();
-    setHistory(null);
     setFailed(false);
+
+    const parseConv = (conv: { activeMessageId?: string | null; messagesJson: string }): LoadedConversation => {
+      const parsedMessages = JSON.parse(conv.messagesJson) as Parameters<
+        typeof restoreAuthoringMessages
+      >[0];
+      const active = conv.activeMessageId
+        ? { messageId: conv.activeMessageId, finishedToolCallIds: [] }
+        : undefined;
+      return { messages: restoreAuthoringMessages(parsedMessages ?? []), active };
+    };
+
+    // Instant 0ms render from Apollo InMemoryCache when switching back to a visited thread,
+    // while refreshing in the background if the server has newer messages.
+    let cachedSignature: string | null = null;
+    try {
+      const cached = apolloClient.readQuery({
+        query: AuthoringConversationDocument,
+        variables: { threadId: props.threadId },
+      })?.authoringConversation;
+      if (cached) {
+        cachedSignature = `${cached.activeMessageId ?? ""}:${cached.messagesJson.length}`;
+        setHistory(parseConv(cached));
+      } else {
+        setHistory(null);
+      }
+    } catch {
+      setHistory(null);
+    }
+
     (async () => {
       try {
         const result = await apolloClient.query({
@@ -464,19 +492,17 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
         if (!conv) {
           throw new Error("Could not load this conversation.");
         }
-        const parsedMessages = JSON.parse(conv.messagesJson) as Parameters<
-          typeof restoreAuthoringMessages
-        >[0];
-        const active = conv.activeMessageId
-          ? { messageId: conv.activeMessageId, finishedToolCallIds: [] }
-          : undefined;
-        setHistory({ messages: restoreAuthoringMessages(parsedMessages ?? []), active });
+        const nextSignature = `${conv.activeMessageId ?? ""}:${conv.messagesJson.length}`;
+        if (cachedSignature === null || nextSignature !== cachedSignature) {
+          setHistory(parseConv(conv));
+        }
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof Error && err.message.includes("NOT_FOUND")) {
           setHistory({ messages: [] });
           return;
         }
+        if (cachedSignature !== null) return;
         throw err;
       }
     })().catch(() => {

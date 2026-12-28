@@ -25,7 +25,7 @@ import {
   createAuthoringGraphQLWsServer,
 } from "../../server/authoring/graphql-subgraph";
 import { ChatQueue } from "../../server/authoring/chat-queue";
-import { ChatRun } from "../../server/authoring/chat-runs";
+import { ChatRun, compactSavedPartsForWire } from "../../server/authoring/chat-runs";
 import { resetAuthoringModelRegistryForTests } from "../../server/authoring/model-registry";
 import { getSpellsourceMastra } from "../../server/mastra";
 
@@ -481,6 +481,36 @@ describe("Authoring Agent GraphQL Subgraph (HTTP + graphql-ws Subscriptions) & M
       await dispose();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  test("compactSavedPartsForWire strips duplicate base64Data, unrelated cardsMap entries, and historical webglCommands", () => {
+    const compacted = compactSavedPartsForWire([
+      {
+        type: "tool-result",
+        toolCallId: "tc-1",
+        toolName: "patch_project_state",
+        output: {
+          updatedCardKeys: ["card_a"],
+          cardsMap: {
+            card_a: { cardDesc: { name: "Card A" } },
+            card_b: { cardDesc: { name: "Unrelated B" } },
+            card_c: { cardDesc: { name: "Unrelated C" } },
+          },
+          webglCommands: [{ action: "upsert_draft_cards", cards: ["big"] }],
+          media: [
+            { kind: "vfx_preview", url: "/api/authoring/uploads?id=1", base64Data: "A".repeat(100_000) },
+            { kind: "card_render", base64Data: "KEEP_ME_NO_URL" },
+          ],
+        },
+      } as never,
+    ]);
+    const out = (compacted[0] as { output: Record<string, unknown> }).output;
+    expect(out.webglCommands).toBeUndefined();
+    expect(Object.keys(out.cardsMap as Record<string, unknown>)).toEqual(["card_a"]);
+    const media = out.media as Array<Record<string, unknown>>;
+    expect(media[0].url).toBe("/api/authoring/uploads?id=1");
+    expect(media[0].base64Data).toBeUndefined();
+    expect(media[1].base64Data).toBe("KEEP_ME_NO_URL");
   });
 
   test("authoring-agent.schema.graphql stays in exact sync with createAuthoringAgentGraphQLSchema()", () => {
