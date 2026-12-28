@@ -256,5 +256,41 @@ describe("Codex / Mastra Observational-Memory Cache-Boundary Thread Compaction",
         data: { id: "c-1", status: "done", compactedMessages: 6, beforeTokens: 140_000, afterTokens: 20_000 },
       },
     ]);
+
+    // 8. Codex-style whole-thread post-turn compaction (`compactAll: true`) compacts ALL active messages
+    //    through the finished assistant turn, preserves recent user requests, and gives the next user
+    //    turn a clean 1-message active window.
+    let wholeGenCtx: GenerationContextJson = { nextSeriesIndex: 0, badges: {} };
+    const whole = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2, msgA2, msgU3, msgA3],
+      threadId,
+      userSub: "designer-1",
+      generationContext: wholeGenCtx,
+      model: "openai/gpt-4.1-mini",
+      compactAll: true,
+      summarizeFn: mockSummarize,
+      onCheckpointPersisted: async (next) => {
+        wholeGenCtx = next;
+      },
+    });
+    expect(whole.compactedThisTurn).toBe(true);
+    expect(whole.compactedMessageCount).toBe(6);
+    expect(whole.activeMessages).toHaveLength(0);
+    expect(whole.observations).toContain("[Recent User Requests]");
+    expect(whole.observations).toContain("Open minion_brass_owl at 8x.");
+    expect(whole.observations).toContain("Now fill the wings.");
+
+    const nextAfterWhole = await prepareCachePreservingThreadWindow({
+      messages: [msgU1, msgA1, msgU2, msgA2, msgU3, msgA3, msgU4],
+      threadId,
+      userSub: "designer-1",
+      generationContext: wholeGenCtx,
+      model: "openai/gpt-4.1-mini",
+      skipAutoCompact: true,
+      summarizeFn: mockSummarize,
+    });
+    expect(nextAfterWhole.compactedThisTurn).toBe(false);
+    expect(nextAfterWhole.activeMessages).toHaveLength(1);
+    expect(nextAfterWhole.activeMessages[0]?.id).toBe("u4");
   });
 });

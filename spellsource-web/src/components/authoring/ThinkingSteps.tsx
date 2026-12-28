@@ -42,7 +42,7 @@ export function CompactionProgressView({progress}: {progress: CompactionProgress
     ? "Compacting conversation context…"
     : progress.status === "done"
       ? progress.compactedMessages
-        ? `Context compacted (${progress.compactedMessages} earlier messages summarized)`
+        ? `Context compacted (${progress.compactedMessages} ${progress.compactedMessages === 1 ? "message" : "messages"} summarized)`
         : "Context compacted"
       : "Context compaction skipped";
   return (

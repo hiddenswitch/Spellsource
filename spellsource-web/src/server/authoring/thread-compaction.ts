@@ -17,7 +17,8 @@ import { authoringMessageId } from "./message-id";
  */
 export const DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS = 120_000;
 export const DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS = 40_000;
-export const DEFAULT_POST_TURN_RETAINED_TOKENS = 24_000;
+/** Matches OpenAI Codex's `COMPACT_USER_MESSAGE_MAX_TOKENS` (codex-rs/core/src/compact.rs). */
+export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 const ESTIMATED_TOKENS_PER_VISION_IMAGE = 1_500;
 const CHARS_PER_TEXT_TOKEN = 3.8;
 
@@ -272,6 +273,13 @@ export interface PrepareThreadWindowOptions {
   maxActiveTokens?: number;
   targetRetainedTokens?: number;
   forceCompact?: boolean;
+  /**
+   * Codex-style whole-thread post-turn compaction: summarizes the entire active thread (including
+   * the just-finished assistant turn and prior observations) into a single fresh handoff summary +
+   * recent user-only text messages (up to 20k tokens), advancing `compactedUpToMessageId` to the
+   * final message so the next user turn begins with a clean window.
+   */
+  compactAll?: boolean;
   /** When true, only slice from the persisted checkpoint without running compaction on this call. */
   skipAutoCompact?: boolean;
   summarizeFn?: typeof summarizeConversation;
@@ -302,16 +310,42 @@ export interface PreparedThreadWindowResult {
  *   older prefix once via `@mastra/memory`'s `summarizeConversation()`, appends to the thread's
  *   durable `observations` log, and advances `compactedUpToMessageId` monotonically.
  */
+function collectRecentUserTextHistory(messages: UIMessage[], maxTokens: number): string {
+  const selected: string[] = [];
+  let remaining = maxTokens;
+  for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.role !== "user") continue;
+    const text = (msg.parts ?? [])
+      .filter((p): p is { type: "text"; text: string } => p.type === "text" && typeof p.text === "string")
+      .map((p) => p.text.trim())
+      .filter(Boolean)
+      .join("\n");
+    if (!text) continue;
+    const tokens = Math.ceil(text.length / CHARS_PER_TEXT_TOKEN);
+    if (tokens <= remaining) {
+      selected.push(text);
+      remaining -= tokens;
+    } else if (remaining > 64) {
+      selected.push(`…${text.slice(-Math.floor(remaining * CHARS_PER_TEXT_TOKEN))}`);
+      remaining = 0;
+    }
+  }
+  if (selected.length === 0) return "";
+  selected.reverse();
+  return `[Recent User Requests]\n${selected.map((t, idx) => `${idx + 1}. ${t}`).join("\n")}`;
+}
+
 export async function prepareCachePreservingThreadWindow(
   options: PrepareThreadWindowOptions
 ): Promise<PreparedThreadWindowResult> {
   const maxActiveTokens = options.maxActiveTokens ?? DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS;
-  // On overflow recovery (`forceCompact: true`), aggressively compact everything before the final
-  // turn unless an explicit `targetRetainedTokens` was requested, so the retry cannot immediately
-  // overflow again on the same bloated recent messages.
+  const compactAll = Boolean(options.compactAll);
+  // On overflow recovery (`forceCompact: true`) or whole-thread compaction (`compactAll: true`),
+  // compact all older history cleanly instead of retaining bloated recent assistant/tool turns.
   const targetRetainedTokens =
     options.targetRetainedTokens ??
-    (options.forceCompact
+    (options.forceCompact || compactAll
       ? 0
       : Math.min(DEFAULT_COMPACTION_TARGET_RETAINED_TOKENS, Math.floor(maxActiveTokens * 0.3)));
 
@@ -321,7 +355,7 @@ export async function prepareCachePreservingThreadWindow(
     const foundIdx = options.messages.findIndex((m) =>
       matchesCheckpointBoundary(m, options.threadId, existingCheckpoint.compactedUpToMessageId)
     );
-    if (foundIdx >= 0 && foundIdx < options.messages.length - 1) {
+    if (foundIdx >= 0) {
       startIdx = foundIdx + 1;
     }
   }
@@ -330,7 +364,7 @@ export async function prepareCachePreservingThreadWindow(
   const perMsgTokens = activeSlice.map(estimateUIMessageTokens);
   const totalActiveTokens = perMsgTokens.reduce((a, b) => a + b, 0);
 
-  if (options.skipAutoCompact || (!options.forceCompact && totalActiveTokens <= maxActiveTokens)) {
+  if (options.skipAutoCompact || (!options.forceCompact && !compactAll && totalActiveTokens <= maxActiveTokens)) {
     return {
       activeMessages: activeSlice,
       observations: existingCheckpoint?.observations || undefined,
@@ -341,8 +375,7 @@ export async function prepareCachePreservingThreadWindow(
     };
   }
 
-  // Need at least 2 messages in `activeSlice` so we can compact >= 1 older message while retaining the latest turn!
-  if (activeSlice.length < 2) {
+  if (compactAll && activeSlice.length === 0) {
     return {
       activeMessages: activeSlice,
       observations: existingCheckpoint?.observations || undefined,
@@ -353,36 +386,74 @@ export async function prepareCachePreservingThreadWindow(
     };
   }
 
-  // Walk backwards from the end of `activeSlice`, always retaining at least the final message,
-  // and snapping `splitIdx` to a `role === "user"` turn boundary so user->assistant/tool pairs stay intact.
-  let retainedTokens = perMsgTokens[activeSlice.length - 1] ?? 0;
-  let splitIdx = activeSlice.length - 1;
-  for (let i = activeSlice.length - 2; i >= 1; i--) {
-    const nextTotal = retainedTokens + (perMsgTokens[i] ?? 0);
-    if (nextTotal > targetRetainedTokens) {
-      break;
+  // Non-compactAll mode needs >= 2 messages so we retain at least the current incoming user turn.
+  if (!compactAll && activeSlice.length < 2) {
+    return {
+      activeMessages: activeSlice,
+      observations: existingCheckpoint?.observations || undefined,
+      checkpoint: existingCheckpoint,
+      compactedThisTurn: false,
+      compactedMessageCount: 0,
+      estimatedActiveTokens: totalActiveTokens,
+    };
+  }
+
+  let toCompact: UIMessage[];
+  let retained: UIMessage[];
+  if (compactAll) {
+    // Codex-style whole-thread compaction: summarize every active message up through the completed turn.
+    toCompact = activeSlice;
+    retained = [];
+  } else {
+    // Walk backwards from the end of `activeSlice`, always retaining at least the final message,
+    // and snapping `splitIdx` to a `role === "user"` turn boundary so user->assistant/tool pairs stay intact.
+    let retainedTokens = perMsgTokens[activeSlice.length - 1] ?? 0;
+    let splitIdx = activeSlice.length - 1;
+    for (let i = activeSlice.length - 2; i >= 1; i--) {
+      const nextTotal = retainedTokens + (perMsgTokens[i] ?? 0);
+      if (nextTotal > targetRetainedTokens) {
+        break;
+      }
+      retainedTokens = nextTotal;
+      splitIdx = i;
     }
-    retainedTokens = nextTotal;
-    splitIdx = i;
-  }
-  // Advance `splitIdx` forward to the nearest `user` turn start if we landed on an `assistant` message
-  while (splitIdx < activeSlice.length - 1 && activeSlice[splitIdx]?.role !== "user") {
-    retainedTokens -= perMsgTokens[splitIdx] ?? 0;
-    splitIdx++;
-  }
-  if (splitIdx <= 0) {
-    splitIdx = 1;
+    while (splitIdx < activeSlice.length - 1 && activeSlice[splitIdx]?.role !== "user") {
+      retainedTokens -= perMsgTokens[splitIdx] ?? 0;
+      splitIdx++;
+    }
+    if (splitIdx <= 0) {
+      splitIdx = 1;
+    }
+    toCompact = activeSlice.slice(0, splitIdx);
+    retained = activeSlice.slice(splitIdx);
   }
 
-  const toCompact = activeSlice.slice(0, splitIdx);
-  const retained = activeSlice.slice(splitIdx);
   const boundaryMessage = toCompact[toCompact.length - 1]!;
   const summarize = options.summarizeFn ?? summarizeConversation;
 
+  // Include prior compacted observations as the first observer message so the summarizer produces
+  // ONE unified, fresh Codex-style handoff summary for the whole thread instead of endlessly appending.
+  const observerInput: UIMessage[] = existingCheckpoint?.observations
+    ? [
+        {
+          id: "prior-observations",
+          role: "user",
+          parts: [
+            {
+              type: "text",
+              text: `[Prior Thread Summary]\n${existingCheckpoint.observations}`,
+            },
+          ],
+        },
+        ...toCompact,
+      ]
+    : toCompact;
+
   let newObservationBlock = "";
   let summarizerUsage: { inputTokens?: number; outputTokens?: number } | undefined;
+  let unifiedSummary = false;
   try {
-    const dbMessages = toObserverMastraDbMessages(toCompact, options.threadId, options.userSub);
+    const dbMessages = toObserverMastraDbMessages(observerInput, options.threadId, options.userSub);
     const result = await generateValidated(async correction => {
       const output = await summarize({
         model: options.model,
@@ -396,6 +467,7 @@ export async function prepareCachePreservingThreadWindow(
       return output;
     }, options.abortSignal);
     newObservationBlock = result.summary.trim();
+    unifiedSummary = true;
     summarizerUsage = result.usage
       ? {
           inputTokens: result.usage.inputTokens,
@@ -407,9 +479,20 @@ export async function prepareCachePreservingThreadWindow(
     newObservationBlock = buildDeterministicFallbackSummary(toCompact);
   }
 
-  const combinedObservations = existingCheckpoint?.observations
-    ? `${existingCheckpoint.observations}\n\n${newObservationBlock}`
-    : newObservationBlock;
+  const recentUserHistory = collectRecentUserTextHistory(
+    compactAll ? options.messages : options.messages.slice(0, startIdx + toCompact.length),
+    COMPACT_USER_MESSAGE_MAX_TOKENS
+  );
+
+  const summaryBody = unifiedSummary
+    ? newObservationBlock
+    : existingCheckpoint?.observations
+      ? `${existingCheckpoint.observations}\n\n${newObservationBlock}`
+      : newObservationBlock;
+
+  const combinedObservations = recentUserHistory
+    ? `${summaryBody}\n\n${recentUserHistory}`
+    : summaryBody;
 
   // Bound accumulated observations if a thread compacts dozens of times over days
   const boundedObservations =

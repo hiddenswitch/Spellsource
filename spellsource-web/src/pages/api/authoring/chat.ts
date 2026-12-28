@@ -3,7 +3,6 @@ import {expandFollowUps, userMessage, type FollowUp} from "../../../lib/authorin
 import {restoreAuthoringMessages} from "../../../lib/authoring-chat-history";
 import {
   DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS,
-  DEFAULT_POST_TURN_RETAINED_TOKENS,
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
@@ -470,7 +469,7 @@ export default async function authoringChatHandler(
                 skipAutoCompact: true,
               });
               const activeTokens = Math.max(turnPrompt, preview.estimatedActiveTokens);
-              if (activeTokens >= DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS && preview.activeMessages.length >= 2) {
+              if (activeTokens >= DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS && preview.activeMessages.length >= 1) {
                 const compactionId = `compact-${assistantMessageId}`;
                 response.append({
                   type: "data-compaction",
@@ -484,8 +483,7 @@ export default async function authoringChatHandler(
                     userSub,
                     generationContext: headState.getGenerationContext(),
                     model: model as unknown as Parameters<typeof prepareCachePreservingThreadWindow>[0]["model"],
-                    forceCompact: true,
-                    targetRetainedTokens: DEFAULT_POST_TURN_RETAINED_TOKENS,
+                    compactAll: true,
                     onCheckpointPersisted: persistCompaction,
                     abortSignal: response.signal,
                   });
