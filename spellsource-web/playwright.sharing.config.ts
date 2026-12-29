@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./src-dev/e2e",
-  testMatch: ["sharing-multiuser.spec.ts"],
+  testMatch: ["sharing-multiuser.spec.ts", "unity-nav-automation.spec.ts"],
   timeout: 120_000,
   retries: 0,
   workers: 1,

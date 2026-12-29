@@ -16,6 +16,11 @@ export type UnityBridgeAction =
   | "get_session_token"
   | "submit_game_action"
   | "submit_mulligan"
+  | "nav_snapshot"
+  | "nav_focus"
+  | "nav_move"
+  | "nav_submit"
+  | "nav_cancel"
   | "render_scene_dom"
   | "clear_scene_dom"
   | "step_scene_dom"
@@ -309,6 +314,44 @@ interface WindowMultiplexerState {
   dispatcher?: RawBridgeEventListener;
 }
 
+export type UnityNavDirection = "left" | "right" | "up" | "down";
+
+export interface UnityNavItemSnapshot {
+  navId: string;
+  zoneKind: string;
+  entityId: number;
+  label: string;
+  isGameplayAction: boolean;
+  interactable: boolean;
+  selected: boolean;
+}
+
+export interface UnityNavSnapshotResult {
+  ok: boolean;
+  mode: string;
+  spectatorMode: boolean;
+  focusedNavId: string;
+  focusedObjectName: string;
+  activeScopeTargets: string[];
+  navigables: UnityNavItemSnapshot[];
+}
+
+export interface UnityNavActionResult {
+  ok: boolean;
+  reason: string;
+  mode: string;
+  focusedNavId: string;
+  focusedObjectName: string;
+}
+
+export interface UnityNavAutomationClient {
+  snapshot: () => UnityNavSnapshotResult | null;
+  focus: (navId: string) => UnityNavActionResult | null;
+  move: (direction: UnityNavDirection) => UnityNavActionResult | null;
+  submit: () => UnityNavActionResult | null;
+  cancel: () => UnityNavActionResult | null;
+}
+
 declare global {
   interface Window {
     __spellsourceUnityInstance?: SpellsourceUnityInstance;
@@ -317,6 +360,7 @@ declare global {
     __spellsourceUnitySessionAuth?: UnitySessionAuthSnapshot;
     __spellsourceInspectUnityGameState?: () => UnityInternalGameState | null;
     __spellsourceInspectUnitySessionAuth?: () => UnitySessionAuthSnapshot | null;
+    __spellsourceNav?: UnityNavAutomationClient;
     onUnityWebComponentBridgeEvent?: RawBridgeEventListener;
     __spellsourceUnityBridgeMux?: WindowMultiplexerState;
   }
@@ -630,6 +674,13 @@ export class UnityBridgeController {
     }, win);
     win.__spellsourceInspectUnityGameState = () => this.inspectUnityGameState(win);
     win.__spellsourceInspectUnitySessionAuth = () => this.inspectUnitySessionAuth(win);
+    win.__spellsourceNav = {
+      snapshot: () => this.navSnapshot(win),
+      focus: (navId: string) => this.navFocus(navId, win),
+      move: (direction: UnityNavDirection) => this.navMove(direction, win),
+      submit: () => this.navSubmit(win),
+      cancel: () => this.navCancel(win),
+    };
 
     const onCustomCommand = (ev: Event) => {
       const detail = (ev as CustomEvent<unknown>).detail;
@@ -872,6 +923,57 @@ export class UnityBridgeController {
 
   public getQueuedCommands(): NormalizedUnityBridgeCommand[] {
     return this.queue.map((cmd) => ({ ...cmd }));
+  }
+
+  private executeNavCommand<T>(
+    payload: Record<string, unknown>,
+    targetWindow?: Window
+  ): T | null {
+    const win = targetWindow ?? (typeof window !== "undefined" ? window : undefined);
+    const target = this.resolveSendTarget() ?? win?.__spellsourceUnityInstance ?? null;
+    if (!target || typeof target.SendMessage !== "function") {
+      return null;
+    }
+    try {
+      target.SendMessage(
+        "UnityWebComponentBridge",
+        "ExecuteBridgeCommandJson",
+        JSON.stringify(payload)
+      );
+      this.dispatchedCount += 1;
+    } catch {
+      return null;
+    }
+    const raw = win?.__lastUnityWebComponentBridgeEvent;
+    if (!raw) return null;
+    if (typeof raw === "string") {
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return null;
+      }
+    }
+    return raw as T;
+  }
+
+  public navSnapshot(targetWindow?: Window): UnityNavSnapshotResult | null {
+    return this.executeNavCommand<UnityNavSnapshotResult>({ action: "nav_snapshot" }, targetWindow);
+  }
+
+  public navFocus(navId: string, targetWindow?: Window): UnityNavActionResult | null {
+    return this.executeNavCommand<UnityNavActionResult>({ action: "nav_focus", navId }, targetWindow);
+  }
+
+  public navMove(direction: UnityNavDirection, targetWindow?: Window): UnityNavActionResult | null {
+    return this.executeNavCommand<UnityNavActionResult>({ action: "nav_move", direction }, targetWindow);
+  }
+
+  public navSubmit(targetWindow?: Window): UnityNavActionResult | null {
+    return this.executeNavCommand<UnityNavActionResult>({ action: "nav_submit" }, targetWindow);
+  }
+
+  public navCancel(targetWindow?: Window): UnityNavActionResult | null {
+    return this.executeNavCommand<UnityNavActionResult>({ action: "nav_cancel" }, targetWindow);
   }
 
   public inspectUnityGameState(targetWindow?: Window): UnityInternalGameState | null {
@@ -1426,6 +1528,16 @@ export function getSharedUnityBridgeController(): UnityBridgeController {
   if (!sharedUnityBridgeController) {
     sharedUnityBridgeController = new UnityBridgeController();
   }
+  if (typeof window !== "undefined" && !window.__spellsourceNav) {
+    const ctrl = sharedUnityBridgeController;
+    window.__spellsourceNav = {
+      snapshot: () => ctrl.navSnapshot(window),
+      focus: (navId: string) => ctrl.navFocus(navId, window),
+      move: (direction: UnityNavDirection) => ctrl.navMove(direction, window),
+      submit: () => ctrl.navSubmit(window),
+      cancel: () => ctrl.navCancel(window),
+    };
+  }
   return sharedUnityBridgeController;
 }
 
@@ -1455,4 +1567,8 @@ export function inspectUnityGameState(targetWindow?: Window): UnityInternalGameS
 
 export function inspectUnitySessionAuth(targetWindow?: Window): UnitySessionAuthSnapshot | null {
   return getSharedUnityBridgeController().inspectUnitySessionAuth(targetWindow);
+}
+
+if (typeof window !== "undefined") {
+  getSharedUnityBridgeController();
 }

@@ -82,7 +82,8 @@ export const authoringAgentWsUrl = (
         .replace(/\/(?:api\/)?graphql\/?$/, "/subscriptions")
     : "")
 ).trim();
-export const authoringAgentRequired = process.env.AUTHORING_AGENT_REQUIRED === "true";
+export const authoringAgentRequired =
+  process.env.AUTHORING_AGENT_REQUIRED !== "false" && Boolean(authoringAgentGraphqlUrl);
 
 export const schemaRetryAttempts = parseInt(
   process.env.SPELLSOURCE_SCHEMA_RETRY_ATTEMPTS || "60"

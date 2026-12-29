@@ -591,7 +591,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
           });
           return;
         }
-        if (cachedSignature !== null || attempt > 0) return;
+        if (cachedSignature !== null) return;
         throw err;
       }
     })().catch(() => {

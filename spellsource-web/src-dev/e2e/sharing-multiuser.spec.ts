@@ -677,4 +677,133 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       }
     }
   });
+
+  test("Historical conversation deep-link (?threadId=...) load, degraded GraphQL schema retry recovery, and follow-up interaction", async ({
+    browser,
+  }) => {
+    const projectId = "e64728eb-bf80-4ef9-aee2-b70f483dcd9b";
+    const threadId = "6842ba7b-ced4-4a9c-b51d-6524496657f5";
+    const title = "Historical Spider-Man vs Goblin";
+    const initialMessages = [
+      {
+        id: "hist-1",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "user",
+        partsJson: [{ type: "text", text: "Build two balanced classes with custom art and VFX." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 3_600_000).toISOString(),
+      },
+      {
+        id: "hist-2",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "assistant",
+        partsJson: [
+          { type: "reasoning", text: "Checking existing card definitions and sprite sheets." },
+          {
+            type: "text",
+            text: "Historical design summary: both classes are synced and ready for your next revision.",
+          },
+        ],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 3_500_000).toISOString(),
+      },
+    ];
+
+    await backendPost("/__test/reset", { projectId, threadId, title, initialMessages });
+
+    const contexts: BrowserContext[] = [];
+    try {
+      // Simulate the exact production failure mode: spellsource-graphql temporarily missing
+      // the stitched `authoringConversation` field for the first 2 attempts (initial load + first Retry),
+      // verifying ChatPane stays recoverable on repeated Retry clicks instead of getting stuck on "Loading conversation…"
+      let failRemaining = 2;
+      const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+      contexts.push(context);
+      const page = await context.newPage();
+
+      await page.route("**/api/auth/session", (route) =>
+        route.fulfill({
+          json: {
+            user: { name: USERS.alice.displayName, email: "alice@spellsource.test" },
+            token: { sub: USERS.alice.sub, accessToken: USERS.alice.token },
+            expires: "2099-01-01T00:00:00.000Z",
+          },
+        }),
+      );
+      await page.route("**/api/authoring/projects*", (route) =>
+        route.fulfill({
+          json: {
+            project: { id: projectId, title, ownerSub: USERS.alice.sub, activeThreadId: threadId },
+            threads: [{ id: threadId, projectId, projectTitle: title, title, isArchived: false }],
+          },
+        }),
+      );
+      await page.route("**/api/authoring/pending-changes*", (route) =>
+        route.fulfill({ json: { changes: [] } }),
+      );
+      await page.route("**/graphql", async (route) => {
+        const postData = route.request().postData() ?? "";
+        if (postData.includes("authoringConversation") && failRemaining > 0) {
+          failRemaining -= 1;
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              errors: [
+                {
+                  message: 'Cannot query field "authoringConversation" on type "Query".',
+                },
+              ],
+            }),
+          });
+        }
+        return route.continue();
+      });
+
+      await page.goto(`/authoring/${projectId}?threadId=${threadId}`);
+
+      // Attempt 0 fails -> alert + Retry button appear
+      await expect(page.getByText(/Could not load this conversation/i)).toBeVisible({ timeout: 25_000 });
+
+      // Attempt 1 (first Retry) ALSO fails -> must STILL show Retry (not stuck on Loading!)
+      await page.getByRole("button", { name: /^Retry$/i }).click();
+      await expect(page.getByText(/Could not load this conversation/i)).toBeVisible({ timeout: 15_000 });
+
+      // Attempt 2 (second Retry) succeeds -> historical messages render!
+      await page.getByRole("button", { name: /^Retry$/i }).click();
+      await expect(
+        page.getByText("Historical design summary: both classes are synced and ready for your next revision."),
+      ).toBeVisible({ timeout: 25_000 });
+
+      // Interact with the loaded historical conversation: send a follow-up and verify reply streams
+      const composer = page.getByRole("textbox", { name: "Message", exact: true });
+      await expect(composer).toBeVisible({ timeout: 15_000 });
+      await composer.fill("Tune Spider-Man cost from 4 to 3.");
+      await composer.press("Enter");
+      await expect.poll(async () => (await backendStatus()).runCount, { timeout: 15_000 }).toBe(1);
+      await backendPost("/__test/say", {
+        chunks: [
+          { type: "text-start", id: "hist-reply-1" },
+          {
+            type: "text-delta",
+            id: "hist-reply-1",
+            delta: "Applied your follow-up edit to the historical conversation cleanly.",
+          },
+          { type: "text-end", id: "hist-reply-1" },
+        ],
+      });
+      await backendPost("/__test/end-turn");
+      await expect(
+        page.getByText("Applied your follow-up edit to the historical conversation cleanly."),
+      ).toBeVisible({ timeout: 25_000 });
+    } finally {
+      for (const ctx of contexts) {
+        await ctx.close();
+      }
+    }
+  });
 });
