@@ -2334,6 +2334,132 @@ public class AuthoringWorkspaceTests {
 		}
 	}
 
+	@Test
+	void testOpenFgaUnifiedMatchSessionAuthorizationAndHttpParity() throws Exception {
+		AuthoringMatchManager.clearInMemoryStateForTesting();
+		var fga = com.hiddenswitch.framework.impl.OpenFgaClient.inMemory();
+
+		// 1. Verify Java HTTP OpenFgaClient wire contract against a local OpenFGA HTTP server
+		HttpServer mockFga = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		mockFga.createContext("/", exchange -> {
+			String bodyStr = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+			JsonObject body = bodyStr.isBlank() ? new JsonObject() : new JsonObject(bodyStr);
+			String path = exchange.getRequestURI().getPath();
+			JsonObject resp = new JsonObject();
+			if (path.endsWith("/write")) {
+				List<com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey> writes = new ArrayList<>();
+				List<com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey> deletes = new ArrayList<>();
+				if (body.containsKey("writes")) {
+					for (Object o : body.getJsonObject("writes").getJsonArray("tuple_keys")) {
+						JsonObject j = (JsonObject) o;
+						writes.add(new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+								j.getString("user"), j.getString("relation"), j.getString("object")));
+					}
+				}
+				if (body.containsKey("deletes")) {
+					for (Object o : body.getJsonObject("deletes").getJsonArray("tuple_keys")) {
+						JsonObject j = (JsonObject) o;
+						deletes.add(new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+								j.getString("user"), j.getString("relation"), j.getString("object")));
+					}
+				}
+				fga.writeTuples(writes, deletes);
+			} else if (path.endsWith("/check")) {
+				JsonObject tk = body.getJsonObject("tuple_key");
+				boolean allowed = fga.check(new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+						tk.getString("user"), tk.getString("relation"), tk.getString("object")));
+				resp.put("allowed", allowed);
+			}
+			byte[] out = resp.encode().getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().add("Content-Type", "application/json");
+			exchange.sendResponseHeaders(200, out.length);
+			try (var os = exchange.getResponseBody()) { os.write(out); }
+			exchange.close();
+		});
+		mockFga.start();
+
+		try {
+			var httpFga = com.hiddenswitch.framework.impl.OpenFgaClient.http(
+					"http://127.0.0.1:" + mockFga.getAddress().getPort(), "store-test-1", "model-test-1");
+			AuthoringMatchManager.setOpenFgaClientForTesting(httpFga);
+
+			String ownerA = "fga-owner-a";
+			String editorB = "fga-editor-b";
+			String viewerC = "fga-viewer-c";
+			String strangerD = "fga-stranger-d";
+			String projectId = "proj-fga-" + UUID.randomUUID();
+			String threadId = "thread-fga-" + UUID.randomUUID();
+			var spell = buildDamageSpellCard("spell_fga_bolt", "FGA Bolt", 1, 2);
+			AuthoringMatchManager.registerRevisionForTesting(
+					projectId, "rev-fga-1", ownerA, Map.of("spell_fga_bolt", spell), null, true);
+			AuthoringMatchManager.setProjectSharedForTesting(projectId, true);
+
+			var conn = runOnVertx(() ->
+					AuthoringMatchManager.startSharedAuthoringMatch(ownerA, projectId, "spell_fga_bolt", null));
+			String sessionId = conn.getSessionId();
+
+			// Wire unified OpenFGA v2 tuples: project -> thread -> match_session
+			httpFga.writeTuples(List.of(
+					new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+							com.hiddenswitch.framework.impl.OpenFgaClient.user(ownerA), "owner",
+							com.hiddenswitch.framework.impl.OpenFgaClient.project(projectId)),
+					new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+							com.hiddenswitch.framework.impl.OpenFgaClient.project(projectId), "project",
+							com.hiddenswitch.framework.impl.OpenFgaClient.thread(threadId)),
+					new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+							com.hiddenswitch.framework.impl.OpenFgaClient.project(projectId), "project",
+							com.hiddenswitch.framework.impl.OpenFgaClient.matchSession(sessionId)),
+					new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+							com.hiddenswitch.framework.impl.OpenFgaClient.thread(threadId), "thread",
+							com.hiddenswitch.framework.impl.OpenFgaClient.matchSession(sessionId)),
+					new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+							com.hiddenswitch.framework.impl.OpenFgaClient.user(editorB), "editor",
+							com.hiddenswitch.framework.impl.OpenFgaClient.thread(threadId)),
+					new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+							com.hiddenswitch.framework.impl.OpenFgaClient.user(viewerC), "viewer",
+							com.hiddenswitch.framework.impl.OpenFgaClient.thread(threadId))
+			), List.of());
+
+			// Stranger D is rejected for both SPECTATOR and DUAL_CONTROLLER by OpenFGA
+			ExecutionErrorGuard.expectFailure(
+					() -> runOnVertx(() -> AuthoringMatchManager.attachSharedSeatClient(
+							strangerD, sessionId, AuthoringMatchManager.SeatClientMode.SPECTATOR)),
+					"forbidden");
+			ExecutionErrorGuard.expectFailure(
+					() -> runOnVertx(() -> AuthoringMatchManager.attachSharedSeatClient(
+							strangerD, sessionId, AuthoringMatchManager.SeatClientMode.DUAL_CONTROLLER)),
+					"forbidden");
+
+			// Viewer C can attach as SPECTATOR, CANNOT attach as DUAL_CONTROLLER
+			runOnVertx(() -> AuthoringMatchManager.attachSharedSeatClient(
+					viewerC, sessionId, AuthoringMatchManager.SeatClientMode.SPECTATOR));
+			ExecutionErrorGuard.expectFailure(
+					() -> runOnVertx(() -> AuthoringMatchManager.attachSharedSeatClient(
+							viewerC, sessionId, AuthoringMatchManager.SeatClientMode.DUAL_CONTROLLER)),
+					"forbidden");
+
+			// Editor B automatically inherits can_control_seat0 from thread:editor and attaches as DUAL_CONTROLLER
+			runOnVertx(() -> AuthoringMatchManager.attachSharedSeatClient(
+					editorB, sessionId, AuthoringMatchManager.SeatClientMode.DUAL_CONTROLLER));
+
+			// Switching to BOTH_HANDS writes the unified OpenFGA tuple so Carol gets can_view_both_hands=true
+			assertFalse(httpFga.check(new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+					com.hiddenswitch.framework.impl.OpenFgaClient.user(viewerC), "can_view_both_hands",
+					com.hiddenswitch.framework.impl.OpenFgaClient.matchSession(sessionId))));
+			runOnVertx(() -> AuthoringMatchManager.setSpectatorHandVisibility(
+					ownerA, sessionId, AuthoringMatchManager.SpectatorHandVisibility.BOTH_HANDS));
+			assertTrue(httpFga.check(new com.hiddenswitch.framework.impl.OpenFgaClient.TupleKey(
+					com.hiddenswitch.framework.impl.OpenFgaClient.user(viewerC), "can_view_both_hands",
+					com.hiddenswitch.framework.impl.OpenFgaClient.matchSession(sessionId))));
+
+			runOnVertx(() -> AuthoringMatchManager.detachSharedSeatClient(editorB, sessionId));
+			runOnVertx(() -> AuthoringMatchManager.detachSharedSeatClient(viewerC, sessionId));
+		} finally {
+			AuthoringMatchManager.setOpenFgaClientForTesting(null);
+			mockFga.stop(0);
+		}
+	}
+
 	private static String evalSubjectAsAuthoringApp(Connection conn, String jwt, String legacyUserId) throws SQLException {
 		conn.rollback();
 		try (Statement st = conn.createStatement()) {

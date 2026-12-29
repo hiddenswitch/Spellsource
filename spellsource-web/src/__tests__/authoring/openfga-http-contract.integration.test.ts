@@ -109,9 +109,10 @@ describe("HttpOpenFgaClient HTTP wire contract and AUTHORING_FGA_DSL parity", ()
     expect(AUTHORING_FGA_DSL).toContain("type project");
     expect(AUTHORING_FGA_DSL).toContain("type thread");
     expect(AUTHORING_FGA_DSL).toContain("type artifact");
+    expect(AUTHORING_FGA_DSL).toContain("type match_session");
     expect(AUTHORING_FGA_DSL).toContain("define can_delete_any_message: owner");
-    expect(AUTHORING_FGA_DSL).toContain("define viewer: [user, user:*] or editor or viewer from project");
-    expect(AUTHORING_FGA_DSL).toContain("define viewer: [user, user:*] or owner or viewer from project or viewer from thread");
+    expect(AUTHORING_FGA_DSL).toContain("or editor or viewer from project");
+    expect(AUTHORING_FGA_DSL).toContain("or owner or viewer from project or viewer from thread");
   });
 
   it("matches InMemoryOpenFgaClient across writes, inheritance, wildcards, deletes, listObjects, and read", async () => {

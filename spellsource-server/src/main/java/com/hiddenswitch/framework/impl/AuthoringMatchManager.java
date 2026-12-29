@@ -66,6 +66,21 @@ public final class AuthoringMatchManager {
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_ID = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_GAME_ID = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, WebglSeat> WEBGL_SEATS = new ConcurrentHashMap<>();
+	private static volatile @Nullable OpenFgaClient OPEN_FGA_CLIENT = initOpenFgaClientFromEnv();
+
+	private static @Nullable OpenFgaClient initOpenFgaClientFromEnv() {
+		String apiUrl = System.getenv("OPENFGA_API_URL");
+		String storeId = System.getenv("OPENFGA_STORE_ID");
+		String modelId = System.getenv("OPENFGA_MODEL_ID");
+		if (apiUrl != null && !apiUrl.isBlank() && storeId != null && !storeId.isBlank()) {
+			return OpenFgaClient.http(apiUrl, storeId, modelId);
+		}
+		return null;
+	}
+
+	public static void setOpenFgaClientForTesting(@Nullable OpenFgaClient client) {
+		OPEN_FGA_CLIENT = client;
+	}
 	private static final ConcurrentHashMap<String, LiveAuthoringSession> SESSIONS_BY_OWNER = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredSnapshot> SNAPSHOTS_CACHE = new ConcurrentHashMap<>();
 	private static final ConcurrentHashMap<String, StoredRevision> IN_MEMORY_REVISIONS = new ConcurrentHashMap<>();
@@ -2535,6 +2550,13 @@ public final class AuthoringMatchManager {
 		if (session.vertx == null) {
 			return Future.failedFuture("Workshop transport is unavailable.");
 		}
+		var fga = OPEN_FGA_CLIENT;
+		if (fga != null && !user.equals(session.ownerSub)) {
+			String requiredRelation = mode == SeatClientMode.DUAL_CONTROLLER ? "can_control_seat0" : "can_spectate";
+			if (!fga.check(new OpenFgaClient.TupleKey(OpenFgaClient.user(user), requiredRelation, OpenFgaClient.matchSession(sessionId)))) {
+				return Future.failedFuture("FORBIDDEN: OpenFGA denied " + requiredRelation + " on match_session:" + sessionId);
+			}
+		}
 		return requireAvailableWorkshopTransport(user).compose(ignored -> {
 			synchronized (WEBGL_SEATS) {
 				if (session.closed.get() || session.concessionRequested || session.gameLoopFinished.isDone()) {
@@ -2609,10 +2631,21 @@ public final class AuthoringMatchManager {
 		if (session == null || session.closed.get()) {
 			return Future.failedFuture("Saved match has ended.");
 		}
-		if (!actorSub.equals(session.ownerSub)) {
+		var fga = OPEN_FGA_CLIENT;
+		boolean canManage = actorSub.equals(session.ownerSub)
+				|| (fga != null && fga.check(new OpenFgaClient.TupleKey(OpenFgaClient.user(actorSub), "can_manage_match", OpenFgaClient.matchSession(sessionId))));
+		if (!canManage) {
 			return Future.failedFuture("FORBIDDEN: Only the match owner can change spectator hand visibility.");
 		}
 		session.spectatorHandVisibility = visibility;
+		if (fga != null) {
+			var tuple = new OpenFgaClient.TupleKey(OpenFgaClient.user("*"), "both_hands_viewer", OpenFgaClient.matchSession(sessionId));
+			if (visibility == SpectatorHandVisibility.BOTH_HANDS) {
+				fga.writeTuples(List.of(tuple), List.of());
+			} else {
+				fga.writeTuples(List.of(), List.of(tuple));
+			}
+		}
 		session.withSnapshotContext(() -> {
 			session.messages.onUpdate(session.context.getGameStateCopy());
 			return null;

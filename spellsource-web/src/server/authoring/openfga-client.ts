@@ -7,22 +7,45 @@
  * evaluates the exact same relationship graph in memory with identical semantics.
  */
 
-export type FgaObjectType = "project" | "thread" | "artifact";
+export type FgaObjectType = "project" | "thread" | "artifact" | "match_session";
 export type FgaRelation =
   | "project"
   | "thread"
   | "owner"
   | "editor"
   | "viewer"
+  | "dual_controller"
+  | "opponent"
+  | "spectator"
+  | "both_hands_viewer"
   | "can_view"
   | "can_edit"
+  | "can_fork"
+  | "can_steer"
+  | "can_stop_any_run"
+  | "can_download"
   | "can_manage_sharing"
-  | "can_delete_any_message";
+  | "can_delete_any_message"
+  | "can_control_seat0"
+  | "can_control_seat1"
+  | "can_spectate"
+  | "can_view_both_hands"
+  | "can_manage_match";
+
+export interface FgaTupleCondition {
+  name: "non_expired" | string;
+  context?: Record<string, unknown>;
+}
 
 export interface FgaTupleKey {
   user: string;
   relation: FgaRelation;
   object: string;
+  condition?: FgaTupleCondition;
+}
+
+export interface FgaCheckOptions {
+  context?: Record<string, unknown>;
 }
 
 export const AUTHORING_FGA_DSL = `model
@@ -37,16 +60,19 @@ type project
     define viewer: [user, user:*] or editor
     define can_view: viewer
     define can_edit: editor
+    define can_fork: viewer
     define can_manage_sharing: owner
 
 type thread
   relations
     define project: [project]
     define owner: [user] or owner from project
-    define editor: [user] or owner or editor from project
-    define viewer: [user, user:*] or editor or viewer from project
+    define editor: [user, user with non_expired] or owner or editor from project
+    define viewer: [user, user:*, user with non_expired, user:* with non_expired] or editor or viewer from project
     define can_view: viewer
     define can_edit: editor
+    define can_steer: editor
+    define can_stop_any_run: owner
     define can_manage_sharing: owner
     define can_delete_any_message: owner
 
@@ -55,9 +81,29 @@ type artifact
     define project: [project]
     define thread: [thread]
     define owner: [user] or owner from project
-    define viewer: [user, user:*] or owner or viewer from project or viewer from thread
+    define viewer: [user, user:*, user:* with non_expired] or owner or viewer from project or viewer from thread
     define can_view: viewer
+    define can_download: viewer
     define can_manage_sharing: owner
+
+type match_session
+  relations
+    define project: [project]
+    define thread: [thread]
+    define owner: [user] or owner from project
+    define dual_controller: [user] or owner or editor from thread
+    define opponent: [user]
+    define spectator: [user, user:*] or viewer from thread or viewer from project
+    define both_hands_viewer: [user, user:*] or owner
+    define can_control_seat0: dual_controller
+    define can_control_seat1: opponent
+    define can_spectate: spectator or dual_controller or opponent
+    define can_view_both_hands: both_hands_viewer
+    define can_manage_match: owner
+
+condition non_expired(current_time: timestamp, expires_at: timestamp) {
+  current_time < expires_at
+}
 `;
 
 export function fgaUser(userSub: string): string {
@@ -76,8 +122,12 @@ export function fgaArtifact(projectId: string, artifactKey: string): string {
   return `artifact:${projectId}/${artifactKey}`;
 }
 
+export function fgaMatchSession(sessionId: string): string {
+  return `match_session:${sessionId}`;
+}
+
 export interface OpenFgaClient {
-  check(tuple: FgaTupleKey): Promise<boolean>;
+  check(tuple: FgaTupleKey, options?: FgaCheckOptions): Promise<boolean>;
   writeTuples(writes: FgaTupleKey[], deletes?: FgaTupleKey[]): Promise<void>;
   listObjects(user: string, relation: FgaRelation, type: FgaObjectType): Promise<string[]>;
   listDirectUsers(object: string, relations?: FgaRelation[]): Promise<FgaTupleKey[]>;
@@ -104,9 +154,34 @@ export class InMemoryOpenFgaClient implements OpenFgaClient {
     }
   }
 
-  private hasDirect(user: string, relation: FgaRelation, object: string, allowWildcard = false): boolean {
-    if (this.tuples.has(`${user}|${relation}|${object}`)) return true;
-    if (allowWildcard && this.tuples.has(`user:*|${relation}|${object}`)) return true;
+  private matchesCondition(tuple: FgaTupleKey | undefined, context?: Record<string, unknown>): boolean {
+    if (!tuple) return false;
+    if (!tuple.condition) return true;
+    if (tuple.condition.name === "non_expired") {
+      const expiresAtRaw = tuple.condition.context?.expires_at;
+      if (typeof expiresAtRaw !== "string") return true;
+      const nowMs =
+        typeof context?.current_time === "string" ? Date.parse(context.current_time) : Date.now();
+      const expMs = Date.parse(expiresAtRaw);
+      if (Number.isNaN(expMs) || Number.isNaN(nowMs)) return false;
+      return nowMs < expMs;
+    }
+    return true;
+  }
+
+  private hasDirect(
+    user: string,
+    relation: FgaRelation,
+    object: string,
+    allowWildcard = false,
+    context?: Record<string, unknown>
+  ): boolean {
+    const exact = this.tuples.get(`${user}|${relation}|${object}`);
+    if (this.matchesCondition(exact, context)) return true;
+    if (allowWildcard) {
+      const wildcard = this.tuples.get(`user:*|${relation}|${object}`);
+      if (this.matchesCondition(wildcard, context)) return true;
+    }
     return false;
   }
 
@@ -120,7 +195,13 @@ export class InMemoryOpenFgaClient implements OpenFgaClient {
     return out;
   }
 
-  private evalCheck(user: string, relation: FgaRelation, object: string, depth = 0): boolean {
+  private evalCheck(
+    user: string,
+    relation: FgaRelation,
+    object: string,
+    depth = 0,
+    context?: Record<string, unknown>
+  ): boolean {
     if (depth > 8) return false;
     const colon = object.indexOf(":");
     if (colon <= 0) return false;
@@ -128,15 +209,18 @@ export class InMemoryOpenFgaClient implements OpenFgaClient {
 
     if (objType === "project") {
       if (relation === "owner" || relation === "can_manage_sharing") {
-        return this.hasDirect(user, "owner", object);
+        return this.hasDirect(user, "owner", object, false, context);
       }
       if (relation === "editor" || relation === "can_edit") {
-        return this.hasDirect(user, "editor", object) || this.evalCheck(user, "owner", object, depth + 1);
-      }
-      if (relation === "viewer" || relation === "can_view") {
         return (
-          this.hasDirect(user, "viewer", object, true) ||
-          this.evalCheck(user, "editor", object, depth + 1)
+          this.hasDirect(user, "editor", object, false, context) ||
+          this.evalCheck(user, "owner", object, depth + 1, context)
+        );
+      }
+      if (relation === "viewer" || relation === "can_view" || relation === "can_fork") {
+        return (
+          this.hasDirect(user, "viewer", object, true, context) ||
+          this.evalCheck(user, "editor", object, depth + 1, context)
         );
       }
       return false;
@@ -144,24 +228,29 @@ export class InMemoryOpenFgaClient implements OpenFgaClient {
 
     if (objType === "thread") {
       const parentProjects = this.parentsOf(object, "project");
-      if (relation === "owner" || relation === "can_manage_sharing" || relation === "can_delete_any_message") {
+      if (
+        relation === "owner" ||
+        relation === "can_manage_sharing" ||
+        relation === "can_delete_any_message" ||
+        relation === "can_stop_any_run"
+      ) {
         return (
-          this.hasDirect(user, "owner", object) ||
-          parentProjects.some((p) => this.evalCheck(user, "owner", p, depth + 1))
+          this.hasDirect(user, "owner", object, false, context) ||
+          parentProjects.some((p) => this.evalCheck(user, "owner", p, depth + 1, context))
         );
       }
-      if (relation === "editor" || relation === "can_edit") {
+      if (relation === "editor" || relation === "can_edit" || relation === "can_steer") {
         return (
-          this.hasDirect(user, "editor", object) ||
-          this.evalCheck(user, "owner", object, depth + 1) ||
-          parentProjects.some((p) => this.evalCheck(user, "editor", p, depth + 1))
+          this.hasDirect(user, "editor", object, false, context) ||
+          this.evalCheck(user, "owner", object, depth + 1, context) ||
+          parentProjects.some((p) => this.evalCheck(user, "editor", p, depth + 1, context))
         );
       }
       if (relation === "viewer" || relation === "can_view") {
         return (
-          this.hasDirect(user, "viewer", object, true) ||
-          this.evalCheck(user, "editor", object, depth + 1) ||
-          parentProjects.some((p) => this.evalCheck(user, "viewer", p, depth + 1))
+          this.hasDirect(user, "viewer", object, true, context) ||
+          this.evalCheck(user, "editor", object, depth + 1, context) ||
+          parentProjects.some((p) => this.evalCheck(user, "viewer", p, depth + 1, context))
         );
       }
       return false;
@@ -172,16 +261,58 @@ export class InMemoryOpenFgaClient implements OpenFgaClient {
       const parentThreads = this.parentsOf(object, "thread");
       if (relation === "owner" || relation === "can_manage_sharing") {
         return (
-          this.hasDirect(user, "owner", object) ||
-          parentProjects.some((p) => this.evalCheck(user, "owner", p, depth + 1))
+          this.hasDirect(user, "owner", object, false, context) ||
+          parentProjects.some((p) => this.evalCheck(user, "owner", p, depth + 1, context))
         );
       }
-      if (relation === "viewer" || relation === "can_view") {
+      if (relation === "viewer" || relation === "can_view" || relation === "can_download") {
         return (
-          this.hasDirect(user, "viewer", object, true) ||
-          this.evalCheck(user, "owner", object, depth + 1) ||
-          parentProjects.some((p) => this.evalCheck(user, "viewer", p, depth + 1)) ||
-          parentThreads.some((th) => this.evalCheck(user, "viewer", th, depth + 1))
+          this.hasDirect(user, "viewer", object, true, context) ||
+          this.evalCheck(user, "owner", object, depth + 1, context) ||
+          parentProjects.some((p) => this.evalCheck(user, "viewer", p, depth + 1, context)) ||
+          parentThreads.some((th) => this.evalCheck(user, "viewer", th, depth + 1, context))
+        );
+      }
+      return false;
+    }
+
+    if (objType === "match_session") {
+      const parentProjects = this.parentsOf(object, "project");
+      const parentThreads = this.parentsOf(object, "thread");
+      if (relation === "owner" || relation === "can_manage_match") {
+        return (
+          this.hasDirect(user, "owner", object, false, context) ||
+          parentProjects.some((p) => this.evalCheck(user, "owner", p, depth + 1, context))
+        );
+      }
+      if (relation === "dual_controller" || relation === "can_control_seat0") {
+        return (
+          this.hasDirect(user, "dual_controller", object, false, context) ||
+          this.evalCheck(user, "owner", object, depth + 1, context) ||
+          parentThreads.some((th) => this.evalCheck(user, "editor", th, depth + 1, context))
+        );
+      }
+      if (relation === "opponent" || relation === "can_control_seat1") {
+        return this.hasDirect(user, "opponent", object, false, context);
+      }
+      if (relation === "both_hands_viewer" || relation === "can_view_both_hands") {
+        return (
+          this.hasDirect(user, "both_hands_viewer", object, true, context) ||
+          this.evalCheck(user, "owner", object, depth + 1, context)
+        );
+      }
+      if (relation === "spectator") {
+        return (
+          this.hasDirect(user, "spectator", object, true, context) ||
+          parentThreads.some((th) => this.evalCheck(user, "viewer", th, depth + 1, context)) ||
+          parentProjects.some((p) => this.evalCheck(user, "viewer", p, depth + 1, context))
+        );
+      }
+      if (relation === "can_spectate") {
+        return (
+          this.evalCheck(user, "spectator", object, depth + 1, context) ||
+          this.evalCheck(user, "dual_controller", object, depth + 1, context) ||
+          this.evalCheck(user, "opponent", object, depth + 1, context)
         );
       }
       return false;
@@ -190,8 +321,8 @@ export class InMemoryOpenFgaClient implements OpenFgaClient {
     return false;
   }
 
-  async check(tuple: FgaTupleKey): Promise<boolean> {
-    return this.evalCheck(tuple.user, tuple.relation, tuple.object);
+  async check(tuple: FgaTupleKey, options?: FgaCheckOptions): Promise<boolean> {
+    return this.evalCheck(tuple.user, tuple.relation, tuple.object, 0, options?.context);
   }
 
   async listObjects(user: string, relation: FgaRelation, type: FgaObjectType): Promise<string[]> {
@@ -254,9 +385,10 @@ export class HttpOpenFgaClient implements OpenFgaClient {
     return (await res.json()) as T;
   }
 
-  async check(tuple: FgaTupleKey): Promise<boolean> {
+  async check(tuple: FgaTupleKey, options?: FgaCheckOptions): Promise<boolean> {
     const res = await this.post<{ allowed?: boolean }>(`/stores/${this.storeId}/check`, {
       tuple_key: tuple,
+      ...(options?.context ? { context: options.context } : {}),
       ...(this.modelId ? { authorization_model_id: this.modelId } : {}),
     });
     return Boolean(res.allowed);
