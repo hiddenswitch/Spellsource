@@ -1,5 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  context as otelContext,
+  propagation as otelPropagation,
+  SpanKind,
+  SpanStatusCode,
+  trace as otelTrace,
+} from "@opentelemetry/api";
+import {
   GraphQLBoolean,
   GraphQLID,
   GraphQLInputObjectType,
@@ -235,13 +242,28 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
   async function resolveThreadAccess(
     auth: ResolvedAuthoringAuth | null,
     threadId: string,
-    shareToken?: string | null
+    shareToken?: string | null,
+    projectIdHint?: string | null
   ) {
     const fgaAccess = await sharing.getConversationAccess(auth?.userSub ?? null, threadId, shareToken);
-    if (fgaAccess.canView) return fgaAccess;
-    if (auth) {
+    if (fgaAccess.canView) {
+      if (fgaAccess.canManageSharing && projectIdHint && sharing.getThreadProjectId(threadId) !== projectIdHint) {
+        await sharing.registerThreadOwnership({
+          projectId: projectIdHint,
+          threadId,
+          ownerSub: auth!.userSub,
+        });
+      }
+      return fgaAccess;
+    }
+    if (auth && sharing.getThreadOwnerSub(threadId) === null) {
       const client = createDataClient(auth);
       if (await client.canReadThread(threadId)) {
+        await sharing.registerThreadOwnership({
+          projectId: projectIdHint || sharing.getThreadProjectId(threadId) || threadId,
+          threadId,
+          ownerSub: auth.userSub,
+        });
         return {
           role: "OWNER" as const,
           canView: true,
@@ -261,6 +283,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
     ctx: AuthoringGraphQLContext
   ): Promise<string[]> {
     const auth = requireAuth(ctx);
+    await resolveThreadAccess(auth, threadId);
     const client = createDataClient(auth);
     const rows = await client.getThreadMessages(threadId);
     const targetIdx = rows.findIndex((m) => m.id === messageId);
@@ -697,11 +720,14 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         args: { input: { type: new GraphQLNonNull(InviteAuthoringCollaboratorInput) } },
         resolve: async (_root, { input }, ctx) => {
           const auth = requireAuth(ctx);
+          const projectId = String(input.projectId);
+          const threadId = String(input.threadId);
+          await resolveThreadAccess(auth, threadId, null, projectId);
           const role = input.role === "EDITOR" ? "EDITOR" : "VIEWER";
           return sharing.inviteCollaborator({
             actorSub: auth.userSub,
-            projectId: String(input.projectId),
-            threadId: String(input.threadId),
+            projectId,
+            threadId,
             targetUserSub: String(input.targetUserSub),
             targetUsername: input.targetUsername ? String(input.targetUsername) : undefined,
             targetDisplayName: input.targetDisplayName ? String(input.targetDisplayName) : undefined,
@@ -717,9 +743,11 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         },
         resolve: async (_root, args, ctx) => {
           const auth = requireAuth(ctx);
+          const threadId = String(args.threadId);
+          await resolveThreadAccess(auth, threadId);
           return sharing.removeCollaborator({
             actorSub: auth.userSub,
-            threadId: String(args.threadId),
+            threadId,
             targetUserSub: String(args.userSub),
           });
         },
@@ -733,11 +761,16 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
             input.scope === "ARTIFACT" ? "ARTIFACT" : input.scope === "PROJECT" ? "PROJECT" : "THREAD";
           const role: ShareLinkRole = input.role === "EDITOR" ? "EDITOR" : "VIEWER";
           const artifactKind = input.artifactKind ? (String(input.artifactKind) as ArtifactKind) : null;
+          const projectId = String(input.projectId);
+          const threadId = input.threadId ? String(input.threadId) : null;
+          if (threadId) {
+            await resolveThreadAccess(auth, threadId, null, projectId);
+          }
           return sharing.createOrUpdateShareLink({
             actorSub: auth.userSub,
             scope,
-            projectId: String(input.projectId),
-            threadId: input.threadId ? String(input.threadId) : null,
+            projectId,
+            threadId,
             artifactKey: input.artifactKey ? String(input.artifactKey) : null,
             artifactKind,
             title: input.title ? String(input.title) : undefined,
@@ -951,24 +984,69 @@ export function createAuthoringGraphQLHttpHandler(
       return;
     }
 
-    const auth = isIntrospectionOnlyDocument(document)
-      ? null
-      : await resolveAuth(req as IncomingMessage & { cookies?: Record<string, string> });
-    const result = await execute({
-      schema,
-      document,
-      variableValues: (body.variables && typeof body.variables === "object"
-        ? body.variables
-        : undefined) as Record<string, unknown> | undefined,
-      operationName: typeof body.operationName === "string" ? body.operationName : undefined,
-      contextValue: { auth } satisfies AuthoringGraphQLContext,
-    });
+    const extractedCtx = otelPropagation.extract(otelContext.active(), req.headers);
+    const opName = typeof body.operationName === "string" && body.operationName.trim()
+      ? body.operationName.trim()
+      : "anonymous";
+    const tracer = otelTrace.getTracer("spellsource.authoring.graphql");
 
-    res.writeHead(200, {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "private, no-store",
+    await otelContext.with(extractedCtx, async () => {
+      await tracer.startActiveSpan(
+        `graphql.authoring.${opName}`,
+        {
+          kind: SpanKind.SERVER,
+          attributes: {
+            "graphql.operation.name": opName,
+          },
+        },
+        async (span) => {
+          try {
+            const auth = isIntrospectionOnlyDocument(document)
+              ? null
+              : await resolveAuth(req as IncomingMessage & { cookies?: Record<string, string> });
+            const result = await execute({
+              schema,
+              document,
+              variableValues: (body.variables && typeof body.variables === "object"
+                ? body.variables
+                : undefined) as Record<string, unknown> | undefined,
+              operationName: typeof body.operationName === "string" ? body.operationName : undefined,
+              contextValue: { auth } satisfies AuthoringGraphQLContext,
+            });
+
+            if (result.errors && result.errors.length > 0) {
+              const first = result.errors[0];
+              span.setAttribute("graphql.errors.count", result.errors.length);
+              span.setAttribute("graphql.error.message", first.message);
+              for (const gqlErr of result.errors) {
+                span.recordException(gqlErr.originalError ?? gqlErr);
+              }
+              span.setStatus({
+                code: SpanStatusCode.ERROR,
+                message: first.message,
+              });
+            } else {
+              span.setStatus({ code: SpanStatusCode.OK });
+            }
+
+            res.writeHead(200, {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "private, no-store",
+            });
+            res.end(JSON.stringify(result));
+          } catch (err) {
+            span.recordException(err as Error);
+            span.setStatus({
+              code: SpanStatusCode.ERROR,
+              message: err instanceof Error ? err.message : String(err),
+            });
+            throw err;
+          } finally {
+            span.end();
+          }
+        }
+      );
     });
-    res.end(JSON.stringify(result));
   };
 }
 

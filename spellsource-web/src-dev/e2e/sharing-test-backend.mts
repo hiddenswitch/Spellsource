@@ -42,17 +42,20 @@ async function resetState(opts?: {
   threadId?: string;
   title?: string;
   initialMessages?: AuthoringChatMessageRecord[];
+  skipOwnershipSeed?: boolean;
 }) {
   fga.clear();
   for (const u of USERS) sharing.registerProfile(u.sub, u.username, u.displayName);
   projectId = opts?.projectId ?? "proj-e2e-soundstage";
   threadId = opts?.threadId ?? "thread-e2e-soundstage";
-  await sharing.registerThreadOwnership({
-    projectId,
-    threadId,
-    ownerSub: "owner-a",
-    title: opts?.title ?? "Soundstage 12 Workshop",
-  });
+  if (!opts?.skipOwnershipSeed) {
+    await sharing.registerThreadOwnership({
+      projectId,
+      threadId,
+      ownerSub: "owner-a",
+      title: opts?.title ?? "Soundstage 12 Workshop",
+    });
+  }
   rows = (opts?.initialMessages ?? []).map((m) => ({ ...m }));
   streamEvents = [];
   runCount = 0;

@@ -257,6 +257,14 @@ export class AuthoringSharingService {
     });
   }
 
+  getThreadOwnerSub(threadId: string): string | null {
+    return this.threadMeta.get(threadId)?.ownerSub ?? null;
+  }
+
+  getThreadProjectId(threadId: string): string | null {
+    return this.threadMeta.get(threadId)?.projectId ?? null;
+  }
+
   /**
    * Ensures OpenFGA has the `(project, owner)` and `(thread, project)` parent tuples registered.
    */

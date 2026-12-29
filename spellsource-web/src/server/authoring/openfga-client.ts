@@ -1,3 +1,11 @@
+import {
+  context as otelContext,
+  propagation as otelPropagation,
+  SpanKind,
+  SpanStatusCode,
+  trace as otelTrace,
+} from "@opentelemetry/api";
+
 /**
  * OpenFGA ReBAC client for Spellsource Authoring sharing & zero-trust boundaries.
  *
@@ -373,16 +381,47 @@ export class HttpOpenFgaClient implements OpenFgaClient {
   }
 
   private async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`OpenFGA ${path} failed (${res.status}): ${txt.slice(0, 300)}`);
-    }
-    return (await res.json()) as T;
+    const tracer = otelTrace.getTracer("spellsource.openfga");
+    return tracer.startActiveSpan(
+      `openfga ${path}`,
+      {
+        kind: SpanKind.CLIENT,
+        attributes: {
+          "rpc.system": "openfga",
+          "url.path": path,
+        },
+      },
+      async (span) => {
+        try {
+          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          otelPropagation.inject(otelContext.active(), headers);
+          const res = await fetch(`${this.baseUrl}${path}`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+          });
+          span.setAttribute("http.response.status_code", res.status);
+          if (!res.ok) {
+            const txt = await res.text().catch(() => "");
+            const err = new Error(`OpenFGA ${path} failed (${res.status}): ${txt.slice(0, 300)}`);
+            span.recordException(err);
+            span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+            throw err;
+          }
+          span.setStatus({ code: SpanStatusCode.OK });
+          return (await res.json()) as T;
+        } catch (err) {
+          span.recordException(err as Error);
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        } finally {
+          span.end();
+        }
+      }
+    );
   }
 
   async check(tuple: FgaTupleKey, options?: FgaCheckOptions): Promise<boolean> {

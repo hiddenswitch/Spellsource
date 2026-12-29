@@ -713,7 +713,14 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       },
     ];
 
-    await backendPost("/__test/reset", { projectId, threadId, title, initialMessages });
+    // skipOwnershipSeed: true models a historical Postgres thread on a fresh pod whose OpenFGA tuples are empty
+    await backendPost("/__test/reset", {
+      projectId,
+      threadId,
+      title,
+      initialMessages,
+      skipOwnershipSeed: true,
+    });
 
     const contexts: BrowserContext[] = [];
     try {
@@ -800,6 +807,13 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       await expect(
         page.getByText("Applied your follow-up edit to the historical conversation cleanly."),
       ).toBeVisible({ timeout: 25_000 });
+
+      // Create a share link on this unhydrated historical thread — must NOT return FORBIDDEN
+      await page.getByRole("button", { name: /^Share$/i }).click();
+      await page.getByRole("button", { name: /^Create share link$/i }).click();
+      await expect(page.getByText(/Created view-only share link\./i)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("button", { name: /^Revoke share link$/i })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText(/FORBIDDEN/i)).toHaveCount(0);
     } finally {
       for (const ctx of contexts) {
         await ctx.close();

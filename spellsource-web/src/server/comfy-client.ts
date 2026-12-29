@@ -84,7 +84,7 @@ async function artRequest(path: string, options: ComfyRequestOptions, init: Requ
       ...(init.headers as Record<string, string> | undefined),
       ...(await comfyHeaders(options.accessToken)),
     };
-    if (!isNativeFetchInstrumented() && (isPost || path.startsWith("/view"))) {
+    if (!isNativeFetchInstrumented()) {
       injectActiveTraceHeaders(headers);
     }
     try {
