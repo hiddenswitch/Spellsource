@@ -245,6 +245,20 @@ function BespritedChatWorkspaceBridge({
   );
 }
 
+function SyncExternalHistoryMessages({ messages }: { messages: UIMessage[] }) {
+  const chat = useAISDKChat();
+  const prevSigRef = useRef<string>(messages.map((m) => m.id).join(","));
+  useEffect(() => {
+    if (!chat) return;
+    const nextSig = messages.map((m) => m.id).join(",");
+    if (prevSigRef.current === nextSig) return;
+    prevSigRef.current = nextSig;
+    if (chat.status === "streaming" || chat.status === "submitted") return;
+    chat.setMessages(messages);
+  }, [chat, messages]);
+  return null;
+}
+
 function ReferenceComposerBridge() {
   const aui = useAui();
   const history = useConversationHistory();
@@ -484,7 +498,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
     setFailed(false);
 
     const parseConv = (conv: {
@@ -518,22 +532,34 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
       };
     };
 
+    const convSig = (conv: {
+      activeMessageId?: string | null;
+      messagesJson: string;
+      accessRole?: string | null;
+      canEdit?: boolean | null;
+      canManageSharing?: boolean | null;
+      participants?: readonly AuthoringParticipantFieldsFragment[] | null;
+    }) =>
+      `${conv.activeMessageId ?? ""}:${conv.messagesJson.length}:${conv.accessRole ?? ""}:${conv.canEdit ?? ""}:${conv.canManageSharing ?? ""}:${conv.participants?.length ?? 0}`;
+
     // Instant 0ms render from Apollo InMemoryCache when switching back to a visited thread,
     // while refreshing in the background if the server has newer messages.
     let cachedSignature: string | null = null;
-    try {
-      const cached = apolloClient.readQuery({
-        query: AuthoringConversationDocument,
-        variables: { threadId: props.threadId },
-      })?.authoringConversation;
-      if (cached) {
-        cachedSignature = `${cached.activeMessageId ?? ""}:${cached.messagesJson.length}`;
-        setHistory(parseConv(cached));
-      } else {
+    if (attempt === 0) {
+      try {
+        const cached = apolloClient.readQuery({
+          query: AuthoringConversationDocument,
+          variables: { threadId: props.threadId },
+        })?.authoringConversation;
+        if (cached) {
+          cachedSignature = convSig(cached);
+          setHistory(parseConv(cached));
+        } else {
+          setHistory(null);
+        }
+      } catch {
         setHistory(null);
       }
-    } catch {
-      setHistory(null);
     }
 
     (async () => {
@@ -542,19 +568,18 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
           query: AuthoringConversationDocument,
           variables: { threadId: props.threadId },
           fetchPolicy: "network-only",
-          context: { fetchOptions: { signal: controller.signal } },
         });
-        if (controller.signal.aborted) return;
+        if (cancelled) return;
         const conv = result.data?.authoringConversation;
         if (!conv) {
           throw new Error("Could not load this conversation.");
         }
-        const nextSignature = `${conv.activeMessageId ?? ""}:${conv.messagesJson.length}`;
-        if (cachedSignature === null || nextSignature !== cachedSignature) {
+        const nextSignature = convSig(conv);
+        if (attempt > 0 || cachedSignature === null || nextSignature !== cachedSignature) {
           setHistory(parseConv(conv));
         }
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (cancelled) return;
         if (err instanceof Error && err.message.includes("NOT_FOUND")) {
           setHistory({
             messages: [],
@@ -566,13 +591,15 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
           });
           return;
         }
-        if (cachedSignature !== null) return;
+        if (cachedSignature !== null || attempt > 0) return;
         throw err;
       }
     })().catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
+      if (!cancelled) setFailed(true);
     });
-    return () => controller.abort();
+    return () => {
+      cancelled = true;
+    };
   }, [apolloClient, props.threadId, attempt]);
 
   if (failed) {
@@ -757,6 +784,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
     <ConversationAccessContext.Provider value={accessValue}>
     <ChatToolCallbacksContext.Provider value={callbacksValue}>
       <AssistantRuntimeProvider runtime={runtime}>
+        <SyncExternalHistoryMessages messages={history.messages} />
         <FirstMessage projectId={projectId} />
         <ReferenceComposerBridge />
         <ExternalPrefillInjector

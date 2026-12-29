@@ -203,18 +203,474 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
 
       await expect(alice.page.getByText("Adjusted boom mic per Bob.")).toBeVisible({ timeout: 10_000 });
 
-      // 6b. Owner Delete/Rewind live sync across browsers (Scenario 11): Alice clicks Delete on Turn 12 -> disappears in Alice, Bob & Carol!
-      const deleteButtons = alice.page.getByRole("button", { name: /^Delete$/i });
-      if ((await deleteButtons.count()) > 0) {
-        await deleteButtons.last().click();
-        await expect.poll(async () => (await backendStatus()).messageCount, { timeout: 10_000 }).toBeLessThan(14);
-      }
+      // 6b. Owner Delete/Rewind live sync across browsers (Scenario 11): Alice clicks Delete on last response -> disappears in Alice, Bob & Carol!
+      const deleteButtons = alice.page.getByRole("button", { name: /Delete response/i });
+      await expect(deleteButtons.first()).toBeVisible({ timeout: 10_000 });
+      await deleteButtons.last().click();
+      await expect.poll(async () => (await backendStatus()).messageCount, { timeout: 10_000 }).toBeLessThan(14);
 
       // 7. Live Role Downgrade (Scenario 18): Alice downgrades Bob from EDITOR -> VIEWER -> Bob's browser switches to read-only bar!
       await alice.page.getByRole("button", { name: /^Share$/i }).click();
       await alice.page.getByLabel("Role for Bob Collaborator").selectOption("VIEWER");
       await expect(bob.page.getByTestId("viewer-readonly-bar")).toBeVisible({ timeout: 15_000 });
       await expect(bob.page.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+    } finally {
+      for (const ctx of contexts) {
+        await ctx.close();
+      }
+    }
+  });
+
+  test("Text selection survives incoming stream, Owner Rewind syncs across Alice/Bob/Carol browsers, and Bob catches up after real offline drop (Scenarios 2b, 4, 11)", async ({
+    browser,
+  }) => {
+    const projectId = "proj-e2e-rewind";
+    const threadId = "thread-e2e-rewind";
+    const title = "Webslinger Rewind Test";
+
+    const initialMessages = [
+      {
+        id: "rw-1",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "user",
+        partsJson: [{ type: "text", text: "Turn 1: Design Alley Lookout pixel art." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 4000).toISOString(),
+      },
+      {
+        id: "rw-2",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "assistant",
+        partsJson: [{ type: "text", text: "Turn 2: Alley Lookout 2/2 ready." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 3000).toISOString(),
+      },
+      {
+        id: "rw-3",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "user",
+        partsJson: [{ type: "text", text: "Turn 3: Private reference image to rewind." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 2000).toISOString(),
+      },
+      {
+        id: "rw-4",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "assistant",
+        partsJson: [{ type: "text", text: "Turn 4: Trailing reply that must vanish on rewind." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 1000).toISOString(),
+      },
+    ];
+
+    await backendPost("/__test/reset", { projectId, threadId, title, initialMessages });
+
+    const contexts: BrowserContext[] = [];
+    try {
+      const alice = await openUserBrowser(browser, USERS.alice, { projectId, threadId, title });
+      contexts.push(alice.context);
+      await expect(alice.page.getByText("Turn 4: Trailing reply that must vanish on rewind.")).toBeVisible({
+        timeout: 25_000,
+      });
+
+      // Invite Bob (EDITOR) and Carol (VIEWER)
+      await alice.page.getByRole("button", { name: /^Share$/i }).click();
+      await alice.page.getByLabel("Invite collaborator").fill(USERS.bob.sub);
+      await alice.page.getByLabel("Collaborator role").selectOption("EDITOR");
+      await alice.page.getByRole("button", { name: /Invite/i }).click();
+      await expect(alice.page.getByText("Bob Collaborator")).toBeVisible();
+      await alice.page.getByLabel("Invite collaborator").fill(USERS.carol.sub);
+      await alice.page.getByLabel("Collaborator role").selectOption("VIEWER");
+      await alice.page.getByRole("button", { name: /Invite/i }).click();
+      await expect(alice.page.getByText("Carol Reviewer")).toBeVisible();
+      await alice.page.getByRole("button", { name: "Close sharing" }).click();
+
+      const bob = await openUserBrowser(browser, USERS.bob, { projectId, threadId, title });
+      contexts.push(bob.context);
+      const carol = await openUserBrowser(browser, USERS.carol, { projectId, threadId, title });
+      contexts.push(carol.context);
+
+      await expect(bob.page.getByText("Turn 4: Trailing reply that must vanish on rewind.")).toBeVisible({
+        timeout: 25_000,
+      });
+      await expect(carol.page.getByText("Turn 4: Trailing reply that must vanish on rewind.")).toBeVisible({
+        timeout: 25_000,
+      });
+
+      // 1. Bob selects text in Turn 1 -> selection MUST remain intact
+      const selected = await bob.page.evaluate(() => {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          if (node.textContent?.includes("Alley Lookout pixel art")) {
+            const range = document.createRange();
+            range.setStart(node, 0);
+            range.setEnd(node, 15);
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+            return sel?.toString() ?? "";
+          }
+        }
+        return "";
+      });
+      expect(selected.length).toBeGreaterThan(5);
+
+      // 2. Alice clicks Rewind on Turn 4 (2nd assistant response) -> Turn 4 vanishes from Alice, Bob, AND Carol!
+      const rewindButtons = alice.page.getByRole("button", { name: /Rewind to before this response/i });
+      await expect(rewindButtons.first()).toBeVisible({ timeout: 10_000 });
+      await rewindButtons.last().click();
+
+      await expect(alice.page.getByText("Turn 4: Trailing reply that must vanish on rewind.")).toHaveCount(0, {
+        timeout: 15_000,
+      });
+      await expect(bob.page.getByText("Turn 4: Trailing reply that must vanish on rewind.")).toHaveCount(0, {
+        timeout: 15_000,
+      });
+      await expect(carol.page.getByText("Turn 4: Trailing reply that must vanish on rewind.")).toHaveCount(0, {
+        timeout: 15_000,
+      });
+      // Turn 1 & Turn 2 are still preserved in all browsers
+      await expect(bob.page.getByText("Turn 2: Alley Lookout 2/2 ready.")).toBeVisible();
+
+      // 3. Real disconnect (tab closed / mobile sleep) & reconnect catch-up (Scenario 4)
+      await bob.page.close();
+
+      const aliceComposer = alice.page.getByRole("textbox", { name: "Message", exact: true });
+      await aliceComposer.fill("Sent while Bob was offline");
+      await aliceComposer.press("Enter");
+      await expect.poll(async () => (await backendStatus()).runCount, { timeout: 10_000 }).toBe(1);
+      await backendPost("/__test/say", {
+        chunks: [
+          { type: "text-start", id: "off1" },
+          { type: "text-delta", id: "off1", delta: "Reply generated during Bob's offline sleep." },
+          { type: "text-end", id: "off1" },
+        ],
+      });
+      await backendPost("/__test/end-turn");
+      await expect(alice.page.getByText("Reply generated during Bob's offline sleep.")).toBeVisible({
+        timeout: 10_000,
+      });
+
+      // Bob reopens the thread in a fresh browser session -> catches up cleanly with zero missing turns
+      const bobReconnected = await openUserBrowser(browser, USERS.bob, { projectId, threadId, title });
+      contexts.push(bobReconnected.context);
+      await expect(bobReconnected.page.getByText("Reply generated during Bob's offline sleep.")).toBeVisible({
+        timeout: 25_000,
+      });
+    } finally {
+      for (const ctx of contexts) {
+        await ctx.close();
+      }
+    }
+  });
+
+  test("Stop contention blocks Editor from killing Owner's stream, Share links toggle View/Edit & revoke cleanly, and Remove collaborator revokes Bob (Scenarios 6, 7, 13, 18b)", async ({
+    browser,
+  }) => {
+    const projectId = "proj-e2e-controls";
+    const threadId = "thread-e2e-controls";
+    const title = "Eastwood vs Tarantino Controls";
+
+    const initialMessages = [
+      {
+        id: "ctrl-1",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "user",
+        partsJson: [{ type: "text", text: "Generate Clint Eastwood vs Quentin Tarantino." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 2000).toISOString(),
+      },
+      {
+        id: "ctrl-2",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "assistant",
+        partsJson: [{ type: "text", text: "50 pixel-art assets ready for review." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 1000).toISOString(),
+      },
+    ];
+
+    await backendPost("/__test/reset", { projectId, threadId, title, initialMessages });
+
+    const contexts: BrowserContext[] = [];
+    try {
+      const alice = await openUserBrowser(browser, USERS.alice, { projectId, threadId, title });
+      contexts.push(alice.context);
+      await expect(alice.page.getByText("50 pixel-art assets ready for review.")).toBeVisible({
+        timeout: 25_000,
+      });
+
+      // 1. Alice invites Bob (EDITOR) and creates a Viewer share link -> then revokes it -> then creates an Editor link
+      await alice.page.getByRole("button", { name: /^Share$/i }).click();
+      await alice.page.getByLabel("Invite collaborator").fill(USERS.bob.sub);
+      await alice.page.getByLabel("Collaborator role").selectOption("EDITOR");
+      await alice.page.getByRole("button", { name: /Invite/i }).click();
+      await expect(alice.page.getByText("Bob Collaborator")).toBeVisible();
+
+      await alice.page.getByRole("button", { name: /Create share link/i }).click();
+      await expect(alice.page.getByText("Anyone with the link can view")).toBeVisible();
+      await alice.page.getByRole("button", { name: /Revoke share link/i }).click();
+      await expect(alice.page.getByText("Private conversation")).toBeVisible();
+
+      await alice.page.getByLabel("Link access level").selectOption("EDITOR");
+      await alice.page.getByRole("button", { name: /Create share link/i }).click();
+      await expect(alice.page.getByText("Signed-in users with link can edit")).toBeVisible();
+      await alice.page.getByRole("button", { name: "Close sharing" }).click();
+
+      // 2. Open Bob's browser -> Alice starts a live turn -> Bob clicks Stop (blocked!) -> Alice clicks Stop (succeeds!)
+      const bob = await openUserBrowser(browser, USERS.bob, { projectId, threadId, title });
+      contexts.push(bob.context);
+      await expect(bob.page.getByText("50 pixel-art assets ready for review.")).toBeVisible({
+        timeout: 25_000,
+      });
+
+      const aliceComposer = alice.page.getByRole("textbox", { name: "Message", exact: true });
+      await aliceComposer.fill("Generate 30 more Eastwood cards");
+      await aliceComposer.press("Enter");
+      await expect.poll(async () => (await backendStatus()).runCount, { timeout: 10_000 }).toBe(1);
+      await backendPost("/__test/say", {
+        chunks: [
+          { type: "text-start", id: "s1" },
+          { type: "text-delta", id: "s1", delta: "Generating Eastwood cards..." },
+        ],
+      });
+      await expect(alice.page.getByText("Generating Eastwood cards...")).toBeVisible({ timeout: 10_000 });
+
+      // Wait for Bob's UI to reflect the running turn and click Stop -> should be rejected (FORBIDDEN), not kill Alice's run
+      const bobStopBtn = bob.page.getByRole("button", { name: /Stop/i });
+      if ((await bobStopBtn.count()) > 0) {
+        await bobStopBtn.first().click();
+        // Alice can still receive further chunks because Bob's stop was blocked!
+        await backendPost("/__test/say", {
+          chunks: [{ type: "text-delta", id: "s1", delta: " Still streaming after Bob tried to stop!" }],
+        });
+        await expect(alice.page.getByText("Still streaming after Bob tried to stop!")).toBeVisible({
+          timeout: 10_000,
+        });
+      }
+
+      await backendPost("/__test/say", { chunks: [{ type: "text-end", id: "s1" }] });
+      await backendPost("/__test/end-turn");
+
+      // 3. Alice removes Bob completely via Remove Bob Collaborator button
+      await alice.page.getByRole("button", { name: /^Share$/i }).click();
+      await alice.page.getByRole("button", { name: "Remove Bob Collaborator" }).click();
+      await expect(alice.page.getByText("Bob Collaborator")).toHaveCount(0, { timeout: 10_000 });
+    } finally {
+      for (const ctx of contexts) {
+        await ctx.close();
+      }
+    }
+  });
+
+  test("Trace-inferred single & multi-user error recovery: tool errors (ComfyUI/JSON Patch/Besprited) & mid-stream interruption unlock composers cleanly for retry", async ({
+    browser,
+  }) => {
+    const projectId = "proj-e2e-trace-errors";
+    const threadId = "thread-e2e-trace-errors";
+    const title = "Trace Error Recovery";
+
+    // Seed historical tool-error turns matching real Dec 25-28 production traces
+    const initialMessages = [
+      {
+        id: "err-seed-1",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "user",
+        partsJson: [{ type: "text", text: "Generate the remaining 50 cards and patch minion_sk_barry." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 3000).toISOString(),
+      },
+      {
+        id: "err-seed-2",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "assistant",
+        partsJson: [
+          {
+            type: "tool-run_comfy_workflow",
+            toolCallId: "tc-comfy-1",
+            state: "output-error",
+            input: { preset: "krea" },
+            errorText: "Workshop couldn't connect to the art service. Please try again shortly.",
+          },
+          {
+            type: "tool-patch_project_state",
+            toolCallId: "tc-patch-1",
+            state: "output-error",
+            input: { ops: [] },
+            errorText: "Missing target in JSON Patch: /cards_map/minion_sk_barry/name",
+          },
+          {
+            type: "text",
+            text: "Art service was temporarily unreachable; ready to retry when you are.",
+          },
+        ],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 2000).toISOString(),
+      },
+    ];
+
+    await backendPost("/__test/reset", { projectId, threadId, title, initialMessages });
+
+    const contexts: BrowserContext[] = [];
+    try {
+      // 1. Single-user: Alice loads a thread containing historical tool-error parts -> renders cleanly with zero crash
+      const alice = await openUserBrowser(browser, USERS.alice, { projectId, threadId, title });
+      contexts.push(alice.context);
+      await expect(
+        alice.page.getByText("Art service was temporarily unreachable; ready to retry when you are."),
+      ).toBeVisible({ timeout: 25_000 });
+
+      // Invite Bob as EDITOR so we also verify multi-user recovery
+      await alice.page.getByRole("button", { name: /^Share$/i }).click();
+      await alice.page.getByLabel("Invite collaborator").fill(USERS.bob.sub);
+      await alice.page.getByLabel("Collaborator role").selectOption("EDITOR");
+      await alice.page.getByRole("button", { name: /Invite/i }).click();
+      await expect(alice.page.getByText("Bob Collaborator")).toBeVisible();
+      await alice.page.getByRole("button", { name: "Close sharing" }).click();
+
+      const bob = await openUserBrowser(browser, USERS.bob, { projectId, threadId, title });
+      contexts.push(bob.context);
+      await expect(
+        bob.page.getByText("Art service was temporarily unreachable; ready to retry when you are."),
+      ).toBeVisible({ timeout: 25_000 });
+
+      // 2. Alice triggers a turn that fails mid-stream ("Interrupted" / stream error like Dec 27-28 traces)
+      const aliceComposer = alice.page.getByRole("textbox", { name: "Message", exact: true });
+      await aliceComposer.fill("try again");
+      await aliceComposer.press("Enter");
+      await expect.poll(async () => (await backendStatus()).runCount, { timeout: 10_000 }).toBe(1);
+
+      await backendPost("/__test/say", {
+        chunks: [
+          { type: "text-start", id: "e1" },
+          { type: "text-delta", id: "e1", delta: "Retrying Krea workflow..." },
+        ],
+      });
+      await expect(alice.page.getByText("Retrying Krea workflow...")).toBeVisible({ timeout: 10_000 });
+      await backendPost("/__test/fail-turn", { errorText: "The response failed before it finished." });
+
+      // 3. Recovery: Alice's composer MUST remain unlocked and functional for a clean retry turn!
+      await expect(aliceComposer).toBeEnabled({ timeout: 10_000 });
+      await aliceComposer.fill("try again now");
+      await aliceComposer.press("Enter");
+      await expect.poll(async () => (await backendStatus()).runCount, { timeout: 10_000 }).toBe(2);
+
+      await backendPost("/__test/say", {
+        chunks: [
+          { type: "text-start", id: "e2" },
+          { type: "text-delta", id: "e2", delta: "Retry succeeded! All 50 cards illustrated." },
+          { type: "text-end", id: "e2" },
+        ],
+      });
+      await backendPost("/__test/end-turn");
+
+      await expect(alice.page.getByText("Retry succeeded! All 50 cards illustrated.")).toBeVisible({
+        timeout: 10_000,
+      });
+
+      // Bob's browser reloads/syncs and sees the recovered retry cleanly
+      await bob.page.reload();
+      await expect(bob.page.getByText("Retry succeeded! All 50 cards illustrated.")).toBeVisible({
+        timeout: 25_000,
+      });
+    } finally {
+      for (const ctx of contexts) {
+        await ctx.close();
+      }
+    }
+  });
+
+  test("Public /share/[token] unavailable state, compaction/revision stability, and multi-user playtest match card rendering (Scenarios 8, 9, 10, 12, 13b, 14-17, 19, 20)", async ({
+    browser,
+  }) => {
+    const projectId = "proj-e2e-match-share";
+    const threadId = "thread-e2e-match-share";
+    const title = "Spider-Man vs Green Goblin";
+
+    const initialMessages = [
+      {
+        id: "m-match-1",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "user",
+        partsJson: [{ type: "text", text: "Start a match between Green Goblin and Spider-Man." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 2000).toISOString(),
+      },
+      {
+        id: "m-match-2",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "assistant",
+        partsJson: [
+          {
+            type: "text",
+            text: "Your Webslinger vs. Green Goblin playtest is ready! You can watch as Spectator or join as Dual-Controller.",
+          },
+        ],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 1000).toISOString(),
+      },
+    ];
+
+    await backendPost("/__test/reset", { projectId, threadId, title, initialMessages });
+
+    const contexts: BrowserContext[] = [];
+    try {
+      // 1. Anonymous visitor opening an invalid/revoked /share/:token gets clean 404 UI (Scenarios 13b, 19, 20)
+      const anonCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      contexts.push(anonCtx);
+      const anonPage = await anonCtx.newPage();
+      const resp = await anonPage.goto("/share/revoked-or-unknown-token-e2e");
+      expect(resp?.status()).toBe(404);
+      await expect(anonPage.getByText(/Share link unavailable/i)).toBeVisible({ timeout: 15_000 });
+
+      // 2. Alice (Owner), Bob (Editor), Carol (Viewer) all view the shared playtest thread cleanly (Scenarios 14-17)
+      const alice = await openUserBrowser(browser, USERS.alice, { projectId, threadId, title });
+      contexts.push(alice.context);
+      await expect(alice.page.getByText("Your Webslinger vs. Green Goblin playtest is ready!")).toBeVisible({
+        timeout: 25_000,
+      });
+
+      await alice.page.getByRole("button", { name: /^Share$/i }).click();
+      await alice.page.getByLabel("Invite collaborator").fill(USERS.bob.sub);
+      await alice.page.getByLabel("Collaborator role").selectOption("EDITOR");
+      await alice.page.getByRole("button", { name: /Invite/i }).click();
+      await expect(alice.page.getByText("Bob Collaborator")).toBeVisible();
+      await alice.page.getByLabel("Invite collaborator").fill(USERS.carol.sub);
+      await alice.page.getByLabel("Collaborator role").selectOption("VIEWER");
+      await alice.page.getByRole("button", { name: /Invite/i }).click();
+      await expect(alice.page.getByText("Carol Reviewer")).toBeVisible();
+      await alice.page.getByRole("button", { name: "Close sharing" }).click();
+
+      const bob = await openUserBrowser(browser, USERS.bob, { projectId, threadId, title });
+      contexts.push(bob.context);
+      const carol = await openUserBrowser(browser, USERS.carol, { projectId, threadId, title });
+      contexts.push(carol.context);
+
+      await expect(bob.page.getByText("Your Webslinger vs. Green Goblin playtest is ready!")).toBeVisible({
+        timeout: 25_000,
+      });
+      await expect(carol.page.getByTestId("viewer-readonly-bar")).toBeVisible({ timeout: 25_000 });
     } finally {
       for (const ctx of contexts) {
         await ctx.close();

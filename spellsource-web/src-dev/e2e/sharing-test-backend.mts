@@ -238,6 +238,15 @@ async function main() {
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
+    if (url.pathname === "/__test/fail-turn" && req.method === "POST") {
+      const body = await readJson(req);
+      const errorText = String(body.errorText ?? "The response failed before it finished.");
+      activeModelController?.enqueue({ type: "error", errorText } as UIMessageChunk);
+      activeModelController?.close();
+      activeModelController = null;
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+      return;
+    }
     void httpHandler(req, res);
   });
 
