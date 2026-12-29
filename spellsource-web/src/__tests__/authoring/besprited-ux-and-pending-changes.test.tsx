@@ -1510,6 +1510,137 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     }
   });
 
+  test("ArtworkApproval renders animated VFX preview thumbnail instead of raw 'particle effect <hash>' text", async () => {
+    // 1. Direct data-effectProposal carrying vfxPreview.animatedUrl
+    mockAuiStateOverride = {
+      thread: {
+        isRunning: false,
+        messages: [
+          {
+            id: "m-prev",
+            content: [
+              {
+                type: "tool-call",
+                toolCallId: "vfx-preview-1",
+                result: {
+                  structured: {
+                    kind: "data-vfxPreview",
+                    cardKey: "spell_web_snare",
+                    effectSource: "particle effect 8650357a49ba",
+                    vfxPreview: {
+                      animatedUrl: "/art/animated-web-snare.webp",
+                      filmstripUrl: "/art/strip-web-snare.png",
+                    },
+                  },
+                },
+              },
+              {
+                type: "tool-call",
+                toolCallId: "vfx-preview-legacy",
+                result: {
+                  structured: {
+                    kind: "data-vfxPreview",
+                    cardKey: "spell_pumpkin_bomb",
+                    vfxPreview: {
+                      animatedUrl: "/art/animated-pumpkin-bomb.webp",
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      message: {
+        isLast: true,
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "vfx-assign-batch",
+            result: {
+              kind: "data-artworkConfirmation",
+              baseRevisionId: "rev-1",
+              change: {
+                operation: "assign",
+                assignments: [
+                  { source: "particle effect 8650357a49ba", cardKey: "spell_web_snare" },
+                  { source: "particle effect deadbeef1234", cardKey: "spell_pumpkin_bomb" },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    try {
+      await act(async () =>
+        root.render(
+          <CurrentCards.Provider
+            value={{
+              spell_web_snare: { cardDesc: { name: "Web Snare" } } as any,
+              spell_pumpkin_bomb: { cardDesc: { name: "Pumpkin Bomb" } } as any,
+            }}
+          >
+            <ArtworkApproval />
+          </CurrentCards.Provider>
+        )
+      );
+
+      expect(container.textContent).not.toContain("particle effect 8650357a49ba");
+      expect(container.textContent).not.toContain("particle effect deadbeef1234");
+      const imgs = Array.from(container.querySelectorAll("img"));
+      expect(imgs.map((img) => img.getAttribute("src"))).toEqual(
+        expect.arrayContaining([
+          "/art/animated-web-snare.webp",
+          "/art/animated-pumpkin-bomb.webp",
+        ])
+      );
+    } finally {
+      mockAuiStateOverride = null;
+    }
+  });
+
+  test("groupAssistantRenderBlocks collapses superseded build_spell_vfx preview drafts for the same card into Thinking", () => {
+    const blocks = groupAssistantRenderBlocks([
+      {
+        type: "tool-call",
+        toolCallId: "vfx-1",
+        toolName: "build_spell_vfx",
+        args: { cardKey: "spell_qt_throw_shoes", previewOnly: true },
+        result: { kind: "data-vfxPreview", cardKey: "spell_qt_throw_shoes", vfxPreview: { animatedUrl: "/art/1.webp" } },
+      },
+      {
+        type: "tool-call",
+        toolCallId: "vfx-2",
+        toolName: "build_spell_vfx",
+        args: { cardKey: "spell_qt_throw_shoes", previewOnly: true },
+        result: { kind: "data-vfxPreview", cardKey: "spell_qt_throw_shoes", vfxPreview: { animatedUrl: "/art/2.webp" } },
+      },
+      {
+        type: "tool-call",
+        toolCallId: "vfx-3",
+        toolName: "build_spell_vfx",
+        args: { cardKey: "spell_qt_throw_shoes", previewOnly: true },
+        result: { kind: "data-vfxPreview", cardKey: "spell_qt_throw_shoes", vfxPreview: { animatedUrl: "/art/3.webp" } },
+      },
+      {
+        type: "tool-call",
+        toolCallId: "vfx-4",
+        toolName: "build_spell_vfx",
+        args: { cardKey: "spell_qt_throw_shoes", previewOnly: false },
+        result: { kind: "data-effectProposal", cardKey: "spell_qt_throw_shoes", change: { operation: "assign", assignments: [{ cardKey: "spell_qt_throw_shoes", source: "particle effect 8650357a49ba" }] } },
+      },
+    ] as any);
+
+    const visibleVfx = blocks.filter((b) => b.type === "part" && b.part.type === "tool-call");
+    expect(visibleVfx).toHaveLength(1);
+    expect((visibleVfx[0] as any).part.toolCallId).toBe("vfx-3");
+    const thinking = blocks.filter((b) => b.type === "thinking");
+    expect(thinking).toHaveLength(1);
+    expect((thinking[0] as any).indices).toEqual([0, 1, 3]);
+  });
+
   test("ArtworkApproval renders Old/New pixel thumbnails (with empty box when unillustrated), zero arrows, and hover zoom preview", async () => {
     mockAuiStateOverride = {
       thread: {

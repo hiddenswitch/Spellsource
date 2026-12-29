@@ -4292,6 +4292,8 @@ export class SpellsourceToolCore {
       const warnSuffix = visuals.metrics?.warnings?.length
         ? ` Warnings: ${visuals.metrics.warnings.join(", ")}.`
         : "";
+      const effectSource =
+        "particle effect " + createHash("sha256").update(hierarchyJson).digest("hex").slice(0, 12);
       return {
         summaryText: `Rendered ${visuals.renderer} VFX filmstrip preview for ${cardKey} (${effectCategory}, ${durationSeconds}s) without committing.${warnSuffix} Inspect the filmstrip and metrics, iterate with hierarchyPatches if needed, then call build_spell_vfx with previewOnly: false to attach.`,
         structured: {
@@ -4299,6 +4301,7 @@ export class SpellsourceToolCore {
           previewOnly: true,
           cardKey,
           effectCategory,
+          effectSource,
           durationSeconds,
           particleHierarchySpec,
           vfxPreview,
@@ -4321,6 +4324,8 @@ export class SpellsourceToolCore {
       const formatted = visuals
         ? this.formatVfxPreviewOutputs(cardKey, effectCategory, durationSeconds, visuals)
         : undefined;
+      const effectSource =
+        "particle effect " + createHash("sha256").update(hierarchyJson).digest("hex").slice(0, 12);
       return {
         summaryText:
           confirmation.summaryText +
@@ -4329,6 +4334,7 @@ export class SpellsourceToolCore {
           ...confirmation.structured,
           kind: "data-effectProposal",
           cardKey,
+          effectSource,
           previousHierarchy,
           particleHierarchySpec,
           cardDesc: nextMap[cardKey].cardDesc,

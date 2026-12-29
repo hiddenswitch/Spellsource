@@ -105,6 +105,35 @@ interface HoverZoomState {
   top: number;
 }
 
+function extractVfxPreviewUrl(resultObj: Record<string, unknown>): string | undefined {
+  const structured =
+    resultObj.structured && typeof resultObj.structured === "object"
+      ? (resultObj.structured as Record<string, unknown>)
+      : resultObj;
+  const vfxPreview =
+    structured.vfxPreview && typeof structured.vfxPreview === "object"
+      ? (structured.vfxPreview as Record<string, unknown>)
+      : resultObj.vfxPreview && typeof resultObj.vfxPreview === "object"
+      ? (resultObj.vfxPreview as Record<string, unknown>)
+      : undefined;
+  const fromPreview =
+    resolveSpriteUrl(typeof vfxPreview?.animatedUrl === "string" ? vfxPreview.animatedUrl : undefined) ??
+    resolveSpriteUrl(typeof vfxPreview?.filmstripUrl === "string" ? vfxPreview.filmstripUrl : undefined);
+  if (fromPreview) return fromPreview;
+  const media = Array.isArray(resultObj.media) ? resultObj.media : [];
+  for (const item of media) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (rec.kind === "vfx_preview") {
+      const u =
+        resolveSpriteUrl(typeof rec.url === "string" ? rec.url : undefined) ??
+        resolveSpriteUrl(typeof rec.dataUrl === "string" ? rec.dataUrl : undefined);
+      if (u) return u;
+    }
+  }
+  return undefined;
+}
+
 function ApprovalThumb({
   url,
   alt,
@@ -186,36 +215,89 @@ function ArtworkApprovalContent() {
   const content = useAuiState(s => s.message.content);
   const threadMessages = useAuiState(s => s.thread.messages);
 
-  const {badgeUrls, hashUrls} = useMemo(() => {
+  const {badgeUrls, hashUrls, effectUrlsBySource, effectUrlsByCardKey} = useMemo(() => {
     const badges = new Map<string, string>();
     const hashes = new Map<string, string>();
+    const effectBySource = new Map<string, string>();
+    const effectByCardKey = new Map<string, string>();
     const bareNames = new Map<string, string>();
     const ownerRef: { owner?: string } = {};
+
+    const collectToolResult = (result: unknown) => {
+      if (!result || typeof result !== "object") return;
+      collectPrivateUploadsByHash(result, hashes, bareNames, ownerRef);
+      const rec = result as Record<string, unknown>;
+      const structured =
+        rec.structured && typeof rec.structured === "object"
+          ? (rec.structured as Record<string, unknown>)
+          : rec;
+      const items = Array.isArray(structured.items) ? structured.items : [];
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const entry = item as Record<string, unknown>;
+        const badge = typeof entry.badge === "string" ? entry.badge.trim().toUpperCase() : "";
+        const url =
+          resolveSpriteUrl(typeof entry.artUrl === "string" ? entry.artUrl : undefined) ??
+          resolveSpriteUrl(typeof entry.url === "string" ? entry.url : undefined) ??
+          resolveSpriteUrl(typeof entry.sha256 === "string" ? entry.sha256 : undefined);
+        if (badge && url && !badges.has(badge)) badges.set(badge, url);
+      }
+
+      if (structured.effectPreviewUrls && typeof structured.effectPreviewUrls === "object") {
+        for (const [srcKey, rawUrl] of Object.entries(structured.effectPreviewUrls as Record<string, unknown>)) {
+          const resolved = resolveSpriteUrl(typeof rawUrl === "string" ? rawUrl : undefined);
+          if (srcKey && resolved && !effectBySource.has(srcKey)) {
+            effectBySource.set(srcKey, resolved);
+          }
+        }
+      }
+
+      const vfxUrl = extractVfxPreviewUrl(rec);
+      if (vfxUrl) {
+        const effectSource =
+          typeof structured.effectSource === "string" ? structured.effectSource.trim() : "";
+        if (effectSource && !effectBySource.has(effectSource)) {
+          effectBySource.set(effectSource, vfxUrl);
+        }
+        const changeObj =
+          structured.change && typeof structured.change === "object"
+            ? (structured.change as Record<string, unknown>)
+            : undefined;
+        const assignments = Array.isArray(changeObj?.assignments) ? changeObj.assignments : [];
+        for (const assignment of assignments) {
+          if (!assignment || typeof assignment !== "object") continue;
+          const a = assignment as Record<string, unknown>;
+          const aSrc = typeof a.source === "string" ? a.source.trim() : "";
+          const aKey = typeof a.cardKey === "string" ? a.cardKey.trim() : "";
+          if (aSrc.startsWith("particle effect ") && !effectBySource.has(aSrc)) {
+            effectBySource.set(aSrc, vfxUrl);
+          }
+          if (aKey && !effectByCardKey.has(aKey)) {
+            effectByCardKey.set(aKey, vfxUrl);
+          }
+        }
+        const cardKey = typeof structured.cardKey === "string" ? structured.cardKey.trim() : "";
+        if (cardKey && !effectByCardKey.has(cardKey)) {
+          effectByCardKey.set(cardKey, vfxUrl);
+        }
+      }
+    };
+
+    const currentParts = Array.isArray(content) ? content : [];
+    for (let pIdx = currentParts.length - 1; pIdx >= 0; pIdx--) {
+      const part = currentParts[pIdx];
+      if (!part || typeof part !== "object" || part.type !== "tool-call") continue;
+      collectToolResult((part as {result?: unknown}).result);
+    }
+
     const msgs = threadMessages ?? [];
     for (let mIdx = msgs.length - 1; mIdx >= 0; mIdx--) {
       const msg = msgs[mIdx];
       const msgContent = Array.isArray(msg.content) ? msg.content : [];
-      for (const part of msgContent) {
+      for (let pIdx = msgContent.length - 1; pIdx >= 0; pIdx--) {
+        const part = msgContent[pIdx];
         if (!part || typeof part !== "object" || part.type !== "tool-call") continue;
-        const result = (part as {result?: unknown}).result;
-        if (!result || typeof result !== "object") continue;
-        collectPrivateUploadsByHash(result, hashes, bareNames, ownerRef);
-        const rec = result as Record<string, unknown>;
-        const structured =
-          rec.structured && typeof rec.structured === "object"
-            ? (rec.structured as Record<string, unknown>)
-            : rec;
-        const items = Array.isArray(structured.items) ? structured.items : [];
-        for (const item of items) {
-          if (!item || typeof item !== "object") continue;
-          const entry = item as Record<string, unknown>;
-          const badge = typeof entry.badge === "string" ? entry.badge.trim().toUpperCase() : "";
-          const url =
-            resolveSpriteUrl(typeof entry.artUrl === "string" ? entry.artUrl : undefined) ??
-            resolveSpriteUrl(typeof entry.url === "string" ? entry.url : undefined) ??
-            resolveSpriteUrl(typeof entry.sha256 === "string" ? entry.sha256 : undefined);
-          if (badge && url && !badges.has(badge)) badges.set(badge, url);
-        }
+        collectToolResult((part as {result?: unknown}).result);
       }
     }
     if (ownerRef.owner) {
@@ -223,8 +305,13 @@ function ArtworkApprovalContent() {
         if (!hashes.has(hash)) hashes.set(hash, uploadUrl(ownerRef.owner, name));
       }
     }
-    return {badgeUrls: badges, hashUrls: hashes};
-  }, [threadMessages]);
+    return {
+      badgeUrls: badges,
+      hashUrls: hashes,
+      effectUrlsBySource: effectBySource,
+      effectUrlsByCardKey: effectByCardKey,
+    };
+  }, [content, threadMessages]);
 
   const proposal = pendingArtworkProposal(content);
   if (!proposal) return null;
@@ -270,6 +357,9 @@ function ArtworkApprovalContent() {
           const oldUrl = isAssign ? resolveCardArtUrl(cardEntry) : undefined;
           const newUrl = resolveSourceUrl(source);
           const isEffect = source.startsWith("particle effect ");
+          const effectUrl = isEffect
+            ? effectUrlsBySource.get(source) ?? effectUrlsByCardKey.get(cardKey) ?? newUrl
+            : undefined;
           const label = isAssign ? formatTargetLabel(cardKey, cardEntry) : cardKey;
           return (
             <div
@@ -295,7 +385,17 @@ function ArtworkApprovalContent() {
               )}
               <div className={studio.artworkCompareCell}>
                 {isEffect ? (
-                  <span className={studio.artworkEffectBadge}>{source}</span>
+                  effectUrl ? (
+                    <ApprovalThumb
+                      url={effectUrl}
+                      alt={`${label} proposed particle effect`}
+                      emptyLabel={`Particle effect preview unavailable for ${label}`}
+                      onHover={setHovered}
+                      onLeave={() => setHovered(null)}
+                    />
+                  ) : (
+                    <span className={studio.artworkEffectBadge}>Particle effect</span>
+                  )
                 ) : (
                   <ApprovalThumb
                     url={newUrl}

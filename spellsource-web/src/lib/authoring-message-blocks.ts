@@ -8,6 +8,19 @@ export type AssistantRenderBlock =
   | { type: "art-batch"; items: ArtworkReplyItem[]; toolCallIds: string[]; key: string }
   | { type: "part"; index: number; part: ThreadAssistantMessagePart; key: string };
 
+function vfxPreviewCardKey(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): string | null {
+  if (part.toolName !== "build_spell_vfx" || part.isError) return null;
+  const res = part.result as Record<string, unknown> | undefined;
+  const structured = (res?.structured as Record<string, unknown> | undefined) ?? res;
+  if (structured?.kind !== "data-vfxPreview") return null;
+  const args = part.args as Record<string, unknown> | undefined;
+  const key =
+    (typeof structured.cardKey === "string" && structured.cardKey.trim()) ||
+    (typeof args?.cardKey === "string" && args.cardKey.trim()) ||
+    "";
+  return key || "__default__";
+}
+
 function isNonVisualToolResult(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): boolean {
   const res = part.result as Record<string, unknown> | undefined;
   const kind = (res?.structured as Record<string, unknown> | undefined)?.kind ?? res?.kind;
@@ -160,6 +173,15 @@ export function groupAssistantRenderBlocks(
     runningArtParts = [];
   };
 
+  const lastVfxPreviewIndexByCard = new Map<string, number>();
+  for (let i = 0; i < content.length; i++) {
+    const part = content[i];
+    if (part && part.type === "tool-call") {
+      const cardKey = vfxPreviewCardKey(part);
+      if (cardKey) lastVfxPreviewIndexByCard.set(cardKey, i);
+    }
+  }
+
   for (let i = 0; i < content.length; i++) {
     const part = content[i];
     if (!part || isInvisiblePart(part)) continue;
@@ -172,6 +194,14 @@ export function groupAssistantRenderBlocks(
     if (part.type === "tool-call") {
       const args = part.args as Record<string, unknown> | undefined;
       if (toolActivity(part.toolName, args) || isNonVisualToolResult(part)) {
+        thinkingIndices.push(i);
+        continue;
+      }
+
+      // Collapse superseded previewOnly build_spell_vfx drafts for the same cardKey into Thinking
+      // so iterative VFX tweaking shows only the latest preview instead of stacking 3+ filmstrips.
+      const vfxCardKey = vfxPreviewCardKey(part);
+      if (vfxCardKey && lastVfxPreviewIndexByCard.get(vfxCardKey) !== i) {
         thinkingIndices.push(i);
         continue;
       }
