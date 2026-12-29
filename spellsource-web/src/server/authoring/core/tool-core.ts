@@ -39,6 +39,11 @@ import { queryEngineSource } from "../engine-source";
 import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
+  compileLuauVfxScript,
+  luauVfxScriptInputSchema,
+  type LuauVfxScriptInput,
+} from "../luau-vfx-compiler";
+import {
   readArtifactDescription, searchArtifactDescription, readWorkshopArtifact, searchWorkshopArtifacts, materializeWorkshopArtifact,
   readWorkshopArtifactInputSchema, searchWorkshopArtifactsInputSchema,
 } from "../workshop-artifact-tools";
@@ -545,6 +550,11 @@ export const buildSpellVfxInputSchema = z.object({
     )
     .optional()
     .describe("Optional RFC 6902 patches applied onto the built or existing ParticleHierarchySpec"),
+  luauScript: luauVfxScriptInputSchema
+    .optional()
+    .describe(
+      "Optional sandboxed Luau ABI v2 VFX/Feel choreography & procedural 50-PPU sprite script compiled into portable bytecodeB64 for deterministic cross-platform execution."
+    ),
   previewOnly: z
     .boolean()
     .optional()
@@ -721,7 +731,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "build_spell_vfx",
     description:
-      "Compose 50 PPU, 10 FPS projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
+      "Compose 50 PPU, 10 FPS projectile, impact and status VFX from a reference sheet, per-role Aseprite tags, transparent PNG grids, or sandboxed Luau choreography & procedural 50-PPU sprite scripts (luauScript). Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
     zodSchema: buildSpellVfxInputSchema,
     jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
   },
@@ -4148,6 +4158,7 @@ export class SpellsourceToolCore {
       colorStopsHex,
       hierarchySpecOverride,
       hierarchyPatches,
+      luauScript,
       previewOnly = false,
     } = buildSpellVfxInputSchema.parse(rawInput);
 
@@ -4259,6 +4270,31 @@ export class SpellsourceToolCore {
 
     if (hierarchyPatches && hierarchyPatches.length > 0) {
       particleHierarchySpec = applyRfc6902Patches(particleHierarchySpec, hierarchyPatches);
+    }
+
+    const specRecord = particleHierarchySpec as unknown as Record<string, unknown>;
+    const candidateLuau =
+      luauScript ??
+      (specRecord.luauScript && typeof specRecord.luauScript === "object"
+        ? (specRecord.luauScript as LuauVfxScriptInput)
+        : undefined);
+    if (candidateLuau) {
+      const { compiled, generatedInlineTextures } = await compileLuauVfxScript(candidateLuau);
+      specRecord.luauScript = compiled;
+      if (generatedInlineTextures.length > 0) {
+        const existingSheets = Array.isArray(particleHierarchySpec.inlineTextures)
+          ? [...particleHierarchySpec.inlineTextures]
+          : [];
+        for (const sheet of generatedInlineTextures) {
+          const idx = existingSheets.findIndex((s) => s && s.name === sheet.name);
+          if (idx >= 0) existingSheets[idx] = sheet;
+          else existingSheets.push(sheet);
+        }
+        particleHierarchySpec = {
+          ...particleHierarchySpec,
+          inlineTextures: existingSheets,
+        };
+      }
     }
 
     const hierarchyJson = JSON.stringify(particleHierarchySpec);

@@ -205,3 +205,98 @@ test("private PNG grids reach the local builder and the HTTP preview keeps 100 m
     store.mockRestore();
   }
 });
+
+test("luauScript compiles ABI v2 hero-specific choreography and procedural 50-PPU sprite strips into bytecodeB64 and rejects invalid Luau", async () => {
+  const sharp = (await import("sharp")).default;
+  const {KubernetesAuthoringSandboxClient} = await import("../../server/authoring/k8s-sandbox-client");
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const native = await import("../../server/native-hand-worker");
+  const render = jest.spyOn(native, "requestVfxFilmstrip").mockRejectedValue(new Error("Offline test"));
+  const sandbox = new KubernetesAuthoringSandboxClient({userSub: "qa", projectId: "effects"});
+  jest.spyOn(sandbox, "isKubernetesMode").mockReturnValue(false);
+  const core = new SpellsourceToolCore({
+    userSub: "qa",
+    sandboxClient: sandbox,
+    getHeadState: async () => ({cardsMap: {spell_qt_throw_shoes: {cardDesc: {}}}}),
+  } as any);
+
+  try {
+    const result = await core.buildSpellVfx({
+      cardKey: "spell_qt_throw_shoes",
+      previewOnly: true,
+      luauScript: {
+        seed: 2166,
+        source: `
+          return {
+            cast = function(evt, fx)
+              fx.play_anim("source", "Cast", false)
+              fx.punch_scale("source", -0.10, 0.14, 0.20)
+            end,
+            impact = function(evt, fx)
+              if evt.target.is_hero and evt.target.card_id == "hero_president_bush" then
+                fx.play_anim("target", "DodgeShoe", false)
+                fx.move_arc_px("target", 6, 0, 4, 0.28, "out_back", true)
+                fx.set_outline("target", "#FFD84DFF", 0.45, 8.0)
+              else
+                fx.play_anim("target", "Hit", false)
+                fx.flash_color("target", "#FF5252FF", 0.18, 0.85)
+                fx.shake_px("target", 3, 1, 0.24, 24)
+              end
+            end,
+          }
+        `,
+        proceduralSprites: [
+          {
+            name: "luau_thrown_shoe",
+            width: 16,
+            height: 16,
+            frameCount: 4,
+            seed: 99,
+            source: `
+              return function(frame_idx, total)
+                local b = frame_idx % 2
+                canvas.ellipse("front", 8, 6 + b, 4, 2, 148, 78, 42, 255, true)
+                canvas.circle("front", 7, 9 + b, 2, 210, 124, 72, 255, true)
+                canvas.outline_layer("front", "contour", 24, 18, 32, 255, 4)
+              end
+            `,
+          },
+        ],
+      },
+    });
+
+    const spec = result.structured.particleHierarchySpec as unknown as {
+      inlineTextures: Array<{name: string; base64Png: string; gridCols: number; gridRows: number; pixelsPerUnit: number}>;
+      luauScript: {
+        apiVersion: number;
+        bytecodeB64: string;
+        proceduralSprites: Array<{name: string; bytecodeB64: string; frameCount: number}>;
+      };
+    };
+
+    expect(spec.luauScript.apiVersion).toBe(2);
+    expect(spec.luauScript.bytecodeB64.length).toBeGreaterThan(32);
+    expect(spec.luauScript.proceduralSprites).toHaveLength(1);
+    expect(spec.luauScript.proceduralSprites[0].name).toBe("luau_thrown_shoe");
+    expect(spec.luauScript.proceduralSprites[0].bytecodeB64.length).toBeGreaterThan(32);
+
+    const shoeSheet = spec.inlineTextures.find((s) => s.name === "luau_thrown_shoe");
+    expect(shoeSheet).toBeDefined();
+    expect(shoeSheet).toMatchObject({gridCols: 4, gridRows: 1, pixelsPerUnit: 50});
+    const meta = await sharp(Buffer.from(shoeSheet!.base64Png, "base64")).metadata();
+    expect(meta).toMatchObject({width: 64, height: 16, channels: 4});
+
+    // Invalid syntax or invalid fx slot must fail fast during authoring validation
+    await expect(
+      core.buildSpellVfx({
+        cardKey: "spell_qt_throw_shoes",
+        previewOnly: true,
+        luauScript: {
+          source: "return { impact = function(evt, fx) fx.play_anim('invalid_slot_xyz', 'Hit') end }",
+        },
+      })
+    ).rejects.toThrow(/Luau VFX choreography script failed validation/i);
+  } finally {
+    render.mockRestore();
+  }
+});

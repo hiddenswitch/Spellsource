@@ -1,4 +1,4 @@
-// test_luau_vm.cpp — Unit tests for libspellsource_luau sandbox, determinism, and pixel-art kernel
+// test_luau_vm.cpp — Unit tests for libspellsource_luau ABI v2: status overlays, procedural 50-PPU sprites, and VFX/Feel choreography
 #include "spellsource_luau.h"
 
 #include <cstdint>
@@ -54,9 +54,9 @@ end
 )LUAU";
 
 static int test_status_web_and_protection() {
-    std::printf("[TEST] status_web.luau + protected_mask + determinism...\n");
+    std::printf("[TEST] status_web.luau + protected_mask + determinism (ABI v2)...\n");
 
-    CHECK(ss_luau_abi_version() == 1u, "ABI version must be 1");
+    CHECK(ss_luau_abi_version() == 2u, "ABI version must be 2");
 
     uint8_t* bc = nullptr;
     size_t bc_len = 0;
@@ -69,13 +69,11 @@ static int test_status_web_and_protection() {
     std::vector<uint8_t> ink(W * H, 0);
     std::vector<uint8_t> prot(W * H, 0);
 
-    // Build a miniature creature silhouette (body + weapon protrusion)
     for (int y = 4; y < 22; ++y) {
         for (int x = 6; x < 22; ++x) {
             ink[y * W + x] = 1;
         }
     }
-    // Protected eye/weapon region covering x=[10..15], y=[16..19]
     for (int y = 16; y < 20; ++y) {
         for (int x = 10; x < 16; ++x) {
             prot[y * W + x] = 1;
@@ -101,7 +99,6 @@ static int test_status_web_and_protection() {
     CHECK(front_px > 0, "front layer must have drawn silk cuffs/knot");
     CHECK(contour_px > 0, "contour layer must have drawn segmented outline");
 
-    // Verify ZERO opaque pixels (alpha >= 224) on any protected cell across all 3 layers
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
             if (prot[y * W + x] != 0) {
@@ -113,10 +110,8 @@ static int test_status_web_and_protection() {
         }
     }
 
-    // Verify unprotected knot at (5, 6) was drawn with alpha=235
     CHECK(front1[(6 * W + 5) * 4 + 3] == 235u, "unprotected flank knot must be drawn");
 
-    // Verify byte-for-byte determinism across repeated runs with identical seed & tick
     rc = ss_luau_run_status_program(vm, bc, bc_len, W, H, ink.data(), prot.data(),
                                     3, 1963u, back2.data(), front2.data(), contour2.data(),
                                     50000u, 250000u, err, sizeof(err));
@@ -124,6 +119,141 @@ static int test_status_web_and_protection() {
     CHECK(back1 == back2, "back buffer must be deterministic across repeated runs");
     CHECK(front1 == front2, "front buffer must be deterministic across repeated runs");
     CHECK(contour1 == contour2, "contour buffer must be deterministic across repeated runs");
+
+    ss_luau_vm_destroy(vm);
+    ss_luau_free_buffer(bc);
+    std::printf("  PASS\n");
+    return 0;
+}
+
+static int test_procedural_sprite_strip() {
+    std::printf("[TEST] ss_luau_run_sprite_program (4-frame 16x16 pixel-art boot + outline_layer)...\n");
+    const char* src = R"LUAU(
+return function(frame_idx, total_frames)
+    local t = frame_idx / math.max(1, total_frames - 1)
+    local bounce = math.floor(ease.eval("out_quad", t) * 2 + 0.5)
+    -- Draw boot sole + leather body on front layer
+    canvas.ellipse("front", 8, 6 + bounce, 4, 2, 138, 72, 42, 255, true)
+    canvas.circle("front", 7, 9 + bounce, 2, 196, 114, 68, 255, true)
+    -- Specular lace pixel
+    canvas.pset("front", 8, 9 + bounce, 250, 232, 196, 255)
+    -- Palette swap test + pget check
+    local r, g, b, a = canvas.pget("front", 8, 9 + bounce)
+    assert(a == 255 and r == 250)
+    -- Generate 1-px dark pixel-art contour around front silhouette
+    canvas.outline_layer("front", "contour", 28, 20, 36, 255, 4)
+    -- Subtle rear motion ring
+    canvas.ring("back", 8, 7 + bounce, 5, 6, 255, 220, 140, 96)
+end
+)LUAU";
+
+    uint8_t* bc = nullptr;
+    size_t bc_len = 0;
+    char err[256] = {};
+    int32_t rc = ss_luau_compile(src, std::strlen(src), &bc, &bc_len, err, sizeof(err));
+    CHECK(rc == SS_LUAU_OK && bc != nullptr, err);
+
+    SsLuauVm* vm = ss_luau_vm_create(2u * 1024u * 1024u);
+    CHECK(vm != nullptr, "vm create failed");
+
+    const int32_t W = 16, H = 16, N = 4;
+    std::vector<uint8_t> frames1(W * H * N * 4, 0);
+    std::vector<uint8_t> frames2(W * H * N * 4, 0);
+
+    rc = ss_luau_run_sprite_program(vm, bc, bc_len, W, H, N, 777u, frames1.data(), 80000u, 250000u, err, sizeof(err));
+    CHECK(rc == SS_LUAU_OK, err);
+
+    // Every cel must have non-zero drawn pixels and cel 0 != cel 3 due to bounce offset
+    for (int f = 0; f < N; ++f) {
+        int non_zero = 0;
+        bool saw_contour = false;
+        const uint8_t* cel = frames1.data() + f * (W * H * 4);
+        for (int i = 0; i < W * H; ++i) {
+            if (cel[i * 4 + 3] > 0) non_zero++;
+            if (cel[i * 4 + 0] == 28 && cel[i * 4 + 1] == 20 && cel[i * 4 + 2] == 36 && cel[i * 4 + 3] == 255) {
+                saw_contour = true;
+            }
+        }
+        CHECK(non_zero > 20, "each sprite cel must contain drawn pixels");
+        CHECK(saw_contour, "each sprite cel must contain 1-px outline_layer contour");
+    }
+
+    bool cel0_differs_cel3 = std::memcmp(frames1.data(), frames1.data() + 3 * (W * H * 4), W * H * 4) != 0;
+    CHECK(cel0_differs_cel3, "animated cels must advance across frame_idx");
+
+    rc = ss_luau_run_sprite_program(vm, bc, bc_len, W, H, N, 777u, frames2.data(), 80000u, 250000u, err, sizeof(err));
+    CHECK(rc == SS_LUAU_OK && frames1 == frames2, "procedural sprite strip must be byte-for-byte deterministic");
+
+    ss_luau_vm_destroy(vm);
+    ss_luau_free_buffer(bc);
+    std::printf("  PASS\n");
+    return 0;
+}
+
+static int test_vfx_event_choreography() {
+    std::printf("[TEST] ss_luau_run_vfx_event (hero-specific impact animation + Feel/DOTween/outline/status)...\n");
+    const char* src = R"LUAU(
+return {
+    cast = function(evt, fx)
+        fx.play_anim("source", "Cast", false)
+        fx.punch_scale("source", -0.12, 0.16, 0.22, 6, 0.5)
+    end,
+    impact = function(evt, fx)
+        if evt.target.is_hero and evt.target.card_id == "hero_president_bush" then
+            fx.play_anim("target", "DodgeShoe", false)
+            fx.move_arc_px("target", 6, 0, 4, 0.28, "out_back", true)
+            fx.set_outline("target", "#FFD84DFF", 0.45, 8.0)
+            fx.play_clip("target", "luau_shoe_bounce", 12, 1.0, 0, 14)
+        else
+            fx.play_anim("target", "Hit", false)
+            fx.flash_color("target", "#FF5252FF", 0.18, 0.85)
+            fx.shake_px("target", 3, 1, 0.24, 24)
+            fx.shockwave("target", 1.25, 0.35, "#FFE082FF")
+            fx.apply_status("target", "status_web", 0.8, "#E4F2EDDC", 50)
+            fx.camera_shake_px(2, 0.20, 24)
+        end
+    end,
+}
+)LUAU";
+
+    uint8_t* bc = nullptr;
+    size_t bc_len = 0;
+    char err[256] = {};
+    int32_t rc = ss_luau_compile(src, std::strlen(src), &bc, &bc_len, err, sizeof(err));
+    CHECK(rc == SS_LUAU_OK && bc != nullptr, err);
+
+    SsLuauVm* vm = ss_luau_vm_create(2u * 1024u * 1024u);
+    CHECK(vm != nullptr, "vm create failed");
+
+    // Case A: Impact on specific hero `hero_president_bush` -> emits DodgeShoe anim + move_arc_px + set_outline + play_clip
+    SsLuauEventContext evt{};
+    evt.phase = SS_LUAU_PHASE_IMPACT;
+    evt.seed = 2166u;
+    evt.damage = 2;
+    std::snprintf(evt.spell_card_id, sizeof(evt.spell_card_id), "spell_qt_throw_shoes");
+    evt.target.entity_id = 99;
+    evt.target.is_hero = 1;
+    std::snprintf(evt.target.card_id, sizeof(evt.target.card_id), "hero_president_bush");
+
+    SsLuauVfxCmd cmds[16] = {};
+    uint32_t count = 0;
+    rc = ss_luau_run_vfx_event(vm, bc, bc_len, &evt, cmds, 16u, &count, 50000u, err, sizeof(err));
+    CHECK(rc == SS_LUAU_OK, err);
+    CHECK(count == 4u, "expected 4 commands for specific hero DodgeShoe branch");
+    CHECK(cmds[0].cmd_type == SS_LUAU_CMD_PLAY_ANIM && std::strcmp(cmds[0].str_arg, "DodgeShoe") == 0, "cmd 0 must play DodgeShoe");
+    CHECK(cmds[1].cmd_type == SS_LUAU_CMD_MOVE_ARC_PX && cmds[1].i0 == SS_LUAU_EASE_OUT_BACK && cmds[1].i1 == 1, "cmd 1 must move_arc_px");
+    CHECK(cmds[2].cmd_type == SS_LUAU_CMD_SET_OUTLINE && cmds[2].rgba == 0xFFD84DFFu, "cmd 2 must set gold outline");
+    CHECK(cmds[3].cmd_type == SS_LUAU_CMD_PLAY_CLIP && std::strcmp(cmds[3].str_arg, "luau_shoe_bounce") == 0, "cmd 3 must play procedural clip");
+
+    // Case B: Impact on regular minion `minion_tank_demon` -> emits Hit anim + flash + shake_px + shockwave + apply_status + camera_shake_px
+    evt.target.is_hero = 0;
+    std::snprintf(evt.target.card_id, sizeof(evt.target.card_id), "minion_tank_demon");
+    rc = ss_luau_run_vfx_event(vm, bc, bc_len, &evt, cmds, 16u, &count, 50000u, err, sizeof(err));
+    CHECK(rc == SS_LUAU_OK, err);
+    CHECK(count == 6u, "expected 6 commands for regular target branch");
+    CHECK(cmds[0].cmd_type == SS_LUAU_CMD_PLAY_ANIM && std::strcmp(cmds[0].str_arg, "Hit") == 0, "fallback anim must be Hit");
+    CHECK(cmds[4].cmd_type == SS_LUAU_CMD_APPLY_STATUS && cmds[4].delay_ms == 50, "cmd 4 must apply delayed status_web");
+    CHECK(cmds[5].cmd_type == SS_LUAU_CMD_CAMERA_SHAKE_PX && cmds[5].target_slot == SS_LUAU_SLOT_BOARD, "cmd 5 must shake board");
 
     ss_luau_vm_destroy(vm);
     ss_luau_free_buffer(bc);
@@ -170,7 +300,6 @@ end
     int32_t rc = ss_luau_compile(src, std::strlen(src), &bc, &bc_len, err, sizeof(err));
     CHECK(rc == SS_LUAU_OK, err);
 
-    // 1 MiB heap cap (script attempts to allocate ~256 MiB of strings + table entries)
     SsLuauVm* vm = ss_luau_vm_create(1024u * 1024u);
     CHECK(vm != nullptr, "vm create failed");
 
@@ -215,9 +344,11 @@ static int test_pixel_op_budget() {
 
 int main() {
     if (test_status_web_and_protection() != 0) return 1;
+    if (test_procedural_sprite_strip() != 0) return 1;
+    if (test_vfx_event_choreography() != 0) return 1;
     if (test_instruction_budget() != 0) return 1;
     if (test_memory_budget() != 0) return 1;
     if (test_pixel_op_budget() != 0) return 1;
-    std::printf("ALL LIBSPELLSOURCE_LUAU TESTS PASSED!\n");
+    std::printf("ALL LIBSPELLSOURCE_LUAU ABI V2 TESTS PASSED!\n");
     return 0;
 }

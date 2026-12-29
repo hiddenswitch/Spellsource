@@ -100,3 +100,50 @@ For statuses use one attached `OngoingStatus` hierarchy per host, reconcile refr
 For silhouette-bound Web or cloth, the Unity compositor reads `art.statusVisualJson` separately. Keep front strands below the eyes, route back strands behind the weapon, and use actual flank anchors. The Web preset starts with exact ink, a one-pixel bridge limit, 2–5 anchors by tier, one knot and a clear upper 45%. Its mean front alpha over ink is budgeted at 0.10 and opaque ink coverage at 0.05. Let contours yield to Divine Shield and Deflect. Check playable outlines and the pedestal in the live scene. The optional Luau companion can draw into the status buffers with a declarative fallback. Keep repeating poses in cels, emitter physics in the hierarchy and geometry-dependent drawing in the compositor. The particle filmstrip alone cannot verify that stack.
 
 After review, pass the exact chosen spec as `hierarchySpecOverride` with `previewOnly: false` to attach it. Keep the source cels and evidence beside the reviewed JSON.
+
+## Sandboxed Luau VFX, Feel & Procedural 50-PPU Art (`luauScript`, ABI v2)
+
+Pass `luauScript` to `build_spell_vfx` to drive conditional actor reactions, Feel/DOTween micro-animations, dynamic outlines, temporary status overlays, and procedural 50-PPU pixel-art cels. `build_spell_vfx` compiles Luau to portable bytecode (`bytecodeB64`) and dry-runs it in the sandboxed VM (2 MiB heap, 50k instruction budget, deterministic PCG32 `rng.*`) so WebGL, iOS, and Linux players execute it identically with zero JIT.
+
+### 1. Choreography hooks (`cast`, `flight_tick`, `impact`, `on_event`)
+
+Return a phase table `{ cast = fn, flight_tick = fn, impact = fn }` or `{ on_event = fn }`. Each hook receives `(evt, fx)`:
+- `evt`: `{ phase, tick, progress, seed, damage, target_index, target_count, spell_card_id, source, target }` where `evt.source` and `evt.target` provide `{ entity_id, card_id, hero_class, is_hero, is_friendly, attack, hp, max_hp, width_px, height_px }`.
+- `fx` commands (`slot` is `"source"`, `"target"`, `"board"`, or `"missile"`; all positional movements snap strictly to the **50-PPU integer pixel grid**):
+  - `fx.play_anim(slot, tag_name [, loop_bool, delay_ms])` — plays a named Aseprite frame tag on the actor's `AsepriteSpriteAnimator` (e.g. hero-specific `"DodgeShoe"` vs fallback `"Hit"`; non-death one-shot tags automatically return to `"Idle"`).
+  - `fx.play_clip(slot, clip_name [, fps, scale, offset_x_px, offset_y_px, delay_ms])` — spawns a one-shot 50-PPU animated sprite clip (procedural or inline) over the actor.
+  - `fx.punch_scale(slot, sx, sy, duration_sec [, vibrato, elasticity, delay_ms])` — Feel/DOTween squash-and-stretch impulse.
+  - `fx.shake_px(slot, amp_x_px, amp_y_px, duration_sec [, freq_hz, delay_ms])` — 50-PPU integer-pixel-quantized hit shake.
+  - `fx.move_arc_px(slot, dx_px, dy_px, arc_height_px, duration_sec [, ease_name, return_to_origin, delay_ms])` — 50-PPU pixel-snapped parabolic hop, dodge, or recoil (`"linear"`, `"in_quad"`, `"out_quad"`, `"in_out_quad"`, `"out_back"`, `"out_elastic"`, `"out_bounce"`).
+  - `fx.flash_color(slot, "#RRGGBBAA", duration_sec [, intensity, delay_ms])` — sprite hit-flash tint pulse.
+  - `fx.set_outline(slot, "#RRGGBBAA", duration_sec [, pulse_hz, delay_ms])` — dynamic 1-px `SpriteOutline` rim highlight/pulse.
+  - `fx.shockwave(slot, radius_scale, duration_sec [, "#RRGGBBAA", delay_ms])` — triggers `PixelDistortionShockwave` ring at the actor's torso anchor.
+  - `fx.burst_particles(slot, count [, node_name, delay_ms])` — emits particles from a child `ParticleSystem`.
+  - `fx.apply_status(slot, preset_or_json, duration_sec [, "#RRGGBBAA", delay_ms])` — composites a temporary 50-PPU `ActorStatusCompositor` overlay (`"status_web"`, `"status_frost"`, `"status_burn"`, `"status_cloth"`, or `StatusVisualSpec` JSON).
+  - `fx.camera_shake_px(amp_px, duration_sec [, freq_hz, delay_ms])` — pixel-quantized board/camera shake.
+
+```lua
+return {
+  cast = function(evt, fx)
+    fx.play_anim("source", "Cast", false)
+    fx.punch_scale("source", -0.10, 0.14, 0.20)
+  end,
+  impact = function(evt, fx)
+    if evt.target.is_hero and evt.target.card_id == "hero_target_special" then
+      fx.play_anim("target", "DodgeShoe", false)
+      fx.move_arc_px("target", 6, 0, 4, 0.28, "out_back", true)
+      fx.set_outline("target", "#ffd84dff", 0.40, 8.0)
+    else
+      fx.play_anim("target", "Hit", false)
+      fx.flash_color("target", "#ff5252ff", 0.16, 0.85)
+      fx.shake_px("target", 3, 1, 0.22, 20)
+      fx.shockwave("target", 1.25, 0.35)
+    end
+  end,
+}
+```
+
+### 2. Procedural 50-PPU sprite strips (`luauScript.proceduralSprites`)
+
+Each entry `{ name, width, height, frameCount, seed, source }` runs `function(frame_idx, frame_count)` across `"back"`, `"front"`, and `"contour"` working layers (composited `back -> front -> contour`) and registers `{name}_0 .. {name}_{N-1}` at 50 PPU with `FilterMode.Point`:
+- Primitives: `canvas.pset`, `canvas.pget`, `canvas.clear`, `canvas.line` (Bresenham + dashes), `canvas.bow` (integer catenary), `canvas.rect`, `canvas.circle` (midpoint integer circle), `canvas.ellipse`, `canvas.ring`, `canvas.dither` (2×2 / 4×4 Bayer), `canvas.outline_layer(src, dst, r, g, b, a, 4|8)` (1-px hard pixel-art contour), `canvas.remap_palette`, `ease.eval(name, t)`, and deterministic `rng.int` / `rng.float` / `rng.chance`.

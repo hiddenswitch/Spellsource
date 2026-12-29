@@ -124,8 +124,10 @@ tasks.register('copyNetJavadoc', Copy) {
 tasks.named("createDist").configure {
   def fs = services.get(org.gradle.api.file.FileSystemOperations)
   def contributeMdFile = project.parent.layout.projectDirectory.file("CONTRIBUTE.md").asFile
+  def nativeLuauDir = project.parent.layout.projectDirectory.dir("native/spellsource-luau").asFile
   def targetDistDir = layout.projectDirectory.dir(distDir).asFile
   inputs.dir("skills")
+  inputs.dir(nativeLuauDir)
   outputs.dir(distDir)
 
   group "spellsource"
@@ -134,6 +136,12 @@ tasks.named("createDist").configure {
     fs.copy {
       from contributeMdFile
       into targetDistDir
+    }
+    fs.copy {
+      from nativeLuauDir
+      into new File(targetDistDir, "native/spellsource-luau")
+      exclude "build/**"
+      exclude "third_party/**"
     }
   }
 }

@@ -31,7 +31,7 @@ build_linux() {
         -DSS_LUAU_ENABLE_COMPILER=ON \
         -DSS_LUAU_BUILD_TESTS=ON \
         -DSS_LUAU_USE_LONGJMP=OFF
-    cmake --build "${bdir}" --target spellsource_luau test_luau_vm
+    cmake --build "${bdir}" --target spellsource_luau test_luau_vm ss_luau_cli
 
     mkdir -p "${UNITY_PLUGINS}/x86_64"
     cp -f "${bdir}/libspellsource_luau.so" "${UNITY_PLUGINS}/x86_64/libspellsource_luau.so"
@@ -116,10 +116,28 @@ build_ios() {
     echo "[spellsource-luau] Installed: ${UNITY_PLUGINS}/iOS/libspellsource_luau.a"
 }
 
+build_cli() {
+    echo "[spellsource-luau] Building standalone ss_luau_cli..."
+    local bdir="${ROOT_DIR}/build/linux-x86_64"
+    mkdir -p "${bdir}"
+    cmake -S "${ROOT_DIR}" -B "${bdir}" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_FLAGS="-std=c++17 -O3 -fPIC -fvisibility=hidden" \
+        -DCMAKE_C_FLAGS="-O3 -fPIC -fvisibility=hidden" \
+        -DSS_LUAU_BUILD_SHARED=OFF \
+        -DSS_LUAU_ENABLE_COMPILER=ON \
+        -DSS_LUAU_BUILD_TESTS=ON \
+        -DSS_LUAU_USE_LONGJMP=OFF
+    cmake --build "${bdir}" --target ss_luau_cli
+}
+
 ensure_luau
 
 TARGET="${1:-all}"
 case "${TARGET}" in
+    cli)
+        build_cli
+        ;;
     linux)
         build_linux
         ;;
