@@ -1,4 +1,4 @@
-# Spellsource VFX at 50 PPU and 10 FPS
+# Spellsource VFX at 50 PPU with 12 FPS cels and 60 FPS motion
 
 Choose the gesture that identifies the spell in a single frame. A cut should split along a diagonal. A nova should spread along the ground. An enchantment can be a single slow glint traveling around the silhouette. Remove any layer that competes with that gesture.
 
@@ -19,7 +19,7 @@ Work in the code sandbox. Save the preview's `particleHierarchySpec` as `effect.
 spellsource-vfx lint effect.json
 # Optional. Emit a new standalone spec, preserving PNG bytes, positions and animation.
 spellsource-vfx lint effect.json --fix-pitch corrected.json
-spellsource-vfx render corrected.json --name check --target Cat --frames 11 --out-dir review --review
+spellsource-vfx render corrected.json --name check --target Cat --frames 12 --out-dir review --review
 spellsource-vfx lint corrected.json --metrics review/check-metrics.json
 ```
 
@@ -55,7 +55,7 @@ Use `build_spell_vfx` with `previewOnly: true`. Choose a complete `referenceShee
 
 Open [combat_fragments.aseprite](../assets/combat_fragments.aseprite). Its four three-cel tags are `sun_chip` (hot diagonal), `frost_spall` (cold facet), `mint_cross` (healing) and `ink_petal` (violet curl). Each holds a steady pivot inside an 8×8 cell. Maximum painted extents step through 5, 3 and 1 px. Choose a single tag for `fragment`. A pin, offset bevel and one dark edge often read better than a detailed miniature. Keep single-pixel features opaque and gutters fully transparent.
 
-For an optional concept pass, use [Krea 2 reference mode](comfyui-recipes.md) at the trained 192×192 bucket. Prepare a 24×24 guide enlarged 8× with nearest sampling. Ask for three rows of three isolated spell fragments, one family per row, a shrinking silhouette from left to right, flat background, no text or grid lines. This is experimental. Inspect the restored 24×24 grid, select one row and redraw any ambiguous pixels at 1× in Besprited. Register each pose by hand. Save the row as a 100 ms tag or a 24×8 RGBA PNG. Keep only crisp, coherent candidates.
+For an optional concept pass, use [Krea 2 reference mode](comfyui-recipes.md) at the trained 192×192 bucket. Prepare a 24×24 guide enlarged 8× with nearest sampling. Ask for three rows of three isolated spell fragments, one family per row, a shrinking silhouette from left to right, flat background, no text or grid lines. This is experimental. Inspect the restored 24×24 grid, select one row and redraw any ambiguous pixels at 1× in Besprited. Register each pose by hand. Save the row as a 12 FPS tag or a 24×8 RGBA PNG. Keep only crisp, coherent candidates.
 
 ```sh
 spellsource-vfx build --name chip --category IMPACT --clip fragment=chips.png --grid 3x1 --frame-count 3 --out chip.json
@@ -64,19 +64,19 @@ spellsource-vfx lint chip.json --max-ink chips=5x5
 
 ### Time and motion
 
-`MissileFiredHandler` resolves Cast, Missile and Hit. At the standard 150 px lane, the one-second starter flashes at 0 ms, launches at 100, contacts at 600 and clears at 1000. Actual travel depends on distance. Budget at least 600 ms. Judge the leading edge with the wake hidden. The September Blue Fireball reference in `Assets/Prefabs/Missiles` has about 146 painted pixels in a 21×11 horizontal pose. A needle can be slimmer. Put the hot edge forward and taper the rear into a short world-space wake. Let rising smoke and falling chips separate by gravity. Open negative space through the strike within two ticks.
+`MissileFiredHandler` resolves Cast, Missile and Hit. At the standard 150 px lane, the one-second starter flashes at 0 ms, launches at 83, contacts at 583 and clears at 1000. Actual travel depends on distance. Budget at least 600 ms. Judge the leading edge with the wake hidden. The September Blue Fireball reference in `Assets/Prefabs/Missiles` has about 146 painted pixels in a 21×11 horizontal pose. A needle can be slimmer. Put the hot edge forward and taper the rear into a short world-space wake. Let rising smoke and falling chips separate by gravity. Open negative space through the strike within two ticks.
 
-For a rotating head draw five equal clips facing right, 22.5°, 45°, 67.5° and up. Use a common pivot. Two poses per heading fit a 2×5 PNG or one ten-cel tag. Set `directional: true` on the head or use `--clip head=bolt.png --grid 2x5 --directional-head`. `Quadrant5` follows the tangent and mirrors the angles. The card loops the first heading. A plain right-facing clip retains stepped movement. Keep cels on 100 ms ticks.
+For a rotating head draw five equal clips facing right, 22.5°, 45°, 67.5° and up. Use a common pivot. Two poses per heading fit a 2×5 PNG or one ten-cel tag. Set `directional: true` on the head or use `--clip head=bolt.png --grid 2x5 --directional-head`. `Quadrant5` follows the tangent and mirrors the angles. The card loops the first heading. Both plain clips and directional heads advance along the curve at 60 Hz. Each cel spans five motion samples. Keep the head moving on the intervening samples and snap the rendered position to the 50 PPU grid.
 
 ## Iterate in the sandbox
 
-Build once and export the generated drawings. In Aseprite or Besprited, edit only the strips that need changes. Keep canvas, pivot, cel count, order and 100 ms duration. Rebuild with identical inputs and `--use-cels`. A supplied clip stays in its own source document. Use `--clip` to change timing or replace an entire layer.
+Build once and export the generated drawings. In Aseprite or Besprited, edit only the strips that need changes. Keep canvas, pivot, cel count, order and 12 FPS timing (83 or 84 ms, totaling 1000 ms per 12 cels). Rebuild with identical inputs and `--use-cels`. A supplied clip stays in its own source document. Use `--clip` to change timing or replace an entire layer.
 
 ```sh
 spellsource-vfx build --name Ember --export-cels art/ember --out before.json
 # Edit art/ember/pixel_head.aseprite or pixel_cinder.aseprite.
 spellsource-vfx build --name Ember --use-cels art/ember --out after.json
-spellsource-vfx render after.json --compare before.json --frames 11 --review --out-dir review
+spellsource-vfx render after.json --compare before.json --frames 12 --review --out-dir review
 spellsource-vfx lint after.json --max-ink pixel_cinder=5x5 --metrics review/after-metrics.json
 ```
 
@@ -86,7 +86,7 @@ Use the sandbox to batch-check the **same saved effect** on all six hosts. `--ta
 for host in 'Floating Eye' Bogling Cat Dryad Dreadnaught 'Tank Demon'
 do
   dir="review/$host"
-  spellsource-vfx render after.json --target "$host" --name spell --frames 11 --out-dir "$dir" --review || exit 1
+  spellsource-vfx render after.json --target "$host" --name spell --frames 12 --out-dir "$dir" --review || exit 1
   spellsource-vfx lint after.json --metrics "$dir/spell-metrics.json" > "$dir/lint.json" || echo "Review $host"
 done
 ```
@@ -100,6 +100,40 @@ For statuses use one attached `OngoingStatus` hierarchy per host, reconcile refr
 For silhouette-bound Web or cloth, the Unity compositor reads `art.statusVisualJson` separately. Keep front strands below the eyes, route back strands behind the weapon, and use actual flank anchors. The Web preset starts with exact ink, a one-pixel bridge limit, 2–5 anchors by tier, one knot and a clear upper 45%. Its mean front alpha over ink is budgeted at 0.10 and opaque ink coverage at 0.05. Let contours yield to Divine Shield and Deflect. Check playable outlines and the pedestal in the live scene. The optional Luau companion can draw into the status buffers with a declarative fallback. Keep repeating poses in cels, emitter physics in the hierarchy and geometry-dependent drawing in the compositor. The particle filmstrip alone cannot verify that stack.
 
 After review, pass the exact chosen spec as `hierarchySpecOverride` with `previewOnly: false` to attach it. Keep the source cels and evidence beside the reviewed JSON.
+
+## Scripted choreography with Luau API 3
+
+Start with [Classic Arc](../assets/classic-arc.luau) to match the existing missile on the reference lane. To experiment, move the two cubic controls and compare against the same hierarchy without a plan. For a status, [Rim Light](../assets/rim-light.luau) places two [seven-pixel glints](../assets/glint-cels.luau) outside the projected body. Build it with `--category STATUS_AURA --sheet status_enchanted_aura.aseprite --fit-actor Dryad --plan rim-light.luau --procedural Glint:7x7x5=glint-cels.luau`.
+
+Use the hierarchy for sprite sheets, sorting, lifetime and physics. Paint the head, fragments and impact shapes in Besprited or Aseprite. Use Luau to decide **where and when** the pieces play. For example, [Ember Recall](../assets/ember-recall.luau) staggers a volley by one cel per target and sends a single [tiny ember](../assets/ember-cels.luau) home beneath the impact. The returning spark has no contact. The target reacts just once.
+
+```sh
+# Run with both .luau examples in the working directory.
+spellsource-vfx build --name Control --category PROJECTILE --out control.json
+spellsource-vfx build --name Recall --category PROJECTILE --plan ember-recall.luau \
+  --procedural Ember:9x9x4=ember-cels.luau --out recall.json
+spellsource-vfx render recall.json --compare control.json --frames 12 --review --out-dir review
+```
+
+In `build_spell_vfx`, pass the result as `hierarchySpecOverride` or use `luauScript` with `apiVersion: 3`, `source` and optional `proceduralSprites`. Include source so the web compiler can validate each hook and produce portable bytecode. Confirm `playback` is `plan` and `scriptApi` is 3. A diagram or `not_evaluated` result cannot verify choreography. Read the Unity preview's `planHooks` bit mask, `contacts`, `cues` (tick, ms, slot and delivery), `motionFps` and `celFps`. The reference actors are static. Check actual animation tags in a recorded cast. One frame of travel at 60 Hz is 1/60 s. Five samples are one cel. Check that the contact lands as the head disappears and the last frame is clean.
+
+Return a table of functions receiving `(ctx, p)`. Each function prepares a schedule once. Keep it self-contained. Time arguments are **integer cel ticks**. Unity evaluates curves between those ticks.
+
+| Hook | Context |
+| --- | --- |
+| `plan_cast` (1) | Source is known. Targets are still empty. Put the anticipation here. |
+| `plan_launch` (2) | One call for the whole ordered `ctx.targets` array, including repeated actors. Use `ctx.release_tick` for a shared launch. It is zero after a separate cast. |
+| `plan_reaction` (4) | Planned once per contact. Only the contacted actor is in `ctx.targets[1]`. Times are relative to contact. `ctx.value` is the host's snapshot. |
+| `plan_status` (8) | The host is `ctx.targets[1]`. Use clips, bursts, offsets and tags within the ambient loop. |
+
+Coordinates are art pixels in the camera plane, +Y up. `ctx.source.cast` is the origin. `actor.torso` carries that target occurrence's slot. Keep this point as the endpoint when binding contacts. For other points use `{x = 12, y = 5}`. The context includes `fps` (12), `ppu` (50), `speed` in world units per second, `bend`, `lift`, `seed` and `spell_card_id`.
+
+- `p:flight("Missile", start, control1, control2, finish, tick, ticks)` plays the authored branch on a cubic curve. Allow at least three cels. A named sprite strip can replace `"Missile"` and take a final emitter name for the wake. Draw that strip facing right.
+- `p:contact(actor, flightOrTick)` returns the contact tick. It marks presentation only. Each target occurrence may have one. Use `p:cue("Hit", actor.torso, tick)` for the actual burst and `p:cue("Cast", ctx.source.cast, 0)` for the flash.
+- `p:tag(actor, name, tick)`, `p:clip(name, point, tick)` and `p:burst(emitter, point, tick, count)` schedule actor animation, a one-shot strip and a named Shuriken emission. Emitter names must be unique in the hierarchy.
+- `p:offset(actor, {x = 2, y = 0}, tick, ticks)` kicks the ink two pixels and eases it back to rest. Keep small actors to one pixel.
+
+Keep each plan within six seconds including tails, 128 tracks across hooks, 16 flights and 512 explicit burst particles. Status plans and reactions cannot schedule more flights or contacts.
 
 ## Sandboxed Luau VFX, Feel & Procedural 50-PPU Art (`luauScript`, ABI v2)
 

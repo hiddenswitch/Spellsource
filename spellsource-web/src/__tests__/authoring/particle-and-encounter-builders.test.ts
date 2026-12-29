@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import ParticleTimelineEditor, {
   bindInlineSpriteSheetToHierarchy,
   buildPresetParticleHierarchy,
-  quantizeTo10Fps,
+  quantizeMotionTime,
   simulateParticlePreviewAtTime,
   SPELL_VFX_PRESETS,
   validateParticleHierarchyJson,
@@ -55,7 +55,7 @@ afterEach(() => {
   canvasGetContextSpy = null;
 });
 
-describe("ParticleTimelineEditor — ParticleHierarchySpec v1.0 & 10-FPS Stepper (#1963)", () => {
+describe("ParticleTimelineEditor — ParticleHierarchySpec v1.0 & 12 FPS artwork and 60 FPS motion (#1963)", () => {
   test.each(SPELL_VFX_PRESETS.map((p) => p.id))(
     "preset '%s' emits valid ParticleHierarchySpec v1.0 JSON with 50 PPU textures and Fixed stepped gradients",
     (presetId) => {
@@ -69,14 +69,14 @@ describe("ParticleTimelineEditor — ParticleHierarchySpec v1.0 & 10-FPS Stepper
       expect(spec.inlineTextures.length).toBeGreaterThanOrEqual(1);
       for (const tex of spec.inlineTextures) {
         expect(tex.pixelsPerUnit).toBe(50);
-        expect(tex.framesPerSecond).toBe(10);
+        expect(tex.framesPerSecond).toBe(12);
         expect(tex.base64Png.length).toBeGreaterThan(20);
       }
 
       for (const child of spec.root.children) {
         expect(child.particleSystem?.main.startColor.gradientMode).toBe("Fixed");
         expect(child.particleSystem?.colorOverLifetime.color.gradientMode).toBe("Fixed");
-        expect(child.particleSystem?.textureSheetAnimation.framesPerSecond).toBe(10);
+        expect(child.particleSystem?.textureSheetAnimation.framesPerSecond).toBe(12);
       }
     }
   );
@@ -97,7 +97,7 @@ describe("ParticleTimelineEditor — ParticleHierarchySpec v1.0 & 10-FPS Stepper
     expect(result.errors.join(" ")).toMatch(/gradientMode must be "Fixed"/);
   });
 
-  test("binds exported 50-PPU InlineSpriteSheetSpec into inlineTextures and simulates 10-FPS timeline steps", () => {
+  test("binds exported 50-PPU InlineSpriteSheetSpec into inlineTextures and simulates 60 FPS timeline steps", () => {
     const base = buildPresetParticleHierarchy("frost_lance");
     const sheet: InlineSpriteSheetSpec = {
       name: "frost_bolt_sheet",
@@ -105,7 +105,7 @@ describe("ParticleTimelineEditor — ParticleHierarchySpec v1.0 & 10-FPS Stepper
       gridCols: 2,
       gridRows: 2,
       frameCount: 4,
-      fps: 10,
+      fps: 12,
       pixelsPerUnit: 50,
       pivotX: 0.5,
       pivotY: 0.5,
@@ -119,8 +119,11 @@ describe("ParticleTimelineEditor — ParticleHierarchySpec v1.0 & 10-FPS Stepper
       "inline://frost_bolt_sheet"
     );
 
-    expect(quantizeTo10Fps(0.24)).toBe(0.2);
-    expect(quantizeTo10Fps(0.76)).toBe(0.8);
+    expect(quantizeMotionTime(0.24)).toBe(14 / 60);
+    expect(quantizeMotionTime(0.76)).toBe(46 / 60);
+    const head = (i: number) => simulateParticlePreviewAtTime(bound, i / 60).find((p) => p.role === "Missile");
+    expect(head(4)).toBeUndefined();
+    expect(head(5)?.x).toBeLessThan(head(6)!.x);
     expect(simulateParticlePreviewAtTime(bound, 0.0).length).toBeGreaterThan(0);
     expect(simulateParticlePreviewAtTime(bound, 0.5).length).toBeGreaterThan(0);
   });
@@ -152,7 +155,7 @@ describe("ParticleTimelineEditor — ParticleHierarchySpec v1.0 & 10-FPS Stepper
                 gridCols: 2,
                 gridRows: 1,
                 frameCount: 2,
-                fps: 10,
+                fps: 12,
                 pixelsPerUnit: 50,
                 pivotX: 0.5,
                 pivotY: 0.1,

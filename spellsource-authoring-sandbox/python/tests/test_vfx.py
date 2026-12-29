@@ -41,7 +41,7 @@ def test_tagged_arcane_sheet_has_distinct_roles_and_a_short_world_wake():
     assert cels(cast) == [0, 2, 3]
     assert [r["frameIndex"] for r in bolt["spriteRenderer"]["animatedSprites"]] == [4, 5, 6, 7]
     assert cels(bolt) == [8, 9, 10, 11]
-    assert cels(hit) == [12, 14, 15]
+    assert cels(hit) == [12, 13, 14, 15]
     main = bolt["particleSystem"]["main"]
     assert main["simulationSpace"] == "World"
     assert main["startLifetime"]["constant"] < hit["particleSystem"]["main"]["duration"]
@@ -57,11 +57,11 @@ def test_directional_atlas_can_supply_the_body_or_sit_under_an_animated_core():
     assert head["facingDirection"] == "Quadrant5"
     assert len(head["animatedSprites"]) == 10
     assert missile["missileView"]["m_Speed"] == 6
-    assert hit["particleSystem"]["main"]["duration"] == .4
+    assert hit["particleSystem"]["main"]["duration"] == pytest.approx(5 / 12, abs=1e-6)
     smoke, cinders = hit["children"]
     assert smoke["particleSystem"]["main"]["gravityModifier"]["constant"] < 0
     assert cinders["particleSystem"]["main"]["gravityModifier"]["constant"] > 0
-    assert cels(spec(duration_seconds=.8)["root"]["children"][2]) == [0, 1, 4]
+    assert cels(spec(duration_seconds=.8)["root"]["children"][2]) == [0, 1, 3, 4]
     sparks, = missile["children"]
     assert sparks["name"] == "Sparks"
     assert sparks["particleSystem"]["main"]["simulationSpace"] == "World"
@@ -134,7 +134,7 @@ def test_aura_uses_one_shell_and_impact_has_no_flight():
     assert impact["particleSystem"]["main"]["startSize"]["constant"] == 96 / 50
     ring, left, right = impact["children"]
     assert cels(ring) == [4]
-    assert ring["particleSystem"]["main"]["duration"] == .1
+    assert ring["particleSystem"]["main"]["duration"] == pytest.approx(1 / 12, abs=1e-6)
     assert cels(left) == cels(right) == [0, 1, 2, 3]
     assert left["localPosition"]["x"] < 0 < right["localPosition"]["x"]
 
@@ -165,8 +165,12 @@ def test_live_renderer_contact_sheet_does_not_retime_animation(tmp_path, categor
     assert sum(f["inFilmstrip"] for f in result["frames"]) == 4
     status = category == "STATUS_AURA"
     frames = result["frames"]
-    end = 1100 if category == "PROJECTILE" else 1000 if status else 900
-    assert [f["ms"] for f in frames] == list(range(0, end, 100))
+    assert metrics["motionFps"] == 60 and metrics["celFps"] == 12
+    samples = 60 if category == "PROJECTILE" else 50
+    expected = [round(i * 1000 / 60) for i in range(samples+1)]
+    if status:
+        expected.append(round((samples+5) * 1000 / 60))
+    assert [f["ms"] for f in frames] == expected
     if status:
         assert metrics["loopSeamChangedPixels"] == 0
         assert metrics["peakOpaqueActorPct"] < 35
@@ -177,13 +181,16 @@ def test_live_renderer_contact_sheet_does_not_retime_animation(tmp_path, categor
         for i in range(animation.n_frames):
             animation.seek(i)
             animation.load()
-            assert animation.info["duration"] % 100 == 0
+            assert animation.info["duration"] >= 16
             total += animation.info["duration"]
-        assert total == (800 if status else end)
+        assert total == round((samples + int(not status)) * 1000 / 60)
     if category == "PROJECTILE":
-        assert metrics["visibleFlightFrames"] == 5
+        assert metrics["visibleFlightFrames"] == 6
         assert 110 <= metrics["minHeadPixels"] <= metrics["peakHeadPixels"] <= 200
-        assert [f["ms"] for f in frames if f["headPixels"]] == [100, 200, 300, 400, 500]
+        flight = [f for f in frames if f["headPixels"]]
+        assert [f["ms"] for f in flight] == expected[5:35]
+        assert [f["headCel"] for f in flight] == [i // 5 for i in range(30)]
+        assert len({round(f["headCenterPx"][0]) for f in flight}) == 30
         assert metrics["totalFlightTravelPx"] > 90
         assert metrics["peakImpactPixels"] > metrics["castPixels"] > 0
         assert metrics == render(tmp_path, data, "--frames", "9")["metrics"]
@@ -192,7 +199,7 @@ def test_live_renderer_contact_sheet_does_not_retime_animation(tmp_path, categor
 @native
 def test_unusual_pitch_and_short_window_raise_specific_warnings(tmp_path):
     data = spec(duration_seconds=1.2)
-    assert render(tmp_path, data)["frames"][-1]["ms"] == 1200
+    assert render(tmp_path, data)["frames"][-1]["ms"] == 1167
     data["root"]["children"][1]["localScale"]["x"] = 2
     result = render(tmp_path, data, "--duration", ".4", "--target", "Cat")
     assert {"non_native_pitch", "missing_impact"} <= set(result["metrics"]["warnings"])
@@ -245,6 +252,7 @@ def test_generated_cels_roundtrip_and_preserve_motion_on_edit(tmp_path):
     assert build("--use-cels") == initial
     path = tmp_path / "pixel_head.aseprite"
     doc = read_aseprite(path.read_bytes())
+    assert [f.duration_ms for f in doc.frames[:3]] == [83, 84, 83]
     assert [(t.from_frame, t.to_frame) for t in doc.tags] == [(i, i+1) for i in range(0, 10, 2)]
     # Swap just the two horizontal poses. Leave the other headings, physics and timing intact.
     doc.frames[0], doc.frames[1] = doc.frames[1], doc.frames[0]
@@ -265,7 +273,7 @@ def test_hand_drawn_fragments_shrink_while_the_billboard_stays_native(tag):
     fragment = library("combat_fragments", role="fragment", tag=tag)
     built = spec("IMPACT", fragment, fit_actor="Cat")
     chips, = built["root"]["children"]
-    assert chips["particleSystem"]["main"]["startLifetime"]["constant"] == .3
+    assert chips["particleSystem"]["main"]["startLifetime"]["constant"] == .25
     report = lint_vfx(built, limits={"combat_fragments": (5, 5)})
     assert report["ok"]
     layer = report["layers"][-1]
@@ -356,7 +364,7 @@ def test_small_projectile_keeps_the_core_and_reveals_the_host(tmp_path, actor, a
     assert data["root"]["children"][1]["spriteRenderer"] == spec("PROJECTILE", *sprites)["root"]["children"][1]["spriteRenderer"]
     result = render(tmp_path, data, "--target", actor)
     assert result["metrics"]["warnings"] == []
-    assert result["metrics"]["visibleFlightFrames"] == 5
+    assert result["metrics"]["visibleFlightFrames"] == 6
     assert next(f for f in result["frames"] if f["ms"] == 800)["opaqueActorPct"] < 12
 
 
@@ -371,3 +379,80 @@ def test_skill_example_runs_and_lint_repairs_pitch_in_unity(tmp_path):
     result = render(tmp_path, data)
     assert result["metrics"]["texelToScreenRatio"] == 1
     assert lint_vfx(data, limits={"combat_fragments": (5, 5)}, capture=result)["ok"]
+
+
+def ember_program(source):
+    return {
+        "apiVersion": 3, "source": source,
+        "proceduralSprites": [{"name": "Ember", "width": 9, "height": 9, "frameCount": 4,
+                               "source": (ASSETS / "ember-cels.luau").read_text()}],
+    }
+
+
+@native
+@pytest.mark.parametrize("actor", ["Floating Eye", "Bogling", "Cat", "Dryad", "Dreadnaught", "Tank Demon"])
+def test_scripted_return_uses_two_flights_but_only_one_contact(tmp_path, actor):
+    data = spec("PROJECTILE", fit_actor=actor)
+    data["luauScript"] = ember_program((ASSETS / "ember-recall.luau").read_text())
+    result = render(tmp_path, data, "--target", actor, "--frames", "12")
+    metrics = result["metrics"]
+    assert metrics["planHooks"] == 7 and metrics["contacts"] == 1
+    assert metrics["warnings"] == []
+    assert metrics["texelToScreenRatio"] == 1 and metrics["visibleFlightFrames"] == 6
+    assert metrics["afterEndOccupiedPixels"] == 0
+    assert all(c["delivered"] for c in metrics["cues"])
+    assert [(c["name"], c["tick"], c["ticks"]) for c in metrics["cues"] if c["kind"] == "Flight"] == [
+        ("Missile", 1, 6), ("Ember", 8, 5)]
+    frames = {f["ms"]: f for f in result["frames"]}
+    assert frames[500]["activeParticles"] > 0
+    assert frames[583]["phase"] == "impact" and frames[583]["headPixels"] == 0
+    assert frames[1000]["phase"] == "return" and frames[1000]["occupiedPixels"] >= 20
+    assert frames[1083]["phase"] == "catch" and frames[1083]["occupiedPixels"] > 0
+
+
+@native
+def test_status_plan_restarts_with_ambient_loop_and_clears_on_removal(tmp_path):
+    data = spec("STATUS_AURA", library("status_enchanted_aura"))
+    plain = render(tmp_path, data)
+    data["luauScript"] = ember_program(
+        'return {plan_status=function(ctx,p) p:clip("Ember",ctx.targets[1].torso,0) end}')
+    result = render(tmp_path, data)
+    metrics = result["metrics"]
+    assert metrics["planHooks"] == 8 and metrics["cues"][0]["delivered"]
+    assert metrics["loopSeamChangedPixels"] == metrics["afterEndOccupiedPixels"] == 0
+    assert result["frames"][-1]["phase"] == "removed"
+    # When the added clip has finished, the underlying shell must still have
+    # exactly the same projection and pivot as its unscripted counterpart.
+    for frame in range(20, 50):
+        for key in ["effectBoundsPx", "occupiedPixels", "centroidPx"]:
+            assert result["frames"][frame][key] == plain["frames"][frame][key]
+
+
+@native
+def test_v2_choreography_receives_one_event_per_cel_and_impact(tmp_path):
+    data = spec()
+    data["luauScript"] = {"apiVersion": 2, "source": """
+        return { on_event = function(evt, fx)
+            fx.play_anim("target", "Hit", false)
+        end }
+    """}
+    trace = render(tmp_path, data)["metrics"]["eventTrace"]
+    assert [e["phase"] for e in trace] == ["Cast"] + ["FlightTick"] * 6 + ["Impact"]
+    assert [e["tick"] for e in trace[1:-1]] == list(range(6))
+    assert all(e["commands"] == 1 for e in trace)
+
+
+@native
+def test_classic_luau_arc_tracks_each_shuriken_head_pose(tmp_path):
+    data = spec()
+    control = render(tmp_path, data)
+    data["luauScript"] = {"apiVersion": 3, "source": (ASSETS / "classic-arc.luau").read_text()}
+    planned = render(tmp_path, data)
+    assert control["metrics"]["playback"] == "hierarchy"
+    assert planned["metrics"]["playback"] == "plan"
+    assert planned["metrics"]["contacts"] == 1
+    for a, b in zip(control["frames"], planned["frames"], strict=True):
+        for key in ["ms", "phase", "headPixels", "headCel"]:
+            assert a[key] == b[key]
+        if a["headPixels"]:
+            assert b["headCenterPx"] == pytest.approx(a["headCenterPx"], abs=.001)

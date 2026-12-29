@@ -3,7 +3,7 @@
 1. `art_vfx_build_region_glow` -> `HiddenSwitch.Particles.EmitterSpec` (schemaVersion = 1 integer,
    strictly matching EmitterSpec.cs numeric-only schema and bounds).
 2. `art_vfx_build_spell_hierarchy` -> `HiddenSwitch.Particles.ParticleHierarchySpec` (schemaVersion = "1.0",
-   50 PPU InlineSpriteSheetSpec textures, GradientMode.Fixed stepped pixel palettes, and 10 FPS
+   50 PPU InlineSpriteSheetSpec textures, GradientMode.Fixed stepped pixel palettes, and 12 FPS
    Cast / Missile / Hit MissileViewSpec nodes).
 """
 
@@ -201,8 +201,8 @@ def _pack_sprite_input(entry: dict[str, Any], workspace_root: str | Path | None)
         def clip(start, end):
             frames = []
             for i in range(start, end + 1):
-                # Quantize authored holds to whole 100 ms ticks, without duplicating texture bytes.
-                frames.extend([i] * max(1, round(doc.frames[i].duration_ms / 100)))
+                # Quantize authored holds to whole 12 Hz ticks, without duplicating texture bytes.
+                frames.extend([i] * max(1, round(doc.frames[i].duration_ms * 12 / 1000)))
                 if len(frames) > 256:
                     raise ValueError(f"{name}: shorten this clip to 256 ticks or fewer")
             return frames
@@ -493,7 +493,7 @@ def art_vfx_build_spell_hierarchy(
     duration_seconds: float | None = None,
     include_cast_missile_hit: bool | None = None,
     fit_actor: str | None = None,
-    fps: float = 10.0,
+    fps: float = 12.0,
     missile_speed: float | None = None,
     missile_height: float = 0.25,
     missile_curviness: float = 0.33,
@@ -506,7 +506,7 @@ def art_vfx_build_spell_hierarchy(
     - `schemaVersion == "1.0"`
     - `InlineSpriteSheetSpec.pixelsPerUnit == 50.0`
     - `MinMaxGradientSpec.gradientMode == "Fixed"` (stepped pixel ramps, never smooth RGB Blend)
-    - 10 FPS frame timing and `MissileViewSpec` Cast / Missile / Hit child nodes for `SpellVfx`
+    - 12 FPS frame timing and `MissileViewSpec` Cast / Missile / Hit child nodes for `SpellVfx`
     """
     category = effect_category.upper()
     cat_aliases = {
@@ -529,8 +529,8 @@ def art_vfx_build_spell_hierarchy(
                 break
     if effect_category not in ("OngoingStatus", "SpellVfx"):
         raise ValueError(f"Unknown effect_category {effect_category!r}")
-    if fps != 10:
-        raise ValueError("Spellsource clips use 10 fps. Use cel holds to adjust pacing.")
+    if fps != 12:
+        raise ValueError("Spellsource clips use 12 fps. Use cel holds to adjust pacing.")
     duration = (1.0 if category == "PROJECTILE" else 0.8) if duration_seconds is None else duration_seconds
     if not 0.2 <= duration <= 6:
         raise ValueError("duration_seconds must be in [0.2, 6]")
@@ -545,7 +545,7 @@ def art_vfx_build_spell_hierarchy(
     multi_stage = category in ("PROJECTILE", "SPELLVFX", "BEAM")
     if include_cast_missile_hit is not None:
         multi_stage = include_cast_missile_hit
-    if multi_stage and ticks < 6:
+    if multi_stage and duration < 0.6:
         raise ValueError("Allow at least 0.6s for a cast, three flight poses and two impact poses.")
     flight_ticks = max(3, round(ticks * 0.5))
     hit_ticks = ticks - 1 - flight_ticks if multi_stage else ticks
@@ -663,13 +663,19 @@ def art_vfx_build_spell_hierarchy(
             # A one-tick contact, a snap open, then a longer decay. Equal spacing
             # across the whole lifetime would hold the brightest pose over the face.
             indices = indices[:2] + [indices[2 + round(i*(len(indices)-3)/(life-3))] for i in range(life-2)]
+        elif life >= 5 and ((drawn_strike and (tiny or not compact)) or (arcane and key == "prism")):
+            # Open the center two cels after contact. A falling ember can still be read
+            # against the empty center while the last flecks settle at the perimeter.
+            indices = [indices[0], indices[1], indices[-2]] + [indices[-1]] * (life - 3)
+        elif arcane and key == "hit" and life > len(indices):
+            indices = indices + [indices[-1]] * (life - len(indices))
         elif drawn_strike and life == 3:
             # The second drawing is the peak. The middle drawing has already broken apart.
             indices = [indices[0], indices[1], indices[-1]]
         elif not legacy_sheet and not kwargs.get("loop") and 1 < life < len(indices):
             indices = [indices[round(i * (len(indices)-1) / (life-1))] for i in range(life)]
         return _build_vfx_particle_node(node_name=name, sheet_spec=sheet, indices=indices,
-            palette_hexes=pal, role=role, lifetime_sec=round(life / fps, 3),
+            palette_hexes=pal, role=role, lifetime_sec=round(life / fps, 6),
             missile_speed=missile_speed, missile_height=missile_height,
             missile_curviness=missile_curviness, **kwargs)
 
@@ -757,7 +763,7 @@ def art_vfx_build_spell_hierarchy(
             missile["particleSystem"]["main"]["maxParticles"] = 20
             wake_life = 0.085 if arcane else 0.10
             if tiny and (arcane or generated_wake):
-                wake_life = 0.04 if extent <= 15 else 0.07
+                wake_life = 0.028 if extent <= 15 else 0.06
             if not legacy_sheet:
                 missile["particleSystem"]["main"]["startLifetime"] = _constant_curve(wake_life)
             if category == "PROJECTILE" and (arcane or (generated and generated_wake)):
@@ -813,8 +819,8 @@ def art_vfx_build_spell_hierarchy(
             cinders = emitter("Cinders", "fragment", tail, fallback="cinder", burst_count=count,
                               speed_min=0.78 if compact else 1.12,
                               speed_max=1.35 if compact else 2.05, radius=0.085, sorting_order=46)
-            if fireball and tiny:
-                cinders["particleSystem"]["main"]["startSpeed"] = _two_constants_curve(.45, .76)
+            if tiny:
+                cinders["particleSystem"]["main"]["startSpeed"] = _two_constants_curve(.35, .60) if extent <= 15 else _two_constants_curve(.45, .76)
                 cinders["particleSystem"]["shape"]["radius"] = .04
             cinders["particleSystem"]["main"]["gravityModifier"] = _constant_curve(.18 if fireball and tiny else .38)
             impact["children"].append(cinders)

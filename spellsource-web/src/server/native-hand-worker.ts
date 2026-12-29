@@ -6,8 +6,11 @@ export interface UnityVfxFrameMetrics {
   activeParticles: number;
   occupiedPixels: number;
   headPixels?: number;
+  headCel?: number;
+  headCenterPx?: [number, number] | null;
   occupiedPixelPct: number;
   effectToActorSizeRatio: number;
+  compositeToActorSizeRatio?: number;
   effectBoundsPx?: { x: number; y: number; w: number; h: number };
   centroidPx?: [number, number];
   inFilmstrip?: boolean;
@@ -24,6 +27,16 @@ export interface UnityVfxMetrics {
   target?: string;
   actorSizePx?: number;
   maxFlightStepPx?: number;
+  playback?: "hierarchy" | "events" | "plan";
+  scriptApi?: number;
+  nativeAbi?: number;
+  motionFps?: number;
+  celFps?: number;
+  contacts?: number;
+  planHooks?: number;
+  cues?: Array<{kind: string; name: string; tick: number; ticks: number; ms: number; slot: number; delivered: boolean}>;
+  eventTrace?: Array<{phase: string; tick: number; progress: number; commands: number}>;
+  staticReferenceActors?: boolean;
   minHeadPixels?: number;
   peakHeadPixels?: number;
   castPixels?: number;
@@ -48,6 +61,7 @@ export interface UnityVfxFilmstripResponse {
   ok: boolean;
   renderer?: string;
   effectCategory?: string;
+  durationSeconds?: number;
   width: number;
   height: number;
   panelWidth: number;

@@ -342,7 +342,55 @@ static int test_pixel_op_budget() {
     return 0;
 }
 
+static int test_plan() {
+    const char* src=R"(
+return {
+    plan_cast=function(ctx,p) p:tag(ctx.source,"Cast",0) end,
+    plan_launch=function(ctx,p)
+        assert(ctx.fps==12 and ctx.ppu==50)
+        local a=ctx.source.cast
+        for i,actor in ipairs(ctx.targets) do
+            local b=actor.torso
+            local flight=p:flight("Missile",a,{x=20,y=30},{x=b.x-20,y=30},b,ctx.release_tick+i-1,6)
+            local hit=p:contact(actor,flight)
+            p:cue("Hit",b,hit)
+        end
+    end,
+    plan_status=function(ctx,p) p:clip("Glimmer",ctx.targets[1].torso,0) end,
+}
+)";
+    SsLuauVm* vm=ss_luau_vm_create(2u*1024*1024);
+    char err[512]{};
+    uint8_t* bc=nullptr;
+    size_t len=0;
+    CHECK(ss_luau_compile(src,std::strlen(src),&bc,&len,err,sizeof(err))==0,"compile plan");
+    SsPlanInput in{};
+    in.release_tick=1;
+    SsPlanActor actors[2]{};
+    actors[0].x=150;
+    actors[1].x=-90;
+    SsPlanTrack buf[8]{};
+    uint32_t count=0,mask=0;
+    auto run=[&](int capacity) {
+        return ss_luau_run_vfx_plan(vm,bc,len,&in,actors,buf,capacity,&count,&mask,50000,err,sizeof(err));
+    };
+    CHECK(run(8)==0 && mask==11 && count==1 && buf[0].kind==SS_TAG,"cast without targets");
+    in.hook=1;
+    in.target_count=2;
+    CHECK(run(8)==0 && count==6 && buf[0].end_x==150 && buf[3].end_x==-90,"volley endpoints");
+    CHECK(buf[1].kind==SS_CONTACT && buf[1].at==7 && buf[4].slot==2 && buf[4].at==8,"contact order");
+    CHECK(run(5)!=0 && count==0 && buf[0].kind==0,"reject overflow atomically");
+    in.hook=2;
+    CHECK(run(8)==0 && count==0 && mask==11,"absent reaction");
+    in.hook=3;
+    CHECK(run(8)==0 && count==1 && buf[0].kind==SS_CLIP,"status");
+    ss_luau_vm_destroy(vm);
+    ss_luau_free_buffer(bc);
+    return 0;
+}
+
 int main() {
+    if (test_plan()!=0) return 1;
     if (test_status_web_and_protection() != 0) return 1;
     if (test_procedural_sprite_strip() != 0) return 1;
     if (test_vfx_event_choreography() != 0) return 1;

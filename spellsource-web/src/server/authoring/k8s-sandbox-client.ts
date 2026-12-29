@@ -1376,7 +1376,7 @@ export class KubernetesAuthoringSandboxClient {
           "--frames",
           String(params.frameCount ?? 8),
           "--fps",
-          String(params.fps ?? 10),
+          String(params.fps ?? 60),
           "--include-base64",
           "--json",
         ];

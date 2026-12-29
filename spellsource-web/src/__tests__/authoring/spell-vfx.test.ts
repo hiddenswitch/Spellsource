@@ -97,12 +97,12 @@ test("the local compiler mixes Besprited and library tags, preserving actors wit
       clips: [{role: "head", animationCardKey: "anim", tag: "missile_bolt_head"},
               {role: "hit", referenceSheet: "spell_arcane_missile", tag: "missile_hit_burst"}],
     });
-    expect(render).toHaveBeenCalledWith(expect.objectContaining({target: "Floating Eye", caster: "Bogling", fps: 10}));
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({target: "Floating Eye", caster: "Bogling", fps: 60}));
     expect(result.structured.particleHierarchySpec).toMatchObject({
       root: {children: [{name: "Cast"}, {name: "Missile", spriteRenderer: {animatedSprites:
         [4, 5, 6, 7].map(frameIndex => ({frameIndex, assetPath: "inline://anim"}))}},
         {name: "Hit", particleSystem: {textureSheetAnimation: {sprites:
-          [12, 14, 15].map(frameIndex => ({frameIndex, assetPath: "inline://spell_arcane_missile"}))}}}]},
+          [12, 13, 14, 15].map(frameIndex => ({frameIndex, assetPath: "inline://spell_arcane_missile"}))}}}]},
     });
     const chip = {role: "fragment", referenceSheet: "combat_fragments"} as const;
     await expect(core.buildSpellVfx({cardKey: "spell", previewOnly: true, clips: [chip]}))
@@ -113,7 +113,7 @@ test("the local compiler mixes Besprited and library tags, preserving actors wit
     });
     expect(strike.structured.particleHierarchySpec).toMatchObject({
       root: {children: [{name: "Cinders", particleSystem: {
-        main: {startSize: {constant: .16}, startLifetime: {constant: .3}},
+        main: {startSize: {constant: .16}, startLifetime: {constant: 3 / 12}},
         textureSheetAnimation: {sprites: [6, 7, 8].map(frameIndex => ({frameIndex, assetPath: "inline://combat_fragments"}))},
       }}]},
     });
@@ -142,7 +142,7 @@ test("the local compiler mixes Besprited and library tags, preserving actors wit
   }
 });
 
-test("private PNG grids reach the local builder and the HTTP preview keeps 100 ms poses without the removal frame", async () => {
+test("private PNG grids reach the local builder and the HTTP preview keeps 60 Hz samples without the removal frame", async () => {
   const sharp = (await import("sharp")).default;
   const {KubernetesAuthoringSandboxClient} = await import("../../server/authoring/k8s-sandbox-client");
   const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
@@ -172,7 +172,7 @@ test("private PNG grids reach the local builder and the HTTP preview keeps 100 m
       totalFlightTravelPx: 0, afterEndOccupiedPixels: 0, warnings: ["actor_obscured"],
     },
     frames: ["apply", "loop", "refresh", "removed"].map((phase, i) => ({
-      phase, ms: i * 100, activeParticles: 1, occupiedPixels: 1, occupiedPixelPct: 3,
+      phase, ms: Math.round(i * 1000 / 60), activeParticles: 1, occupiedPixels: 1, occupiedPixelPct: 3,
       effectToActorSizeRatio: 1, inFilmstrip: true, base64Png: poses[i].toString("base64"),
     })),
   });
@@ -198,7 +198,7 @@ test("private PNG grids reach the local builder and the HTTP preview keeps 100 m
     const webp = uploads.get("spell-vfx-preview.webp");
     expect(webp).toBeDefined();
     expect(await sharp(webp, {animated: true}).metadata()).toMatchObject({
-      pages: 2, pageHeight: 4, delay: [100, 100],
+      pages: 2, pageHeight: 4, delay: [17, 16],
     });
   } finally {
     render.mockRestore();
@@ -299,4 +299,49 @@ test("luauScript compiles ABI v2 hero-specific choreography and procedural 50-PP
   } finally {
     render.mockRestore();
   }
+});
+
+test("Luau plan validation covers launch and cast as well as impact", async () => {
+  const {compileLuauVfxScript} = await import("../../server/authoring/luau-vfx-compiler");
+  const source = `return {
+    plan_launch=function(ctx,p)
+      for _,v in ipairs(ctx.targets) do
+        local a,b=ctx.source.cast,v.torso
+        p:contact(v,p:flight("Missile",a,a,b,b,ctx.release_tick,6))
+      end
+    end
+  }`;
+  const {compiled}=await compileLuauVfxScript({apiVersion:3,source});
+  expect(compiled.apiVersion).toBe(3);
+  expect(compiled.bytecodeB64).toBeTruthy();
+  await expect(compileLuauVfxScript({apiVersion:3,source:"return { launch=function() end }"})).rejects.toThrow(/hook/i);
+  await expect(compileLuauVfxScript({source:"return {cast=function() error('bad cast') end}"})).rejects.toThrow(/bad cast/i);
+  await expect(compileLuauVfxScript({source:"return {impact=function(e,fx) for i=1,33 do fx.play_anim('target','Hit') end end}"})).rejects.toThrow(/budget/i);
+});
+
+test("Ember Recall checks the active branch, emitter and clip names before saving", async () => {
+  const { compileLuauVfxScript } = await import("../../server/authoring/luau-vfx-compiler");
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync("skills/spellsource-art/assets/ember-recall.luau", "utf8");
+  const art = readFileSync("skills/spellsource-art/assets/ember-cels.luau", "utf8");
+  const plan = {
+    apiVersion: 3 as const, source,
+    proceduralSprites: [{ name: "Ember", width: 9, height: 9, frameCount: 4, source: art }],
+  };
+  const spec = {
+    schemaVersion: "1.0" as const, effectCategory: "SpellVfx" as const,
+    inlineTextures: [{ name: "pixel_sigil", gridCols: 3, gridRows: 1, base64Png: "", pixelsPerUnit: 50 as const }],
+    root: {name: "Spell", children: [
+      ...["Cast", "Missile", "Hit"].map(role => ({ name: role, missileView: {enabled: true, role} })),
+      { name: "Sparks", particleSystem: {} },
+    ]},
+  };
+  const { compiled, generatedInlineTextures } = await compileLuauVfxScript(plan, spec);
+  expect(compiled.bytecodeB64).toBeTruthy();
+  expect(generatedInlineTextures[0]).toMatchObject({ name: "Ember", gridCols: 4, pixelsPerUnit: 50, framesPerSecond: 12 });
+  await expect(compileLuauVfxScript({ ...plan, source: source.replace('"Sparks"', '"Missing"') }, spec))
+    .rejects.toThrow(/emitter "Missing"/);
+  await expect(compileLuauVfxScript(plan, { ...spec, inlineTextures: [] })).rejects.toThrow(/clip "pixel_sigil"/);
+  await expect(compileLuauVfxScript(plan, { ...spec, effectCategory: "OngoingStatus" })).rejects.toThrow(/plan_status/);
+  await expect(compileLuauVfxScript({ apiVersion: 3, bytecodeB64: "AA==" })).rejects.toThrow(/source/);
 });

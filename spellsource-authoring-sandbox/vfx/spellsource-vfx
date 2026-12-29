@@ -203,7 +203,7 @@ def build_animated_webp(frames: list[dict[str, Any]], fps: float) -> bytes | Non
     frames = [f for f in frames if f.get("phase") not in ("refresh", "removed")]
     pil_frames: list[Any] = []
     durations: list[int] = []
-    default_ms = max(40, int(round(1000.0 / max(1.0, fps))))
+    default_ms = max(1, int(round(1000.0 / max(1.0, fps))))
     for idx, frame in enumerate(frames):
         b64 = frame.get("base64Png")
         if not isinstance(b64, str) or not b64:
@@ -212,9 +212,9 @@ def build_animated_webp(frames: list[dict[str, Any]], fps: float) -> bytes | Non
         pil_frames.append(img)
         if idx + 1 < len(frames):
             delta = int(frames[idx + 1].get("ms", 0)) - int(frame.get("ms", 0))
-            durations.append(max(60, min(600, delta if delta > 0 else default_ms)))
+            durations.append(max(1, min(600, delta if delta > 0 else default_ms)))
         else:
-            durations.append(default_ms)
+            durations.append(max(1, round((idx + 1) * 1000 / fps) - round(idx * 1000 / fps)))
 
     if not pil_frames:
         return None
@@ -275,7 +275,7 @@ strong{display:block;color:#ffab84}small{color:#b3b6de;font:inherit}button{curso
 input{cursor:pointer}#play{width:86px}main+h2{margin-top:24px}
 </style><h1>Spellsource · Motion review</h1>
 <nav><button id="play">Pause</button><button id="prev">−</button><input id="time" type="range" min="0" value="0"
- aria-label="Frame"><button id="next">+</button><span>10 FPS · 50 PPU · 2×</span></nav>
+ aria-label="Frame"><button id="next">+</button><span>60 FPS motion · 12 FPS cels · 50 PPU · 2×</span></nav>
 <main>""" + "".join(cards) + "</main>" + strips + "<script>const tracks=" +
         json.dumps(tracks).replace("<", r"\u003c") + """;
 const el=id=>document.getElementById(id), slider=el('time'), poses=document.querySelectorAll('.pose');
@@ -293,7 +293,12 @@ if(board.firstChild.complete)center();else board.firstChild.onload=center}
 document.onkeydown=e=>{if(e.target===slider)return;
 if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();el(e.key==='ArrowRight'?'next':'prev').click()}};
 const end=Math.max(...tracks.map(t=>t.findLastIndex(f=>!['refresh','removed'].includes(f[2]))));
-show(0);setInterval(()=>{if(playing)show(+slider.value>=end?0:+slider.value+1)},100)</script>""", encoding="utf-8")
+let last=performance.now();function animate(now){
+const steps=Math.floor((now-last)*60/1000);
+if(!playing)last=now;
+else if(steps>0){last+=steps*1000/60;show((+slider.value+steps)%(end+1))}
+requestAnimationFrame(animate)}
+show(0);requestAnimationFrame(animate)</script>""", encoding="utf-8")
 
 
 def cmd_render(args: argparse.Namespace) -> int:
@@ -316,9 +321,9 @@ def cmd_render(args: argparse.Namespace) -> int:
             if missile and "Hit" in cues:
                 speed = missile["missileView"].get("m_Speed") or 7
                 distance = 2 * min(75, args.panel_width // 2 - 31) / 50
-                ticks = max(3, round(distance * 10 / speed))
+                ticks = max(3, round(distance * 12 / speed))
                 hit = ((cues["Hit"].get("particleSystem") or {}).get("main") or {}).get("duration") or 0.3
-                duration = (ticks + int("Cast" in cues)) / 10 + hit
+                duration = (ticks + int("Cast" in cues)) / 12 + hit
         status, _, body = post_json(f"{base_url}/render-vfx", {
             "hierarchyJson": json.dumps(hierarchy),
             "effectCategory": category,
@@ -337,6 +342,11 @@ def cmd_render(args: argparse.Namespace) -> int:
         result = json.loads(body)
         if not result.get("ok"):
             raise RuntimeError(result.get("error", "Unity render failed"))
+        script = hierarchy.get("luauScript") or {}
+        if script.get("source") or script.get("bytecodeB64"):
+            expected = "plan" if script.get("apiVersion") == 3 else "events"
+            if (result.get("metrics") or {}).get("playback") != expected:
+                raise RuntimeError("This Unity renderer did not evaluate Luau. Update the hand renderer before judging the shot.")
         return result
 
     review = bool(args.review or args.compare or args.reference_board)
@@ -452,7 +462,7 @@ def editable_cels(result: dict, directory: Path, export: bool) -> None:
     from PIL import Image
     from spellsource_art_mcp.aseprite_codec import (
         AsepriteCel, AsepriteDocument, AsepriteFrame, AsepriteLayer, AsepriteTag,
-        read_aseprite, write_aseprite,
+        cel_duration_ms, read_aseprite, write_aseprite,
     )
 
     sheets = [s for s in result["particleHierarchySpec"]["inlineTextures"]
@@ -474,7 +484,7 @@ def editable_cels(result: dict, directory: Path, export: bool) -> None:
                 doc = AsepriteDocument(w, h, layers=[AsepriteLayer(name)])
                 for i in range(count):
                     cel = strip.crop((i*w, 0, (i+1)*w, h))
-                    doc.frames.append(AsepriteFrame(cels=[
+                    doc.frames.append(AsepriteFrame(duration_ms=cel_duration_ms(i), cels=[
                         AsepriteCel(0, width=w, height=h, raw_pixels=cel.tobytes())]))
                 if name in ("pixel_head", "pixel_crystal") and count == 10:
                     doc.tags = [AsepriteTag(angle, 2*i, 2*i+1) for i, angle in
@@ -484,8 +494,8 @@ def editable_cels(result: dict, directory: Path, export: bool) -> None:
             else:
                 doc = read_aseprite(path.read_bytes())
                 if ((doc.width, doc.height, len(doc.frames)) != (w, h, count)
-                        or any(frame.duration_ms != 100 for frame in doc.frames)):
-                    raise ValueError(f"{path} needs {count} frames of {w}x{h} at 100 ms. Use --clip for new timing.")
+                        or any(frame.duration_ms not in (83, 84, 100) for frame in doc.frames)):
+                    raise ValueError(f"{path} needs {count} frames of {w}x{h} at 12 FPS (83 or 84 ms, legacy 100 ms accepted). Use --clip for new timing.")
                 for i in range(count):
                     strip.paste(doc.composite_frame(i), (i*w, 0))
                 png = io.BytesIO()
@@ -536,6 +546,30 @@ def cmd_build(args: argparse.Namespace) -> int:
         sprites=sprites,
     )
     spec = res["particleHierarchySpec"]
+    if args.plan:
+        # Source travels with the hierarchy. The Linux renderer and build_spell_vfx
+        # compile it in the native sandbox. Only the web compiler publishes bytecode.
+        source = args.plan.read_text(encoding="utf-8")
+        if not 0 < len(source) <= 65536:
+            raise ValueError("Expected 1..65536 characters of Luau")
+        spec["luauScript"] = {"apiVersion": 3, "seed": 2166, "source": source}
+        sprites = []
+        for item in args.procedural:
+            key, sep, path = item.partition("=")
+            name, _, dims = key.partition(":")
+            if not sep or not name or not dims:
+                raise ValueError("Use --procedural NAME:WxHxCOUNT=FILE")
+            width, height, frames = map(int, dims.lower().split("x"))
+            art = Path(path).read_text(encoding="utf-8")
+            if not (1 <= width <= 128 and 1 <= height <= 128 and 1 <= frames <= 32
+                    and 0 < len(art) <= 32768 and len(sprites) < 8):
+                raise ValueError("Invalid procedural dimensions, count or source length")
+            sprites.append(dict(name=name, width=width, height=height, frameCount=frames, source=art, seed=2166))
+        if sprites:
+            spec["luauScript"]["proceduralSprites"] = sprites
+        res["particleHierarchyJson"] = json.dumps(spec)
+    elif args.procedural:
+        raise ValueError("--procedural requires --plan")
     if args.export_cels or args.use_cels:
         editable_cels(res, args.export_cels or args.use_cels, export=bool(args.export_cels))
     if args.out:
@@ -686,7 +720,7 @@ def main() -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_render = sub.add_parser("render", help="Render a real Unity filmstrip PNG, 10 FPS animated WebP, and pixel telemetry.")
+    p_render = sub.add_parser("render", help="Render a real Unity filmstrip PNG, 60 FPS animated WebP, and pixel telemetry.")
     p_render.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-' for stdin.")
     p_render.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Output directory (empty string disables writing files).")
     p_render.add_argument("--name", default="", help="Output filename stem.")
@@ -698,7 +732,7 @@ def main() -> int:
     p_render.add_argument("--reference-board", help="Include the approved battlefield PNG in the viewer.")
     p_render.add_argument("--duration", type=float, help="Override the duration inferred from emitter timing and flight distance.")
     p_render.add_argument("--frames", type=int, default=8, help="Number of filmstrip frames (4..16).")
-    p_render.add_argument("--fps", type=int, choices=[10], default=10, help="Stepped animation FPS.")
+    p_render.add_argument("--fps", type=int, choices=[60], default=60, help="Motion samples per second. Painted cels run at 12 FPS.")
     p_render.add_argument("--panel-width", type=int, default=256, help="Width of each filmstrip panel in px.")
     p_render.add_argument("--panel-height", type=int, default=192, help="Height of each filmstrip panel in px.")
     p_render.add_argument("--columns", type=int, default=4, help="Columns in the filmstrip contact sheet.")
@@ -721,6 +755,9 @@ def main() -> int:
     p_build.add_argument("--clip", action="append", help="Repeat role=file.aseprite#tag or role=file.png for cast/head/wake/hit/fragment/aura.")
     p_build.add_argument("--out", default="", help="Optional path to write the JSON spec.")
     cels = p_build.add_mutually_exclusive_group()
+    p_build.add_argument("--plan", type=Path, help="Luau API 3 plan source, validated by the Linux renderer.")
+    p_build.add_argument("--procedural", action="append", default=[], metavar="NAME:WxHxCOUNT=FILE",
+                         help="Add a procedural Luau clip for the plan. Repeat for multiple clips.")
     cels.add_argument("--export-cels", type=Path, metavar="DIR", help="Save generated strips as editable Aseprite files without overwriting edits.")
     cels.add_argument("--use-cels", type=Path, metavar="DIR", help="Reapply edited strips while preserving projectile timing and emitter settings.")
     p_build.set_defaults(func=cmd_build)

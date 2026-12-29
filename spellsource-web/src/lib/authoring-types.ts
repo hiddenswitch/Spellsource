@@ -490,6 +490,21 @@ export interface ParticleHierarchyInlineTextureSpec {
 }
 
 export interface ParticleHierarchySpec {
+  luauScript?: {
+    apiVersion?: 2 | 3;
+    seed?: number;
+    source?: string;
+    bytecodeB64?: string;
+    proceduralSprites?: Array<{
+      name: string;
+      width: number;
+      height: number;
+      frameCount: number;
+      seed?: number;
+      source: string;
+      bytecodeB64?: string;
+    }>;
+  };
   schemaVersion: "1.0";
   effectCategory: "SpellVfx" | "OngoingStatus";
   author?: string;

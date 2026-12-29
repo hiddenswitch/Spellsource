@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -75,7 +76,7 @@ int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr,
             "Usage:\n"
-            "  ss_luau_cli compile <file|-> [--validate-vfx]\n"
+            "  ss_luau_cli compile <file|-> [--validate-vfx|--validate-plan]\n"
             "  ss_luau_cli render-sprite <file|-> <width> <height> <frames> [seed]\n");
         return 1;
     }
@@ -101,14 +102,19 @@ int main(int argc, char** argv) {
 
     if (mode == "compile") {
         bool validate_vfx = (argc >= 4 && std::strcmp(argv[3], "--validate-vfx") == 0);
-        if (validate_vfx) {
+        bool plan = argc>=4 && std::strcmp(argv[3], "--validate-plan")==0;
+        uint32_t hooks=0;
+        // Report only resources exercised during the probes. The player resolves
+        // the actual targets and conditional branches again for every live cast.
+        std::set<std::string> bindings;
+        if (validate_vfx || plan) {
             SsLuauVm* vm = ss_luau_vm_create(2u * 1024u * 1024u);
             if (!vm) {
                 ss_luau_free_buffer(bc);
                 std::printf("{\"ok\":false,\"error\":\"Failed to create sandboxed Luau VM\"}\n");
                 return 3;
             }
-            // Dry-run Cast and Impact probes against dummy hero/minion descriptors to catch immediate runtime bugs
+            // Probe each hook with both hero and minion snapshots before accepting the script.
             SsLuauEventContext evt{};
             evt.phase = SS_LUAU_PHASE_IMPACT;
             evt.tick = 0;
@@ -137,7 +143,51 @@ int main(int argc, char** argv) {
 
             SsLuauVfxCmd cmds[32] = {};
             uint32_t cmd_count = 0;
-            int32_t run_rc = ss_luau_run_vfx_event(vm, bc, bc_len, &evt, cmds, 32u, &cmd_count, 50000u, err, sizeof(err));
+            int32_t run_rc = SS_LUAU_OK;
+            // Test both branches, including a three-target lane. Launch is independent of cast.
+            for (int hero=1; hero>=0 && run_rc==SS_LUAU_OK; --hero) {
+                evt.target.is_hero=hero;
+                if (!hero) {
+                    evt.target.width_px=evt.target.height_px=15;
+                    std::snprintf(evt.target.card_id,sizeof(evt.target.card_id),"minion_eye");
+                }
+                if (plan) {
+                    SsPlanActor targets[3]={{evt.target,150,0},{evt.target,90,-20},{evt.target,-120,30}};
+                    SsPlanTrack tracks[128]{};
+                    SsPlanInput input{};
+                    input.source=evt.source;
+                    input.seed=evt.seed;
+                    input.speed=6;
+                    input.lift=.25f;
+                    input.bend=.33f;
+                    input.value=3;
+                    std::snprintf(input.spell_card_id,sizeof(input.spell_card_id),"spell_probe");
+                    for (input.hook=0;input.hook<4 && run_rc==SS_LUAU_OK;++input.hook) {
+                        input.target_count=input.hook==0 ? 0 : input.hook==1 && !hero ? 3 : 1;
+                        input.release_tick=hero ? 1 : 0;
+                        run_rc=ss_luau_run_vfx_plan(vm,bc,bc_len,&input,targets,tracks,128,&cmd_count,&hooks,50000u,err,sizeof(err));
+                        for (uint32_t i = 0; i < cmd_count; ++i) {
+                            const auto& t = tracks[i];
+                            const auto prefix = std::to_string(input.hook) + "/";
+                            if (t.kind == SS_CUE || (t.kind == SS_FLIGHT && !std::strcmp(t.name, "Missile")))
+                                bindings.insert(prefix + "branch/" + t.name);
+                            else if (t.kind == SS_FLIGHT || t.kind == SS_CLIP)
+                                bindings.insert(prefix + "clip/" + t.name);
+                            if (t.kind == SS_BURST) bindings.insert(prefix + "emitter/" + t.name);
+                            if (t.wake[0]) bindings.insert(prefix + "emitter/" + t.wake);
+                        }
+                    }
+                } else {
+                    for (int phase=0;phase<5 && run_rc==SS_LUAU_OK;++phase) {
+                        evt.phase=phase;
+                        const int steps=phase==SS_LUAU_PHASE_FLIGHT_TICK ? 6 : 1;
+                        for (evt.tick=0;evt.tick<steps && run_rc==SS_LUAU_OK;++evt.tick) {
+                            evt.progress=phase==SS_LUAU_PHASE_IMPACT ? 1.f : evt.tick/6.f;
+                            run_rc=ss_luau_run_vfx_event(vm,bc,bc_len,&evt,cmds,32u,&cmd_count,50000u,err,sizeof(err));
+                        }
+                    }
+                }
+            }
             ss_luau_vm_destroy(vm);
             if (run_rc != SS_LUAU_OK) {
                 ss_luau_free_buffer(bc);
@@ -149,8 +199,15 @@ int main(int argc, char** argv) {
 
         std::string b64 = base64_encode(bc, bc_len);
         ss_luau_free_buffer(bc);
-        std::printf("{\"ok\":true,\"abiVersion\":%u,\"bytecodeLen\":%zu,\"bytecodeB64\":\"%s\"}\n",
-                    ss_luau_abi_version(), bc_len, b64.c_str());
+        std::string manifest;
+        for (const auto& name : bindings) {
+            if (!manifest.empty()) manifest.push_back(',');
+            manifest.push_back('"');
+            manifest += json_escape(name.c_str());
+            manifest.push_back('"');
+        }
+        std::printf("{\"ok\":true,\"abiVersion\":%u,\"planHooks\":%u,\"bindings\":[%s],\"bytecodeLen\":%zu,\"bytecodeB64\":\"%s\"}\n",
+                    ss_luau_abi_version(), hooks, manifest.c_str(), bc_len, b64.c_str());
         return 0;
     }
 

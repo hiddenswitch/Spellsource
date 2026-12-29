@@ -1,3 +1,4 @@
+import { celDurationMs } from "../../../lib/vfx-time";
 import {vfxCritique} from "../../../lib/vfx-critique";
 import {opponentDecks} from "../../../lib/opponent-decks";
 import { gameSessionDescription, matchScenario, matchStart } from "./match-setup";
@@ -533,7 +534,7 @@ export const buildSpellVfxInputSchema = z.object({
   effectCategory: z
     .enum(["PROJECTILE", "AOE_NOVA", "BUFF_AURA", "BEAM", "IMPACT"])
     .default("PROJECTILE"),
-  durationSeconds: z.number().min(0.2).max(5.0).optional().describe("Use 100 ms steps. Defaults to 1.0s for projectiles and 0.8s otherwise. Projectiles and beams require at least 0.6s."),
+  durationSeconds: z.number().min(0.2).max(5.0).optional().describe("Use 1/12 second cel steps. Defaults to 1.0s for projectiles and 0.8s otherwise. Projectiles and beams require at least 0.6s."),
   colorStopsHex: z.array(z.string()).min(1).max(6).default(["#932654", "#fb664f", "#ffcf62", "#fff3b0"]),
   hierarchySpecOverride: z
     .record(z.string(), z.unknown())
@@ -553,13 +554,13 @@ export const buildSpellVfxInputSchema = z.object({
   luauScript: luauVfxScriptInputSchema
     .optional()
     .describe(
-      "Optional sandboxed Luau ABI v2 VFX/Feel choreography & procedural 50-PPU sprite script compiled into portable bytecodeB64 for deterministic cross-platform execution."
+      "Sandboxed Luau. Use apiVersion 3 to plan multi-target flights, contacts, reactions and status loops at 12 FPS with 60 FPS motion. Version 2 accepts event hooks. Both support procedural 50-PPU sprites."
     ),
   previewOnly: z
     .boolean()
     .optional()
     .describe(
-      "When true, renders a real headless Unity 2x4 filmstrip, 10 FPS animated WebP, and quantitative pixel metrics WITHOUT committing a revision or requesting artwork confirmation — use this for autonomous visual critique iterations before final commit."
+      "When true, renders a real headless Unity 2x4 filmstrip, 60 FPS animated WebP, and quantitative pixel metrics WITHOUT committing a revision or requesting artwork confirmation — use this for autonomous visual critique iterations before final commit."
     ),
 });
 
@@ -724,14 +725,14 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "author_art_and_vfx",
     description:
-      "Composable pixel-art sprite preview, binary-free .aseprite layer/pivot editor, and 50 PPU 10 FPS stepped ParticleHierarchySpec VFX builder returning real PNG media and Unity WebGL preview commands.",
+      "Composable pixel-art sprite preview, binary-free .aseprite layer/pivot editor, and 50 PPU 12 FPS cel / 60 FPS motion ParticleHierarchySpec VFX builder returning real PNG media and Unity WebGL preview commands.",
     zodSchema: authorArtAndVfxInputSchema,
     jsonSchema: buildJsonSchema(authorArtAndVfxInputSchema),
   },
   {
     name: "build_spell_vfx",
     description:
-      "Compose 50 PPU, 10 FPS projectile, impact and status VFX from a reference sheet, per-role Aseprite tags, transparent PNG grids, or sandboxed Luau choreography & procedural 50-PPU sprite scripts (luauScript). Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
+      "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet, per-role Aseprite tags, transparent PNG grids, or sandboxed Luau choreography & procedural 50-PPU sprite scripts (luauScript). Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
     zodSchema: buildSpellVfxInputSchema,
     jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
   },
@@ -3759,7 +3760,7 @@ export class SpellsourceToolCore {
         typeof opArguments.frameCount === "number" ? Math.max(1, Math.min(32, opArguments.frameCount)) : doc.frames.length;
       while (doc.frames.length < targetFrames) {
         doc.frames.push({
-          durationMs: 100,
+          durationMs: celDurationMs(doc.frames.length),
           cels: [
             {
               layerIndex: 0,
@@ -3971,6 +3972,8 @@ export class SpellsourceToolCore {
     caster?: string;
     target?: string;
   }): Promise<{
+    durationSeconds?: number;
+    scriptEvaluation?: string;
     filmstripBase64: string;
     filmstripWidth: number;
     filmstripHeight: number;
@@ -3997,7 +4000,7 @@ export class SpellsourceToolCore {
           caster: params.caster,
           target: params.target,
           frameCount: 8,
-          fps: 10,
+          fps: 60,
         })
         .catch(() => null);
     }
@@ -4013,12 +4016,17 @@ export class SpellsourceToolCore {
           caster: params.caster,
           target: params.target,
           frameCount: 8,
-          fps: 10,
+          fps: 60,
           includeFrames: true,
         }).catch(() => null);
       }
     }
 
+    const script = params.particleHierarchySpec.luauScript;
+    const expected = script?.apiVersion === 3 ? "plan" : "events";
+    const scriptEvaluation = script?.source || script?.bytecodeB64
+      ? unityResult?.metrics?.playback === expected ? expected : "not_evaluated"
+      : undefined;
     if (unityResult?.filmstripBase64Png) {
       const filmstripBuf = Buffer.from(unityResult.filmstripBase64Png, "base64");
       let animatedBuf: Buffer | undefined = unityResult.animatedWebpBase64
@@ -4046,8 +4054,8 @@ export class SpellsourceToolCore {
             const stacked = Buffer.concat(frameImgs.map((f) => f.raw.data));
             const delays = frameImgs.map((f, idx) =>
               idx + 1 < frameImgs.length
-                ? Math.max(60, Math.min(600, frameImgs[idx + 1].ms - f.ms || 100))
-                : 100
+                ? Math.max(1, Math.min(600, frameImgs[idx + 1].ms - f.ms || 17))
+                : Math.round((idx + 1) * 1000 / 60) - Math.round(idx * 1000 / 60)
             );
             animatedBuf = await sharp(stacked, {
               raw: { width: fw, height: fh * frameImgs.length, channels: 4, pageHeight: fh },
@@ -4076,6 +4084,8 @@ export class SpellsourceToolCore {
       ]);
 
       return {
+        durationSeconds: unityResult.durationSeconds,
+        scriptEvaluation,
         filmstripBase64: unityResult.filmstripBase64Png,
         filmstripWidth: unityResult.width,
         filmstripHeight: unityResult.height,
@@ -4095,6 +4105,7 @@ export class SpellsourceToolCore {
       params.colorStopsHex
     );
     return {
+      scriptEvaluation,
       filmstripBase64: fallback.base64Data,
       filmstripWidth: fallback.width,
       filmstripHeight: fallback.height,
@@ -4110,6 +4121,8 @@ export class SpellsourceToolCore {
   ) {
     const vfxPreview = {
       renderer: visuals.renderer,
+      scriptEvaluation: visuals.scriptEvaluation,
+      durationSeconds: visuals.durationSeconds ?? durationSeconds,
       filmstripUrl: visuals.filmstripUrl,
       animatedUrl: visuals.animatedUrl,
       width: visuals.filmstripWidth,
@@ -4134,7 +4147,7 @@ export class SpellsourceToolCore {
       metadata: {
         cardKey,
         effectCategory,
-        durationSeconds,
+        durationSeconds: visuals.durationSeconds ?? durationSeconds,
         capture: visuals.renderer === "unity-headless" ? "unity-filmstrip" : "diagram",
         ...(visuals.metrics ? { metrics: visuals.metrics } : {}),
       },
@@ -4279,7 +4292,7 @@ export class SpellsourceToolCore {
         ? (specRecord.luauScript as LuauVfxScriptInput)
         : undefined);
     if (candidateLuau) {
-      const { compiled, generatedInlineTextures } = await compileLuauVfxScript(candidateLuau);
+      const { compiled, generatedInlineTextures } = await compileLuauVfxScript(candidateLuau, particleHierarchySpec);
       specRecord.luauScript = compiled;
       if (generatedInlineTextures.length > 0) {
         const existingSheets = Array.isArray(particleHierarchySpec.inlineTextures)
@@ -4325,13 +4338,13 @@ export class SpellsourceToolCore {
         durationSeconds,
         visuals
       );
-      const warnSuffix = visuals.metrics?.warnings?.length
-        ? ` Warnings: ${visuals.metrics.warnings.join(", ")}.`
-        : "";
+      const warnings = [...(visuals.metrics?.warnings ?? [])];
+      if (visuals.scriptEvaluation === "not_evaluated") warnings.push("Luau was not evaluated by this preview");
+      const warnSuffix = warnings.length ? ` Warnings: ${warnings.join(", ")}.` : "";
       const effectSource =
         "particle effect " + createHash("sha256").update(hierarchyJson).digest("hex").slice(0, 12);
       return {
-        summaryText: `Rendered ${visuals.renderer} VFX filmstrip preview for ${cardKey} (${effectCategory}, ${durationSeconds}s) without committing.${warnSuffix} Inspect the filmstrip and metrics, iterate with hierarchyPatches if needed, then call build_spell_vfx with previewOnly: false to attach.`,
+        summaryText: `Rendered ${visuals.renderer} VFX filmstrip preview for ${cardKey} (${effectCategory}, ${Number((visuals.durationSeconds ?? durationSeconds).toFixed(3))}s) without committing.${warnSuffix} Inspect the filmstrip and metrics, iterate with hierarchyPatches if needed, then call build_spell_vfx with previewOnly: false to attach.`,
         structured: {
           kind: "data-vfxPreview" as const,
           previewOnly: true,
@@ -4456,7 +4469,7 @@ export class SpellsourceToolCore {
     };
 
     return {
-      summaryText: `Built 10 FPS stepped ${effectCategory} ParticleHierarchySpec VFX on ${cardKey} (${visuals.renderer}) and emitted Unity WebGL preview commands.${
+      summaryText: `Built 12 FPS cel / 60 FPS motion ${effectCategory} ParticleHierarchySpec VFX on ${cardKey} (${visuals.renderer}) and emitted Unity WebGL preview commands.${
         visuals.metrics?.warnings?.length ? ` Warnings: ${visuals.metrics.warnings.join(", ")}.` : ""
       }`,
       structured,
@@ -5548,7 +5561,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "author_art_and_vfx",
         description:
-          "Composable pixel-art sprite preview, binary-free .aseprite layer/pivot editor, and 50 PPU 10 FPS stepped ParticleHierarchySpec VFX builder returning real PNG media and Unity WebGL preview commands.",
+          "Composable pixel-art sprite preview, binary-free .aseprite layer/pivot editor, and 50 PPU 12 FPS cel / 60 FPS motion ParticleHierarchySpec VFX builder returning real PNG media and Unity WebGL preview commands.",
         zodSchema: authorArtAndVfxInputSchema,
         jsonSchema: buildJsonSchema(authorArtAndVfxInputSchema),
         execute: (input) => this.authorArtAndVfx(input),
@@ -5556,7 +5569,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "build_spell_vfx",
         description:
-          "Compose 50 PPU, 10 FPS projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
+          "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
         zodSchema: buildSpellVfxInputSchema,
         jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
         execute: (input) => this.buildSpellVfx(input),

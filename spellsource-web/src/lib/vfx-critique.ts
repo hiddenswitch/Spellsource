@@ -6,7 +6,7 @@ const advice: Record<string, string> = {
   missing_cast: "Check that the Cast branch bursts at time zero.",
   missing_impact: "Trigger Hit on arrival and leave time for it to open.",
   static_projectile: "Bind the moving head to Missile and put its wake in World space.",
-  too_fast_single_frame_flight: "Allow at least three distinct 100 ms flight poses.",
+  too_fast_single_frame_flight: "Allow at least three distinct flight poses at 12 FPS (250 ms total).",
   flight_jump: "Reduce missile speed or ease more evenly near arrival.",
   clipped_effect: "Check the edges on a wider stage before changing the arc or burst.",
   actor_obscured: "Clear the face and torso. Place glints along the silhouette.",

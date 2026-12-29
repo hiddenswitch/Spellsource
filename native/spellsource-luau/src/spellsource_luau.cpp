@@ -70,6 +70,11 @@ struct AllocatorState {
 };
 
 struct RunContext {
+    const SsPlanInput* plan = nullptr;
+    const SsPlanActor* targets = nullptr;
+    SsPlanTrack* tracks = nullptr;
+    uint32_t hooks = 0;
+    bool overflow = false;
     int32_t width = 0;
     int32_t height = 0;
     const uint8_t* ink_mask = nullptr;
@@ -1165,6 +1170,8 @@ static uint32_t parse_rgba_arg(lua_State* L, int idx, uint32_t fallback = 0xFFFF
 static SsLuauVfxCmd* alloc_vfx_cmd(lua_State* L, int32_t cmd_type, int32_t slot, int32_t delay_ms) {
     RunContext* ctx = &get_vm(L)->ctx;
     if (!ctx->out_cmds || ctx->cmd_count >= ctx->max_cmds) {
+        ctx->overflow = true;
+        luaL_error(L, "VFX command budget exceeded");
         return nullptr;
     }
     SsLuauVfxCmd* cmd = &ctx->out_cmds[ctx->cmd_count++];
@@ -1192,13 +1199,13 @@ static int l_fx_play_anim(lua_State* L) {
 static int l_fx_play_clip(lua_State* L) {
     int32_t slot = parse_slot_arg(L, 1);
     const char* clip = luaL_checkstring(L, 2);
-    float fps = static_cast<float>(luaL_optnumber(L, 3, 10.0));
+    float fps = static_cast<float>(luaL_optnumber(L, 3, 12.0));
     float scale = static_cast<float>(luaL_optnumber(L, 4, 1.0));
     float ox = static_cast<float>(luaL_optnumber(L, 5, 0.0));
     float oy = static_cast<float>(luaL_optnumber(L, 6, 0.0));
     int32_t delay_ms = luaL_optinteger(L, 7, 0);
     if (SsLuauVfxCmd* cmd = alloc_vfx_cmd(L, SS_LUAU_CMD_PLAY_CLIP, slot, delay_ms)) {
-        cmd->f0 = fps > 0.1f ? fps : 10.0f;
+        cmd->f0 = fps > 0.1f ? fps : 12.0f;
         cmd->f1 = scale > 0.01f ? scale : 1.0f;
         cmd->f2 = ox;
         cmd->f3 = oy;
@@ -1685,7 +1692,7 @@ static const char* phase_to_name(int32_t phase) {
     }
 }
 
-static void push_actor_table(lua_State* T, const SsLuauActorInfo& a) {
+static void push_actor_table(lua_State* T, const SsLuauActorInfo& a, bool freeze = true) {
     lua_createtable(T, 0, 10);
     lua_pushinteger(T, a.entity_id);       lua_setfield(T, -2, "entity_id");
     lua_pushinteger(T, a.attack);          lua_setfield(T, -2, "attack");
@@ -1697,8 +1704,10 @@ static void push_actor_table(lua_State* T, const SsLuauActorInfo& a) {
     lua_pushinteger(T, a.height_px);       lua_setfield(T, -2, "height_px");
     lua_pushstring(T, a.card_id);          lua_setfield(T, -2, "card_id");
     lua_pushstring(T, a.hero_class);       lua_setfield(T, -2, "hero_class");
-    lua_setreadonly(T, -1, 1);
+    if (freeze) lua_setreadonly(T, -1, 1);
 }
+
+#include "vfx_plan.inl"
 
 static void push_event_and_fx_tables(lua_State* T, const SsLuauEventContext& e) {
     // evt table
@@ -1727,8 +1736,8 @@ static void push_event_and_fx_tables(lua_State* T, const SsLuauEventContext& e) 
 
 static int l_run_vfx_event_protected(lua_State* L) {
     auto* args = static_cast<ProtectedRunArgs*>(lua_touserdata(L, 1));
-    const SsLuauEventContext& evt = *args->evt_ctx;
-    const char* phase_key = phase_to_name(evt.phase);
+    auto& ctx = args->vm->ctx;
+    const char* phase_key = ctx.plan ? plan_hooks[ctx.plan->hook] : phase_to_name(args->evt_ctx->phase);
 
     lua_State* T = lua_newthread(L);
     luaL_sandboxthread(T);
@@ -1754,17 +1763,59 @@ static int l_run_vfx_event_protected(lua_State* L) {
     }
 
     bool found_handler = false;
+    if (ctx.plan && !lua_istable(T, -1)) {
+        write_err(args->err_msg, sizeof(args->err_msg), "Plan must return a table of named hooks");
+        lua_pushinteger(L, LUA_ERRRUN);
+        return 1;
+    }
     if (lua_isfunction(T, -1)) {
         found_handler = true;
     } else if (lua_istable(T, -1)) {
+        if (ctx.plan) {
+            lua_pushnil(T);
+            while (lua_next(T, -2)) {
+                int i = 0;
+                const char* key = lua_type(T, -2) == LUA_TSTRING ? lua_tostring(T, -2) : "";
+                while (i < 4 && std::strcmp(plan_hooks[i], key)) ++i;
+                if (i == 4 || static_cast<size_t>(lua_objlen(T, -2)) != std::strlen(key) || !lua_isfunction(T, -1)) {
+                    write_err(args->err_msg, sizeof(args->err_msg), "Unknown plan hook or non-function export");
+                    lua_pushinteger(L, LUA_ERRRUN);
+                    return 1;
+                }
+                ctx.hooks |= 1u << i;
+                lua_pop(T, 1);
+            }
+            if (!ctx.hooks) {
+                write_err(args->err_msg, sizeof(args->err_msg), "Empty VFX plan");
+                lua_pushinteger(L, LUA_ERRRUN);
+                return 1;
+            }
+            if (!(ctx.hooks & (1u << ctx.plan->hook))) {
+                lua_pushinteger(L, LUA_OK);
+                return 1;
+            }
+        }
+        else {
+            bool known = false;
+            for (int key=0; key<=5; ++key) {
+                lua_rawgetfield(T,-1,key==5 ? "on_event" : phase_to_name(key));
+                known |= lua_isfunction(T,-1);
+                lua_pop(T,1);
+            }
+            if (!known) {
+                write_err(args->err_msg,sizeof(args->err_msg),"No recognized v2 event hook");
+                lua_pushinteger(L,LUA_ERRRUN);
+                return 1;
+            }
+        }
         // First look for specific phase key (e.g. `{ cast = ..., impact = ... }`), then `on_event`
-        lua_getfield(T, -1, phase_key);
+        lua_rawgetfield(T, -1, phase_key);
         if (lua_isfunction(T, -1)) {
             lua_remove(T, -2);
             found_handler = true;
         } else {
             lua_pop(T, 1);
-            lua_getfield(T, -1, "on_event");
+            lua_rawgetfield(T, -1, "on_event");
             if (lua_isfunction(T, -1)) {
                 lua_remove(T, -2);
                 found_handler = true;
@@ -1792,7 +1843,8 @@ static int l_run_vfx_event_protected(lua_State* L) {
     }
 
     if (found_handler) {
-        push_event_and_fx_tables(T, evt);
+        if (ctx.plan) push_plan_tables(T, ctx);
+        else push_event_and_fx_tables(T, *args->evt_ctx);
         pcall_rc = lua_pcall(T, 2, 0, 0);
         if (pcall_rc != LUA_OK) {
             if (pcall_rc != LUA_ERRMEM) {
@@ -2134,8 +2186,54 @@ SS_LUAU_API int32_t ss_luau_run_vfx_event(
         return result;
     }
 
+    if (vm->ctx.overflow) {
+        std::memset(out_cmds, 0, sizeof(SsLuauVfxCmd) * static_cast<size_t>(max_cmds));
+        write_err(err_buf, err_cap, "VFX command budget exceeded");
+        return SS_LUAU_ERR_RUNTIME;
+    }
     *out_cmd_count = vm->ctx.cmd_count;
     return SS_LUAU_OK;
 }
 
 } // extern "C"
+
+extern "C" SS_LUAU_API int32_t ss_luau_run_vfx_plan(
+    SsLuauVm* vm,const uint8_t* code,size_t len,const SsPlanInput* input,
+    const SsPlanActor* targets,SsPlanTrack* tracks,uint32_t capacity,
+    uint32_t* count,uint32_t* hooks,uint32_t budget,char* err,size_t err_cap) {
+    write_err(err,err_cap,"");
+    if (count) *count=0;
+    if (hooks) *hooks=0;
+    if (!vm || !vm->L || !code || !len || !input || !tracks || !count || !hooks ||
+        !capacity || capacity>128 || input->target_count<0 || input->target_count>32 ||
+        (input->target_count && !targets) || input->hook<0 || input->hook>=4) {
+        write_err(err,err_cap,"Invalid plan input");
+        return SS_LUAU_ERR_INVALID_ARG;
+    }
+    vm->ctx=RunContext{};
+    auto& ctx=vm->ctx;
+    ctx.plan=input;
+    ctx.targets=targets;
+    ctx.tracks=tracks;
+    ctx.seed=input->seed;
+    ctx.rng.seed(input->seed ^ (input->hook * 0x517CC1B727220A95ULL));
+    ctx.max_cmds=capacity;
+    ctx.max_vm_insns=budget;
+    ProtectedRunArgs args{};
+    args.vm=vm;
+    args.bytecode=code;
+    args.bytecode_len=len;
+    int result=dispatch_protected_call(vm,l_run_vfx_event_protected,"run_vfx_plan",&args,err,err_cap);
+    if (ctx.overflow) {
+        write_err(err,err_cap,"Plan track budget exceeded");
+        result=SS_LUAU_ERR_RUNTIME;
+    }
+    if (result==SS_LUAU_OK) {
+        *count=ctx.cmd_count;
+        *hooks=ctx.hooks;
+    } else std::memset(tracks,0,capacity*sizeof(SsPlanTrack));
+    ctx.plan=nullptr;
+    ctx.targets=nullptr;
+    ctx.tracks=nullptr;
+    return result;
+}

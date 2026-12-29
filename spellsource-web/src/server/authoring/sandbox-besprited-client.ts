@@ -1,3 +1,4 @@
+import { celDurationMs } from "../../lib/vfx-time";
 import { context, propagation, SpanKind } from "@opentelemetry/api";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -263,7 +264,7 @@ export async function applyImportLayerToAsepriteDocument(
   }
 
   if (doc.frames.length === 0) {
-    doc.frames.push({ durationMs: 100, cels: [] });
+    doc.frames.push({ durationMs: celDurationMs(doc.frames.length), cels: [] });
   }
   const frame = doc.frames[frameIdx];
   const existingCelIdx = frame.cels.findIndex((c) => c.layerIndex === layerIndex);
@@ -523,7 +524,7 @@ export async function buildAsepriteFromPngBytes(
 
   const cellW = sheetW / cols;
   const cellH = sheetH / rows;
-  const durationMs = Math.max(20, Math.min(5_000, Math.trunc(options.frameDurationMs ?? 100)));
+  const durationMs = options.frameDurationMs == null ? undefined : Math.max(20, Math.min(5_000, Math.trunc(options.frameDurationMs)));
   const preset = options.layerPreset ?? "derek_yu";
   const layers = createPresetLayers(preset, true);
 
@@ -540,7 +541,7 @@ export async function buildAsepriteFromPngBytes(
         );
       }
       frames.push({
-        durationMs,
+        durationMs: durationMs ?? celDurationMs(frames.length),
         cels: layers.map((_, layerIndex) => ({
           layerIndex,
           x: 0,
@@ -605,10 +606,10 @@ export function buildBlankLayeredAsepriteBytes(options: {
   const width = Math.max(1, Math.min(1024, Math.trunc(options.width)));
   const height = Math.max(1, Math.min(1024, Math.trunc(options.height)));
   const frameCount = Math.max(1, Math.min(64, Math.trunc(options.frames ?? 1)));
-  const durationMs = Math.max(20, Math.min(5_000, Math.trunc(options.frameDurationMs ?? 100)));
+  const durationMs = options.frameDurationMs == null ? undefined : Math.max(20, Math.min(5_000, Math.trunc(options.frameDurationMs)));
   const layers = createPresetLayers(options.layerPreset ?? "derek_yu", false);
-  const frames: AseFrameSpec[] = Array.from({ length: frameCount }, () => ({
-    durationMs,
+  const frames: AseFrameSpec[] = Array.from({ length: frameCount }, (_, index) => ({
+    durationMs: durationMs ?? celDurationMs(index),
     cels: layers.map((_, layerIndex) => ({
       layerIndex,
       x: 0,

@@ -151,7 +151,7 @@ const TOOL_TITLES: Record<string, string> = {
   search_reference_art: "Reference Art Grounding",
   generate_card_set_art: "Card Set Artwork",
   edit_aseprite_asset: "Besprited Pixel & 50-PPU Pivot",
-  build_spell_vfx: "Spell VFX Hierarchy (10 FPS Stepped)",
+  build_spell_vfx: "Spell VFX (12 FPS cels, 60 FPS motion)",
   author_art_and_vfx: "Pixel Art & Spell VFX Studio",
   manage_game_session: "Live Battlefield Session & Snapshots",
   manage_collection_decks_and_invites: "Collection Decks & PvP Match Invite",

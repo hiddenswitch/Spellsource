@@ -60,7 +60,7 @@ function parseHexRgb(hex: string): [number, number, number] {
 }
 
 /**
- * Renders a deterministic stepped 10 FPS pixel-art cel strip PNG (`320x200`) from the
+ * Renders a deterministic pixel-art cel strip PNG (`320x200`) from the
  * authored `ParticleHierarchySpec.inlineTextures` sprite sheet using nearest-neighbor
  * pixel scaling (retiring fake illustrative SVG `<circle>` storyboard fallbacks per #2166).
  */

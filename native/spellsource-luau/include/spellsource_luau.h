@@ -89,6 +89,40 @@ typedef struct SsLuauActorInfo {
     char    hero_class[64];
 } SsLuauActorInfo;
 
+// Optional plan API. All times are 12 Hz cel indices, never display frames.
+// Points are camera-plane art pixels relative to source, +Y up. Slot 0 = source.
+typedef struct SsPlanActor {
+    SsLuauActorInfo actor;
+    float x, y;
+} SsPlanActor;
+
+typedef struct SsPlanInput {
+    int32_t hook, release_tick, target_count;
+    uint32_t seed;
+    float speed, bend, lift;
+    int32_t value;
+    SsLuauActorInfo source;
+    char spell_card_id[64];
+} SsPlanInput;
+
+typedef enum SsTrackKind {
+    SS_TAG = 1, SS_CLIP, SS_FLIGHT, SS_CONTACT, SS_BURST, SS_CUE, SS_OFFSET
+} SsTrackKind;
+
+typedef struct SsPlanTrack {
+    int32_t kind, at, duration, slot, count, from_slot;
+    float x, y, c1x, c1y, c2x, c2y, end_x, end_y;
+    char name[48];
+    char wake[48];
+} SsPlanTrack;
+
+// hook 0..3 = plan_cast, plan_launch, plan_reaction, plan_status.
+// One atomic buffer per hook. out_hooks reports every exported entrypoint.
+SS_LUAU_API int32_t ss_luau_run_vfx_plan(
+    SsLuauVm* vm, const uint8_t* bytecode, size_t len, const SsPlanInput* input,
+    const SsPlanActor* targets, SsPlanTrack* tracks, uint32_t capacity,
+    uint32_t* count, uint32_t* out_hooks, uint32_t budget, char* err, size_t err_cap);
+
 // Fixed-size 32/64-bit invariant blittable event descriptor (416 bytes).
 typedef struct SsLuauEventContext {
     int32_t  phase;

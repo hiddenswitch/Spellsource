@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CEL_FPS, MOTION_FPS } from "../../lib/vfx-time";
 import type { InlineSpriteSheetSpec } from "../../lib/authoring-types";
 import { dispatchUnityBridgeCommand } from "./UnityAuthoringEmbed";
 
@@ -192,7 +193,7 @@ export interface AuthoredParticleHierarchyDocument {
   effectCategory: "SpellVfx" | "OngoingStatus";
   author: string;
   description: string;
-  stepperFps: 10;
+  stepperFps: typeof CEL_FPS;
   inlineTextures: UnityInlineTextureEntry[];
   root: UnityParticleNodeSpec;
 }
@@ -230,7 +231,7 @@ export const SPELL_VFX_PRESETS: SpellVfxPresetMeta[] = [
     id: "ember_fireball",
     label: "Ember Fireball (Cast + Missile + Hit)",
     effectCategory: "SpellVfx",
-    description: "Stepped 10-FPS blazing ember launch, parabolic fireball trail, and cinder burst.",
+    description: "Blazing ember launch, parabolic fireball trail, and cinder burst.",
     roles: ["Cast", "Missile", "Hit"],
     stops: [
       { hex: "#fff3b0", alpha: 1.0 },
@@ -256,7 +257,7 @@ export const SPELL_VFX_PRESETS: SpellVfxPresetMeta[] = [
     id: "arcane_volley",
     label: "Arcane Volley",
     effectCategory: "SpellVfx",
-    description: "High-arc violet-cyan arcane bolts quantized to the 10-FPS pixel stepper.",
+    description: "Violet and cyan bolts follow a high arc with a tapered wake.",
     roles: ["Cast", "Missile", "Hit"],
     stops: [
       { hex: "#f4e6ff", alpha: 1.0 },
@@ -293,9 +294,9 @@ export const SPELL_VFX_PRESETS: SpellVfxPresetMeta[] = [
   },
 ];
 
-export function quantizeTo10Fps(timeSec: number): number {
+export function quantizeMotionTime(timeSec: number): number {
   const clamped = Math.max(0, Math.min(2.0, Number.isFinite(timeSec) ? timeSec : 0));
-  return Math.round(clamped * 10) / 10;
+  return Math.round(clamped * MOTION_FPS) / MOTION_FPS;
 }
 
 export function hexToUnityColor(hex: string, alpha = 1.0): UnityRgbaColor {
@@ -563,8 +564,8 @@ export function buildEmitterNodeSpec(params: {
         enabled: true,
         mode: "Sprites",
         timeMode: "Lifetime",
-        fps: 10,
-        framesPerSecond: 10,
+        fps: CEL_FPS,
+        framesPerSecond: CEL_FPS,
         frameOverTime: linear01Curve(),
         cycleCount: 1,
         sprites,
@@ -605,7 +606,7 @@ export function buildPresetParticleHierarchy(
     gridCols: Math.max(1, customSheet?.gridCols ?? 1),
     gridRows: Math.max(1, customSheet?.gridRows ?? 1),
     pixelsPerUnit: 50,
-    framesPerSecond: 10,
+    framesPerSecond: CEL_FPS,
   };
 
   const missileSpeed = presetId === "frost_lance" ? 9.5 : presetId === "arcane_volley" ? 8.0 : 7.0;
@@ -648,7 +649,7 @@ export function buildPresetParticleHierarchy(
     effectCategory: meta.effectCategory,
     author: "spellsource-web-vfx-editor",
     description: meta.description,
-    stepperFps: 10,
+    stepperFps: CEL_FPS,
     inlineTextures: [defaultTex],
     root: {
       name: presetId,
@@ -688,7 +689,7 @@ export function bindInlineSpriteSheetToHierarchy(
     gridCols: Math.max(1, sheet.gridCols || 1),
     gridRows: Math.max(1, sheet.gridRows || 1),
     pixelsPerUnit: 50,
-    framesPerSecond: 10,
+    framesPerSecond: CEL_FPS,
   };
 
   const existingIdx = doc.inlineTextures.findIndex(
@@ -716,8 +717,8 @@ export function bindInlineSpriteSheetToHierarchy(
           ...node.particleSystem.textureSheetAnimation,
           enabled: true,
           mode: "Sprites",
-          fps: 10,
-          framesPerSecond: 10,
+          fps: CEL_FPS,
+          framesPerSecond: CEL_FPS,
           sprites,
         },
       },
@@ -843,7 +844,7 @@ export interface SimulatedPreviewParticle {
 }
 
 /**
- * Deterministic 10-FPS lattice particle preview evaluator (`PixelPinnedParticleStepper` mirror)
+ * Local motion sketch. Unity evaluates actual sheets, scripts and Shuriken emission.
  * for inline 2D `<canvas>` rendering and unit testing.
  */
 export function simulateParticlePreviewAtTime(
@@ -852,7 +853,7 @@ export function simulateParticlePreviewAtTime(
   canvasWidth = 320,
   canvasHeight = 120
 ): SimulatedPreviewParticle[] {
-  const steppedT = Math.round(Math.max(0, timestampSec) * 10) / 10;
+  const time = quantizeMotionTime(timestampSec);
   const casterX = 44;
   const casterY = canvasHeight - 32;
   const targetX = canvasWidth - 44;
@@ -862,7 +863,12 @@ export function simulateParticlePreviewAtTime(
   const nodes =
     doc.root.children && doc.root.children.length > 0 ? doc.root.children : [doc.root];
 
-  const flightDuration = 0.6;
+  const bolt = nodes.find((n) => (n.missileView?.role ?? n.name) === "Missile");
+  const launch = nodes.some((n) => (n.missileView?.role ?? n.name) === "Cast") ? 1 / CEL_FPS : 0;
+  const speed = Math.max(0.01, bolt?.missileView?.m_Speed || 6);
+  // Match the renderer's standard lane of 150 px at 50 PPU.
+  const flightDuration = Math.max(3, Math.round(3 * CEL_FPS / speed)) / CEL_FPS;
+  const contact = bolt ? launch + flightDuration : 0;
 
   for (const node of nodes) {
     if (!node.active || !node.particleSystem) continue;
@@ -886,8 +892,8 @@ export function simulateParticlePreviewAtTime(
     };
 
     if (role === "Cast") {
-      if (steppedT <= lifetime + 0.1 || node.particleSystem.main.loop) {
-        const localT = node.particleSystem.main.loop ? steppedT % lifetime : steppedT;
+      if (time < lifetime || node.particleSystem.main.loop) {
+        const localT = node.particleSystem.main.loop ? time % lifetime : time;
         const normAge = Math.min(0.999, Math.max(0, localT / lifetime));
         const count = Math.max(4, Math.min(16, burst || Math.round(rate * 0.5) || 6));
         const stop = sampleSteppedStop(normAge);
@@ -905,11 +911,9 @@ export function simulateParticlePreviewAtTime(
         }
       }
     } else if (role === "Missile") {
-      if (steppedT <= flightDuration + 0.1) {
-        const u = Math.min(1, Math.max(0, steppedT / flightDuration));
+      if (time >= launch && time < contact) {
+        const u = (time - launch) / flightDuration;
         const arcHeight = (node.missileView?.m_Height ?? 0.9) * 38;
-        const _headX = casterX + (targetX - casterX) * u;
-        const _headY = casterY + (targetY - casterY) * u - Math.sin(u * Math.PI) * arcHeight;
         const trailSteps = Math.max(3, Math.min(10, Math.round((rate || 12) * 0.35)));
         for (let s = 0; s < trailSteps; s++) {
           const lagU = Math.max(0, u - s * 0.06);
@@ -929,12 +933,8 @@ export function simulateParticlePreviewAtTime(
         }
       }
     } else if (role === "Hit") {
-      const hasMissileSibling = nodes.some(
-        (n) => (n.missileView?.role ?? n.name) === "Missile"
-      );
-      const hitStart = hasMissileSibling ? 0.5 : 0.0;
-      if (steppedT >= hitStart && steppedT <= hitStart + lifetime + 0.15) {
-        const localT = Math.max(0, steppedT - hitStart);
+      if (time >= contact && time < contact + lifetime) {
+        const localT = time - contact;
         const normAge = Math.min(0.999, localT / lifetime);
         const count = Math.max(6, Math.min(18, burst || 10));
         const stop = sampleSteppedStop(normAge);
@@ -1017,7 +1017,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
 
   const triggerScrubAt = useCallback(
     (nextTimeSec: number, jsonOverride?: string) => {
-      const clamped = Math.max(0, Math.min(2.0, Math.round(nextTimeSec * 100) / 100));
+      const clamped = quantizeMotionTime(nextTimeSec);
       setScrubTime(clamped);
       const activeJson = jsonOverride ?? JSON.stringify(hierarchy, null, 2);
       dispatchUnityBridgeCommand({
@@ -1031,25 +1031,29 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
     [hierarchy, onScrubInWebGL]
   );
 
-  // 10 FPS (`100ms`) stepped playback loop matching `PixelPinnedParticleStepper`
+  // Use elapsed time so a dropped browser frame never stretches the cast.
+  const playhead = useRef(scrubTime);
+  useEffect(() => {
+    playhead.current = scrubTime;
+  }, [scrubTime]);
+
   useEffect(() => {
     if (!isPlaying) return;
-    const timer = setInterval(() => {
-      setScrubTime((prev) => {
-        const next = quantizeTo10Fps(prev + 0.1 > 2.0 ? 0.0 : prev + 0.1);
-        const activeJson = JSON.stringify(hierarchy, null, 2);
-        dispatchUnityBridgeCommand({
-          action: "control_particles",
-          playbackAction: "simulate",
-          simulationTime: next,
-          time: next,
-        });
-        onScrubInWebGL?.(activeJson, next);
-        return next;
-      });
-    }, 100);
-    return () => clearInterval(timer);
-  }, [isPlaying, hierarchy, onScrubInWebGL]);
+    const start = performance.now() - playhead.current * 1000;
+    const activeJson = JSON.stringify(hierarchy);
+    let frame = 0;
+    let previous = -1;
+    const sample = (now: number) => {
+      const next = quantizeMotionTime(((now - start) / 1000) % 2);
+      if (previous !== next) {
+        previous = next;
+        triggerScrubAt(next, activeJson);
+      }
+      frame = requestAnimationFrame(sample);
+    };
+    frame = requestAnimationFrame(sample);
+    return () => cancelAnimationFrame(frame);
+  }, [isPlaying, hierarchy, triggerScrubAt]);
 
   // Render crisp 2D pixel preview canvas at `scrubTime`
   const simulatedParticles = useMemo(
@@ -1157,7 +1161,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
       gridCols: 1,
       gridRows: 1,
       pixelsPerUnit: 50,
-      framesPerSecond: 10,
+      framesPerSecond: CEL_FPS,
     };
     const existingStops = activeNode?.particleSystem
       ? extractStopsFromGradient(activeNode.particleSystem.colorOverLifetime.color)
@@ -1246,7 +1250,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
       {/* Header & Save / WebGL Actions */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         <strong style={{ fontSize: 13 }}>
-          Animated Spell VFX Builder (`ParticleHierarchySpec` v1.0, 10 FPS, 50 PPU)
+          Spell VFX · 12 FPS cels · 60 FPS motion · 50 PPU
         </strong>
         <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
           <button
@@ -1311,7 +1315,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
         ))}
       </div>
 
-      {/* 10-FPS Lattice Timeline Scrubber + Live 2D Pixel Preview Canvas */}
+      {/* 60 FPS timeline + Live 2D Pixel Preview Canvas */}
       <div
         style={{
           display: "flex",
@@ -1339,9 +1343,9 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
             }}
           />
           <div style={{ fontSize: 11, opacity: 0.78 }}>
-            Active Stepped Particles @ {scrubTime.toFixed(2)}s:{" "}
+            Motion sketch ·{" "}
             <strong data-testid="vfx-preview-particle-count">{simulatedParticles.length}</strong>{" "}
-            (`gradientMode: &quot;Fixed&quot;`)
+            particles · Cel {Math.floor(scrubTime * CEL_FPS + 1e-6) + 1}
           </div>
         </div>
 
@@ -1363,7 +1367,22 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
             >
               {isPlaying ? "Pause" : "Play"}
             </button>
-            <span style={{ fontSize: 12 }}>10-FPS Lattice Scrubber:</span>
+            {[-1, 1].map((direction) => (
+              <button
+                key={direction}
+                type="button"
+                aria-label={direction < 0 ? "Previous cel" : "Next cel"}
+                style={{ color: "#fff", background: "#15182b", border: "1px solid #353b63", padding: "2px 6px", cursor: "pointer" }}
+                onClick={() => {
+                  setIsPlaying(false);
+                  const cel = Math.floor(scrubTime * CEL_FPS + 1e-6);
+                  triggerScrubAt((cel + direction) / CEL_FPS);
+                }}
+              >
+                {direction < 0 ? "− Cel" : "+ Cel"}
+              </button>
+            ))}
+            <span style={{ fontSize: 12 }}>Quick preview</span>
             {QUICK_SCRUB_TIMES.map((qt) => (
               <button
                 key={qt}
@@ -1390,17 +1409,17 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
           </div>
 
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
-            <span>Time (0.1s step):</span>
+            <span>Time (1/60 s)</span>
             <input
               type="range"
               data-testid="vfx-timeline-slider"
               min={0}
               max={2.0}
-              step={0.1}
-              value={quantizeTo10Fps(scrubTime)}
+              step={1 / MOTION_FPS}
+              value={quantizeMotionTime(scrubTime)}
               onChange={(e) => {
                 setIsPlaying(false);
-                triggerScrubAt(quantizeTo10Fps(Number(e.target.value)));
+                triggerScrubAt(quantizeMotionTime(Number(e.target.value)));
               }}
               style={{ flex: 1 }}
             />
@@ -1418,7 +1437,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>50 PPU Sprite-Sheet Texture Binding (`inlineTextures`)</strong>
+              <strong>Sprite sheets · 50 PPU</strong>
               <span>{hierarchy.inlineTextures.length} bound</span>
             </div>
             {exportedSpriteSheets.length > 0 ? (
@@ -1446,7 +1465,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
                       cursor: "pointer",
                     }}
                   >
-                    Bind &quot;{sheet.name}&quot; ({sheet.gridCols}x{sheet.gridRows} @ 50 PPU, 10 FPS)
+                    Bind &quot;{sheet.name}&quot; ({sheet.gridCols}x{sheet.gridRows} @ 50 PPU, 12 FPS)
                   </button>
                 ))}
               </div>
@@ -1753,7 +1772,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong>Stepped Pixel Palette Stops (`gradientMode: &quot;Fixed&quot;`)</strong>
+                <strong>Stepped palette</strong>
                 <button
                   type="button"
                   data-testid="add-color-stop-btn"
@@ -1850,7 +1869,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
             fontWeight: 600,
           }}
         >
-          {rawDrawerOpen ? "▼ Hide" : "▶ Show"} Raw `ParticleHierarchySpec` JSON Drawer{" "}
+          {rawDrawerOpen ? "▼ Hide" : "▶ Show"} hierarchy JSON{" "}
           {rawValidation.valid ? "(Valid v1.0)" : `(${rawValidation.errors.length} Schema Error)`}
         </button>
 

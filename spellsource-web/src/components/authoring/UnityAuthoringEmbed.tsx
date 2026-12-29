@@ -696,7 +696,7 @@ export const UnityAuthoringEmbed = forwardRef<
                 fontSize: 12,
               }}
             >
-              <span>Scrub 10 FPS:</span>
+              <span>Scrub at 60 FPS</span>
               {[0, 0.2, 0.5, 0.8].map((t) => (
                 <button
                   key={t}
@@ -1065,7 +1065,7 @@ export const UnityAuthoringEmbed = forwardRef<
                     </strong>
                     <div>
                       Timeline: <strong>{stageState.vfx.playbackAction}</strong> @{" "}
-                      <code>{stageState.vfx.simulationTime.toFixed(2)}s</code> (10 FPS)
+                      <code>{stageState.vfx.simulationTime.toFixed(2)}s</code> (12 FPS cels)
                     </div>
                     <div>
                       Emitters:{" "}

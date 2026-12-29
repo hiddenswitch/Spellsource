@@ -16,7 +16,7 @@ Spellsource renders actors and UI on a crisp `50 PPU` pixel grid (`FilterMode.Po
 - **ComfyUI Workflow**: Generate concept/layout at `1024 × 640` (`ideogram-4.6`), then convert/redraw on the exact native pixel grid (`960 × 600` or `64 × 32` tile) in Besprited or pixel-art pass — never ship raw blurred concept art directly as a background.
 
 ## 2. Flat Play Surface vs. Raised Perimeter Framing
-A Spellsource battleground is strictly divided into two zones so characters, stat pills, targeting arrows, and 10-FPS VFX remain effortlessly readable:
+A Spellsource battleground is strictly divided into two zones so characters, stat pills, targeting arrows, and spell effects remain effortlessly readable:
 
 ```
 ┌──────────────────────────────────────────────────────────┐

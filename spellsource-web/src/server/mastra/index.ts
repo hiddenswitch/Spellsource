@@ -71,7 +71,7 @@ export function createSpellsourceMastraBundle(options?: {
     id: SPELLSOURCE_AUTHORING_AGENT_ID,
     name: "Spellsource Authoring Architect",
     description:
-      "Headless Mastra authoring agent for Spellsource cards, Hero Classes, Rogue encounters, pixel art, 10-FPS spell VFX, sandbox tests, and live WebGL playtesting.",
+      "Headless Mastra authoring agent for Spellsource cards, Hero Classes, Rogue encounters, pixel art, spell VFX with 12 FPS cels and 60 FPS motion, sandbox tests, and live WebGL playtesting.",
     editor: false,
     instructions: () => resolveAuthoringSystemPrompt(AUTHORING_SYSTEM_PROMPT),
     workspace,

@@ -347,7 +347,7 @@ def test_vfx_emitter_spec_and_particle_hierarchy_spec_packing(tmp_path: Path) ->
         effect_category="SpellVfx",
         palette_hexes=["#fff3b0", "#ff9e2c", "#d64527"],
         sprites=[{"path": "firebolt_spark.aseprite"}],
-        fps=10.0,
+        fps=12.0,
         output_json_path="pyroblast_vfx.json",
         workspace_root=tmp_path,
     )
@@ -416,3 +416,15 @@ def test_mcp_jsonrpc_stdio_protocol_dispatch() -> None:
     parsed = json.loads(call_resp["result"]["content"][0]["text"])
     assert parsed["emitterSpec"]["regionMode"] == 1
     assert parsed["emitterSpec"]["capacity"] == 32
+
+
+def test_twelve_cels_span_one_second_without_rounding_drift(tmp_path):
+    path = tmp_path / "cadence.aseprite"
+    art_ase_apply_ops(path, [
+        {"op": "create_sprite", "width": 8, "height": 8},
+        {"op": "add_frames", "count": 11},
+        {"op": "add_frames", "count": 1, "duration_ms": 250},
+    ], workspace_root=tmp_path)
+    times = [f.duration_ms for f in read_aseprite(path).frames]
+    assert times == [83, 84, 83] * 4 + [250]
+    assert sum(times[:12]) == 1000

@@ -85,9 +85,14 @@ class AsepriteCel:
     z_index: int = 0
 
 
+def cel_duration_ms(index: int) -> int:
+    """Twelve cels span exactly one second in Aseprite's integer timebase."""
+    return round((index + 1) * 1000 / 12) - round(index * 1000 / 12)
+
+
 @dataclass
 class AsepriteFrame:
-    duration_ms: int = 100
+    duration_ms: int = cel_duration_ms(0)
     cels: list[AsepriteCel] = field(default_factory=list)
 
     def get_cel(self, layer_index: int) -> AsepriteCel | None:
@@ -149,7 +154,7 @@ class AsepriteDocument:
         if not self.layers:
             self.layers.append(AsepriteLayer(name="Layer 1"))
         if not self.frames:
-            self.frames.append(AsepriteFrame(duration_ms=100))
+            self.frames.append(AsepriteFrame())
 
     def find_layer_index(self, layer_name_or_index: str | int) -> int:
         if isinstance(layer_name_or_index, int):

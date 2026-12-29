@@ -2,13 +2,13 @@
 name: spellsource-art
 description: >-
   Unified guide for Spellsource card pixel art, ComfyUI sprite & concept workflows, Besprited pixel
-  editing, 10-FPS spell/status VFX, and card art slots. Activate ONCE per thread whenever generating,
+  editing, spell and status VFX with 12 FPS cels and 60 FPS motion, and card art slots. Activate ONCE per thread whenever generating,
   editing, critiquing, or assigning card art, concept studies, or spell VFX.
 ---
 
 # Spellsource Art, ComfyUI, Besprited & Spell VFX
 
-Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & concept generation with **Besprited** (`edit_aseprite_asset`) for surgical `1×1` pixel cleanup and animation cels, and **`build_spell_vfx`** for 10-FPS stepped Unity Shuriken spell/status VFX.
+Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & concept generation with **Besprited** (`edit_aseprite_asset`) for surgical `1×1` pixel cleanup and animation cels, and **`build_spell_vfx`** for Unity Shuriken spell/status VFX with 12 FPS cels and 60 FPS motion.
 
 ## Reference Files (Read On Demand)
 - [references/caption-guide.md](references/caption-guide.md) — Canonical Krea 2 sprite caption grammar (`544×544` default, trained buckets, `t2i` vs `ref+t2i`, real eval examples).
@@ -38,7 +38,7 @@ Read [references/besprited-drawing.md](references/besprited-drawing.md) before c
 ## 4. Spell & Status VFX (`build_spell_vfx`)
 Read [references/vfx-runtime.md](references/vfx-runtime.md) before authoring VFX.
 - Inspect the approved battlefield reference via `inspect_project_and_catalogue({ includeApprovedStatusReference: true, includeAnalytics: false })`.
-- Pick one legible gesture. Draw the silhouette and its breakup at 100 ms per cel. Let Shuriken carry the wake, falling chips or rising smoke. A tiny spark can be one pixel. For 3–5 px details start with [the editable fragment sheet](assets/combat_fragments.aseprite) or plot them directly.
+- Pick one legible gesture. Draw the silhouette and its breakup at 12 FPS. Tween paths at 60 FPS, snapping the final position to the pixel grid. Let Shuriken carry the wake, falling chips or rising smoke. A tiny spark can be one pixel. For 3–5 px details start with [the editable fragment sheet](assets/combat_fragments.aseprite) or plot them directly.
 - Use `build_spell_vfx({cardKey, effectCategory, previewOnly: true, ...})`. In the code sandbox run `spellsource-vfx lint effect.json`. **Wrong pitch** needs a mathematical correction. **Too many or too few painted pixels** needs a redraw. **Too much travel** needs motion changes. Keep these decisions separate.
 - Render the exact hierarchy against small and large hosts. Scrub the filmstrip, watch the animated preview at game scale and compare to the approved reference. Iterate on cels or motion. Attach the reviewed hierarchy with `previewOnly: false`.
 

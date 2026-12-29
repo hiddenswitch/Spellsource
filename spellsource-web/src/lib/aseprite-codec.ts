@@ -1,3 +1,4 @@
+import { celDurationMs } from "./vfx-time";
 import { unzlibSync, zlibSync } from "fflate";
 import type { InlineSpriteSheetSpec } from "./authoring-types";
 
@@ -323,7 +324,7 @@ export function createBlankAsepriteDocument(params?: {
     ],
     frames: [
       {
-        durationMs: 100,
+        durationMs: celDurationMs(0),
         cels: [
           {
             layerIndex: 0,
@@ -1532,13 +1533,12 @@ export function applyTypedBatchOperations(
       }
       activeFrame = from;
     } else if (opType === "add_frame") {
-      const durationMs = typeof rawOp.durationMs === "number" ? rawOp.durationMs : 100;
       const insertAt =
         typeof rawOp.afterFrame === "number"
           ? Math.min(doc.frames.length, Math.max(0, rawOp.afterFrame + 1))
           : doc.frames.length;
       const newFrame: AseFrameSpec = {
-        durationMs,
+        durationMs: typeof rawOp.durationMs === "number" ? rawOp.durationMs : celDurationMs(insertAt),
         cels: doc.layers
           .map((l, idx) => ({ l, idx }))
           .filter(({ l }) => (l.layerType !== undefined ? l.layerType === 0 : !l.isGroup))

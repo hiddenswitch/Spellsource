@@ -183,7 +183,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "art_vfx_build_spell_hierarchy",
-        "description": "Build a 50 PPU, 10 FPS Unity hierarchy for a projectile, impact, nova or status loop. Use one library or assign individual Aseprite tags and transparent PNG grids by role.",
+        "description": "Build a 50 PPU, 12 FPS cels, 60 FPS motion Unity hierarchy for a projectile, impact, nova or status loop. Use one library or assign individual Aseprite tags and transparent PNG grids by role.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -202,7 +202,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 }}},
                 "fit_actor": {"type": "string", "description": "Fit a status shell or draw a projectile strike, impact or nova for this actor at native pitch."},
                 "include_cast_missile_hit": {"type": "boolean"},
-                "fps": {"type": "number", "default": 10.0},
+                "fps": {"type": "number", "default": 12.0},
                 "duration_seconds": {"type": "number", "description": "Defaults to 1.0 for PROJECTILE and 0.8 otherwise."},
                 "missile_speed": {"type": "number"},
                 "missile_height": {"type": "number", "default": 0.25},

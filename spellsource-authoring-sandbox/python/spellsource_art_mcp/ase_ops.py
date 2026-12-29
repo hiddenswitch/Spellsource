@@ -20,6 +20,7 @@ from .aseprite_codec import (
     AsepriteSlice,
     AsepriteSliceKey,
     AsepriteTag,
+    cel_duration_ms,
     read_aseprite,
     write_aseprite,
 )
@@ -378,7 +379,7 @@ def art_ase_apply_ops(
     - undo / redo
     - add_group: {name, parent_group=None, visible=True}
     - add_layer: {name, group=None, blend_mode=0, opacity=255, visible=True}
-    - add_frames: {count=1, duration_ms=100, link_layers=[...]}
+    - add_frames: {count=1, duration_ms=optional override at 12 FPS, link_layers=[...]}
     - set_tag: {name, from_frame, to_frame, loop_direction="Forward"}
     - set_slice_pivot: {name, x, y, width, height, pivot_x, pivot_y, frame_number=0, center=None}
     - draw_pixels: {layer, frame=0, pixels=[{x, y, color}, ...]} or {layer, frame=0, rect=[x,y,w,h], color}
@@ -426,7 +427,7 @@ def art_ase_apply_ops(
             transparent_index=0,
             palette=pal,
             layers=[AsepriteLayer(name=base_layer)],
-            frames=[AsepriteFrame(duration_ms=int(spec.get("duration_ms", 100)))],
+            frames=[AsepriteFrame(duration_ms=int(spec.get("duration_ms", cel_duration_ms(0))))],
         )
         remaining_ops = ops[1:]
         applied_names = ["create_sprite"]
@@ -498,10 +499,10 @@ def art_ase_apply_ops(
 
         elif op_type == "add_frames":
             count = max(1, int(op.get("count", 1)))
-            duration_ms = max(1, int(op.get("duration_ms", 100)))
             link_layers = op.get("link_layers") or []
             link_from = int(op.get("link_from_frame", 0))
             for _ in range(count):
+                duration_ms = max(1, int(op.get("duration_ms", cel_duration_ms(len(doc.frames)))))
                 new_frame = AsepriteFrame(duration_ms=duration_ms)
                 for lname in link_layers:
                     l_idx = doc.find_layer_index(lname)
