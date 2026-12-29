@@ -221,6 +221,73 @@ export function lintSpellsourceWeb(webRoot) {
     }
   }
 
+  // 8. OpenTelemetry Observability & Trace Propagation Invariant:
+  //    a) The authoring GraphQL subgraph must extract incoming W3C trace context, start a server
+  //       span, and record GraphQL errors (SpanStatusCode.ERROR + recordException) so HTTP-200
+  //       GraphQL errors (e.g. FORBIDDEN) are never reported as OK spans.
+  //    b) Every service client (`src/server/*-client.ts` and `fetch(` modules under
+  //       `src/server/authoring/**`) must participate in OTEL spans / W3C trace propagation.
+  const subgraphFile = path.join(webRoot, "src", "server", "authoring", "graphql-subgraph.ts");
+  if (fs.existsSync(subgraphFile)) {
+    const subgraphSrc = fs.readFileSync(subgraphFile, "utf8");
+    for (const token of ["startActiveSpan", "recordException", "SpanStatusCode.ERROR", ".extract("]) {
+      if (!subgraphSrc.includes(token)) {
+        errors.push(
+          `src/server/authoring/graphql-subgraph.ts: missing required OTEL instrumentation token '${token}'`
+        );
+      }
+    }
+  }
+
+  const LEGACY_UNTRACED_FETCH_ALLOWLIST = new Set([
+    "src/server/authoring/engine-source.ts",
+    "src/server/authoring/openai-credit-metrics.ts",
+    "src/server/authoring/quotas.ts",
+    "src/server/authoring/request-auth.ts",
+    "src/server/authoring/workshop-match-trace.ts",
+  ]);
+  const OTEL_SIGNAL_RE =
+    /@opentelemetry\/api|\bwithSpan\b|\bstartActiveSpan\b|\binjectActiveTraceHeaders\b|\bpropagation\.inject\b/;
+  const authoringServerDir = path.join(webRoot, "src", "server", "authoring");
+  const serverDir = path.join(webRoot, "src", "server");
+  const candidateFiles = new Set([
+    ...walkFiles(authoringServerDir),
+    ...(fs.existsSync(serverDir)
+      ? fs
+          .readdirSync(serverDir)
+          .filter((name) => name.endsWith("-client.ts"))
+          .map((name) => path.join(serverDir, name))
+      : []),
+  ]);
+  for (const file of candidateFiles) {
+    const rel = path.relative(webRoot, file).replace(/\\/g, "/");
+    if (rel.includes("__tests__") || rel.endsWith(".test.ts")) continue;
+    const src = fs.readFileSync(file, "utf8");
+    const callsFetch = /\bfetch\s*\(/.test(src);
+    if (!callsFetch && !rel.endsWith("-client.ts")) continue;
+    if (OTEL_SIGNAL_RE.test(src)) continue;
+    if (!LEGACY_UNTRACED_FETCH_ALLOWLIST.has(rel)) {
+      errors.push(
+        `${rel}: outbound service client/fetch module must participate in OpenTelemetry spans & W3C trace propagation (use withSpan / startActiveSpan / injectActiveTraceHeaders / propagation.inject).`
+      );
+    }
+  }
+
+  //    c) When the sibling GitOps repo is present, verify core authoring & auth deployments export OTEL traces.
+  const gitopsDir = path.resolve(repoRoot, "..", "hiddenswitch-secrets", "deploy", "appmana-cluster-03", "gitops");
+  if (fs.existsSync(gitopsDir)) {
+    for (const manifest of ["authoring-agent.yaml", "website.yaml", "graphql.yaml", "openfga.yaml"]) {
+      const manifestPath = path.join(gitopsDir, manifest);
+      if (!fs.existsSync(manifestPath)) continue;
+      const yaml = fs.readFileSync(manifestPath, "utf8");
+      if (!/OTEL_EXPORTER_OTLP|OPENFGA_TRACE_ENABLED/.test(yaml)) {
+        errors.push(
+          `hiddenswitch-secrets/deploy/appmana-cluster-03/gitops/${manifest}: deployment is missing OpenTelemetry trace export configuration (OTEL_EXPORTER_OTLP_* or OPENFGA_TRACE_ENABLED).`
+        );
+      }
+    }
+  }
+
   return errors;
 }
 
