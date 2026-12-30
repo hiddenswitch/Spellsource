@@ -1,3 +1,5 @@
+import artStyles from "./StudyPresentation.module.css";
+import {useArtReview} from "./ArtReview";
 import {VfxFilmstripPreview, type VfxPreviewPayload} from "./VfxFilmstripPreview";
 export type {VfxPreviewPayload} from "./VfxFilmstripPreview";
 import {FiCopy} from "@react-icons/all-files/fi/FiCopy";
@@ -339,6 +341,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
   onLiveSessionStarted,
   onArtGridReceived,
 }) => {
+  const artReview = useArtReview();
   const [jsonExpanded, setJsonExpanded] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
@@ -677,7 +680,14 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     | undefined;
   const primaryVfxFallback = nonQrMediaItems.find((m) => m.kind === "vfx_preview");
   const primaryVfxFallbackSrc = primaryVfxFallback ? resolveMultimediaImageSrc(primaryVfxFallback) : null;
+  const cardRender = nonQrMediaItems.find(item => item.kind === "card_render");
+  const proposedCard = proposed?.kind === "data-effectProposal" && proposed.cardDesc != null
+    ? <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/> : null;
   const review = {
+    card: proposedCard,
+    status: proposed?.kind === "data-effectProposal" ? (toolCallId && artReview?.saved === toolCallId ? "Applied" : "Proposed") :
+      proposed?.kind === "data-webglCommand" && proposed.revisionId ? "Applied in this revision" : "Preview",
+    cardSrc: cardRender && resolveMultimediaImageSrc(cardRender),
     hierarchyJson: vfxSpec && JSON.stringify(vfxSpec),
     spellCardId: typeof proposed?.cardKey === "string" ? proposed.cardKey : undefined,
   };
@@ -694,7 +704,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
           }
         : undefined;
     const referenceMedia = nonQrMediaItems.flatMap((item) => {
-      if (vfxPreviewData && item.kind === "vfx_preview") return [];
+      if (vfxPreviewData && (item.kind === "vfx_preview" || item === cardRender && review.cardSrc)) return [];
       const src = resolveMultimediaImageSrc(item);
       return src ? [{ src, title: item.title || item.kind || "Reference frame" }] : [];
     });
@@ -721,12 +731,12 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
         preview={vfxPreviewData}
         fallbackSrc={primaryVfxFallbackSrc}
       />}
-      {proposed?.kind === "data-effectProposal" && proposed.cardDesc != null &&
-        <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/>}
+      {!vfxPreviewData?.animatedUrl && !vfxPreviewData?.filmstripUrl && !primaryVfxFallbackSrc && proposedCard}
       <MatchReply
         replyId={toolCallId}
         label="Preview effect on the battlefield"
-        restored={Boolean(restoredToolIds?.has(toolCallId))}
+        // The recorded cast already plays inline. Start the live battlefield on request.
+        restored={Boolean(vfxPreviewData?.animatedUrl || restoredToolIds?.has(toolCallId))}
         setup={{
           kind: "effect",
           hierarchy: JSON.stringify(vfxSpec),
@@ -748,7 +758,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
               : undefined,
         }}
       />
-      {hasDisclosureContent && <details data-testid="effect-reference-disclosure">
+      {hasDisclosureContent && <details data-testid="effect-reference-disclosure" className={artStyles.history}>
         <summary>Reference frames &amp; tool history</summary>
         {historyNotes.length > 0 && <p>{historyNotes.join(" — ")}</p>}
         {referenceMedia.map((frame, i) => (
@@ -801,7 +811,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
         fallbackSrc={primaryVfxFallbackSrc}
       />
     )}
-    <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/></div>;
+    {!vfxPreviewData?.animatedUrl && !vfxPreviewData?.filmstripUrl && !primaryVfxFallbackSrc && proposedCard}</div>;
   if (proposed?.kind === "data-artworkConfirmation") return null;
   if (toolName === "save_generated_art") {
     const saved = structured ?? result;

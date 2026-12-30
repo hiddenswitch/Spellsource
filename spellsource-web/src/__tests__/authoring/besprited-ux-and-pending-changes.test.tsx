@@ -1470,7 +1470,13 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     }
   });
 
-  test("a saved illustration proposal commits directly without appending a chat turn", async () => {
+  test.each([
+    ["illustration", "Apply assignment", {kind: "data-artworkConfirmation", baseRevisionId: "original",
+      change: {operation: "assign", assignments: [{source: "A1", cardKey: "owl"}]}}],
+    ["spell", "Apply effect to Owl", {kind: "data-effectProposal", baseRevisionId: "original",
+      vfxPreview: {animatedUrl: "/art/flare.webp"}, cardKey: "owl", cardDesc: {art: {particleHierarchyJson: "{}"}},
+      change: {operation: "assign", assignments: [{source: "particle effect 0123456789ab", cardKey: "owl"}]}}],
+  ])("a saved %s proposal commits directly without appending a chat turn", async (type, label, result) => {
     const original = global.fetch;
     const saved = jest.fn();
     const fetchReview = jest.fn().mockResolvedValueOnce({ok: true, json: async () => ({review: null})})
@@ -1480,8 +1486,7 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     mockAuiStateOverride = {
       thread: {isRunning: false, messages: []},
       message: {isLast: true, content: [{type: "tool-call", toolCallId: "batch",
-        result: {kind: "data-artworkConfirmation", baseRevisionId: "original",
-          change: {operation: "assign", assignments: [{source: "A1", cardKey: "owl"}]}}}]}
+        toolName: type === "spell" ? "build_spell_vfx" : "upsert_cards", result}]}
     };
     try {
       await act(async () => root.render(
@@ -1490,7 +1495,7 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
             <ArtworkApproval />
           </CurrentCards.Provider>
         </ArtReviewProvider>));
-      const apply = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "Apply assignment")!;
+      const apply = Array.from(container.querySelectorAll("button")).find(b => b.textContent === label)!;
       await act(async () => apply.click());
       expect(JSON.parse(fetchReview.mock.calls[1][1].body)).toMatchObject({action: "apply", revision: "original", proposal: "batch"});
       expect(saved).toHaveBeenCalledWith({id: "updated"});
@@ -1602,6 +1607,17 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       );
     } finally {
       mockAuiStateOverride = null;
+    }
+  });
+
+  test("one actual cast per card survives drafts, proposal and attachment in the same reply", () => {
+    const parts = ["data-vfxPreview", "data-effectProposal", "data-webglCommand"].map((kind, index) => ({
+      type: "tool-call", toolCallId: "render-" + index, toolName: "build_spell_vfx",
+      result: {kind, cardKey: "spell_ice", vfxPreview: {animatedUrl: "/art/clip.webp"}}
+    }));
+    for (const length of [2, 3]) {
+      const blocks = groupAssistantRenderBlocks(parts.slice(0, length) as any);
+      expect(blocks.filter(b => b.type === "part").map(b => b.index)).toEqual([length - 1]);
     }
   });
 

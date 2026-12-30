@@ -96,6 +96,10 @@ spellsource-vfx build --name chip --category IMPACT --clip fragment=chips.png --
 spellsource-vfx lint chip.json --max-ink chips=8x8
 ```
 
+**Present a cast.** A project spell needs one reviewed effect. Use `build_spell_vfx` on the card. The Workshop automatically displays the current render and offers the filmstrip. Avoid duplicating it with links. After approval the project revision holds the playable `art.particleHierarchyJson`, including inline textures and scripts. Never assign the preview image as spell art.
+
+For a standalone study only, use ordinary Markdown links together in one reply. For example, `[Animation](/workspace/artifacts/vfx/recall/review/effect-preview.webp) · [Filmstrip](/workspace/artifacts/vfx/recall/review/effect-filmstrip.png)`. Substitute actual paths. Add a source ZIP only on request. Chat groups these files into one player. A single row named `*-strip.png` with 8×8 cels plays at 12 FPS. Use an animated WebP, GIF or APNG for other timings.
+
 **Show the actual selection.** The generator strip shows the original candidates. If you redrew one, make the change visible. For hand-placed pixels or an edited sequence, save a separate zoomed strip with Pillow's `Image.Resampling.NEAREST` at a whole-number scale that fits in chat. Check the file with `inspectPng`. This check is visible to the agent alone. Include the preview and a link to the native sheet in your reply, using the actual files you made.
 
 ```md

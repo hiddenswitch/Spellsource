@@ -1127,6 +1127,10 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent() {
       ),
     [content]
   );
+  // A tool call can split the introduction, artwork and downloads into separate text parts.
+  const presentation = useMemo(() => blocks.flatMap(block =>
+    block.type === "part" && block.part.type === "text" ? [{key: block.key, text: block.part.text}] : []
+  ), [blocks]);
   return (
     <>
       {blocks.map((block) => {
@@ -1155,7 +1159,7 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent() {
             }
             return null;
           case "text":
-            return <AssistantText key={block.key} text={part.text} />;
+            return <AssistantText key={block.key} text={part.text} parts={presentation} partKey={block.key} />;
           case "tool-call": {
             const toolStatus = part.isError
               ? ({ type: "incomplete", reason: "error" } as const)
@@ -1183,7 +1187,11 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent() {
   );
 });
 
-const AssistantText = React.memo(function AssistantText({text}: {text: string}) {
+const AssistantText = React.memo(function AssistantText({text, parts, partKey}: {
+  text: string;
+  parts: {key: string; text: string}[];
+  partKey: string;
+}) {
   const imagesKey = useAuiState((state) => {
     const partsJson = state.message.content.filter(
       (part) => part.type === "tool-call" && part.result !== undefined
@@ -1222,7 +1230,7 @@ const AssistantText = React.memo(function AssistantText({text}: {text: string}) 
     return [...urls].join("\n");
   });
   const images = useMemo(() => (imagesKey ? imagesKey.split("\n") : []), [imagesKey]);
-  return <ConversationMarkdown text={text} displayedImages={images}/>;
+  return <ConversationMarkdown text={text} displayedImages={images} parts={parts} partKey={partKey}/>;
 });
 
 export const UserMessageView = React.memo(function UserMessageView() {

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { ArtworkInspector, type ArtZoom } from "./ArtworkInspector";
 import { FiChevronLeft } from "@react-icons/all-files/fi/FiChevronLeft";
 import { FiChevronRight } from "@react-icons/all-files/fi/FiChevronRight";
 import { FiDownload } from "@react-icons/all-files/fi/FiDownload";
@@ -8,7 +8,6 @@ import { FiFileText } from "@react-icons/all-files/fi/FiFileText";
 import { FiGrid } from "@react-icons/all-files/fi/FiGrid";
 import { FiList } from "@react-icons/all-files/fi/FiList";
 import { FiRotateCcw } from "@react-icons/all-files/fi/FiRotateCcw";
-import { FiX } from "@react-icons/all-files/fi/FiX";
 import ArtifactHistoryList from "./ArtifactHistoryList";
 import BespritedArtwork from "./BespritedArtwork";
 import styles from "./ArtworkReply.module.css";
@@ -42,7 +41,7 @@ export const ArtworkReply = React.memo(function ArtworkReply({
   const [expanded, setExpanded] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [inspectOpen, setInspectOpen] = useState(false);
-  const [inspectZoom, setInspectZoom] = useState<"fit" | 2 | 4 | 8>("fit");
+  const [inspectZoom, setInspectZoom] = useState<ArtZoom>("fit");
   const [editingInPlace, setEditingInPlace] = useState(false);
   const [error, setError] = useState("");
   const promptId = useId();
@@ -51,15 +50,6 @@ export const ArtworkReply = React.memo(function ArtworkReply({
     typeof window !== "undefined"
       ? window.location.pathname.match(/^\/authoring\/([a-f\d-]{36})\/?$/i)?.[1] ?? ""
       : "";
-
-  useEffect(() => {
-    if (!inspectOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setInspectOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inspectOpen]);
 
   async function download() {
     setError("");
@@ -105,101 +95,37 @@ export const ArtworkReply = React.memo(function ArtworkReply({
       />
   );
 
-  const zoomModal =
-    inspectOpen && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            className={styles.zoomBackdrop}
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Inspect ${title || alt}`}
-            data-testid="artwork-zoom-modal"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setInspectOpen(false);
-            }}
-          >
-            <div className={styles.zoomDialog}>
-              <div className={styles.zoomHeader}>
-                <div className={styles.zoomMeta}>
-                  <strong>{title || alt}</strong>
-                  {intrinsic?.src === src && intrinsic.width > 0 && (
-                    <span>
-                      {intrinsic.width}×{intrinsic.height}
-                    </span>
-                  )}
-                </div>
-                <div className={styles.zoomControls}>
-                  {!painted && (
-                    <div className={styles.zoomScaleGroup} role="group" aria-label="Zoom scale">
-                      {(["fit", 2, 4, 8] as const).map((level) => (
-                        <button
-                          key={String(level)}
-                          type="button"
-                          aria-pressed={inspectZoom === level}
-                          onClick={() => setInspectZoom(level)}
-                        >
-                          {level === "fit" ? "Fit" : `${level}×`}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {!painted && (
-                    <button
-                      type="button"
-                      className={styles.zoomActionBtn}
-                      aria-label="Edit in Besprited"
-                      onClick={() => {
-                        setInspectOpen(false);
-                        edit.current?.click();
-                      }}
-                    >
-                      <FiEdit2 aria-hidden />
-                      <span>Edit</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={styles.zoomIconBtn}
-                    aria-label="Download"
-                    title="Download"
-                    onClick={download}
-                  >
-                    <FiDownload aria-hidden />
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.zoomIconBtn}
-                    aria-label="Close inspector"
-                    title="Close inspector"
-                    onClick={() => setInspectOpen(false)}
-                  >
-                    <FiX aria-hidden />
-                  </button>
-                </div>
-              </div>
-              <div className={styles.zoomStage}>
-                <img
-                  src={src}
-                  alt={alt}
-                  className={painted ? styles.zoomPainting : styles.zoomPixelArt}
-                  style={
-                    !painted && inspectZoom !== "fit" && intrinsic?.src === src && intrinsic.width > 0
-                      ? {
-                          width: `${intrinsic.width * inspectZoom}px`,
-                          height: `${intrinsic.height * inspectZoom}px`,
-                          maxWidth: "none",
-                          maxHeight: "none",
-                        }
-                      : undefined
-                  }
-                />
-              </div>
-              {prompt && <p className={styles.zoomPrompt}>{prompt}</p>}
-            </div>
-          </div>,
-          document.body
-        )
-      : null;
+  const zoomModal = inspectOpen && (
+    <ArtworkInspector
+      title={title || alt}
+      size={intrinsic?.src === src ? intrinsic : undefined}
+      zoom={inspectZoom}
+      onZoom={painted ? undefined : setInspectZoom}
+      onDownload={download}
+      onClose={() => setInspectOpen(false)}
+      action={!painted && (
+        <button type="button" className={styles.zoomActionBtn} aria-label="Edit in Besprited" onClick={() => {
+          setInspectOpen(false);
+          edit.current?.click();
+        }}>
+          <FiEdit2 aria-hidden />
+          <span>Edit</span>
+        </button>
+      )}
+      footer={prompt && <p className={styles.zoomPrompt}>{prompt}</p>}
+    >
+      <div className={styles.zoomStage}>
+        <img
+          src={src}
+          alt={alt}
+          className={painted ? styles.zoomPainting : styles.zoomPixelArt}
+          style={!painted && inspectZoom !== "fit" && intrinsic?.src === src && intrinsic.width > 0
+            ? {width: intrinsic.width * inspectZoom, height: intrinsic.height * inspectZoom, maxWidth: "none", maxHeight: "none"}
+            : undefined}
+        />
+      </div>
+    </ArtworkInspector>
+  );
 
   return (
     <figure className={styles.figure} data-editing={editingInPlace ? "true" : undefined}>

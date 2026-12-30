@@ -6,10 +6,12 @@ import {
 } from "../../../server/authoring/workshop-artifact-tools";
 import { uploadedFile } from "../../../lib/authoring-uploads";
 import type { NextApiRequest, NextApiResponse } from "next";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { assignCardArt, contentAddressedArtHash } from "../../../lib/assigned-card-art";
-import { artworkProposal } from "../../../lib/authoring-artwork-proposal";
+import { escapeJsonPointerSegment } from "../../../server/authoring/core/rfc6902-patch";
+import { VfxValidationError } from "../../../server/authoring/vfx-save";
+import { artworkProposal, proposedEffect } from "../../../lib/authoring-artwork-proposal";
 import { reviewItems, type ArtReview } from "../../../lib/authoring-art-review";
 import redis from "../../../lib/redis-client";
 import { prepareAssignedArt } from "../../../server/authoring/art-proposals";
@@ -126,7 +128,7 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
             status: string;
             role: string;
             authorSub: string;
-            partsJson: Array<{ type: string; toolCallId?: string; output?: unknown }>;
+            partsJson: Array<{ type: string; toolName?: string; toolCallId?: string; output?: unknown }>;
           }>;
         };
       }>(
@@ -148,6 +150,30 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
       if (change?.operation !== "assign") return conflict();
       const project = await client.getSharedCardPreview({ projectId, cardKey: change.assignments[0].cardKey });
       if (!project?.canEditProject || project.headRevisionId !== revision) return conflict();
+      // Like an illustration, apply exactly what this owner reviewed. Only the stored
+      // tool result supplies the bytes and target. Never replay the agent or its workspace.
+      const effect = proposedEffect(output, change);
+      if (effect) {
+        const {cardKey, hierarchy, source} = effect;
+        if (action !== "apply" || part?.toolName !== "build_spell_vfx" ||
+            !Object.hasOwn(project.cardsMap, cardKey) ||
+            source !== "particle effect " + createHash("sha256").update(hierarchy).digest("hex").slice(0, 12)) {
+          return conflict();
+        }
+        const entry = project.cardsMap[cardKey];
+        const desc = entry.cardDesc;
+        // commitProjectPatch runs validateVfxPatches, including Luau compilation, before writing.
+        const saved = await client.commitProjectPatch({
+          projectId, expectedBaseRevisionId: revision, source: "USER_EDIT",
+          patches: [{
+            op: "replace", path: "/cards_map/" + escapeJsonPointerSegment(cardKey),
+            value: {...entry, cardDesc: {...desc, art: {...desc.art, particleHierarchyJson: hierarchy}}},
+          }],
+          summary: "Applied reviewed effect to " + cardKey,
+        });
+        if (!saved.ok) return conflict();
+        return res.json({review: null, revision: saved.revision});
+      }
       const items = reviewItems(
         change,
         project.cardsMap,
@@ -190,6 +216,9 @@ export default async function artReview(req: NextApiRequest, res: NextApiRespons
       throw error;
     }
   } catch (err) {
+    if (err instanceof VfxValidationError) {
+      return res.status(422).json({error: "This effect no longer passes validation. Render a new preview before applying it."});
+    }
     recordFailure(err);
     if (err instanceof Error && /Artwork unavailable/i.test(err.message)) {
       return res.status(422).json({ error: "Artwork unavailable." });

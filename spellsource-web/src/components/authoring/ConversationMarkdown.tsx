@@ -3,9 +3,10 @@ import {remark} from "remark";
 import gfm from "remark-gfm";
 import html from "remark-html";
 import {rewriteSandboxArtifactUrl, uploadApi, uploadNamePattern} from "../../lib/authoring-uploads";
+import {StudyPresentation, type StudyFile} from "./StudyPresentation";
 
-const markdown = remark().use(gfm);
-type Node = {type: string; url?: string; children?: Node[]};
+const markdown = remark().use(gfm).use(html, {sanitize: true});
+type Node = {type: string; url?: string; children?: Node[]; alt?: string; value?: string};
 
 function imageKey(src: string) {
   if (src.startsWith(uploadApi + "?")) {
@@ -16,51 +17,122 @@ function imageKey(src: string) {
   return src;
 }
 
-const MARKDOWN_RENDER_CACHE = new Map<string, string>();
+// Only collect files served by the designer's existing, authenticated artifact route.
+// Never promote arbitrary Markdown URLs, HTML files or SVGs into a player.
+function studyPath(src: string) {
+  if (!src.startsWith(uploadApi + "?artifact=")) return;
+  const path = new URLSearchParams(src.slice(src.indexOf("?") + 1)).get("artifact");
+  if (path && /\.(png|apng|webp|gif|zip)$/i.test(path) &&
+      rewriteSandboxArtifactUrl("/workspace/artifacts/" + path) === src) return path;
+}
+
+function plainText(node: Node): string {
+  return node.alt || node.value || node.children?.map(plainText).join("") || "";
+}
+
+function onlyFiles(node: Node): boolean {
+  if (node.type === "link" || node.type === "image") return Boolean(studyPath(node.url || ""));
+  if (node.type === "text") return /^[\s·•|,.:/–—-]*$/.test(node.value || "");
+  return node.type === "break" || Boolean(node.children?.every(onlyFiles));
+}
+
+interface RenderedPart {
+  before: string;
+  after: string;
+  files: StudyFile[];
+}
+
+const MARKDOWN_RENDER_CACHE = new Map<string, RenderedPart>();
 const MAX_MARKDOWN_CACHE_ENTRIES = 256;
 
-export function renderConversationText(text: string, displayedImages: string[] = []) {
-  const cacheKey = displayedImages.length ? `${text}\u0000${displayedImages.join("\u0001")}` : text;
+function renderPart(text: string, displayedImages: string[], present: boolean): RenderedPart {
+  const cacheKey = JSON.stringify([present, text, displayedImages]);
   const cached = MARKDOWN_RENDER_CACHE.get(cacheKey);
-  if (cached !== undefined) return cached;
-
+  if (cached) return cached;
   const images = new Set(displayedImages.map(imageKey));
+  const files: StudyFile[] = [];
+  const tree: {type: "root"; children: Node[]} = markdown.parse(text);
+  let split = -1;
+
   function transform(node: Node) {
-    if ((node.type === "image" || node.type === "link") && typeof node.url === "string") {
-      node.url = rewriteSandboxArtifactUrl(node.url);
-    }
     if (!node.children) return;
     node.children = node.children.filter(child => {
-      if ((child.type === "image" || child.type === "link") && typeof child.url === "string") {
+      if ((child.type === "image" || child.type === "link") && child.url) {
         child.url = rewriteSandboxArtifactUrl(child.url);
+        if (child.type === "image" && images.has(imageKey(child.url || ""))) return false;
+        const path = present && child.url && studyPath(child.url);
+        if (path) {
+          files.push({src: child.url!, name: path.split("/").pop()!, label: plainText(child)});
+          // The image will appear in the presentation. Keep prose around it and any real links.
+          return child.type !== "image";
+        }
       }
-      if (child.type === "image" && images.size > 0 && images.has(imageKey(child.url || ""))) return false;
       transform(child);
       return child.type !== "paragraph" || !!child.children?.length;
     });
   }
-  const processor = markdown().use(() => (tree: Node) => {transform(tree);}).use(html,{sanitize:true});
-  const htmlOut = String(processor.processSync(text)).replace(
-    /<img\s+/gi,
-    '<img loading="lazy" decoding="async" '
-  );
+
+  const kept: Node[] = [];
+  for (const block of tree.children) {
+    const count = files.length;
+    transform(block);
+    if (files.length > count) {
+      if (split < 0) split = kept.length;
+      if (onlyFiles(block)) continue;
+    }
+    if (block.type !== "paragraph" || block.children?.length) kept.push(block);
+  }
+  const format = (children: typeof tree.children) => String(markdown.stringify({...tree, children}))
+    .replace(/<img\s+/gi, '<img loading="lazy" decoding="async" ');
+  const rendered = {
+    before: format(split < 0 ? kept : kept.slice(0, split)),
+    after: split < 0 ? "" : format(kept.slice(split)),
+    files,
+  };
   if (MARKDOWN_RENDER_CACHE.size >= MAX_MARKDOWN_CACHE_ENTRIES) {
     const oldest = MARKDOWN_RENDER_CACHE.keys().next().value;
     if (oldest !== undefined) MARKDOWN_RENDER_CACHE.delete(oldest);
   }
-  MARKDOWN_RENDER_CACHE.set(cacheKey, htmlOut);
-  return htmlOut;
+  MARKDOWN_RENDER_CACHE.set(cacheKey, rendered);
+  return rendered;
+}
+
+export function renderConversationText(text: string, displayedImages: string[] = []) {
+  return renderPart(text, displayedImages, false).before;
 }
 
 const ConversationMarkdown = React.memo(function ConversationMarkdown({
-  text,
-  displayedImages,
+  text, displayedImages = [], parts, partKey,
 }: {
   text: string;
   displayedImages?: string[];
+  parts?: readonly {key: string; text: string}[];
+  partKey?: string;
 }) {
-  const rendered = useMemo(() => renderConversationText(text, displayedImages), [text, displayedImages]);
-  return <div className="conversation-markdown" dangerouslySetInnerHTML={{__html: rendered}} />;
+  const {before, after, files} = useMemo(() => {
+    if (!parts || !parts.some(part => part.text.includes("/artifacts/") || part.text.includes("?artifact="))) {
+      return renderPart(text, displayedImages, false);
+    }
+    const group = parts.map(part => ({key: part.key, ...renderPart(part.text, displayedImages, true)}));
+    const current = group.find(part => part.key === partKey);
+    const all = new Map(group.flatMap(part => part.files).map(file => [file.src, file]));
+    if (!current || !Array.from(all.values()).some(file => !file.name.endsWith(".zip"))) {
+      return renderPart(text, displayedImages, false);
+    }
+    return {...current, files: group.find(part => part.files.length) === current ? [...all.values()] : []};
+  }, [text, displayedImages, parts, partKey]);
+
+  // A file link inside prose keeps its wording. It downloads the original without leaving chat.
+  function download(event: React.MouseEvent<HTMLDivElement>) {
+    const a = (event.target as Element).closest("a");
+    const path = a && studyPath(a.getAttribute("href") || "");
+    if (a && path) a.download = path.split("/").pop()!;
+  }
+  return <>
+    {before && <div className="conversation-markdown" onClick={download} dangerouslySetInnerHTML={{__html: before}} />}
+    {files.length > 0 && <StudyPresentation files={files} />}
+    {after && <div className="conversation-markdown" onClick={download} dangerouslySetInnerHTML={{__html: after}} />}
+  </>;
 });
 
 export default ConversationMarkdown;

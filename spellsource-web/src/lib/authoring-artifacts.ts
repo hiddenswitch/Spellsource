@@ -114,7 +114,8 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
     }
     if (data.particleHierarchySpec) {
       const key = label(data.cardKey) || label(record(part.input).cardKey);
-      add("Effect", toolCallId, key || "Particle effect", undefined, key);
+      const preview = record(data.vfxPreview);
+      add("Effect", toolCallId, key || "Particle effect", thumbnail(preview.animatedUrl) || preview.filmstripUrl, key);
     }
     for (const key of array(data.updatedCardKeys)) {
       if (typeof key !== "string") continue;

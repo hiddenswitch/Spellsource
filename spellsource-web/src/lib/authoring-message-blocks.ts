@@ -12,7 +12,12 @@ function vfxPreviewCardKey(part: Extract<ThreadAssistantMessagePart, { type: "to
   if (part.toolName !== "build_spell_vfx" || part.isError) return null;
   const res = part.result as Record<string, unknown> | undefined;
   const structured = (res?.structured as Record<string, unknown> | undefined) ?? res;
-  if (structured?.kind !== "data-vfxPreview") return null;
+  if (structured?.kind !== "data-vfxPreview") {
+    if (structured?.kind !== "data-effectProposal" && structured?.kind !== "data-webglCommand") return null;
+    const preview = structured.vfxPreview as Record<string, unknown> | undefined;
+    // A proposal with only an approval action still needs the last successful render.
+    if (!preview?.animatedUrl && !preview?.filmstripUrl) return null;
+  }
   const args = part.args as Record<string, unknown> | undefined;
   const key =
     (typeof structured.cardKey === "string" && structured.cardKey.trim()) ||
@@ -24,7 +29,7 @@ function vfxPreviewCardKey(part: Extract<ThreadAssistantMessagePart, { type: "to
 function isNonVisualToolResult(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): boolean {
   const res = part.result as Record<string, unknown> | undefined;
   const kind = (res?.structured as Record<string, unknown> | undefined)?.kind ?? res?.kind;
-  return kind === "data-artworkConfirmation" || kind === "data-effectProposal";
+  return kind === "data-artworkConfirmation" || (kind === "data-effectProposal" && !vfxPreviewCardKey(part));
 }
 
 function isBespritedToolPart(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): boolean {
@@ -198,7 +203,7 @@ export function groupAssistantRenderBlocks(
         continue;
       }
 
-      // Collapse superseded previewOnly build_spell_vfx drafts for the same cardKey into Thinking
+      // Collapse superseded build_spell_vfx renders for the same cardKey into Thinking
       // so iterative VFX tweaking shows only the latest preview instead of stacking 3+ filmstrips.
       const vfxCardKey = vfxPreviewCardKey(part);
       if (vfxCardKey && lastVfxPreviewIndexByCard.get(vfxCardKey) !== i) {

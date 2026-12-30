@@ -18,6 +18,19 @@ export function artworkProposal(output: unknown, toolCallId?: string): ArtworkPr
       change.assignments.every(item => named(item?.source) && named(item?.cardKey))) return {change, toolCallId, baseRevisionId};
 }
 
+/** A single rendered spell carries the exact serialized hierarchy the tool proposed.
+ * Preserve that string. The order of keys in the separate JSON object can change in storage. */
+export function proposedEffect(output: unknown, change: ArtworkChange) {
+  if (change.operation !== "assign" || change.assignments.length !== 1) return;
+  const {cardKey, source} = change.assignments[0];
+  const effect = output as {
+    kind?: string; cardKey?: string; cardDesc?: {art?: {particleHierarchyJson?: unknown}};
+  } | undefined;
+  if (effect?.kind !== "data-effectProposal" || effect.cardKey !== cardKey || !/^particle effect [a-f0-9]{12}$/.test(source)) return;
+  const hierarchy = effect.cardDesc?.art?.particleHierarchyJson;
+  if (typeof hierarchy === "string" && hierarchy) return {cardKey, hierarchy, source};
+}
+
 /** Compare multisets, including repeated assignments and different assets on one card. */
 export function sameChange(a: ArtworkChange, b: ArtworkChange) {
   if (a.operation === "save" && b.operation === "save") return a.source === b.source && a.filename === b.filename;

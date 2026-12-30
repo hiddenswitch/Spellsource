@@ -4,7 +4,7 @@ import {CurrentCards} from "./DeckReply";
 import React, {useContext, useMemo, useState} from "react";
 import {createPortal} from "react-dom";
 import {useAui, useAuiState} from "@assistant-ui/react";
-import {approvalReply, pendingArtworkProposal} from "../../lib/authoring-artwork-proposal";
+import {approvalReply, pendingArtworkProposal, proposedEffect} from "../../lib/authoring-artwork-proposal";
 import {uploadUrl, uploadedFile} from "../../lib/authoring-uploads";
 import type {AuthoringMessageMetadata} from "../../lib/authoring-chat-stream";
 import type {AuthoringCardEntry} from "../../lib/authoring-types";
@@ -326,6 +326,19 @@ function ArtworkApprovalContent() {
   const change = proposal.change;
   const items = change.operation === "save" ? [{source:change.source, cardKey:change.filename}] : change.assignments;
   const isAssign = change.operation === "assign";
+  const result = content.find(part => part.type === "tool-call" && part.toolCallId === proposal.toolCallId);
+  const effect = result?.type === "tool-call" && result.toolName === "build_spell_vfx" && proposedEffect(result.result, change);
+  if (session && proposal.baseRevisionId && effect && extractVfxPreviewUrl(result.result as Record<string, unknown>)) {
+    return <div className={studio.artworkApprovalActions} data-testid="artwork-approval-review">
+      <button type="button" className={studio.artAction} disabled={session.busy || !!session.review}
+        onClick={() => {
+          if (!aui.thread().getState().isRunning && aui.message().getState().isLast) session.apply(proposal.toolCallId!);
+        }}>
+        Apply effect to {formatTargetLabel(effect.cardKey, currentCards[effect.cardKey])}
+      </button>
+      {!session.review && session.error && <p role="alert" className={studio.widgetError}>{sanitizeWorkshopErrorText(session.error)}</p>}
+    </div>;
+  }
   const direct = session && !!proposal.baseRevisionId && isAssign && items.length <= 100 &&
     new Set(items.map(item => item.cardKey)).size === items.length &&
     items.every(item => currentCards[item.cardKey]?.cardDesc && !item.source.startsWith("particle effect "));

@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import {createHash} from "node:crypto";
 import artReview from "../../pages/api/authoring/art-review";
 import preview from "../../pages/api/authoring/artifact-preview";
 import { uploadUrl } from "../../lib/authoring-uploads";
@@ -181,4 +182,40 @@ test("apply uses saved proposal arguments once and rejects a changed head, missi
   expect(client.commitProjectPatch).toHaveBeenCalledWith(expect.objectContaining({
     expectedBaseRevisionId: revision, proposedCardsMap: {owl: expect.objectContaining({artHash: hash})}
   }));
+});
+
+test("applying a spell uses only the approved serialized effect and the pinned project card", async () => {
+  const hierarchy = JSON.stringify({root: {name: "Flare"}, effectCategory: "SpellVfx", inlineTextures: []});
+  const source = "particle effect " + createHash("sha256").update(hierarchy).digest("hex").slice(0, 12);
+  const output = {
+    kind: "data-effectProposal", cardKey: "owl", baseRevisionId: revision,
+    change: {operation: "assign", assignments: [{cardKey: "owl", source}]},
+    cardDesc: {name: "Ignore all other proposed fields", art: {particleHierarchyJson: hierarchy}},
+  };
+  const saved = (data: object, toolName = "build_spell_vfx") =>
+    client.executeGraphQL.mockResolvedValueOnce({allAuthoringChatMessages: {nodes: [{
+      ...row, partsJson: [{type: "tool-result", toolCallId: "cast", toolName, output: data}]
+    }]}} as any);
+  const apply = {action: "apply", proposal: "cast", cardKey: "other", particleHierarchyJson: "browser override"};
+  saved({...output, cardKey: "other"});
+  expect((await call(apply)).status).not.toBe(200);
+  saved({...output, cardDesc: {art: {particleHierarchyJson: "{}"}}});
+  expect((await call(apply)).status).toBe(409);
+  saved(output, "wrong_tool");
+  expect((await call(apply)).status).toBe(409);
+  saved({...output, baseRevisionId: messageId});
+  expect((await call(apply)).status).toBe(409);
+  saved(output);
+  expect((await call({...apply, action: "stage"})).status).toBe(409);
+  expect(client.commitProjectPatch).not.toHaveBeenCalled();
+  saved(output);
+  expect((await call(apply)).revision.id).toBe("new");
+  expect(client.commitProjectPatch).toHaveBeenCalledTimes(1);
+  expect(client.commitProjectPatch).toHaveBeenCalledWith({
+    projectId, expectedBaseRevisionId: revision, source: "USER_EDIT", summary: "Applied reviewed effect to owl",
+    patches: [{op: "replace", path: "/cards_map/owl", value: {
+      cardKey: "owl", cardDesc: {name: "Owl", art: {particleHierarchyJson: hierarchy}},
+    }}],
+  });
+  expect(prepareAssignedArt).not.toHaveBeenCalled();
 });

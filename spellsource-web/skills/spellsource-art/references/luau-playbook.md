@@ -1,6 +1,6 @@
 # Direct a spell in the Workshop
 
-Use this with [the VFX runtime and drawing reference](vfx-runtime.md). For a project card replace `spell_my_card` below with its key. The first pass is read-only. For a standalone study use a local identifier in `spellsource-vfx init`, render in the sandbox and stop before `build_spell_vfx`, which requires an existing project card. Show the inspected cels and link the rendered filmstrip and animation from `/workspace/artifacts/` in the reply.
+Use this with [the VFX runtime and drawing reference](vfx-runtime.md). For a project card replace `spell_my_card` below with its key. The first pass is read-only. For a standalone study use a local identifier in `spellsource-vfx init`, render in the sandbox and stop before `build_spell_vfx`, which requires an existing project card. For a standalone study, include the actual animation and any useful cels or filmstrip from `/workspace/artifacts/` in one reply. The Workshop groups them into one player. For a project spell let `build_spell_vfx` show its own preview. The agent manages the files and passes the checked hierarchy through the normal proposal and approval flow.
 
 ## Start in the coding sandbox
 
