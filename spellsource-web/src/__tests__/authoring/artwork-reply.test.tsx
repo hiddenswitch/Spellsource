@@ -1,6 +1,6 @@
 import React, {act} from "react";
 import {createRoot} from "react-dom/client";
-import MultimediaCard from "../../components/authoring/AuthoringMultimediaCard";
+import MultimediaCard, {extractBatchableArtReplyItems} from "../../components/authoring/AuthoringMultimediaCard";
 import {ArtworkResults} from "../../components/authoring/ArtworkReply";
 import {SpellsourceToolCore} from "../../server/authoring/core/tool-core";
 import {submitArtPrompt} from "../../pages/api/art/generate";
@@ -13,6 +13,31 @@ jest.mock("ai", () => ({tool: (definition: unknown) => definition}));
 jest.mock("../../pages/api/art/generate", () => ({submitArtPrompt: jest.fn()}));
 jest.mock("../../server/authoring/user-files", () => ({userUploadStore:jest.fn()}));
 jest.mock("../../lib/s3-storage", () => ({storeContentAddressedArt:jest.fn()}));
+
+test("private Krea particles use the existing sprite zoom and edit action in both chat paths", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const sha256 = "f".repeat(64);
+  const url = uploadUrl("b3779d7a-1782-485f-a225-3d512d1ecda9", sha256 + "-particle.png");
+  const result = {kind: "data-comfyArt", items: [], urls: [url], particles: [
+    {status: "empty"}, {status: "fit", pngUrl: url, sha256},
+  ]};
+  expect(extractBatchableArtReplyItems("run_comfy_workflow", {}, {structured: result}))
+    .toMatchObject([{src: url, painted: false, sha256}]);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (output: Record<string, unknown>) => act(async () => root.render(
+    <MultimediaCard toolName="run_comfy_workflow" toolCallId="particle" result={output}/>
+  ));
+  try {
+    await render(result);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(url);
+    expect(container.querySelector('[aria-label="Edit in Besprited"]')).toBeTruthy();
+    await render({...result, particles: undefined});
+    expect(container.querySelector('[aria-label="Edit in Besprited"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 test("generation retains private pixels, the submitted prompt and one unassigned image with a clickable preview and three actions", async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;

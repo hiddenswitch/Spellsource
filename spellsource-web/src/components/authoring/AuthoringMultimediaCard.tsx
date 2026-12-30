@@ -251,6 +251,23 @@ export function formatArtBadgeTitle(
   return cleanBadge;
 }
 
+// Private particle cells use the same integer zoom and Besprited action as
+// badged sprites. Keep concept paintings on the continuous-tone viewer.
+function privateComfyArtItems(content: Record<string, unknown>): ArtworkReplyItem[] {
+  const urls = Array.isArray(content.urls) ? content.urls.filter((u): u is string => typeof u === "string") : [];
+  const prompt = typeof content.prompt === "string" ? content.prompt : undefined;
+  const particles = Array.isArray(content.particles) ? content.particles : undefined;
+  return urls.map((src, i) => {
+    const cell = particles?.find(item => item?.status === "fit" && item.pngUrl === src);
+    return {
+      key: `${src}-${i}`, src, prompt,
+      alt: prompt || (cell ? "Particle sprite" : "Concept art"),
+      painted: !cell,
+      sha256: typeof cell?.sha256 === "string" ? cell.sha256 : undefined,
+    };
+  });
+}
+
 /**
  * Extracts completed, batchable user-facing ArtworkReplyItem entries from a
  * generation tool result (`generate_card_art_variations`, `generate_card_set_art`,
@@ -299,19 +316,8 @@ export function extractBatchableArtReplyItems(
   }
 
   if (content.kind === "data-comfyArt") {
-    const urls = Array.isArray(content.urls)
-      ? content.urls.filter((u): u is string => typeof u === "string")
-      : [];
-    const prompt = typeof content.prompt === "string" ? content.prompt : undefined;
-    if (urls.length > 0) {
-      return urls.map((src, i) => ({
-        key: `${src}-${i}`,
-        src,
-        alt: prompt || "Concept art",
-        prompt,
-        painted: true,
-      }));
-    }
+    const replies = privateComfyArtItems(content);
+    if (replies.length) return replies;
   }
   return null;
 }
@@ -900,13 +906,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     const extraReplyItems: ArtworkReplyItem[] = artReplyItems.length > 0
       ? []
       : content?.kind === "data-comfyArt"
-      ? urls.map((src, i) => ({
-          key: src + i,
-          src,
-          alt: prompt || "Concept art",
-          prompt,
-          painted: true,
-        }))
+      ? privateComfyArtItems(content)
       : (media.length ? media : urls.map(src => ({src, alt: "Generated artwork", title: undefined, painted: false}))).map(({src, alt, title, painted}, i) => ({
           key: src + i,
           src,
