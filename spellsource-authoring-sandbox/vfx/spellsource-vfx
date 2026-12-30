@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import http.client
 import io
 import json
 import os
@@ -35,7 +36,8 @@ from typing import Any
 
 # The installed sandbox uses its venv. A repository checkout can run the same entrypoint directly.
 checkout = Path(__file__).resolve().parents[1] / "python"
-if (checkout / "spellsource_art_mcp").is_dir():
+IN_CHECKOUT = (checkout / "spellsource_art_mcp").is_dir()
+if IN_CHECKOUT:
     sys.path.insert(0, str(checkout))
     KIT = Path(__file__).resolve().parent
     ART = checkout.parents[1] / "spellsource-web/skills/spellsource-art"
@@ -168,11 +170,25 @@ def post_json(url: str, payload: dict[str, Any], timeout: float = 45.0) -> tuple
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    def render_once():
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.headers.get("Content-Type", ""), err.read()
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.headers.get("Content-Type", ""), resp.read()
-    except urllib.error.HTTPError as err:
-        return err.code, err.headers.get("Content-Type", ""), err.read()
+        return render_once()
+    except (ConnectionError, urllib.error.URLError, http.client.IncompleteRead) as error:
+        # A warm local player can reach its inherited CPU limit between the
+        # health check and the last frame. Retry one lost, read-only render.
+        base = f"http://127.0.0.1:{DEFAULT_PORT}"
+        if (os.environ.get("SPELLSOURCE_VFX_RENDERER_URL", "").strip()
+                or url not in (base + "/render", base + "/render-vfx")
+                or not isinstance(getattr(error, "reason", error), (ConnectionError, http.client.IncompleteRead))):
+            raise
+        ensure_daemon(base)
+        return render_once()
 
 
 def load_spec_json(source: str) -> tuple[str, dict[str, Any]]:
@@ -658,11 +674,15 @@ def prepare_luau(spec, args, status=None):
     """Run the save API's preflight offline. Keep regenerated pixels in memory only."""
     if status is None and spec.get("luauScript") is None:
         return None
-    command = ["node", str(KIT / "validate-luau.cjs")]
-    if KIT != REFERENCES:
-        command = [str(checkout.parents[1] / "node_modules/.bin/tsx"), command[1]]
+    env = os.environ.copy()
+    if IN_CHECKOUT:
+        runtime = str(checkout.parents[1] / "node_modules/.bin/tsx")
+    else:
+        runtime = "/usr/local/bin/node"
+        env["SS_LUAU_CLI_PATH"] = str(KIT / "ss_luau_cli")
     request = dict(spec=spec, status=status, spellCardId=args.spell_card_id, probeTargetCardId=args.probe_target_card_id)
-    result = subprocess.run(command, input=json.dumps(request), capture_output=True, text=True)
+    result = subprocess.run([runtime, KIT / "validate-luau.cjs"], env=env,
+                            input=json.dumps(request), capture_output=True, text=True)
     if not result.stdout:
         raise RuntimeError(result.stderr[:1200] or "Luau preflight unavailable")
     info = json.loads(result.stdout)

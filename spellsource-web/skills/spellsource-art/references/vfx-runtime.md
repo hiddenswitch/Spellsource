@@ -70,6 +70,10 @@ For a rotating head draw five equal clips facing right, 22.5°, 45°, 67.5° and
 
 ## Iterate in the sandbox
 
+Keep one folder per VFX study under `/workspace/artifacts/vfx/`. Use `sys.executable` for Python children that import Pillow or `spellsource_art_mcp`. The system Python, Gradle tools and Besprited daemon keep their usual environments. The VFX command selects its own interpreter.
+
+For nested Aseprite files, use `read_aseprite` and `write_aseprite` from `spellsource_art_mcp.aseprite_codec` in Python. For a live Besprited edit, first save any open work. Copy the cel to a unique, unused filename directly under `/workspace/artifacts/` using exclusive creation (`open("xb")`). The Besprited bridge resolves the basename there. Open, edit and save that copy. Check its dimensions, tags and durations before importing it into the study. Never open a nested path by assuming that its directory survives the handoff. Use a separate `--clip` build to change tile size or timing.
+
 Build once and export the generated drawings. In Aseprite or Besprited, edit only the strips that need changes. Keep canvas, pivot, cel count, order and 12 FPS timing (83 or 84 ms, totaling 1000 ms per 12 cels). Rebuild with identical inputs and `--use-cels`. A supplied clip stays in its own source document. Use `--clip` to change timing or replace an entire layer.
 
 ```sh

@@ -447,6 +447,29 @@ def test_validate_runs_real_bindings_procedural_pixels_and_status():
     assert "wide actor" in error["error"]
 
 
+def test_retry_only_interrupted_local_render(monkeypatch):
+    from http.client import RemoteDisconnected
+    import runpy
+    from unittest.mock import Mock, patch
+
+    monkeypatch.delenv("SPELLSOURCE_VFX_RENDERER_URL", raising=False)
+    cli = runpy.run_path(str(CLI))
+    post = cli["post_json"]
+    base = cli["renderer_base_url"]()
+    restart = Mock()
+    monkeypatch.setitem(post.__globals__, "ensure_daemon", restart)
+    with patch("urllib.request.urlopen", side_effect=RemoteDisconnected()) as send:
+        with pytest.raises(RemoteDisconnected):
+            post(base + "/render-vfx", {})
+        assert send.call_count == 2
+        restart.assert_called_once_with(base)
+        monkeypatch.setenv("SPELLSOURCE_VFX_RENDERER_URL", base)
+        with pytest.raises(RemoteDisconnected):
+            post(base + "/render-vfx", {})
+        assert send.call_count == 3
+        restart.assert_called_once()
+
+
 @native
 @pytest.mark.parametrize("actor", ["Floating Eye", "Bogling", "Cat", "Dryad", "Dreadnaught", "Tank Demon"])
 def test_scripted_return_uses_two_flights_but_only_one_contact(tmp_path, actor):

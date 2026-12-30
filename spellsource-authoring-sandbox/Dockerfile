@@ -97,11 +97,15 @@ RUN (if id -u 1000 >/dev/null 2>&1; then \
 
 COPY besprited/sandbox-besprited-mcp.mjs /usr/local/bin/sandbox-besprited-mcp
 COPY besprited/sandbox-besprited-ws-tunnel.py /usr/local/bin/sandbox-besprited-ws-tunnel
-COPY --from=luau_tools /usr/local/bin/ss_luau_cli /usr/local/bin/ss_luau_cli
 COPY --from=luau_tools /kit/ /opt/spellsource-vfx/
+COPY --from=luau_tools /usr/local/bin/ss_luau_cli /opt/spellsource-vfx/
 COPY vfx/study.py vfx/pulse-client.conf /opt/spellsource-vfx/
-COPY vfx/spellsource-vfx /usr/local/bin/spellsource-vfx
-RUN chmod 0755 /usr/local/bin/sandbox-besprited-mcp /usr/local/bin/sandbox-besprited-ws-tunnel /usr/local/bin/spellsource-vfx \
+COPY vfx/spellsource-vfx /opt/spellsource-vfx/bin/spellsource-vfx
+# Bind only the VFX executable to the art interpreter. Keep the direct renderer
+# entrypoint for existing callers and leave the daemon's PATH and environment intact.
+RUN sed -i '1c#!/opt/spellsource-sandbox/venv/bin/python3 -I' /opt/spellsource-vfx/bin/spellsource-vfx \
+    && chmod 0755 /usr/local/bin/sandbox-besprited-mcp /usr/local/bin/sandbox-besprited-ws-tunnel /opt/spellsource-vfx/bin/spellsource-vfx \
+    && ln -s /opt/spellsource-vfx/bin/spellsource-vfx /usr/local/bin/spellsource-vfx \
     && chown -R 1000:1000 /opt/spellsource-unity-renderer
 
 COPY python /opt/spellsource-sandbox/python

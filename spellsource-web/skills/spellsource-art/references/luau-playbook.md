@@ -4,23 +4,23 @@ Use this with [the VFX runtime and drawing reference](vfx-runtime.md). Work on a
 
 ## Start in the coding sandbox
 
-Use `run_workspace_python` with this code. Choose an empty folder for each direction. The sandbox already contains the studies, the native Luau VM and Unity. No downloads or editor interaction are needed.
+Use `run_workspace_python` with this code. Choose an unused folder for each direction. Run the initialization line once, then rerun only your own study. The sandbox already contains the studies, the native Luau VM and Unity.
 
 ```python
 from pathlib import Path
 from subprocess import run
+import sys
 
 d = Path("/workspace/artifacts/vfx/recall")
-if not (d / "study.py").exists():
-    run(["spellsource-vfx", "init", "ember-recall", "--out-dir", d,
-         "--spell-card-id", "spell_my_card"], check=True)
-run(["python3", d / "study.py"], check=True)
+run(["spellsource-vfx", "init", "ember-recall", "--out-dir", d,
+     "--spell-card-id", "spell_my_card"], check=True)  # first run only
+run([sys.executable, d / "study.py"], check=True)
 ```
 
 In that same tool call set `inspectPng` to `["/workspace/artifacts/vfx/recall/cels.png", "/workspace/artifacts/vfx/recall/review/effect-filmstrip.png"]`. Read the actual pixels. The first image shows the painted and procedural cels at 1× and integer zoom. The second shows the Unity composition on actors. A subsequent call with `code: "pass"` can inspect two more PNGs, including crops or comparisons you wrote with Pillow. Keep whole-pixel scaling and use nearest-neighbor.
 
 1. Choose one gesture. Inspect the script before changing it. In Ember Recall, lowering the return dip changes the curve while keeping the impact fixed. For a new silhouette edit `ember-cels.luau` or the tagged Aseprite strips in `cels/`. The original `control.json` stays available for comparison.
-2. Change emitter settings in `tune(spec)` in the local `study.py`. Put builder flags in `study.json`. The next run regenerates `effect.json` from those sources. Preserve the source files between calls. To try new frame counts or tile sizes start a separate build with `--clip`.
+2. Change emitter settings in `tune(spec)` in the local `study.py`. Put builder flags in `study.json`. The next run regenerates `effect.json` from those sources. Preserve the source files between calls. Edit nested cels with `spellsource_art_mcp.aseprite_codec`. Besprited uses the basename at the artifact root, so follow the [file handoff](vfx-runtime.md#iterate-in-the-sandbox) before opening a study cel there.
 3. Rerun `python3 study.py --check` for rapid feedback. Read `coverage.json` for per-line hits and misses, and `lint.json` for each sheet's pitch and painted bounds. Use `--probe-target-card-id hero_my_variant` for conditional paths. Errors stop the run. Review output from the latest successful run only.
 4. Rerun without `--check` for the filmstrip, animated WebP, HTML and metrics in `review/`. Use `--compare` for the unscripted control. Try `--target "Floating Eye"` and `--target "Tank Demon"` in separate calls. Inspect or copy each result before rerendering. Each Python call has 15 seconds and 16 KiB of text output. Print specific measurements and use `inspectPng` for images.
 5. Pass the last JSON line directly to `build_spell_vfx`. A full run prints a preview request. A check prints a validation request. The path preserves all custom textures and code. The digest catches changed files. Recheck the real Unity preview, then use the same arguments with `previewOnly: false` to attach, following the project's artwork confirmation. A digest mismatch means you need a new preview. Never paste a binary placeholder into a hierarchy.
