@@ -18,6 +18,7 @@ import {
 } from "../../lib/comfy-graph";
 import flux3Workflow from "../../lib/flux3-workflow.json";
 import { formatComfyReferenceDataUrl } from "../../lib/art-reference";
+import { configureParticleGraph, particleCell, particleLora } from "../../lib/art-prompt";
 import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
 import { followComfy, readComfyImage, submitComfyGraph, waitForComfy, WORKSHOP_ART_TIMEOUT_MS, type ComfyRequestOptions } from "../comfy-client";
 import { resolveSpellsourceSkillsDir } from "../mastra/skills-catalog";
@@ -26,12 +27,12 @@ const GRAPH_BYTES = 256 * 1024;
 
 const WORKFLOWS = {
   "krea2-pixel": {
-    about: "Main Spellsource pixel-art sprite workflow (t2i): Krea 2 Turbo with krea2-sprites-s8-vl-mix-latest.safetensors at 544×544 (68×68 cells at 8× scale, centering a 64×64 sprite with a 2-cell border margin) and native 8× sprite extraction.",
+    about: "Krea 2 Turbo sprites at 544×544 by default. For one VFX mark set particleSize 1–8 for the final LoRA on a 128×128 canvas. Prefer a tiny guide via krea2-pixel-ref.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
     requiredImages: [] as string[],
   },
   "krea2-pixel-ref": {
-    about: "Main Spellsource reference-conditioned sprite workflow (ref+t2i): Krea 2 Turbo with krea2-sprites-s8-vl-mix-latest.safetensors at 544×544 and TextEncodeQwenImageEditPlus (no VAE). Supply the reference picture as images.ref0 (and optional images.ref1 / images.ref2).",
+    about: "Krea 2 with images.ref0. Normally uses TextEncodeQwenImageEditPlus at 544×544. For particles set particleSize 1–8 and supply one tiny 1× PNG guide in ref0 for a guided 128×128 pass.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
     requiredImages: ["ref0"] as string[],
   },
@@ -78,15 +79,16 @@ export const inspectComfyInputSchema = z.object({
 });
 
 export const runComfyDescription =
-  "Run ComfyUI generation in either preset mode (pass preset + prompt + optional lora/batchSize/width/height/images/backgroundSource/projection/cardKey) or custom graph mode (pass workflow + outputs). Pixel-art outputs automatically receive variation badges (A1..An); concept-art outputs receive private image URLs. Activate spellsource-art first.";
+  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. For tiny VFX use krea2-pixel-ref with particleSize: 8 and a small PNG guide in images.ref0. Returns private particle cells, ink measurements and drafts. Activate spellsource-art first.";
 export const runComfyInputSchema = z.object({
   preset: z.enum(workflowNames).optional().describe("Starter preset to run without supplying a full workflow graph (e.g. 'krea2-pixel', 'krea2-pixel-ref', 'ideogram-4.6', 'ideogram-4.6-edit', 'ideogram-4', 'flux3-pixel')."),
   prompt: z.string().trim().min(1).max(4000).optional().describe("Direct prompt text for preset mode: write per spellsource-art/references/caption-guide.md for sprites, or a bare minified JSON caption per spellsource-art/references/ideogram-4-prompting.md for ideogram-4.6 / ideogram-4.6-edit / ideogram-4."),
   brief: z.string().trim().min(1).max(400).optional().describe("Short label for what the picture shows (defaults to prompt or preset)."),
   lora: z.string().trim().min(1).max(200).optional().describe("Optional LoRA filename override in preset mode (e.g. 'krea2-sprites-s8-vl-mix-latest.safetensors'). Call inspect_comfy() to list installed LoRAs."),
   batchSize: z.number().int().min(1).max(8).optional().describe("Number of variations to generate in preset mode (1-8, default 1)."),
-  width: z.number().int().min(64).max(2048).optional().describe("Canvas width in preset mode. For Krea 2 sprites, align to trained size buckets that match in-game minion scale: 192 (tiny/token/item), 352 (small 1-3 mana minion), 544 (standard minion/hero, default), 1024 (boss/giant)."),
-  height: z.number().int().min(64).max(2048).optional().describe("Canvas height in preset mode (match width for trained square Krea 2 buckets: 192, 352, 544, or 1024)."),
+  particleSize: z.number().int().min(1).max(particleCell).optional().describe("Maximum painted width and height in an 8×8 VFX cell. Selects the final Krea 2 LoRA and 128×128 canvas. Use krea2-pixel-ref with one 1× guide PNG from /workspace/artifacts in images.ref0, or krea2-pixel for text only. No card assignment."),
+  width: z.number().int().min(64).max(2048).optional().describe("Krea canvas width in preset mode. Use 128 for particleSize, 192 for tokens/items, 352 for small minions, 544 for minions/heroes (default), 1024 for bosses."),
+  height: z.number().int().min(64).max(2048).optional().describe("Match width for square Krea 2 canvases. Particle mode defaults to 128×128."),
   seed: z.number().int().min(0).optional().describe("Optional explicit seed in preset mode (random if omitted)."),
   backgroundSource: z.enum(["border", "none"]).optional().describe("PixelArtFixSprite background removal in preset mode ('border' for transparent sprites, 'none' for full scenes)."),
   backgroundHex: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Flat background hex named in the prompt ('#ff00ff' fuchsia or '#aaff00' highlighter green)."),
@@ -97,7 +99,7 @@ export const runComfyInputSchema = z.object({
     inputs: z.record(z.string(), z.unknown()).default({}),
   })).optional().describe("Custom ComfyUI API-format graph (omit when using preset mode). Link inputs with [nodeId, outputSlot]."),
   images: z.record(z.string().min(1).max(60), z.string().min(1)).optional()
-    .describe("Reference pictures by node ID (e.g. { ref0: 'attached' } or { ref0: 'A2' } or { source: '<url>' }). Values can be a variation badge, private chat URL, or 'attached'."),
+    .describe("Reference pictures by node ID. Use a variation badge, private chat URL, or 'attached'. In particle mode ref0 can also be a /workspace/artifacts/guide.png path."),
   outputs: z.array(z.object({
     kind: z.enum(["pixel_art", "concept_art", "text"]),
     node: z.string().min(1).max(60),
@@ -202,6 +204,8 @@ function applyPresetOverrides(
     if (input.prompt) {
       if (node.class_type === "Ideogram46MagicPrompt" && "prompt" in inputs) {
         inputs.prompt = input.prompt;
+      } else if (node.class_type === "TextEncodeQwenImageEditPlus" && "prompt" in inputs) {
+        inputs.prompt = input.prompt;
       } else if (
         (node.class_type === "CLIPTextEncode" ||
           node.class_type === "TextEncodeQwenImageEditPlus") &&
@@ -229,11 +233,23 @@ function applyPresetOverrides(
       if (input.projection) inputs.projection = input.projection;
     }
   }
+  if (input.particleSize !== undefined) {
+    const guided = input.preset === "krea2-pixel-ref";
+    if ((!guided && input.preset !== "krea2-pixel") || !input.prompt || input.cardKey ||
+        (input.lora && input.lora !== particleLora) || input.outputs) {
+      throw new Error("Use particleSize with a Krea 2 pixel preset and prompt. Omit cardKey, LoRA and output overrides.");
+    }
+    if (Object.keys(input.images ?? {}).length !== Number(guided) || (guided && !input.images?.ref0)) {
+      throw new Error("Use just images.ref0 for a particle guide with krea2-pixel-ref, or no images with krea2-pixel.");
+    }
+    configureParticleGraph(graph, {...input, particleSize: input.particleSize}, input.prompt, guided);
+  }
   return graph;
 }
 
 export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalogue: ComfyCatalogue) {
   const input = runComfyInputSchema.parse(raw);
+  if (input.workflow && input.particleSize !== undefined) throw new Error("particleSize requires a Krea 2 preset.");
   if (!input.workflow && !input.preset) {
     throw new Error("Provide either a starter preset or a custom workflow graph.");
   }

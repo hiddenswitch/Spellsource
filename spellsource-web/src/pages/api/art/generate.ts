@@ -7,7 +7,8 @@ import { getSessionDirect } from "../auth/[...nextauth]";
 import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, withComfyPromptAbortCancel, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
 import { pixelReports } from "../../../lib/comfy-graph";
 import { prepareReference, prepareReferencePixels } from "../../../lib/art-reference";
-import { getPrompt, artModelUri, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
+import { getPrompt, artModelUri, particleCell, particleMatte, ParticleInputError, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
+import {finishParticle, particleGuide, type ParticleCandidate} from "../../../server/particle-art";
 import { pngDimensions } from "../../../lib/png-dimensions";
 import { getRequiredRedisClient } from "../../../lib/redis-client";
 import { storeContentAddressedArt } from "../../../lib/s3-storage";
@@ -29,6 +30,7 @@ export interface ArtJobResult {
   jobId: string;
   status: "QUEUED" | "COMPLETED" | "FAILED";
   urls: string[];
+  particles?: ParticleCandidate[];
   prompt?: string;
   items?: {
     sha256: string;
@@ -53,10 +55,11 @@ function stateKey(id: string, owner: string) {
   return "art:prompt:" + createHash("sha256").update(JSON.stringify([owner, id])).digest("hex");
 }
 
-type PrivateArtSink = (bytes: Buffer) => Promise<{sha256: string; artUrl: string}>;
+type PrivateArtSink = (bytes: Buffer, filename?: string) => Promise<{sha256: string; artUrl: string}>;
 
 interface PromptState {
   privateConcept?: boolean;
+  particleSize?: number;
   seed: number;
   count: number;
   result?: ArtJobResult;
@@ -93,7 +96,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
     if (!raw) return null;
     const state: PromptState = JSON.parse(raw);
     if (state.result) return state.result;
-    if (state.privateConcept && !privateSink) return {jobId: id, status: "QUEUED", urls: []};
+    if ((state.privateConcept || state.particleSize) && !privateSink) return {jobId: id, status: "QUEUED", urls: []};
     const result: ArtJobResult = {jobId: id, status: "QUEUED", urls: [], prompt:state.prompt};
     let outputs: ComfyOutputs | undefined;
     try {
@@ -108,7 +111,14 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
       const files = outputs.save?.images;
       if (!Array.isArray(files) || files.length !== state.count) throw new Error("Incomplete native art batch");
       const reports = pixelReports(outputs.report);
-      result.items = await Promise.all(files.map(async (file, index) => {
+      if (state.particleSize) {
+        const size = state.particleSize;
+        result.particles = await Promise.all(files.map(async file =>
+          finishParticle(await readComfyImage(file, {accessToken, signal}), size, privateSink!)));
+        result.items = result.particles.flatMap(p => p.pngUrl && p.sha256 ? [{
+          sha256: p.sha256, url: p.pngUrl, seed: state.seed, width: particleCell, height: particleCell, scale: 8,
+        }] : []);
+      } else result.items = await Promise.all(files.map(async (file, index) => {
         const png = await readComfyImage(file, {accessToken, signal});
         const dims = pngDimensions(png);
         const {sha256,artUrl} = await (state.privateConcept ? privateSink! : storeContentAddressedArt)(png);
@@ -139,14 +149,19 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
     },
     async (span) => {
       if (args.modelUri && args.modelUri !== artModelUri) throw new Error("Unsupported art model");
+      if (args.particleSize && (!privateSink || setCard || args.referenceArtHash || args.modelUri)) {
+        throw new ParticleInputError("Particle studies require private output and an optional private PNG guide.");
+      }
       const seed = resolveArtSeed(args.seed);
-      const references = await Promise.all([
-        ...(privateProp
-          ? [prepareReferencePixels(privateProp, "prop", { isPixelSprite: args.privatePropIsSprite })]
-          : args.referenceArtHash
-          ? [prepareReference(args.referenceArtHash, "prop")]
-          : []),
-      ]);
+      const references = [];
+      if (privateProp && args.particleSize) {
+        const matte = particleMatte(args.positiveText, args.backgroundHex);
+        references.push({role: "prop" as const, url: await particleGuide(privateProp, args.particleSize, matte.hex)});
+      } else if (privateProp) {
+        references.push(await prepareReferencePixels(privateProp, "prop", {isPixelSprite: args.privatePropIsSprite}));
+      } else if (args.referenceArtHash) {
+        references.push(await prepareReference(args.referenceArtHash, "prop"));
+      }
       const prompt = getPrompt({...args, seed}, references);
       const promptText = typeof prompt.positive.inputs.prompt === "string"
         ? prompt.positive.inputs.prompt
@@ -177,7 +192,8 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
         if (!id) {
           id = await submitComfyGraph(prompt, options);
           ownedSubmission = true;
-          await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: promptText, privateConcept: Boolean(privateSink)}), "EX", ttlSeconds);
+          await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: promptText,
+            privateConcept: Boolean(privateSink), particleSize: args.particleSize}), "EX", ttlSeconds);
           if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
         }
         span.setAttribute("comfy.prompt_id", id);
@@ -204,8 +220,8 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
 }
 
 export async function generateArt(args: Request, prop?: Buffer) {
-  const result = await submitArtPrompt(args, undefined, bytes=>storePrivateArt(args,bytes), prop);
-  if (args.async) return result;
+  const result = await submitArtPrompt(args, undefined, (bytes, name)=>storePrivateArt(args,bytes,name), prop);
+  if (args.async || args.particleSize) return result;
   if (result.status === "FAILED") throw new Error(result.error);
   return result.urls;
 }
@@ -223,7 +239,7 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
   try {
     if (req.method === "GET") {
       res.setHeader("Cache-Control", "private, no-store");
-      const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId, bytes=>storePrivateArt({userSub:userId,accessToken},bytes), accessToken);
+      const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId, (bytes,name)=>storePrivateArt({userSub:userId,accessToken},bytes,name), accessToken);
       if (!result) return res.status(404).json({ error: "Art request unavailable" });
       return res.status(200).json(result);
     }
@@ -239,6 +255,7 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
       batchSize: z.coerce.number().int().min(1).max(8).optional(),
       width: z.coerce.number().int().min(128).max(2048).optional(),
       height: z.coerce.number().int().min(128).max(2048).optional(),
+      particleSize: z.number().int().min(1).max(particleCell).optional(),
       privateReference: z.string().max(512).optional(),
       referenceArtHash: hash.optional(),
       projection: z.enum(["orthogonal", "iso_2to1"]).optional(),
@@ -255,6 +272,6 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
     res.status(200).json(result);
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e);
-    res.status(500).json({ error: message });
+    res.status(e instanceof ParticleInputError ? 400 : 500).json({ error: message });
   }
 }

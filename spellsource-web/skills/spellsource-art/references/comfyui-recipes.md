@@ -15,11 +15,17 @@ Use `run_comfy_workflow` in **preset mode** for standard generation, or pass a f
 | `ideogram-4.6-edit` | Ideogram 4.6 + Snapback | Targeted edit of one existing picture | `source` |
 | `ideogram-4` | Ideogram 4 | Concept art from a strict JSON caption (`references/ideogram-4-prompting.md`) | none |
 
+## One tiny particle
+
+Set `particleSize: 8` on either Krea preset for a maximum 8×8 painted mark. This selects `krea2-sprites-s8-vl-mix-final.safetensors`, a 128×128 canvas, keyed border and a fixed 16×16 native grid. For a 5×5 mark set `particleSize: 5` and keep the same canvas. [Start with one small PNG guide](vfx-runtime.md#tiny-fragments-and-krea-2) in `images.ref0` using `krea2-pixel-ref`. This mode seeds the latent from the guide at denoise 0.32. Plain `krea2-pixel` uses text alone and can produce empty mattes. Omit `cardKey`, `outputs`, `workflow` and `lora`.
+
+The private `/api/art/generate` endpoint accepts the same `particleSize` with `positiveText` and optional `privateReference` upload URL. Particle requests return a job result with `particles` and only fitting `urls`. For `async: true` poll the returned status URL. The agent uses `run_comfy_workflow` for sandbox paths and an inline review strip.
+
 ## Preset Mode Overrides
 Pass `preset`, `prompt`, and any optional overrides directly to `run_comfy_workflow`:
 - `lora`: Override the installed LoRA filename (call `inspect_comfy()` to see available checkpoints such as `krea2-sprites-s8-vl-mix-latest.safetensors`).
 - `batchSize`: `1..8` variations in one call.
-- `width` / `height`: Canvas dimensions (e.g. `544`, `352`, `192`, `1024`).
+- `width` / `height`: Use `128` for particles, `192` for tokens, `352` for small creatures, `544` for standard sprites or `1024` for giants.
 - `seed`: Explicit integer seed (omit for a fresh random seed).
 - `images`: Map of input node IDs (`ref0`, `source`, etc.) to a variation badge (`"A2"`), a private upload URL from this chat, or `"attached"`. Badges are enlarged to `8×8` blocks on a flat fuchsia matte; other pictures keep their size up to `2048px`.
 - `backgroundSource` (`"border"` | `"none"`), `backgroundHex` (`"#ff00ff"` | `"#aaff00"`), `projection` (`"orthogonal"` | `"iso_2to1"`): Passed straight to `PixelArtFixSprite`.

@@ -1,21 +1,24 @@
 # Spellsource Sprite Caption Guide (`krea2-sprites-s8-vl-mix`)
 
-Write the prompt directly—there is no prompt-enhancement or rewriting stage. Your text goes straight to Krea 2 (`krea2-sprites-s8-vl-mix-latest.safetensors` by default in `krea2-pixel` / `krea2-pixel-ref`).
+Write the caption directly. Ordinary card presets use Krea 2 (`krea2-sprites-s8-vl-mix-latest.safetensors` by default in `krea2-pixel` / `krea2-pixel-ref`).
 
-## 1. Match Creature Size to Trained Canvas Buckets (`width` & `height`)
-Because Spellsource renders all sprites at a **fixed pixel pitch** on the battlefield and cards, the canvas bucket you pass to `run_comfy_workflow` (`width`, `height`) directly determines how big the minion or prop appears in-game. Always pick one of the **4 trained square buckets (all at `8x` scale)** and match the exact `WxH` in your prompt's opening line:
+## 1. Choose a canvas and a painted size
+Choose the canvas for the subject and describe the intended painted dimensions separately. The s8 LoRA uses eight generator pixels per native pixel. The canvas includes empty margin. Measure the actual silhouette after extraction. In Unity the tile width and 50 PPU determine pitch.
 
 | In-Game Size / Role | Bucket (`width` × `height`) | Native Grid | Typical Subject Size | Examples |
 | --- | --- | --- | --- | --- |
+| One particle, glint, mote, chip, petal | **`128x128`** | `16×16` px | `1–8px` per axis in an `8×8` cell | [`particleSize: 8` with a small guide](vfx-runtime.md#tiny-fragments-and-krea-2) |
 | Tiny minion, token, critter, small item/prop | **`192x192`** | `24×24` px | ~`15–20px` | Floating Eye (`15×15`), wisp, dagger, gem |
 | Small / compact minion (1–3 mana characters) | **`352x352`** | `44×44` px | ~`24–40px` | Bogling (`22×23`), Cat (`21×32`), Dryad (`28×40`) |
 | Standard / medium-large minion or hero *(default)* | **`544x544`** | `68×68` px | ~`44–64px` | Dreadnaught (`43×59`), Tank Demon (`54×75`), heroes |
 | Massive boss, dragon, giant, colossus, full scene | **`1024x1024`** | `128×128` px | ~`80–116px` | Raid bosses, towering golems, dragons |
 
-- **Never pick arbitrary non-bucket dimensions** (like `400×400` or `700×700`); always align to `192`, `352`, `544`, or `1024`.
+- **Tiny particle**. Set `particleSize` in addition to the canvas. For an ice splinter try `Spellsource pixel art, drawn 128x128 px at 8x scale, of a 6x6-pixel shard of glacier ice tipped to the right. A white glint in its upper left face and a sapphire shadow on the right. Centered on a solid fuchsia background.` Pick one gesture with a lit edge. Skip character anatomy and heavy outlines.
 - **Sampling**: `8` steps, `euler`, `simple`, `cfg: 1`, `ConditioningZeroOut` negative, followed by `PixelArtFixSprite` (`scale: 8`, `palette: "drawn:0.02"`, `spec: "spellsource"`).
 
-## 2. Normal `t2i` vs Explicit `ref+t2i`
+## 2. Card sprites and reference images
+
+With `particleSize`, the reference is a small painted guide encoded into the starting latent. Without it, use these standard card recipes.
 - **Normal `t2i`**: Call `run_comfy_workflow({ preset: "krea2-pixel", prompt: "...", width, height, batchSize })`. Encodes your prompt with `CLIPTextEncode`.
 - **Explicit `ref+t2i`**: Call `run_comfy_workflow({ preset: "krea2-pixel-ref", prompt: "...", images: { ref0: "<badge|url|attached>" }, width, height, batchSize })`. Encodes your prompt and reference image(s) (`image1`..`image3`, no `vae`) with `TextEncodeQwenImageEditPlus`.
 

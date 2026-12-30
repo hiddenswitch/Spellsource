@@ -86,11 +86,15 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     const skillName = "spellsource-art";
     const art = await (skillTools.skill as any).execute({ name: skillName });
     expect(JSON.stringify(art)).toContain("includeApprovedStatusReference");
+    expect(JSON.stringify(art)).toContain("particleSize");
     const bindings = await (skillTools.skill_read as any).execute({
       skillName, path: "references/vfx-runtime.md",
     });
     expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
+    expect(JSON.stringify(bindings)).toContain("spall-01.png");
     for (const [file, example] of [
+      ["caption-guide.md", "128x128"],
+      ["comfyui-recipes.md", "krea2-sprites-s8-vl-mix-final.safetensors"],
       ["luau-playbook.md", "probeTargetCardId"],
       ["classic-arc.luau", "plan_launch"],
       ["ember-recall.luau", "plan_reaction"],

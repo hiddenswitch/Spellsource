@@ -1,4 +1,5 @@
 import workflow from "./krea2-workflow.json";
+import type { ComfyGraph } from "./comfy-graph";
 import type { PromptNode } from "../__generated__/comfyclient";
 
 export interface MutationGenerateArtArgs {
@@ -8,6 +9,8 @@ export interface MutationGenerateArtArgs {
   batchSize?: number;
   width?: number;
   height?: number;
+  /** Maximum painted span in a fixed 8px VFX cell. Opts into the particle workflow. */
+  particleSize?: number;
 }
 
 export function resolveArtSeed(value: string | number) {
@@ -22,6 +25,11 @@ export function artBatchSize(value = 1) {
 
 export const artModelUri = "models:/krea2-sprites-s8-fit/44";
 export const artLoraName = "krea2-sprites-s8-fit-global_step35761.safetensors";
+export const particleLora = "krea2-sprites-s8-vl-mix-final.safetensors";
+export const particleGrid = 16;
+export const particleCell = 8;
+export const particleCanvas = particleGrid * 8;
+export class ParticleInputError extends Error {}
 
 // Use the same named matte for the RGB prompt and Trainer's background key.
 export function spriteMatte(brief: string, palette: string[]) {
@@ -48,12 +56,58 @@ export interface ArtReference {
   url: string;
 }
 
+export function particleMatte(prompt: string, hex?: string) {
+  const chosen = MATTES.find(m => m.hex === hex?.toLowerCase());
+  if (chosen && !/\bbackground\b/i.test(prompt)) {
+    return {text: `${prompt} Centered on a solid ${chosen.name} background.`, hex: chosen.hex};
+  }
+  const matte = withSpriteMatte(prompt);
+  const key = hex?.toLowerCase() ?? matte.hex;
+  if (!key || (matte.hex && key !== matte.hex)) throw new ParticleInputError("Match the prompt's solid background to backgroundHex.");
+  return {text: matte.text, hex: key};
+}
+
+// Shared by the private art API and the agent's Krea presets. A tiny mark
+// doesn't have enough repeating edges to infer its pitch from the VAE output.
+export function configureParticleGraph(graph: ComfyGraph, args: {
+  particleSize: number; width?: number; height?: number; backgroundSource?: string;
+  projection?: string; backgroundHex?: string; batchSize?: number;
+}, prompt: string, guided: boolean) {
+  if (!Number.isInteger(args.particleSize) || args.particleSize < 1 || args.particleSize > particleCell ||
+      (args.width ?? particleCanvas) !== particleCanvas || (args.height ?? particleCanvas) !== particleCanvas ||
+      (args.backgroundSource ?? "border") !== "border" || (args.projection ?? "orthogonal") !== "orthogonal") {
+    throw new ParticleInputError("Use particleSize 1–8 on a 128x128 canvas with a keyed border and orthogonal projection.");
+  }
+  const matte = particleMatte(prompt, args.backgroundHex);
+  graph.adapter.inputs.lora_name = particleLora;
+  graph.positive = {class_type: "CLIPTextEncode", inputs: {clip: ["clip", 0], text: matte.text}};
+  Object.assign(graph.native.inputs, {grid_method: "nominal0", scale: 8, background_hex: matte.hex,
+    background_source: "border", projection: "orthogonal", reject_degenerate: false});
+  const count = artBatchSize(args.batchSize);
+  if (guided) {
+    // Seed the latent with the actual small drawing. A semantic reference
+    // alone cannot preserve a five-pixel contour at this resolution.
+    graph.encode = {class_type: "VAEEncode", inputs: {pixels: ["ref0", 0], vae: ["vae", 0]}};
+    graph.latent = {class_type: "RepeatLatentBatch", inputs: {samples: ["encode", 0], amount: count}};
+    (graph.sampler ?? graph.sample).inputs.denoise = 0.32;
+  } else {
+    Object.assign(graph.latent.inputs, {width: particleCanvas, height: particleCanvas, batch_size: count});
+  }
+}
+
 export function getPrompt(args: MutationGenerateArtArgs & {
   backgroundSource?: "border" | "rect" | "none";
   projection?: "orthogonal" | "iso_2to1";
   backgroundHex?: string;
 }, references: ArtReference[] = []) {
   const graph: Record<string, PromptNode> = JSON.parse(JSON.stringify(workflow));
+  graph.sampler.inputs.seed = resolveArtSeed(args.seed);
+  if (args.particleSize !== undefined) {
+    if (references.length > 1) throw new Error("Use just one particle guide.");
+    if (references[0]) graph.ref0 = {class_type: "LoadImageFromURL", inputs: {value: references[0].url}};
+    configureParticleGraph(graph, {...args, particleSize: args.particleSize}, args.positiveText.trim(), !!references.length);
+    return graph;
+  }
   const backgroundSource = args.backgroundSource ?? "border";
   const brief = args.positiveText.trim();
   const matte = backgroundSource === "border" ? withSpriteMatte(brief) : {text: brief, hex: undefined};
@@ -62,7 +116,6 @@ export function getPrompt(args: MutationGenerateArtArgs & {
   const promptText = [matte.text, ...activeReferences.map(({role}, index) =>
     `Use the ${ordinals[index]} image as the ${role} reference.`
   )].join(" ");
-  graph.sampler.inputs.seed = resolveArtSeed(args.seed);
   graph.latent.inputs.batch_size = artBatchSize(args.batchSize);
   if (typeof args.width === "number") graph.latent.inputs.width = args.width;
   if (typeof args.height === "number") graph.latent.inputs.height = args.height;

@@ -55,11 +55,39 @@ Use `build_spell_vfx` with `previewOnly: true`. Choose a complete `referenceShee
 
 Open [combat_fragments.aseprite](../assets/combat_fragments.aseprite). Its four three-cel tags are `sun_chip` (hot diagonal), `frost_spall` (cold facet), `mint_cross` (healing) and `ink_petal` (violet curl). Each holds a steady pivot inside an 8×8 cell. Maximum painted extents step through 5, 3 and 1 px. Choose a single tag for `fragment`. A pin, offset bevel and one dark edge often read better than a detailed miniature. Keep single-pixel features opaque and gutters fully transparent.
 
-For an optional concept pass, use [Krea 2 reference mode](comfyui-recipes.md) at the trained 192×192 bucket. Prepare a 24×24 guide enlarged 8× with nearest sampling. Ask for three rows of three isolated spell fragments, one family per row, a shrinking silhouette from left to right, flat background, no text or grid lines. This is experimental. Inspect the restored 24×24 grid, select one row and redraw any ambiguous pixels at 1× in Besprited. Register each pose by hand. Save the row as a 12 FPS tag or a 24×8 RGBA PNG. Keep only crisp, coherent candidates.
+**One new mark → 128×128 canvas → 8×8 cell.** Use `particleSize` with the Krea presets. The final s8 LoRA spends an 8×8 block on each native pixel. The full field is 16×16. An 8×8 silhouette leaves four native pixels of air on each side when centered. For a 5×5 glint set `particleSize: 5` on the **same** canvas. This number caps the painted width and height. The output cell stays 8×8, so its Shuriken width stays 0.16 at 50 PPU.
+
+1. In `run_workspace_python` draw a simple guide at 1×. Give the model a strong direction, two planes and room to add an edge. Use a 3×3 cross for a glint or a 5–6 px sliver for a shard. Start a fresh file for each revision.
+
+```python
+from pathlib import Path
+from PIL import Image
+rows = ["....11", "...112", "..1122", ".1112.", ".112..", "11...."]
+ink = {".": (0, 0, 0, 0), "1": (128, 222, 237, 255), "2": (55, 104, 155, 255)}
+guide = Image.new("RGBA", (6, 6))
+guide.putdata([ink[c] for row in rows for c in row])
+with Path("/workspace/artifacts/spall-01.png").open("xb") as f:
+    guide.save(f, "PNG")
+```
+
+2. Call `run_comfy_workflow` with the guide. The service centers it, keys the matching matte and supplies exact 8× blocks. Use highlighter green with `#aaff00` for pink or violet subjects. For a text-only study switch to `krea2-pixel` and omit `images`. At 128×128 text alone can yield a completely blank matte.
+
+```json
+{
+  "preset": "krea2-pixel-ref",
+  "particleSize": 8, "width": 128, "height": 128,
+  "images": {"ref0": "/workspace/artifacts/spall-01.png"},
+  "prompt": "Spellsource pixel art, drawn 128x128 px at 8x scale, of a 6x6-pixel shard of glacier ice tipped to the right. A white glint in its upper left face and a sapphire shadow on the right. Centered on a solid fuchsia background.",
+  "backgroundHex": "#ff00ff", "batchSize": 3, "seed": 281
+}
+```
+
+3. Read the strip left to right against `particles`. Each panel shows the 16×16 field at 8×. Compare `inkPx`, lit pixels, color count and the small silhouette. Reject specks, halos and noisy ramps. Pick one clear glint. Use `status: "fit"` for a centered private 8×8 PNG. For `redraw`, open the full draft from `workspacePath` and redraw at 1× or revise the guide. For `empty`, change the guide, prompt or seed. The service issues no badge or clip for a rejected mark.
+4. For a motion test pass the selected `pngUrl` to `build_spell_vfx` in `clips: [{"role":"fragment","pngUrl":"<fit pngUrl>","columns":1,"rows":1}]` with `previewOnly: true`. For an editable version read the selected `workspacePath` with Pillow and save a new file under `/workspace/artifacts/`. Keep colored art white-tinted. Draw a shorter second cel and a final pin on the same pivot at 12 FPS. Pack three 8×8 cells left to right in `chips.png`. A batch contains alternatives, so choose the key pose before drawing its decay.
 
 ```sh
 spellsource-vfx build --name chip --category IMPACT --clip fragment=chips.png --grid 3x1 --frame-count 3 --out chip.json
-spellsource-vfx lint chip.json --max-ink chips=5x5
+spellsource-vfx lint chip.json --max-ink chips=8x8
 ```
 
 ### Time and motion

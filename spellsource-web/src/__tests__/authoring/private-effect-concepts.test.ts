@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import {readOwnedArtResult} from "../../pages/api/art/generate";
 import {storeContentAddressedArt} from "../../lib/s3-storage";
+import sharp from "sharp";
 
 const mockRedis = {get: jest.fn(), set: jest.fn(), disconnect: jest.fn()};
 jest.mock("ioredis", () => jest.fn(() => mockRedis));
@@ -17,6 +18,26 @@ beforeEach(() => {
   global.fetch = jest.fn();
 });
 afterEach(() => {global.fetch = fetchBefore;});
+
+it("keeps the particle limit across polling and returns only fitting private clips", async () => {
+  mockRedis.get.mockResolvedValue(JSON.stringify({privateConcept: true, seed: 7, count: 3, particleSize: 5}));
+  const make = (width: number) => sharp({create: {width, height: 1, channels: 4, background: "#7bddea"}})
+    .extend({top: 8, bottom: 7, left: 3, right: 13 - width, background: "#00000000"}).png().toBuffer();
+  const empty = await sharp({create: {width: 16, height: 16, channels: 4, background: "#00000000"}}).png().toBuffer();
+  (global.fetch as jest.Mock).mockResolvedValueOnce(Response.json({save: {images:
+    ["small.png", "big.png", "blank.png"].map(filename => ({filename}))}}));
+  for (const image of [await make(5), await make(6), empty]) {
+    (global.fetch as jest.Mock).mockResolvedValueOnce(new Response(new Uint8Array(image)));
+  }
+  const sink = jest.fn(async (_: Buffer, name?: string) => ({sha256: "a".repeat(64), artUrl: "/private/" + name}));
+  const result = await readOwnedArtResult(job, owner, sink);
+  expect(result?.particles?.map(p => p.status)).toEqual(["fit", "redraw", "empty"]);
+  expect(result?.urls).toEqual(["/private/particle.png"]);
+  expect(result?.items).toMatchObject([{width: 8, height: 8, scale: 8, seed: 7}]);
+  expect(sink).toHaveBeenCalledTimes(2);
+  expect(storeContentAddressedArt).not.toHaveBeenCalled();
+  expect(JSON.parse(mockRedis.set.mock.calls[0][1]).result.urls).toEqual(result?.urls);
+});
 
 it("a status poll racing private generation cannot send the image to public art storage", async () => {
   expect(await readOwnedArtResult(job, owner)).toMatchObject({status: "QUEUED", urls: []});

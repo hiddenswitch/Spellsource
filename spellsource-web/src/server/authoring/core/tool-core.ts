@@ -6,6 +6,7 @@ import { gameSessionDescription, matchScenario, matchStart } from "./match-setup
 import { assignClassIds } from "./class-ids";
 import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
+import { finishParticle, particleGuide, particleProof, type ParticleCandidate } from "../../particle-art";
 import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { parseEditorAction } from "../../../lib/besprited-operations";
 import {
@@ -2212,19 +2213,24 @@ export class SpellsourceToolCore {
   }
 
   async runComfyWorkflow(raw: z.input<typeof runComfyInputSchema>, options?: ToolRunOptions): Promise<SpellsourceToolOutput> {
-    const { graph, images = {}, outputs, brief, batchSize, cardKey } = prepareComfyRun(raw, await comfyCatalogue({accessToken: this.ctx.accessToken}));
+    const { graph, images = {}, outputs, brief, batchSize, cardKey, particleSize } = prepareComfyRun(raw, await comfyCatalogue({accessToken: this.ctx.accessToken}));
     const { generationContext } = await this.ctx.getHeadState();
     const mergedComfyContext = await this.resolveMergedProjectGenerationContext(generationContext);
     const references = Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
+      const encode = (bytes: Buffer, sprite = false) => particleSize
+        ? particleGuide(bytes, particleSize, String(graph.native.inputs.background_hex))
+        : comfyReference(bytes, sprite);
       if (reference === "attached") {
         if (!this.ctx.attachedImageReference) throw new Error("The designer has not attached a picture.");
-        return [id, await comfyReference(Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64"), false)] as const;
+        return [id, await encode(Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64"))] as const;
       }
+      const guide = particleSize ? await readWorkspaceArtBytes(this.ctx, reference) : undefined;
+      if (guide) return [id, await encode(guide.bytes)] as const;
       const proposal = mergedComfyContext.badges?.[reference.toUpperCase()];
       const bytes = await privateArtBytes(this.ctx, proposal?.artUrl ?? reference)
         ?? (proposal ? Buffer.from(await generatedArtBytes(proposal.sha256), "base64") : undefined);
       if (!bytes?.length) throw new Error(`Image ${id}: choose a variation badge or a picture from this chat.`);
-      return [id, await comfyReference(bytes, Boolean(proposal))] as const;
+      return [id, await encode(bytes, Boolean(proposal))] as const;
     })));
 
     const lease = await this.ctx.quotaManager.acquireLease(this.ctx.userSub, "ART_JOB", Math.max(outputs.length, batchSize ?? 1), true, options?.abortSignal);
@@ -2236,9 +2242,16 @@ export class SpellsourceToolCore {
       const adapter = pixelAdapter(graph);
       const seed = Object.values(graph).map(node => node.inputs.seed ?? node.inputs.noise_seed).find(value => typeof value === "number");
       const sprites: Omit<ArtVariationBadgeEntry, "badge">[] = [];
+      const particles: ParticleCandidate[] = [];
       const urls: string[] = [];
       const warnings: string[] = [];
       for (const picture of run.pictures) {
+        if (particleSize) {
+          const particle = await finishParticle(picture.bytes, particleSize, (bytes, name) => storePrivateArt(this.ctx, bytes, name));
+          particles.push(particle);
+          if (particle.pngUrl) urls.push(particle.pngUrl);
+          continue;
+        }
         const { sha256, artUrl } = await storePrivateArt(this.ctx, picture.bytes, picture.kind === "pixel_art" ? "generated-art.png" : "concept-art.png");
         if (picture.kind === "concept_art") {
           urls.push(artUrl);
@@ -2257,6 +2270,15 @@ export class SpellsourceToolCore {
       }
       await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, { userSub: this.ctx.userSub, projectId: this.ctx.projectId,
         kind: "ART_GEN", modelOrQueue: models.join(", ").slice(0, 200), gpuImages: run.pictures.length, idempotencyKey: run.id });
+      if (particleSize) {
+        const {data, info} = await particleProof(run.pictures.map(p => p.bytes));
+        return {
+          summaryText: `${urls.length} of ${particles.length} particles fit within ${particleSize}×${particleSize}. Inspect the strip left to right. Use a fit pngUrl as a 1×1 clip or edit the workspace copy at 1×.`,
+          structured: {kind: "data-comfyArt", prompt: brief, items, urls, particles, particleSize, seed, lora: graph.adapter.inputs.lora_name},
+          media: [{kind: "pixel_art", label: "Krea particle candidates in batch order at 8×", mimeType: "image/png",
+            width: info.width, height: info.height, base64Data: data.toString("base64")}],
+        };
+      }
       return {
         summaryText: [items.length && `Made pixel art ${items.map(item => item.badge).join(", ")}.`,
           urls.length && `Made ${urls.length} concept ${urls.length === 1 ? "picture" : "pictures"}.`, ...new Set(warnings)].filter(Boolean).join(" "),

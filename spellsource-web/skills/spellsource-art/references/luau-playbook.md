@@ -17,6 +17,8 @@ run(["spellsource-vfx", "init", "ember-recall", "--out-dir", d,
 run([sys.executable, d / "study.py"], check=True)
 ```
 
+For one tiny custom mark, [make a 1× guide and run the art generator on 128×128](vfx-runtime.md#tiny-fragments-and-krea-2). Import the reviewed 8×8 cell into the painted cels. Keep the original pivot as the mark sheds pixels.
+
 In that same tool call set `inspectPng` to `["/workspace/artifacts/vfx/recall/cels.png", "/workspace/artifacts/vfx/recall/review/effect-filmstrip.png"]`. Read the actual pixels. The first image shows the painted and procedural cels at 1× and integer zoom. The second shows the Unity composition on actors. A subsequent call with `code: "pass"` can inspect two more PNGs, including crops or comparisons you wrote with Pillow. Keep whole-pixel scaling and use nearest-neighbor.
 
 1. Choose one gesture. Inspect the script before changing it. In Ember Recall, lowering the return dip changes the curve while keeping the impact fixed. For a new silhouette edit `ember-cels.luau` or the tagged Aseprite strips in `cels/`. The original `control.json` stays available for comparison.

@@ -1011,6 +1011,7 @@
         "lora_name": [
           [
             "krea2-sprites-s8-fit-global_step35761.safetensors",
+            "krea2-sprites-s8-vl-mix-final.safetensors",
             "krea2-sprites-s8-vl-mix-latest.safetensors",
             "flux3-pixel-v56.safetensors",
             "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
@@ -1067,6 +1068,7 @@
         "lora_name": [
           [
             "krea2-sprites-s8-fit-global_step35761.safetensors",
+            "krea2-sprites-s8-vl-mix-final.safetensors",
             "krea2-sprites-s8-vl-mix-latest.safetensors",
             "flux3-pixel-v56.safetensors",
             "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
@@ -2210,6 +2212,16 @@
     "display_name": "UriFormat",
     "description": "",
     "category": "api/openapi"
+  },
+  "RepeatLatentBatch": {
+    "input": {"required": {"samples": ["LATENT"], "amount": ["INT", {"default": 1, "min": 1, "max": 64}]}},
+    "output": ["LATENT"],
+    "category": "model/latent/batch"
+  },
+  "VAEEncode": {
+    "input": {"required": {"pixels": ["IMAGE"], "vae": ["VAE"]}},
+    "output": ["LATENT"],
+    "category": "model/latent"
   },
   "VAEDecode": {
     "input": {
