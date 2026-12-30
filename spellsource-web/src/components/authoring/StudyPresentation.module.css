@@ -27,7 +27,9 @@
   min-height: 128px;
   flex: 1 1 auto;
   padding: 0;
-  overscroll-behavior-x: contain;
+  /* Trackpad gestures often include a little horizontal motion. Containing
+     either axis here can swallow the whole gesture before it reaches chat. */
+  overscroll-behavior: auto;
   scrollbar-width: thin;
 }
 .stage :is(img,canvas):not([hidden]) {
@@ -49,6 +51,8 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Match the pager while the Unity frames are still offscreen or decoding. */
+.transport:empty::before { content: ""; height: 32px; }
 .transport input {
   appearance: none;
   border: 0;

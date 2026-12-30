@@ -81,7 +81,10 @@ function StudyPlayer({file, title, toolbar, onPitch}: PlayerProps) {
   const [playing, setPlaying] = useState(() => !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   const [speed, setSpeed] = useState(1);
   const [frame, setFrame] = useState(0);
-  const [nativeSize, setNativeSize] = useState({width: 0, height: 0});
+  // Reserve the renderer's actual footprint before the first intersection.
+  // Standalone Unity exports have a standard panel but no tool metadata.
+  const animationSize = file.animationSize ?? (file.name === "effect-preview.webp" ? {width: 256, height: 192} : undefined);
+  const [nativeSize, setNativeSize] = useState(animationSize ?? {width: 0, height: 0});
   const [nativeError, setNativeError] = useState(false);
   const [zoom, setZoom] = useState<ArtZoom>("fit");
   const [layout, setLayout] = useState({available: 0, height: 0, dpr: 1});
@@ -127,8 +130,8 @@ function StudyPlayer({file, title, toolbar, onPitch}: PlayerProps) {
 
   useLayoutEffect(() => {
     // Keep long threads stationary when offscreen video frames are released or the inspector opens.
-    if (!expanded && width && root.current) reserve(root.current.offsetHeight);
-  }, [expanded, width, height, scale, count, sheet]);
+    if (!expanded && player.mode !== "loading" && width && root.current) reserve(root.current.getBoundingClientRect().height);
+  }, [expanded, width, height, scale, count, sheet, player.mode]);
 
   useLayoutEffect(() => {
     const surface = canvas.current;
@@ -201,7 +204,9 @@ function StudyPlayer({file, title, toolbar, onPitch}: PlayerProps) {
         }} onError={() => setNativeError(true)}/>
       {nativeAnimation && <canvas ref={canvas} hidden={playing} style={size} role="img" aria-label={label}/>}
     </> : null;
-  const stage = <div className={`${art.zoomStage} ${styles.stage}`} ref={viewport} style={{maxHeight: layout.height || 240}}>
+  const loadingAnimation = player.mode === "loading" && !!animationSize;
+  const stage = <div className={`${art.zoomStage} ${styles.stage}`} ref={viewport}
+    style={{maxHeight: layout.height || 240, height: loadingAnimation ? size?.height : undefined}}>
     {error ? <div role="alert" className={styles.notice}>Preview unavailable
       <button type="button" className={art.zoomActionBtn} onClick={() => {setNativeError(false); retry(attempt + 1);}}>Retry</button>
     </div> : !image ? <span className={styles.notice} role="status">Loading preview…</span> : expanded ? image :
@@ -210,7 +215,7 @@ function StudyPlayer({file, title, toolbar, onPitch}: PlayerProps) {
 
   const animated = !sheet && count > 1;
   const playLabel = !playing ? "Play" : nativeAnimation ? "Stop" : "Pause";
-  const transport = !error && (animated || nativeAnimation || strip) && <div className={styles.transport}>
+  const transport = !error && (animated || nativeAnimation || strip || loadingAnimation) && <div className={styles.transport}>
     {(animated || nativeAnimation) && <div className={art.replyPager}>
       {animated && <button type="button" className={art.pagerBtn} title="Previous frame" aria-label="Previous frame" onClick={() => seek(index - 1)}><FiSkipBack/></button>}
       <button type="button" className={art.pagerBtn} title={playLabel} aria-label={playLabel} onClick={() => setPlaying(!playing)}>

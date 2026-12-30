@@ -5,6 +5,7 @@ export interface StudyFile {
   label: string;
   tab?: string;
   caption?: string;
+  animationSize?: {width: number; height: number};
 }
 
 export function studyLabel(file: StudyFile) {

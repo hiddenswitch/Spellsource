@@ -98,7 +98,7 @@ export function VfxFilmstripPreview({title, preview, fallbackSrc, onOpenWebgl, h
   const y = Math.floor((panel ?? 0) / cols) * (h + 16) + 16;
   const name = spellCardId || title;
   const files: StudyFile[] = [];
-  if (animation) files.push({src: animation, name: name + "-preview.webp", label: title + " (animated)", tab: "Animation"});
+  if (animation) files.push({src: animation, name: name + "-preview.webp", label: title + " (animated)", tab: "Animation", animationSize: {width: w, height: h}});
   if (strip) files.push({src: strip, name: name + "-filmstrip.png", label: title + " (filmstrip)", tab: "Filmstrip"});
   if (cardSrc) files.push({src: cardSrc, name: name + "-card.png", label: title + " (card)", tab: "Card"});
 
