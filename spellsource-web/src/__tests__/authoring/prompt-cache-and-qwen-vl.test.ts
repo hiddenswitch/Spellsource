@@ -381,7 +381,14 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
     expect(turn1ToolOut.status).toBe("COMMITTED");
     expect(turn1ToolOut.media).toBeDefined();
     expect(turn1ToolOut.media.length).toBeGreaterThanOrEqual(1);
-    const cardPngBase64: string = turn1ToolOut.media[0].base64Data;
+    // The chat receives a preview URL. The model needs a separate inspection to see the pixels.
+    expect(turn1ToolOut.media[0].metadata.uiOnly).toBe(true);
+    const preview = await core.inspectProjectAndCatalogue({
+      renderCardKeys: ["minion_solaris_sunweaver"],
+      includeAnalytics: false,
+    });
+    const cardPngBase64 = preview.media![0].base64Data;
+    expect(cardPngBase64).toMatch(/^iVBOR/);
 
     // Also generate a real PvP Match Invite / Shared Card QR code PNG via SpellsourceToolCore
     const qrOut = await core.manageCollectionDecksAndInvites({
@@ -391,7 +398,7 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
     });
     const qrPngBase64: string = qrOut.media![0].base64Data;
 
-    // TURN 2: Feed Turn 1 history (including multi-part rendered card PNG tool result!) + QR code PNG
+    // TURN 2: Feed Turn 1 history, the inspected card and the QR code PNG
     // with the EXACT SAME `system: AUTHORING_SYSTEM_PROMPT` + `tools` prefix to verify:
     // 1. Prefix cache hit (`cacheReadTokens > 0` / `cached_tokens > 0`), AND
     // 2. Qwen3-VL-2B-Instruct visually reads the rendered card title ("Solaris Sunweaver") and QR code!

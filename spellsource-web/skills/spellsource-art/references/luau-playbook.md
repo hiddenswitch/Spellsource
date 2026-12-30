@@ -1,6 +1,6 @@
 # Direct a spell in the Workshop
 
-Use this with [the VFX runtime and drawing reference](vfx-runtime.md). Work on a real project card. Replace `spell_my_card` below with its key. The first pass is read-only.
+Use this with [the VFX runtime and drawing reference](vfx-runtime.md). For a project card replace `spell_my_card` below with its key. The first pass is read-only. For a standalone study use a local identifier in `spellsource-vfx init`, render in the sandbox and stop before `build_spell_vfx`, which requires an existing project card. Show the inspected cels and link the rendered filmstrip and animation from `/workspace/artifacts/` in the reply.
 
 ## Start in the coding sandbox
 

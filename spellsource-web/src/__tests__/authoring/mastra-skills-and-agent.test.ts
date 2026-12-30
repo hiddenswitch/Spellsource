@@ -93,6 +93,9 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     });
     expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
     expect(JSON.stringify(bindings)).toContain("spall-01.png");
+    for (const guide of [JSON.stringify(art), JSON.stringify(bindings), AUTHORING_SYSTEM_PROMPT]) {
+      expect(guide).toMatch(/!\[[^\]]+\]\(\/workspace\/artifacts\//);
+    }
     for (const guidance of [JSON.stringify(art), JSON.stringify(bindings), AUTHORING_SYSTEM_PROMPT, runComfyDescription]) {
       expect(guidance).toContain("4–8 px");
       expect(guidance).toContain("1–3 px");

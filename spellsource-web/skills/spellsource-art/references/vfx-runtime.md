@@ -55,7 +55,7 @@ Use `build_spell_vfx` with `previewOnly: true`. Choose a complete `referenceShee
 
 Choose by the **longest painted side of the finished pose**. These are defaults for drawing, independent of guide size, cell padding and screen zoom.
 
-- **4–8 px motifs**. Prefer guided Krea 2 for a distinctive first pose. Give a shard two planes or a petal a hooked tip. Compare the batch at 1× and pick one silhouette that still reads in motion.
+- **4–8 px motifs**. Prefer guided Krea 2 for a distinctive first pose. Give a shard two planes or a petal a hooked tip. Compare the batch at 1× and pick one silhouette that still reads in motion. A 7 px projectile can have a 7×4 px body with a bright leading face and a dark underside. If it vanishes against the board, redraw the body with a thicker cluster and stronger contrast. Keep the pixel pitch fixed.
 - **1–3 px accents**. Hand-place the pixels in `run_workspace_python` or Aseprite. For a two-pixel spark, put a cool pixel behind a bright tip. Skip generation unless the user wants a generator study.
 - **Decay cels**. Draw these by hand even when Krea supplied the key pose. Keep the lit edge and pivot as the shape breaks up. Try a 6×6 shard → 3×3 chip → 1×1 glint in equal 8×8 cells. Keep pitch constant. A batch gives alternative key poses, so animating its entries in order will make the light and contour jump.
 
@@ -63,7 +63,7 @@ Open [combat_fragments.aseprite](../assets/combat_fragments.aseprite). Its four 
 
 **One new mark → 128×128 canvas → 8×8 cell.** Use `particleSize` with the Krea presets. The final s8 LoRA spends an 8×8 block on each native pixel. The full field is 16×16. An 8×8 silhouette leaves four native pixels of air on each side when centered. For a 5×5 glint set `particleSize: 5` on the **same** canvas. This number caps the painted width and height. The output cell stays 8×8, so its Shuriken width stays 0.16 at 50 PPU.
 
-1. In `run_workspace_python` draw a simple guide at 1×. Give the model a strong direction, two planes and room to add an edge. Use a 3×3 cross for a glint or a 5–6 px sliver for a shard. Start a fresh file for each revision.
+1. In `run_workspace_python` draw a simple guide at 1×. Both PNG dimensions, including transparent padding, must be ≤ `particleSize`. Trim empty borders with `guide.crop(guide.getchannel("A").getbbox())` on a visible guide. If its ink is still too big, redraw it. Allow a pixel or two for the model to add an edge. Try a 3×3 cross for a 5×5 glint or a 4×5 hook for a 6×6 chip. The service supplies the 128×128 canvas and 8×8 output tile. Start a fresh file for each revision.
 
 ```python
 from pathlib import Path
@@ -94,6 +94,13 @@ with Path("/workspace/artifacts/spall-01.png").open("xb") as f:
 ```sh
 spellsource-vfx build --name chip --category IMPACT --clip fragment=chips.png --grid 3x1 --frame-count 3 --out chip.json
 spellsource-vfx lint chip.json --max-ink chips=8x8
+```
+
+**Show the actual selection.** The generator strip shows the original candidates. If you redrew one, make the change visible. For hand-placed pixels or an edited sequence, save a separate zoomed strip with Pillow's `Image.Resampling.NEAREST` at a whole-number scale that fits in chat. Check the file with `inspectPng`. This check is visible to the agent alone. Include the preview and a link to the native sheet in your reply, using the actual files you made.
+
+```md
+![Shard, chip and glint at 12×](/workspace/artifacts/chips-preview.png)
+[Native sprite sheet](/workspace/artifacts/chips.png)
 ```
 
 ### Time and motion

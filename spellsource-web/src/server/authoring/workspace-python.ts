@@ -6,7 +6,7 @@ export const workspacePythonInput = z.object({
   inspectPng: z.array(z.string().regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]{0,180}\.png$/)
     .refine(value => !value.includes("..") && !value.includes("//"), "Use a workspace artifact path."))
     .min(1).max(2).optional().describe(
-      "Return up to two PNGs after a successful run for visual inspection, e.g. a study's cels.png and review/effect-filmstrip.png. Keep each within 2 MiB and 4 megapixels."
+      "Inspect up to two PNGs privately after a successful run, e.g. cels.png and review/effect-filmstrip.png. Keep each within 2 MiB and 4 megapixels. To show the designer a finished preview, embed its actual path in Markdown, e.g. ![Cels](/workspace/artifacts/cels.png)."
     ),
 });
 export const workspacePythonDescription =

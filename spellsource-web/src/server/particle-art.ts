@@ -10,7 +10,7 @@ export async function particleGuide(bytes: Buffer, size: number, matte: string) 
   const png = sharp(bytes, {limitInputPixels: particleCell ** 2});
   const meta = await png.metadata().catch(() => undefined);
   if (meta?.format !== "png" || !meta.width || !meta.height || meta.width > size || meta.height > size || (meta.pages ?? 1) !== 1) {
-    throw new ParticleInputError("Draw a single 1x PNG guide no wider or taller than particleSize.");
+    throw new ParticleInputError(`Supply one 1× PNG guide up to ${size}×${size} including padding. Trim transparent borders, then redraw any excess ink at 1×. The service adds the margin.`);
   }
   const {data, info} = await png.ensureAlpha().raw().toBuffer({resolveWithObject: true});
   const alpha = data.filter((_, i) => i % 4 === 3);

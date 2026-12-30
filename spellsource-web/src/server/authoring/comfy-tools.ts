@@ -86,7 +86,7 @@ export const runComfyInputSchema = z.object({
   brief: z.string().trim().min(1).max(400).optional().describe("Short label for what the picture shows (defaults to prompt or preset)."),
   lora: z.string().trim().min(1).max(200).optional().describe("Optional LoRA filename override in preset mode (e.g. 'krea2-sprites-s8-vl-mix-latest.safetensors'). Call inspect_comfy() to list installed LoRAs."),
   batchSize: z.number().int().min(1).max(8).optional().describe("Number of variations to generate in preset mode (1-8, default 1)."),
-  particleSize: z.number().int().min(1).max(particleCell).optional().describe("Maximum painted width and height in an 8×8 VFX cell. Selects the final Krea 2 LoRA and 128×128 canvas. Use krea2-pixel-ref with one 1× guide PNG from /workspace/artifacts in images.ref0, or krea2-pixel for text only. No card assignment."),
+  particleSize: z.number().int().min(1).max(particleCell).optional().describe("Maximum painted width and height in an 8×8 VFX cell. Selects the final Krea 2 LoRA and 128×128 canvas. For krea2-pixel-ref supply one 1× guide PNG from /workspace/artifacts in images.ref0. Both PNG dimensions including padding must fit particleSize. Try a 4×5 guide for a 6×6 chip. Text alone uses krea2-pixel. No card assignment."),
   width: z.number().int().min(64).max(2048).optional().describe("Krea canvas width in preset mode. Use 128 for particleSize, 192 for tokens/items, 352 for small minions, 544 for minions/heroes (default), 1024 for bosses."),
   height: z.number().int().min(64).max(2048).optional().describe("Match width for square Krea 2 canvases. Particle mode defaults to 128×128."),
   seed: z.number().int().min(0).optional().describe("Optional explicit seed in preset mode (random if omitted)."),
