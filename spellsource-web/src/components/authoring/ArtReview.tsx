@@ -44,12 +44,14 @@ export function ArtReviewProvider({
   threadId,
   revision,
   onSaved,
+  enabled = true,
   children,
 }: {
   projectId: string;
   threadId: string;
   revision: string;
   onSaved: (revision: AuthoringRevision) => void;
+  enabled?: boolean;
   children: ReactNode;
 }) {
   const [review, setReview] = useState<ArtReview>();
@@ -61,7 +63,7 @@ export function ArtReviewProvider({
   const pending = useRef<AbortController | null>(null);
   const run = useCallback(
     async (action: "apply" | "stage" | "read" | "discard" | "finalize", id?: string, proposal?: string) => {
-      if (!threadId || !revision) return;
+      if (!enabled || !threadId || !revision) return;
       pending.current?.abort();
       const controller = new AbortController();
       pending.current = controller;
@@ -99,11 +101,13 @@ export function ArtReviewProvider({
         if (!signal.aborted) setBusy(false);
       }
     },
-    [projectId, threadId, revision, onSaved]
+    [enabled, projectId, threadId, revision, onSaved]
   );
   useEffect(() => {
     setReview(undefined);
     setSprites(undefined);
+    setError("");
+    if (!enabled) return;
     void run("read");
     const refresh = () => void run("read");
     window.addEventListener("spellsource-art-review", refresh);
@@ -111,7 +115,7 @@ export function ArtReviewProvider({
       window.removeEventListener("spellsource-art-review", refresh);
       pending.current?.abort();
     };
-  }, [run]);
+  }, [enabled, run]);
   useEffect(() => {
     if (!review) return;
     const timer = setTimeout(

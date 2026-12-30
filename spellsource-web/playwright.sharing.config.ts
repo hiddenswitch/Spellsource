@@ -24,7 +24,8 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: "NEXT_PUBLIC_GRAPHQL_HOST=http://127.0.0.1:3206 yarn dev -H 127.0.0.1 -p 3205",
+      command:
+        "GRAPHQL_HOST=http://127.0.0.1:3206 NEXT_PUBLIC_GRAPHQL_HOST=http://127.0.0.1:3206 yarn dev -H 127.0.0.1 -p 3205",
       url: "http://127.0.0.1:3205/authoring",
       reuseExistingServer: false,
       stdout: "pipe",

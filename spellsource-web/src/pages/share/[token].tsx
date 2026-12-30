@@ -1,3 +1,4 @@
+import { context as otelContext, propagation as otelPropagation } from "@opentelemetry/api";
 import type { GetServerSideProps, NextPage } from "next";
 import Link from "next/link";
 import React from "react";
@@ -10,10 +11,10 @@ import {
   buildShareConversionStarters,
   type ShareConversionStarter,
 } from "../../lib/share-starters";
-import {
-  getAuthoringSharingService,
-  type AuthoringParticipantProfile,
-  type AuthoringShareLinkRecord,
+import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
+import type {
+  AuthoringParticipantProfile,
+  AuthoringShareLinkRecord,
 } from "../../server/authoring/sharing-service";
 
 export interface SharedLandingPageProps {
@@ -33,15 +34,68 @@ const STARTER_ICONS: Record<ShareConversionStarter["id"], React.ReactNode> = {
   expand: <FiLayers aria-hidden="true" />,
 };
 
+const RESOLVE_SHARED_LANDING_QUERY = `
+  query ResolveAuthoringShareLink($token: String!) {
+    resolveAuthoringShareLink(token: $token) {
+      id
+      token
+      scope
+      projectId
+      threadId
+      artifactKey
+      artifactKind
+      title
+      role
+      requiresAuth
+      createdBySub
+      createdAt
+      expiresAt
+      participants {
+        userSub
+        username
+        displayName
+        avatarInitials
+        avatarColor
+        role
+      }
+    }
+  }
+`;
+
 export const getServerSideProps: GetServerSideProps<SharedLandingPageProps> = async (ctx) => {
   const token = typeof ctx.params?.token === "string" ? ctx.params.token.trim() : "";
   const host = ctx.req?.headers?.host || "spellsource.com";
-  const proto = host.startsWith("localhost") ? "http" : "https";
+  const forwardedProto = ctx.req?.headers?.["x-forwarded-proto"];
+  const proto =
+    typeof forwardedProto === "string" && forwardedProto.trim()
+      ? forwardedProto.split(",")[0].trim()
+      : host.startsWith("localhost") || host.startsWith("127.0.0.1")
+      ? "http"
+      : "https";
   const origin = `${proto}://${host}`;
   const canonicalUrl = `${origin}/share/${encodeURIComponent(token)}`;
 
-  const sharing = getAuthoringSharingService();
-  const link = token ? sharing.resolveShareLink(token) : null;
+  let link: AuthoringShareLinkRecord | null = null;
+  if (token) {
+    const extractedCtx = otelPropagation.extract(
+      otelContext.active(),
+      ctx.req?.headers ?? {}
+    );
+    link = await otelContext.with(extractedCtx, async () => {
+      try {
+        const gqlClient = new AuthoringGraphQLDataClient(
+          { userSub: "", accessToken: "" },
+          { allowAnonymous: true }
+        );
+        const data = await gqlClient.executeGraphQL<{
+          resolveAuthoringShareLink?: AuthoringShareLinkRecord | null;
+        }>(RESOLVE_SHARED_LANDING_QUERY, { token }, true);
+        return data.resolveAuthoringShareLink ?? null;
+      } catch {
+        return null;
+      }
+    });
+  }
 
   if (!link) {
     ctx.res.statusCode = 404;
@@ -59,10 +113,7 @@ export const getServerSideProps: GetServerSideProps<SharedLandingPageProps> = as
     };
   }
 
-  const participants =
-    link.scope === "THREAD" && link.threadId
-      ? await sharing.getThreadParticipants(link.threadId)
-      : [sharing.getProfile(link.createdBySub, "OWNER")];
+  const participants = link.participants ?? [];
 
   const starters = buildShareConversionStarters({
     scope: link.scope,

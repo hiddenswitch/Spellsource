@@ -10,15 +10,21 @@ import { useRouter } from "next/router";
 import React, { useEffect, useState } from "react";
 import {useConversationHistory} from "../../components/authoring/ConversationWorkspace";
 import {WORKSHOP_COMPOSER_PLACEHOLDER} from "../../components/authoring/ChatPane";
+import { useApolloClient } from "@apollo/client/react";
+import { AuthoringSharedWorkspaceDocument } from "../../__generated__/client";
+import { revisionCards } from "../../lib/revision-cards";
+import type { AuthoringProject, CardsMap } from "../../lib/authoring-types";
 import { signIn, useSession } from "next-auth/react";
 import studio from "../../components/authoring/Studio.module.css";
 import Seo from "../../components/seo";
 const AuthoringHubPage: React.FC = () => {
   const router = useRouter();
+  const apolloClient = useApolloClient();
   const {status} = useSession();
   const history = useConversationHistory();
   const references = history?.references ?? [];
   const [title, setTitle] = useState("");
+  const appliedStarterRef = React.useRef<string | null>(null);
   const composer = React.useRef<HTMLTextAreaElement>(null);
   const picker = React.useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -61,12 +67,49 @@ const AuthoringHubPage: React.FC = () => {
     if (history?.newChatRequest) { setTitle(""); setFiles([]); setErrorMsg(null); composer.current?.focus(); }
   }, [history?.newChatRequest]);
 
+  const fromShareToken = typeof router.query.fromShare === "string" ? router.query.fromShare.trim() : "";
+  const starterQuery = typeof router.query.starter === "string" ? router.query.starter.trim() : "";
+
+  useEffect(() => {
+    if (!starterQuery || appliedStarterRef.current === starterQuery) return;
+    appliedStarterRef.current = starterQuery;
+    setTitle(starterQuery);
+    composer.current?.focus();
+  }, [starterQuery]);
+
+  const triggerSignIn = () =>
+    signIn("keycloak", {
+      callbackUrl: typeof window !== "undefined" ? window.location.href : "/authoring",
+    });
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if ((!title.trim() && !files.length && !references.length) || creating) return;
+    if (status === "unauthenticated") {
+      void triggerSignIn();
+      return;
+    }
     setCreating(true);
     setErrorMsg(null);
     try {
+      let initialCardsMap: CardsMap | undefined;
+      if (fromShareToken) {
+        const sharedRes = await apolloClient
+          .query({
+            query: AuthoringSharedWorkspaceDocument,
+            variables: { shareToken: fromShareToken },
+            fetchPolicy: "network-only",
+          })
+          .catch(() => null);
+        const rawProjectJson = sharedRes?.data?.authoringSharedWorkspace?.projectJson;
+        if (rawProjectJson) {
+          const parsed = JSON.parse(rawProjectJson) as AuthoringProject;
+          const cards = revisionCards(parsed.headRevision?.cardsMap, true);
+          if (Object.keys(cards).length > 0) {
+            initialCardsMap = cards;
+          }
+        }
+      }
       const images = await Promise.all(files.map(file => uploadChatFile(file)));
       const res = await fetch("/api/authoring/projects", {
         method: "POST",
@@ -75,6 +118,7 @@ const AuthoringHubPage: React.FC = () => {
           operation: "create_project",
           title: (title.trim() || files[0]?.name || references[0]?.title || "New chat").slice(0, 80),
           scope: "SINGLE_CARD",
+          ...(initialCardsMap ? { initialCardsMap } : {}),
         }),
       });
       const json = await res.json();
@@ -119,7 +163,7 @@ const AuthoringHubPage: React.FC = () => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 if (status === "unauthenticated") {
-                  void signIn("keycloak");
+                  void triggerSignIn();
                 } else {
                   e.currentTarget.form?.requestSubmit();
                 }
@@ -135,7 +179,7 @@ const AuthoringHubPage: React.FC = () => {
               }}/>
               <button type="button" aria-label="Attach file" title="Attach image or document" disabled={creating} onClick={()=>picker.current?.click()}><FiImage /></button>
             </>}
-            {status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>signIn("keycloak")}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length && !references.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
+            {status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>void triggerSignIn()}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length && !references.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
         </form>
         <div className={studio.examples}><small>Suggested</small>{["Make a two-mana spell that discovers a card.", "Play my card against an aggressive deck.", "Design a dusk palette for my set."].map(t=><button key={t} onClick={()=>setTitle(t)}>{t}</button>)}</div>
         {errorMsg && <p role="alert">{errorMsg}</p>}

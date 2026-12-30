@@ -88,6 +88,22 @@ query AuthoringAllShares {
 query ResolveAuthoringShareLink($token: String!) {
   resolveAuthoringShareLink(token: $token) {
     ...AuthoringShareLinkFields
+    participants {
+      ...AuthoringParticipantFields
+    }
+  }
+}
+
+query AuthoringSharedWorkspace($shareToken: String!, $threadId: ID) {
+  authoringSharedWorkspace(shareToken: $shareToken, threadId: $threadId) {
+    link {
+      ...AuthoringShareLinkFields
+    }
+    requiresSignIn
+    projectJson
+    participants {
+      ...AuthoringParticipantFields
+    }
   }
 }
 

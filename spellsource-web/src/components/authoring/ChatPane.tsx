@@ -318,6 +318,7 @@ const ExternalPrefillInjector: React.FC<{
 export interface ChatPaneProps extends ChatToolCallbacks {
   projectId: string;
   threadId: string;
+  shareToken?: string;
   threads?: AuthoringChatThreadSummary[];
   activeThreadId?: string;
   onSelectThread?: (threadId: string) => void | Promise<void>;
@@ -545,11 +546,14 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
     // Instant 0ms render from Apollo InMemoryCache when switching back to a visited thread,
     // while refreshing in the background if the server has newer messages.
     let cachedSignature: string | null = null;
+    const convVars = props.shareToken
+      ? { threadId: props.threadId, shareToken: props.shareToken }
+      : { threadId: props.threadId };
     if (attempt === 0) {
       try {
         const cached = apolloClient.readQuery({
           query: AuthoringConversationDocument,
-          variables: { threadId: props.threadId },
+          variables: convVars,
         })?.authoringConversation;
         if (cached) {
           cachedSignature = convSig(cached);
@@ -566,7 +570,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
       try {
         const result = await apolloClient.query({
           query: AuthoringConversationDocument,
-          variables: { threadId: props.threadId },
+          variables: convVars,
           fetchPolicy: "network-only",
         });
         if (cancelled) return;
@@ -600,7 +604,7 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
     return () => {
       cancelled = true;
     };
-  }, [apolloClient, props.threadId, attempt]);
+  }, [apolloClient, props.shareToken, props.threadId, attempt]);
 
   if (failed) {
     return (
@@ -627,6 +631,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   onReloadConversation,
   projectId,
   threadId,
+  shareToken,
   tools, widget,
   dimetricView,
   prefillPrompt,
@@ -716,7 +721,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   const [rewindThread] = useMutation(RewindAuthoringThreadDocument);
 
   useSubscription(AuthoringThreadEventsDocument, {
-    variables: { threadId },
+    variables: shareToken ? { threadId, shareToken } : { threadId },
     skip: !threadId || typeof window === "undefined",
     onData: ({ data }) => {
       const evt = data.data?.authoringThreadEvents;
@@ -830,6 +835,19 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
                 }}
               >
                 <span>You have view-only access to this conversation.</span>
+                {shareToken && (
+                  <a
+                    href={`/authoring?fromShare=${encodeURIComponent(shareToken)}`}
+                    style={{
+                      color: "#fab982",
+                      fontWeight: 600,
+                      textDecoration: "none",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Remix in Workshop →
+                  </a>
+                )}
               </div>
             )}
           </ThreadPrimitive.Root>

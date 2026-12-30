@@ -3,6 +3,7 @@ type Query {
   authoringThreadSharing(threadId: ID!): AuthoringShareSummary!
   authoringAllShares: AuthoringManagedShares!
   resolveAuthoringShareLink(token: String!): AuthoringShareLink
+  authoringSharedWorkspace(shareToken: String!, threadId: ID): AuthoringSharedWorkspace
   authoringFollowUps(threadId: ID!): AuthoringFollowUpQueue!
   authoringAgentStatus: AuthoringAgentStatus!
 }
@@ -52,6 +53,14 @@ type AuthoringShareLink {
   createdBySub: ID!
   createdAt: String!
   expiresAt: String
+  participants: [AuthoringParticipant!]!
+}
+
+type AuthoringSharedWorkspace {
+  link: AuthoringShareLink!
+  requiresSignIn: Boolean!
+  projectJson: String
+  participants: [AuthoringParticipant!]!
 }
 
 type AuthoringManagedShares {

@@ -366,39 +366,193 @@ export class InMemoryOpenFgaClient implements OpenFgaClient {
   }
 }
 
+const fgaThis = () => ({ this: {} });
+const fgaComputed = (relation: string) => ({ computedUserset: { relation } });
+const fgaFromParent = (tupleset: string, relation: string) => ({
+  tupleToUserset: { tupleset: { relation: tupleset }, computedUserset: { relation } },
+});
+const fgaUnion = (...child: Array<Record<string, unknown>>) => ({ union: { child } });
+const fgaDirect = (...types: Array<Record<string, unknown>>) => ({
+  directly_related_user_types: types,
+});
+const FGA_USER = { type: "user" };
+const FGA_WILDCARD = { type: "user", wildcard: {} };
+const FGA_COND_USER = { type: "user", condition: "non_expired" };
+const FGA_COND_WILDCARD = { type: "user", wildcard: {}, condition: "non_expired" };
+
 /**
- * Production HTTP client for OpenFGA (`OPENFGA_API_URL` + `OPENFGA_STORE_ID`).
+ * Compiled OpenFGA v1.1 JSON authorization model corresponding 1:1 to `AUTHORING_FGA_DSL`,
+ * used by `HttpOpenFgaClient` to auto-bootstrap the `spellsource-authoring` store & model
+ * when `OPENFGA_API_URL` is configured without pre-existing `OPENFGA_STORE_ID`.
+ */
+export const AUTHORING_FGA_MODEL_JSON: Record<string, unknown> = {
+  schema_version: "1.1",
+  type_definitions: [
+    FGA_USER,
+    {
+      type: "project",
+      relations: {
+        owner: fgaThis(),
+        editor: fgaUnion(fgaThis(), fgaComputed("owner")),
+        viewer: fgaUnion(fgaThis(), fgaComputed("editor")),
+        can_view: fgaComputed("viewer"),
+        can_edit: fgaComputed("editor"),
+        can_fork: fgaComputed("viewer"),
+        can_manage_sharing: fgaComputed("owner"),
+      },
+      metadata: {
+        relations: {
+          owner: fgaDirect(FGA_USER),
+          editor: fgaDirect(FGA_USER),
+          viewer: fgaDirect(FGA_USER, FGA_WILDCARD),
+        },
+      },
+    },
+    {
+      type: "thread",
+      relations: {
+        project: fgaThis(),
+        owner: fgaUnion(fgaThis(), fgaFromParent("project", "owner")),
+        editor: fgaUnion(fgaThis(), fgaComputed("owner"), fgaFromParent("project", "editor")),
+        viewer: fgaUnion(fgaThis(), fgaComputed("editor"), fgaFromParent("project", "viewer")),
+        can_view: fgaComputed("viewer"),
+        can_edit: fgaComputed("editor"),
+        can_steer: fgaComputed("editor"),
+        can_stop_any_run: fgaComputed("owner"),
+        can_manage_sharing: fgaComputed("owner"),
+        can_delete_any_message: fgaComputed("owner"),
+      },
+      metadata: {
+        relations: {
+          project: fgaDirect({ type: "project" }),
+          owner: fgaDirect(FGA_USER),
+          editor: fgaDirect(FGA_USER, FGA_COND_USER),
+          viewer: fgaDirect(FGA_USER, FGA_WILDCARD, FGA_COND_USER, FGA_COND_WILDCARD),
+        },
+      },
+    },
+    {
+      type: "artifact",
+      relations: {
+        project: fgaThis(),
+        thread: fgaThis(),
+        owner: fgaUnion(fgaThis(), fgaFromParent("project", "owner")),
+        viewer: fgaUnion(
+          fgaThis(),
+          fgaComputed("owner"),
+          fgaFromParent("project", "viewer"),
+          fgaFromParent("thread", "viewer")
+        ),
+        can_view: fgaComputed("viewer"),
+        can_download: fgaComputed("viewer"),
+        can_manage_sharing: fgaComputed("owner"),
+      },
+      metadata: {
+        relations: {
+          project: fgaDirect({ type: "project" }),
+          thread: fgaDirect({ type: "thread" }),
+          owner: fgaDirect(FGA_USER),
+          viewer: fgaDirect(FGA_USER, FGA_WILDCARD, FGA_COND_WILDCARD),
+        },
+      },
+    },
+    {
+      type: "match_session",
+      relations: {
+        project: fgaThis(),
+        thread: fgaThis(),
+        owner: fgaUnion(fgaThis(), fgaFromParent("project", "owner")),
+        dual_controller: fgaUnion(
+          fgaThis(),
+          fgaComputed("owner"),
+          fgaFromParent("thread", "editor")
+        ),
+        opponent: fgaThis(),
+        spectator: fgaUnion(
+          fgaThis(),
+          fgaFromParent("thread", "viewer"),
+          fgaFromParent("project", "viewer")
+        ),
+        both_hands_viewer: fgaUnion(fgaThis(), fgaComputed("owner")),
+        can_control_seat0: fgaComputed("dual_controller"),
+        can_control_seat1: fgaComputed("opponent"),
+        can_spectate: fgaUnion(
+          fgaComputed("spectator"),
+          fgaComputed("dual_controller"),
+          fgaComputed("opponent")
+        ),
+        can_view_both_hands: fgaComputed("both_hands_viewer"),
+        can_manage_match: fgaComputed("owner"),
+      },
+      metadata: {
+        relations: {
+          project: fgaDirect({ type: "project" }),
+          thread: fgaDirect({ type: "thread" }),
+          owner: fgaDirect(FGA_USER),
+          dual_controller: fgaDirect(FGA_USER),
+          opponent: fgaDirect(FGA_USER),
+          spectator: fgaDirect(FGA_USER, FGA_WILDCARD),
+          both_hands_viewer: fgaDirect(FGA_USER, FGA_WILDCARD),
+        },
+      },
+    },
+  ],
+  conditions: {
+    non_expired: {
+      name: "non_expired",
+      expression: "current_time < expires_at",
+      parameters: {
+        current_time: { type_name: "TYPE_NAME_TIMESTAMP" },
+        expires_at: { type_name: "TYPE_NAME_TIMESTAMP" },
+      },
+    },
+  },
+};
+
+/**
+ * Production HTTP client for OpenFGA (`OPENFGA_API_URL`, optional `OPENFGA_STORE_ID` / `OPENFGA_MODEL_ID`).
+ * When `storeId` is omitted, idempotently discovers or creates the `"spellsource-authoring"` store
+ * and writes `AUTHORING_FGA_MODEL_JSON` if no authorization model exists yet.
  */
 export class HttpOpenFgaClient implements OpenFgaClient {
   private readonly baseUrl: string;
+  private readonly storeName: string;
   private storeId: string;
   private modelId: string | undefined;
+  private initPromise: Promise<string> | null = null;
 
-  constructor(options: { apiUrl: string; storeId: string; modelId?: string }) {
+  constructor(options: { apiUrl: string; storeId?: string; modelId?: string; storeName?: string }) {
     this.baseUrl = options.apiUrl.replace(/\/+$/, "");
-    this.storeId = options.storeId;
-    this.modelId = options.modelId;
+    this.storeId = options.storeId?.trim() ?? "";
+    this.modelId = options.modelId?.trim() || undefined;
+    this.storeName = options.storeName?.trim() || "spellsource-authoring";
   }
 
-  private async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  private async request<T>(
+    method: "GET" | "POST",
+    path: string,
+    body?: Record<string, unknown>
+  ): Promise<T> {
     const tracer = otelTrace.getTracer("spellsource.openfga");
     return tracer.startActiveSpan(
-      `openfga ${path}`,
+      `openfga ${method} ${path}`,
       {
         kind: SpanKind.CLIENT,
         attributes: {
           "rpc.system": "openfga",
+          "http.request.method": method,
           "url.path": path,
         },
       },
       async (span) => {
         try {
-          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          const headers: Record<string, string> = {};
+          if (body !== undefined) headers["Content-Type"] = "application/json";
           otelPropagation.inject(otelContext.active(), headers);
           const res = await fetch(`${this.baseUrl}${path}`, {
-            method: "POST",
+            method,
             headers,
-            body: JSON.stringify(body),
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
           });
           span.setAttribute("http.response.status_code", res.status);
           if (!res.ok) {
@@ -424,8 +578,53 @@ export class HttpOpenFgaClient implements OpenFgaClient {
     );
   }
 
+  private post<T>(path: string, body: Record<string, unknown>): Promise<T> {
+    return this.request<T>("POST", path, body);
+  }
+
+  private async ensureStoreId(): Promise<string> {
+    if (this.storeId) return this.storeId;
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        const listed = await this.request<{
+          stores?: Array<{ id: string; name: string }>;
+        }>("GET", "/stores");
+        let resolvedStoreId =
+          listed.stores?.find((s) => s.name === this.storeName)?.id ?? "";
+        if (!resolvedStoreId) {
+          const created = await this.post<{ id: string }>("/stores", {
+            name: this.storeName,
+          });
+          resolvedStoreId = created.id;
+        }
+        if (!this.modelId) {
+          const models = await this.request<{
+            authorization_models?: Array<{ id: string }>;
+          }>("GET", `/stores/${resolvedStoreId}/authorization-models?page_size=1`);
+          const existingModelId = models.authorization_models?.[0]?.id;
+          if (existingModelId) {
+            this.modelId = existingModelId;
+          } else {
+            const written = await this.post<{ authorization_model_id: string }>(
+              `/stores/${resolvedStoreId}/authorization-models`,
+              AUTHORING_FGA_MODEL_JSON
+            );
+            this.modelId = written.authorization_model_id;
+          }
+        }
+        this.storeId = resolvedStoreId;
+        return resolvedStoreId;
+      })().catch((err) => {
+        this.initPromise = null;
+        throw err;
+      });
+    }
+    return this.initPromise;
+  }
+
   async check(tuple: FgaTupleKey, options?: FgaCheckOptions): Promise<boolean> {
-    const res = await this.post<{ allowed?: boolean }>(`/stores/${this.storeId}/check`, {
+    const storeId = await this.ensureStoreId();
+    const res = await this.post<{ allowed?: boolean }>(`/stores/${storeId}/check`, {
       tuple_key: tuple,
       ...(options?.context ? { context: options.context } : {}),
       ...(this.modelId ? { authorization_model_id: this.modelId } : {}),
@@ -435,15 +634,43 @@ export class HttpOpenFgaClient implements OpenFgaClient {
 
   async writeTuples(writes: FgaTupleKey[], deletes: FgaTupleKey[] = []): Promise<void> {
     if (writes.length === 0 && deletes.length === 0) return;
-    await this.post(`/stores/${this.storeId}/write`, {
-      ...(writes.length > 0 ? { writes: { tuple_keys: writes } } : {}),
-      ...(deletes.length > 0 ? { deletes: { tuple_keys: deletes } } : {}),
-      ...(this.modelId ? { authorization_model_id: this.modelId } : {}),
-    });
+    const storeId = await this.ensureStoreId();
+    try {
+      await this.post(`/stores/${storeId}/write`, {
+        ...(writes.length > 0 ? { writes: { tuple_keys: writes } } : {}),
+        ...(deletes.length > 0 ? { deletes: { tuple_keys: deletes } } : {}),
+        ...(this.modelId ? { authorization_model_id: this.modelId } : {}),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/failed \(400\)/i.test(msg)) throw err;
+      // OpenFGA rejects duplicate writes or missing deletes with HTTP 400; reconcile idempotently.
+      const distinctObjects = [...new Set([...writes, ...deletes].map((t) => t.object))];
+      const existingSet = new Set<string>();
+      const tupleSig = (t: FgaTupleKey) => `${t.user}|${t.relation}|${t.object}`;
+      for (const obj of distinctObjects) {
+        const readRes = await this.post<{ tuples?: Array<{ key: FgaTupleKey }> }>(
+          `/stores/${storeId}/read`,
+          { tuple_key: { object: obj } }
+        );
+        for (const item of readRes.tuples ?? []) {
+          existingSet.add(tupleSig(item.key));
+        }
+      }
+      const filteredWrites = writes.filter((w) => !existingSet.has(tupleSig(w)));
+      const filteredDeletes = deletes.filter((d) => existingSet.has(tupleSig(d)));
+      if (filteredWrites.length === 0 && filteredDeletes.length === 0) return;
+      await this.post(`/stores/${storeId}/write`, {
+        ...(filteredWrites.length > 0 ? { writes: { tuple_keys: filteredWrites } } : {}),
+        ...(filteredDeletes.length > 0 ? { deletes: { tuple_keys: filteredDeletes } } : {}),
+        ...(this.modelId ? { authorization_model_id: this.modelId } : {}),
+      });
+    }
   }
 
   async listObjects(user: string, relation: FgaRelation, type: FgaObjectType): Promise<string[]> {
-    const res = await this.post<{ objects?: string[] }>(`/stores/${this.storeId}/list-objects`, {
+    const storeId = await this.ensureStoreId();
+    const res = await this.post<{ objects?: string[] }>(`/stores/${storeId}/list-objects`, {
       user,
       relation,
       type,
@@ -453,8 +680,9 @@ export class HttpOpenFgaClient implements OpenFgaClient {
   }
 
   async listDirectUsers(object: string, relations?: FgaRelation[]): Promise<FgaTupleKey[]> {
+    const storeId = await this.ensureStoreId();
     const res = await this.post<{ tuples?: Array<{ key: FgaTupleKey }> }>(
-      `/stores/${this.storeId}/read`,
+      `/stores/${storeId}/read`,
       { tuple_key: { object } }
     );
     const relSet = relations ? new Set(relations) : null;
@@ -470,12 +698,11 @@ export function getAuthoringOpenFgaClient(): OpenFgaClient {
   const g = globalThis as Record<symbol, OpenFgaClient | undefined>;
   if (g[SHARED_FGA_SYMBOL]) return g[SHARED_FGA_SYMBOL]!;
   const apiUrl = process.env.OPENFGA_API_URL?.trim();
-  const storeId = process.env.OPENFGA_STORE_ID?.trim();
+  const storeId = process.env.OPENFGA_STORE_ID?.trim() || undefined;
   const modelId = process.env.OPENFGA_MODEL_ID?.trim() || undefined;
-  const client: OpenFgaClient =
-    apiUrl && storeId
-      ? new HttpOpenFgaClient({ apiUrl, storeId, modelId })
-      : new InMemoryOpenFgaClient();
+  const client: OpenFgaClient = apiUrl
+    ? new HttpOpenFgaClient({ apiUrl, storeId, modelId })
+    : new InMemoryOpenFgaClient();
   g[SHARED_FGA_SYMBOL] = client;
   return client;
 }

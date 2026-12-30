@@ -1831,6 +1831,90 @@ public class AuthoringWorkspaceTests {
 					}
 				}
 				conn.rollback();
+
+				// ── V55 Anonymous & Auth-Gated Shared Bundle Reads + Share Link Acceptance ──
+				String v55PublicToken = "tok_v55_public_thread_0001";
+				String v55EditorToken = "tok_v55_editor_thread_0002";
+				enterAuthoringAppTx(conn, tokenA);
+				try (PreparedStatement ps = conn.prepareStatement("DELETE FROM spellsource.authoring_thread_members WHERE thread_id = ?")) {
+					ps.setObject(1, threadId);
+					ps.executeUpdate();
+				}
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, thread_id, title, role, requires_auth, created_by_sub)
+						VALUES (?, 'THREAD', ?, ?, 'Shared Clockwork Workshop', 'VIEWER', false, 'user-a-uuid-0001'),
+						       (?, 'THREAD', ?, ?, 'Collaborative Clockwork Workshop', 'EDITOR', true, 'user-a-uuid-0001')
+						""")) {
+					ps.setString(1, v55PublicToken);
+					ps.setObject(2, projectAId);
+					ps.setObject(3, threadId);
+					ps.setString(4, v55EditorToken);
+					ps.setObject(5, projectAId);
+					ps.setObject(6, threadId);
+					assertEquals(2, ps.executeUpdate());
+				}
+				conn.commit();
+
+				// Anonymous (incognito) visitor reads public VIEWER bundle (messages + project cards),
+				// is rejected if passing mismatched thread2Id, and gets requiresSignIn=true (with null project & 0 messages) on EDITOR link
+				enterAuthoringAppTx(conn, "");
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.get_shared_authoring_bundle(?, ?)::text")) {
+					ps.setString(1, v55PublicToken);
+					ps.setObject(2, threadId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						String bundleJson = rs.getString(1);
+						assertNotNull(bundleJson, "Anonymous viewer must resolve active public share bundle");
+						assertTrue(bundleJson.contains("Shared Clockwork Workshop"));
+						assertTrue(bundleJson.contains("Owner thread 1 msg"), "Bundle must include shared thread messages");
+						assertFalse(bundleJson.contains("Owner secret thread 2 msg"), "Bundle must NEVER leak sibling thread messages");
+						assertTrue(bundleJson.contains("\"requiresSignIn\": false") || bundleJson.contains("\"requiresSignIn\":false"));
+					}
+
+					ps.setString(1, v55PublicToken);
+					ps.setObject(2, thread2Id);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertNull(rs.getString(1), "Mismatched thread_id must return NULL");
+					}
+
+					ps.setString(1, v55EditorToken);
+					ps.setObject(2, threadId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						String gatedJson = rs.getString(1);
+						assertNotNull(gatedJson);
+						assertTrue(gatedJson.contains("Collaborative Clockwork Workshop"));
+						assertTrue(gatedJson.contains("\"requiresSignIn\": true") || gatedJson.contains("\"requiresSignIn\":true"));
+						assertFalse(gatedJson.contains("Owner thread 1 msg"), "Auth-gated EDITOR link must withhold messages from anonymous caller");
+					}
+				}
+				conn.rollback();
+
+				// Signed-in User B accepts EDITOR share link via SECURITY DEFINER claim_authoring_share_link_membership RPC
+				enterAuthoringAppTx(conn, tokenB);
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.claim_authoring_share_link_membership(?)::text")) {
+					ps.setString(1, v55EditorToken);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						String acceptedJson = rs.getString(1);
+						assertTrue(acceptedJson.contains("\"role\": \"EDITOR\"") || acceptedJson.contains("\"role\":\"EDITOR\""));
+					}
+				}
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.get_authoring_thread_participants(?)::text")) {
+					ps.setObject(1, threadId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						String participantsJson = rs.getString(1);
+						assertNotNull(participantsJson);
+						assertTrue(participantsJson.contains("user-a-uuid-0001"));
+						assertTrue(participantsJson.contains("user-b-uuid-0002"));
+					}
+				}
+				conn.commit();
 			}
 		}
 	}

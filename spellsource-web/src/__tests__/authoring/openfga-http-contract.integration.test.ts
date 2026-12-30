@@ -49,6 +49,30 @@ async function startMockOpenFgaServer(options?: { failNext?: boolean }) {
       return;
     }
 
+    if (req.method === "GET" && url === "/stores") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ stores: [] }));
+      return;
+    }
+
+    if (req.method === "POST" && url === "/stores") {
+      res.writeHead(201, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: "01JAUTOBOOTSTRAPSTORE00001", name: body.name }));
+      return;
+    }
+
+    if (req.method === "GET" && url.includes("/authorization-models")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ authorization_models: [] }));
+      return;
+    }
+
+    if (req.method === "POST" && url.endsWith("/authorization-models")) {
+      res.writeHead(201, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ authorization_model_id: "01JAUTOBOOTSTRAPMODEL00001" }));
+      return;
+    }
+
     if (req.method === "POST" && url.endsWith("/write")) {
       const writes = ((body.writes as { tuple_keys?: FgaTupleKey[] } | undefined)?.tuple_keys) ?? [];
       const deletes = ((body.deletes as { tuple_keys?: FgaTupleKey[] } | undefined)?.tuple_keys) ?? [];
@@ -228,6 +252,27 @@ describe("HttpOpenFgaClient HTTP wire contract and AUTHORING_FGA_DSL parity", ()
       await expect(
         httpClient.check({ user: owner, relation: "can_view", object: thread1 }),
       ).rejects.toThrow(/OpenFGA \/stores\/.*\/check failed \(503\)/);
+
+      // Auto-bootstrap mode (OPENFGA_API_URL set without pre-existing storeId/modelId)
+      const autoClient = new HttpOpenFgaClient({ apiUrl: srv.baseUrl });
+      await autoClient.writeTuples([
+        { user: fgaUser("owner-auto"), relation: "owner", object: fgaProject("proj-auto") },
+      ]);
+      expect(
+        await autoClient.check({
+          user: fgaUser("owner-auto"),
+          relation: "can_manage_sharing",
+          object: fgaProject("proj-auto"),
+        })
+      ).toBe(true);
+      expect(
+        srv.requests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.url === "/stores/01JAUTOBOOTSTRAPSTORE00001/authorization-models" &&
+            r.body.schema_version === "1.1"
+        )
+      ).toBe(true);
     } finally {
       await srv.close();
     }

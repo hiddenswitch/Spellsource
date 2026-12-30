@@ -207,6 +207,7 @@ export type AuthoringShareLink = {
   createdBySub: Scalars['ID']['output'];
   expiresAt?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
+  participants: Array<AuthoringParticipant>;
   projectId: Scalars['ID']['output'];
   requiresAuth: Scalars['Boolean']['output'];
   role: Scalars['String']['output'];
@@ -239,6 +240,14 @@ export type AuthoringSharedWithMeItem = {
   scope: Scalars['String']['output'];
   threadId?: Maybe<Scalars['ID']['output']>;
   title: Scalars['String']['output'];
+};
+
+export type AuthoringSharedWorkspace = {
+  __typename?: 'AuthoringSharedWorkspace';
+  link: AuthoringShareLink;
+  participants: Array<AuthoringParticipant>;
+  projectJson?: Maybe<Scalars['String']['output']>;
+  requiresSignIn: Scalars['Boolean']['output'];
 };
 
 export type AuthoringThreadEvent = {
@@ -2933,6 +2942,7 @@ export type Query = Node & {
   authoringAllShares: AuthoringManagedShares;
   authoringConversation: AuthoringConversationState;
   authoringFollowUps: AuthoringFollowUpQueue;
+  authoringSharedWorkspace?: Maybe<AuthoringSharedWorkspace>;
   authoringThreadSharing: AuthoringShareSummary;
   backendVersion: Scalars['String']['output'];
   canSeeDeck?: Maybe<Scalars['Boolean']['output']>;
@@ -3166,6 +3176,13 @@ export type QueryAuthoringConversationArgs = {
 /** ─── Query ──────────────────────────────────────────────────── */
 export type QueryAuthoringFollowUpsArgs = {
   threadId: Scalars['ID']['input'];
+};
+
+
+/** ─── Query ──────────────────────────────────────────────────── */
+export type QueryAuthoringSharedWorkspaceArgs = {
+  shareToken: Scalars['String']['input'];
+  threadId?: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -4462,6 +4479,7 @@ export type ResolversTypes = {
   AuthoringShareLink: ResolverTypeWrapper<Partial<AuthoringShareLink>>;
   AuthoringShareSummary: ResolverTypeWrapper<Partial<AuthoringShareSummary>>;
   AuthoringSharedWithMeItem: ResolverTypeWrapper<Partial<AuthoringSharedWithMeItem>>;
+  AuthoringSharedWorkspace: ResolverTypeWrapper<Partial<AuthoringSharedWorkspace>>;
   AuthoringThreadEvent: ResolverTypeWrapper<Partial<AuthoringThreadEvent>>;
   BigInt: ResolverTypeWrapper<Partial<Scalars['BigInt']['output']>>;
   BigIntFilter: ResolverTypeWrapper<Partial<BigIntFilter>>;
@@ -4698,6 +4716,7 @@ export type ResolversParentTypes = {
   AuthoringShareLink: Partial<AuthoringShareLink>;
   AuthoringShareSummary: Partial<AuthoringShareSummary>;
   AuthoringSharedWithMeItem: Partial<AuthoringSharedWithMeItem>;
+  AuthoringSharedWorkspace: Partial<AuthoringSharedWorkspace>;
   AuthoringThreadEvent: Partial<AuthoringThreadEvent>;
   BigInt: Partial<Scalars['BigInt']['output']>;
   BigIntFilter: Partial<BigIntFilter>;
@@ -5013,6 +5032,7 @@ export type AuthoringShareLinkResolvers<ContextType = any, ParentType extends Re
   createdBySub?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   expiresAt?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  participants?: Resolver<Array<ResolversTypes['AuthoringParticipant']>, ParentType, ContextType>;
   projectId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   requiresAuth?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   role?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
@@ -5043,6 +5063,13 @@ export type AuthoringSharedWithMeItemResolvers<ContextType = any, ParentType ext
   scope?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   threadId?: Resolver<Maybe<ResolversTypes['ID']>, ParentType, ContextType>;
   title?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type AuthoringSharedWorkspaceResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringSharedWorkspace'] = ResolversParentTypes['AuthoringSharedWorkspace']> = {
+  link?: Resolver<ResolversTypes['AuthoringShareLink'], ParentType, ContextType>;
+  participants?: Resolver<Array<ResolversTypes['AuthoringParticipant']>, ParentType, ContextType>;
+  projectJson?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  requiresSignIn?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
 };
 
 export type AuthoringThreadEventResolvers<ContextType = any, ParentType extends ResolversParentTypes['AuthoringThreadEvent'] = ResolversParentTypes['AuthoringThreadEvent']> = {
@@ -5747,6 +5774,7 @@ export type QueryResolvers<ContextType = any, ParentType extends ResolversParent
   authoringAllShares?: Resolver<ResolversTypes['AuthoringManagedShares'], ParentType, ContextType>;
   authoringConversation?: Resolver<ResolversTypes['AuthoringConversationState'], ParentType, ContextType, RequireFields<QueryAuthoringConversationArgs, 'threadId'>>;
   authoringFollowUps?: Resolver<ResolversTypes['AuthoringFollowUpQueue'], ParentType, ContextType, RequireFields<QueryAuthoringFollowUpsArgs, 'threadId'>>;
+  authoringSharedWorkspace?: Resolver<Maybe<ResolversTypes['AuthoringSharedWorkspace']>, ParentType, ContextType, RequireFields<QueryAuthoringSharedWorkspaceArgs, 'shareToken'>>;
   authoringThreadSharing?: Resolver<ResolversTypes['AuthoringShareSummary'], ParentType, ContextType, RequireFields<QueryAuthoringThreadSharingArgs, 'threadId'>>;
   backendVersion?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   canSeeDeck?: Resolver<Maybe<ResolversTypes['Boolean']>, ParentType, ContextType, Partial<QueryCanSeeDeckArgs>>;
@@ -6004,6 +6032,7 @@ export type Resolvers<ContextType = any> = {
   AuthoringShareLink?: AuthoringShareLinkResolvers<ContextType>;
   AuthoringShareSummary?: AuthoringShareSummaryResolvers<ContextType>;
   AuthoringSharedWithMeItem?: AuthoringSharedWithMeItemResolvers<ContextType>;
+  AuthoringSharedWorkspace?: AuthoringSharedWorkspaceResolvers<ContextType>;
   AuthoringThreadEvent?: AuthoringThreadEventResolvers<ContextType>;
   BigInt?: GraphQLScalarType;
   Card?: CardResolvers<ContextType>;

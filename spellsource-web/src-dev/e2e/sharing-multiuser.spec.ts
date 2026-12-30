@@ -820,4 +820,125 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       }
     }
   });
+
+  test("End-to-end multi-process & multi-replica incognito View-Only share flow: Share -> /share/[token] SSR -> Open Conversation in unmocked incognito -> Starter prompt -> Revoke", async ({
+    browser,
+  }) => {
+    const projectId = "a11ce000-1111-4111-8111-000000000001";
+    const threadId = "b0b00000-2222-4222-8222-000000000002";
+    const title = "Incognito Shared Pixel Deck";
+    const initialMessages = [
+      {
+        id: "incog-1",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "user",
+        partsJson: [{ type: "text", text: "Design a 3-mana Clockwork Owl with Battlecry: Draw a spell." }],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 20_000).toISOString(),
+      },
+      {
+        id: "incog-2",
+        threadId,
+        projectId,
+        authorSub: USERS.alice.sub,
+        role: "assistant",
+        partsJson: [
+          {
+            type: "text",
+            text: "Clockwork Owl (3 mana 2/3) is ready with crisp 1x brass plumage pixel art.",
+          },
+        ],
+        status: "COMPLETE",
+        createdAt: new Date(Date.now() - 10_000).toISOString(),
+      },
+    ];
+
+    await backendPost("/__test/reset", { projectId, threadId, title, initialMessages });
+
+    const contexts: BrowserContext[] = [];
+    try {
+      // 1. Alice (signed-in owner) opens the thread and clicks Share -> Create share link (Anyone can view)
+      const alice = await openUserBrowser(browser, USERS.alice, { projectId, threadId, title });
+      contexts.push(alice.context);
+      await expect(
+        alice.page.getByText("Clockwork Owl (3 mana 2/3) is ready with crisp 1x brass plumage pixel art."),
+      ).toBeVisible({ timeout: 25_000 });
+
+      await alice.page.getByRole("button", { name: /^Share$/i }).click();
+      await alice.page.getByRole("button", { name: /^Create share link$/i }).click();
+      await expect(alice.page.getByText("Anyone with the link can view")).toBeVisible({ timeout: 15_000 });
+
+      const shareInput = alice.page.getByLabel("Conversation share link");
+      await expect(shareInput).toBeVisible({ timeout: 10_000 });
+      const shareUrl = await shareInput.inputValue();
+      expect(shareUrl).toMatch(/\/share\/[A-Za-z0-9_-]{16,}$/);
+      const sharePath = new URL(shareUrl).pathname;
+
+      // 2. Open a 100% unmocked, zero-cookie incognito BrowserContext (NO page.route mocks!)
+      //    Visiting /share/<token> hits the separate Next.js web process (port 3205) which MUST
+      //    resolve the link over GraphQL across replicas (port 3206) instead of local RAM.
+      const incognitoCtx = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+      contexts.push(incognitoCtx);
+      const incognitoPage = await incognitoCtx.newPage();
+
+      const landingResp = await incognitoPage.goto(sharePath);
+      expect(landingResp?.status()).toBe(200);
+      await expect(incognitoPage.getByText(/Share link unavailable/i)).toHaveCount(0);
+      await expect(incognitoPage.getByRole("heading", { name: title })).toBeVisible({ timeout: 15_000 });
+      await expect(incognitoPage.getByText(/Shared Conversation · View Only/i)).toBeVisible();
+      await expect(incognitoPage.getByTestId("share-starter-play")).toBeVisible();
+      await expect(incognitoPage.getByTestId("share-starter-edit")).toBeVisible();
+      await expect(incognitoPage.getByTestId("share-starter-expand")).toBeVisible();
+
+      // 3. Incognito visitor clicks "Open Conversation" -> lands on /authoring/<projectId>?threadId=<threadId>&shareToken=<token>
+      //    MUST load the full shared conversation in read-only mode (NO "Sign in is required" / "Access Restricted"!)
+      await incognitoPage.getByRole("link", { name: /Open Conversation/i }).click();
+      await expect(incognitoPage).toHaveURL(/\/authoring\/a11ce000-1111-4111-8111-000000000001\?.*shareToken=/);
+      await expect(incognitoPage.getByTestId("authoring-project-access-denied")).toHaveCount(0);
+      await expect(
+        incognitoPage.getByText("Clockwork Owl (3 mana 2/3) is ready with crisp 1x brass plumage pixel art."),
+      ).toBeVisible({ timeout: 25_000 });
+      await expect(incognitoPage.getByTestId("viewer-readonly-bar")).toBeVisible({ timeout: 15_000 });
+      await expect(incognitoPage.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+
+      // 4. Incognito visitor goes back to /share/<token> and clicks a starter prompt card -> pre-fills /authoring composer!
+      await incognitoPage.goto(sharePath);
+      await incognitoPage.getByTestId("share-starter-play").click();
+      await expect(incognitoPage).toHaveURL(/\/authoring\?fromShare=.*starter=/);
+      await expect(incognitoPage.getByLabel("Message Spellsource")).toHaveValue(
+        /Start a playable match with the cards from "Incognito Shared Pixel Deck"\./,
+      );
+
+      // 5. Alice revokes the share link -> incognito refresh of /share/<token> AND shared conversation immediately lose access!
+      await alice.page.getByRole("button", { name: /^Revoke share link$/i }).click();
+      await expect(alice.page.getByText("Private conversation")).toBeVisible({ timeout: 15_000 });
+
+      const revokedResp = await incognitoPage.goto(sharePath);
+      expect(revokedResp?.status()).toBe(404);
+      await expect(incognitoPage.getByText(/Share link unavailable/i)).toBeVisible({ timeout: 15_000 });
+
+      // 6. Alice creates an EDITOR ("Signed-in can edit") link -> Incognito sees /share/<editorToken> landing
+      //    header ("Can Edit" / "Join & Edit"), and clicking "Join & Edit" prompts sign-in without leaking messages!
+      await alice.page.getByLabel("Link access level").selectOption("EDITOR");
+      await alice.page.getByRole("button", { name: /^Create share link$/i }).click();
+      await expect(alice.page.getByText("Signed-in users with link can edit")).toBeVisible({ timeout: 15_000 });
+      const editorShareUrl = await alice.page.getByLabel("Conversation share link").inputValue();
+      const editorSharePath = new URL(editorShareUrl).pathname;
+
+      const editorLandingResp = await incognitoPage.goto(editorSharePath);
+      expect(editorLandingResp?.status()).toBe(200);
+      await expect(incognitoPage.getByText(/Shared Conversation · Can Edit/i)).toBeVisible();
+      await incognitoPage.getByRole("link", { name: /Join & Edit/i }).click();
+      await expect(incognitoPage.getByTestId("authoring-share-signin-required")).toBeVisible({ timeout: 15_000 });
+      await expect(
+        incognitoPage.getByText("Clockwork Owl (3 mana 2/3) is ready with crisp 1x brass plumage pixel art."),
+      ).toHaveCount(0);
+    } finally {
+      for (const ctx of contexts) {
+        await ctx.close();
+      }
+    }
+  });
 });
