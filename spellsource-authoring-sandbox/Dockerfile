@@ -2,7 +2,7 @@
 # Runs non-root (uid 1000) under zero-egress SandboxTemplate/spellsource-authoring-sandbox-workspace.
 ARG UNITY_RENDERER_IMAGE=ghcr.io/hiddenswitch/spellsource/hand-renderer:latest
 # Pin the save API's compiler, native VM and editable studies together. No web server runs in the sandbox.
-ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:ebf33ce-1798594590@sha256:57586ba42087642662cfc03311416eac9c9371aa1b835d6e94e138e80d796014
+ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:44a2f48-1798673685@sha256:115ea89da8efdbcdd1fd733e5f6b8f8d0b6456246e5546f5d824f32a70504d23
 FROM eclipse-temurin:25-jdk-noble AS jdk
 FROM ${UNITY_RENDERER_IMAGE} AS unity_renderer
 
