@@ -142,3 +142,19 @@ test("the proposed card shares the cast viewer and mounts its hand renderer only
   await act(async () => tab("Animation").click());
   expect(host.querySelector("img")?.getAttribute("src")).toBe(url);
 });
+
+test("chat captions travel with the selected file and download instructions never replace its title", async () => {
+  await render("## Mint Thorn\n\n![Mint Thorn in flight](/workspace/artifacts/flight.webp)\n\n" +
+    "[Open the animated WebP directly](/workspace/artifacts/flight.webp)\n\n" +
+    "**Unity filmstrip**\n\n![Launch and impact](/workspace/artifacts/filmstrip.png)\n\n" +
+    "**Compact cels · 4× zoom**  \n![Three poses](/workspace/artifacts/cels.png)\n\n**Keep this private.**");
+  expect(host.querySelector("h2")?.textContent).toBe("Mint Thorn");
+  expect(host.querySelector('[aria-label="Inspect Mint Thorn in flight"]')).toBeTruthy();
+  expect(host.querySelector('button[title="Unity filmstrip"]')).toBeTruthy();
+  const cels = host.querySelector<HTMLButtonElement>('button[title="Compact cels · 4× zoom"]')!;
+  expect(cels).toBeTruthy();
+  expect(host.querySelectorAll(".conversation-markdown strong")).toHaveLength(1);
+  expect(host.querySelector(".conversation-markdown strong")?.textContent).toBe("Keep this private.");
+  await act(async () => cels.click());
+  expect(host.querySelector('[aria-label="Inspect Compact cels · 4× zoom"]')).toBeTruthy();
+});

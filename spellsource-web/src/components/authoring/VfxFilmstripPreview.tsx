@@ -27,7 +27,7 @@ const row: React.CSSProperties = {display: "flex", alignItems: "center", flexWra
 export function VfxFilmstripPreview({title, preview, fallbackSrc, onOpenWebgl, hierarchyJson, spellCardId, cardSrc, card, status}: {
   cardSrc?: string | null;
   card?: React.ReactNode;
-  status?: string;
+  status?: React.ReactNode;
   title: string;
   preview: VfxPreviewPayload;
   fallbackSrc?: string | null;

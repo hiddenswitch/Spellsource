@@ -4,6 +4,7 @@ export interface StudyFile {
   name: string;
   label: string;
   tab?: string;
+  caption?: string;
 }
 
 export function studyLabel(file: StudyFile) {
@@ -19,6 +20,12 @@ export function studyLabel(file: StudyFile) {
   if (/cels/.test(name)) return "Cels";
   if (/preview|enlarged|zoom|compact|\d+x/.test(name)) return "Preview";
   return "Sprite";
+}
+
+export function studyTitle(file: StudyFile) {
+  if (file.caption) return file.caption;
+  if (/^(?:open|view|watch|download|play)\b/i.test(file.label)) return studyLabel(file);
+  return file.label || file.name;
 }
 
 export function studyOrder(file: StudyFile) {

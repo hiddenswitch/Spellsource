@@ -1962,6 +1962,23 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     }
   });
 
+  test("a restored proposal recognizes its exact effect on the saved card", async () => {
+    const hierarchy = JSON.stringify({root: {name: "Shard"}, inlineTextures: []});
+    const cardDesc = {name: "Shard", art: {particleHierarchyJson: hierarchy}};
+    const view = async (particleHierarchyJson: string) => {
+      await act(async () => root.render(
+        <CurrentCards.Provider value={{spell_shard: {cardKey: "spell_shard", cardDesc: {art: {particleHierarchyJson}}}}}>
+          <AuthoringMultimediaCard toolName="build_spell_vfx" toolCallId="prop" status={{type: "complete"}}
+            result={{kind: "data-effectProposal", cardKey: "spell_shard", cardDesc,
+              particleHierarchySpec: JSON.parse(hierarchy), vfxPreview: {animatedUrl: "/art/shard.webp"}}}/>
+        </CurrentCards.Provider>
+      ));
+      return container.querySelector('[data-testid="vfx-filmstrip-preview"] summary')?.textContent;
+    };
+    expect(await view(hierarchy)).toContain("Applied");
+    expect(await view("{}")).toContain("Proposed");
+  });
+
   test("AuthoringMultimediaCard renders VfxFilmstripPreview with Animated <-> Filmstrip toggle and quantitative metrics", async () => {
     await act(async () => {
       root.render(

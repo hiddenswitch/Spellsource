@@ -9,7 +9,7 @@ import {FiSkipForward} from "@react-icons/all-files/fi/FiSkipForward";
 import {FiSquare} from "@react-icons/all-files/fi/FiSquare";
 import {ArtworkInspector, type ArtZoom} from "./ArtworkInspector";
 import art from "./ArtworkReply.module.css";
-import {closeSequence, decodeStudy, filmstripLayout, frameAt, studyLabel, studyOrder, studyScale, type StudyFile, type StudySequence} from "./study-playback";
+import {closeSequence, decodeStudy, filmstripLayout, frameAt, studyLabel, studyOrder, studyScale, studyTitle, type StudyFile, type StudySequence} from "./study-playback";
 import styles from "./StudyPresentation.module.css";
 
 export type {StudyFile} from "./study-playback";
@@ -102,7 +102,7 @@ function StudyPlayer({file, title, toolbar, onPitch}: PlayerProps) {
   const error = nativeError || player.mode === "error";
   const nativeAnimation = player.mode === "native" && (studyLabel(file) === "Animation" || studyLabel(file) === "Fragments");
   const [reserved, reserve] = useState(0);
-  const label = title || file.label || file.name;
+  const label = title || studyTitle(file);
 
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -264,7 +264,7 @@ export function StudyPresentation({files, title, selected, onSelect, onPitch, ca
         const label = studyLabel(item);
         const duplicate = choices.some(x => x !== item && studyLabel(x) === label);
         const caption = duplicate ? item.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") : label;
-        return <button type="button" key={item.src} title={item.label || item.name} aria-pressed={!showCard && item.src === file.src}
+        return <button type="button" key={item.src} title={studyTitle(item)} aria-pressed={!showCard && item.src === file.src}
           data-testid={onSelect && item.src !== file.src && label !== "Card" ? "vfx-preview-toggle" : undefined}
           onClick={() => {setShowCard(false); (onSelect ?? select)(item.src);}}>{caption}</button>;
       })}

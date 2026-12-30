@@ -36,6 +36,20 @@ function onlyFiles(node: Node): boolean {
   return node.type === "break" || Boolean(node.children?.every(onlyFiles));
 }
 
+// Moving images into tabs can leave an empty section headed “Unity filmstrip”.
+// Keep short media captions with their files. Never move prose or the title of the reply.
+function mediaCaption(block?: Node) {
+  if (!block || !["paragraph", "heading"].includes(block.type)) return;
+  const content = block.children?.filter(child => child.type !== "break" &&
+    (child.type !== "text" || child.value?.trim()));
+  if (content?.length !== 1) return;
+  const item = content[0];
+  if (item.type !== "strong" && !(block.type === "heading" && item.type === "text")) return;
+  if (item.children?.some(child => child.type !== "text")) return;
+  const text = plainText(item).trim();
+  if (/^(?:(?:unity|animated|compact|native|sprite|finished|source|full|revised|original) +)*(?:filmstrip|cels|animation|sprite strip|sheet|close-ups)(?: *[·—-] *[0-9]+[x×](?: zoom)?)?:?$/i.test(text)) return text;
+}
+
 interface RenderedPart {
   before: string;
   after: string;
@@ -77,8 +91,17 @@ function renderPart(text: string, displayedImages: string[], present: boolean): 
     const count = files.length;
     transform(block);
     if (files.length > count) {
+      const alone = onlyFiles(block);
+      if (split >= 0 && files.length === count + 1) {
+        const caption = alone ? kept.length > split && mediaCaption(kept.at(-1)) : mediaCaption(block);
+        if (caption) {
+          files[count].caption = caption;
+          if (alone) kept.pop();
+          continue;
+        }
+      }
       if (split < 0) split = kept.length;
-      if (onlyFiles(block)) continue;
+      if (alone) continue;
     }
     if (block.type !== "paragraph" || block.children?.length) kept.push(block);
   }
@@ -115,7 +138,11 @@ const ConversationMarkdown = React.memo(function ConversationMarkdown({
     }
     const group = parts.map(part => ({key: part.key, ...renderPart(part.text, displayedImages, true)}));
     const current = group.find(part => part.key === partKey);
-    const all = new Map(group.flatMap(part => part.files).map(file => [file.src, file]));
+    const all = new Map<string, StudyFile>();
+    for (const file of group.flatMap(part => part.files)) {
+      const existing = all.get(file.src);
+      if (!existing || (!existing.label && file.label)) all.set(file.src, file);
+    }
     if (!current || !Array.from(all.values()).some(file => !file.name.endsWith(".zip"))) {
       return renderPart(text, displayedImages, false);
     }

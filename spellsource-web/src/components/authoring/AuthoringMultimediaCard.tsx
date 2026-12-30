@@ -12,7 +12,7 @@ import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
 import {toolActivity} from "../../lib/authoring-activity";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {ArtworkResults, type ArtworkReplyItem} from "./ArtworkReply";
-import DeckReplies, {CardResults, type ReplyDeck} from "./DeckReply";
+import DeckReplies, {CardResults, CurrentCards, type ReplyDeck} from "./DeckReply";
 import BespritedArtwork, {
   BespritedArtifactCard,
   ReopenArtwork,
@@ -324,6 +324,15 @@ export function extractBatchableArtReplyItems(
   return null;
 }
 
+function EffectProposalStatus({toolCallId, cardKey, hierarchy}: {
+  toolCallId?: string; cardKey?: string; hierarchy?: string;
+}) {
+  const artReview = useArtReview();
+  const cards = React.useContext(CurrentCards);
+  const matches = cardKey && hierarchy && cards[cardKey]?.cardDesc?.art?.particleHierarchyJson === hierarchy;
+  return matches || (toolCallId && artReview?.saved === toolCallId) ? "Applied" : "Proposed";
+}
+
 const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
   toolName,
   toolCallId,
@@ -341,7 +350,6 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
   onLiveSessionStarted,
   onArtGridReceived,
 }) => {
-  const artReview = useArtReview();
   const [jsonExpanded, setJsonExpanded] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
@@ -685,7 +693,9 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     ? <LargeCardPreview card={proposed.cardDesc as AuthoringCardDesc}/> : null;
   const review = {
     card: proposedCard,
-    status: proposed?.kind === "data-effectProposal" ? (toolCallId && artReview?.saved === toolCallId ? "Applied" : "Proposed") :
+    status: proposed?.kind === "data-effectProposal" ? <EffectProposalStatus
+      toolCallId={toolCallId} cardKey={typeof proposed.cardKey === "string" ? proposed.cardKey : undefined}
+      hierarchy={(proposed.cardDesc as AuthoringCardDesc | undefined)?.art?.particleHierarchyJson}/> :
       proposed?.kind === "data-webglCommand" && proposed.revisionId ? "Applied in this revision" : "Preview",
     cardSrc: cardRender && resolveMultimediaImageSrc(cardRender),
     hierarchyJson: vfxSpec && JSON.stringify(vfxSpec),
