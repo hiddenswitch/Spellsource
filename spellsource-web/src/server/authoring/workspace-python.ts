@@ -2,12 +2,16 @@ import { z } from "zod";
 import { readSpellsourceSkillFile } from "../mastra/skills-catalog";
 import { buildBoundedSubprocessPythonScript } from "./workspace-subprocess";
 
-const vfxStudy = z.enum(["jade-benediction", "sunstone-cleave", "glacier-chisel", "briarheart"]);
+const catalogueStudies = [
+  "chaos-bolts", "8th-heaven-formation", "soundwaves", "lightning-strike", "asteroid-impact",
+  "poison-dart", "coin-toss", "web-wrap", "healing-word", "winds-grace",
+] as const;
+const vfxStudy = z.enum(["jade-benediction", "sunstone-cleave", "glacier-chisel", "briarheart", ...catalogueStudies]);
 
 export const workspacePythonInput = z.object({
   code: z.string().min(1).max(32768),
   vfxStudy: vfxStudy.optional().describe(
-    "Optional layered cast starter. In code call study = write_vfx_study('/workspace/artifacts/vfx/my-new-folder') once. Returns the path to study.py. Run with sys.executable. See spellsource-art/references/layered-casts.md."
+    "Optional layered cast starter. Call study = write_vfx_study('/workspace/artifacts/vfx/my-new-folder') once. Run study with sys.executable. See spellsource-art/references/catalogue-casts.md for target-sized impacts, multi-missile spells, movement and splash.json."
   ),
   inspectPng: z.array(z.string().regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]{0,180}\.png$/)
     .refine(value => !value.includes("..") && !value.includes("//"), "Use a workspace artifact path."))
@@ -25,7 +29,10 @@ export function workspacePythonCode({code, vfxStudy: study}: z.infer<typeof work
     if (!ref) throw new Error("Missing spellsource-art example " + file);
     return ref.content;
   };
-  const files = {"study.py": source(study + ".py"), "layered_casts.py": source("layered_casts.py")};
+  const files: Record<string, string> = {"study.py": source(study + ".py"), "layered_casts.py": source("layered_casts.py")};
+  if (catalogueStudies.some(name => name === study)) {
+    for (const name of ["spell_study.py", "splash_review.py"]) files[name] = source(name);
+  }
   const script = `def write_vfx_study(directory):
     from pathlib import Path
     folder = Path(directory)

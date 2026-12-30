@@ -66,3 +66,66 @@ with TemporaryDirectory() as tmp:
   expect(workspacePythonInput.parse({code}).code).toBe(code);
   expect(run(code)).toEqual({exitCode: 0, output: "", truncated: false, timedOut: false});
 });
+
+const catalogue = [
+  ["8th-heaven-formation", "spell_8th_heaven_formation"],
+  ["chaos-bolts", "spell_chaos_bolts"],
+  ["soundwaves", "spell_soundwaves"],
+  ["asteroid-impact", "spell_asteroid_impact"],
+  ["lightning-strike", "spell_lightning_strike"],
+  ["poison-dart", "spell_poison_dart"],
+  ["coin-toss", "spell_coin_toss"],
+  ["web-wrap", "spell_web_wrap"],
+  ["winds-grace", "spell_wind_s_grace"],
+  ["healing-word", "spell_healing_word"],
+];
+
+test.each(catalogue)("the %s starter ships its art, plan and splash checks inside a bounded call", (vfxStudy, id) => {
+  const code = workspacePythonCode(workspacePythonInput.parse({vfxStudy, code: `
+from pathlib import Path
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as tmp:
+    script = write_vfx_study(Path(tmp) / "spell")
+    assert "${id}" in script.read_text()
+    assert sorted(f.name for f in script.parent.iterdir()) == ["layered_casts.py", "spell_study.py", "splash_review.py", "study.py"]
+    for f in script.parent.iterdir():
+        compile(f.read_text(), str(f), "exec")
+`}));
+  expect(code.length).toBeLessThan(32768 - 2048);
+  expect(run(code)).toEqual({exitCode: 0, output: "", truncated: false, timedOut: false});
+});
+
+test("a volley can span the lane but cannot hide an oversized hit, missed reset or pitch failure", () => {
+  const code = workspacePythonCode({vfxStudy: "chaos-bolts", code: `
+import runpy, tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as tmp:
+    folder = write_vfx_study(Path(tmp) / "bolts").parent
+    check = runpy.run_path(str(folder / "splash_review.py"))["assess_splash"]
+cues = [dict(kind="Flight", ms=start, ticks=7, delivered=True) for start in (83,250)]
+cues.append(dict(kind="Contact", ms=833, delivered=True))
+m = dict(cues=cues, target="Cat", actorSizePx=32, contacts=1, minHeadPixels=22, clippedFrames=0,
+         afterEndOccupiedPixels=0, effectToActorSizeRatio=2.7, warnings=["oversized_effect"])
+def frame(ms, span, opaque=0):
+    return dict(ms=ms, effectToActorSizeRatio=span, phase="flight" if ms<833 else "impact",
+                opaqueActorPct=opaque, targetOffsetPx=[0,0])
+frames=[frame(417,2.7),frame(833,1.1,31),frame(1000,.7,14),frame(1500,0)]
+lint=dict(issues=[dict(node="Unity",kind="footprint",message="oversized_effect. Check bounds")])
+def result():
+    return check(dict(metrics=m, frames=frames),lint)
+assert result()["ok"] and result()["impactToActor"]==1.1 and result()["peakDuringVolley"]
+assert result()["unityWarnings"]==["oversized_effect"]
+for key,value in (("effectToActorSizeRatio",1.8),("opaqueActorPct",39),("targetOffsetPx",[1,0])):
+    step=frames[-1] if key=="targetOffsetPx" else frames[2]
+    old=step[key]
+    step[key]=value
+    assert not result()["ok"]
+    step[key]=old
+cues[1]["delivered"]=False
+assert not result()["ok"]
+cues[1]["delivered"]=True
+lint["issues"].append(dict(node="Head",kind="pitch",message="wrong pitch"))
+assert result()["issues"]==["wrong pitch"]
+`});
+  expect(run(code)).toEqual({exitCode: 0, output: "", truncated: false, timedOut: false});
+});

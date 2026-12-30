@@ -2,6 +2,8 @@
 
 Start with a verb. A blessing **lifts**, a scythe **cuts**, ice **splits**, a seed **unfurls**. Tell the designer what they will see. Own the files, composition and verification yourself.
 
+For arbitrary enemy sizes, multiple missiles or reactions, start from [the ten catalogue spells](catalogue-casts.md). Fit the splash using both dimensions of every target at runtime. Use the six-drawing examples to replace a two-size impact when its coverage varies too much. Measure the final burst separately from the spread between moving heads.
+
 ## Four editable studies
 
 Pick the gesture closest to the brief. Change the silhouette, flight or breakup before treating a study as an original spell. All four have a hand cue, an animated head, independently moving Shuriken trails, a one-contact Luau flight and a layered hit. The same hierarchy selects smaller drawings for tiny recipients.

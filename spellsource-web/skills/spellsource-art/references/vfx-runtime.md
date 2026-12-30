@@ -98,9 +98,15 @@ spellsource-vfx build --name chip --category IMPACT --clip fragment=chips.png --
 spellsource-vfx lint chip.json --max-ink chips=8x8
 ```
 
+### Judge the splash independently
+
+Choose a drawing for each recipient using both `width_px` and `height_px`. Inspect the torso, face and weapon at the contact tick, then two ticks later. Read [the catalogue studies](catalogue-casts.md) for six separately drawn sizes, multi-missile flight timing, reaction impulses and the [splash check](splash_review.py). The maximum bounding box of a whole volley can be much wider than any individual hit.
+
 ### Present a cast
 
 A project spell needs one reviewed effect. Use `build_spell_vfx` on the card. The Workshop automatically displays the current render and offers the filmstrip. Avoid duplicating it with links. After approval the project revision holds the playable `art.particleHierarchyJson`, including inline textures and scripts. Never assign the preview image as spell art.
+
+For comparison tabs, give each copy a distinct filename such as `Chaos-bolts.webp`. Only use letters, numbers, periods, underscores and hyphens. A space or `%20` can cause a missing tab.
 
 For a standalone study only, use ordinary Markdown links together in one reply. For example, `[Animation](/workspace/artifacts/vfx/recall/review/effect-preview.webp) · [Filmstrip](/workspace/artifacts/vfx/recall/review/effect-filmstrip.png)`. Substitute actual paths. Add a source ZIP only on request. Chat groups these files into one player. A single row named `*-strip.png` with 8×8 cels plays at 12 FPS. Use an animated WebP, GIF or APNG for other timings.
 

@@ -231,9 +231,9 @@ def motion(x1, y1, x2, y2, large, medium, *, charge=False, recoil=True):
 """
 
 
-def play(title, seed, head, cast, missile, hit, extras, plan):
+def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_preview", assess=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--card", default="spell_preview")
+    parser.add_argument("--card", default=card)
     parser.add_argument("--target", default="Dreadnaught")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
@@ -327,7 +327,14 @@ def play(title, seed, head, cast, missile, hit, extras, plan):
         raise SystemExit(result.stdout or "Check spellsource-vfx diagnostics")
     lint = json.loads(result.stdout)
     Path("lint.json").write_text(json.dumps(lint, indent=2))
-    if not lint["ok"]:
+    if assess and metrics:
+        capture = json.loads(Path(shot["metricsPath"]).read_text())
+        result = assess(capture, lint)
+        Path("splash.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result))
+        if not result["ok"]:
+            raise SystemExit("Review splash.json and lint.json")
+    elif not lint["ok"]:
         raise SystemExit(json.dumps(lint["issues"]))
     print(
         json.dumps(
