@@ -7,7 +7,7 @@ Choose the canvas for the subject and describe the intended painted dimensions s
 
 | In-Game Size / Role | Bucket (`width` × `height`) | Native Grid | Typical Subject Size | Examples |
 | --- | --- | --- | --- | --- |
-| One particle, glint, mote, chip, petal | **`128x128`** | `16×16` px | `1–8px` per axis in an `8×8` cell | [`particleSize: 8` with a small guide](vfx-runtime.md#tiny-fragments-and-krea-2) |
+| One distinctive particle key pose | **`128x128`** | `16×16` px | 4–8 px on the longest side in an `8×8` cell | [Guided shard or glint](vfx-runtime.md#tiny-fragments-and-krea-2). Hand-place 1–3 px accents and decay cels. |
 | Tiny minion, token, critter, small item/prop | **`192x192`** | `24×24` px | ~`15–20px` | Floating Eye (`15×15`), wisp, dagger, gem |
 | Small / compact minion (1–3 mana characters) | **`352x352`** | `44×44` px | ~`24–40px` | Bogling (`22×23`), Cat (`21×32`), Dryad (`28×40`) |
 | Standard / medium-large minion or hero *(default)* | **`544x544`** | `68×68` px | ~`44–64px` | Dreadnaught (`43×59`), Tank Demon (`54×75`), heroes |

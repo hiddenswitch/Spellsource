@@ -14,7 +14,8 @@ import {
   sandboxOwnerHash,
 } from "../../server/authoring/k8s-sandbox-client";
 import { AuthoringQuotaManager } from "../../server/authoring/quotas";
-import { createAuthoringAgentTools } from "../../server/authoring/tools";
+import { runComfyDescription } from "../../server/authoring/comfy-tools";
+import { AUTHORING_SYSTEM_PROMPT, createAuthoringAgentTools } from "../../server/authoring/tools";
 import {
   buildAuthoringRequestContext,
   buildSpellsourceKubernetesSandbox,
@@ -92,6 +93,11 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     });
     expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
     expect(JSON.stringify(bindings)).toContain("spall-01.png");
+    for (const guidance of [JSON.stringify(art), JSON.stringify(bindings), AUTHORING_SYSTEM_PROMPT, runComfyDescription]) {
+      expect(guidance).toContain("4–8 px");
+      expect(guidance).toContain("1–3 px");
+      expect(guidance).toMatch(/decay cels/i);
+    }
     for (const [file, example] of [
       ["caption-guide.md", "128x128"],
       ["comfyui-recipes.md", "krea2-sprites-s8-vl-mix-final.safetensors"],

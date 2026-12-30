@@ -53,6 +53,12 @@ Use `build_spell_vfx` with `previewOnly: true`. Choose a complete `referenceShee
 
 ### Tiny fragments and Krea 2
 
+Choose by the **longest painted side of the finished pose**. These are defaults for drawing, independent of guide size, cell padding and screen zoom.
+
+- **4–8 px motifs**. Prefer guided Krea 2 for a distinctive first pose. Give a shard two planes or a petal a hooked tip. Compare the batch at 1× and pick one silhouette that still reads in motion.
+- **1–3 px accents**. Hand-place the pixels in `run_workspace_python` or Aseprite. For a two-pixel spark, put a cool pixel behind a bright tip. Skip generation unless the user wants a generator study.
+- **Decay cels**. Draw these by hand even when Krea supplied the key pose. Keep the lit edge and pivot as the shape breaks up. Try a 6×6 shard → 3×3 chip → 1×1 glint in equal 8×8 cells. Keep pitch constant. A batch gives alternative key poses, so animating its entries in order will make the light and contour jump.
+
 Open [combat_fragments.aseprite](../assets/combat_fragments.aseprite). Its four three-cel tags are `sun_chip` (hot diagonal), `frost_spall` (cold facet), `mint_cross` (healing) and `ink_petal` (violet curl). Each holds a steady pivot inside an 8×8 cell. Maximum painted extents step through 5, 3 and 1 px. Choose a single tag for `fragment`. A pin, offset bevel and one dark edge often read better than a detailed miniature. Keep single-pixel features opaque and gutters fully transparent.
 
 **One new mark → 128×128 canvas → 8×8 cell.** Use `particleSize` with the Krea presets. The final s8 LoRA spends an 8×8 block on each native pixel. The full field is 16×16. An 8×8 silhouette leaves four native pixels of air on each side when centered. For a 5×5 glint set `particleSize: 5` on the **same** canvas. This number caps the painted width and height. The output cell stays 8×8, so its Shuriken width stays 0.16 at 50 PPU.
@@ -83,7 +89,7 @@ with Path("/workspace/artifacts/spall-01.png").open("xb") as f:
 ```
 
 3. Read the strip left to right against `particles`. Each panel shows the 16×16 field at 8×. Compare `inkPx`, lit pixels, color count and the small silhouette. Reject specks, halos and noisy ramps. Pick one clear glint. Use `status: "fit"` for a centered private 8×8 PNG. For `redraw`, open the full draft from `workspacePath` and redraw at 1× or revise the guide. For `empty`, change the guide, prompt or seed. The service issues no badge or clip for a rejected mark.
-4. For a motion test pass the selected `pngUrl` to `build_spell_vfx` in `clips: [{"role":"fragment","pngUrl":"<fit pngUrl>","columns":1,"rows":1}]` with `previewOnly: true`. For an editable version read the selected `workspacePath` with Pillow and save a new file under `/workspace/artifacts/`. Keep colored art white-tinted. Draw a shorter second cel and a final pin on the same pivot at 12 FPS. Pack three 8×8 cells left to right in `chips.png`. A batch contains alternatives, so choose the key pose before drawing its decay.
+4. For a motion test pass the selected `pngUrl` to `build_spell_vfx` in `clips: [{"role":"fragment","pngUrl":"<fit pngUrl>","columns":1,"rows":1}]` with `previewOnly: true`. For an editable version read the selected `workspacePath` with Pillow and save a new file under `/workspace/artifacts/`. Keep colored art white-tinted. Pack the key pose and two hand-drawn decay cels left to right in `chips.png` (three 8×8 cells at 12 FPS).
 
 ```sh
 spellsource-vfx build --name chip --category IMPACT --clip fragment=chips.png --grid 3x1 --frame-count 3 --out chip.json

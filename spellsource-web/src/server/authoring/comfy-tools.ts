@@ -79,7 +79,7 @@ export const inspectComfyInputSchema = z.object({
 });
 
 export const runComfyDescription =
-  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. For tiny VFX use krea2-pixel-ref with particleSize: 8 and a small PNG guide in images.ref0. Returns private particle cells, ink measurements and drafts. Activate spellsource-art first.";
+  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. For distinctive 4–8 px VFX motifs prefer krea2-pixel-ref with particleSize and a small PNG guide in images.ref0. Hand-place 1–3 px accents and decay cels. Returns private particle cells, ink measurements and drafts. Activate spellsource-art first.";
 export const runComfyInputSchema = z.object({
   preset: z.enum(workflowNames).optional().describe("Starter preset to run without supplying a full workflow graph (e.g. 'krea2-pixel', 'krea2-pixel-ref', 'ideogram-4.6', 'ideogram-4.6-edit', 'ideogram-4', 'flux3-pixel')."),
   prompt: z.string().trim().min(1).max(4000).optional().describe("Direct prompt text for preset mode: write per spellsource-art/references/caption-guide.md for sprites, or a bare minified JSON caption per spellsource-art/references/ideogram-4-prompting.md for ideogram-4.6 / ideogram-4.6-edit / ideogram-4."),

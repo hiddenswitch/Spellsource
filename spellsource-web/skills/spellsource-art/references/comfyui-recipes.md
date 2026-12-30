@@ -17,6 +17,8 @@ Use `run_comfy_workflow` in **preset mode** for standard generation, or pass a f
 
 ## One tiny particle
 
+Prefer guided Krea 2 for a distinctive 4–8 px key pose. Hand-place 1–3 px accents and draw the decay cels by hand. The service accepts limits from 1 to 8 for explicit generation studies.
+
 Set `particleSize: 8` on either Krea preset for a maximum 8×8 painted mark. This selects `krea2-sprites-s8-vl-mix-final.safetensors`, a 128×128 canvas, keyed border and a fixed 16×16 native grid. For a 5×5 mark set `particleSize: 5` and keep the same canvas. [Start with one small PNG guide](vfx-runtime.md#tiny-fragments-and-krea-2) in `images.ref0` using `krea2-pixel-ref`. This mode seeds the latent from the guide at denoise 0.32. Plain `krea2-pixel` uses text alone and can produce empty mattes. Omit `cardKey`, `outputs`, `workflow` and `lora`.
 
 The private `/api/art/generate` endpoint accepts the same `particleSize` with `positiveText` and optional `privateReference` upload URL. Particle requests return a job result with `particles` and only fitting `urls`. For `async: true` poll the returned status URL. The agent uses `run_comfy_workflow` for sandbox paths and an inline review strip.

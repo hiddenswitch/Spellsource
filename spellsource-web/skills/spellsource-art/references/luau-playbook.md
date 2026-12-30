@@ -17,7 +17,7 @@ run(["spellsource-vfx", "init", "ember-recall", "--out-dir", d,
 run([sys.executable, d / "study.py"], check=True)
 ```
 
-For one tiny custom mark, [make a 1× guide and run the art generator on 128×128](vfx-runtime.md#tiny-fragments-and-krea-2). Import the reviewed 8×8 cell into the painted cels. Keep the original pivot as the mark sheds pixels.
+For a distinctive 4–8 px motif, [guide Krea with a 1× PNG on a 128×128 canvas](vfx-runtime.md#tiny-fragments-and-krea-2). Import one reviewed 8×8 cell as the key pose. Hand-place 1–3 px accents and draw the decay cels by hand on the same pivot. Let Luau time the release and Shuriken move the pieces.
 
 In that same tool call set `inspectPng` to `["/workspace/artifacts/vfx/recall/cels.png", "/workspace/artifacts/vfx/recall/review/effect-filmstrip.png"]`. Read the actual pixels. The first image shows the painted and procedural cels at 1× and integer zoom. The second shows the Unity composition on actors. A subsequent call with `code: "pass"` can inspect two more PNGs, including crops or comparisons you wrote with Pillow. Keep whole-pixel scaling and use nearest-neighbor.
 
