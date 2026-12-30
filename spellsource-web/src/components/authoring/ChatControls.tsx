@@ -25,6 +25,7 @@ import share from "./sharing.module.css";
 const tools = [
   ["inspector", "Card preview"],
   ["script", "Card code"],
+  ["pixel_vfx", "Pixel art & VFX"],
   ["spreadsheet", "Spreadsheet"],
   ["play_webgl", "Playtest"],
   ["tests_revisions", "Tests & history"],

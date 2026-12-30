@@ -362,7 +362,12 @@ describe("Multi-client Apollo UI & Sharing Lifecycle Integration", () => {
       await act(async () => {
         root.render(<ChatTools onChoose={onChoose} />);
       });
-      expect(container.querySelector('button[aria-label="Open authoring tools"]')).not.toBeNull();
+      const menu = container.querySelector<HTMLButtonElement>('button[aria-label="Open authoring tools"]')!;
+      await act(async () => menu.click());
+      const studio = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "Pixel art & VFX");
+      expect(studio).toBeDefined();
+      await act(async () => studio!.click());
+      expect(onChoose).toHaveBeenCalledWith("pixel_vfx");
       expect(hasActiveTextSelection()).toBe(false);
     } finally {
       await act(async () => {

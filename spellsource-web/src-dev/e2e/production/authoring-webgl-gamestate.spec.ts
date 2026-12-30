@@ -301,44 +301,50 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
         )
         .toEqual({ mana: 10, maxMana: 10, hp: 27, armor: 5 });
 
-      // 6. Touch game state from the server via Bearer token: inject authored Solaris Warden & Nightmare into HAND,
-      //    then play Solaris Warden onto BATTLEFIELD via sendGameAction using Unity's internal C# legalActions & lastRequestId
-      const steerWardenHandRes = await request.post(graphqlHttpUrl, {
-        headers: { Authorization: `Bearer ${bearerToken}` },
-        data: {
-          query: `mutation SteerWardenHand($input: SteerAuthoringMatchInput!) {
-            steerAuthoringMatch(input: $input) {
-              applied
-              summary
-            }
-          }`,
-          variables: {
-            input: {
-              sessionId: matchConn.sessionId,
-              command: "DRAW_OR_INJECT_CARD",
-              playerIndex: 0,
-              zone: "HAND",
-              cardId: customCardDesc.id,
+      // 6. Steering refreshes the legal actions for the same outstanding reply.
+      // State and actions arrive separately. Inject the playable unit last so its
+      // new entity ID proves Unity has processed the final action list.
+      const injectIntoHand = async (cardId: string) => {
+        const res = await request.post(graphqlHttpUrl, {
+          headers: { Authorization: `Bearer ${bearerToken}` },
+          data: {
+            query: `mutation SteerHand($input: SteerAuthoringMatchInput!) {
+              steerAuthoringMatch(input: $input) { applied summary }
+            }`,
+            variables: {
+              input: {
+                sessionId: matchConn.sessionId,
+                command: "DRAW_OR_INJECT_CARD",
+                playerIndex: 0,
+                zone: "HAND",
+                cardId,
+              },
             },
           },
-        },
-      });
-      expect(steerWardenHandRes.ok()).toBeTruthy();
-      const steerWardenHandBody = await steerWardenHandRes.json();
-      expect(steerWardenHandBody.errors).toBeUndefined();
-      expect(steerWardenHandBody.data.steerAuthoringMatch.applied).toBe(true);
+        });
+        expect(res.ok()).toBeTruthy();
+        const body = await res.json();
+        expect(body.errors).toBeUndefined();
+        expect(body.data.steerAuthoringMatch.applied).toBe(true);
+      };
+      await injectIntoHand("spell_nightmare_two");
+      let pendingReply = "";
+      await expect.poll(async () => {
+        const state = await queryUnityGameState(page);
+        const hasNightmare = state?.localPlayer.hand.some(c => c.cardId === "spell_nightmare_two" && !originalHand.has(c.id));
+        if (!hasNightmare || !state?.lastRequestId) return false;
+        pendingReply = state.lastRequestId;
+        return true;
+      }, {timeout: 20_000}).toBe(true);
 
-      // Steering publishes state and actions in separate frames. Identify the action
-      // for this newly injected entity before issuing the next change to that action list.
-      let wardenRequestId = "";
+      await injectIntoHand(customCardDesc.id);
       let injectedWardenId: number | undefined;
       await expect.poll(async () => {
         const state = await queryUnityGameState(page);
         const warden = state?.localPlayer.hand.find(card => card.cardId === customCardDesc.id && !originalHand.has(card.id));
         if (!warden || !state?.lastRequestId || !state.legalActions.some(action => action.sourceEntityId === warden.id)) return false;
-        wardenRequestId = state.lastRequestId;
         injectedWardenId = warden.id;
-        return true;
+        return state.lastRequestId === pendingReply;
       }, {timeout:20_000}).toBe(true);
 
       // Stage a private PNG under its hash only. The live seat must accept both
@@ -361,32 +367,9 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
           return event?.action === "update_match_art" && event.upsertedCount;
         })).toBe(1);
         const current=await queryUnityGameState(page);
-        expect(current?.lastRequestId).toBe(wardenRequestId);
+        expect(current?.lastRequestId).toBe(pendingReply);
         expect(current?.registeredDraftCardIds).not.toContain(hash);
       }
-
-      const steerHandRes = await request.post(graphqlHttpUrl, {
-        headers: { Authorization: `Bearer ${bearerToken}` },
-        data: {
-          query: `mutation SteerHand($input: SteerAuthoringMatchInput!) {
-            steerAuthoringMatch(input: $input) {
-              applied
-              summary
-            }
-          }`,
-          variables: {
-            input: {
-              sessionId: matchConn.sessionId,
-              command: "DRAW_OR_INJECT_CARD",
-              playerIndex: 0,
-              zone: "HAND",
-              cardId: "spell_nightmare_two",
-            },
-          },
-        },
-      });
-      expect(steerHandRes.ok()).toBeTruthy();
-      expect((await steerHandRes.json()).data.steerAuthoringMatch.applied).toBe(true);
 
       // Wait for JS reading Unity's internal C# GameController to observe both injected cards in HAND + Play action
       let playWardenActionIndex = -1;
@@ -416,7 +399,7 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
             return {
               foundWarden: Boolean(wardenInHand),
               hasNightmare,
-              hasLastRequestId: Boolean(st.lastRequestId && st.lastRequestId !== wardenRequestId),
+              samePendingReply: st.lastRequestId === pendingReply,
               hasActionIndex: typeof resolvedIdx === "number",
               handGrew: st.localPlayer.handCount >= originalHand.size + 2,
               hasCustomRuntimeSprite: Boolean(wardenInHand?.hasCustomRuntimeSprite),
@@ -427,7 +410,7 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
         .toEqual({
           foundWarden: true,
           hasNightmare: true,
-          hasLastRequestId: true,
+          samePendingReply: true,
           hasActionIndex: true,
           handGrew: true,
           hasCustomRuntimeSprite: true,

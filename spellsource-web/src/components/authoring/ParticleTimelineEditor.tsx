@@ -997,6 +997,11 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
   const [target, setTarget] = useState("Dreadnaught");
   const [spanSeconds, setSpanSeconds] = useState(2);
   const [showPlayer, setShowPlayer] = useState(false);
+  // The studio shares a scrollable space with the sprite editor. Reveal the
+  // stage on mount so a seek or target change never pulls it back into view.
+  const revealStage = useCallback((stage: HTMLDivElement | null) => {
+    stage?.scrollIntoView?.({ block: "start", inline: "nearest" });
+  }, []);
   const draft = useRef({json: rawJsonDraft, spellCardId});
   draft.current = {json: rawJsonDraft, spellCardId};
   const checked = preflight?.draft === rawJsonDraft && preflight.spellCardId === spellCardId ? preflight : undefined;
@@ -1382,9 +1387,9 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
             : "Check the script before previewing. Saving repeats this check."}</span>}
       </div>}
       {embedUnity && showPlayer && playerJson && rawValidation.valid &&
-        <div style={{display: "grid", gap: 6}}>
-          <label>Review target{" "}
-            <select value={target} onChange={e => setTarget(e.target.value)}>
+        <div ref={revealStage} style={{display: "grid", gap: 6}}>
+          <label style={{display: "flex", gap: 8, alignItems: "center"}}>Review target{" "}
+            <select style={{width: "auto"}} value={target} onChange={e => setTarget(e.target.value)}>
               {["Floating Eye", "Bogling", "Cat", "Dryad", "Dreadnaught", "Tank Demon"].map(actor =>
                 <option key={actor}>{actor}</option>)}
             </select>
@@ -1486,7 +1491,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
           </div>
 
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
-            <span>Time (1/60 s)</span>
+            <span style={{whiteSpace: "nowrap"}}>Time (1/60 s)</span>
             <input
               type="range"
               data-testid="vfx-timeline-slider"
@@ -1498,10 +1503,10 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
                 setIsPlaying(false);
                 triggerScrubAt(quantizeMotionTime(Number(e.target.value)));
               }}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 0 }}
             />
             <code style={{ minWidth: 44 }}>{scrubTime.toFixed(3)}s</code>
-            <select aria-label="Timeline duration" value={spanSeconds}
+            <select aria-label="Timeline duration" style={{width: "auto"}} value={spanSeconds}
               onChange={e => {
                 const next = Number(e.target.value);
                 setSpanSeconds(next);
