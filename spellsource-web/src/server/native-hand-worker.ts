@@ -8,6 +8,7 @@ export interface UnityVfxFrameMetrics {
   headPixels?: number;
   headCel?: number;
   headCenterPx?: [number, number] | null;
+  targetOffsetPx?: [number, number];
   occupiedPixelPct: number;
   effectToActorSizeRatio: number;
   compositeToActorSizeRatio?: number;
@@ -94,6 +95,7 @@ export async function requestHandPng(payload: string): Promise<Buffer> {
 }
 
 export async function requestVfxFilmstrip(payload: {
+  spellCardId?: string;
   hierarchyJson: string;
   caster?: string;
   target?: string;

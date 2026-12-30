@@ -1,3 +1,4 @@
+import { summarizeLuauValidation } from "../../../lib/luau-validation";
 import { celDurationMs } from "../../../lib/vfx-time";
 import {vfxCritique} from "../../../lib/vfx-critique";
 import {opponentDecks} from "../../../lib/opponent-decks";
@@ -40,9 +41,9 @@ import { queryEngineSource } from "../engine-source";
 import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
 import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
-  compileLuauVfxScript,
+  compileStatusCompanion,
+  prepareVfxHierarchy,
   luauVfxScriptInputSchema,
-  type LuauVfxScriptInput,
 } from "../luau-vfx-compiler";
 import {
   readArtifactDescription, searchArtifactDescription, readWorkshopArtifact, searchWorkshopArtifacts, materializeWorkshopArtifact,
@@ -195,6 +196,17 @@ const effectSheetNames = ["spell_arcane_missile", "spell_buff_applied", "spell_f
 
 function effectAsset(file: string) {
   return readFile(path.join(resolveSpellsourceSkillsDir(), "spellsource-art", "assets", file));
+}
+
+async function readPlanPreset(preset: "classic-arc" | "ember-recall" | "rim-light") {
+  const dir = path.join(resolveSpellsourceSkillsDir(), "spellsource-art", "references");
+  const read = (name: string) => readFile(path.join(dir, name + ".luau"), "utf8");
+  const sprite = preset === "ember-recall"
+    ? { name: "Ember", width: 9, height: 9, frameCount: 4, source: await read("ember-cels") }
+    : preset === "rim-light"
+      ? { name: "Glint", width: 7, height: 7, frameCount: 5, source: await read("glint-cels") }
+      : undefined;
+  return { apiVersion: 3, source: await read(preset), ...(sprite ? { proceduralSprites: [sprite] } : {}) };
 }
 
 export const inspectProjectInputSchema = z.object({
@@ -551,11 +563,23 @@ export const buildSpellVfxInputSchema = z.object({
     )
     .optional()
     .describe("Optional RFC 6902 patches applied onto the built or existing ParticleHierarchySpec"),
+  luauPreset: z.enum(["classic-arc", "ember-recall", "rim-light"]).optional().describe(
+    "Load editable API 3 source and procedural cels from spellsource-art. Use PROJECTILE for classic-arc or ember-recall, BUFF_AURA with status_enchanted_aura for rim-light. Omit luauScript."
+  ),
   luauScript: luauVfxScriptInputSchema
     .optional()
     .describe(
       "Sandboxed Luau. Use apiVersion 3 to plan multi-target flights, contacts, reactions and status loops at 12 FPS with 60 FPS motion. Version 2 accepts event hooks. Both support procedural 50-PPU sprites."
     ),
+  probeTargetCardId: z.string().regex(/^[A-Za-z0-9_.-]{1,63}$/).optional().describe(
+    "Run two extra validation casts with this target card ID as hero and minion. Does not change the rendered actors or saved code."
+  ),
+  validateOnly: z.boolean().optional().describe(
+    "Compile and probe Luau and procedural cels, verify bindings and return line coverage. Skips Unity, confirmation and saving."
+  ),
+  statusCompanion: z.object({
+    source: z.string().min(1).max(65536), seed: z.number().int().nonnegative().max(0xffffffff).optional(),
+  }).optional().describe("Validate-only v1 statusVisualJson.luauCompanion. Checks drawing on small and large synthetic masks at tick zero."),
   previewOnly: z
     .boolean()
     .optional()
@@ -732,7 +756,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "build_spell_vfx",
     description:
-      "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet, per-role Aseprite tags, transparent PNG grids, or sandboxed Luau choreography & procedural 50-PPU sprite scripts (luauScript). Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
+      "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet, per-role Aseprite tags, transparent PNG grids, or sandboxed Luau choreography & procedural 50-PPU sprite scripts (luauScript). Start with validateOnly for Luau probe coverage, then previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
     zodSchema: buildSpellVfxInputSchema,
     jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
   },
@@ -4010,6 +4034,7 @@ export class SpellsourceToolCore {
       const safeCat = params.effectCategory === "BUFF_AURA" ? "STATUS_AURA" : params.effectCategory;
       if (typeof requestVfxFilmstrip === "function") {
         unityResult = await requestVfxFilmstrip({
+          spellCardId: params.cardKey,
           hierarchyJson: params.hierarchyJson,
           effectCategory: safeCat,
           durationSeconds: params.durationSeconds,
@@ -4172,12 +4197,24 @@ export class SpellsourceToolCore {
       hierarchySpecOverride,
       hierarchyPatches,
       luauScript,
+      luauPreset,
+      probeTargetCardId,
+      validateOnly = false,
+      statusCompanion,
       previewOnly = false,
     } = buildSpellVfxInputSchema.parse(rawInput);
 
     const state = await this.ctx.getHeadState();
     const entry = state.cardsMap?.[cardKey];
     if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
+    if (statusCompanion) {
+      if (!validateOnly || luauScript || luauPreset) throw new Error("Check statusCompanion separately with validateOnly: true.");
+      const { validation } = await compileStatusCompanion(statusCompanion);
+      return {
+        summaryText: `Checked status drawing without saving. ${summarizeLuauValidation(validation)}.`,
+        structured: { kind: "data-vfxValidation", cardKey, luauValidation: validation },
+      };
+    }
     if ([referenceSheet, animationCardKey, clips, hierarchySpecOverride].filter(Boolean).length > 1) {
       throw new Error("Choose one animation source, a list of clips, or a complete hierarchy.");
     }
@@ -4285,29 +4322,17 @@ export class SpellsourceToolCore {
       particleHierarchySpec = applyRfc6902Patches(particleHierarchySpec, hierarchyPatches);
     }
 
-    const specRecord = particleHierarchySpec as unknown as Record<string, unknown>;
-    const candidateLuau =
-      luauScript ??
-      (specRecord.luauScript && typeof specRecord.luauScript === "object"
-        ? (specRecord.luauScript as LuauVfxScriptInput)
-        : undefined);
-    if (candidateLuau) {
-      const { compiled, generatedInlineTextures } = await compileLuauVfxScript(candidateLuau, particleHierarchySpec);
-      specRecord.luauScript = compiled;
-      if (generatedInlineTextures.length > 0) {
-        const existingSheets = Array.isArray(particleHierarchySpec.inlineTextures)
-          ? [...particleHierarchySpec.inlineTextures]
-          : [];
-        for (const sheet of generatedInlineTextures) {
-          const idx = existingSheets.findIndex((s) => s && s.name === sheet.name);
-          if (idx >= 0) existingSheets[idx] = sheet;
-          else existingSheets.push(sheet);
-        }
-        particleHierarchySpec = {
-          ...particleHierarchySpec,
-          inlineTextures: existingSheets,
-        };
-      }
+    if (luauPreset && luauScript) throw new Error("Choose luauPreset or provide your own luauScript.");
+    const preset = luauPreset ? await readPlanPreset(luauPreset) : undefined;
+    const prepared = await prepareVfxHierarchy(particleHierarchySpec, luauScript ?? preset, probeTargetCardId, cardKey);
+    particleHierarchySpec = prepared.spec;
+    const luauValidation = prepared.validation;
+    if (validateOnly) {
+      if (!luauValidation) throw new Error("Supply luauScript to check a VFX program.");
+      return {
+        summaryText: `Validated Luau without rendering or saving. ${summarizeLuauValidation(luauValidation)}.`,
+        structured: { kind: "data-vfxValidation", cardKey, luauValidation, ...(preset ? { luauScript: preset } : {}) },
+      };
     }
 
     const hierarchyJson = JSON.stringify(particleHierarchySpec);
@@ -4353,7 +4378,7 @@ export class SpellsourceToolCore {
           effectSource,
           durationSeconds,
           particleHierarchySpec,
-          vfxPreview,
+          vfxPreview: { ...vfxPreview, luauValidation },
         },
         media: [previewMedia],
       };
@@ -4387,7 +4412,7 @@ export class SpellsourceToolCore {
           previousHierarchy,
           particleHierarchySpec,
           cardDesc: nextMap[cardKey].cardDesc,
-          ...(formatted ? { vfxPreview: formatted.vfxPreview } : {}),
+          ...(formatted ? { vfxPreview: { ...formatted.vfxPreview, luauValidation } } : { luauValidation }),
         },
         ...(formatted ? { media: [formatted.previewMedia] } : {}),
       };
@@ -4444,12 +4469,10 @@ export class SpellsourceToolCore {
         action: "set_authoring_mode",
         mode: "vfx_preview",
         selectedCardId: cardKey,
+        caster, target, spellCardId: cardKey,
         hierarchyJson,
       },
-      {
-        action: "load_hierarchy_json",
-        hierarchyJson,
-      },
+      { action: "control_particles", playbackAction: "restart" },
     ];
 
     const structured = {
@@ -4461,11 +4484,12 @@ export class SpellsourceToolCore {
         mode: "vfx_preview",
         hierarchyJson,
         particleHierarchyJson: hierarchyJson,
+        caster, target, spellCardId: cardKey,
       },
       webglCommands,
       particleHierarchySpec,
       previousHierarchy,
-      vfxPreview,
+      vfxPreview: { ...vfxPreview, luauValidation },
     };
 
     return {
@@ -5569,7 +5593,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "build_spell_vfx",
         description:
-          "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
+          "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with validateOnly for Luau probe coverage, then previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
         zodSchema: buildSpellVfxInputSchema,
         jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
         execute: (input) => this.buildSpellVfx(input),

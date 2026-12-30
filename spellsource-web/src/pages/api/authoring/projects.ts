@@ -1,3 +1,4 @@
+import { validateStatusVisualJson, validateVfxJson, VfxValidationError } from "../../../server/authoring/vfx-save";
 import {preparedSession, publishedSeat, selectedDeck} from "../../../server/authoring/opponent-decks";
 import {recordFailure, exposeMatchTrace} from "../../../server/telemetry/tracing";
 import {sanitizeWorkshopErrorText} from "../../../lib/authoring-error-display";
@@ -65,6 +66,7 @@ export default async function authoringProjectsHandler(
         operation?:
           | "create_project"
           | "commit_patch"
+          | "validate_vfx"
           | "submit_treasure"
           | "set_sharing"
           | "set_style_config"
@@ -100,6 +102,8 @@ export default async function authoringProjectsHandler(
         title?: string;
         scope?: ProjectScope;
         initialCardsMap?: CardsMap;
+        hierarchyJson?: string;
+        statusVisualJson?: string;
         projectId?: string;
         webgl?: boolean;
         resumeToken?: string;
@@ -149,6 +153,17 @@ export default async function authoringProjectsHandler(
         const match = op === "match_state" ? await gqlClient.getAuthoringMatchState({sessionId:body.sessionId})
           : await gqlClient.playAuthoringMatchAction({sessionId:body.sessionId, playerSecret:"", actionIndex:body.actionIndex!});
         return match ? res.json({match}) : res.status(404).json({error:"Match unavailable"});
+      }
+
+      if (op === "validate_vfx") {
+        if (body.statusVisualJson !== undefined && body.hierarchyJson !== undefined) {
+          throw new VfxValidationError("Check one hierarchy or status visual per request.");
+        }
+        const result = body.statusVisualJson !== undefined
+          ? await validateStatusVisualJson(body.statusVisualJson)
+          : await validateVfxJson(body.hierarchyJson, body.cardKey);
+        res.status(200).json(result);
+        return;
       }
 
       if (op === "create_project") {
@@ -498,6 +513,10 @@ export default async function authoringProjectsHandler(
     res.status(405).json({ error: "Method not allowed" });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (e instanceof VfxValidationError) {
+      res.status(422).json({error: msg});
+      return;
+    }
     if (e instanceof MatchOriginError) {
       res.status(409).json({error:msg});
       return;

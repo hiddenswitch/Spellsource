@@ -261,7 +261,7 @@ export interface StageVfxSummary {
   hierarchyLoaded: boolean;
   effectCategory: string;
   emitterNames: string[];
-  playbackAction: "play" | "pause" | "stop" | "simulate" | "idle";
+  playbackAction: "play" | "restart" | "pause" | "stop" | "simulate" | "idle";
   simulationTime: number;
 }
 
@@ -801,6 +801,12 @@ export class UnityBridgeController {
           ...this.queue.filter((cmd) => cmd.action !== "configure_session"),
         ];
       } else {
+        // A loading WebGL player only needs the latest consecutive seek.
+        const previous = this.queue.at(-1);
+        if (normalized.action === "control_particles" && normalized.playbackAction === "simulate" &&
+            previous?.action === normalized.action && previous.playbackAction === "simulate") {
+          this.queue.pop();
+        }
         this.queue.push(normalized);
       }
       this.notifySubscribers();
@@ -1447,6 +1453,7 @@ export class UnityBridgeController {
             : "simulate";
         const playbackAction: StageVfxSummary["playbackAction"] =
           rawAction === "play" ||
+          rawAction === "restart" ||
           rawAction === "pause" ||
           rawAction === "stop" ||
           rawAction === "simulate"

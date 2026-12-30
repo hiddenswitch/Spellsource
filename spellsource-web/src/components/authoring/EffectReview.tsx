@@ -1,3 +1,4 @@
+import {CEL_FPS, MOTION_FPS} from "../../lib/vfx-time";
 import {actionFailure} from "../../lib/workshop-client-error";
 import {createContext, useContext, useEffect, useState, type RefObject} from "react";
 import {FiDownload} from "@react-icons/all-files/fi/FiDownload";
@@ -52,6 +53,11 @@ export function EffectReview({
     let stream:MediaStream | undefined;
     let start = 0;
     let timer = 0;
+    let lastCel = -1;
+    const videoClock = typeof video.requestVideoFrameCallback === "function";
+    const schedule = () => {
+      timer = videoClock ? video.requestVideoFrameCallback(sample) : requestAnimationFrame(sample);
+    };
     const fail = () => {
       if (stopped) return;
       setRecording(false);
@@ -66,8 +72,14 @@ export function EffectReview({
             buffer.width = video.videoWidth;
             buffer.height = video.videoHeight;
           }
+          // Capture motion at display rate. Keep one PNG per authored cel,
+          // sampled against elapsed time so slow frames cannot stretch a cast.
+          const elapsed = performance.now() - start;
+          const cel = Math.floor(elapsed * CEL_FPS / 1000);
+          if (cel === lastCel) return schedule();
+          lastCel = cel;
           context.drawImage(video,0,0);
-          const ms = Math.round(performance.now()-start);
+          const ms = Math.round(elapsed);
           const state = window.__spellsourceInspectUnityGameState?.();
           const status = state?.recordedStatusLifecycle;
           samples.push({
@@ -87,27 +99,28 @@ export function EffectReview({
             hostSilhouette: status?.hostSpriteName,
             rendered: state?.recordedRenderSample ?? undefined,
           });
-          if (samples.length === 20 || ms >= 2000) {
+          if (samples.length === 2 * CEL_FPS || ms >= 2000) {
             setFrames(samples);
             setIndex(0);
             setRecording(false);
             return;
           }
         }
-        timer = window.setTimeout(sample,100);
+        schedule();
       } catch { fail(); }
     };
     const deadline = window.setTimeout(fail,6000);
     try {
-      stream = canvas.captureStream(10);
+      stream = canvas.captureStream(MOTION_FPS);
       video.muted = true;
       video.playsInline = true;
       video.srcObject = stream;
-      void video.play().then(sample,fail);
+      void video.play().then(() => { if (!stopped) schedule(); },fail);
     } catch { fail(); }
     return () => {
       stopped = true;
-      clearTimeout(timer);
+      if (videoClock) video.cancelVideoFrameCallback(timer);
+      else cancelAnimationFrame(timer);
       clearTimeout(deadline);
       stream?.getTracks().forEach(track=>track.stop());
       video.srcObject = null;

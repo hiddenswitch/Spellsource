@@ -17,6 +17,7 @@ from spellsource_art_mcp.vfx_builder import (
 
 ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / "spellsource-web/skills/spellsource-art/assets"
+REFERENCES = ASSETS.parent / "references"
 CLI = ROOT / "spellsource-authoring-sandbox/vfx/spellsource-vfx"
 NATIVE = os.environ.get("SPELLSOURCE_UNITY_RENDERER_BIN") or os.environ.get("SPELLSOURCE_VFX_RENDERER_URL")
 native = pytest.mark.skipif(not NATIVE, reason="Set SPELLSOURCE_UNITY_RENDERER_BIN to run the Unity player")
@@ -385,7 +386,7 @@ def ember_program(source):
     return {
         "apiVersion": 3, "source": source,
         "proceduralSprites": [{"name": "Ember", "width": 9, "height": 9, "frameCount": 4,
-                               "source": (ASSETS / "ember-cels.luau").read_text()}],
+                               "source": (REFERENCES / "ember-cels.luau").read_text()}],
     }
 
 
@@ -393,7 +394,7 @@ def ember_program(source):
 @pytest.mark.parametrize("actor", ["Floating Eye", "Bogling", "Cat", "Dryad", "Dreadnaught", "Tank Demon"])
 def test_scripted_return_uses_two_flights_but_only_one_contact(tmp_path, actor):
     data = spec("PROJECTILE", fit_actor=actor)
-    data["luauScript"] = ember_program((ASSETS / "ember-recall.luau").read_text())
+    data["luauScript"] = ember_program((REFERENCES / "ember-recall.luau").read_text())
     result = render(tmp_path, data, "--target", actor, "--frames", "12")
     metrics = result["metrics"]
     assert metrics["planHooks"] == 7 and metrics["contacts"] == 1
@@ -446,7 +447,7 @@ def test_v2_choreography_receives_one_event_per_cel_and_impact(tmp_path):
 def test_classic_luau_arc_tracks_each_shuriken_head_pose(tmp_path):
     data = spec()
     control = render(tmp_path, data)
-    data["luauScript"] = {"apiVersion": 3, "source": (ASSETS / "classic-arc.luau").read_text()}
+    data["luauScript"] = {"apiVersion": 3, "source": (REFERENCES / "classic-arc.luau").read_text()}
     planned = render(tmp_path, data)
     assert control["metrics"]["playback"] == "hierarchy"
     assert planned["metrics"]["playback"] == "plan"

@@ -65,6 +65,7 @@ export function listSpellsourceSkillDirectoryPaths(): string[] {
 
 export function inferSkillFileMimeType(fileName: string): string {
   const lower = fileName.toLowerCase();
+  if (lower.endsWith(".luau")) return "text/plain";
   if (lower.endsWith(".json")) return "application/json";
   if (lower.endsWith(".groovy")) return "text/x-groovy";
   if (lower.endsWith(".java")) return "text/x-java-source";

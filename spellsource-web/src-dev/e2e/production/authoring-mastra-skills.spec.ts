@@ -196,6 +196,14 @@ test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-u
     const upsertJson = await upsertRes.json();
     expect(upsertJson.result.isError).toBe(false);
 
+    const spell = {cardKey: "token_chrono_wisp", effectCategory: "PROJECTILE", luauPreset: "ember-recall"};
+    const lint = await callTool("build_spell_vfx", {...spell, validateOnly: true});
+    expect(lint.luauValidation.hooks).toContain("plan_launch");
+    expect(lint.luauValidation.programs[0].coverage.covered).toBeGreaterThan(0);
+    expect(lint.luauScript.source).toContain("p:contact");
+    const cast = await callTool("build_spell_vfx", {...spell, previewOnly: true});
+    expect(cast.vfxPreview.metrics).toMatchObject({playback: "plan", scriptApi: 3, motionFps: 60, celFps: 12, contacts: 1});
+
     // The web skill and the sandbox compiler ship separately. Exercise both with
     // a tagged fragment, since older workers silently spread the whole atlas over every phase.
     const preview = await callTool("build_spell_vfx", {

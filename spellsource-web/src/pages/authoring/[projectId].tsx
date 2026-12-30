@@ -767,27 +767,8 @@ const AuthoringWorkspacePage: React.FC = () => {
                             `Attached ParticleHierarchySpec VFX to ${selectedCardKey}`
                           );
                         }}
-                        onScrubInWebGL={(nextJson, timestampSec) => {
-                          setParticleJsonText(nextJson);
-                          setPreviewMode("vfx_preview");
-                          setSideCanvasPreference("docked");
-                          const loadCmd = {
-                            action: "load_hierarchy_json",
-                            hierarchyJson: nextJson,
-                          };
-                          const scrubCmd = {
-                            action: "control_particles",
-                            playbackAction: "simulate",
-                            simulationTime: timestampSec,
-                            time: timestampSec,
-                          };
-                          if (webglCanvasRef.current) {
-                            webglCanvasRef.current.dispatchBatch([loadCmd, scrubCmd]);
-                          } else {
-                            dispatchUnityBridgeCommand(loadCmd);
-                            dispatchUnityBridgeCommand(scrubCmd);
-                          }
-                        }}
+                        spellCardId={selectedCardKey ?? undefined}
+                        embedUnity
                       />
                     </div>
                   )}

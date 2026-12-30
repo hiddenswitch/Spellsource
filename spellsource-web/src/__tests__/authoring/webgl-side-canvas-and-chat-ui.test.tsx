@@ -1,5 +1,5 @@
 import React, { act, createRef } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot } from "react-dom/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { createApolloClientWithDispose } from "../../lib/apollo";
 import AuthoringMultimediaCard, {
@@ -346,7 +346,7 @@ const SAMPLE_PNG_BASE64 =
 
 interface MountedHarness {
   container: HTMLDivElement;
-  root: Root;
+  render: (element: React.ReactElement) => void;
   unmount: () => void;
 }
 
@@ -360,12 +360,12 @@ function mountElement(element: React.ReactElement): MountedHarness {
     fetchImpl: ((...args: Parameters<typeof fetch>) =>
       global.fetch(...args)) as typeof fetch,
   });
-  act(() => {
-    root.render(<ApolloProvider client={client}>{element}</ApolloProvider>);
-  });
+  // Preserve the same seat, bridge and Unity player when live artwork changes.
+  const render = (child: React.ReactElement) => root.render(<ApolloProvider client={client}>{child}</ApolloProvider>);
+  act(() => render(element));
   return {
     container,
-    root,
+    render,
     unmount: () => {
       act(() => {
         root.unmount();
@@ -969,7 +969,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         expect(mirror?.textContent).toContain("Test Mage");
         expect(mirror?.textContent).toContain("[Guard]");
 
-        // Switch to Spell VFX Stage & scrub 10-FPS timeline
+        // Switch to Spell VFX Stage and scrub the motion timeline.
         act(() => {
           canvasHandleRef.current!.dispatchCommand({
             action: "load_hierarchy_json",
@@ -1137,7 +1137,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
             heightPx: 64,
             pixelsPerUnit: 50,
           });
-          harness.root.render(
+          harness.render(
             <UnityAuthoringEmbed
               ref={canvasHandleRef}
               controller={controller}
@@ -1365,7 +1365,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
             fps: 60,
             playerKey: "pk-ready",
           });
-          harness.root.render(
+          harness.render(
             <UnityAuthoringEmbed
               controller={controller}
               projectId="proj-err"
@@ -1625,7 +1625,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
 
         // Rerender with updated threads to test Archived (1) toggle
         act(() => {
-          harness.root.render(
+          harness.render(
             <ConversationSwitcherBar
               threads={threads}
               activeThreadId={activeId}
@@ -1880,7 +1880,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
 
       // Rerender with same toolCallId -> webglCommands must NOT dispatch a second time!
       act(() => {
-        cardPatchHarness.root.render(
+        cardPatchHarness.render(
           <AuthoringMultimediaCard
             toolName="upsert_cards"
             toolCallId="tc-upsert-1"
@@ -1915,11 +1915,11 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
 
       expect(bridge.getQueuedCommands()).toHaveLength(1);
       expect(patchedRevs).toEqual(["rev-2"]);
-      const cardDetails = cardPatchHarness.container.querySelector("details");
-      expect(cardDetails?.querySelector("summary")?.textContent).toContain("Beetle Knight");
-      act(() => cardDetails!.querySelector("summary")!.click());
-      expect(cardDetails?.open).toBe(true);
-      expect(cardDetails?.querySelector("pre")?.textContent).toContain('"Beetle Knight"');
+      const inspect = cardPatchHarness.container.querySelector<HTMLButtonElement>('[aria-label="Inspect Beetle Knight"]');
+      expect(inspect).not.toBeNull();
+      act(() => inspect!.click());
+      const inspector = document.querySelector('[aria-label="Beetle Knight inspector"]');
+      expect(inspector?.querySelector('[data-testid="card-inspector-code"]')?.textContent).toContain('"Beetle Knight"');
       expect(restoredRevs).toEqual([]);
       cardPatchHarness.unmount();
 
@@ -2597,14 +2597,15 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       await new Promise(resolve => setTimeout(resolve, 1200));
       expect(commands.find(c => c.action === "connect_authoring_match").sessionId).toBe("match-1");
       const update = (hash: string) => ({action:"update_match_art", sessionId:"match-1",
-        cards:[{cardId:"unit",spriteNamed:"/art/"+hash.repeat(64)+".png",particleHierarchyJson:null}]});
+        cards:[{cardId:"unit",spriteNamed:"/art/"+hash.repeat(64)+".png",
+          particleHierarchyJson:null, statusVisualJson:null, vfxProgramJson:null}]});
       expect(commands.filter(c => c.action === "update_match_art")).toEqual([update("a")]);
-      act(() => liveMount.root.render(liveSeat("b".repeat(64))));
+      act(() => liveMount.render(liveSeat("b".repeat(64))));
       expect(commands.at(-1)).toEqual(update("b"));
       expect(sent).not.toContain("upsert_draft_cards");
-      act(() => liveMount.root.render(liveSeat("b".repeat(64), true)));
+      act(() => liveMount.render(liveSeat("b".repeat(64), true)));
       expect(commands.slice(-2)).toEqual([{action:"upsert_draft_cards",cards:[{cardId:"c".repeat(64),base64ArtPng:"png"}]},update("c")]);
-      act(() => liveMount.root.render(liveSeat("b".repeat(64))));
+      act(() => liveMount.render(liveSeat("b".repeat(64))));
       expect(commands.at(-1)).toEqual(update("b"));
       expect(sent.filter(action => action === "connect_authoring_match")).toHaveLength(1);
       act(() => {

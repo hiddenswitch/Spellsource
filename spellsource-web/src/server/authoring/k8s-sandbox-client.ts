@@ -1369,6 +1369,7 @@ export class KubernetesAuthoringSandboxClient {
           params.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 64) || "vfx",
           "--category",
           safeCategory,
+          "--spell-card-id=" + params.name,
           ...(params.caster ? ["--caster", params.caster] : []),
           ...(params.target ? ["--target", params.target] : []),
           "--duration",

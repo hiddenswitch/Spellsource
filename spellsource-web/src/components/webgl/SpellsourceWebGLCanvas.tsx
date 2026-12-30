@@ -83,6 +83,7 @@ export function isEditableDomTarget(target: EventTarget | null): boolean {
 
 interface ActiveUnityHostRuntimeState {
   liveMatch: boolean;
+  motionPreview: boolean;
   mounted: boolean;
   isEmbedded: boolean;
   canvas: HTMLCanvasElement | null;
@@ -99,6 +100,7 @@ interface ActiveUnityHostRuntimeState {
 
 const unityRuntimeGuardState: ActiveUnityHostRuntimeState = {
   liveMatch: false,
+  motionPreview: false,
   mounted: false,
   isEmbedded: false,
   canvas: null,
@@ -122,7 +124,7 @@ function syncPerfStateOnWindow(): void {
   } else if (unityRuntimeGuardState.isEmbedded) {
     if (!unityRuntimeGuardState.isPageVisible || (!unityRuntimeGuardState.liveMatch && !unityRuntimeGuardState.isIntersecting)) {
       targetFps = 1;
-    } else if (unityRuntimeGuardState.liveMatch) {
+    } else if (unityRuntimeGuardState.liveMatch || unityRuntimeGuardState.motionPreview) {
       targetFps = 60;
     } else if (now <= unityRuntimeGuardState.activeUntilMs) {
       targetFps = 30;
@@ -338,7 +340,7 @@ export function ensureUnityBrowserGuardsInstalled(): void {
         intervalMs = isFpsProbe ? 2500 : 1000;
       } else if (isFpsProbe) {
         intervalMs = 500;
-      } else if (unityRuntimeGuardState.liveMatch) {
+      } else if (unityRuntimeGuardState.liveMatch || unityRuntimeGuardState.motionPreview) {
         // The browser already schedules one animation frame per refresh. An
         // additional timer compounds Unity's own frame pacing.
         intervalMs = 0;
@@ -408,6 +410,7 @@ export function resetUnityBrowserGuardsStateForTesting(): void {
   unityRuntimeGuardState.mounted = false;
   unityRuntimeGuardState.isEmbedded = false;
   unityRuntimeGuardState.liveMatch = false;
+  unityRuntimeGuardState.motionPreview = false;
   unityRuntimeGuardState.canvas = null;
   unityRuntimeGuardState.isIntersecting = true;
   unityRuntimeGuardState.isPageVisible = true;
@@ -435,6 +438,8 @@ export interface SpellsourceWebGLCanvasHandle {
 
 export interface SpellsourceWebGLCanvasProps {
   layout?: "fullscreen" | "embedded";
+  /** Keep visible recorded casts at display cadence even when the pointer is idle. */
+  motionPreview?: boolean;
   traceparent?: string;
   browserAccessToken?: string;
   canvasId?: string;
@@ -531,6 +536,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
 >(function SpellsourceWebGLCanvasInner(
   {
     layout = "embedded",
+    motionPreview = false,
     canvasId,
     width,
     height,
@@ -1012,8 +1018,13 @@ export const SpellsourceWebGLCanvas = forwardRef<
   // update cadence to consume subscription frames and answer heartbeats.
   useEffect(() => {
     unityRuntimeGuardState.liveMatch = initialMode === "live_match";
-    return () => { unityRuntimeGuardState.liveMatch = false; };
-  }, [initialMode]);
+    unityRuntimeGuardState.motionPreview = motionPreview || initialMode === "vfx_preview";
+    syncPerfStateOnWindow();
+    return () => {
+      unityRuntimeGuardState.liveMatch = false;
+      unityRuntimeGuardState.motionPreview = false;
+    };
+  }, [initialMode, motionPreview]);
 
   const resolvedCanvasId =
     canvasId ?? (isFullscreen ? "unity-canvas" : "spellsource-authoring-unity-canvas");
@@ -1495,7 +1506,7 @@ export const BattlefieldAuthoring = forwardRef<
     // The native game hydrates a visual snapshot before its route change registers the local hand
     // zone. Replay the frozen message once on the active battlefield, after its first layout.
     const battlefieldRoute = 12; // GameUIRoutes.battlefield
-    let lastRefresh = 0;
+    let lastRefresh = Date.now();
     let stableSince = 0;
     let attempts = 0;
     const deadline = Date.now() + 30000;
@@ -1507,8 +1518,11 @@ export const BattlefieldAuthoring = forwardRef<
         // Shipped game clients answer state queries before login and may omit the editor ready event.
         bridge.attachUnityInstance(instance, {markReadyImmediately: true});
       }
-      if (state.currentRoute !== battlefieldRoute) return;
-      if (snapshotHandMounted(bridge, state.localPlayer.handCount)) {
+      // A slow WebGL boot can finish routing to the menu after the first
+      // snapshot. Replay the local fixture while the recorded cast is pending.
+      const onBoard = state.currentRoute === battlefieldRoute;
+      if (!onBoard && !recordedCast) return;
+      if (onBoard && snapshotHandMounted(bridge, state.localPlayer.handCount)) {
         stableSince ||= Date.now();
         if (Date.now() - stableSince > 2200) {
           window.clearInterval(timer);
@@ -1517,7 +1531,7 @@ export const BattlefieldAuthoring = forwardRef<
         return;
       }
       stableSince = 0;
-      if (!state.localPlayer.handCount || attempts === 3) {
+      if ((onBoard && !state.localPlayer.handCount) || attempts === 3) {
         window.clearInterval(timer);
         return;
       }
@@ -1540,6 +1554,7 @@ export const BattlefieldAuthoring = forwardRef<
       sessionConfig={isLive && accessToken ? undefined : sessionConfig}
       onReady={(_, unity) => setInstance(unity)}
       initialMode={isLive ? "live_match" : "board_preview"}
+      motionPreview={Boolean(recordedCast)}
       showDefaultLoadingOverlay
       showSessionRecoveryOverlay
       onResumeMatch={onResumeMatch}
@@ -1557,6 +1572,9 @@ export const BattlefieldAuthoring = forwardRef<
 });
 
 export interface VfxAuthoringProps {
+  caster?: string;
+  target?: string;
+  spellCardId?: string;
   hierarchyJson: string;
   playbackAction?: "play" | "pause" | "stop" | "simulate";
   simulationTime?: number;
@@ -1569,7 +1587,7 @@ export interface VfxAuthoringProps {
  */
 export const VfxAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, VfxAuthoringProps>(
   function VfxAuthoringInner(
-    { hierarchyJson, playbackAction = "simulate", simulationTime = 0.6, controller, height = 420 },
+    { hierarchyJson, caster, target, spellCardId, playbackAction = "simulate", simulationTime = 0.6, controller, height = 420 },
     ref
   ) {
     const bridge = useMemo(() => controller ?? new UnityBridgeController("vfx_preview"), [controller]);
@@ -1584,20 +1602,14 @@ export const VfxAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, VfxAuthorin
       return () => window.clearInterval(timer);
     }, [bridge, instance]);
 
+    // A seek must not instantiate a fresh hierarchy or reset its random seeds.
     useEffect(() => {
-      bridge.dispatchBatch([
-        {
-          action: "set_authoring_mode",
-          mode: "vfx_preview",
-          hierarchyJson,
-        },
-        {
-          action: "control_particles",
-          playbackAction,
-          simulationTime,
-        },
-      ]);
-    }, [bridge, hierarchyJson, playbackAction, simulationTime]);
+      bridge.dispatchCommand({ action: "set_authoring_mode", mode: "vfx_preview", hierarchyJson, caster, target, spellCardId, simulationTime: 0 });
+    }, [bridge, hierarchyJson, caster, target, spellCardId]);
+
+    useEffect(() => {
+      bridge.dispatchCommand({ action: "control_particles", playbackAction, simulationTime });
+    }, [bridge, hierarchyJson, caster, target, spellCardId, playbackAction, simulationTime]);
 
     return (
       <SpellsourceWebGLCanvas
@@ -1606,7 +1618,7 @@ export const VfxAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, VfxAuthorin
         controller={bridge}
         initialMode="vfx_preview"
         onReady={(_, unity) => setInstance(unity)}
-        containerStyle={{ height, minHeight: 0 }}
+        containerStyle={{ height, minHeight: 0, border: 0, borderRadius: 0 }}
       />
     );
   }

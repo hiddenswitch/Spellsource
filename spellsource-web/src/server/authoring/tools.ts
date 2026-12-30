@@ -196,7 +196,7 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - custom-mechanic-and-card: Authoring custom triggers, auras, ValueProviders, safe DiscoverSpell pools, or custom Java/Groovy Spell classes with RED-to-GREEN TestBase.runGym verification.
 - live-playtest-and-rebalance: Launching playtests, mutating live Unity WebGL or server matches via touch_live_game / steer, and saving/forking PINNED, FAST_FORWARD, or TRANSPLANT snapshots across card rebalances.
 - rogue-boss-and-treasures: Designing single-player Rogue dungeon bosses, scaling onInitialized enchantments, passive equipment_* treasures, and /encounterSpec playtests.
-- spellsource-art: Unified art & VFX guide — ComfyUI presets & custom workflows (Krea 2 t2i/ref+t2i, LoRA overrides, Ideogram 4/4.6), Besprited 1x1 pixel craft (besprited-drawing.md), spell and status VFX with 12 FPS cels and 60 FPS motion (vfx-runtime.md), and card art slots.
+- spellsource-art: Unified art & VFX guide — ComfyUI presets & custom workflows (Krea 2 t2i/ref+t2i, LoRA overrides, Ideogram 4/4.6), Besprited 1x1 pixel craft (besprited-drawing.md), spell and status VFX with 12 FPS cels and 60 FPS motion (vfx-runtime.md and luau-playbook.md). For scripted VFX use build_spell_vfx with luauPreset or luauScript, check validateOnly coverage before previewOnly, then inspect the actual Unity frames, and card art slots.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
 export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {
@@ -288,6 +288,7 @@ export function computePromptPrefixSha256(core?: SpellsourceToolCore): string {
 const NON_VISION_JSON_BINARY_KEYS = new Set([
   "asepriteBase64",
   "base64Png",
+  "bytecodeB64",
   "bytesBase64",
   "pngBase64",
 ]);

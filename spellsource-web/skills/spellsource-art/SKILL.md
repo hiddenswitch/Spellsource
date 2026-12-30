@@ -2,7 +2,7 @@
 name: spellsource-art
 description: >-
   Unified guide for Spellsource card pixel art, ComfyUI sprite & concept workflows, Besprited pixel
-  editing, spell and status VFX with 12 FPS cels and 60 FPS motion, and card art slots. Activate ONCE per thread whenever generating,
+  editing, scripted Luau spell and status VFX with 12 FPS cels and 60 FPS motion, and card art slots. Activate ONCE per thread whenever generating,
   editing, critiquing, or assigning card art, concept studies, or spell VFX.
 ---
 
@@ -36,7 +36,10 @@ Read [references/besprited-drawing.md](references/besprited-drawing.md) before c
 - **Drawing from scratch**: Exterior + interior `1×1` linework first → audit (`besprited_audit_outlines`, `besprited_probe_pixels`) → region-bounded flat fills (`besprited_inspect_fills`) → top-left shading → sel-out interior seams → save (`besprited_save`).
 
 ## 4. Spell & Status VFX (`build_spell_vfx`)
-Read [references/vfx-runtime.md](references/vfx-runtime.md) before authoring VFX.
+Read [the runtime guide](references/vfx-runtime.md) before authoring VFX. For scripted animation also open [the Luau playbook](references/luau-playbook.md).
+- Start a scripted spell with `build_spell_vfx({cardKey, effectCategory: "PROJECTILE", luauPreset: "ember-recall", validateOnly: true})`. The tool returns editable source and line coverage. Try `classic-arc` for a single arc or `rim-light` for a `BUFF_AURA`. Replace the preset with edited `luauScript` source to customize it.
+- Read missed lines for every program. Use `probeTargetCardId` to exercise a conditional actor branch. Remove `validateOnly` before rendering. Verify actual Unity playback, actor overlap, hit timing and the tail. Compare in WebGL and check the recorded battlefield cast.
+- Check a static `statusVisualJson.luauCompanion` with `build_spell_vfx({cardKey, validateOnly: true, statusCompanion: {source}})`. The [status example](references/luau-playbook.md#draw-a-status-on-the-actor-mask) explains the masks, fallback, and save path.
 - Inspect the approved battlefield reference via `inspect_project_and_catalogue({ includeApprovedStatusReference: true, includeAnalytics: false })`.
 - Pick one legible gesture. Draw the silhouette and its breakup at 12 FPS. Tween paths at 60 FPS, snapping the final position to the pixel grid. Let Shuriken carry the wake, falling chips or rising smoke. A tiny spark can be one pixel. For 3–5 px details start with [the editable fragment sheet](assets/combat_fragments.aseprite) or plot them directly.
 - Use `build_spell_vfx({cardKey, effectCategory, previewOnly: true, ...})`. In the code sandbox run `spellsource-vfx lint effect.json`. **Wrong pitch** needs a mathematical correction. **Too many or too few painted pixels** needs a redraw. **Too much travel** needs motion changes. Keep these decisions separate.

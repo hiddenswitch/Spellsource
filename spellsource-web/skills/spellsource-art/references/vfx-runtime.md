@@ -103,9 +103,11 @@ After review, pass the exact chosen spec as `hierarchySpecOverride` with `previe
 
 ## Scripted choreography with Luau API 3
 
-Start with [Classic Arc](../assets/classic-arc.luau) to match the existing missile on the reference lane. To experiment, move the two cubic controls and compare against the same hierarchy without a plan. For a status, [Rim Light](../assets/rim-light.luau) places two [seven-pixel glints](../assets/glint-cels.luau) outside the projected body. Build it with `--category STATUS_AURA --sheet status_enchanted_aura.aseprite --fit-actor Dryad --plan rim-light.luau --procedural Glint:7x7x5=glint-cels.luau`.
+Use [the Luau playbook](luau-playbook.md) for runnable presets, source editing, probe coverage, WebGL comparison and the save path.
 
-Use the hierarchy for sprite sheets, sorting, lifetime and physics. Paint the head, fragments and impact shapes in Besprited or Aseprite. Use Luau to decide **where and when** the pieces play. For example, [Ember Recall](../assets/ember-recall.luau) staggers a volley by one cel per target and sends a single [tiny ember](../assets/ember-cels.luau) home beneath the impact. The returning spark has no contact. The target reacts just once.
+Start with [Classic Arc](classic-arc.luau) to match the existing missile on the reference lane. To experiment, move the two cubic controls and compare against the same hierarchy without a plan. For a status, [Rim Light](rim-light.luau) places two [seven-pixel glints](glint-cels.luau) outside the projected body. Build it with `--category STATUS_AURA --sheet status_enchanted_aura.aseprite --fit-actor Dryad --plan rim-light.luau --procedural Glint:7x7x5=glint-cels.luau`.
+
+Use the hierarchy for sprite sheets, sorting, lifetime and physics. Paint the head, fragments and impact shapes in Besprited or Aseprite. Use Luau to decide **where and when** the pieces play. For example, [Ember Recall](ember-recall.luau) staggers a volley by one cel per target and sends a single [tiny ember](ember-cels.luau) home beneath the impact. The returning spark has no contact. The target reacts just once.
 
 ```sh
 # Run with both .luau examples in the working directory.

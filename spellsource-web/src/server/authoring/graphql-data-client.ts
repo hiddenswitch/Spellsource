@@ -1,3 +1,4 @@
+import { validateVfxCards, validateVfxPatches } from "./vfx-save";
 import { SpanKind, TraceFlags, trace as otelTrace } from "@opentelemetry/api";
 import { recordWorkshopMatchSpan, workshopMatchTraceId } from "./workshop-match-trace";
 import { allocateArtVariationBadges } from "./stream-buffer";
@@ -747,7 +748,7 @@ export class AuthoringGraphQLDataClient {
     initialCardsMap?: CardsMap;
   }): Promise<AuthoringProject> {
     const starter = createStarterCardsForScope(input.scope, input.title);
-    const cardsMap = input.initialCardsMap ?? starter.cardsMap;
+    const cardsMap = input.initialCardsMap ? await validateVfxCards(revisionCards(input.initialCardsMap)) : starter.cardsMap;
 
     try {
       const data = await this.executeGraphQL<{
@@ -983,8 +984,20 @@ export class AuthoringGraphQLDataClient {
   }
 
   async commitProjectPatch(input: CommitProjectPatchInput): Promise<CommitProjectPatchOutput> {
+    if (input.patches?.length) {
+      const patches = await validateVfxPatches(cardEntryPatches(input.patches), async () => {
+        const project = await this.getProject(input.projectId);
+        const base = project?.headRevision?.id === input.expectedBaseRevisionId ? project.headRevision :
+          project?.revisions?.find(revision => revision.id === input.expectedBaseRevisionId);
+        if (!base) throw new Error("Expected base revision not found in project");
+        return {cardsMap: base.cardsMap, encounterSpec: base.encounterSpec ?? null, testsMap: base.testsMap ?? {}};
+      });
+      input = { ...input, patches };
+    } else if (input.proposedCardsMap) {
+      input = { ...input, proposedCardsMap: await validateVfxCards(revisionCards(input.proposedCardsMap)) };
+    }
     try {
-      const cardsPatch = input.patches?.length ? cardEntryPatches(input.patches) : input.proposedCardsMap ?? [];
+      const cardsPatch = input.patches?.length ? input.patches : input.proposedCardsMap ?? [];
       const data = await this.executeGraphQL<{
         commitProjectPatch: {
           commitProjectPatchResult?: {
@@ -2295,6 +2308,7 @@ export class AuthoringGraphQLDataClient {
     cardsManifestJson: CardsMap;
     turnNumber?: number;
   }): Promise<AuthoringGameSnapshot> {
+    params = { ...params, cardsManifestJson: await validateVfxCards(revisionCards(params.cardsManifestJson)) };
     try {
       if (params.sessionId) {
         const callStarted = Date.now();

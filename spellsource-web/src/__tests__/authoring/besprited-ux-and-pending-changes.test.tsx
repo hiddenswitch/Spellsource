@@ -182,6 +182,7 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     const viewport = document.createElement("div");
     viewport.setAttribute("data-workshop-viewport", "true");
     Object.defineProperty(viewport, "scrollHeight", { value: 940, configurable: true });
+    Object.defineProperty(viewport, "clientHeight", { value: 400, configurable: true });
     const scrollToMock = jest.fn();
     viewport.scrollTo = scrollToMock;
     document.body.appendChild(viewport);
@@ -192,6 +193,9 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       return 1;
     }) as typeof window.requestAnimationFrame;
     try {
+      scrollWorkshopViewportToBottom("smooth");
+      expect(scrollToMock).not.toHaveBeenCalled();
+      viewport.scrollTop = 540;
       scrollWorkshopViewportToBottom("smooth");
       expect(scrollToMock).toHaveBeenCalledWith({ top: 940, behavior: "smooth" });
     } finally {

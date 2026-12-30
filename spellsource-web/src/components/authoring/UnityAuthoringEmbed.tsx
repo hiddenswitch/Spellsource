@@ -808,6 +808,7 @@ export const UnityAuthoringEmbed = forwardRef<
         <SpellsourceWebGLCanvas
           ref={webglCanvasRef}
           layout="embedded"
+          motionPreview={authoringMode === "vfx_preview"}
           controller={bridge}
           manageControllerWindowLifecycle={true}
           canvasRefOut={canvasRef}

@@ -1,7 +1,8 @@
+import { summarizeLuauValidation, type LuauValidation } from "../../lib/luau-validation";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CEL_FPS, MOTION_FPS } from "../../lib/vfx-time";
 import type { InlineSpriteSheetSpec } from "../../lib/authoring-types";
-import { dispatchUnityBridgeCommand } from "./UnityAuthoringEmbed";
+import { dispatchUnityBridgeCommand, VfxAuthoring } from "./UnityAuthoringEmbed";
 
 export type VfxEmitterRole = "Cast" | "Missile" | "Hit";
 export type VfxEmitterShape = "Circle" | "Cone" | "Box" | "Edge";
@@ -194,6 +195,7 @@ export interface AuthoredParticleHierarchyDocument {
   author: string;
   description: string;
   stepperFps: typeof CEL_FPS;
+  luauScript?: { apiVersion?: number; source?: string };
   inlineTextures: UnityInlineTextureEntry[];
   root: UnityParticleNodeSpec;
 }
@@ -203,6 +205,8 @@ export interface ParticleTimelineEditorProps {
   exportedSpriteSheets?: InlineSpriteSheetSpec[];
   onChange: (nextJson: string) => void;
   onSaveToCard: (nextJson: string) => Promise<void> | void;
+  embedUnity?: boolean;
+  spellCardId?: string;
   onScrubInWebGL?: (nextJson: string, timestampSec: number) => void;
 }
 
@@ -295,7 +299,7 @@ export const SPELL_VFX_PRESETS: SpellVfxPresetMeta[] = [
 ];
 
 export function quantizeMotionTime(timeSec: number): number {
-  const clamped = Math.max(0, Math.min(2.0, Number.isFinite(timeSec) ? timeSec : 0));
+  const clamped = Math.max(0, Math.min(6, Number.isFinite(timeSec) ? timeSec : 0));
   return Math.round(clamped * MOTION_FPS) / MOTION_FPS;
 }
 
@@ -964,6 +968,8 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
   exportedSpriteSheets = [],
   onChange,
   onSaveToCard,
+  embedUnity = false,
+  spellCardId,
   onScrubInWebGL,
 }) => {
   const initialDoc = useMemo<AuthoredParticleHierarchyDocument>(() => {
@@ -984,6 +990,18 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
   );
   const [saving, setSaving] = useState<boolean>(false);
 
+  const [checking, setChecking] = useState(false);
+  const [preflight, setPreflight] = useState<{
+    draft: string; spellCardId?: string; hierarchyJson?: string; validation?: LuauValidation; error?: string;
+  }>();
+  const [target, setTarget] = useState("Dreadnaught");
+  const [spanSeconds, setSpanSeconds] = useState(2);
+  const [showPlayer, setShowPlayer] = useState(false);
+  const draft = useRef({json: rawJsonDraft, spellCardId});
+  draft.current = {json: rawJsonDraft, spellCardId};
+  const checked = preflight?.draft === rawJsonDraft && preflight.spellCardId === spellCardId ? preflight : undefined;
+  const scripted = Boolean(hierarchy.luauScript);
+  const playerJson = scripted ? checked?.hierarchyJson : rawJsonDraft;
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
 
   // Synchronize external `value` changes when valid
@@ -1007,19 +1025,20 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
       const serialized = JSON.stringify(nextDoc, null, 2);
       setRawJsonDraft(serialized);
       onChange(serialized);
-      dispatchUnityBridgeCommand({
+      if (!embedUnity && !nextDoc.luauScript) dispatchUnityBridgeCommand({
         action: "load_hierarchy_json",
         hierarchyJson: serialized,
       });
     },
-    [onChange]
+    [embedUnity, onChange]
   );
 
   const triggerScrubAt = useCallback(
     (nextTimeSec: number, jsonOverride?: string) => {
-      const clamped = quantizeMotionTime(nextTimeSec);
+      const clamped = quantizeMotionTime(Math.min(spanSeconds, nextTimeSec));
       setScrubTime(clamped);
-      const activeJson = jsonOverride ?? JSON.stringify(hierarchy, null, 2);
+      if (embedUnity || (scripted && !checked?.hierarchyJson)) return;
+      const activeJson = checked?.hierarchyJson ?? jsonOverride ?? JSON.stringify(hierarchy, null, 2);
       dispatchUnityBridgeCommand({
         action: "control_particles",
         playbackAction: "simulate",
@@ -1028,7 +1047,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
       });
       onScrubInWebGL?.(activeJson, clamped);
     },
-    [hierarchy, onScrubInWebGL]
+    [hierarchy, onScrubInWebGL, embedUnity, scripted, checked, spanSeconds]
   );
 
   // Use elapsed time so a dropped browser frame never stretches the cast.
@@ -1044,7 +1063,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
     let frame = 0;
     let previous = -1;
     const sample = (now: number) => {
-      const next = quantizeMotionTime(((now - start) / 1000) % 2);
+      const next = quantizeMotionTime(((now - start) / 1000) % spanSeconds);
       if (previous !== next) {
         previous = next;
         triggerScrubAt(next, activeJson);
@@ -1053,11 +1072,11 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
     };
     frame = requestAnimationFrame(sample);
     return () => cancelAnimationFrame(frame);
-  }, [isPlaying, hierarchy, triggerScrubAt]);
+  }, [isPlaying, hierarchy, triggerScrubAt, spanSeconds]);
 
   // Render crisp 2D pixel preview canvas at `scrubTime`
   const simulatedParticles = useMemo(
-    () => simulateParticlePreviewAtTime(hierarchy, scrubTime, 340, 124),
+    () => hierarchy.luauScript?.source ? [] : simulateParticlePreviewAtTime(hierarchy, scrubTime, 340, 124),
     [hierarchy, scrubTime]
   );
 
@@ -1221,13 +1240,51 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
     });
   };
 
+  const validateDraft = async () => {
+    if (!rawValidation.valid) return;
+    if (!scripted) return rawJsonDraft;
+    if (checked?.hierarchyJson) return checked.hierarchyJson;
+    setChecking(true);
+    try {
+      const response = await fetch("/api/authoring/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "validate_vfx", hierarchyJson: rawJsonDraft, cardKey: spellCardId }),
+      });
+      const result = await response.json();
+      if (draft.current.json !== rawJsonDraft || draft.current.spellCardId !== spellCardId) return;
+      if (!response.ok || !result.validation || !result.hierarchyJson) {
+        throw new Error(result.error || "Luau validation failed.");
+      }
+      setPreflight({ draft: rawJsonDraft, spellCardId, hierarchyJson: result.hierarchyJson, validation: result.validation });
+      return result.hierarchyJson as string;
+    } catch (error) {
+      setPreflight({ draft: rawJsonDraft, spellCardId, error: error instanceof Error ? error.message : "Could not validate Luau." });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const openPlayer = async () => {
+    if (showPlayer && playerJson) {
+      setShowPlayer(false);
+      return;
+    }
+    const json = await validateDraft();
+    if (!json) return;
+    if (embedUnity) setShowPlayer(true);
+    else {
+      dispatchUnityBridgeCommand({action: "set_authoring_mode", mode: "vfx_preview", hierarchyJson: json});
+      dispatchUnityBridgeCommand({action: "control_particles", playbackAction: "simulate", simulationTime: scrubTime});
+      onScrubInWebGL?.(json, scrubTime);
+    }
+  };
+
   const handleSave = async () => {
-    const serialized = rawValidation.valid
-      ? rawJsonDraft
-      : JSON.stringify(hierarchy, null, 2);
     setSaving(true);
     try {
-      await onSaveToCard(serialized);
+      const serialized = await validateDraft();
+      if (serialized) await onSaveToCard(serialized);
     } finally {
       setSaving(false);
     }
@@ -1256,7 +1313,8 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
           <button
             type="button"
             data-testid="vfx-scrub-webgl-btn"
-            onClick={() => triggerScrubAt(scrubTime)}
+            disabled={checking || !rawValidation.valid}
+            onClick={() => void openPlayer()}
             style={{
               fontSize: 12,
               padding: "4px 10px",
@@ -1267,12 +1325,12 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
               cursor: "pointer",
             }}
           >
-            Scrub in Unity WebGL ({scrubTime.toFixed(2)}s)
+            {showPlayer && playerJson ? "Close Unity" : "Scrub in Unity WebGL"} ({scrubTime.toFixed(2)}s)
           </button>
           <button
             type="button"
             data-testid="vfx-save-to-card-btn"
-            disabled={saving || !rawValidation.valid}
+            disabled={saving || checking || !rawValidation.valid}
             onClick={() => void handleSave()}
             style={{
               fontSize: 12,
@@ -1315,6 +1373,25 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
         ))}
       </div>
 
+      {scripted && <div style={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8}}>
+        <button type="button" data-testid="vfx-check-luau" disabled={checking || !rawValidation.valid}
+          onClick={() => void validateDraft()}>{checking ? "Checking…" : "Check Luau"}</button>
+        {checked?.error ? <span role="alert" style={{color:"#ffb88b"}}>{checked.error}</span> :
+          <span role="status">{checked?.validation
+            ? "Luau probes · " + summarizeLuauValidation(checked.validation)
+            : "Check the script before previewing. Saving repeats this check."}</span>}
+      </div>}
+      {embedUnity && showPlayer && playerJson && rawValidation.valid &&
+        <div style={{display: "grid", gap: 6}}>
+          <label>Review target{" "}
+            <select value={target} onChange={e => setTarget(e.target.value)}>
+              {["Floating Eye", "Bogling", "Cat", "Dryad", "Dreadnaught", "Tank Demon"].map(actor =>
+                <option key={actor}>{actor}</option>)}
+            </select>
+          </label>
+          <VfxAuthoring hierarchyJson={playerJson} spellCardId={spellCardId} target={target} simulationTime={scrubTime} height={360} />
+        </div>}
+
       {/* 60 FPS timeline + Live 2D Pixel Preview Canvas */}
       <div
         style={{
@@ -1327,7 +1404,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
           border: "1px solid #262b47",
         }}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <div hidden={Boolean(hierarchy.luauScript?.source || (showPlayer && playerJson))}>
           <canvas
             ref={previewCanvasRef}
             data-testid="vfx-preview-canvas"
@@ -1414,7 +1491,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
               type="range"
               data-testid="vfx-timeline-slider"
               min={0}
-              max={2.0}
+              max={spanSeconds}
               step={1 / MOTION_FPS}
               value={quantizeMotionTime(scrubTime)}
               onChange={(e) => {
@@ -1423,7 +1500,15 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
               }}
               style={{ flex: 1 }}
             />
-            <code style={{ minWidth: 44 }}>{scrubTime.toFixed(2)}s</code>
+            <code style={{ minWidth: 44 }}>{scrubTime.toFixed(3)}s</code>
+            <select aria-label="Timeline duration" value={spanSeconds}
+              onChange={e => {
+                const next = Number(e.target.value);
+                setSpanSeconds(next);
+                if (scrubTime > next) triggerScrubAt(next);
+              }}>
+              {[1, 2, 3, 4, 5, 6].map(n => <option key={n} value={n}>{n}s</option>)}
+            </select>
           </label>
 
           {/* 50 PPU Inline Sprite Sheet Binding */}
@@ -1870,7 +1955,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
           }}
         >
           {rawDrawerOpen ? "▼ Hide" : "▶ Show"} hierarchy JSON{" "}
-          {rawValidation.valid ? "(Valid v1.0)" : `(${rawValidation.errors.length} Schema Error)`}
+          {rawValidation.valid ? "(Schema v1.0)" : `(${rawValidation.errors.length} Schema Error)`}
         </button>
 
         {!rawValidation.valid && (

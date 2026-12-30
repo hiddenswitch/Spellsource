@@ -90,6 +90,17 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
       skillName, path: "references/vfx-runtime.md",
     });
     expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
+    for (const [file, example] of [
+      ["luau-playbook.md", "probeTargetCardId"],
+      ["classic-arc.luau", "plan_launch"],
+      ["ember-recall.luau", "plan_reaction"],
+      ["ember-cels.luau", "canvas.pset"],
+      ["rim-light.luau", "plan_status"],
+      ["glint-cels.luau", "canvas.pset"],
+    ]) {
+      const reference = await (skillTools.skill_read as any).execute({skillName, path: "references/" + file});
+      expect(JSON.stringify(reference)).toContain(example);
+    }
 
     for (const path of ["references/besprited-drawing.md", "references/besprited-dimetric.md"]) {
       expect(JSON.stringify(art)).toContain(`](${path})`);

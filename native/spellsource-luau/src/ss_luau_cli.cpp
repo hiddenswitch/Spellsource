@@ -1,5 +1,6 @@
 // ss_luau_cli.cpp — Authoring-time Luau bytecode compiler & sandboxed validator for build_spell_vfx
 #include "spellsource_luau.h"
+#include "cli_coverage.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -76,7 +77,7 @@ int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr,
             "Usage:\n"
-            "  ss_luau_cli compile <file|-> [--validate-vfx|--validate-plan]\n"
+            "  ss_luau_cli compile <file|-> [--validate-vfx|--validate-plan|--validate-status] [seed] [extra-target-card-id] [spell-card-id]\n"
             "  ss_luau_cli render-sprite <file|-> <width> <height> <frames> [seed]\n");
         return 1;
     }
@@ -103,27 +104,49 @@ int main(int argc, char** argv) {
     if (mode == "compile") {
         bool validate_vfx = (argc >= 4 && std::strcmp(argv[3], "--validate-vfx") == 0);
         bool plan = argc>=4 && std::strcmp(argv[3], "--validate-plan")==0;
+        const bool status = argc >= 4 && std::strcmp(argv[3], "--validate-status") == 0;
         uint32_t hooks=0;
         // Report only resources exercised during the probes. The player resolves
         // the actual targets and conditional branches again for every live cast.
         std::set<std::string> bindings;
-        if (validate_vfx || plan) {
+        auto probe = [&](const uint8_t* program, size_t length) -> int {
+            const uint32_t seed = argc >= 5 ? static_cast<uint32_t>(std::strtoul(argv[4], nullptr, 10)) : 2166u;
             SsLuauVm* vm = ss_luau_vm_create(2u * 1024u * 1024u);
-            if (!vm) {
-                ss_luau_free_buffer(bc);
-                std::printf("{\"ok\":false,\"error\":\"Failed to create sandboxed Luau VM\"}\n");
-                return 3;
+            if (!vm) return -1;
+            if (status) {
+                // ActorStatusCompositor draws once at tick zero. Exercise tiny and
+                // large synthetic masks, including transparent and protected pixels.
+                int run = SS_LUAU_OK;
+                for (int w : {15, 54}) {
+                    const int h = w == 15 ? 15 : 75;
+                    const int pixels = w * h;
+                    std::vector<uint8_t> ink(pixels), face(pixels), layers(pixels * 12);
+                    for (int y = 2; y < h - 2; ++y) {
+                        for (int x = 2; x < w - 2; ++x) {
+                            ink[y*w+x] = 1;
+                            if (y > h/2 && y < 4*h/5 && x > w/3 && x < 2*w/3) face[y*w+x] = 1;
+                        }
+                    }
+                    run = ss_luau_run_status_program(vm, program, length, w, h, ink.data(),
+                        face.data(), 0, seed, layers.data(), layers.data() + pixels * 4,
+                        layers.data() + pixels * 8, 50000u, 250000u, err, sizeof(err));
+                    if (run != SS_LUAU_OK) break;
+                }
+                ss_luau_vm_destroy(vm);
+                return run;
             }
+            coverage::sawEventHandler = false;
             // Probe each hook with both hero and minion snapshots before accepting the script.
             SsLuauEventContext evt{};
             evt.phase = SS_LUAU_PHASE_IMPACT;
             evt.tick = 0;
             evt.progress = 1.0f;
-            evt.seed = 2166u;
+            evt.seed = seed;
             evt.damage = 3;
             evt.target_index = 0;
             evt.target_count = 1;
-            std::snprintf(evt.spell_card_id, sizeof(evt.spell_card_id), "spell_probe");
+            std::snprintf(evt.spell_card_id, sizeof(evt.spell_card_id), "%s",
+                argc >= 7 && argv[6][0] ? argv[6] : "spell_probe");
             evt.source.entity_id = 1;
             evt.source.is_hero = 1;
             evt.source.is_friendly = 1;
@@ -145,14 +168,21 @@ int main(int argc, char** argv) {
             uint32_t cmd_count = 0;
             int32_t run_rc = SS_LUAU_OK;
             // Test both branches, including a three-target lane. Launch is independent of cast.
-            for (int hero=1; hero>=0 && run_rc==SS_LUAU_OK; --hero) {
-                evt.target.is_hero=hero;
+            const int scenarios = argc >= 6 && argv[5][0] ? 4 : 2;
+            for (int scenario=0; scenario<scenarios && run_rc==SS_LUAU_OK; ++scenario) {
+                const bool hero = scenario % 2 == 0;
+                evt.target.is_hero = hero;
+                evt.target.width_px = 32;
+                evt.target.height_px = 36;
                 if (!hero) {
                     evt.target.width_px=evt.target.height_px=15;
                     std::snprintf(evt.target.card_id,sizeof(evt.target.card_id),"minion_eye");
                 }
+                if (scenario >= 2) std::snprintf(evt.target.card_id, sizeof(evt.target.card_id), "%s", argv[5]);
                 if (plan) {
                     SsPlanActor targets[3]={{evt.target,150,0},{evt.target,90,-20},{evt.target,-120,30}};
+                    targets[1].actor.entity_id = 3;
+                    targets[2].actor.entity_id = 4;
                     SsPlanTrack tracks[128]{};
                     SsPlanInput input{};
                     input.source=evt.source;
@@ -161,11 +191,12 @@ int main(int argc, char** argv) {
                     input.lift=.25f;
                     input.bend=.33f;
                     input.value=3;
-                    std::snprintf(input.spell_card_id,sizeof(input.spell_card_id),"spell_probe");
+                    std::snprintf(input.spell_card_id,sizeof(input.spell_card_id),"%s",evt.spell_card_id);
                     for (input.hook=0;input.hook<4 && run_rc==SS_LUAU_OK;++input.hook) {
                         input.target_count=input.hook==0 ? 0 : input.hook==1 && !hero ? 3 : 1;
                         input.release_tick=hero ? 1 : 0;
-                        run_rc=ss_luau_run_vfx_plan(vm,bc,bc_len,&input,targets,tracks,128,&cmd_count,&hooks,50000u,err,sizeof(err));
+                        input.seed = evt.seed + (input.hook == 2 ? 1 : 0);
+                        run_rc=ss_luau_run_vfx_plan(vm,program,length,&input,targets,tracks,128,&cmd_count,&hooks,50000u,err,sizeof(err));
                         for (uint32_t i = 0; i < cmd_count; ++i) {
                             const auto& t = tracks[i];
                             const auto prefix = std::to_string(input.hook) + "/";
@@ -183,18 +214,37 @@ int main(int argc, char** argv) {
                         const int steps=phase==SS_LUAU_PHASE_FLIGHT_TICK ? 6 : 1;
                         for (evt.tick=0;evt.tick<steps && run_rc==SS_LUAU_OK;++evt.tick) {
                             evt.progress=phase==SS_LUAU_PHASE_IMPACT ? 1.f : evt.tick/6.f;
-                            run_rc=ss_luau_run_vfx_event(vm,bc,bc_len,&evt,cmds,32u,&cmd_count,50000u,err,sizeof(err));
+                            run_rc=ss_luau_run_vfx_event(vm,program,length,&evt,cmds,32u,&cmd_count,50000u,err,sizeof(err));
+                            for (uint32_t i = 0; i < cmd_count; ++i) {
+                                const auto& cmd = cmds[i];
+                                if (cmd.cmd_type == SS_LUAU_CMD_PLAY_CLIP)
+                                    bindings.insert(std::to_string(phase) + "/clip/" + cmd.str_arg);
+                            }
                         }
                     }
                 }
             }
             ss_luau_vm_destroy(vm);
+            if (validate_vfx && run_rc == SS_LUAU_OK && !coverage::sawEventHandler) {
+                std::snprintf(err, sizeof(err), "No recognized v2 event hook");
+                return -1;
+            }
+            return run_rc;
+        };
+        std::string report = "null";
+        if (validate_vfx || plan || status) {
+            int run_rc = probe(bc, bc_len);
             if (run_rc != SS_LUAU_OK) {
                 ss_luau_free_buffer(bc);
                 std::printf("{\"ok\":false,\"status\":%d,\"error\":\"%s\"}\n",
                             run_rc, json_escape(err[0] ? err : "Luau VFX runtime validation failed").c_str());
                 return 3;
             }
+            const auto validatedHooks = hooks;
+            const auto validatedBindings = bindings;
+            report = coverage::measure(src, probe);
+            hooks = validatedHooks;
+            bindings = validatedBindings;
         }
 
         std::string b64 = base64_encode(bc, bc_len);
@@ -206,8 +256,8 @@ int main(int argc, char** argv) {
             manifest += json_escape(name.c_str());
             manifest.push_back('"');
         }
-        std::printf("{\"ok\":true,\"abiVersion\":%u,\"planHooks\":%u,\"bindings\":[%s],\"bytecodeLen\":%zu,\"bytecodeB64\":\"%s\"}\n",
-                    ss_luau_abi_version(), hooks, manifest.c_str(), bc_len, b64.c_str());
+        std::printf("{\"ok\":true,\"abiVersion\":%u,\"planHooks\":%u,\"bindings\":[%s],\"coverage\":%s,\"bytecodeLen\":%zu,\"bytecodeB64\":\"%s\",\"statusValidated\":%s}\n",
+                    ss_luau_abi_version(), hooks, manifest.c_str(), report.c_str(), bc_len, b64.c_str(), status ? "true" : "false");
         return 0;
     }
 
@@ -244,11 +294,20 @@ int main(int argc, char** argv) {
                         run_rc, json_escape(err[0] ? err : "Luau sprite runtime error").c_str());
             return 3;
         }
+        auto report = coverage::measure(src, [&](const uint8_t* program, size_t length) -> int {
+            SsLuauVm* measured = ss_luau_vm_create(2u * 1024u * 1024u);
+            if (!measured) return -1;
+            std::vector<uint8_t> scratch(rgba.size());
+            int result = ss_luau_run_sprite_program(measured, program, length, w, h, n, seed,
+                scratch.data(), 150000u, 500000u, err, sizeof(err));
+            ss_luau_vm_destroy(measured);
+            return result;
+        });
         std::string bc_b64 = base64_encode(bc, bc_len);
         std::string rgba_b64 = base64_encode(rgba.data(), rgba.size());
         ss_luau_free_buffer(bc);
-        std::printf("{\"ok\":true,\"abiVersion\":%u,\"width\":%d,\"height\":%d,\"frameCount\":%d,\"bytecodeB64\":\"%s\",\"rgbaB64\":\"%s\"}\n",
-                    ss_luau_abi_version(), w, h, n, bc_b64.c_str(), rgba_b64.c_str());
+        std::printf("{\"ok\":true,\"abiVersion\":%u,\"width\":%d,\"height\":%d,\"frameCount\":%d,\"coverage\":%s,\"bytecodeB64\":\"%s\",\"rgbaB64\":\"%s\"}\n",
+                    ss_luau_abi_version(), w, h, n, report.c_str(), bc_b64.c_str(), rgba_b64.c_str());
         return 0;
     }
 

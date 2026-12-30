@@ -322,8 +322,8 @@ test("Luau plan validation covers launch and cast as well as impact", async () =
 test("Ember Recall checks the active branch, emitter and clip names before saving", async () => {
   const { compileLuauVfxScript } = await import("../../server/authoring/luau-vfx-compiler");
   const { readFileSync } = await import("node:fs");
-  const source = readFileSync("skills/spellsource-art/assets/ember-recall.luau", "utf8");
-  const art = readFileSync("skills/spellsource-art/assets/ember-cels.luau", "utf8");
+  const source = readFileSync("skills/spellsource-art/references/ember-recall.luau", "utf8");
+  const art = readFileSync("skills/spellsource-art/references/ember-cels.luau", "utf8");
   const plan = {
     apiVersion: 3 as const, source,
     proceduralSprites: [{ name: "Ember", width: 9, height: 9, frameCount: 4, source: art }],
@@ -344,4 +344,40 @@ test("Ember Recall checks the active branch, emitter and clip names before savin
   await expect(compileLuauVfxScript(plan, { ...spec, inlineTextures: [] })).rejects.toThrow(/clip "pixel_sigil"/);
   await expect(compileLuauVfxScript(plan, { ...spec, effectCategory: "OngoingStatus" })).rejects.toThrow(/plan_status/);
   await expect(compileLuauVfxScript({ apiVersion: 3, bytecodeB64: "AA==" })).rejects.toThrow(/source/);
+});
+
+test("agent can check a static mask companion separately from an animated aura", async () => {
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const core = new SpellsourceToolCore({getHeadState: async () => ({cardsMap: {web: {cardDesc: {}}}})} as any);
+  const input = {cardKey:"web", statusCompanion:{source:'assert(canvas.is_ink(3, 3))'}};
+  const out = await core.buildSpellVfx({...input, validateOnly: true});
+  expect(out.structured).toMatchObject({luauValidation:{programs:[{name:"Status", coverage:{hits:{"1":2}}}]}});
+  await expect(core.buildSpellVfx(input)).rejects.toThrow(/validateOnly/);
+});
+
+test.each(["classic-arc", "ember-recall", "rim-light"] as const)("agent can lint %s and edit its sources without rendering or saving", async luauPreset => {
+  const { SpellsourceToolCore } = await import("../../server/authoring/core/tool-core");
+  const commit = jest.fn();
+  const core = new SpellsourceToolCore({
+    getHeadState: async () => ({cardsMap:{fireball:{cardDesc:{}}}, headRevisionId:"r"}),
+    gqlClient: {commitProjectPatch:commit},
+  } as any);
+  const status = luauPreset === "rim-light";
+  const out = await core.buildSpellVfx({
+    cardKey: "fireball", luauPreset, validateOnly: true,
+    effectCategory: status ? "BUFF_AURA" : "PROJECTILE",
+    hierarchySpecOverride: {
+      schemaVersion: "1.0", effectCategory: status ? "OngoingStatus" : "SpellVfx",
+      inlineTextures: [{name:"pixel_sigil"}],
+      root: {name:"Spell", children:[
+        ...["Cast","Missile","Hit"].map(role=>({name:role,missileView:{role,enabled:true}})),
+        {name:"Sparks",particleSystem:{}},
+      ]},
+    },
+  });
+  const structured = out.structured as any;
+  expect(structured.luauScript.source).toContain(status ? "plan_status" : "plan_launch");
+  expect(structured.luauValidation.programs[0].coverage.total).toBeGreaterThan(0);
+  expect(structured.luauValidation.programs).toHaveLength(luauPreset === "classic-arc" ? 1 : 2);
+  expect(commit).not.toHaveBeenCalled();
 });

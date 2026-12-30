@@ -1,10 +1,11 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import SpellsourceWebGLCanvas, {
+  VfxAuthoring,
   BattlefieldAuthoring,
   resetUnityBrowserGuardsStateForTesting,
 } from "../../components/webgl/SpellsourceWebGLCanvas";
-import { resetSharedUnityBridgeController } from "../../components/authoring/UnityBridgeController";
+import { resetSharedUnityBridgeController, UnityBridgeController } from "../../components/authoring/UnityBridgeController";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,6 +47,37 @@ describe("SpellsourceWebGLCanvas lifecycle serialization & memory safety", () =>
     delete window.createUnityInstance;
     delete window.__spellsourceUnityInstance;
     resetUnityBrowserGuardsStateForTesting();
+  });
+
+  test("a visible effect uses display cadence and scrubbing during boot only keeps the latest seek", async () => {
+    const bridge = new UnityBridgeController("vfx_preview");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const boot = deferred<{Quit: () => Promise<void>}>();
+    window.createUnityInstance = jest.fn(() => boot.promise);
+    try {
+      for (const tick of [0, 15, 20, 7]) {
+        await act(async () => {
+          root.render(<VfxAuthoring controller={bridge} hierarchyJson='{"root":{"name":"Arc"}}'
+            target="Floating Eye" spellCardId="spell_arc" simulationTime={tick / 60}/>);
+        });
+      }
+      expect(window.__spellsourceUnityPerfState?.targetFps).toBe(60);
+      const commands = bridge.getQueuedCommands();
+      expect(commands.filter(c => c.action === "set_authoring_mode")).toEqual([
+        expect.objectContaining({target: "Floating Eye", spellCardId: "spell_arc"}),
+      ]);
+      expect(commands.filter(c => c.action === "control_particles")).toEqual([
+        expect.objectContaining({playbackAction: "simulate", simulationTime: 7 / 60}),
+      ]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+        boot.resolve({Quit: async () => {}});
+      });
+      container.remove();
+    }
   });
 
   test("serializes Quit() before starting a second createUnityInstance() on remount", async () => {

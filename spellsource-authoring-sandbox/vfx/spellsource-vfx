@@ -326,6 +326,7 @@ def cmd_render(args: argparse.Namespace) -> int:
                 duration = (ticks + int("Cast" in cues)) / 12 + hit
         status, _, body = post_json(f"{base_url}/render-vfx", {
             "hierarchyJson": json.dumps(hierarchy),
+            "spellCardId": args.spell_card_id,
             "effectCategory": category,
             "durationSeconds": duration,
             "frameCount": args.frames,
@@ -725,6 +726,7 @@ def main() -> int:
     p_render.add_argument("--out-dir", default=DEFAULT_OUT_DIR, help="Output directory (empty string disables writing files).")
     p_render.add_argument("--name", default="", help="Output filename stem.")
     p_render.add_argument("--category", default="", choices=["", "PROJECTILE", "IMPACT", "AOE_NOVA", "BEAM", "BUFF_AURA", "STATUS_AURA"], help="Stage layout & lifecycle category.")
+    p_render.add_argument("--spell-card-id", default="spell_preview", help="Card ID passed to Luau in both comparison runs.")
     p_render.add_argument("--caster", choices=ACTORS, default="Dryad")
     p_render.add_argument("--target", choices=ACTORS, default="Dreadnaught")
     p_render.add_argument("--review", action="store_true", help="Write a local frame-by-frame HTML viewer.")

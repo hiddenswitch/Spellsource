@@ -6,6 +6,9 @@
 
 #ifdef SS_LUAU_ENABLE_COMPILER
 #include "luacode.h"
+#ifdef SS_LUAU_CLI
+#include "cli_coverage.h"
+#endif
 #endif
 
 #include <algorithm>
@@ -1499,10 +1502,16 @@ static int l_run_status_protected(lua_State* L) {
         return 0;
     }
 
+#ifdef SS_LUAU_CLI
+    const int root = coverage::retain(T);
+#endif
     int pcall_rc = lua_pcall(T, 0, 1, 0);
     if (pcall_rc == LUA_OK && lua_isfunction(T, -1)) {
         pcall_rc = lua_pcall(T, 0, 0, 0);
     }
+#ifdef SS_LUAU_CLI
+    if (pcall_rc == LUA_OK) coverage::finish(T, root);
+#endif
 
     if (pcall_rc != LUA_OK) {
         if (pcall_rc != LUA_ERRMEM) {
@@ -1583,6 +1592,9 @@ static int l_run_sprite_protected(lua_State* L) {
     std::memset(vm->ctx.layers[1], 0, cel_bytes);
     std::memset(vm->ctx.layers[2], 0, cel_bytes);
 
+#ifdef SS_LUAU_CLI
+    const int root = coverage::retain(T);
+#endif
     int pcall_rc = lua_pcall(T, 0, 1, 0);
     if (pcall_rc != LUA_OK) {
         if (pcall_rc != LUA_ERRMEM) {
@@ -1659,7 +1671,13 @@ static int l_run_sprite_protected(lua_State* L) {
                 args->load_failed = 1;
                 return 0;
             }
+#ifdef SS_LUAU_CLI
+            const int cel = coverage::retain(T);
+#endif
             pcall_rc = lua_pcall(T, 0, 0, 0);
+#ifdef SS_LUAU_CLI
+            coverage::finish(T, cel);
+#endif
             if (pcall_rc != LUA_OK) {
                 if (pcall_rc != LUA_ERRMEM) {
                     const char* msg = lua_tostring(T, -1);
@@ -1677,6 +1695,9 @@ static int l_run_sprite_protected(lua_State* L) {
         alpha_over_rgba(dst_cel, vm->ctx.layers[2], cel_pixels);
     }
 
+#ifdef SS_LUAU_CLI
+    coverage::finish(T, root);
+#endif
     lua_pushinteger(L, LUA_OK);
     return 1;
 }
@@ -1752,6 +1773,9 @@ static int l_run_vfx_event_protected(lua_State* L) {
         return 0;
     }
 
+#ifdef SS_LUAU_CLI
+    const int root = coverage::retain(T);
+#endif
     int pcall_rc = lua_pcall(T, 0, 1, 0);
     if (pcall_rc != LUA_OK) {
         if (pcall_rc != LUA_ERRMEM) {
@@ -1843,6 +1867,9 @@ static int l_run_vfx_event_protected(lua_State* L) {
     }
 
     if (found_handler) {
+#ifdef SS_LUAU_CLI
+        if (!ctx.plan) coverage::sawEventHandler = true;
+#endif
         if (ctx.plan) push_plan_tables(T, ctx);
         else push_event_and_fx_tables(T, *args->evt_ctx);
         pcall_rc = lua_pcall(T, 2, 0, 0);
@@ -1856,6 +1883,9 @@ static int l_run_vfx_event_protected(lua_State* L) {
         }
     }
 
+#ifdef SS_LUAU_CLI
+    coverage::finish(T, root);
+#endif
     lua_pushinteger(L, LUA_OK);
     return 1;
 }

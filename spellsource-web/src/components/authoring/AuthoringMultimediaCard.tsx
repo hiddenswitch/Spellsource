@@ -671,6 +671,14 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     | undefined;
   const primaryVfxFallback = nonQrMediaItems.find((m) => m.kind === "vfx_preview");
   const primaryVfxFallbackSrc = primaryVfxFallback ? resolveMultimediaImageSrc(primaryVfxFallback) : null;
+  const review = {
+    hierarchyJson: vfxSpec && JSON.stringify(vfxSpec),
+    spellCardId: typeof proposed?.cardKey === "string" ? proposed.cardKey : undefined,
+  };
+  const openVfx = () => dispatchAdhocCanvasCommand({
+    action: "set_authoring_mode", mode: "vfx_preview", ...review,
+    caster: vfxPreviewData?.metrics?.caster, target: vfxPreviewData?.metrics?.target,
+  });
   if (toolName === "build_spell_vfx" && vfxSpec && !isRunning && !proposed?.error) {
     const primaryTexture =
       vfxSpec.inlineTextures && vfxSpec.inlineTextures.length > 0
@@ -703,6 +711,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     return <div data-tool-call-id={toolCallId}>
       {vfxPreviewData && <VfxFilmstripPreview
         title={humanizeArtifactTitle(String(proposed?.cardKey ?? vfxSpec.root.name))}
+        {...review}
         preview={vfxPreviewData}
         fallbackSrc={primaryVfxFallbackSrc}
       />}
@@ -769,18 +778,10 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       <div data-tool-call-id={toolCallId}>
         <VfxFilmstripPreview
           title={label}
+          {...review}
           preview={vfxPreviewData}
           fallbackSrc={primaryVfxFallbackSrc}
-          onOpenWebgl={
-            vfxSpec
-              ? () =>
-                  dispatchAdhocCanvasCommand({
-                    action: "set_authoring_mode",
-                    mode: "vfx_preview",
-                    hierarchyJson: JSON.stringify(vfxSpec),
-                  })
-              : undefined
-          }
+          onOpenWebgl={vfxSpec ? openVfx : undefined}
         />
       </div>
     );
@@ -789,6 +790,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     {vfxPreviewData && (
       <VfxFilmstripPreview
         title={humanizeArtifactTitle(typeof proposed.cardKey === "string" ? proposed.cardKey : "Spell VFX")}
+        {...review}
         preview={vfxPreviewData}
         fallbackSrc={primaryVfxFallbackSrc}
       />
@@ -1234,6 +1236,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       {/* Particle VFX Filmstrip / Animated Preview + Summary */}
       {vfxPreviewData && (vfxPreviewData.animatedUrl || vfxPreviewData.filmstripUrl) ? (
         <VfxFilmstripPreview
+          {...review}
           title={humanizeArtifactTitle(
             typeof (structured ?? result)?.cardKey === "string"
               ? String((structured ?? result)?.cardKey)
@@ -1241,16 +1244,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
           )}
           preview={vfxPreviewData}
           fallbackSrc={primaryVfxFallbackSrc}
-          onOpenWebgl={
-            vfxSpec
-              ? () =>
-                  dispatchAdhocCanvasCommand({
-                    action: "set_authoring_mode",
-                    mode: "vfx_preview",
-                    hierarchyJson: JSON.stringify(vfxSpec),
-                  })
-              : undefined
-          }
+          onOpenWebgl={vfxSpec ? openVfx : undefined}
         />
       ) : vfxSpec && (
         <div
@@ -1277,13 +1271,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
           <button
             type="button"
             data-testid="multimedia-preview-vfx-btn"
-            onClick={() =>
-              dispatchAdhocCanvasCommand({
-                action: "set_authoring_mode",
-                mode: "vfx_preview",
-                hierarchyJson: JSON.stringify(vfxSpec),
-              })
-            }
+            onClick={openVfx}
             style={{
               fontSize: 11,
               padding: "3px 8px",

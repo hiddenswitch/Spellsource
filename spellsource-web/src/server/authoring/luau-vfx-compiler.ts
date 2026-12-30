@@ -1,3 +1,4 @@
+import type { LuauLineCoverage, LuauValidation } from "../../lib/luau-validation";
 import type { ParticleHierarchySpec } from "../../lib/authoring-types";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -18,14 +19,14 @@ export const luauProceduralSpriteInputSchema = z.object({
   width: z.number().int().min(1).max(128).default(16),
   height: z.number().int().min(1).max(128).default(16),
   frameCount: z.number().int().min(1).max(32).default(4),
-  seed: z.number().int().nonnegative().default(2166),
+  seed: z.number().int().nonnegative().max(0xffffffff).default(2166),
   source: z.string().min(1).max(32768),
   bytecodeB64: z.string().optional(),
 });
 
 export const luauVfxScriptInputSchema = z.object({
   apiVersion: z.union([z.literal(2), z.literal(3)]).default(2),
-  seed: z.number().int().nonnegative().default(2166),
+  seed: z.number().int().nonnegative().max(0xffffffff).default(2166),
   source: z
     .string()
     .max(65536)
@@ -75,7 +76,9 @@ export interface GeneratedInlineSheet {
 
 interface CliCompileResponse {
   ok: boolean;
+  statusValidated?: boolean;
   abiVersion?: number;
+  coverage?: LuauLineCoverage | null;
   planHooks?: number;
   bindings?: string[];
   bytecodeB64?: string;
@@ -157,6 +160,27 @@ async function packSpriteCelsToHorizontalStripPngB64(
   return pngBuf.toString("base64");
 }
 
+// StatusVisualSpec has a separate v1 mask program. ActorStatusCompositor
+// invokes it once at tick zero and WebGL consumes the compiled bytecode.
+export async function compileStatusCompanion(input: unknown) {
+  const companion = z.object({
+    apiVersion: z.literal(1).default(1),
+    source: z.string().min(1).max(65536).refine(s => Boolean(s.trim()), "Supply status Luau source."),
+    seed: z.number().int().nonnegative().max(0xffffffff).default(1963),
+    entryModule: z.string().optional(),
+  }).parse(input);
+  const binary = resolveLuauCliBinary();
+  if (!binary) throw new Error("The Luau validator is unavailable on this host.");
+  const result = await runLuauCli(binary, ["compile", "-", "--validate-status", String(companion.seed)], companion.source);
+  if (!result.ok || !result.statusValidated || !result.bytecodeB64) {
+    throw new Error("Luau status companion failed validation. " + (result.error ?? "Update ss_luau_cli."));
+  }
+  const validation: LuauValidation = {
+    hooks: [], bindings: [], programs: [{ name: "Status", coverage: result.coverage ?? null }],
+  };
+  return { compiled: {...companion, bytecodeB64: result.bytecodeB64}, validation };
+}
+
 // Validate the resources used by the compiler's hero and minion probes before saving.
 // The player also binds every executed branch against the actual cast group.
 function checkPlanBindings(
@@ -166,10 +190,15 @@ function checkPlanBindings(
   if (!(hooks & (ambient ? 8 : 2))) {
     throw new Error(ambient ? "This status requires plan_status." : "This spell requires plan_launch.");
   }
-  const clips = new Set([...sprites, ...(spec.inlineTextures ?? []).map((s) => s.name)]);
+  const textureNames = (spec.inlineTextures ?? []).map((s) => s.name);
+  if (new Set(textureNames).size !== textureNames.length) throw new Error("Duplicate inline texture name.");
+  const clips = new Set([...sprites, ...textureNames]);
   const emitters = new Map<string, number>();
   const branches = new Set<string>();
-  const visit = (node: ParticleHierarchySpec["root"]) => {
+  const visit = (node: ParticleHierarchySpec["root"], depth = 0) => {
+    if (depth > 64 || !node?.name || (node.children != null && !Array.isArray(node.children))) {
+      throw new Error("Invalid VFX hierarchy. Check node names, depth and children.");
+    }
     const view = node.missileView as {enabled?: boolean; role?: string} | undefined;
     if (node !== spec.root && view?.enabled) {
       const role = view.role || node.name;
@@ -179,7 +208,7 @@ function checkPlanBindings(
       emitters.set(node.name, (emitters.get(node.name) ?? 0) + 1);
     }
     for (const child of node.children ?? []) {
-      if (child && typeof child === "object") visit(child as ParticleHierarchySpec["root"]);
+      if (child && typeof child === "object") visit(child as ParticleHierarchySpec["root"], depth + 1);
     }
   };
   visit(spec.root);
@@ -195,8 +224,10 @@ function checkPlanBindings(
 
 export async function compileLuauVfxScript(
   rawScript: LuauVfxScriptInput,
-  hierarchy?: ParticleHierarchySpec
-): Promise<{ compiled: CompiledLuauVfxScript; generatedInlineTextures: GeneratedInlineSheet[] }> {
+  hierarchy?: ParticleHierarchySpec,
+  probeTargetCardId?: string,
+  spellCardId?: string
+): Promise<{ compiled: CompiledLuauVfxScript; generatedInlineTextures: GeneratedInlineSheet[]; validation: LuauValidation }> {
   return tracer.startActiveSpan("luau_vfx.compile", async (span) => {
     try {
       const parsed = luauVfxScriptInputSchema.parse(rawScript);
@@ -212,18 +243,35 @@ export async function compileLuauVfxScript(
       }
       const names = (parsed.proceduralSprites ?? []).map((sprite) => sprite.name);
       if (new Set(names).size !== names.length) throw new Error("Duplicate procedural sprite name.");
-      let bytecodeB64 = parsed.bytecodeB64;
+      if (!parsed.source?.trim() && (parsed.bytecodeB64 || !names.length)) {
+        throw new Error("Supply Luau source for validation. Bytecode alone cannot be saved.");
+      }
+      const validation: LuauValidation = { hooks: [], bindings: [], programs: [] };
+      let bytecodeB64: string | undefined;
       if (parsed.source && parsed.source.trim().length > 0) {
-        const res = await runLuauCli(binPath, ["compile", "-", parsed.apiVersion === 3 ? "--validate-plan" : "--validate-vfx"], parsed.source);
+        const args = ["compile", "-", parsed.apiVersion === 3 ? "--validate-plan" : "--validate-vfx", String(parsed.seed)];
+        if (probeTargetCardId || spellCardId) args.push(probeTargetCardId ?? "");
+        if (spellCardId) args.push(spellCardId.slice(0, 63));
+        const res = await runLuauCli(binPath, args, parsed.source);
         if (!res.ok || !res.bytecodeB64) {
           throw new Error(`Luau VFX choreography script failed validation: ${res.error ?? "compile error"}`);
         }
+        validation.bindings = res.bindings ?? [];
         if (parsed.apiVersion === 3) {
           if (res.abiVersion !== 2 || !res.planHooks || !res.bindings) {
             throw new Error("The native Luau compiler could not validate this plan. Update ss_luau_cli.");
           }
+          validation.hooks = ["plan_cast", "plan_launch", "plan_reaction", "plan_status"]
+            .filter((_, index) => res.planHooks! & (1 << index));
           if (hierarchy) checkPlanBindings(hierarchy, res.planHooks, res.bindings, names);
+        } else if (hierarchy) {
+          const clips = new Set([...names, ...(hierarchy.inlineTextures ?? []).map(sheet => sheet.name)]);
+          for (const binding of validation.bindings) {
+            const [, kind, ...path] = binding.split("/");
+            if (kind === "clip" && !clips.has(path.join("/"))) throw new Error(`Missing Luau clip "${path.join("/")}".`);
+          }
         }
+        validation.programs.push({ name: parsed.apiVersion === 3 ? "Plan" : "Events", coverage: res.coverage ?? null });
         bytecodeB64 = res.bytecodeB64;
       }
 
@@ -242,6 +290,7 @@ export async function compileLuauVfxScript(
           );
         }
 
+        validation.programs.push({ name: sp.name, coverage: res.coverage ?? null });
         const rgbaBuf = Buffer.from(res.rgbaB64, "base64");
         const base64Png = await packSpriteCelsToHorizontalStripPngB64(
           rgbaBuf,
@@ -282,7 +331,7 @@ export async function compileLuauVfxScript(
         ...(compiledSprites.length > 0 ? { proceduralSprites: compiledSprites } : {}),
       };
 
-      return { compiled, generatedInlineTextures };
+      return { compiled, generatedInlineTextures, validation };
     } catch (err) {
       span.setStatus({
         code: SpanStatusCode.ERROR,
@@ -296,4 +345,28 @@ export async function compileLuauVfxScript(
       span.end();
     }
   });
+}
+
+// One compilation path for the agent, the editor's preflight and revision writes.
+// Always regenerate bytecode and procedural textures from the supplied sources.
+export async function prepareVfxHierarchy(
+  spec: ParticleHierarchySpec,
+  script: unknown = spec?.luauScript,
+  probeTargetCardId?: string,
+  spellCardId?: string
+) {
+  if (script == null) return { spec, validation: undefined };
+  if (!spec?.root?.name || !["SpellVfx", "OngoingStatus"].includes(spec.effectCategory)
+      || (spec.inlineTextures != null && !Array.isArray(spec.inlineTextures))) {
+    throw new Error("Luau requires a SpellVfx or OngoingStatus hierarchy with a named root.");
+  }
+  const { compiled, generatedInlineTextures, validation } =
+    await compileLuauVfxScript(script as LuauVfxScriptInput, spec, probeTargetCardId, spellCardId);
+  const textures = [...(spec.inlineTextures ?? [])];
+  for (const sheet of generatedInlineTextures) {
+    const index = textures.findIndex(existing => existing.name === sheet.name);
+    if (index < 0) textures.push(sheet);
+    else textures[index] = sheet;
+  }
+  return { spec: { ...spec, luauScript: compiled, inlineTextures: textures }, validation };
 }
