@@ -4,6 +4,8 @@ Use this with [the VFX runtime and drawing reference](vfx-runtime.md). For a pro
 
 ## Start in the coding sandbox
 
+For ready-to-edit **layered casts** use the [four study recipes](layered-casts.md) with `run_workspace_python.vfxStudy`. Each plan selects smaller drawings for tiny recipients, marks one contact per flight and separates the primary gesture from the particle trails. For a basic arc, a returning ember or an aura use the CLI below. Choose one starting point per folder.
+
 Use `run_workspace_python` with this code. Choose an unused folder for each direction. Run the initialization line once, then rerun only your own study. The sandbox already contains the studies, the native Luau VM and Unity.
 
 ```python

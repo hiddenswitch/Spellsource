@@ -27,6 +27,8 @@ Repair handles inline PPU and constant particle widths with a known uniform scal
 
 ## Compose one effect
 
+**For a full cast or a request for ideas**, start with the [layered studies](layered-casts.md). Pick a gesture, give the material and the light different motion, and carry a motif from the caster to the target. The `vfxStudy` option on `run_workspace_python` supplies editable drawings, the Shuriken hierarchy builder and the Luau plan. For a specific clip substitution use the recipe below.
+
 Use `build_spell_vfx` with `previewOnly: true`. Choose a complete `referenceSheet` or `animationCardKey`, or compose `clips` with one source per role. A projectile accepts cast, head, wake, hit and fragment. Impact and nova accept hit and fragment. A loop accepts aura. Omitted roles use the starter choreography. A supplied hit can stand alone. Add a fragment only if the motion needs it.
 
 ```json
@@ -96,7 +98,9 @@ spellsource-vfx build --name chip --category IMPACT --clip fragment=chips.png --
 spellsource-vfx lint chip.json --max-ink chips=8x8
 ```
 
-**Present a cast.** A project spell needs one reviewed effect. Use `build_spell_vfx` on the card. The Workshop automatically displays the current render and offers the filmstrip. Avoid duplicating it with links. After approval the project revision holds the playable `art.particleHierarchyJson`, including inline textures and scripts. Never assign the preview image as spell art.
+### Present a cast
+
+A project spell needs one reviewed effect. Use `build_spell_vfx` on the card. The Workshop automatically displays the current render and offers the filmstrip. Avoid duplicating it with links. After approval the project revision holds the playable `art.particleHierarchyJson`, including inline textures and scripts. Never assign the preview image as spell art.
 
 For a standalone study only, use ordinary Markdown links together in one reply. For example, `[Animation](/workspace/artifacts/vfx/recall/review/effect-preview.webp) · [Filmstrip](/workspace/artifacts/vfx/recall/review/effect-filmstrip.png)`. Substitute actual paths. Add a source ZIP only on request. Chat groups these files into one player. A single row named `*-strip.png` with 8×8 cels plays at 12 FPS. Use an animated WebP, GIF or APNG for other timings.
 

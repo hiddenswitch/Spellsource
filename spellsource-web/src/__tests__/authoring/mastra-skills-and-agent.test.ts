@@ -88,6 +88,14 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     const art = await (skillTools.skill as any).execute({ name: skillName });
     expect(JSON.stringify(art)).toContain("includeApprovedStatusReference");
     expect(JSON.stringify(art)).toContain("particleSize");
+    expect(JSON.stringify(art)).toContain("vfxStudy");
+    expect(AUTHORING_SYSTEM_PROMPT).toContain("layered-casts.md");
+    const casts = await (skillTools.skill_read as any).execute({
+      skillName, path: "references/layered-casts.md",
+    });
+    for (const key of ["write_vfx_study", "jade-benediction", "sunstone-cleave", "glacier-chisel", "briarheart"]) {
+      expect(JSON.stringify(casts)).toContain(key);
+    }
     const bindings = await (skillTools.skill_read as any).execute({
       skillName, path: "references/vfx-runtime.md",
     });

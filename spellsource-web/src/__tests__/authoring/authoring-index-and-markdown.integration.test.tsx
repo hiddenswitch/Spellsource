@@ -1,5 +1,6 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MockedProvider } from "@apollo/client/testing/react";
 
 const mockPush = jest.fn<Promise<boolean>, [string]>();
 const mockUseRouter = jest.fn();
@@ -41,16 +42,15 @@ function mount(element: React.ReactElement) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root: Root = createRoot(container);
-  act(() => {
-    root.render(element);
-  });
+  const render = (page: React.ReactElement) => {
+    act(() => {
+      root.render(<MockedProvider>{page}</MockedProvider>);
+    });
+  };
+  render(element);
   return {
     container,
-    rerender: (next: React.ReactElement) => {
-      act(() => {
-        root.render(next);
-      });
-    },
+    rerender: render,
     unmount: () => {
       act(() => root.unmount());
       container.remove();
@@ -312,7 +312,7 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
       act(() => {
         signInBtn.click();
       });
-      expect(mockSignIn).toHaveBeenCalledWith("keycloak");
+      expect(mockSignIn).toHaveBeenCalledWith("keycloak", { callbackUrl: window.location.href });
 
       const textarea = container.querySelector<HTMLTextAreaElement>("textarea")!;
       act(() => {

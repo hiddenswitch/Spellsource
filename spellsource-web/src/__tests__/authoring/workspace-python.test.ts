@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import {execFileSync} from "node:child_process";
 import os from "node:os";
-import {workspacePythonRunner} from "../../server/authoring/workspace-python";
+import {workspacePythonCode, workspacePythonInput, workspacePythonRunner} from "../../server/authoring/workspace-python";
 
 function run(code: string) {
   const runner = workspacePythonRunner.replace('cwd="/workspace"', "cwd=" + JSON.stringify(os.tmpdir()));
@@ -28,4 +28,41 @@ print(sum([1, 2, 3]))
   const long = run('print("x" * 20000)');
   expect(long.truncated).toBe(true);
   expect(long.output).toHaveLength(16384);
+});
+
+test("ordinary workspace calls receive no VFX code or environment changes", () => {
+  const code = "assert 'write_vfx_study' not in globals()";
+  expect(workspacePythonCode({code})).toBe(code);
+  expect(run(code).exitCode).toBe(0);
+  expect(workspacePythonInput.safeParse({code, vfxStudy: "../another-file"}).success).toBe(false);
+  expect(() => workspacePythonCode({code: "x".repeat(32000), vfxStudy: "briarheart"})).toThrow("shorter call");
+});
+
+test.each([
+  ["jade-benediction", "Jade Benediction"],
+  ["sunstone-cleave", "Sunstone Cleave"],
+  ["glacier-chisel", "Glacier Chisel"],
+  ["briarheart", "Briarheart"],
+])("only the requested %s source enters a new study folder", (vfxStudy, title) => {
+  const request = workspacePythonInput.parse({vfxStudy, code: `
+from pathlib import Path
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as tmp:
+    folder = Path(tmp) / "study"
+    script = write_vfx_study(folder)
+    assert script == folder / "study.py"
+    assert sorted(f.name for f in folder.iterdir()) == ["layered_casts.py", "study.py"]
+    for path in folder.iterdir():
+        compile(path.read_text(), str(path), "exec")
+    assert "${title}" in script.read_text()
+    script.write_text("artist edits")
+    try:
+        write_vfx_study(folder)
+        raise AssertionError("An existing folder was reused")
+    except FileExistsError:
+        assert script.read_text() == "artist edits"
+`});
+  const code = workspacePythonCode(request);
+  expect(workspacePythonInput.parse({code}).code).toBe(code);
+  expect(run(code)).toEqual({exitCode: 0, output: "", truncated: false, timedOut: false});
 });

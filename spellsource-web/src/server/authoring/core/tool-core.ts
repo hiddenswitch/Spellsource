@@ -40,7 +40,7 @@ import {
 } from "../besprited-diff-webp";
 import { queryEngineSource } from "../engine-source";
 import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
-import {workspacePythonDescription, workspacePythonInput} from "../workspace-python";
+import {workspacePythonCode, workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
   compileStatusCompanion,
   prepareVfxHierarchy,
@@ -533,7 +533,7 @@ const effectClip = z.object({
 });
 
 const buildSpellVfxDescription =
-  "Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python and spellsource-vfx init, then pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
+  "Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python with vfxStudy for a layered cast or spellsource-vfx init for a base plan. Pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
 
 export const buildSpellVfxInputSchema = z.object({
   clips: z.array(effectClip).min(1).max(5).optional()
@@ -5309,8 +5309,9 @@ export class SpellsourceToolCore {
   }
 
   async runWorkspacePython(input: z.input<typeof workspacePythonInput>) {
-    const {code, inspectPng} = workspacePythonInput.parse(input);
-    const result = await this.ctx.sandboxClient.runWorkspacePython({code});
+    const request = workspacePythonInput.parse(input);
+    const {inspectPng} = request;
+    const result = await this.ctx.sandboxClient.runWorkspacePython({code: workspacePythonCode(request)});
     const media: SpellsourceMediaAttachment[] = [];
     const warnings: string[] = [];
     if (result.exitCode === 0 && !result.timedOut) {

@@ -1,16 +1,48 @@
 import { z } from "zod";
+import { readSpellsourceSkillFile } from "../mastra/skills-catalog";
 import { buildBoundedSubprocessPythonScript } from "./workspace-subprocess";
+
+const vfxStudy = z.enum(["jade-benediction", "sunstone-cleave", "glacier-chisel", "briarheart"]);
 
 export const workspacePythonInput = z.object({
   code: z.string().min(1).max(32768),
+  vfxStudy: vfxStudy.optional().describe(
+    "Optional layered cast starter. In code call study = write_vfx_study('/workspace/artifacts/vfx/my-new-folder') once. Returns the path to study.py. Run with sys.executable. See spellsource-art/references/layered-casts.md."
+  ),
   inspectPng: z.array(z.string().regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]{0,180}\.png$/)
     .refine(value => !value.includes("..") && !value.includes("//"), "Use a workspace artifact path."))
     .min(1).max(2).optional().describe(
       "Inspect up to two PNGs privately after a successful run, e.g. cels.png and review/effect-filmstrip.png. Keep each within 2 MiB and 4 megapixels. To show the designer a finished preview, embed its actual path in Markdown, e.g. ![Cels](/workspace/artifacts/cels.png)."
     ),
 });
+
+// Keep the installed worker and the user's existing workspace untouched. Only
+// the selected example travels to the sandbox, as source alongside the request.
+export function workspacePythonCode({code, vfxStudy: study}: z.infer<typeof workspacePythonInput>): string {
+  if (!study) return code;
+  const source = (file: string) => {
+    const ref = readSpellsourceSkillFile("spellsource-art", "references/" + file);
+    if (!ref) throw new Error("Missing spellsource-art example " + file);
+    return ref.content;
+  };
+  const files = {"study.py": source(study + ".py"), "layered_casts.py": source("layered_casts.py")};
+  const script = `def write_vfx_study(directory):
+    from pathlib import Path
+    folder = Path(directory)
+    folder.mkdir(parents=True, exist_ok=False)
+    for name, text in ${JSON.stringify(files)}.items():
+        with (folder / name).open("x", encoding="utf-8") as output:
+            output.write(text)
+    return folder / "study.py"
+
+${code}`;
+  if (script.length > 32768) {
+    throw new Error("Create the VFX study in a shorter call. Omit vfxStudy when editing or rerunning it.");
+  }
+  return script;
+}
 export const workspacePythonDescription =
-  "Run Python in the signed-in designer's isolated coding workspace (15 seconds, 16 KiB output). Read design files under /workspace/uploads and the public engine under /workspace/spellsource when mounted. Write reusable files under /workspace/artifacts. Print small results or paths for subsequent calls. For art, inspectPng returns images and spellsource-vfx builds and renders editable studies. Use sys.executable for Python subprocesses that need Pillow or spellsource_art_mcp.";
+  "Run Python in the signed-in designer's isolated coding workspace (15 seconds, 16 KiB output). Read design files under /workspace/uploads and the public engine under /workspace/spellsource when mounted. Write reusable files under /workspace/artifacts. Print small results or paths for subsequent calls. For art, inspectPng returns images and spellsource-vfx builds and renders editable studies. Set vfxStudy for a complete cast, layered missile and impact starter. Use sys.executable for Python subprocesses that need Pillow or spellsource_art_mcp.";
 
 // The wrapper runs inside the tenant pod. Only the wrapper emits the JSON-line RPC response.
 export const workspacePythonRunner = `
