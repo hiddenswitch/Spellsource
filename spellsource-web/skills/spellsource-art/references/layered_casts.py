@@ -231,7 +231,7 @@ def motion(x1, y1, x2, y2, large, medium, *, charge=False, recoil=True):
 """
 
 
-def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_preview", assess=None):
+def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_preview", assess=None, category="PROJECTILE", layout=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--card", default=card)
     parser.add_argument("--target", default="Dreadnaught")
@@ -240,10 +240,11 @@ def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_pre
     if not Path("plan.luau").exists():
         with open("plan.luau", "x") as f:
             f.write(plan)
-    refs = _sprite_refs(head, range(head["gridCols"]))
-    missile["spriteRenderer"].update(
-        enabled=True, sprite=refs[0], animatedSprites=refs, facingDirection="Quadrant5", sortingOrder=49
-    )
+    if missile is not None:
+        refs = _sprite_refs(head, range(head["gridCols"]))
+        missile["spriteRenderer"].update(
+            enabled=True, sprite=refs[0], animatedSprites=refs, facingDirection="Quadrant5", sortingOrder=49
+        )
     root = {
         "name": args.card,
         "active": True,
@@ -252,7 +253,7 @@ def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_pre
         "localPosition": _vec3(),
         "localEulerAngles": _vec3(),
         "localScale": _vec3(1, 1, 1),
-        "children": [cast, missile, hit, *extras],
+        "children": [node for node in [cast, missile, hit, *extras] if node is not None],
     }
     proof = Image.new(
         "RGBA", (max(tex.width for tex in proofs), sum(tex.height + 2 for tex in proofs)), "#383850"
@@ -294,6 +295,8 @@ def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_pre
             "render",
             path,
             *probe,
+            "--category",
+            category,
             "--target",
             args.target,
             "--out-dir",
@@ -340,11 +343,12 @@ def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_pre
         json.dumps(
             dict(
                 cardKey=args.card,
-                effectCategory="PROJECTILE",
+                effectCategory=category,
                 target=args.target,
                 hierarchyPath=str(path.resolve()),
                 hierarchySha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                 **({"validateOnly": True} if args.check else {"previewOnly": True}),
+                **({"battlefieldStudy": layout} if layout and not args.check else {}),
             )
         )
     )

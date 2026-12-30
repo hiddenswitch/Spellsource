@@ -36,3 +36,36 @@ test("editing the native missile sheet changes pixels and keeps bindings and unr
   await expect(editEffectTexture(entry,texture.name,key,await sharp(png).resize(10,10).png().toBuffer()))
     .rejects.toThrow("dimensions");
 });
+
+test("a custom turn preserves wounded allies, ordered enemies, receipts and private hand backs", async () => {
+  const {battlefieldStudyInput,resolveBattlefieldStudy} = await import("../../server/authoring/core/battlefield-study");
+  const {stageBattlefieldStudy} = await import("../../lib/battlefield-study");
+  const p = {heroCardId:"test_hero",hp:21,mana:6,maxMana:8};
+  const input = battlefieldStudyInput.parse({
+    turn:15,
+    player0:{...p,boardMinions:[{cardId:"unit", hp:2}],handCardIds:["unit"]},
+    player1:{...p,boardMinions:[{cardId:"unit"},{cardId:"unit",attack:5}],handCount:9},
+    targets:[{player:1,index:1,exit:"return"},{player:1,index:0,exit:"return"}],
+  });
+  const catalogue = new Map([["test_hero",{type:"HERO"}],["unit",{type:"MINION",baseHp:6,baseAttack:2}],
+    ["spell",{type:"SPELL",name:"Tug",baseManaCost:5}]]);
+  const resolve = (args:typeof input) => resolveBattlefieldStudy(args,"spell",{},catalogue);
+  const setup = await resolve(input);
+  const copy = JSON.parse(JSON.stringify(castBoard));
+  const replay = stageBattlefieldStudy(copy,setup);
+  expect(replay).toMatchObject({sourceId:9, multiTarget:true, graveyardTargetId:30});
+  expect(copy.actions.all).toHaveLength(1);
+  expect(copy.actions.all[0].targetKeyToActions.map((a:{target:number})=>a.target)).toEqual([31,30]);
+  expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:20,hp:2,maxHp:6}));
+  expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:31,attack:5}));
+  expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:9,name:"Tug",manaCost:5}));
+  const backs = copy.gameState.entities.filter((e:{owner:number;location:{zone:string}})=>e.owner===1 && e.location.zone==="HAND");
+  expect(backs).toHaveLength(9);
+  expect(backs[0].cardId).toBe("");
+  expect(copy.gameState.entities.some((e:{id:number})=>e.id===17)).toBe(false);
+  expect(castBoard.gameState.turnNumber).toBe(1);
+  await expect(resolve({...input,targets:[{player:1,index:2}]})).rejects.toThrow(/present/);
+  await expect(resolve({...input,targets:[input.targets[0],input.targets[0]]})).rejects.toThrow(/once/);
+  expect((await resolve({...input,targets:[{player:0,index:-1}]})).targetIds).toEqual([2]);
+  expect(stageBattlefieldStudy(copy,await resolve({...input,targets:[]})).untargeted).toBe(true);
+});

@@ -1,0 +1,87 @@
+export interface StudyCard {
+  cardId: string;
+  name: string;
+  description: string;
+  manaCost: number;
+  cardType: string;
+  sprite?: string;
+  heroPower?: string;
+  attack?: number;
+  hp?: number;
+}
+
+export interface BattlefieldStudy {
+  version: 1;
+  turn: number;
+  source: StudyCard;
+  players: Array<{
+    hero: StudyCard;
+    power?: StudyCard;
+    units: Array<StudyCard & {hp: number; maxHp: number; attack: number}>;
+    hp: number;
+    maxHp: number;
+    mana: number;
+    maxMana: number;
+    deckCount: number;
+    graveyardCount: number;
+  }>;
+  hand: StudyCard[];
+  handCount: number;
+  targetIds: number[];
+  graveyardTargetId?: number;
+}
+
+export function isBattlefieldStudy(value: unknown): value is BattlefieldStudy {
+  const study = value as Partial<BattlefieldStudy> | undefined;
+  return study?.version === 1 && study.players?.length === 2 && Array.isArray(study.targetIds);
+}
+
+type Fixture = typeof import("./approved-actor-cast-battlefield.json");
+
+// Materialize only the recorded turn. No editor actors, hidden deck identities or unrelated legal actions.
+export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy) {
+  type Entity = Omit<Fixture["gameState"]["entities"][number], "art"> & {
+    art?: {sprite?: {named: string}; particleHierarchyJson?: string};
+  };
+  const state: {turnNumber: number; entities: Entity[]} = message.gameState;
+  const seed = state.entities;
+  const copy = (id: number) => ({...seed.find(e => e.id === id)!});
+  const source = copy(9);
+  const back = copy(14);
+  const unit = copy(17);
+  const face = (card: StudyCard) => ({
+    name: card.name, cardId: card.cardId, cardType: card.cardType, description: card.description,
+    manaCost: card.manaCost, baseManaCost: card.manaCost,
+    art: card.sprite ? {sprite: {named: card.sprite}} : undefined,
+  });
+  state.turnNumber = study.turn;
+  state.entities = [{...source, ...face(study.source), art: source.art}];
+  for (const [owner, p] of study.players.entries()) {
+    const mana = {mana: p.mana, maxMana: p.maxMana};
+    const heroId = 2 + owner * 2;
+    state.entities.push({...copy(owner), ...mana},
+      {...copy(heroId), ...face(p.hero), ...mana, hp: p.hp, maxHp: p.maxHp, baseHp: p.maxHp});
+    const power = copy(heroId + 1);
+    state.entities.push(p.power ? {...power, ...face(p.power)} : power);
+    p.units.forEach((card, index) => {
+      state.entities.push({...unit, ...face(card), id: 20 + 10 * owner + index, owner, playable: owner === 0,
+        hp: card.hp, maxHp: card.maxHp, baseHp: card.maxHp, attack: card.attack, baseAttack: card.attack,
+        location: {zone: "BATTLEFIELD", index, player: owner}});
+    });
+    const backs = (zone: string, start: number, count: number) => {
+      for (let index = 0; index < count; index++) {
+        state.entities.push({...back, id: start + index, owner, location: {zone, player: owner, index}});
+      }
+    };
+    backs("DECK", 100 + 100 * owner, p.deckCount);
+    backs("GRAVEYARD", 300 + 100 * owner, p.graveyardCount);
+    if (owner === 1) backs("HAND", 60, study.handCount);
+  }
+  study.hand.forEach((card, i) => state.entities.push({...source, ...face(card),
+    id: 40 + i, playable: card.manaCost <= study.players[0].mana, location: {zone: "HAND", player: 0, index: i + 1}}));
+  const action = message.actions.all.find(a => a.sourceId === 9 && a.actionType === "SPELL")!;
+  message.actions.all = [{...action, targetKeyToActions: study.targetIds.map((target, i) =>
+    ({target, action: 8 + i, friendlyBattlefieldIndex: 0}))}];
+  return {sourceId: 9, multiTarget: study.targetIds.length > 1, untargeted: study.targetIds.length === 0,
+    graveyardTargetId: study.graveyardTargetId};
+}

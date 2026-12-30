@@ -1,4 +1,5 @@
 import artStyles from "./StudyPresentation.module.css";
+import {isBattlefieldStudy} from "../../lib/battlefield-study";
 import {useArtReview} from "./ArtReview";
 import {VfxFilmstripPreview, type VfxPreviewPayload} from "./VfxFilmstripPreview";
 export type {VfxPreviewPayload} from "./VfxFilmstripPreview";
@@ -729,6 +730,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       referenceMedia.length > 0 ||
       historyNotes.length > 0;
 
+    const study = isBattlefieldStudy(proposed?.battlefieldStudy) ? proposed.battlefieldStudy : undefined;
     const effectCardDesc = (
       (proposed?.cardDesc && typeof proposed.cardDesc === "object" ? proposed.cardDesc : undefined) ??
       (result?.cardDesc && typeof result.cardDesc === "object" ? result.cardDesc : undefined)
@@ -744,12 +746,14 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       {!vfxPreviewData?.animatedUrl && !vfxPreviewData?.filmstripUrl && !primaryVfxFallbackSrc && proposedCard}
       <MatchReply
         replyId={toolCallId}
-        label="Preview effect on the battlefield"
+        label={study ? "Play " + humanizeArtifactTitle(String(proposed?.cardKey ?? vfxSpec.root.name)) +
+          (study.graveyardTargetId != null ? " with a graveyard return" : " on the battlefield") : "Preview effect on the battlefield"}
         // The recorded cast already plays inline. Start the live battlefield on request.
         restored={Boolean(vfxPreviewData?.animatedUrl || restoredToolIds?.has(toolCallId))}
         setup={{
           kind: "effect",
           hierarchy: JSON.stringify(vfxSpec),
+          battlefieldStudy: study,
           cardKey: typeof proposed?.cardKey === "string" ? proposed.cardKey : undefined,
           cardName:
             effectCardDesc?.name ||
@@ -763,7 +767,7 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
               : undefined,
           previous: typeof proposed?.previousHierarchy === "string" ? proposed.previousHierarchy : undefined,
           primaryTexture:
-            typeof proposed?.cardKey === "string" && proposed.kind !== "data-effectProposal"
+            !study && typeof proposed?.cardKey === "string" && proposed.kind !== "data-effectProposal"
               ? primaryTexture
               : undefined,
         }}

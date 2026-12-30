@@ -1,3 +1,4 @@
+import {stageBattlefieldStudy, type BattlefieldStudy} from "../../lib/battlefield-study";
 import InviteOpponent from "./InviteOpponent";
 import {reportClientFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
@@ -24,6 +25,7 @@ export type MatchSetup =
       cardDescription?: string;
       manaCost?: number;
       hierarchy: string;
+      battlefieldStudy?: BattlefieldStudy;
       previous?: string;
       target?: number;
       compare?: boolean;
@@ -75,6 +77,7 @@ type Seat = {
         serverGameMessage: Record<string, unknown>;
         recordedCast?: {
           sourceId: number;
+          graveyardTargetId?: number;
           targetId?: number;
           multiTarget?: boolean;
           untargeted?: boolean;
@@ -206,7 +209,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
         }
         showPlayer({
           serverGameMessage,
-          recordedCast: {
+          recordedCast: setup.battlefieldStudy ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy) : {
             sourceId: source.id ?? sourceId,
             targetId: setup.target,
             ...(setup.multiTarget ? { multiTarget: true } : {}),

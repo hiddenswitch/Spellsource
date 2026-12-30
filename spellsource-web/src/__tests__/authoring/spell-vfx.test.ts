@@ -443,3 +443,35 @@ test("workspace vision delivers PNGs with stdout in both invocation formats and 
     store.mockRestore();
   }
 });
+
+test("a catalogue battlefield preview checks the exact private artifact, without needing or mutating a draft",async()=>{
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const files = await import("../../server/authoring/user-files");
+  const catalogue = await import("../../server/public-catalogue-card");
+  const {createHash}=await import("node:crypto");
+  const bytes=Buffer.from(JSON.stringify({schemaVersion:"1.0",root:{name:"spell_coin_toss"},effectCategory:"SpellVfx",
+    inlineTextures:[],luauScript:{apiVersion:3,source:"return {plan_launch=function(ctx,p) p:contact(ctx.targets[1],3) end}"}}));
+  const getArtifact=jest.fn().mockResolvedValue({bytes});
+  const store=jest.spyOn(files,"userUploadStore").mockReturnValue({getArtifact,close:jest.fn()} as any);
+  const cards=jest.spyOn(catalogue,"getPublicCatalogue").mockResolvedValue(new Map([
+    ["spell_coin_toss",{id:"spell_coin_toss",type:"SPELL",name:"Coin Toss",baseManaCost:1}],["hero",{id:"hero",type:"HERO"}],["unit",{id:"unit",type:"MINION"}],
+  ]));
+  const commit=jest.fn();
+  const core=new SpellsourceToolCore({userSub:"alice",accessToken:"seat",getHeadState:async()=>({cardsMap:{}}),gqlClient:{commitProjectPatch:commit}} as any);
+  const seat={heroCardId:"hero",hp:25,mana:5,maxMana:5};
+  const args={previewOnly:true,cardKey:"spell_coin_toss",hierarchyPath:"/workspace/artifacts/one/effect.json",
+    hierarchySha256:createHash("sha256").update(bytes).digest("hex"),battlefieldStudy:{turn:9,
+      player0:{...seat,handCardIds:[],boardMinions:[]},player1:{...seat,handCount:3,boardMinions:[{cardId:"unit"}]},
+      targets:[{player:1 as const,index:0}]}};
+  try {
+    await expect(core.buildSpellVfx({...args,previewOnly:false})).rejects.toThrow(/previewOnly/);
+    await expect(core.buildSpellVfx({...args,hierarchySha256:undefined})).rejects.toThrow(/hierarchySha256/);
+    await expect(core.buildSpellVfx({...args,hierarchySha256:"a".repeat(64)})).rejects.toThrow(/changed/);
+    const result=await core.buildSpellVfx(args);
+    expect(result.structured).toMatchObject({kind:"data-vfxPreview",previewOnly:true,
+      battlefieldStudy:{targetIds:[30],source:{name:"Coin Toss"}},
+      particleHierarchySpec:{luauScript:{bytecodeB64:expect.any(String)}}});
+    expect(result.structured).not.toHaveProperty("vfxPreview");
+    expect(commit).not.toHaveBeenCalled();
+  } finally {store.mockRestore();cards.mockRestore();}
+});

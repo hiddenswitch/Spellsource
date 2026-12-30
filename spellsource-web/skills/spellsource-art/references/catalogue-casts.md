@@ -2,7 +2,11 @@
 
 Pick a spell by what it does to the recipient. Read the actual card before inventing a cue. The source material for these studies is the collectible catalogue under `spellsource-cards-git/src/main/resources/cards/collectible`. Each example uses the real card key by default. Running it in the sandbox only creates private study files.
 
-## Ten studies to try
+## Choose a cast from the rules
+
+For any board study start with [the battlefield playbook](battlefield-casts.md). Each example is a composition to adapt. Use the seven scene starters for complete recorded turns. For a new one choose a turn, draw the required material and change the launch, contact and exit cues.
+
+## Studies to try
 
 | Pass as `vfxStudy` | Card key | Gesture to watch | What moves the target |
 | --- | --- | --- | --- |
@@ -10,10 +14,10 @@ Pick a spell by what it does to the recipient. Read the actual card before inven
 | [8th-heaven-formation](8th-heaven-formation.py) | `spell_8th_heaven_formation` | Four pairs of winged seals close in. Eight compass points open around the body. This studies the split-damage branch. | Brief downward compression and a smaller rebound. |
 | [soundwaves](soundwaves.py) | `spell_soundwaves` | Two fronts carry coral arcs and little notes. The second opens the arcs to either side of the face. | A push, a reverse beat, then a small echo. |
 | [lightning-strike](lightning-strike.py) | `spell_lightning_strike` | A bent spark forks over both shoulders. Leave a one-cel gap before the return stroke. | Two sharp opposing jolts and a delayed aftershock. |
-| [asteroid-impact](asteroid-impact.py) | `spell_asteroid_impact` | A fractured basalt core dives. Hot fragments rise out of a flat ground ring. This is the primary strike. | Drop four pixels on a large actor, rebound two, settle one. |
+| [asteroid-impact](asteroid-impact.py) | `spell_asteroid_impact` | A shadow widens before a rock descends from above the target. Hot fragments rise out of a flat ground ring. This is the primary strike. | Drop four pixels on a large actor, rebound two, settle one. |
 | [poison-dart](poison-dart.py) | `spell_poison_dart` | A feathered barb drives home almost level. Paired fangs curl inward, then venom drops. | A quick flinch followed by a slow sag. |
-| [coin-toss](coin-toss.py) | `spell_coin_toss` | The coin turns edge-on at its apex. Two coins spring out on opposite sides. | A light downward tap and bounce. |
-| [web-wrap](web-wrap.py) | `spell_web_wrap` | A bobbin casts a scalloped net along the outside of the silhouette. Leave an aperture at eye level. | Tug toward the caster twice, release. |
+| [coin-toss](coin-toss.py) | `spell_coin_toss` | One fiery spin from the drop lands hard. Smaller gold coins coast from the strike to both heroes. | Recoil once. Only a glint for each reward. |
+| [web-wrap](web-wrap.py) | `spell_web_wrap` | Threads start at the opponent's hand or the receiving graveyard. | Coil around both targets, turn them into white cocoons and reel them into the correct zone. |
 | [winds-grace](winds-grace.py) | `spell_wind_s_grace` | A swallow swoops under the lane. The white feathers unfold on the recipient. | Lift and sidestep, without a damage tag. |
 | [healing-word](healing-word.py) | `spell_healing_word` | A turquoise quaver becomes ascending crosses and two gold lights. | A delayed, gentle rise. Leave the cast free of a hit flinch. |
 
@@ -45,7 +49,7 @@ A splash belongs to the body it hits. Start with a spark at the torso, send the 
 
 ## Multiple missiles, one resolved hit per occurrence
 
-In API 3, `plan_launch` gets ordered target occurrences. Respect duplicates. Keep the original `unit.torso` as the endpoint. For the single-actor demo, each row in `paths` gives launch delay, first and second perpendicular curve offsets in art pixels, and travel time in 12 Hz ticks over 150 pixels. The engine tweens at 60 Hz. Give simultaneous heads different paths. Stagger pairs by two ticks, shorten wakes and keep the brightest flash for the final arrival.
+In API 3, `plan_launch` gets ordered target occurrences. Respect duplicates. Choose the actual socket. Keep its slot when offsetting it. For the single-actor demo, each row in `paths` gives launch delay, first and second perpendicular curve offsets in art pixels, and travel time in 12 Hz ticks over 150 pixels. The engine tweens at 60 Hz. Give simultaneous heads different paths. Stagger pairs by two ticks, shorten wakes and keep the brightest flash for the final arrival.
 
 When one target gets a visual fan, use `p:flight` per head and use `p:clip` or `p:burst` for the first taps. Call `p:contact` once on the last arriving flight. Keep lanes ordered by arrival at short and long ranges. When the game supplies a list, allocate one missile and contact per occurrence. Multiplying the whole formation by every target obscures hits and can exceed the 16-flight budget. Check repeat targets and singletons in the native probes, then verify the actual match for gameplay timing.
 
@@ -57,4 +61,4 @@ API 3 handles the movement above with `p:offset` and actor tags with `p:tag`. Th
 
 ## Present the actual renders
 
-For standalone comparisons, copy each original WebP to a short unique filename such as `Chaos-bolts.webp`, `Eight-seals.webp` or `All-four.webp`. Use only letters, digits, dots, hyphens and underscores in filenames. Spaces and `%20` can leave the tab out. Put the Markdown links on a line together with the selected animation first. The Workshop groups them into one inline player. Preserve the timings when making a grid. Hold each cleared frame until the longest cast ends. Include separate originals for stepping and slow motion. For a project card use [the approval flow](luau-playbook.md) with the printed path and digest.
+For a battlefield use `build_spell_vfx` with `battlefieldStudy`. For a specifically requested close-up comparison, copy each original WebP to a short unique filename such as `Chaos-bolts.webp`, `Eight-seals.webp` or `All-four.webp`. Use only letters, digits, dots, hyphens and underscores in filenames. Spaces and `%20` can leave the tab out. Put the Markdown links on a line together with the selected animation first. The Workshop groups them into one inline player. Preserve the timings when making a grid. Hold each cleared frame until the longest cast ends. Include separate originals for stepping and slow motion. For a project card use [the approval flow](luau-playbook.md) with the printed path and digest.

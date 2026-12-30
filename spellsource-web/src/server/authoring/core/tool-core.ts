@@ -1,3 +1,4 @@
+import {battlefieldStudyInput, resolveBattlefieldStudy} from "./battlefield-study";
 import { summarizeLuauValidation } from "../../../lib/luau-validation";
 import { celDurationMs } from "../../../lib/vfx-time";
 import {vfxCritique} from "../../../lib/vfx-critique";
@@ -536,6 +537,7 @@ const buildSpellVfxDescription =
   "Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python with vfxStudy for a layered cast or spellsource-vfx init for a base plan. Pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
 
 export const buildSpellVfxInputSchema = z.object({
+  battlefieldStudy: battlefieldStudyInput.optional(),
   clips: z.array(effectClip).min(1).max(5).optional()
     .describe("Use one source per role. For fragment, combat_fragments has sun_chip, frost_spall, mint_cross and ink_petal tags. Omitted phases use the matching pixel-art defaults."),
   fitActor: reviewActor.optional().describe("Fit a status shell or draw a projectile strike, impact or nova for this actor at native pitch. The review target stays independent."),
@@ -4233,11 +4235,16 @@ export class SpellsourceToolCore {
       validateOnly = false,
       statusCompanion,
       previewOnly = false,
+      battlefieldStudy,
     } = buildSpellVfxInputSchema.parse(rawInput);
 
     const state = await this.ctx.getHeadState();
     const entry = state.cardsMap?.[cardKey];
-    if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
+    if (battlefieldStudy && (!previewOnly || !hierarchyPath || !hierarchySha256 || validateOnly ||
+        luauScript || luauPreset || hierarchyPatches || statusCompanion || effectCategory === "BUFF_AURA")) {
+      throw new Error("Use an unchanged, checked spell artifact with previewOnly, hierarchyPath and hierarchySha256 for a battlefield study.");
+    }
+    if (!entry && !battlefieldStudy) throw new Error(`Unknown project card: ${cardKey}`);
     if (hierarchySha256 && !hierarchyPath) throw new Error("hierarchySha256 requires hierarchyPath.");
     if (statusCompanion) {
       if (!validateOnly || luauScript || luauPreset || hierarchyPath) throw new Error("Check statusCompanion separately with validateOnly: true.");
@@ -4379,6 +4386,21 @@ export class SpellsourceToolCore {
       return {
         summaryText: `Validated Luau without rendering or saving. ${summarizeLuauValidation(luauValidation)}.`,
         structured: { kind: "data-vfxValidation", cardKey, luauValidation, ...artifact, ...(preset ? { luauScript: preset } : {}) },
+      };
+    }
+
+    if (battlefieldStudy) {
+      if (!luauValidation || !particleHierarchySpec.luauScript) throw new Error("A battlefield study needs a validated Luau spell.");
+      const position = await resolveBattlefieldStudy(battlefieldStudy, cardKey, state.cardsMap);
+      return {
+        summaryText: `Play ${cardKey} on the recorded Unity battlefield (turn ${position.turn}). No card or match state changed.`,
+        structured: {
+          kind: "data-vfxPreview" as const,
+          previewOnly: true,
+          ...artifact, battlefieldStudy: position, cardKey, effectCategory, particleHierarchySpec, luauValidation,
+          ...(entry?.cardDesc ? {cardDesc: {name: entry.cardDesc.name, description: entry.cardDesc.description,
+            baseManaCost: entry.cardDesc.baseManaCost}} : {}),
+        },
       };
     }
 

@@ -1,32 +1,49 @@
-"""Asteroid Impact. A cracked basalt core dives into a short compression and two waves of ejecta."""
+"""Asteroid Impact. A growing ground shadow, accelerating fall and two waves of ejecta."""
 
-from spell_study import arc, fleck, make, stamp
-
-
-def head(p, i):
-    p.shape("b", (-13, 5), (-4, 5), (-6, 8), (6, 5), (8, -4), (-9, -6), (-6, -3), (-12, -1))
-    p.shape("m", (-12, 6 - i), (2, 4), (-3, 7), (8, 3), (8, -3), (-9, -6 + i), (-5, -2), (-13, -1))
-    p.shape("l", (-9, 3), (1, 4), (6, 0), (-9, -3), (-4, 0))
-    p.shape("d", (-4, 3), (0, 7), (6, 6), (10, 2), (9, -4), (4, -7), (-2, -5), (-5, -1))
-    p.shape("b", (-3, 3), (1, 6), (5, 5), (3, 1))
-    p.line("m", (1, 6), (3, 1), (-1, -2), (2, -5))
-    p.line("l", (4, 6), (8, 4), (10, 1), (8, -4), (5, -6))
-    p.line("w", (9, 2), (9, -2), (7, -4))
-    p.line("a", (0, -2), (4, -2), (5, -4))
+from scene_cast import position, arc, fleck, pulse, scene
 
 
-def fragment(p, i):
-    stamp(p, [["..llm.", ".lbbbl", "mdddbm", ".mdbm."], [".al.", "mbbm", ".db."], ["lm", "mb"], ["b"]][i])
+def rock(p, i):
+    # An asymmetric dark wedge, hot down-facing edge and a changing vertical flame.
+    j = [0, 3, 1, 4][i]
+    p.shape("b", (-8,-6), (-6,16-j), (-2,10), (2,17-j), (4,7), (7,11+j), (8,-8))
+    p.shape("m", (-7,-4), (-5,11+j), (-2,6), (1,15-j), (4,4), (7,10), (7,-6))
+    p.shape("a", (-6,-3), (-4,8+j), (1,4), (4,10-j), (6,-4))
+    p.shape("d", (-8,-5),(-5,2), (1,4),(6,1),(8,-4),(5,-11),(-2,-14),(-7,-11))
+    p.shape("b",(-5,1),(1,3),(0,-3),(-7,-6))
+    p.shape("b",(2,3),(6,0),(7,-5),(2,-6))
+    p.line("m",(-4,1),(0,-3),(-2,-7),(3,-8),(3,-11))
+    p.line("l",(-8,-5),(-7,-11),(-2,-14),(5,-11),(8,-4))
+    p.line("w",(-5,-13),(-2,-14),(3,-12))
+    for k in [-1,1]:
+        p.line("l",(k*10,4+j),(k*10,-5+j))
+        p.dot("a",k*9,13-j)
 
 
-def charge(p, i):
-    for k in (-1, 1):
-        j = 6 + i * 2
-        p.line("m", (k * j, -5), (k * j, 4), (k * 3, 10 - i))
-        p.line("l", (k * (j - 1), 3), (k * 4, 9 - i))
-        fleck(p, k * j, 3, 2 - i)
-    if i < 3:
-        p.star(0, 0, (4, 11, 6)[i], (6, 10, 5)[i])
+def pebble(p, i):
+    # A white-hot nose still reads as rock when the whole target is fifteen pixels.
+    d = (1, 0, 2, 1)[i]
+    p.shape("m", (-4,-2),(-3,7-d),(-1,4),(2,8-d),(4,0),(3,-4),(0,-5))
+    p.shape("l", (-3,-3),(-1,4),(1,1),(3,4),(4,-2),(0,-6))
+    p.shape("d", (-3,-1),(0,1),(3,-2),(0,-4))
+    p.line("w",(-2,-4),(0,-5),(3,-3))
+
+
+def shade(p, i):
+    arc(p, "b", 2+i, 1+i//3, 0, 360)
+    if i >= 3:
+        arc(p, "a", 2+i, 1+i//3, 225, 315)
+
+
+def shadow(p, i):
+    w = [3,5,8,12,15,17][i]
+    h = max(1,w//4)
+    for v in range(-h,h+1):
+        r = w - abs(v)*3
+        p.line("d", (-r,v), (r,v))
+    arc(p,"b" if i < 3 else "m",w,h,0,360)
+    if i>=3:
+        arc(p,"a",w,h,225,322)
 
 
 def bloom(p, i, x, y):
@@ -57,24 +74,19 @@ def bloom(p, i, x, y):
             fleck(p, s * round(0.58 * x), round(y * (0.72 - 0.23 * (i - 3))), min(5 - i, x // 7), "m")
 
 
-make(
-    "spell_asteroid_impact",
-    "Asteroid Impact",
-    2008,
-    "231b37 7e3852 f35931 ffb433 fffabb ffda58 ba93d8",
-    head,
-    [
-        [".m..mmm...", ".mlbbbdl..", "lllddbbw..", ".mdbbbbw..", "..mmmla..."],
-        ["..m.mmm...", ".mlbbbbl..", "lllddbbw..", "..mddblw..", ".m.mmla..."],
-    ],
-    fragment,
-    charge,
-    bloom,
-    [[0, 53, 70, 8]],
-    [(1, -4, 0, 3), (0, 2, 2, 2), (0, -1, 4, 1)],
-    release=1,
-    gravity=0.61,
-    drift=32,
-    speed=51,
-    trail=1.68,
-)
+scene("spell_asteroid_impact","Asteroid Impact",2008,
+      "231b37 7e3852 f35931 ffb433 fffabb ffda58 ba93d8",pulse,bloom,"""
+            local a,b = at(t.crown,-14,48), t.center
+            local start = 2 + wait
+            p:clip(if small then "Shade" else "Shadow",t.feet,start-1)
+            local rock = p:flight(if tier <= 40 then "Pebble" else "Rock",a,at(a,1,-2),at(a,5,-12),b,start,6,"Wake")
+            local hit = p:contact(t,rock)
+            p:clip("Bloom"..tier,b,hit)
+            if tier>15 then p:burst("Shards",t.feet,hit,if small then 2 else 9) end
+            p:burst("Lights",t.feet,hit+1,if small then 2 else 7)
+""",anchor="hand",layout=position("oth", 9, ["minion_holdout_soldier"], [("sky_high_surveyor",1)],
+                [("darkshard_duelist",None), ("reckless_hero",3)], [(1,0,None)]), reaction="""
+        p:offset(t,{x=0,y=if step==1 then -1 else -4},0,3)
+        p:offset(t,{x=0,y=step},2,2)
+        p:offset(t,{x=0,y=-1},4,1)
+""",gravity=.18,speed=29,extras=[("Pebble",20,4,pebble),("Shade",20,6,shade),("Rock",40,4,rock),("Shadow",40,6,shadow)])

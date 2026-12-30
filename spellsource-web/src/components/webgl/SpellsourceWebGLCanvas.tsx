@@ -1244,6 +1244,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 export interface BattlefieldAuthoringProps {
   recordedCast?: {
     sourceId: number;
+    graveyardTargetId?: number;
     targetId?: number;
     multiTarget?: boolean;
     untargeted?: boolean;

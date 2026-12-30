@@ -91,6 +91,13 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     expect(JSON.stringify(art)).toContain("vfxStudy");
     expect(AUTHORING_SYSTEM_PROMPT).toContain("layered-casts.md");
     expect(AUTHORING_SYSTEM_PROMPT).toContain("catalogue-casts.md");
+    expect(AUTHORING_SYSTEM_PROMPT).toContain("battlefield-casts.md");
+    const staging = await (skillTools.skill_read as any).execute({
+      skillName, path: "references/battlefield-casts.md",
+    });
+    for (const key of ["opposing_hero", "p:strand", "p:conceal", "battlefieldStudy", "boardMinions", "handCount", "web-wrap", "coin-toss", "lunstone"]) {
+      expect(JSON.stringify(staging)).toContain(key);
+    }
     const catalogue = await (skillTools.skill_read as any).execute({
       skillName, path: "references/catalogue-casts.md",
     });

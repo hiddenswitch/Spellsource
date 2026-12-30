@@ -55,3 +55,32 @@ def assess_splash(capture, lint):
         "wholeCastToActor": m["effectToActorSizeRatio"],
         "unityWarnings": m["warnings"],
     }
+
+
+def assess_scene(capture, lint):
+    """Measure the target's hit independently from strands, cast gestures and deliveries."""
+    m = capture["metrics"]
+    cues = m["cues"]
+    contacts = [e for e in cues if e["kind"] == "Contact" and e["delivered"]]
+    flights = [e for e in cues if e["kind"] == "Flight"]
+    if len(contacts) != 1 or not capture["frames"] or any(not c["delivered"] for c in cues):
+        return {"ok": False, "issues": ["Missing contact, frame or scheduled beat."]}
+    hit = contacts[0]["ms"]
+    frames = capture["frames"]
+    ratio = m.get("contactToActorSizeRatio", 0)
+    issues = [i["message"] for i in lint["issues"]
+              if not (ratio and i["node"] == "Unity" and i["kind"] == "footprint"
+                      and i["message"].startswith("oversized_effect."))]
+    if not .45 <= ratio <= 1.50:
+        issues.append("Redraw the contact for this actor or reduce travel of the fragments.")
+    # A temporary replacement (e.g. a cocoon) may close only once the actor is hidden.
+    hides = [e for e in cues if e["kind"] == "Conceal"]
+    visible = [f for f in frames if not any(e["ms"] <= f["ms"] < e["ms"]+e["ticks"]*1000/12 for e in hides)]
+    cover = max((f["opaqueActorPct"] for f in visible), default=0)
+    if cover > 45:
+        issues.append("The effect hides the actor. Open the centre of the hit.")
+    if frames[-1]["targetOffsetPx"] != [0, 0] or m["afterEndOccupiedPixels"] or m["clippedFrames"]:
+        issues.append("Check frame edges, release and final pose.")
+    return dict(ok=not issues, issues=issues, contactMs=hit, target=m["target"], flights=len(flights),
+                impactToActor=ratio, visibleCoverPct=cover, strands=sum(c["kind"]=="Strand" for c in cues), unityWarnings=m["warnings"],
+                peakOpaquePct=m["peakOpaqueActorPct"], wholeCastToActor=m["effectToActorSizeRatio"])

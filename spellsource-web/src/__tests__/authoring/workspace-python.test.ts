@@ -76,6 +76,9 @@ const catalogue = [
   ["poison-dart", "spell_poison_dart"],
   ["coin-toss", "spell_coin_toss"],
   ["web-wrap", "spell_web_wrap"],
+  ["lunstone", "spell_lunstone"],
+  ["earthshake", "spell_earthshake"],
+  ["grim-vortex", "spell_grim_vortex"],
   ["winds-grace", "spell_wind_s_grace"],
   ["healing-word", "spell_healing_word"],
 ];
@@ -87,7 +90,8 @@ from tempfile import TemporaryDirectory
 with TemporaryDirectory() as tmp:
     script = write_vfx_study(Path(tmp) / "spell")
     assert "${id}" in script.read_text()
-    assert sorted(f.name for f in script.parent.iterdir()) == ["layered_casts.py", "spell_study.py", "splash_review.py", "study.py"]
+    helper = "scene_cast.py" if "from scene_cast import" in script.read_text() else "spell_study.py"
+    assert sorted(f.name for f in script.parent.iterdir()) == ["layered_casts.py", helper, "splash_review.py", "study.py"]
     for f in script.parent.iterdir():
         compile(f.read_text(), str(f), "exec")
 `}));

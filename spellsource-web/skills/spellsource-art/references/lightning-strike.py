@@ -1,29 +1,28 @@
-"""Lightning Strike. An electric ribbon forks down over the shoulders. A broken return stroke grounds it."""
-
-from spell_study import fleck, make, stamp
-
-
-def head(p, i):
-    p.shape("b", (-11, 2 + i), (-1, 5), (-2, 1), (12, 0), (-3, -5), (-2, -1))
-    p.shape("l", (-10, 2 + i), (-2, 4), (-3, 0), (12, 0), (-2, -3), (0, 0))
-    p.line("w", (-10, 2 + i), (-2, 3), (-3, 0), (10, 0))
-    p.line("a", (-9, -4 + i), (-5, -2), (-7, -2), (1, 0))
-    p.line("m", (-6, 5 - i), (0, 5), (0, 3), (7, 1))
+"""Lightning Strike. A crown-rooted flash forks into the body, breaks and strikes again."""
+from scene_cast import position, fleck, pulse, scene
 
 
-def fragment(p, i):
-    stamp(p, [["..lw", ".wl.", "..l.", "lm.."], ["..w", ".l.", "m.."], [".l", "m."], ["m"]][i])
-
-
-def charge(p, i):
-    d = 2 + i * 3
-    if i < 3:
-        p.star(0, 0, 7, 10 - i * 3)
-    for s in [-1, 1]:
-        u = s * d
-        p.line("b", (u, -10 + i), (u - 2 * s, 2), (u + s * 3, 0), (u, 11 - i))
-        p.line("l", (u, -10 + i), (u - s, 3), (u + s * 2, 1), (u, 10 - i))
-        fleck(p, u, 10 - i, 2 - i, "a")
+def bolt(p, i):
+    if i == 0:
+        p.line("l", (-6,42), (3,30), (-3,24))
+        p.line("w", (-6,42), (2,30))
+        return
+    i -= 1
+    # The return stroke changes branches and leaves a one-cel black interval.
+    path = [(-6,42),(3,30),(-3,24),(3,24),(-4,11),(2,12),(0,0)]
+    if i==2:
+        fleck(p,-4,16,1)
+        return
+    if i==3:
+        path = [(6,38),(-3,24),(6,27),(0,15),(3,6),(0,0)]
+    if i==4:
+        path = path[-3:]
+    p.line("b",*((x-1,y) for x,y in path))
+    p.line("l" if i in (0,3) else "m",*path)
+    if i in (0,3):
+        p.line("w",*((x+1,y) for x,y in path))
+        p.line("l",(-3,24),(-15,13),(-11,13),(-18,6))
+        p.line("m",(3,25),(14,21),(10,19),(18,12))
 
 
 def bloom(p, i, x, y):
@@ -65,23 +64,14 @@ def bloom(p, i, x, y):
         fleck(p, tip, -y, 1 if i < 4 and x > 12 else 0, "m")
 
 
-make(
-    "spell_lightning_strike",
-    "Lightning Strike",
-    671,
-    "2a1e61 4737ba 6189ff 62edff f3ffff ffe37a b7deff",
-    head,
-    [
-        [".mlw......", "..lw..mm..", "...wwwwwwl", "..lm......"],
-        [".mlw......", "..lw...m..", "...wwwwwwl", "..lm......"],
-    ],
-    fragment,
-    charge,
-    bloom,
-    [[0, 28, 57, 5]],
-    [(2, -1, 0, 1), (-2, 1, 1, 1), (1, 0, 3, 1)],
-    gravity=-0.32,
-    drift=33,
-    release=1,
-    trail=1.28,
-)
+scene("spell_lightning_strike","Lightning Strike",671,
+      "2a1e61 4737ba 6189ff 62edff f3ffff ffe37a b7deff",pulse,bloom,"""
+            local hit = p:contact(t,4+wait)
+            p:clip("Storm",t.crown,hit-1)
+            p:clip("Bloom"..tier,t.center,hit)
+            p:burst("Lights",t.crown,hit+1,if small then 2 else 6)
+""",anchor="hand",layout=position("ascella_aeon", 4, ["minion_sky_high_surveyor"], [],
+                [("reckless_hero",3)], [(1,0,None)], hp=27, enemy_hp=28), reaction="""
+        p:offset(t,{x=step,y=-1},0,1)
+        p:offset(t,{x=-step,y=1},3,2)
+""",extras=[("Storm",90,6,bolt)])

@@ -1,6 +1,6 @@
 """Coin Toss. A notched coin flips between face and edge, splitting into two smaller coins."""
 
-from spell_study import arc, fleck, make, stamp
+from scene_cast import position, arc, fleck, point, scene, pulse, stamp
 
 
 def coin(p, u, v, w, h, face):
@@ -19,58 +19,75 @@ def coin(p, u, v, w, h, face):
         p.line("w", (u, v - h + 1), (u, v + h - 1))
 
 
-def head(p, i):
-    coin(p, 1, 0, 7 - i * 5, 7, not i)
-    fleck(p, -3 + i, 5, 1, "l")
-    p.line("m", (-11, -3), (-7, -3))
-    p.line("a", (-12, 1), (-9, 1))
+def ember(p, i):
+    # A hot core erodes into two red-orange tongues. Free sparks travel farther.
+    stamp(p, [
+        ["....m...", "..m.mm..", "..mtltm.", ".mtwllm.", "bmtlltm.", ".mmttmb.", "..bmm..."],
+        ["...m..", ".m.mt.", ".mtlm.", "bmtlm.", ".bmm..", "..b..."],
+        [".m..", "..tm", ".bm.", ".b.."], ["m.", ".b"],
+    ][i])
 
 
-def fragment(p, i):
-    stamp(p, [[".lw.", "wttm", ".mm."], ["lt", "tm"], ["l", "m"], ["m"]][i])
+def gift(p, i):
+    # Two narrow glints hug the receiving hero. No second damage burst.
+    for side in (0, 180):
+        start = side + 30 + i * 12
+        radius = 7 + 2 * i
+        arc(p, "t", radius, radius - 2, start, start + 50 - i * 14)
+        fleck(p, *point(radius, radius - 2, start + 50 - i * 14), [1, 2, 0, 0][i], "a")
 
 
-def charge(p, i):
-    if i < 2:
-        coin(p, 0, 0, 3 + 2 * i, 6, True)
-    for k in [-1, 1]:
-        a = 8 + i * 2
-        p.line("m", (k * a, -1), (k * (a - 3), 2), (k * (a - 1), 5))
-        fleck(p, k * (a - 1), 6, 2 - i)
+def spin(p, i):
+    for k in range(5):
+        angle = k * 72 + 17 * i
+        x, y = point([10, 9, 8, 10][i], 9, angle)
+        p.shape("m", point(5, 6, angle - 40), (x, y), point(6, 6, angle + 20), (0, 0))
+        p.line("t", point(5, 6, angle - 22), (x, y))
+    coin(p,0,0,[6,4,1,3][i],6,i==0)
+    fleck(p, -2 + i, 4, 1 if i==0 else 0, "l")
 
 
-def bloom(p, i, x, y):
-    if i == 0:
-        p.star(0, 0, x // 2, y // 2)
-    for s in [-1, 1]:
-        a = s * round(x * (0.29, 0.56, 0.76, 0.88, 0.93, 0.98)[i])
-        b = round(y * (0, 0.49, 0.73, 0.63, 0.44, 0.21)[i])
-        if 1 <= i <= 4:
-            if x >= 14:
-                coin(p, a, b, (1, max(3, x // 5), 1, 2)[i - 1], max(3, x // 5), i == 2)
-            else:
-                fleck(p, a, b, 1 if i in (1, 2) else 0)
-        if i < 4:
-            arc(p, "t", abs(a), round(y * 0.46), 190 if s < 0 else 275, 265 if s < 0 else 350)
-            fleck(p, a, -round(y * 0.32), 1 if i == 2 else 0, "a")
-        if i > 2:
-            fleck(p, a, b + 2, max(0, 5 - i), "l")
+def hot(p, i):
+    coin(p,0,0,[3,2,1,2][i],3,i==0)
+    p.line("m", (-3,2), (-4,0), (-2,-3))
 
 
-make(
-    "spell_coin_toss",
-    "Coin Toss",
-    700,
-    "381d36 9f4432 ef7a35 ffdd69 fffade 92ffe2 f6ae3c",
-    head,
-    [[".llw.", "ltttl", "ltwtl", "ltttl", ".bbb."], [".w.", ".t.", ".w.", ".l.", ".b."]],
-    fragment,
-    charge,
-    bloom,
-    [[0, 54, 48, 8]],
-    [(1, -2, 0, 3), (0, 1, 2, 2)],
-    gravity=0.48,
-    speed=39,
-    drift=13,
-    trail=1.39,
-)
+def bit(p, i):
+    coin(p,0,0,[2,1,1,2][i],2,False)
+
+
+def change(p, i):
+    coin(p,0,0,[4,2,1,3][i],4,i==0)
+
+
+def chime(p, i, x, y):
+    if i<2:
+        p.star(0,0,x//2,y//2)
+    for d in [-1,1]:
+        u = d*round(x*(.42,.7,1.01,1.09,1.1,1.11)[i])
+        v = round(y*(.11,.44,.38,.13,-.1,-.32)[i])
+        fleck(p,u,v,2 if i in (1,2) and x>12 else 0, "t")
+        if i<4:
+            arc(p,"a",abs(u),max(3,y//2), 0 if d==1 else 180, (0 if d==1 else 180)+72-i*12)
+
+
+scene("spell_coin_toss", "Coin Toss", 804,
+      "40182b ac3427 ff601e ffea6e fffddd fff1ad ffc240",pulse,chime,"""
+            local a,b = s.drop,t.center
+            local coin = p:flight(if small then "Hot" else "Coin",a,mix(a,b,.22,0,34),mix(a,b,.7,0,49),b,2,7,"Wake")
+            local hit = p:contact(t,coin)
+            p:clip("Bloom"..tier,b,hit)
+            p:burst("Shards",b,hit,5)
+            -- The reward belongs to both players, regardless of which actor was hit.
+            for j,dest in ipairs({s.hero,s.opposing_hero}) do
+                local sign = if j==1 then -1 else 1
+                local change = p:flight(if small then "Bit" else "Gold",b,mix(b,dest,.05,sign*46,32),
+                    mix(b,dest,.95,sign*9,15),dest,hit+2,12)
+                p:burst("Lights",dest,change.arrival,3)
+                p:clip("Gift",dest,change.arrival)
+            end
+""", anchor="drop", layout=position("yasha", 5, ["minion_reckless_hero"], [],
+                [("holdout_soldier", 5)], [(1,0,None)], enemy_hand=2), reaction="""
+        p:offset(t,{x=0,y=-step},0,2)
+        p:offset(t,{x=0,y=1},2,2)
+""", flame=ember, extras=[("Hot",12,4,hot),("Bit",8,4,bit),("Coin",24,4,spin),("Gold",14,4,change),("Gift",32,4,gift)])
