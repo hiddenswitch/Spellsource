@@ -384,6 +384,36 @@ return {
     CHECK(run(8)==0 && count==0 && mask==11,"absent reaction");
     in.hook=3;
     CHECK(run(8)==0 && count==1 && buf[0].kind==SS_CLIP,"status");
+    ss_luau_free_buffer(bc);
+    const char* strand=R"(
+return {plan_launch=function(ctx,p)
+    local t=ctx.targets[2]
+    local at=p:strand("#aafEED",ctx.source.hand,t.feet,2,4,3,2,8)
+    p:contact(t,at)
+    p:clip("Smoke",t.crown,at)
+    p:conceal(t,at,4)
+    p:clip("Parcel",t.destination,at+4)
+    p:clip("Reward",ctx.source.opposing_hero,at+5)
+end}
+)";
+    CHECK(ss_luau_compile(strand,std::strlen(strand),&bc,&len,err,sizeof(err))==0,"compile strand");
+    in.hook=1;
+    SsPlanAnchors marks[3]{};
+    marks[0].hand_x=11;
+    marks[0].opposing_hero_y=55;
+    marks[2].feet_y=-7;
+    marks[2].crown_x=4;
+    marks[2].destination_y=67;
+    auto measured=[&](unsigned n) {
+        return ss_luau_run_anchored_plan(vm,bc,len,&in,actors,marks,n,buf,8,&count,&mask,50000,err,sizeof(err));
+    };
+    CHECK(measured(2)!=0 && count==0,"one anchor set per slot required");
+    CHECK(measured(3)==0 && count==6 && buf[0].kind==SS_STRAND && buf[0].x==11,"measured origin");
+    CHECK(buf[0].end_y==-7 && buf[0].end_x==-90 && buf[0].slot==2 && buf[0].duration==9,"feet of second actor");
+    CHECK(buf[1].at==6 && buf[2].x==-86,"strand contact and crown");
+    CHECK(buf[3].kind==SS_CONCEAL && buf[4].y==67,"conceal and handoff");
+    CHECK(buf[5].y==55,"opposing hero receives the second reward");
+    CHECK(run(8)==0 && count==6 && buf[0].x==0,"legacy caller does not retain anchor pointers");
     ss_luau_vm_destroy(vm);
     ss_luau_free_buffer(bc);
     return 0;

@@ -106,7 +106,7 @@ typedef struct SsPlanInput {
 } SsPlanInput;
 
 typedef enum SsTrackKind {
-    SS_TAG = 1, SS_CLIP, SS_FLIGHT, SS_CONTACT, SS_BURST, SS_CUE, SS_OFFSET
+    SS_TAG = 1, SS_CLIP, SS_FLIGHT, SS_CONTACT, SS_BURST, SS_CUE, SS_OFFSET, SS_STRAND, SS_CONCEAL
 } SsTrackKind;
 
 typedef struct SsPlanTrack {
@@ -122,6 +122,20 @@ SS_LUAU_API int32_t ss_luau_run_vfx_plan(
     SsLuauVm* vm, const uint8_t* bytecode, size_t len, const SsPlanInput* input,
     const SsPlanActor* targets, SsPlanTrack* tracks, uint32_t capacity,
     uint32_t* count, uint32_t* out_hooks, uint32_t budget, char* err, size_t err_cap);
+
+// Optional Unity attachment offsets, in camera pixels from each actor's origin.
+// The old entry point retains its layout and uses synthetic anchors for offline probes.
+typedef struct SsPlanAnchors {
+    float center_x, center_y, feet_x, feet_y, crown_x, crown_y, hand_x, hand_y;
+    float hand_zone_x, hand_zone_y, other_hand_x, other_hand_y;
+    float grave_x, grave_y, hero_x, hero_y, lun_x, lun_y, drop_x, drop_y;
+    float destination_x, destination_y, opposing_hero_x, opposing_hero_y;
+} SsPlanAnchors;
+SS_LUAU_API int32_t ss_luau_run_anchored_plan(
+    SsLuauVm* vm, const uint8_t* bytecode, size_t len, const SsPlanInput* input,
+    const SsPlanActor* targets, const SsPlanAnchors* anchors, uint32_t anchor_count,
+    SsPlanTrack* tracks, uint32_t capacity, uint32_t* count, uint32_t* out_hooks,
+    uint32_t budget, char* err, size_t err_cap);
 
 // Fixed-size 32/64-bit invariant blittable event descriptor (416 bytes).
 typedef struct SsLuauEventContext {

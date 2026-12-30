@@ -7,15 +7,38 @@ static void number_field(lua_State* L, const char* name, double value) {
     lua_setfield(L, -2, name);
 }
 
-static void plan_actor(lua_State* L, const SsLuauActorInfo& actor, int slot, float x, float y) {
+static_assert(sizeof(SsPlanAnchors)==96);
+static void plan_actor(lua_State* L,const SsLuauActorInfo& actor,int slot,float x,float y) {
     push_actor_table(L, actor, false);
     number_field(L, "slot", slot);
-    lua_createtable(L, 0, 3);
-    number_field(L,"x",x);
-    number_field(L,"y",y);
-    number_field(L,"slot",slot);
-    lua_setreadonly(L,-1,1);
-    lua_setfield(L,-2,slot ? "torso" : "cast");
+    auto attach = [&](const char* name,float dx,float dy) {
+        lua_createtable(L,0,3);
+        number_field(L,"x",x+dx);
+        number_field(L,"y",y+dy);
+        number_field(L,"slot",slot);
+        lua_setreadonly(L,-1,1);
+        lua_setfield(L,-2,name);
+    };
+    const auto* offsets=get_vm(L)->ctx.anchors;
+    // Offline probes have no scene. The game always provides the measured points.
+    const float h=actor.height_px*0.5f;
+    const SsPlanAnchors a=offsets ? offsets[slot] :
+        SsPlanAnchors{0,0,0,-h,0,h,actor.width_px*(slot ? -0.35f : 0.35f),0,
+                      0,slot ? 68.f : -64.f,0,slot ? -64.f : 68.f,38,32,
+                      0,0,-22,-32,18,24,0,slot ? 68.f : -64.f,80,45};
+    attach(slot ? "torso" : "cast",0,0);
+    attach("center",a.center_x,a.center_y);
+    attach("feet",a.feet_x,a.feet_y);
+    attach("crown",a.crown_x,a.crown_y);
+    attach("hand",a.hand_x,a.hand_y);
+    attach("owner_hand",a.hand_zone_x,a.hand_zone_y);
+    attach("opposing_hand",a.other_hand_x,a.other_hand_y);
+    attach("graveyard",a.grave_x,a.grave_y);
+    attach("hero",a.hero_x,a.hero_y);
+    attach("lun",a.lun_x,a.lun_y);
+    attach("drop",a.drop_x,a.drop_y);
+    attach("destination",a.destination_x,a.destination_y);
+    attach("opposing_hero",a.opposing_hero_x,a.opposing_hero_y);
     lua_setreadonly(L,-1,1);
 }
 
@@ -66,8 +89,8 @@ template<int Kind> static int plan_add(lua_State* L) {
         luaL_error(L,"Plan track budget exceeded");
     }
     const int hook = ctx.plan->hook;
-    if ((Kind==SS_CONTACT || Kind==SS_FLIGHT) && hook!=1)
-        luaL_error(L,"Only plan_launch can schedule a flight or contact");
+    if ((Kind==SS_CONTACT || Kind==SS_FLIGHT || Kind==SS_STRAND) && hook!=1)
+        luaL_error(L,"Only plan_launch can schedule a flight, strand or contact");
     if (Kind==SS_CUE && hook==3)
         luaL_error(L,"Use a clip or burst in a status loop");
     SsPlanTrack a{};
@@ -86,6 +109,36 @@ template<int Kind> static int plan_add(lua_State* L) {
             if (!std::strcmp(a.name,"Missile")) luaL_error(L,"The Missile branch already includes its wake");
             identifier(L,9,a.wake);
         }
+    } else if constexpr (Kind==SS_CONCEAL) {
+        a.slot=plan_slot(L,2);
+        if (!a.slot || hook!=1) luaL_error(L,"Only conceal a resolved launch target");
+        a.at=whole(L,3,0,71);
+        a.duration=whole(L,4,1,72);
+        for (uint32_t i=0;i<ctx.cmd_count;++i)
+            if (ctx.tracks[i].kind==SS_CONCEAL && ctx.tracks[i].slot==a.slot)
+                luaL_error(L,"Duplicate conceal for one target");
+    } else if constexpr (Kind==SS_STRAND) {
+        // p:strand("#RRGGBB", from, to, start, grow, hold, retract, sagPx).
+        // Reuse the flight control fields for these three bounded integers.
+        identifier(L,2,a.name);
+        if (a.name[0]!='#' || std::strlen(a.name)!=7 ||
+            std::strspn(a.name+1,"0123456789ABCDEFabcdef")!=6)
+            luaL_error(L,"Strand ink must be #RRGGBB");
+        point(L,3,a.x,a.y);
+        point(L,4,a.end_x,a.end_y);
+        a.from_slot=plan_slot(L,3);
+        a.slot=plan_slot(L,4);
+        a.at=whole(L,5,0,71);
+        int grow=whole(L,6,1,72);
+        int hold=whole(L,7,0,72);
+        int retract=whole(L,8,0,72);
+        a.duration=grow+hold+retract;
+        a.c1x=static_cast<float>(grow);
+        a.c1y=static_cast<float>(retract);
+        a.c2x=static_cast<float>(whole(L,9,-48,48));
+        int strands=1;
+        for (uint32_t i=0;i<ctx.cmd_count;++i) strands+=ctx.tracks[i].kind==SS_STRAND;
+        if (strands>16) luaL_error(L,"Strand budget exceeded");
     } else if constexpr (Kind==SS_CONTACT) {
         a.slot = plan_slot(L,2);
         if (!a.slot) luaL_error(L,"Contact requires a resolved target");
@@ -128,14 +181,15 @@ template<int Kind> static int plan_add(lua_State* L) {
         number_field(L,"start",a.at);
         number_field(L,"arrival",a.at+a.duration);
         lua_setreadonly(L,-1,1);
-    } else lua_pushinteger(L,a.at);
+    } else lua_pushinteger(L,Kind==SS_STRAND ? a.at+static_cast<int>(a.c1x) : a.at);
     return 1;
 }
 
 static const luaL_Reg plan_methods[] = {
     {"tag",plan_add<SS_TAG>},{"clip",plan_add<SS_CLIP>},{"flight",plan_add<SS_FLIGHT>},
     {"contact",plan_add<SS_CONTACT>},{"burst",plan_add<SS_BURST>},{"cue",plan_add<SS_CUE>},
-    {"offset",plan_add<SS_OFFSET>},{nullptr,nullptr}
+    {"offset",plan_add<SS_OFFSET>},{"strand",plan_add<SS_STRAND>},
+    {"conceal",plan_add<SS_CONCEAL>},{nullptr,nullptr}
 };
 
 static void push_plan_tables(lua_State* L,const RunContext& ctx) {

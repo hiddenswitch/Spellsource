@@ -75,6 +75,7 @@ struct AllocatorState {
 struct RunContext {
     const SsPlanInput* plan = nullptr;
     const SsPlanActor* targets = nullptr;
+    const SsPlanAnchors* anchors = nullptr;
     SsPlanTrack* tracks = nullptr;
     uint32_t hooks = 0;
     bool overflow = false;
@@ -2231,11 +2232,20 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_vfx_plan(
     SsLuauVm* vm,const uint8_t* code,size_t len,const SsPlanInput* input,
     const SsPlanActor* targets,SsPlanTrack* tracks,uint32_t capacity,
     uint32_t* count,uint32_t* hooks,uint32_t budget,char* err,size_t err_cap) {
+    return ss_luau_run_anchored_plan(vm,code,len,input,targets,nullptr,0,tracks,capacity,count,hooks,budget,err,err_cap);
+}
+
+extern "C" SS_LUAU_API int32_t ss_luau_run_anchored_plan(
+    SsLuauVm* vm,const uint8_t* code,size_t len,const SsPlanInput* input,
+    const SsPlanActor* targets,const SsPlanAnchors* anchors,uint32_t anchor_count,
+    SsPlanTrack* tracks,uint32_t capacity,uint32_t* count,uint32_t* hooks,uint32_t budget,
+    char* err,size_t err_cap) {
     write_err(err,err_cap,"");
     if (count) *count=0;
     if (hooks) *hooks=0;
     if (!vm || !vm->L || !code || !len || !input || !tracks || !count || !hooks ||
         !capacity || capacity>128 || input->target_count<0 || input->target_count>32 ||
+        (anchors ? anchor_count!=static_cast<uint32_t>(input->target_count+1) : anchor_count!=0) ||
         (input->target_count && !targets) || input->hook<0 || input->hook>=4) {
         write_err(err,err_cap,"Invalid plan input");
         return SS_LUAU_ERR_INVALID_ARG;
@@ -2244,6 +2254,7 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_vfx_plan(
     auto& ctx=vm->ctx;
     ctx.plan=input;
     ctx.targets=targets;
+    ctx.anchors=anchors;
     ctx.tracks=tracks;
     ctx.seed=input->seed;
     ctx.rng.seed(input->seed ^ (input->hook * 0x517CC1B727220A95ULL));
@@ -2264,6 +2275,7 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_vfx_plan(
     } else std::memset(tracks,0,capacity*sizeof(SsPlanTrack));
     ctx.plan=nullptr;
     ctx.targets=nullptr;
+    ctx.anchors=nullptr;
     ctx.tracks=nullptr;
     return result;
 }

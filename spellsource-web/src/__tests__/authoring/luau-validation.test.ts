@@ -167,3 +167,20 @@ test("the authenticated editor preflight and commit route expose validation erro
   ]});
   expect(rejected).toMatchObject({code:422,error:errors.error});
 });
+
+test("the API probes battlefield points, silk travel and bounded concealment before saving", async () => {
+  const source = `return {plan_launch=function(ctx,p)
+    local s,t=ctx.source,ctx.targets[1]
+    local hit=p:strand("#fff1bf", t.destination, t.center, 2, 4, 7, 6, 12)
+    p:contact(t,hit)
+    p:conceal(t,hit+3,10)
+    p:strand("#ffd87f", s.drop, s.hero, 0, 4, 1, 3, 4)
+    p:strand("#ffce28", t.crown, s.opposing_hero, hit, 4, 2, 1, -5)
+  end}`;
+  const probe = (source: string) => compileLuauVfxScript({apiVersion: 3, source});
+  const result = await probe(source);
+  expect(result.validation.programs[0].coverage?.missed).toEqual([]);
+  await expect(probe(source.replace("p:conceal(t", "p:conceal(s"))).rejects.toThrow(/conceal/i);
+  await expect(probe(source.replace("hit+3,10", "hit+3,72"))).rejects.toThrow(/six seconds/);
+  await expect(probe(source.replace("local hit=", "s.drop.x = 2\n    local hit="))).rejects.toThrow(/read.?only/i);
+});
