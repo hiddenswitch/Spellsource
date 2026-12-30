@@ -1,11 +1,15 @@
 import { context as otelContext, propagation as otelPropagation } from "@opentelemetry/api";
+import { useApolloClient } from "@apollo/client/react";
 import type { GetServerSideProps, NextPage } from "next";
 import Link from "next/link";
-import React from "react";
+import { useRouter } from "next/router";
+import { getSession, signIn, useSession } from "next-auth/react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FiEdit3 } from "@react-icons/all-files/fi/FiEdit3";
 import { FiLayers } from "@react-icons/all-files/fi/FiLayers";
 import { FiPlay } from "@react-icons/all-files/fi/FiPlay";
 import { FiUsers } from "@react-icons/all-files/fi/FiUsers";
+import { AcceptAuthoringShareLinkDocument } from "../../__generated__/client";
 import Seo from "../../components/seo";
 import {
   buildShareConversionStarters,
@@ -35,10 +39,9 @@ const STARTER_ICONS: Record<ShareConversionStarter["id"], React.ReactNode> = {
 };
 
 const RESOLVE_SHARED_LANDING_QUERY = `
-  query ResolveAuthoringShareLink($token: String!) {
-    resolveAuthoringShareLink(token: $token) {
+  query ResolveAuthoringShareLink($inviteId: ID!) {
+    resolveAuthoringShareLink(inviteId: $inviteId) {
       id
-      token
       scope
       projectId
       threadId
@@ -63,7 +66,7 @@ const RESOLVE_SHARED_LANDING_QUERY = `
 `;
 
 export const getServerSideProps: GetServerSideProps<SharedLandingPageProps> = async (ctx) => {
-  const token = typeof ctx.params?.token === "string" ? ctx.params.token.trim() : "";
+  const inviteId = typeof ctx.params?.token === "string" ? ctx.params.token.trim() : "";
   const host = ctx.req?.headers?.host || "spellsource.com";
   const forwardedProto = ctx.req?.headers?.["x-forwarded-proto"];
   const proto =
@@ -73,10 +76,10 @@ export const getServerSideProps: GetServerSideProps<SharedLandingPageProps> = as
       ? "http"
       : "https";
   const origin = `${proto}://${host}`;
-  const canonicalUrl = `${origin}/share/${encodeURIComponent(token)}`;
+  const canonicalUrl = `${origin}/share/${encodeURIComponent(inviteId)}`;
 
   let link: AuthoringShareLinkRecord | null = null;
-  if (token) {
+  if (inviteId) {
     const extractedCtx = otelPropagation.extract(
       otelContext.active(),
       ctx.req?.headers ?? {}
@@ -89,7 +92,7 @@ export const getServerSideProps: GetServerSideProps<SharedLandingPageProps> = as
         );
         const data = await gqlClient.executeGraphQL<{
           resolveAuthoringShareLink?: AuthoringShareLinkRecord | null;
-        }>(RESOLVE_SHARED_LANDING_QUERY, { token }, true);
+        }>(RESOLVE_SHARED_LANDING_QUERY, { inviteId }, true);
         return data.resolveAuthoringShareLink ?? null;
       } catch {
         return null;
@@ -122,7 +125,7 @@ export const getServerSideProps: GetServerSideProps<SharedLandingPageProps> = as
     artifactKind: link.artifactKind,
     projectId: link.projectId,
     threadId: link.threadId,
-    token: link.token,
+    inviteId: link.id,
   });
 
   const isArtifact = link.scope === "ARTIFACT";
@@ -161,6 +164,95 @@ const SharedLandingPage: NextPage<SharedLandingPageProps> = ({
   ogImage,
   canonicalUrl,
 }) => {
+  const router = useRouter();
+  const apolloClient = useApolloClient();
+  const { data: session, status: sessionStatus } = useSession();
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const autoOpenedRef = useRef(false);
+
+  const destinationHref =
+    link && link.scope === "ARTIFACT"
+      ? starters[1]?.href ?? `/authoring?fromShare=${encodeURIComponent(link.id)}`
+      : link && link.scope === "THREAD" && link.threadId
+      ? `/authoring/${encodeURIComponent(link.projectId)}?threadId=${encodeURIComponent(link.threadId)}`
+      : link
+      ? `/authoring/${encodeURIComponent(link.projectId)}`
+      : "/authoring";
+
+  const handleOpenInvite = useCallback(async () => {
+    if (!link || opening) return;
+    if (link.scope === "ARTIFACT") {
+      await router.push(destinationHref);
+      return;
+    }
+
+    const needsFullAccount = link.role === "EDITOR" || link.requiresAuth;
+    const hasSession = Boolean(session?.token?.sub && !session.token.error);
+    const isGuestSession = Boolean(session?.token?.isGuest);
+
+    if (needsFullAccount && (!hasSession || isGuestSession)) {
+      const returnUrl =
+        typeof window !== "undefined"
+          ? `${window.location.origin}/share/${encodeURIComponent(link.id)}?autoOpen=1`
+          : `/share/${encodeURIComponent(link.id)}?autoOpen=1`;
+      await signIn("keycloak", { callbackUrl: returnUrl });
+      return;
+    }
+
+    setOpening(true);
+    setOpenError(null);
+    try {
+      let activeAccessToken = (session?.token?.accessToken as string | undefined) ?? "";
+      if (!hasSession || !activeAccessToken) {
+        const guestResult = await signIn("keycloak-guest", {
+          redirect: false,
+          decks: "false",
+        });
+        if (!guestResult?.ok || guestResult.error) {
+          throw new Error("Could not initialize guest session.");
+        }
+        const refreshedSession = await getSession();
+        activeAccessToken = (refreshedSession?.token?.accessToken as string | undefined) ?? "";
+        if (!activeAccessToken) {
+          throw new Error("Guest session token unavailable.");
+        }
+      }
+      await apolloClient.mutate({
+        mutation: AcceptAuthoringShareLinkDocument,
+        variables: { inviteId: link.id },
+        context: {
+          headers: {
+            Authorization: `Bearer ${activeAccessToken}`,
+          },
+        },
+      });
+      await router.push(destinationHref);
+    } catch (err) {
+      setOpenError(
+        err instanceof Error && /revoked|invalid/i.test(err.message)
+          ? "This share link is no longer active."
+          : "Could not open this shared conversation. Please try again."
+      );
+      setOpening(false);
+    }
+  }, [apolloClient, destinationHref, link, opening, router, session]);
+
+  useEffect(() => {
+    if (
+      !link ||
+      autoOpenedRef.current ||
+      router.query?.autoOpen !== "1" ||
+      sessionStatus === "loading"
+    ) {
+      return;
+    }
+    if (session?.token?.sub && !session.token.isGuest) {
+      autoOpenedRef.current = true;
+      void handleOpenInvite();
+    }
+  }, [handleOpenInvite, link, router.query?.autoOpen, session, sessionStatus]);
+
   if (!found || !link) {
     return (
       <main
@@ -199,10 +291,11 @@ const SharedLandingPage: NextPage<SharedLandingPageProps> = ({
   }
 
   const isArtifact = link.scope === "ARTIFACT";
-  const openInWorkshopHref =
-    link.scope === "THREAD" && link.threadId
-      ? `/authoring/${encodeURIComponent(link.projectId)}?threadId=${encodeURIComponent(link.threadId)}&shareToken=${encodeURIComponent(link.token)}`
-      : `/authoring/${encodeURIComponent(link.projectId)}?shareToken=${encodeURIComponent(link.token)}`;
+  const ctaLabel = isArtifact
+    ? "Remix in Workshop"
+    : link.role === "EDITOR"
+    ? "Join & Edit"
+    : "Open Conversation";
 
   return (
     <main
@@ -267,22 +360,40 @@ const SharedLandingPage: NextPage<SharedLandingPageProps> = ({
                 </span>
               ))}
             </div>
-            <Link
-              href={openInWorkshopHref}
+            <button
+              type="button"
+              disabled={opening}
+              onClick={() => void handleOpenInvite()}
               style={{
                 padding: "9px 16px",
                 borderRadius: 10,
+                border: "none",
                 background: "#6b5ce7",
                 color: "#fff",
-                textDecoration: "none",
+                cursor: opening ? "wait" : "pointer",
                 fontWeight: 600,
                 fontSize: 14,
               }}
             >
-              {link.role === "EDITOR" ? "Join & Edit" : "Open Conversation"}
-            </Link>
+              {opening ? "Opening…" : ctaLabel}
+            </button>
           </div>
         </header>
+
+        {openError && (
+          <div
+            role="alert"
+            style={{
+              padding: "10px 14px",
+              borderRadius: 10,
+              background: "rgba(194, 89, 117, 0.2)",
+              border: "1px solid rgba(194, 89, 117, 0.45)",
+              fontSize: 13,
+            }}
+          >
+            {openError}
+          </div>
+        )}
 
         {isArtifact && link.artifactKey && (
           <section

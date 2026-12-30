@@ -33,6 +33,7 @@ const TOKENS: Record<string, string> = {
   "tok-editor": "editor-b",
   "tok-viewer": "viewer-c",
   "tok-stranger": "stranger-d",
+  "tok-guest": "guest_1798672",
 };
 
 describe("OpenFGA Conversation & Artifact Sharing, Sandbox Isolation, and Delete/Rewind Integration", () => {
@@ -135,7 +136,14 @@ describe("OpenFGA Conversation & Artifact Sharing, Sandbox Isolation, and Delete
       const raw = String(req.headers.authorization ?? "");
       const token = raw.replace(/^Bearer\s+/i, "").trim();
       const sub = TOKENS[token];
-      return sub ? { userSub: sub, accessToken: token } : null;
+      return sub
+        ? {
+            userSub: sub,
+            accessToken: token,
+            username: sub,
+            isGuest: sub.startsWith("guest_"),
+          }
+        : null;
     };
 
     const handler = createAuthoringGraphQLHttpHandler(schema, authFromRequest);
@@ -321,7 +329,7 @@ describe("OpenFGA Conversation & Artifact Sharing, Sandbox Isolation, and Delete
       expect(receivedEvents[0].removedMessageIds).toEqual(["m-4"]);
       expect(receivedEvents[1].removedMessageIds).toEqual(["m-2", "m-3"]);
 
-      // 6. Public viewer link + Individual artifact link + revocation + authoringAllShares
+      // 6. Single-issuer OpenFGA invite:<uuid> + Keycloak Guest JWT redemption + revocation + authoringAllShares
       const threadLink = await owner.client.mutate({
         mutation: UpsertAuthoringShareLinkDocument,
         variables: {
@@ -335,112 +343,168 @@ describe("OpenFGA Conversation & Artifact Sharing, Sandbox Isolation, and Delete
           },
         },
       });
-      const token = threadLink.data!.upsertAuthoringShareLink.token;
+      const inviteId = threadLink.data!.upsertAuthoringShareLink.id;
+      expect(inviteId).toMatch(/^[0-9a-f-]{36}$/i);
 
-      // Anonymous visitor resolves link & reads conversation read-only
+      // Unauthenticated crawler resolves invite landing metadata without minting a guest account,
+      // and is rejected with UNAUTHENTICATED if attempting to read conversation messages without a Keycloak JWT
       const resolved = await anon.client.query({
         query: ResolveAuthoringShareLinkDocument,
-        variables: { token },
+        variables: { inviteId },
         fetchPolicy: "network-only",
       });
       expect(resolved.data?.resolveAuthoringShareLink?.role).toBe("VIEWER");
-
-      const anonConv = await anon.client.query({
-        query: AuthoringConversationDocument,
-        variables: { threadId, shareToken: token },
-        fetchPolicy: "network-only",
-      });
-      expect(anonConv.data?.authoringConversation.canEdit).toBe(false);
-
-      // Create individual artifact share link
-      const artifactLink = await owner.client.mutate({
-        mutation: UpsertAuthoringShareLinkDocument,
-        variables: {
-          input: {
-            scope: "ARTIFACT",
-            projectId,
-            threadId,
-            artifactKey: "minion_alley_lookout",
-            artifactKind: "CARD",
-            title: "Alley Lookout",
-            role: "VIEWER",
-            requiresAuth: false,
-          },
-        },
-      });
-      expect(artifactLink.data?.upsertAuthoringShareLink.scope).toBe("ARTIFACT");
-
-      // Owner sees both in authoringAllShares; Editor sees threadId in sharedWithMe
-      const ownerShares = await owner.client.query({
-        query: AuthoringAllSharesDocument,
-        fetchPolicy: "network-only",
-      });
-      expect(ownerShares.data?.authoringAllShares.owned.map((o) => o.scope).sort()).toEqual([
-        "ARTIFACT",
-        "THREAD",
-      ]);
-
-      const editorShares = await editor.client.query({
-        query: AuthoringAllSharesDocument,
-        fetchPolicy: "network-only",
-      });
-      expect(editorShares.data?.authoringAllShares.sharedWithMe).toHaveLength(1);
-      expect(editorShares.data?.authoringAllShares.sharedWithMe[0].role).toBe("EDITOR");
-
-      // Revoking thread link immediately blocks anonymous access
-      await owner.client.mutate({
-        mutation: RevokeAuthoringShareLinkDocument,
-        variables: { linkId: threadLink.data!.upsertAuthoringShareLink.id },
-      });
       await expect(
         anon.client.query({
-          query: AuthoringConversationDocument,
-          variables: { threadId, shareToken: token },
-          fetchPolicy: "network-only",
-        })
-      ).rejects.toThrow(/UNAUTHENTICATED/i);
-
-      // Removing collaborator immediately revokes their access
-      await owner.client.mutate({
-        mutation: RemoveAuthoringCollaboratorDocument,
-        variables: { threadId, userSub: "editor-b" },
-      });
-      await expect(
-        editor.client.query({
           query: AuthoringConversationDocument,
           variables: { threadId },
           fetchPolicy: "network-only",
         })
-      ).rejects.toThrow(/NOT_FOUND/i);
+      ).rejects.toThrow(/UNAUTHENTICATED/i);
 
-      // Stranger accepting an EDITOR link joins as EDITOR
-      const edLink = await owner.client.mutate({
-        mutation: UpsertAuthoringShareLinkDocument,
-        variables: {
-          input: {
-            scope: "THREAD",
-            projectId,
-            threadId,
-            title: "Alley Lookout Set",
-            role: "EDITOR",
-            requiresAuth: true,
+      // Keycloak Guest (guest_1798672) cannot view thread BEFORE redeeming invite:<uuid>
+      const guest = mkClient("tok-guest");
+      try {
+        await expect(
+          guest.client.query({
+            query: AuthoringConversationDocument,
+            variables: { threadId },
+            fetchPolicy: "network-only",
+          })
+        ).rejects.toThrow(/NOT_FOUND/i);
+
+        // Guest redeems invite:<uuid> -> reads conversation read-only with NO shareToken param, and cannot send messages!
+        await guest.client.mutate({
+          mutation: AcceptAuthoringShareLinkDocument,
+          variables: { inviteId },
+        });
+        const guestConv = await guest.client.query({
+          query: AuthoringConversationDocument,
+          variables: { threadId },
+          fetchPolicy: "network-only",
+        });
+        expect(guestConv.data?.authoringConversation.canEdit).toBe(false);
+        expect(guestConv.data?.authoringConversation.accessRole).toBe("VIEWER");
+
+        await expect(
+          guest.client.mutate({
+            mutation: SendAuthoringChatMessageDocument,
+            variables: {
+              input: {
+                projectId,
+                threadId,
+                messagesJson: JSON.stringify([{ role: "user", content: "guest write attempt" }]),
+              },
+            },
+          })
+        ).rejects.toThrow(/FORBIDDEN/i);
+
+        // Create individual artifact share link
+        const artifactLink = await owner.client.mutate({
+          mutation: UpsertAuthoringShareLinkDocument,
+          variables: {
+            input: {
+              scope: "ARTIFACT",
+              projectId,
+              threadId,
+              artifactKey: "minion_alley_lookout",
+              artifactKind: "CARD",
+              title: "Alley Lookout",
+              role: "VIEWER",
+              requiresAuth: false,
+            },
           },
-        },
-      });
-      await stranger.client.mutate({
-        mutation: AcceptAuthoringShareLinkDocument,
-        variables: { token: edLink.data!.upsertAuthoringShareLink.token },
-      });
-      const strangerSharing = await stranger.client.query({
-        query: AuthoringThreadSharingDocument,
-        variables: { threadId },
-        fetchPolicy: "network-only",
-      });
-      expect(
-        strangerSharing.data?.authoringThreadSharing.participants.some(
-          (p) => p.userSub === "stranger-d" && p.role === "EDITOR"
-        )
-      ).toBe(true);
+        });
+        expect(artifactLink.data?.upsertAuthoringShareLink.scope).toBe("ARTIFACT");
+
+        // Owner sees both in authoringAllShares; Editor sees threadId in sharedWithMe
+        const ownerShares = await owner.client.query({
+          query: AuthoringAllSharesDocument,
+          fetchPolicy: "network-only",
+        });
+        expect(ownerShares.data?.authoringAllShares.owned.map((o) => o.scope).sort()).toEqual([
+          "ARTIFACT",
+          "THREAD",
+        ]);
+
+        const editorShares = await editor.client.query({
+          query: AuthoringAllSharesDocument,
+          fetchPolicy: "network-only",
+        });
+        expect(editorShares.data?.authoringAllShares.sharedWithMe).toHaveLength(1);
+        expect(editorShares.data?.authoringAllShares.sharedWithMe[0].role).toBe("EDITOR");
+
+        // Revoking thread invite immediately cuts off Guest while directly invited viewer-c and editor-b retain access!
+        await owner.client.mutate({
+          mutation: RevokeAuthoringShareLinkDocument,
+          variables: { linkId: inviteId },
+        });
+        await expect(
+          guest.client.query({
+            query: AuthoringConversationDocument,
+            variables: { threadId },
+            fetchPolicy: "network-only",
+          })
+        ).rejects.toThrow(/NOT_FOUND/i);
+        const directViewerConv = await viewer.client.query({
+          query: AuthoringConversationDocument,
+          variables: { threadId },
+          fetchPolicy: "network-only",
+        });
+        expect(directViewerConv.data?.authoringConversation.accessRole).toBe("VIEWER");
+
+        // Removing collaborator immediately revokes their access
+        await owner.client.mutate({
+          mutation: RemoveAuthoringCollaboratorDocument,
+          variables: { threadId, userSub: "editor-b" },
+        });
+        await expect(
+          editor.client.query({
+            query: AuthoringConversationDocument,
+            variables: { threadId },
+            fetchPolicy: "network-only",
+          })
+        ).rejects.toThrow(/NOT_FOUND/i);
+
+        // EDITOR invite rejects Keycloak Guest (FORBIDDEN) and grants EDITOR to full signed-in stranger-d
+        const edLink = await owner.client.mutate({
+          mutation: UpsertAuthoringShareLinkDocument,
+          variables: {
+            input: {
+              scope: "THREAD",
+              projectId,
+              threadId,
+              title: "Alley Lookout Set",
+              role: "EDITOR",
+              requiresAuth: true,
+            },
+          },
+        });
+        const edInviteId = edLink.data!.upsertAuthoringShareLink.id;
+        await expect(
+          guest.client.mutate({
+            mutation: AcceptAuthoringShareLinkDocument,
+            variables: { inviteId: edInviteId },
+          })
+        ).rejects.toThrow(/FORBIDDEN/i);
+
+        await stranger.client.mutate({
+          mutation: AcceptAuthoringShareLinkDocument,
+          variables: { inviteId: edInviteId },
+        });
+        const strangerSharing = await owner.client.query({
+          query: AuthoringThreadSharingDocument,
+          variables: { threadId },
+          fetchPolicy: "network-only",
+        });
+        expect(
+          strangerSharing.data?.authoringThreadSharing.participants.some(
+            (p) => p.userSub === "stranger-d" && p.role === "EDITOR"
+          )
+        ).toBe(true);
+      } finally {
+        guest.dispose();
+      }
     } finally {
       owner.dispose();
       editor.dispose();

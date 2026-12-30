@@ -18,7 +18,8 @@ export default function SnapshotPlayLink({ snapshotId }: { snapshotId: string })
         body: JSON.stringify({ operation: "set_snapshot_play_link", snapshotId, enabled }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Unable to update play link");
-      setUrl(data.token ? new URL("/playtest/" + data.token, location.origin).href : "");
+      const inviteId = data.inviteId ?? data.token;
+      setUrl(inviteId ? new URL("/playtest/" + inviteId, location.origin).href : "");
       setStatus(enabled ? "" : "Revoked");
     } catch (error) {
       setStatus(actionFailure(error, "Could not start this match. Please try again."));

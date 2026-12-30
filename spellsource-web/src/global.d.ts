@@ -30,6 +30,7 @@ declare module "next-auth/jwt" {
     sub?: string;
     name?: string;
     email?: string;
+    isGuest?: boolean;
   }
 }
 

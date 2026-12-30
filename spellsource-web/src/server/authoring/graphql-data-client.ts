@@ -3785,6 +3785,7 @@ ${PLAYABLE_MATCH_FIELDS}
       username: string;
       displayName: string;
       role: string;
+      viaInviteId?: string | null;
     }>;
   } | null> {
     try {
@@ -3799,6 +3800,7 @@ ${PLAYABLE_MATCH_FIELDS}
             username: string;
             displayName: string;
             role: string;
+            viaInviteId?: string | null;
           }>;
         } | null;
       }>(
@@ -3854,6 +3856,7 @@ ${PLAYABLE_MATCH_FIELDS}
             username: ownerSub,
             displayName: `Designer ${ownerSub.slice(0, 6)}`,
             role: "OWNER",
+            viaInviteId: null,
           },
         ],
       };
@@ -3866,12 +3869,14 @@ ${PLAYABLE_MATCH_FIELDS}
   }): Promise<
     Array<{
       id: string;
-      token: string;
       scope: string;
       projectId: string;
       threadId?: string | null;
       artifactKey?: string | null;
       artifactKind?: string | null;
+      snapshotId?: string | null;
+      matchSessionId?: string | null;
+      lobbyId?: string | null;
       title?: string | null;
       role: string;
       requiresAuth: boolean;
@@ -3884,122 +3889,110 @@ ${PLAYABLE_MATCH_FIELDS}
     const condition: Record<string, unknown> = {};
     if (filter?.threadId) condition.threadId = filter.threadId;
     if (filter?.projectId) condition.projectId = filter.projectId;
-    const runQuery = (includeTitle: boolean) =>
-      this.executeGraphQL<{
-        allAuthoringShareLinks?: {
-          nodes: Array<{
-            id: string;
-            token: string;
-            scope: string;
-            projectId: string;
-            threadId?: string | null;
-            artifactKey?: string | null;
-            artifactKind?: string | null;
-            title?: string | null;
-            role: string;
-            requiresAuth: boolean;
-            createdBySub: string;
-            createdAt: string;
-            expiresAt?: string | null;
-            revokedAt?: string | null;
-          }>;
-        };
-      }>(
-        `query ListAuthoringShareLinks($condition: AuthoringShareLinkCondition) {
-          allAuthoringShareLinks(condition: $condition, orderBy: CREATED_AT_DESC) {
-            nodes {
-              id
-              token
-              scope
-              projectId
-              threadId
-              artifactKey
-              artifactKind
-              ${includeTitle ? "title" : ""}
-              role
-              requiresAuth
-              createdBySub
-              createdAt
-              expiresAt
-              revokedAt
-            }
+    const data = await this.executeGraphQL<{
+      allAuthoringShareLinks?: {
+        nodes: Array<{
+          id: string;
+          scope: string;
+          projectId?: string | null;
+          threadId?: string | null;
+          artifactKey?: string | null;
+          artifactKind?: string | null;
+          snapshotId?: string | null;
+          matchSessionId?: string | null;
+          lobbyId?: string | null;
+          title?: string | null;
+          role: string;
+          requiresAuth: boolean;
+          createdBySub: string;
+          createdAt: string;
+          expiresAt?: string | null;
+          revokedAt?: string | null;
+        }>;
+      };
+    }>(
+      `query ListAuthoringShareLinks($condition: AuthoringShareLinkCondition) {
+        allAuthoringShareLinks(condition: $condition, orderBy: CREATED_AT_DESC) {
+          nodes {
+            id
+            scope
+            projectId
+            threadId
+            artifactKey
+            artifactKind
+            snapshotId
+            matchSessionId
+            lobbyId
+            title
+            role
+            requiresAuth
+            createdBySub
+            createdAt
+            expiresAt
+            revokedAt
           }
-        }`,
-        { condition }
-      );
-    try {
-      const data = await runQuery(true);
-      return data.allAuthoringShareLinks?.nodes ?? [];
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/Cannot query field "title"|GraphQL authoring schema not available/i.test(msg)) {
-        const data = await runQuery(false);
-        return data.allAuthoringShareLinks?.nodes ?? [];
-      }
-      throw err;
-    }
+        }
+      }`,
+      { condition }
+    );
+    return (data.allAuthoringShareLinks?.nodes ?? []).map((n) => ({
+      ...n,
+      projectId: n.projectId ?? "",
+    }));
   }
 
   async createPgShareLink(input: {
     id: string;
-    token: string;
     scope: string;
-    projectId: string;
+    projectId?: string | null;
     threadId?: string | null;
     artifactKey?: string | null;
     artifactKind?: string | null;
+    snapshotId?: string | null;
+    matchSessionId?: string | null;
+    lobbyId?: string | null;
     title: string;
     role: string;
     requiresAuth: boolean;
     createdBySub: string;
     expiresAt?: string | null;
   }): Promise<{ id: string; createdAt: string }> {
-    const runCreate = (includeTitle: boolean) =>
-      this.executeGraphQL<{
-        createAuthoringShareLink?: {
-          authoringShareLink?: { id: string; createdAt: string } | null;
-        } | null;
-      }>(
-        `mutation CreateAuthoringShareLink($input: CreateAuthoringShareLinkInput!) {
-          createAuthoringShareLink(input: $input) {
-            authoringShareLink {
-              id
-              createdAt
-            }
+    const data = await this.executeGraphQL<{
+      createAuthoringShareLink?: {
+        authoringShareLink?: { id: string; createdAt: string } | null;
+      } | null;
+    }>(
+      `mutation CreateAuthoringShareLink($input: CreateAuthoringShareLinkInput!) {
+        createAuthoringShareLink(input: $input) {
+          authoringShareLink {
+            id
+            createdAt
           }
-        }`,
-        {
-          input: {
-            authoringShareLink: {
-              id: input.id,
-              token: input.token,
-              scope: input.scope,
-              projectId: input.projectId,
-              threadId: input.threadId ?? null,
-              artifactKey: input.artifactKey ?? null,
-              artifactKind: input.artifactKind ?? null,
-              ...(includeTitle ? { title: input.title } : {}),
-              role: input.role,
-              requiresAuth: input.requiresAuth,
-              createdBySub: input.createdBySub,
-              expiresAt: input.expiresAt ?? null,
-            },
-          },
         }
-      );
-    try {
-      const data = await runCreate(true);
-      const row = data.createAuthoringShareLink?.authoringShareLink;
-      return { id: row?.id ?? input.id, createdAt: row?.createdAt ?? new Date().toISOString() };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/Field "title" is not defined|Unknown field "title"/i.test(msg)) {
-        const data = await runCreate(false);
-        const row = data.createAuthoringShareLink?.authoringShareLink;
-        return { id: row?.id ?? input.id, createdAt: row?.createdAt ?? new Date().toISOString() };
+      }`,
+      {
+        input: {
+          authoringShareLink: {
+            id: input.id,
+            scope: input.scope,
+            projectId: input.projectId ?? null,
+            threadId: input.threadId ?? null,
+            artifactKey: input.artifactKey ?? null,
+            artifactKind: input.artifactKind ?? null,
+            snapshotId: input.snapshotId ?? null,
+            matchSessionId: input.matchSessionId ?? null,
+            lobbyId: input.lobbyId ?? null,
+            title: input.title,
+            role: input.role,
+            requiresAuth: input.requiresAuth,
+            createdBySub: input.createdBySub,
+            expiresAt: input.expiresAt ?? null,
+          },
+        },
       }
-      throw err;
-    }
+    );
+    const row = data.createAuthoringShareLink?.authoringShareLink;
+    return { id: row?.id ?? input.id, createdAt: row?.createdAt ?? new Date().toISOString() };
   }
 
   async updatePgShareLink(
@@ -4011,34 +4004,22 @@ ${PLAYABLE_MATCH_FIELDS}
       revokedAt?: string | null;
     }
   ): Promise<boolean> {
-    const runUpdate = (includeTitle: boolean) => {
-      const cleanPatch: Record<string, unknown> = {};
-      if (patch.role !== undefined) cleanPatch.role = patch.role;
-      if (patch.requiresAuth !== undefined) cleanPatch.requiresAuth = patch.requiresAuth;
-      if (patch.revokedAt !== undefined) cleanPatch.revokedAt = patch.revokedAt;
-      if (includeTitle && patch.title !== undefined) cleanPatch.title = patch.title;
-      return this.executeGraphQL<{
-        updateAuthoringShareLinkById?: { authoringShareLink?: { id: string } | null } | null;
-      }>(
-        `mutation UpdateAuthoringShareLinkById($input: UpdateAuthoringShareLinkByIdInput!) {
-          updateAuthoringShareLinkById(input: $input) {
-            authoringShareLink { id }
-          }
-        }`,
-        { input: { id, authoringShareLinkPatch: cleanPatch } }
-      );
-    };
-    try {
-      const data = await runUpdate(true);
-      return Boolean(data.updateAuthoringShareLinkById?.authoringShareLink?.id);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/Field "title" is not defined|Unknown field "title"/i.test(msg)) {
-        const data = await runUpdate(false);
-        return Boolean(data.updateAuthoringShareLinkById?.authoringShareLink?.id);
-      }
-      throw err;
-    }
+    const cleanPatch: Record<string, unknown> = {};
+    if (patch.role !== undefined) cleanPatch.role = patch.role;
+    if (patch.requiresAuth !== undefined) cleanPatch.requiresAuth = patch.requiresAuth;
+    if (patch.revokedAt !== undefined) cleanPatch.revokedAt = patch.revokedAt;
+    if (patch.title !== undefined) cleanPatch.title = patch.title;
+    const data = await this.executeGraphQL<{
+      updateAuthoringShareLinkById?: { authoringShareLink?: { id: string } | null } | null;
+    }>(
+      `mutation UpdateAuthoringShareLinkById($input: UpdateAuthoringShareLinkByIdInput!) {
+        updateAuthoringShareLinkById(input: $input) {
+          authoringShareLink { id }
+        }
+      }`,
+      { input: { id, authoringShareLinkPatch: cleanPatch } }
+    );
+    return Boolean(data.updateAuthoringShareLinkById?.authoringShareLink?.id);
   }
 
   async upsertPgThreadMember(params: {
@@ -4065,6 +4046,7 @@ ${PLAYABLE_MATCH_FIELDS}
               projectOwnerSub: params.projectOwnerSub,
               role: params.role,
               invitedBySub: params.invitedBySub,
+              viaInviteId: null,
             },
           },
         }
@@ -4082,7 +4064,7 @@ ${PLAYABLE_MATCH_FIELDS}
           input: {
             threadId: params.threadId,
             userSub: params.userSub,
-            authoringThreadMemberPatch: { role: params.role },
+            authoringThreadMemberPatch: { role: params.role, viaInviteId: null },
           },
         }
       );
@@ -4152,177 +4134,105 @@ ${PLAYABLE_MATCH_FIELDS}
     }));
   }
 
-  async resolvePgSharedBundle(
-    token: string,
-    threadId?: string | null
-  ): Promise<{
-    link: {
-      id: string;
-      token: string;
-      scope: string;
-      projectId: string;
-      threadId?: string | null;
-      artifactKey?: string | null;
-      artifactKind?: string | null;
-      title: string;
-      role: string;
-      requiresAuth: boolean;
-      createdBySub: string;
-      createdAt: string;
-      expiresAt?: string | null;
-    };
+  async getPgInviteLanding(inviteId: string): Promise<{
+    id: string;
+    scope: string;
+    projectId: string;
+    threadId?: string | null;
+    artifactKey?: string | null;
+    artifactKind?: string | null;
+    snapshotId?: string | null;
+    matchSessionId?: string | null;
+    lobbyId?: string | null;
+    title: string;
+    role: string;
+    requiresAuth: boolean;
+    createdBySub: string;
+    createdAt: string;
+    expiresAt?: string | null;
     participants: Array<{
       userSub: string;
       username: string;
       displayName: string;
       role: string;
     }>;
-    requiresSignIn: boolean;
-    project?: Record<string, unknown> | null;
-    thread?: Record<string, unknown> | null;
-    messages?: AuthoringChatMessageRecord[];
   } | null> {
-    const cleanToken = token.trim();
-    if (!cleanToken) return null;
-    try {
-      const data = await this.executeGraphQL<{
-        getSharedAuthoringBundle?: {
-          link: {
-            id: string;
-            token: string;
-            scope: string;
-            projectId: string;
-            threadId?: string | null;
-            artifactKey?: string | null;
-            artifactKind?: string | null;
-            title: string;
-            role: string;
-            requiresAuth: boolean;
-            createdBySub: string;
-            createdAt: string;
-            expiresAt?: string | null;
-          };
-          participants?: Array<{
-            userSub: string;
-            username: string;
-            displayName: string;
-            role: string;
-          }>;
-          requiresSignIn?: boolean;
-          project?: Record<string, unknown> | null;
-          thread?: Record<string, unknown> | null;
-          messages?: AuthoringChatMessageRecord[];
-        } | null;
-      }>(
-        `query GetSharedAuthoringBundle($token: String!, $threadId: UUID) {
-          getSharedAuthoringBundle(pToken: $token, pThreadId: $threadId)
-        }`,
-        { token: cleanToken, threadId: threadId || null },
-        true
-      );
-      if (!data.getSharedAuthoringBundle?.link) return null;
-      return {
-        link: data.getSharedAuthoringBundle.link,
-        participants: data.getSharedAuthoringBundle.participants ?? [],
-        requiresSignIn: Boolean(data.getSharedAuthoringBundle.requiresSignIn),
-        project: data.getSharedAuthoringBundle.project ?? null,
-        thread: data.getSharedAuthoringBundle.thread ?? null,
-        messages: data.getSharedAuthoringBundle.messages ?? [],
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!/Cannot query field "getSharedAuthoringBundle"|GraphQL authoring schema not available/i.test(msg)) {
-        throw err;
-      }
-      // Rolling-upgrade fallback to V54 resolve_authoring_share_link RPC
-      const v54 = await this.executeGraphQL<{
-        resolveAuthoringShareLink?: {
-          results?: Array<{
-            id: string;
-            scope: string;
-            projectId: string;
-            threadId?: string | null;
-            artifactKey?: string | null;
-            artifactKind?: string | null;
-            role: string;
-            requiresAuth: boolean;
-            createdBySub: string;
-            expiresAt?: string | null;
-          }> | null;
-        } | null;
-      }>(
-        `mutation ResolveAuthoringShareLinkV54($input: ResolveAuthoringShareLinkInput!) {
-          resolveAuthoringShareLink(input: $input) {
-            results {
-              id
-              scope
-              projectId
-              threadId
-              artifactKey
-              artifactKind
-              role
-              requiresAuth
-              createdBySub
-              expiresAt
-            }
-          }
-        }`,
-        { input: { pToken: cleanToken } },
-        true
-      );
-      const row = v54.resolveAuthoringShareLink?.results?.[0];
-      if (!row) return null;
-      return {
-        link: {
-          id: row.id,
-          token: cleanToken,
-          scope: row.scope,
-          projectId: row.projectId,
-          threadId: row.threadId ?? null,
-          artifactKey: row.artifactKey ?? null,
-          artifactKind: row.artifactKind ?? null,
-          title: row.artifactKey || "Shared Conversation",
-          role: row.role,
-          requiresAuth: row.requiresAuth,
-          createdBySub: row.createdBySub,
-          createdAt: new Date().toISOString(),
-          expiresAt: row.expiresAt ?? null,
-        },
-        participants: [
-          {
-            userSub: row.createdBySub,
-            username: row.createdBySub,
-            displayName: `Designer ${row.createdBySub.slice(0, 6)}`,
-            role: "OWNER",
-          },
-        ],
-        requiresSignIn: Boolean(row.requiresAuth && !this.auth.userSub),
-        project: null,
-        thread: null,
-        messages: [],
-      };
+    const cleanId = inviteId.trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId)) {
+      return null;
     }
-  }
-
-  async claimPgShareLinkMembership(token: string): Promise<{
-    role: string;
-    bundle?: Record<string, unknown> | null;
-  } | null> {
     const data = await this.executeGraphQL<{
-      claimAuthoringShareLinkMembership?: {
-        json?: { role?: string; bundle?: Record<string, unknown> | null } | null;
+      getAuthoringInviteLanding?: {
+        id: string;
+        scope: string;
+        projectId?: string | null;
+        threadId?: string | null;
+        artifactKey?: string | null;
+        artifactKind?: string | null;
+        snapshotId?: string | null;
+        matchSessionId?: string | null;
+        lobbyId?: string | null;
+        title: string;
+        role: string;
+        requiresAuth: boolean;
+        createdBySub: string;
+        createdAt: string;
+        expiresAt?: string | null;
+        participants?: Array<{
+          userSub: string;
+          username: string;
+          displayName: string;
+          role: string;
+        }>;
       } | null;
     }>(
-      `mutation ClaimAuthoringShareLinkMembership($input: ClaimAuthoringShareLinkMembershipInput!) {
-        claimAuthoringShareLinkMembership(input: $input) {
+      `query GetAuthoringInviteLanding($inviteId: UUID!) {
+        getAuthoringInviteLanding(pInviteId: $inviteId)
+      }`,
+      { inviteId: cleanId },
+      true
+    );
+    const row = data.getAuthoringInviteLanding;
+    if (!row?.id) return null;
+    return {
+      ...row,
+      projectId: row.projectId ?? "",
+      participants: row.participants ?? [],
+    };
+  }
+
+  async redeemPgInviteRow(inviteId: string): Promise<{
+    role: string;
+    isGuest: boolean;
+    invite?: Record<string, unknown> | null;
+  } | null> {
+    const cleanId = inviteId.trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId)) {
+      return null;
+    }
+    const data = await this.executeGraphQL<{
+      redeemAuthoringInviteRow?: {
+        json?: {
+          role?: string;
+          isGuest?: boolean;
+          invite?: Record<string, unknown> | null;
+        } | null;
+      } | null;
+    }>(
+      `mutation RedeemAuthoringInviteRow($input: RedeemAuthoringInviteRowInput!) {
+        redeemAuthoringInviteRow(input: $input) {
           json
         }
       }`,
-      { input: { pToken: token.trim() } }
+      { input: { pInviteId: cleanId } }
     );
-    const res = data.claimAuthoringShareLinkMembership?.json;
+    const res = data.redeemAuthoringInviteRow?.json;
     if (!res?.role) return null;
-    return { role: res.role, bundle: res.bundle ?? null };
+    return {
+      role: res.role,
+      isGuest: Boolean(res.isGuest),
+      invite: res.invite ?? null,
+    };
   }
 }
 

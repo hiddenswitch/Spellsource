@@ -1,9 +1,8 @@
 type Query {
-  authoringConversation(threadId: ID!, shareToken: String): AuthoringConversationState!
+  authoringConversation(threadId: ID!): AuthoringConversationState!
   authoringThreadSharing(threadId: ID!): AuthoringShareSummary!
   authoringAllShares: AuthoringManagedShares!
-  resolveAuthoringShareLink(token: String!): AuthoringShareLink
-  authoringSharedWorkspace(shareToken: String!, threadId: ID): AuthoringSharedWorkspace
+  resolveAuthoringShareLink(inviteId: ID!): AuthoringShareLink
   authoringFollowUps(threadId: ID!): AuthoringFollowUpQueue!
   authoringAgentStatus: AuthoringAgentStatus!
 }
@@ -41,7 +40,6 @@ type AuthoringShareSummary {
 
 type AuthoringShareLink {
   id: ID!
-  token: String!
   scope: String!
   projectId: ID!
   threadId: ID
@@ -53,13 +51,6 @@ type AuthoringShareLink {
   createdBySub: ID!
   createdAt: String!
   expiresAt: String
-  participants: [AuthoringParticipant!]!
-}
-
-type AuthoringSharedWorkspace {
-  link: AuthoringShareLink!
-  requiresSignIn: Boolean!
-  projectJson: String
   participants: [AuthoringParticipant!]!
 }
 
@@ -117,7 +108,7 @@ type Mutation {
   removeAuthoringCollaborator(threadId: ID!, userSub: ID!): AuthoringShareSummary!
   upsertAuthoringShareLink(input: UpsertAuthoringShareLinkInput!): AuthoringShareLink!
   revokeAuthoringShareLink(linkId: ID!): Boolean!
-  acceptAuthoringShareLink(token: String!): AuthoringShareLink!
+  acceptAuthoringShareLink(inviteId: ID!): AuthoringShareLink!
   deleteAuthoringMessage(threadId: ID!, messageId: ID!): [ID!]!
   rewindAuthoringThread(threadId: ID!, messageId: ID!): [ID!]!
 }
@@ -165,7 +156,7 @@ input UpsertAuthoringShareLinkInput {
 
 type Subscription {
   authoringChatStream(threadId: ID!, messageId: ID!): AuthoringChatChunk!
-  authoringThreadEvents(threadId: ID!, shareToken: String): AuthoringThreadEvent!
+  authoringThreadEvents(threadId: ID!): AuthoringThreadEvent!
 }
 
 type AuthoringChatChunk {

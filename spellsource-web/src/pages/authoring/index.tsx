@@ -11,16 +11,17 @@ import React, { useEffect, useState } from "react";
 import {useConversationHistory} from "../../components/authoring/ConversationWorkspace";
 import {WORKSHOP_COMPOSER_PLACEHOLDER} from "../../components/authoring/ChatPane";
 import { useApolloClient } from "@apollo/client/react";
-import { AuthoringSharedWorkspaceDocument } from "../../__generated__/client";
+import { AcceptAuthoringShareLinkDocument } from "../../__generated__/client";
 import { revisionCards } from "../../lib/revision-cards";
-import type { AuthoringProject, CardsMap } from "../../lib/authoring-types";
+import type { CardsMap } from "../../lib/authoring-types";
 import { signIn, useSession } from "next-auth/react";
 import studio from "../../components/authoring/Studio.module.css";
 import Seo from "../../components/seo";
 const AuthoringHubPage: React.FC = () => {
   const router = useRouter();
   const apolloClient = useApolloClient();
-  const {status} = useSession();
+  const { data: session, status } = useSession();
+  const isFullAuthenticatedUser = status === "authenticated" && !session?.token?.isGuest;
   const history = useConversationHistory();
   const references = history?.references ?? [];
   const [title, setTitle] = useState("");
@@ -67,7 +68,7 @@ const AuthoringHubPage: React.FC = () => {
     if (history?.newChatRequest) { setTitle(""); setFiles([]); setErrorMsg(null); composer.current?.focus(); }
   }, [history?.newChatRequest]);
 
-  const fromShareToken = typeof router.query.fromShare === "string" ? router.query.fromShare.trim() : "";
+  const fromShareInviteId = typeof router.query.fromShare === "string" ? router.query.fromShare.trim() : "";
   const starterQuery = typeof router.query.starter === "string" ? router.query.starter.trim() : "";
 
   useEffect(() => {
@@ -85,7 +86,7 @@ const AuthoringHubPage: React.FC = () => {
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if ((!title.trim() && !files.length && !references.length) || creating) return;
-    if (status === "unauthenticated") {
+    if (!isFullAuthenticatedUser) {
       void triggerSignIn();
       return;
     }
@@ -93,20 +94,31 @@ const AuthoringHubPage: React.FC = () => {
     setErrorMsg(null);
     try {
       let initialCardsMap: CardsMap | undefined;
-      if (fromShareToken) {
-        const sharedRes = await apolloClient
-          .query({
-            query: AuthoringSharedWorkspaceDocument,
-            variables: { shareToken: fromShareToken },
-            fetchPolicy: "network-only",
+      if (fromShareInviteId) {
+        const redeemed = await apolloClient
+          .mutate({
+            mutation: AcceptAuthoringShareLinkDocument,
+            variables: { inviteId: fromShareInviteId },
           })
           .catch(() => null);
-        const rawProjectJson = sharedRes?.data?.authoringSharedWorkspace?.projectJson;
-        if (rawProjectJson) {
-          const parsed = JSON.parse(rawProjectJson) as AuthoringProject;
-          const cards = revisionCards(parsed.headRevision?.cardsMap, true);
-          if (Object.keys(cards).length > 0) {
-            initialCardsMap = cards;
+        const link = redeemed?.data?.acceptAuthoringShareLink;
+        if (link?.projectId) {
+          const previewQuery = new URLSearchParams({ projectId: link.projectId });
+          if (link.artifactKey) previewQuery.set("cardKey", link.artifactKey);
+          const previewRes = await fetch(`/api/authoring/share-play?${previewQuery.toString()}`).catch(
+            () => null
+          );
+          if (previewRes?.ok) {
+            const previewJson = (await previewRes.json()) as {
+              preview?: { cardsMap?: CardsMap };
+            };
+            const cards = revisionCards(previewJson.preview?.cardsMap, true);
+            if (Object.keys(cards).length > 0) {
+              initialCardsMap =
+                link.scope === "ARTIFACT" && link.artifactKey && cards[link.artifactKey]
+                  ? { [link.artifactKey]: cards[link.artifactKey] }
+                  : cards;
+            }
           }
         }
       }
@@ -144,7 +156,7 @@ const AuthoringHubPage: React.FC = () => {
       <section className={studio.welcome+" "+navigation.welcome}><h1 className={navigation.greeting}>What shall we make?</h1>
         <form className={studio.composer} onSubmit={handleCreateProject}
           onDragOver={e=>{if (e.dataTransfer.types.includes("Files")) e.preventDefault();}}
-          onDrop={e=>{e.preventDefault(); if (!creating && status==="authenticated") addImages(Array.from(e.dataTransfer.files));}}>
+          onDrop={e=>{e.preventDefault(); if (!creating && isFullAuthenticatedUser) addImages(Array.from(e.dataTransfer.files));}}>
           {references.map(ref=><span key={ref.artifactId} className={studio.attachment}>{ref.title}
             <button type="button" aria-label={`Remove ${ref.title}`} disabled={creating} onClick={()=>history?.removeReference(ref.artifactId)}><FiX /></button>
           </span>)}

@@ -288,6 +288,47 @@ export function lintSpellsourceWeb(webRoot) {
     }
   }
 
+  // 9. Single-Issuer Keycloak + OpenFGA Invariant:
+  //    Keycloak is the sole token issuer across Spellsource. Never mint ad-hoc NEXTAUTH_SECRET JWE
+  //    capability tokens outside `[...nextauth].ts`, custom play/opponent cookies, or random `bwt_*`
+  //    WebSocket bearer tickets.
+  for (const file of walkFiles(srcDir)) {
+    const rel = path.relative(webRoot, file).replace(/\\/g, "/");
+    if (rel.includes("__tests__") || rel.endsWith(".test.ts") || rel.endsWith(".test.tsx")) continue;
+    const text = fs.readFileSync(file, "utf8");
+    if (
+      text.includes("next-auth/jwt") &&
+      rel !== "src/pages/api/auth/[...nextauth].ts" &&
+      rel !== "src/global.d.ts"
+    ) {
+      errors.push(
+        `${rel}: forbidden next-auth/jwt import outside [...nextauth].ts. Keycloak is the sole token issuer; model authorization grants in OpenFGA instead of minting custom JWE tokens.`
+      );
+    }
+    if (/spellsource-play-guest|spellsource-invited-player/.test(text)) {
+      errors.push(
+        `${rel}: forbidden ad-hoc guest cookie; use the single NextAuth Keycloak guest session instead.`
+      );
+    }
+    if (/\bmintBespritedWidgetWsTicket\b|\bverifyBespritedWidgetWsTicket\b|\bbwt_/.test(text)) {
+      errors.push(
+        `${rel}: forbidden ad-hoc Besprited WebSocket ticket; use RFC 8693 Keycloak token exchange (audience: "besprited") instead.`
+      );
+    }
+  }
+  for (const noRandomTokenRel of [
+    "src/server/authoring/sharing-service.ts",
+    "src/server/authoring/besprited-widget-grants.ts",
+    "src/server/authoring/match-receipt.ts",
+  ]) {
+    const full = path.join(webRoot, noRandomTokenRel);
+    if (fs.existsSync(full) && /\brandomBytes\b/.test(fs.readFileSync(full, "utf8"))) {
+      errors.push(
+        `${noRandomTokenRel}: forbidden randomBytes() token generation; use OpenFGA invite:<uuid> objects and Keycloak RS256 JWTs.`
+      );
+    }
+  }
+
   return errors;
 }
 

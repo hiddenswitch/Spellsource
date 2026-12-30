@@ -13,7 +13,7 @@ export interface ShareStarterContext {
   artifactKind?: string | null;
   projectId: string;
   threadId?: string | null;
-  token: string;
+  inviteId: string;
 }
 
 /**
@@ -23,7 +23,7 @@ export interface ShareStarterContext {
 export function buildShareConversionStarters(ctx: ShareStarterContext): ShareConversionStarter[] {
   const subject = ctx.title?.trim() || ctx.artifactKey?.trim() || "this creation";
   const isArtifact = ctx.scope === "ARTIFACT";
-  const baseWorkshopUrl = `/authoring?fromShare=${encodeURIComponent(ctx.token)}`;
+  const baseWorkshopUrl = `/authoring?fromShare=${encodeURIComponent(ctx.inviteId)}`;
 
   const playPrompt = isArtifact
     ? `Play a live match featuring ${subject} so I can test how it feels on the battlefield.`

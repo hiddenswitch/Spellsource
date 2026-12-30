@@ -1,28 +1,39 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { getOptionalRedisClient } from "../../lib/redis-client";
 import { getServerConfig } from "../config";
-import {
-  AuthoringGraphQLDataClient,
-  type AuthoringChatMessageRecord,
-} from "./graphql-data-client";
+import { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import {
   fgaArtifact,
+  fgaInvite,
+  fgaInviteUserset,
+  fgaMatchSession,
+  fgaPrincipal,
   fgaProject,
   fgaThread,
   fgaUser,
   getAuthoringOpenFgaClient,
+  isGuestUsername,
+  type FgaTupleCondition,
   type FgaTupleKey,
   type OpenFgaClient,
 } from "./openfga-client";
 
 export type AuthoringAccessRole = "OWNER" | "EDITOR" | "VIEWER" | "NONE";
-export type ShareScope = "THREAD" | "ARTIFACT" | "PROJECT";
-export type ShareLinkRole = "VIEWER" | "EDITOR";
+export type ShareScope =
+  | "THREAD"
+  | "ARTIFACT"
+  | "PROJECT"
+  | "SNAPSHOT"
+  | "MATCH_OPPONENT"
+  | "MATCH_CHOICE";
+export type ShareLinkRole = "VIEWER" | "EDITOR" | "OPPONENT" | "SPECTATOR";
 export type ArtifactKind = "CARD" | "SPRITE" | "VFX" | "DECK" | "SNAPSHOT" | "GENERIC";
 
 export interface SharingAuthContext {
   userSub: string;
   accessToken: string;
+  username?: string;
+  isGuest?: boolean;
 }
 
 export interface AuthoringParticipantProfile {
@@ -32,16 +43,19 @@ export interface AuthoringParticipantProfile {
   avatarInitials: string;
   avatarColor: string;
   role: AuthoringAccessRole;
+  viaInviteId?: string | null;
 }
 
 export interface AuthoringShareLinkRecord {
   id: string;
-  token: string;
   scope: ShareScope;
   projectId: string;
   threadId?: string | null;
   artifactKey?: string | null;
   artifactKind?: ArtifactKind | null;
+  snapshotId?: string | null;
+  matchSessionId?: string | null;
+  lobbyId?: string | null;
   title: string;
   role: ShareLinkRole;
   requiresAuth: boolean;
@@ -50,15 +64,6 @@ export interface AuthoringShareLinkRecord {
   expiresAt?: string | null;
   revokedAt?: string | null;
   participants?: AuthoringParticipantProfile[];
-}
-
-export interface ResolvedSharedBundleRecord {
-  link: AuthoringShareLinkRecord;
-  participants: AuthoringParticipantProfile[];
-  requiresSignIn: boolean;
-  project?: Record<string, unknown> | null;
-  thread?: Record<string, unknown> | null;
-  messages?: AuthoringChatMessageRecord[];
 }
 
 export interface AuthoringConversationAccess {
@@ -88,7 +93,7 @@ export interface AuthoringManagedShares {
     projectId: string;
     threadId?: string | null;
     artifactKey?: string | null;
-    artifactKind?: ArtifactKind | null;
+    artifactKind?: string | null;
     title: string;
     role: AuthoringAccessRole;
     owner: AuthoringParticipantProfile;
@@ -128,7 +133,7 @@ export interface AuthoringThreadBroadcastEvent {
  */
 export function reconcileThreadMessagesFromEvents<T extends { id: string }>(
   cachedMessages: T[],
-  missedEvents: AuthoringThreadBroadcastEvent[],
+  missedEvents: AuthoringThreadBroadcastEvent[]
 ): T[] {
   const removed = new Set<string>();
   for (const ev of missedEvents) {
@@ -236,15 +241,14 @@ export interface SharingPersistenceAdapter {
     },
     auth?: SharingAuthContext | null
   ): Promise<boolean | null>;
-  resolveSharedBundle?(
-    token: string,
-    threadId?: string | null,
+  getInviteLanding?(
+    inviteId: string,
     auth?: SharingAuthContext | null
-  ): Promise<ResolvedSharedBundleRecord | null>;
-  claimShareLinkMembership?(
-    token: string,
+  ): Promise<AuthoringShareLinkRecord | null>;
+  redeemInviteRow?(
+    inviteId: string,
     auth?: SharingAuthContext | null
-  ): Promise<{ role: AuthoringAccessRole; bundle?: ResolvedSharedBundleRecord | null } | null>;
+  ): Promise<{ role: AuthoringAccessRole; isGuest: boolean } | null>;
   listSharedWithMeThreads?(
     auth?: SharingAuthContext | null
   ): Promise<
@@ -295,6 +299,7 @@ export function buildParticipantProfile(params: {
   username?: string | null;
   displayName?: string | null;
   role: AuthoringAccessRole;
+  viaInviteId?: string | null;
 }): AuthoringParticipantProfile {
   const displayName =
     params.displayName?.trim() || params.username?.trim() || `Designer ${params.userSub.slice(0, 6)}`;
@@ -307,15 +312,26 @@ export function buildParticipantProfile(params: {
     avatarInitials,
     avatarColor,
     role: params.role,
+    ...(params.viaInviteId !== undefined ? { viaInviteId: params.viaInviteId } : {}),
   };
 }
 
 function normalizeScope(raw: string | undefined | null): ShareScope {
-  return raw === "ARTIFACT" ? "ARTIFACT" : raw === "PROJECT" ? "PROJECT" : "THREAD";
+  if (
+    raw === "ARTIFACT" ||
+    raw === "PROJECT" ||
+    raw === "SNAPSHOT" ||
+    raw === "MATCH_OPPONENT" ||
+    raw === "MATCH_CHOICE"
+  ) {
+    return raw;
+  }
+  return "THREAD";
 }
 
 function normalizeLinkRole(raw: string | undefined | null): ShareLinkRole {
-  return raw === "EDITOR" ? "EDITOR" : "VIEWER";
+  if (raw === "EDITOR" || raw === "OPPONENT" || raw === "SPECTATOR") return raw;
+  return "VIEWER";
 }
 
 function normalizeAccessRole(raw: string | undefined | null): AuthoringAccessRole {
@@ -393,7 +409,7 @@ export function createRedisSharingEventBus(): SharingEventBus {
 
 /**
  * Production PostgreSQL-backed persistence adapter executing over `AuthoringGraphQLDataClient`
- * (PostGraphile RLS + `V54`/`V55` SECURITY DEFINER share RPCs) and Redis cross-pod pub/sub.
+ * (PostGraphile RLS + `V56` single-issuer invite RPCs) and Redis cross-pod pub/sub.
  */
 export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdapter {
   const mkAuthedClient = (auth?: SharingAuthContext | null): AuthoringGraphQLDataClient | null => {
@@ -456,6 +472,7 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
               username: p.username,
               displayName: p.displayName,
               role: normalizeAccessRole(p.role),
+              viaInviteId: p.viaInviteId ?? null,
             })
           ),
         };
@@ -485,12 +502,14 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
         const rows = await client.listPgShareLinks(filter);
         return rows.map((r) => ({
           id: r.id,
-          token: r.token,
           scope: normalizeScope(r.scope),
           projectId: r.projectId,
           threadId: r.threadId ?? null,
           artifactKey: r.artifactKey ?? null,
           artifactKind: (r.artifactKind as ArtifactKind | null) ?? null,
+          snapshotId: r.snapshotId ?? null,
+          matchSessionId: r.matchSessionId ?? null,
+          lobbyId: r.lobbyId ?? null,
           title: r.title?.trim() || r.artifactKey || "Shared Conversation",
           role: normalizeLinkRole(r.role),
           requiresAuth: Boolean(r.requiresAuth),
@@ -511,12 +530,14 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
       try {
         const saved = await client.createPgShareLink({
           id: record.id,
-          token: record.token,
           scope: record.scope,
-          projectId: record.projectId,
+          projectId: record.projectId || null,
           threadId: record.threadId ?? null,
           artifactKey: record.artifactKey ?? null,
           artifactKind: record.artifactKind ?? null,
+          snapshotId: record.snapshotId ?? null,
+          matchSessionId: record.matchSessionId ?? null,
+          lobbyId: record.lobbyId ?? null,
           title: record.title,
           role: record.role,
           requiresAuth: record.requiresAuth,
@@ -545,7 +566,7 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
       }
     },
 
-    async resolveSharedBundle(token, threadId, auth) {
+    async getInviteLanding(inviteId, auth) {
       const client = new AuthoringGraphQLDataClient(
         {
           userSub: auth?.userSub ?? "",
@@ -554,9 +575,9 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
         { allowAnonymous: true }
       );
       try {
-        const bundle = await client.resolvePgSharedBundle(token, threadId);
-        if (!bundle) return null;
-        const participants = bundle.participants.map((p) =>
+        const landing = await client.getPgInviteLanding(inviteId);
+        if (!landing) return null;
+        const participants = landing.participants.map((p) =>
           buildParticipantProfile({
             userSub: p.userSub,
             username: p.username,
@@ -564,30 +585,24 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
             role: normalizeAccessRole(p.role),
           })
         );
-        const link: AuthoringShareLinkRecord = {
-          id: bundle.link.id,
-          token: bundle.link.token,
-          scope: normalizeScope(bundle.link.scope),
-          projectId: bundle.link.projectId,
-          threadId: bundle.link.threadId ?? null,
-          artifactKey: bundle.link.artifactKey ?? null,
-          artifactKind: (bundle.link.artifactKind as ArtifactKind | null) ?? null,
-          title: bundle.link.title,
-          role: normalizeLinkRole(bundle.link.role),
-          requiresAuth: Boolean(bundle.link.requiresAuth),
-          createdBySub: bundle.link.createdBySub,
-          createdAt: bundle.link.createdAt,
-          expiresAt: bundle.link.expiresAt ?? null,
+        return {
+          id: landing.id,
+          scope: normalizeScope(landing.scope),
+          projectId: landing.projectId,
+          threadId: landing.threadId ?? null,
+          artifactKey: landing.artifactKey ?? null,
+          artifactKind: (landing.artifactKind as ArtifactKind | null) ?? null,
+          snapshotId: landing.snapshotId ?? null,
+          matchSessionId: landing.matchSessionId ?? null,
+          lobbyId: landing.lobbyId ?? null,
+          title: landing.title,
+          role: normalizeLinkRole(landing.role),
+          requiresAuth: Boolean(landing.requiresAuth),
+          createdBySub: landing.createdBySub,
+          createdAt: landing.createdAt,
+          expiresAt: landing.expiresAt ?? null,
           revokedAt: null,
           participants,
-        };
-        return {
-          link,
-          participants,
-          requiresSignIn: bundle.requiresSignIn,
-          project: bundle.project ?? null,
-          thread: bundle.thread ?? null,
-          messages: bundle.messages ?? [],
         };
       } catch (err) {
         if (canSwallowLocalOfflineError(err)) return null;
@@ -595,16 +610,15 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
       }
     },
 
-    async claimShareLinkMembership(token, auth) {
+    async redeemInviteRow(inviteId, auth) {
       const client = mkAuthedClient(auth);
       if (!client) return null;
       try {
-        const claimed = await client.claimPgShareLinkMembership(token);
-        if (!claimed) return null;
-        const bundle = await this.resolveSharedBundle?.(token, null, auth);
+        const redeemed = await client.redeemPgInviteRow(inviteId);
+        if (!redeemed) return null;
         return {
-          role: normalizeAccessRole(claimed.role),
-          bundle: bundle ?? null,
+          role: normalizeAccessRole(redeemed.role),
+          isGuest: redeemed.isGuest,
         };
       } catch (err) {
         if (canSwallowLocalOfflineError(err)) return null;
@@ -625,9 +639,35 @@ export function createGraphQLSharingPersistenceAdapter(): SharingPersistenceAdap
   };
 }
 
+function resolveTargetFgaObject(link: {
+  scope: ShareScope;
+  projectId: string;
+  threadId?: string | null;
+  artifactKey?: string | null;
+  snapshotId?: string | null;
+  matchSessionId?: string | null;
+  lobbyId?: string | null;
+}): string {
+  if (link.scope === "THREAD" && link.threadId) {
+    return fgaThread(link.threadId);
+  }
+  if (link.scope === "ARTIFACT" && link.artifactKey) {
+    return fgaArtifact(link.projectId, link.artifactKey);
+  }
+  if (link.scope === "SNAPSHOT" && link.snapshotId) {
+    return fgaArtifact(link.projectId, `snapshot:${link.snapshotId}`);
+  }
+  if (
+    (link.scope === "MATCH_OPPONENT" || link.scope === "MATCH_CHOICE") &&
+    (link.matchSessionId || link.lobbyId)
+  ) {
+    return fgaMatchSession((link.matchSessionId || link.lobbyId)!);
+  }
+  return fgaProject(link.projectId);
+}
+
 export class AuthoringSharingService {
   private readonly instanceId = randomUUID();
-  private readonly linksByToken = new Map<string, AuthoringShareLinkRecord>();
   private readonly linksById = new Map<string, AuthoringShareLinkRecord>();
   private readonly threadMeta = new Map<
     string,
@@ -675,14 +715,129 @@ export class AuthoringSharingService {
     return this.threadMeta.get(threadId)?.projectId ?? null;
   }
 
-  private cacheLink(record: AuthoringShareLinkRecord): void {
-    if (record.revokedAt) {
-      this.linksByToken.delete(record.token);
-      this.linksById.set(record.id, { ...record });
-      return;
+  private isGuestActor(userSub: string, auth?: SharingAuthContext | null): boolean {
+    if (auth?.userSub === userSub && typeof auth.isGuest === "boolean") {
+      return auth.isGuest;
     }
+    return (
+      isGuestUsername(auth?.username) ||
+      isGuestUsername(this.profiles.get(userSub)?.username) ||
+      isGuestUsername(userSub)
+    );
+  }
+
+  private cacheLink(record: AuthoringShareLinkRecord): void {
     this.linksById.set(record.id, { ...record });
-    this.linksByToken.set(record.token, { ...record });
+  }
+
+  private buildInviteCondition(expiresAt?: string | null): FgaTupleCondition | undefined {
+    if (!expiresAt) return undefined;
+    return {
+      name: "non_expired",
+      context: { expires_at: expiresAt },
+    };
+  }
+
+  /**
+   * Synchronizes an `invite:<uuid>` object and its target userset grant into OpenFGA.
+   */
+  async syncInviteTuplesToFga(record: AuthoringShareLinkRecord): Promise<void> {
+    const inviteObj = fgaInvite(record.id);
+    const targetObj = resolveTargetFgaObject(record);
+    const condition = this.buildInviteCondition(record.expiresAt);
+    const writes: FgaTupleKey[] = [
+      { user: fgaUser(record.createdBySub), relation: "creator", object: inviteObj },
+      {
+        user: "user:*",
+        relation: "can_redeem_user",
+        object: inviteObj,
+        ...(condition ? { condition } : {}),
+      },
+    ];
+    const deletes: FgaTupleKey[] = [];
+
+    if (!record.requiresAuth && record.role !== "EDITOR") {
+      writes.push({
+        user: "guest:*",
+        relation: "can_redeem_guest",
+        object: inviteObj,
+        ...(condition ? { condition } : {}),
+      });
+    } else {
+      deletes.push({ user: "guest:*", relation: "can_redeem_guest", object: inviteObj });
+    }
+
+    if (record.scope === "MATCH_OPPONENT" || record.scope === "MATCH_CHOICE") {
+      writes.push({
+        user: fgaInviteUserset(record.id, "redeemed_viewer"),
+        relation: "opponent",
+        object: targetObj,
+      });
+    } else if (record.role === "EDITOR") {
+      writes.push({
+        user: fgaInviteUserset(record.id, "redeemed_user"),
+        relation: "editor",
+        object: targetObj,
+      });
+      deletes.push({
+        user: fgaInviteUserset(record.id, "redeemed_viewer"),
+        relation: "viewer",
+        object: targetObj,
+      });
+    } else {
+      writes.push({
+        user: fgaInviteUserset(record.id, "redeemed_viewer"),
+        relation: "viewer",
+        object: targetObj,
+      });
+      deletes.push({
+        user: fgaInviteUserset(record.id, "redeemed_user"),
+        relation: "editor",
+        object: targetObj,
+      });
+    }
+
+    await this.fga.writeTuples(writes, deletes);
+  }
+
+  /**
+   * Purges all OpenFGA tuples associated with a revoked or rotated `invite:<uuid>` so
+   * link entrants immediately lose access while direct collaborators remain unaffected.
+   */
+  async purgeInviteTuplesFromFga(record: AuthoringShareLinkRecord): Promise<void> {
+    const inviteObj = fgaInvite(record.id);
+    const targetObj = resolveTargetFgaObject(record);
+    const existingInviteTuples = (await this.fga.readObjectTuples?.(inviteObj)) ?? [
+      { user: fgaUser(record.createdBySub), relation: "creator" as const, object: inviteObj },
+      { user: "user:*", relation: "can_redeem_user" as const, object: inviteObj },
+      { user: "guest:*", relation: "can_redeem_guest" as const, object: inviteObj },
+    ];
+    const deletes: FgaTupleKey[] = [
+      ...existingInviteTuples.map((t) => ({
+        user: t.user,
+        relation: t.relation,
+        object: t.object,
+      })),
+      {
+        user: fgaInviteUserset(record.id, "redeemed_viewer"),
+        relation:
+          record.scope === "MATCH_OPPONENT" || record.scope === "MATCH_CHOICE"
+            ? "opponent"
+            : "viewer",
+        object: targetObj,
+      },
+    ];
+    if (
+      record.scope === "THREAD" ||
+      record.scope === "PROJECT"
+    ) {
+      deletes.push({
+        user: fgaInviteUserset(record.id, "redeemed_user"),
+        relation: "editor",
+        object: targetObj,
+      });
+    }
+    await this.fga.writeTuples([], deletes);
   }
 
   /**
@@ -710,7 +865,8 @@ export class AuthoringSharingService {
 
   /**
    * Hydrates thread ownership & collaborator tuples into OpenFGA from PostgreSQL on any pod
-   * that has not yet cached this thread in local memory.
+   * that has not yet cached this thread in local memory. Preserves `viaInviteId` indirection so
+   * invite-redeemed members remain revocable via `invite:<viaInviteId>`.
    */
   async ensureThreadHydrated(
     threadId: string,
@@ -728,13 +884,35 @@ export class AuthoringSharingService {
         ownerSub: dbMeta.ownerSub,
         title: dbMeta.title,
       });
-      const memberWrites: FgaTupleKey[] = dbMeta.participants
-        .filter((p) => p.userSub !== dbMeta.ownerSub && (p.role === "EDITOR" || p.role === "VIEWER"))
-        .map((p) => ({
-          user: fgaUser(p.userSub),
-          relation: p.role === "EDITOR" ? "editor" : "viewer",
-          object: fgaThread(threadId),
-        }));
+      const memberWrites: FgaTupleKey[] = [];
+      for (const p of dbMeta.participants) {
+        if (p.userSub === dbMeta.ownerSub || (p.role !== "EDITOR" && p.role !== "VIEWER")) {
+          continue;
+        }
+        const guest = isGuestUsername(p.username);
+        const principal = fgaPrincipal(p.userSub, guest);
+        if (p.viaInviteId) {
+          const redeemedRel = p.role === "EDITOR" && !guest ? "redeemed_user" : "redeemed_viewer";
+          memberWrites.push(
+            {
+              user: principal,
+              relation: redeemedRel,
+              object: fgaInvite(p.viaInviteId),
+            },
+            {
+              user: fgaInviteUserset(p.viaInviteId, redeemedRel),
+              relation: redeemedRel === "redeemed_user" ? "editor" : "viewer",
+              object: fgaThread(threadId),
+            }
+          );
+        } else if (!guest || p.role === "VIEWER") {
+          memberWrites.push({
+            user: principal,
+            relation: p.role === "EDITOR" ? "editor" : "viewer",
+            object: fgaThread(threadId),
+          });
+        }
+      }
       if (memberWrites.length > 0) {
         await this.fga.writeTuples(memberWrites);
       }
@@ -764,68 +942,32 @@ export class AuthoringSharingService {
   async getConversationAccess(
     userSub: string | null | undefined,
     threadId: string,
-    shareToken?: string | null,
     auth?: SharingAuthContext | null
   ): Promise<AuthoringConversationAccess> {
+    if (!userSub) {
+      return {
+        role: "NONE",
+        canView: false,
+        canEdit: false,
+        canManageSharing: false,
+        canDeleteAnyMessage: false,
+      };
+    }
+
     if (auth?.userSub) {
       await this.ensureThreadHydrated(threadId, auth);
     }
 
-    // When a shareToken is explicitly supplied, validate the share link first so revoked/expired
-    // links cannot linger if a stale wildcard tuple existed on another pod.
-    if (shareToken) {
-      const link = await this.resolveShareLinkAsync(shareToken, auth);
-      if (
-        link &&
-        ((link.scope === "THREAD" && link.threadId === threadId) || link.scope === "PROJECT")
-      ) {
-        // Owner opening their own share link retains OWNER rights
-        if (userSub && (link.createdBySub === userSub || this.threadMeta.get(threadId)?.ownerSub === userSub)) {
-          return {
-            role: "OWNER",
-            canView: true,
-            canEdit: true,
-            canManageSharing: true,
-            canDeleteAnyMessage: true,
-          };
-        }
-        if (link.role === "EDITOR" && Boolean(userSub)) {
-          return {
-            role: "EDITOR",
-            canView: true,
-            canEdit: true,
-            canManageSharing: false,
-            canDeleteAnyMessage: false,
-          };
-        }
-        if (link.role === "VIEWER" && (!link.requiresAuth || Boolean(userSub))) {
-          // If the signed-in user was also directly invited as EDITOR/OWNER, check FGA below before capping at VIEWER
-          if (!userSub) {
-            return {
-              role: "VIEWER",
-              canView: true,
-              canEdit: false,
-              canManageSharing: false,
-              canDeleteAnyMessage: false,
-            };
-          }
-        }
-      } else if (!userSub) {
-        return {
-          role: "NONE",
-          canView: false,
-          canEdit: false,
-          canManageSharing: false,
-          canDeleteAnyMessage: false,
-        };
-      }
-    }
-
-    const fgaSubject = userSub ? fgaUser(userSub) : "user:*";
+    const isGuest = this.isGuestActor(userSub, auth);
+    const fgaSubject = fgaPrincipal(userSub, isGuest);
     const obj = fgaThread(threadId);
     const [isOwner, canEdit, canView] = await Promise.all([
-      userSub ? this.fga.check({ user: fgaSubject, relation: "can_manage_sharing", object: obj }) : Promise.resolve(false),
-      userSub ? this.fga.check({ user: fgaSubject, relation: "can_edit", object: obj }) : Promise.resolve(false),
+      isGuest
+        ? Promise.resolve(false)
+        : this.fga.check({ user: fgaSubject, relation: "can_manage_sharing", object: obj }),
+      isGuest
+        ? Promise.resolve(false)
+        : this.fga.check({ user: fgaSubject, relation: "can_edit", object: obj }),
       this.fga.check({ user: fgaSubject, relation: "can_view", object: obj }),
     ]);
 
@@ -857,24 +999,6 @@ export class AuthoringSharingService {
       };
     }
 
-    // Signed-in viewer via valid shareToken who had no direct FGA tuple yet
-    if (shareToken && userSub) {
-      const link = await this.resolveShareLinkAsync(shareToken, auth);
-      if (
-        link &&
-        ((link.scope === "THREAD" && link.threadId === threadId) || link.scope === "PROJECT") &&
-        link.role === "VIEWER"
-      ) {
-        return {
-          role: "VIEWER",
-          canView: true,
-          canEdit: false,
-          canManageSharing: false,
-          canDeleteAnyMessage: false,
-        };
-      }
-    }
-
     return {
       role: "NONE",
       canView: false,
@@ -891,12 +1015,7 @@ export class AuthoringSharingService {
     rewind: boolean;
     auth?: SharingAuthContext | null;
   }): Promise<boolean> {
-    const access = await this.getConversationAccess(
-      params.actorSub,
-      params.threadId,
-      null,
-      params.auth
-    );
+    const access = await this.getConversationAccess(params.actorSub, params.threadId, params.auth);
     if (!access.canView) return false;
     if (access.canDeleteAnyMessage) return true;
     if (access.canEdit && !params.rewind && params.actorSub === params.messageAuthorSub) {
@@ -915,12 +1034,7 @@ export class AuthoringSharingService {
     role: "VIEWER" | "EDITOR";
     auth?: SharingAuthContext | null;
   }): Promise<AuthoringShareSummary> {
-    const access = await this.getConversationAccess(
-      params.actorSub,
-      params.threadId,
-      null,
-      params.auth
-    );
+    const access = await this.getConversationAccess(params.actorSub, params.threadId, params.auth);
     if (!access.canManageSharing) {
       throw new Error("FORBIDDEN: Only the owner can manage sharing for this conversation.");
     }
@@ -935,17 +1049,22 @@ export class AuthoringSharingService {
     const resolvedDisplayName =
       lookedUp?.displayName ?? params.targetDisplayName ?? resolvedUsername;
 
+    if (params.role === "EDITOR" && isGuestUsername(resolvedUsername)) {
+      throw new Error("FORBIDDEN: Guest accounts cannot be invited as editors.");
+    }
+
     if (!this.profiles.has(resolvedTargetSub) || lookedUp) {
       this.registerProfile(resolvedTargetSub, resolvedUsername, resolvedDisplayName);
     }
 
     const obj = fgaThread(params.threadId);
-    const target = fgaUser(resolvedTargetSub);
+    const targetIsGuest = isGuestUsername(resolvedUsername);
+    const target = fgaPrincipal(resolvedTargetSub, targetIsGuest);
     const oppositeRelation = params.role === "EDITOR" ? "viewer" : "editor";
     const nextRelation = params.role === "EDITOR" ? "editor" : "viewer";
     await this.fga.writeTuples(
       [{ user: target, relation: nextRelation, object: obj }],
-      [{ user: target, relation: oppositeRelation, object: obj }]
+      targetIsGuest ? [] : [{ user: target, relation: oppositeRelation, object: obj }]
     );
 
     const meta = this.threadMeta.get(params.threadId);
@@ -996,21 +1115,22 @@ export class AuthoringSharingService {
     targetUserSub: string;
     auth?: SharingAuthContext | null;
   }): Promise<AuthoringShareSummary> {
-    const access = await this.getConversationAccess(
-      params.actorSub,
-      params.threadId,
-      null,
-      params.auth
-    );
+    const access = await this.getConversationAccess(params.actorSub, params.threadId, params.auth);
     if (!access.canManageSharing && params.actorSub !== params.targetUserSub) {
       throw new Error("FORBIDDEN: Only the owner can remove collaborators.");
     }
     const obj = fgaThread(params.threadId);
-    const target = fgaUser(params.targetUserSub);
-    await this.fga.writeTuples([], [
-      { user: target, relation: "viewer", object: obj },
-      { user: target, relation: "editor", object: obj },
-    ]);
+    const targetIsGuest = this.isGuestActor(params.targetUserSub);
+    const target = fgaPrincipal(params.targetUserSub, targetIsGuest);
+    await this.fga.writeTuples(
+      [],
+      targetIsGuest
+        ? [{ user: target, relation: "viewer", object: obj }]
+        : [
+            { user: target, relation: "viewer", object: obj },
+            { user: target, relation: "editor", object: obj },
+          ]
+    );
     await this.persistence?.removeThreadMember?.(
       {
         threadId: params.threadId,
@@ -1036,22 +1156,34 @@ export class AuthoringSharingService {
     threadId?: string | null;
     artifactKey?: string | null;
     artifactKind?: ArtifactKind | null;
+    snapshotId?: string | null;
+    matchSessionId?: string | null;
+    lobbyId?: string | null;
     title?: string;
     role: ShareLinkRole;
     requiresAuth?: boolean;
+    expiresAt?: string | null;
     rotate?: boolean;
+    preferredId?: string;
     auth?: SharingAuthContext | null;
   }): Promise<AuthoringShareLinkRecord> {
+    if (this.isGuestActor(params.actorSub, params.auth)) {
+      throw new Error("FORBIDDEN: Guest accounts cannot create share links.");
+    }
+
     if (params.threadId) {
       await this.ensureThreadHydrated(params.threadId, params.auth, params.projectId);
     }
 
-    const targetObj =
-      params.scope === "THREAD" && params.threadId
-        ? fgaThread(params.threadId)
-        : params.scope === "ARTIFACT" && params.artifactKey
-        ? fgaArtifact(params.projectId, params.artifactKey)
-        : fgaProject(params.projectId);
+    const targetObj = resolveTargetFgaObject({
+      scope: params.scope,
+      projectId: params.projectId,
+      threadId: params.threadId,
+      artifactKey: params.artifactKey,
+      snapshotId: params.snapshotId,
+      matchSessionId: params.matchSessionId,
+      lobbyId: params.lobbyId,
+    });
 
     if (params.scope === "ARTIFACT" && params.artifactKey) {
       await this.fga.writeTuples([
@@ -1060,39 +1192,65 @@ export class AuthoringSharingService {
           ? [{ user: fgaThread(params.threadId), relation: "thread" as const, object: targetObj }]
           : []),
       ]);
+    } else if (params.scope === "SNAPSHOT" && params.snapshotId && params.projectId) {
+      await this.fga.writeTuples([
+        { user: fgaProject(params.projectId), relation: "project", object: targetObj },
+      ]);
+    } else if (
+      (params.scope === "MATCH_OPPONENT" || params.scope === "MATCH_CHOICE") &&
+      (params.matchSessionId || params.lobbyId)
+    ) {
+      await this.fga.writeTuples([
+        { user: fgaUser(params.actorSub), relation: "owner", object: targetObj },
+        ...(params.projectId
+          ? [{ user: fgaProject(params.projectId), relation: "project" as const, object: targetObj }]
+          : []),
+      ]);
     }
 
-    let canManage = await this.fga.check({
-      user: fgaUser(params.actorSub),
-      relation: "can_manage_sharing",
-      object: targetObj,
-    });
-    if (!canManage && params.auth?.userSub === params.actorSub) {
-      const projOwner = await this.persistence?.getProjectOwnerSub?.(params.projectId, params.auth);
-      if (projOwner?.ownerSub === params.actorSub) {
-        await this.fga.writeTuples([
-          { user: fgaUser(params.actorSub), relation: "owner", object: fgaProject(params.projectId) },
-        ]);
-        canManage = await this.fga.check({
-          user: fgaUser(params.actorSub),
-          relation: "can_manage_sharing",
-          object: targetObj,
-        });
+    if (params.scope !== "MATCH_OPPONENT" && params.scope !== "MATCH_CHOICE") {
+      let canManage = await this.fga.check({
+        user: fgaUser(params.actorSub),
+        relation: "can_manage_sharing",
+        object: targetObj,
+      });
+      if (!canManage && params.auth?.userSub === params.actorSub && params.projectId) {
+        const projOwner = await this.persistence?.getProjectOwnerSub?.(
+          params.projectId,
+          params.auth
+        );
+        if (projOwner?.ownerSub === params.actorSub) {
+          await this.fga.writeTuples([
+            {
+              user: fgaUser(params.actorSub),
+              relation: "owner",
+              object: fgaProject(params.projectId),
+            },
+          ]);
+          canManage = await this.fga.check({
+            user: fgaUser(params.actorSub),
+            relation: "can_manage_sharing",
+            object: targetObj,
+          });
+        }
       }
-    }
-    if (!canManage) {
-      throw new Error("FORBIDDEN: Only the owner can create share links.");
+      if (!canManage) {
+        throw new Error("FORBIDDEN: Only the owner can create share links.");
+      }
     }
 
     const requiresAuth = params.role === "EDITOR" ? true : Boolean(params.requiresAuth);
 
-    const persistedLinks = await this.persistence?.listShareLinks?.(
-      {
-        projectId: params.projectId,
-        ...(params.threadId ? { threadId: params.threadId } : {}),
-      },
-      params.auth
-    );
+    const persistedLinks =
+      params.scope === "MATCH_OPPONENT" || params.scope === "MATCH_CHOICE"
+        ? null
+        : await this.persistence?.listShareLinks?.(
+            {
+              projectId: params.projectId,
+              ...(params.threadId ? { threadId: params.threadId } : {}),
+            },
+            params.auth
+          );
     const candidateLinks = persistedLinks ?? [...this.linksById.values()];
 
     let existing: AuthoringShareLinkRecord | undefined;
@@ -1102,7 +1260,10 @@ export class AuthoringSharingService {
         l.scope === params.scope &&
         l.projectId === params.projectId &&
         (l.threadId ?? null) === (params.threadId ?? null) &&
-        (l.artifactKey ?? null) === (params.artifactKey ?? null)
+        (l.artifactKey ?? null) === (params.artifactKey ?? null) &&
+        (l.snapshotId ?? null) === (params.snapshotId ?? null) &&
+        (l.matchSessionId ?? null) === (params.matchSessionId ?? null) &&
+        (l.lobbyId ?? null) === (params.lobbyId ?? null)
       ) {
         existing = l;
         break;
@@ -1111,11 +1272,8 @@ export class AuthoringSharingService {
 
     if (existing && params.rotate) {
       const revokedAt = new Date().toISOString();
-      await this.persistence?.updateShareLink?.(
-        existing.id,
-        { revokedAt },
-        params.auth
-      );
+      await this.persistence?.updateShareLink?.(existing.id, { revokedAt }, params.auth);
+      await this.purgeInviteTuplesFromFga(existing);
       existing.revokedAt = revokedAt;
       this.cacheLink(existing);
       existing = undefined;
@@ -1130,6 +1288,7 @@ export class AuthoringSharingService {
         role: params.role,
         requiresAuth,
         title: nextTitle,
+        expiresAt: params.expiresAt !== undefined ? params.expiresAt : existing.expiresAt,
       };
       await this.persistence?.updateShareLink?.(
         existing.id,
@@ -1142,13 +1301,15 @@ export class AuthoringSharingService {
       );
     } else {
       const draft: AuthoringShareLinkRecord = {
-        id: randomUUID(),
-        token: randomBytes(18).toString("base64url"),
+        id: params.preferredId || randomUUID(),
         scope: params.scope,
         projectId: params.projectId,
         threadId: params.threadId ?? null,
         artifactKey: params.artifactKey ?? null,
         artifactKind: params.artifactKind ?? null,
+        snapshotId: params.snapshotId ?? null,
+        matchSessionId: params.matchSessionId ?? null,
+        lobbyId: params.lobbyId ?? null,
         title:
           params.title?.trim() ||
           params.artifactKey ||
@@ -1158,20 +1319,18 @@ export class AuthoringSharingService {
         requiresAuth,
         createdBySub: params.actorSub,
         createdAt: now,
-        expiresAt: null,
+        expiresAt: params.expiresAt ?? null,
         revokedAt: null,
       };
-      const createdInDb = await this.persistence?.createShareLink?.(draft, params.auth);
+      const createdInDb =
+        params.scope === "MATCH_OPPONENT" || params.scope === "MATCH_CHOICE"
+          ? null
+          : await this.persistence?.createShareLink?.(draft, params.auth);
       record = createdInDb ?? draft;
     }
 
     this.cacheLink(record);
-
-    if (record.role === "VIEWER" && !record.requiresAuth) {
-      await this.fga.writeTuples([{ user: "user:*", relation: "viewer", object: targetObj }]);
-    } else {
-      await this.fga.writeTuples([], [{ user: "user:*", relation: "viewer", object: targetObj }]);
-    }
+    await this.syncInviteTuplesToFga(record);
 
     return record;
   }
@@ -1191,12 +1350,7 @@ export class AuthoringSharingService {
       if (link.threadId) {
         await this.ensureThreadHydrated(link.threadId, auth, link.projectId);
       }
-      const targetObj =
-        link.scope === "THREAD" && link.threadId
-          ? fgaThread(link.threadId)
-          : link.scope === "ARTIFACT" && link.artifactKey
-          ? fgaArtifact(link.projectId, link.artifactKey)
-          : fgaProject(link.projectId);
+      const targetObj = resolveTargetFgaObject(link);
       const canManage = await this.fga.check({
         user: fgaUser(actorSub),
         relation: "can_manage_sharing",
@@ -1211,13 +1365,7 @@ export class AuthoringSharingService {
     link.revokedAt = revokedAt;
     this.cacheLink(link);
 
-    const targetObj =
-      link.scope === "THREAD" && link.threadId
-        ? fgaThread(link.threadId)
-        : link.scope === "ARTIFACT" && link.artifactKey
-        ? fgaArtifact(link.projectId, link.artifactKey)
-        : fgaProject(link.projectId);
-    await this.fga.writeTuples([], [{ user: "user:*", relation: "viewer", object: targetObj }]);
+    await this.purgeInviteTuplesFromFga(link);
     if (link.threadId) {
       this.publishThreadEvent({
         type: "ACCESS_CHANGED",
@@ -1229,115 +1377,128 @@ export class AuthoringSharingService {
     return true;
   }
 
-  resolveShareLink(token: string): AuthoringShareLinkRecord | null {
-    const link = this.linksByToken.get(token);
+  async revokeSnapshotInvitesInFga(
+    snapshotId: string,
+    auth?: SharingAuthContext | null
+  ): Promise<void> {
+    const matches: AuthoringShareLinkRecord[] = [];
+    for (const cached of this.linksById.values()) {
+      if (cached.scope === "SNAPSHOT" && cached.snapshotId === snapshotId) {
+        matches.push(cached);
+      }
+    }
+    const persisted = await this.persistence?.listShareLinks?.(undefined, auth);
+    for (const row of persisted ?? []) {
+      if (row.scope === "SNAPSHOT" && row.snapshotId === snapshotId) {
+        matches.push(row);
+      }
+    }
+    for (const link of matches) {
+      await this.purgeInviteTuplesFromFga(link).catch(() => undefined);
+      link.revokedAt = link.revokedAt ?? new Date().toISOString();
+      this.cacheLink(link);
+    }
+  }
+
+  resolveShareLink(inviteId: string): AuthoringShareLinkRecord | null {
+    const link = this.linksById.get(inviteId);
     if (!link || link.revokedAt) return null;
     if (link.expiresAt && Date.parse(link.expiresAt) <= Date.now()) return null;
     return { ...link };
   }
 
+  /**
+   * Resolves landing metadata for `GET /share/<inviteId>` and verifies OpenFGA `invite:<inviteId>`
+   * eligibility (`can_redeem_guest` or `can_redeem_user`) without minting a guest account for crawlers.
+   */
   async resolveShareLinkAsync(
-    token: string,
+    inviteId: string,
     auth?: SharingAuthContext | null
   ): Promise<AuthoringShareLinkRecord | null> {
-    if (this.persistence?.resolveSharedBundle) {
-      const bundle = await this.persistence.resolveSharedBundle(token, null, auth);
-      if (bundle?.link) {
-        for (const p of bundle.participants) {
-          this.registerProfile(p.userSub, p.username, p.displayName);
-        }
-        return {
-          ...bundle.link,
-          participants: bundle.participants,
-        };
-      }
-      if (getServerConfig().inKubernetesCluster || getServerConfig().auth.requireGraphql) {
-        return null;
-      }
-    }
-    const local = this.resolveShareLink(token);
-    if (!local) return null;
-    const participants =
-      local.scope === "THREAD" && local.threadId
-        ? await this.getThreadParticipants(local.threadId, auth)
-        : [this.getProfile(local.createdBySub, "OWNER")];
-    return { ...local, participants };
-  }
+    const cleanId = inviteId.trim();
+    if (!cleanId) return null;
 
-  async resolveSharedBundle(
-    token: string,
-    threadId?: string | null,
-    auth?: SharingAuthContext | null
-  ): Promise<ResolvedSharedBundleRecord | null> {
-    if (this.persistence?.resolveSharedBundle) {
-      const bundle = await this.persistence.resolveSharedBundle(token, threadId, auth);
-      if (bundle) {
-        for (const p of bundle.participants) {
+    let resolved: AuthoringShareLinkRecord | null = null;
+    let fromDb = false;
+
+    if (this.persistence?.getInviteLanding) {
+      const dbLanding = await this.persistence.getInviteLanding(cleanId, auth);
+      if (dbLanding) {
+        fromDb = true;
+        for (const p of dbLanding.participants ?? []) {
           this.registerProfile(p.userSub, p.username, p.displayName);
         }
-        return bundle;
-      }
-      if (getServerConfig().inKubernetesCluster || getServerConfig().auth.requireGraphql) {
+        this.cacheLink(dbLanding);
+        resolved = dbLanding;
+      } else if (getServerConfig().inKubernetesCluster || getServerConfig().auth.requireGraphql) {
+        const cached = this.linksById.get(cleanId);
+        if (cached) {
+          await this.purgeInviteTuplesFromFga(cached).catch(() => undefined);
+          cached.revokedAt = cached.revokedAt ?? new Date().toISOString();
+        }
         return null;
       }
     }
-    const link = this.resolveShareLink(token);
-    if (!link) return null;
-    if (link.scope === "THREAD" && threadId && link.threadId && link.threadId !== threadId) {
+
+    if (!resolved) {
+      const local = this.resolveShareLink(cleanId);
+      if (!local) return null;
+      const participants =
+        local.scope === "THREAD" && local.threadId
+          ? await this.getThreadParticipants(local.threadId, auth)
+          : [this.getProfile(local.createdBySub, "OWNER")];
+      resolved = { ...local, participants };
+    }
+
+    const inviteObj = fgaInvite(resolved.id);
+    if (fromDb) {
+      const existingInviteTuples = await this.fga.readObjectTuples?.(inviteObj);
+      if (existingInviteTuples && existingInviteTuples.length === 0) {
+        await this.syncInviteTuplesToFga(resolved);
+      }
+    }
+
+    const probePrincipal =
+      resolved.requiresAuth || resolved.role === "EDITOR" ? "user:*" : "guest:*";
+    const probeRelation =
+      resolved.requiresAuth || resolved.role === "EDITOR"
+        ? "can_redeem_user"
+        : "can_redeem_guest";
+    const redeemable = await this.fga.check(
+      {
+        user: probePrincipal,
+        relation: probeRelation,
+        object: inviteObj,
+      },
+      { context: { current_time: new Date().toISOString() } }
+    );
+    if (!redeemable) {
       return null;
     }
-    const participants =
-      link.scope === "THREAD" && link.threadId
-        ? await this.getThreadParticipants(link.threadId, auth)
-        : [this.getProfile(link.createdBySub, "OWNER")];
-    const requiresSignIn = Boolean(link.requiresAuth && !auth?.userSub);
-    const meta = link.threadId ? this.threadMeta.get(link.threadId) : undefined;
-    const resolvedThreadId = threadId || link.threadId || null;
-    const threadObj = resolvedThreadId
-      ? {
-          id: resolvedThreadId,
-          projectId: link.projectId,
-          title: meta?.title ?? link.title,
-          isArchived: false,
-        }
-      : null;
-    const projectObj = requiresSignIn
-      ? null
-      : {
-          id: link.projectId,
-          ownerSub: meta?.ownerSub ?? link.createdBySub,
-          title: meta?.title ?? link.title,
-          scope: "SINGLE_CARD",
-          headRevisionId: "rev-shared",
-          isShared: true,
-          chatThread: threadObj,
-          threads: threadObj ? [threadObj] : [],
-          headRevision: { id: "rev-shared", projectId: link.projectId, revisionNumber: 1, cardsMap: {} },
-        };
-    return {
-      link: { ...link, participants },
-      participants,
-      requiresSignIn,
-      project: projectObj,
-      thread: requiresSignIn ? null : threadObj,
-      messages: [],
-    };
+
+    return resolved;
   }
 
+  /**
+   * Redeems an `invite:<inviteId>` for an authenticated Keycloak principal (`user:<sub>` or `guest:<sub>`).
+   * Statically enforces via OpenFGA (`can_redeem_guest` vs `can_redeem_user`) and PostgreSQL (`is_guest_subject`)
+   * that `guest:<sub>` can never redeem an `EDITOR` or `requiresAuth` invite.
+   */
   async acceptShareLink(params: {
     userSub: string;
     username?: string;
     displayName?: string;
-    token: string;
+    isGuest?: boolean;
+    inviteId: string;
     auth?: SharingAuthContext | null;
   }): Promise<{
     link: AuthoringShareLinkRecord;
     role: AuthoringAccessRole;
   }> {
     if (!params.userSub || !params.userSub.trim()) {
-      throw new Error("UNAUTHENTICATED: Sign in required to accept a share link.");
+      throw new Error("UNAUTHENTICATED: Keycloak session required to redeem a share link.");
     }
-    const link = await this.resolveShareLinkAsync(params.token, params.auth);
+    const link = await this.resolveShareLinkAsync(params.inviteId, params.auth);
     if (!link) {
       throw new Error("NOT_FOUND: Share link is invalid or has been revoked.");
     }
@@ -1345,37 +1506,51 @@ export class AuthoringSharingService {
       this.registerProfile(params.userSub, params.username ?? params.userSub, params.displayName);
     }
 
-    const targetObj =
-      link.scope === "THREAD" && link.threadId
-        ? fgaThread(link.threadId)
-        : link.scope === "ARTIFACT" && link.artifactKey
-        ? fgaArtifact(link.projectId, link.artifactKey)
-        : fgaProject(link.projectId);
-    const relation = link.role === "EDITOR" ? "editor" : "viewer";
-    if (params.userSub !== link.createdBySub) {
-      await this.fga.writeTuples([
-        { user: fgaUser(params.userSub), relation, object: targetObj },
-      ]);
-    }
+    const isGuest =
+      typeof params.isGuest === "boolean"
+        ? params.isGuest
+        : this.isGuestActor(params.userSub, params.auth);
+    const principal = fgaPrincipal(params.userSub, isGuest);
+    const inviteObj = fgaInvite(link.id);
+    const redeemRelation = isGuest ? "can_redeem_guest" : "can_redeem_user";
 
-    if (this.persistence?.claimShareLinkMembership && params.auth?.userSub) {
-      await this.persistence.claimShareLinkMembership(params.token, params.auth);
-    } else if (link.scope === "THREAD" && link.threadId) {
-      const meta = this.threadMeta.get(link.threadId);
-      await this.persistence?.syncThreadMember?.(
-        {
-          threadId: link.threadId,
-          projectId: link.projectId,
-          userSub: params.userSub,
-          projectOwnerSub: meta?.ownerSub ?? link.createdBySub,
-          role: link.role,
-          invitedBySub: link.createdBySub,
-        },
-        params.auth
+    const canRedeem = await this.fga.check(
+      {
+        user: principal,
+        relation: redeemRelation,
+        object: inviteObj,
+      },
+      { context: { current_time: new Date().toISOString() } }
+    );
+    if (!canRedeem || ((link.requiresAuth || link.role === "EDITOR") && isGuest)) {
+      throw new Error(
+        "FORBIDDEN: Sign in with a full Spellsource account to open this shared link."
       );
     }
 
-    return { link, role: params.userSub === link.createdBySub ? "OWNER" : link.role };
+    if (params.userSub !== link.createdBySub) {
+      const redeemedRelation =
+        link.role === "EDITOR" && !isGuest ? "redeemed_user" : "redeemed_viewer";
+      await this.fga.writeTuples([
+        {
+          user: principal,
+          relation: redeemedRelation,
+          object: inviteObj,
+        },
+      ]);
+    }
+
+    if (this.persistence?.redeemInviteRow && params.auth?.userSub) {
+      await this.persistence.redeemInviteRow(link.id, params.auth);
+    }
+
+    const effectiveRole: AuthoringAccessRole =
+      params.userSub === link.createdBySub
+        ? "OWNER"
+        : link.role === "EDITOR" && !isGuest
+        ? "EDITOR"
+        : "VIEWER";
+    return { link, role: effectiveRole };
   }
 
   async getThreadParticipants(
@@ -1405,12 +1580,30 @@ export class AuthoringSharingService {
     const meta = this.threadMeta.get(threadId);
     if (meta?.ownerSub) bySub.set(meta.ownerSub, "OWNER");
     for (const t of tuples) {
-      if (t.user === "user:*") continue;
-      const sub = t.user.slice("user:".length);
+      if (t.user.endsWith(":*") || t.user.startsWith("guest:")) continue;
+      const sub = t.user.slice(t.user.indexOf(":") + 1);
+      if (this.isGuestActor(sub)) continue;
       const role: AuthoringAccessRole =
         t.relation === "owner" ? "OWNER" : t.relation === "editor" ? "EDITOR" : "VIEWER";
       const existing = bySub.get(sub) ?? "NONE";
       if (roleRank[role] > roleRank[existing]) bySub.set(sub, role);
+    }
+    for (const link of this.linksById.values()) {
+      if (link.revokedAt || link.scope !== "THREAD" || link.threadId !== threadId) continue;
+      if (link.expiresAt && Date.parse(link.expiresAt) <= Date.now()) continue;
+      const redeemed = await this.fga.listDirectUsers(fgaInvite(link.id), [
+        "redeemed_user",
+        "redeemed_viewer",
+      ]);
+      for (const t of redeemed) {
+        if (t.user.endsWith(":*") || t.user.startsWith("guest:")) continue;
+        const sub = t.user.slice(t.user.indexOf(":") + 1);
+        if (this.isGuestActor(sub)) continue;
+        const role: AuthoringAccessRole =
+          t.relation === "redeemed_user" ? "EDITOR" : "VIEWER";
+        const existing = bySub.get(sub) ?? "NONE";
+        if (roleRank[role] > roleRank[existing]) bySub.set(sub, role);
+      }
     }
     return [...bySub.entries()]
       .sort((a, b) => roleRank[b[1]] - roleRank[a[1]])
@@ -1423,7 +1616,7 @@ export class AuthoringSharingService {
     auth?: SharingAuthContext | null
   ): Promise<AuthoringShareSummary> {
     const meta = await this.ensureThreadHydrated(threadId, auth);
-    const access = await this.getConversationAccess(actorSub, threadId, null, auth);
+    const access = await this.getConversationAccess(actorSub, threadId, auth);
     if (!access.canView) {
       throw new Error("NOT_FOUND: Conversation not found.");
     }
@@ -1466,7 +1659,6 @@ export class AuthoringSharingService {
     }
     const allLinks = persistedLinks ?? [...this.linksById.values()];
 
-    // Discover threads from persisted share links so fresh pods include all active shared threads
     for (const link of allLinks) {
       if (!link.revokedAt && link.createdBySub === actorSub && link.scope === "THREAD" && link.threadId) {
         if (!this.threadMeta.has(link.threadId)) {
@@ -1475,7 +1667,6 @@ export class AuthoringSharingService {
       }
     }
 
-    // 1. Owned threads with collaborators or active links
     for (const [threadId, meta] of this.threadMeta.entries()) {
       if (meta.ownerSub !== actorSub) continue;
       const participants = await this.getThreadParticipants(threadId, auth);
@@ -1498,7 +1689,6 @@ export class AuthoringSharingService {
       }
     }
 
-    // 2. Owned artifact share links
     for (const link of allLinks) {
       if (link.revokedAt || link.createdBySub !== actorSub) continue;
       if (link.scope === "ARTIFACT" && link.artifactKey) {
@@ -1519,7 +1709,6 @@ export class AuthoringSharingService {
       }
     }
 
-    // 3. Conversations shared WITH actorSub (where actorSub is not owner)
     const sharedWithMe: AuthoringManagedShares["sharedWithMe"] = [];
     const seenSharedThreads = new Set<string>();
 
@@ -1541,13 +1730,18 @@ export class AuthoringSharingService {
       }
     }
 
-    const viewableThreads = await this.fga.listObjects(fgaUser(actorSub), "can_view", "thread");
+    const isGuest = this.isGuestActor(actorSub, auth);
+    const viewableThreads = await this.fga.listObjects(
+      fgaPrincipal(actorSub, isGuest),
+      "can_view",
+      "thread"
+    );
     for (const obj of viewableThreads) {
       const threadId = obj.slice("thread:".length);
       if (seenSharedThreads.has(threadId)) continue;
       const meta = this.threadMeta.get(threadId) ?? (await this.ensureThreadHydrated(threadId, auth));
       if (!meta || meta.ownerSub === actorSub) continue;
-      const access = await this.getConversationAccess(actorSub, threadId, null, auth);
+      const access = await this.getConversationAccess(actorSub, threadId, auth);
       if (access.role === "NONE" || access.role === "OWNER") continue;
       seenSharedThreads.add(threadId);
       sharedWithMe.push({
@@ -1743,11 +1937,11 @@ export class AuthoringSharingService {
   async resolveSharedAttachment(
     callerSub: string | null | undefined,
     attachmentId: string,
-    shareToken?: string | null
+    auth?: SharingAuthContext | null
   ): Promise<SharedMessageAttachmentRecord | null> {
     const record = this.sharedAttachmentsById.get(attachmentId);
     if (!record) return null;
-    const access = await this.getConversationAccess(callerSub, record.threadId, shareToken);
+    const access = await this.getConversationAccess(callerSub, record.threadId, auth);
     if (!access.canView) {
       throw new Error("FORBIDDEN: You do not have access to this attachment.");
     }

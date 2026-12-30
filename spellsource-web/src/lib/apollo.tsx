@@ -45,7 +45,9 @@ export function createApolloClientWithDispose(
   const authLink = setContext((_, { headers, ...context }) => ({
     headers: {
       ...headers,
-      ...(tokenRef.current ? { Authorization: `Bearer ${tokenRef.current}` } : {}),
+      ...(tokenRef.current && !headers?.Authorization && !headers?.authorization
+        ? { Authorization: `Bearer ${tokenRef.current}` }
+        : {}),
     },
     ...context,
   }));

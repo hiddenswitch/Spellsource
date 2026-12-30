@@ -158,7 +158,7 @@ export function ShareConversationDialog({
   const summary = data?.authoringThreadSharing;
   const activeLink = summary?.links?.[0] ?? null;
   const origin = typeof window === "undefined" ? "https://spellsource.com" : window.location.origin;
-  const sharedUrl = activeLink ? `${origin}/share/${encodeURIComponent(activeLink.token)}` : undefined;
+  const sharedUrl = activeLink ? `${origin}/share/${encodeURIComponent(activeLink.id)}` : undefined;
   const busy = inviting || removing || updatingLink || revokingLink;
 
   async function handleInvite(e: React.FormEvent) {

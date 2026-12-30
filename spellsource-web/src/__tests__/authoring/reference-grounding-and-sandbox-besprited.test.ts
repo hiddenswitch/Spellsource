@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import http from "node:http";
 import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
@@ -11,11 +11,10 @@ import WebSocket from "ws";
 import { readAsepriteDocument } from "../../lib/aseprite-codec";
 import { getPrompt } from "../../lib/art-prompt";
 import { prepareReferencePixels } from "../../lib/art-reference";
-import {
-  mintBespritedWidgetWsTicket,
-  readOwnedBespritedWidgetGrant,
-} from "../../server/authoring/besprited-widget-grants";
+import { readOwnedBespritedWidgetGrant } from "../../server/authoring/besprited-widget-grants";
 import { ensureBespritedWsUpgradeAttached } from "../../server/authoring/besprited-ws-proxy";
+import { getServerConfig } from "../../server/config";
+import { setKeycloakJwksForTests } from "../../server/keycloak-token-exchange";
 import {
   resetActiveSandboxAsepriteSessions,
   SpellsourceToolCore,
@@ -514,22 +513,66 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
           );
           expect(intruderGrant).toBeNull();
 
-          // Verify raw HTTP Upgrade -> besprited-ws-proxy (without Next.js req.cookies pre-parsed!) -> live Besprited binary checkpoint handshake!
+          // Verify raw HTTP Upgrade -> besprited-ws-proxy using a real RS256 Keycloak-exchanged JWT (`aud: "besprited"`) verified against JWKS!
           if (hasLocalBespritedWorkerBinary() && ownerGrant) {
-            const wsTicket = await mintBespritedWidgetWsTicket(
-              widgetSession.widgetSessionId,
-              "besprited-designer-1"
-            );
+            const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+            const jwk = publicKey.export({ format: "jwk" });
+            setKeycloakJwksForTests({
+              keys: [{ ...jwk, kid: "kc-besprited-rs256", kty: "RSA", use: "sig", alg: "RS256" }],
+            });
+            const signTestJwt = (claims: Record<string, unknown>) => {
+              const hdr = Buffer.from(
+                JSON.stringify({ alg: "RS256", typ: "JWT", kid: "kc-besprited-rs256" })
+              ).toString("base64url");
+              const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+              const sig = cryptoSign("RSA-SHA256", Buffer.from(`${hdr}.${body}`), privateKey).toString(
+                "base64url"
+              );
+              return `${hdr}.${body}.${sig}`;
+            };
+            const nowSec = Math.floor(Date.now() / 1000);
+            const validExchangedJwt = signTestJwt({
+              iss: getServerConfig().auth.issuer,
+              sub: "besprited-designer-1",
+              aud: "besprited",
+              exp: nowSec + 300,
+            });
+            const wrongAudJwt = signTestJwt({
+              iss: getServerConfig().auth.issuer,
+              sub: "besprited-designer-1",
+              aud: "comfyui",
+              exp: nowSec + 300,
+            });
+
             const testServer = http.createServer((_req, res) => res.end("ok"));
             ensureBespritedWsUpgradeAttached(testServer);
             await new Promise<void>((resolve) => testServer.listen(0, "127.0.0.1", () => resolve()));
             const port = (testServer.address() as { port: number }).port;
             try {
+              // Wrong audience ("comfyui" instead of "besprited") MUST fail WS upgrade with 401!
+              const rejectedStatus = await new Promise<number>((resolve, reject) => {
+                const badWs = new WebSocket(
+                  `ws://127.0.0.1:${port}/api/authoring/besprited-ws?session=${encodeURIComponent(
+                    widgetSession.widgetSessionId
+                  )}&access_token=${encodeURIComponent(wrongAudJwt)}`,
+                  ["besprited.v1"]
+                );
+                badWs.on("unexpected-response", (_req, res) => {
+                  resolve(res.statusCode ?? 0);
+                });
+                badWs.on("open", () => {
+                  badWs.close();
+                  reject(new Error("Expected wrong-audience JWT WS upgrade to be rejected"));
+                });
+                badWs.on("error", () => undefined);
+              });
+              expect(rejectedStatus).toBe(401);
+
               const joinedFrame = await new Promise<{ type: string; revision: number }>((resolve, reject) => {
                 const ws = new WebSocket(
                   `ws://127.0.0.1:${port}/api/authoring/besprited-ws?session=${encodeURIComponent(
                     widgetSession.widgetSessionId
-                  )}&ticket=${encodeURIComponent(wsTicket)}`,
+                  )}&access_token=${encodeURIComponent(validExchangedJwt)}`,
                   ["besprited.v1"]
                 );
                 ws.on("open", () => {
@@ -560,6 +603,7 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
               });
               expect(joinedFrame.type).toBe("joined");
             } finally {
+              setKeycloakJwksForTests(null);
               testServer.close();
             }
           }

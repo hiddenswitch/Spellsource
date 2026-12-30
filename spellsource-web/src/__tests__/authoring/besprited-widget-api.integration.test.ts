@@ -5,9 +5,9 @@ import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
 import { ensureBespritedWsUpgradeAttached } from "../../server/authoring/besprited-ws-proxy";
 import {
   isValidWidgetSessionId,
-  mintBespritedWidgetWsTicket,
   readOwnedBespritedWidgetGrant,
 } from "../../server/authoring/besprited-widget-grants";
+import { exchangeKeycloakAccessToken } from "../../server/keycloak-token-exchange";
 import {
   buildZoomedSpritePng,
   listBespritedArtifactVersions,
@@ -41,8 +41,11 @@ jest.mock("../../server/authoring/besprited-ws-proxy", () => ({
 
 jest.mock("../../server/authoring/besprited-widget-grants", () => ({
   isValidWidgetSessionId: jest.fn((id: string) => /^[a-z0-9_-]{8,64}$/i.test(id)),
-  mintBespritedWidgetWsTicket: jest.fn(),
   readOwnedBespritedWidgetGrant: jest.fn(),
+}));
+
+jest.mock("../../server/keycloak-token-exchange", () => ({
+  exchangeKeycloakAccessToken: jest.fn(),
 }));
 
 jest.mock("../../server/authoring/besprited-diff-webp", () => ({
@@ -102,7 +105,7 @@ jest.mock("sharp", () =>
 const mockGetSession = getSessionDirect as jest.Mock;
 const mockEnsureWs = ensureBespritedWsUpgradeAttached as jest.Mock;
 const mockIsValidSession = isValidWidgetSessionId as unknown as jest.Mock;
-const mockMintTicket = mintBespritedWidgetWsTicket as jest.Mock;
+const mockExchangeToken = exchangeKeycloakAccessToken as jest.Mock;
 const mockReadGrant = readOwnedBespritedWidgetGrant as jest.Mock;
 const mockBuildZoomed = buildZoomedSpritePng as jest.Mock;
 const mockListVersions = listBespritedArtifactVersions as jest.Mock;
@@ -180,7 +183,11 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockGetSession.mockResolvedValue({ token: { sub: "user-1", accessToken: "tok-1" } });
   mockIsValidSession.mockImplementation((id: string) => /^[a-z0-9_-]{8,64}$/i.test(id));
-  mockMintTicket.mockResolvedValue("ws-ticket-1");
+  mockExchangeToken.mockResolvedValue({
+    accessToken: "kc.rs256.besprited.jwt",
+    authorization: "Bearer kc.rs256.besprited.jwt",
+    expires: Date.now() + 300_000,
+  });
   mockReadAseDoc.mockReturnValue({ width: 16, height: 16, frames: [{ index: 0 }] });
   mockCompositeRgba.mockReturnValue(new Uint8Array(16 * 16 * 4));
   mockBuildZoomed.mockResolvedValue({ pngBytes: Buffer.from("zoom8x") });
@@ -240,8 +247,11 @@ describe("/api/authoring/besprited-widget GET", () => {
         filePath: "/workspace/artifacts/ember_fox.aseprite",
         cardKey: "ember_fox",
         readOnly: false,
-        wsPath: `/api/authoring/besprited-ws?session=${VALID_SESSION}&ticket=ws-ticket-1`,
+        wsPath: `/api/authoring/besprited-ws?session=${VALID_SESSION}&access_token=kc.rs256.besprited.jwt`,
       },
+    });
+    expect(mockExchangeToken).toHaveBeenCalledWith("tok-1", "besprited", {
+      serviceLabel: "Besprited workspace",
     });
 
     mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, cardKey: undefined });

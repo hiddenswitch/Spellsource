@@ -326,10 +326,14 @@ public final class AuthoringMatchManager {
 	public static Future<AuthoringMatchConnection> startSharedSnapshotMatch(String token, @Nullable String callerUserId) {
 		return runMatchSetup(() -> {
 			var rows = Async.await(Environment.sqlClient().preparedQuery("""
-					select s.* from spellsource.snapshot_play_links l
+					select s.* from spellsource.authoring_share_links l
 					join spellsource.authoring_game_snapshots s on s.id=l.snapshot_id
 					join spellsource.authoring_projects p on p.id=s.project_id
-					where l.token=$1 and not p.is_archived
+					where l.id=$1
+					  and l.scope='SNAPSHOT'
+					  and l.revoked_at is null
+					  and (l.expires_at is null or l.expires_at > clock_timestamp())
+					  and not p.is_archived
 					""").execute(Tuple.of(UUID.fromString(token))));
 			if (rows.size() != 1) throw new IllegalArgumentException("Play link unavailable");
 			var row = rows.iterator().next();

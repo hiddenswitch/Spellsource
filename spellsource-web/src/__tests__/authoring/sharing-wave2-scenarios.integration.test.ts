@@ -162,7 +162,7 @@ describe("Wave 2 Sharing Scenarios — Notifications, Idempotent Proposal Claim,
     expect(forcedAuthLink.requiresAuth).toBe(true);
     expect(forcedAuthLink.role).toBe("EDITOR");
 
-    // Rotate the link -> old token invalidated, new token works for signed-in user
+    // Rotate the link -> old invite:<uuid> invalidated in OpenFGA, new invite:<uuid> works for signed-in user
     const first = forcedAuthLink;
     const rotated = await sharing.createOrUpdateShareLink({
       actorSub: "owner-a",
@@ -174,13 +174,24 @@ describe("Wave 2 Sharing Scenarios — Notifications, Idempotent Proposal Claim,
       requiresAuth: true,
       rotate: true,
     });
-    expect(rotated.token).not.toBe(first.token);
-    expect(sharing.resolveShareLink(first.token)).toBeNull();
-    expect(sharing.resolveShareLink(rotated.token)?.id).toBe(rotated.id);
+    expect(rotated.id).not.toBe(first.id);
+    expect(sharing.resolveShareLink(first.id)).toBeNull();
+    expect(await sharing.resolveShareLinkAsync(first.id)).toBeNull();
+    expect(sharing.resolveShareLink(rotated.id)?.id).toBe(rotated.id);
 
-    // Anonymous user cannot accept an auth-required EDITOR link; signed-in user succeeds
-    await expect(sharing.acceptShareLink({ userSub: "", token: rotated.token })).rejects.toThrow(/UNAUTHENTICATED|sign/i);
-    const accepted = await sharing.acceptShareLink({ userSub: "editor-z", token: rotated.token });
+    // Anonymous and Guest users cannot accept an auth-required EDITOR invite; signed-in user succeeds
+    await expect(sharing.acceptShareLink({ userSub: "", inviteId: rotated.id })).rejects.toThrow(
+      /UNAUTHENTICATED|Keycloak/i
+    );
+    await expect(
+      sharing.acceptShareLink({
+        userSub: "guest-sub-1",
+        username: "guest_1798672",
+        isGuest: true,
+        inviteId: rotated.id,
+      })
+    ).rejects.toThrow(/FORBIDDEN/i);
+    const accepted = await sharing.acceptShareLink({ userSub: "editor-z", inviteId: rotated.id });
     expect(accepted.link.role).toBe("EDITOR");
 
     // Missing notification IDs return false cleanly

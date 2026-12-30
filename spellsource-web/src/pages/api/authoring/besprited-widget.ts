@@ -21,10 +21,11 @@ import {
 import { ensureBespritedWsUpgradeAttached } from "../../../server/authoring/besprited-ws-proxy";
 import {
   isValidWidgetSessionId,
-  mintBespritedWidgetWsTicket,
   readOwnedBespritedWidgetGrant,
   type SealedBespritedWidgetGrant,
 } from "../../../server/authoring/besprited-widget-grants";
+import { getServerConfig } from "../../../server/config";
+import { exchangeKeycloakAccessToken } from "../../../server/keycloak-token-exchange";
 import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { KubernetesAuthoringSandboxClient } from "../../../server/authoring/k8s-sandbox-client";
 import { resolveProjectArt } from "../../../server/authoring/project-art";
@@ -308,7 +309,27 @@ export default async function bespritedWidgetHandler(
       }
     }
 
-    const wsTicket = await mintBespritedWidgetWsTicket(grant.widgetSessionId, userSub);
+    let wsPath = `/api/authoring/besprited-ws?session=${encodeURIComponent(
+      grant.widgetSessionId
+    )}`;
+    if (accessToken) {
+      try {
+        const exchanged = await exchangeKeycloakAccessToken(accessToken, "besprited", {
+          serviceLabel: "Besprited workspace",
+        });
+        wsPath += `&access_token=${encodeURIComponent(exchanged.accessToken)}`;
+      } catch (err) {
+        if (!getServerConfig().auth.allowInsecureDevAuth) {
+          recordFailure(err);
+          return res
+            .status(401)
+            .json({ error: "The Besprited workspace could not authorize this session. Sign in again." });
+        }
+      }
+    } else if (!getServerConfig().auth.allowInsecureDevAuth) {
+      return res.status(401).json({ error: "Sign in to access the Besprited workspace." });
+    }
+
     return res.status(200).json({
       ok: true,
       ...(preview8xDataUrl ? { preview8xDataUrl } : {}),
@@ -321,9 +342,7 @@ export default async function bespritedWidgetHandler(
         filePath: grant.filePath,
         ...(grant.cardKey ? { cardKey: grant.cardKey } : {}),
         readOnly: grant.readOnly,
-        wsPath: `/api/authoring/besprited-ws?session=${encodeURIComponent(
-          grant.widgetSessionId
-        )}&ticket=${encodeURIComponent(wsTicket)}`,
+        wsPath,
       },
     });
   }

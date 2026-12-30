@@ -3,10 +3,10 @@ import type { Duplex } from "node:stream";
 import type { NextApiRequest } from "next";
 import WebSocket, { WebSocketServer } from "ws";
 import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
+import { verifyKeycloakExchangedJwt } from "../keycloak-token-exchange";
 import {
   isValidWidgetSessionId,
   readOwnedBespritedWidgetGrant,
-  verifyBespritedWidgetWsTicket,
 } from "./besprited-widget-grants";
 import { KubernetesAuthoringSandboxClient } from "./k8s-sandbox-client";
 
@@ -73,17 +73,28 @@ export async function handleBespritedWebSocketUpgrade(
   try {
     const parsedUrl = new URL(req.url ?? BESPRITED_WS_PATHNAME, "http://localhost");
     const widgetSessionId = parsedUrl.searchParams.get("session") ?? "";
-    const wsTicket = parsedUrl.searchParams.get("ticket") ?? "";
+    const queryAccessToken = parsedUrl.searchParams.get("access_token") ?? "";
+    const authHeader =
+      typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+    const headerBearerToken = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    const explicitJwt = queryAccessToken || headerBearerToken;
+
     if (!isValidWidgetSessionId(widgetSessionId)) {
       rejectHttpUpgrade(socket, 400, "Invalid Besprited widget session");
       return true;
     }
 
-    let userSub = wsTicket
-      ? await verifyBespritedWidgetWsTicket(widgetSessionId, wsTicket)
-      : null;
-
-    if (!userSub) {
+    let userSub: string | null = null;
+    if (explicitJwt) {
+      const verified = await verifyKeycloakExchangedJwt(explicitJwt, "besprited");
+      if (!verified) {
+        rejectHttpUpgrade(socket, 401, "Invalid or expired Keycloak token");
+        return true;
+      }
+      userSub = verified.sub;
+    } else {
       const apiReq = req as unknown as NextApiRequest & {
         cookies?: Record<string, string>;
       };

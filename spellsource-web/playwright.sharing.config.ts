@@ -25,7 +25,7 @@ export default defineConfig({
     },
     {
       command:
-        "GRAPHQL_HOST=http://127.0.0.1:3206 NEXT_PUBLIC_GRAPHQL_HOST=http://127.0.0.1:3206 yarn dev -H 127.0.0.1 -p 3205",
+        "NEXTAUTH_SECRET=playwright-sharing-e2e-secret NEXTAUTH_URL=http://127.0.0.1:3205 KEYCLOAK_URL=http://127.0.0.1:3206 KEYCLOAK_REALM=hiddenswitch KEYCLOAK_CLIENT_ID=spellsource-web KEYCLOAK_CLIENT_SECRET=e2e-secret GRAPHQL_HOST=http://127.0.0.1:3206 NEXT_PUBLIC_GRAPHQL_HOST=http://127.0.0.1:3206 yarn dev -H 127.0.0.1 -p 3205",
       url: "http://127.0.0.1:3205/authoring",
       reuseExistingServer: false,
       stdout: "pipe",

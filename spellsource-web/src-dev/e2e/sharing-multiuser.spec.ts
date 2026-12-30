@@ -873,12 +873,15 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       const shareInput = alice.page.getByLabel("Conversation share link");
       await expect(shareInput).toBeVisible({ timeout: 10_000 });
       const shareUrl = await shareInput.inputValue();
-      expect(shareUrl).toMatch(/\/share\/[A-Za-z0-9_-]{16,}$/);
+      // Share URL carries the OpenFGA invite:<uuid> resource ID, never an ad-hoc secret token
+      expect(shareUrl).toMatch(
+        /\/share\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      );
       const sharePath = new URL(shareUrl).pathname;
 
       // 2. Open a 100% unmocked, zero-cookie incognito BrowserContext (NO page.route mocks!)
-      //    Visiting /share/<token> hits the separate Next.js web process (port 3205) which MUST
-      //    resolve the link over GraphQL across replicas (port 3206) instead of local RAM.
+      //    Visiting /share/<inviteUuid> hits the separate Next.js web process (port 3205) which MUST
+      //    resolve the invite over GraphQL across replicas (port 3206) without minting a guest account on SSR.
       const incognitoCtx = await browser.newContext({ viewport: { width: 1280, height: 820 } });
       contexts.push(incognitoCtx);
       const incognitoPage = await incognitoCtx.newPage();
@@ -891,11 +894,20 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       await expect(incognitoPage.getByTestId("share-starter-play")).toBeVisible();
       await expect(incognitoPage.getByTestId("share-starter-edit")).toBeVisible();
       await expect(incognitoPage.getByTestId("share-starter-expand")).toBeVisible();
+      // Crawler / SSR landing must NOT mint any guest session-token cookie prior to clicking Open Conversation
+      expect(
+        (await incognitoCtx.cookies()).some((c) => c.name.includes("session-token"))
+      ).toBe(false);
 
-      // 3. Incognito visitor clicks "Open Conversation" -> lands on /authoring/<projectId>?threadId=<threadId>&shareToken=<token>
-      //    MUST load the full shared conversation in read-only mode (NO "Sign in is required" / "Access Restricted"!)
-      await incognitoPage.getByRole("link", { name: /Open Conversation/i }).click();
-      await expect(incognitoPage).toHaveURL(/\/authoring\/a11ce000-1111-4111-8111-000000000001\?.*shareToken=/);
+      // 3. Incognito visitor clicks "Open Conversation" -> silently receives a NextAuth Keycloak Guest session,
+      //    redeems invite:<uuid> in OpenFGA, and lands on clean /authoring/<projectId>?threadId=<threadId>
+      //    with ZERO ?shareToken= query parameters!
+      await incognitoPage.getByRole("button", { name: /Open Conversation/i }).click();
+      await expect(incognitoPage).toHaveURL(
+        `http://127.0.0.1:3205/authoring/${projectId}?threadId=${threadId}`,
+        { timeout: 25_000 }
+      );
+      expect(incognitoPage.url()).not.toContain("shareToken");
       await expect(incognitoPage.getByTestId("authoring-project-access-denied")).toHaveCount(0);
       await expect(
         incognitoPage.getByText("Clockwork Owl (3 mana 2/3) is ready with crisp 1x brass plumage pixel art."),
@@ -903,7 +915,12 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       await expect(incognitoPage.getByTestId("viewer-readonly-bar")).toBeVisible({ timeout: 15_000 });
       await expect(incognitoPage.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
 
-      // 4. Incognito visitor goes back to /share/<token> and clicks a starter prompt card -> pre-fills /authoring composer!
+      // Verify only standard NextAuth cookies exist (zero custom play/guest cookies)
+      const guestCookies = (await incognitoCtx.cookies()).map((c) => c.name);
+      expect(guestCookies.some((name) => name.includes("next-auth.session-token"))).toBe(true);
+      expect(guestCookies.some((name) => name.includes("spellsource-"))).toBe(false);
+
+      // 4. Incognito visitor goes back to /share/<inviteUuid> and clicks a starter prompt card -> pre-fills /authoring composer!
       await incognitoPage.goto(sharePath);
       await incognitoPage.getByTestId("share-starter-play").click();
       await expect(incognitoPage).toHaveURL(/\/authoring\?fromShare=.*starter=/);
@@ -911,7 +928,8 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
         /Start a playable match with the cards from "Incognito Shared Pixel Deck"\./,
       );
 
-      // 5. Alice revokes the share link -> incognito refresh of /share/<token> AND shared conversation immediately lose access!
+      // 5. Alice revokes the share link -> incognito refresh of /share/<inviteUuid> returns 404 AND
+      //    navigating back to /authoring/<projectId>?threadId=<threadId> with the redeemed Guest cookie is immediately denied!
       await alice.page.getByRole("button", { name: /^Revoke share link$/i }).click();
       await expect(alice.page.getByText("Private conversation")).toBeVisible({ timeout: 15_000 });
 
@@ -919,19 +937,30 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       expect(revokedResp?.status()).toBe(404);
       await expect(incognitoPage.getByText(/Share link unavailable/i)).toBeVisible({ timeout: 15_000 });
 
-      // 6. Alice creates an EDITOR ("Signed-in can edit") link -> Incognito sees /share/<editorToken> landing
-      //    header ("Can Edit" / "Join & Edit"), and clicking "Join & Edit" prompts sign-in without leaking messages!
+      await incognitoPage.goto(`/authoring/${projectId}?threadId=${threadId}`);
+      await expect(incognitoPage.getByTestId("authoring-project-access-denied")).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(
+        incognitoPage.getByText("Clockwork Owl (3 mana 2/3) is ready with crisp 1x brass plumage pixel art."),
+      ).toHaveCount(0);
+
+      // 6. Alice creates an EDITOR ("Signed-in can edit") link -> Guest clicking "Join & Edit" is
+      //    redirected directly to Keycloak OIDC login (`keycloak-oidc-login`) without leaking messages!
       await alice.page.getByLabel("Link access level").selectOption("EDITOR");
       await alice.page.getByRole("button", { name: /^Create share link$/i }).click();
       await expect(alice.page.getByText("Signed-in users with link can edit")).toBeVisible({ timeout: 15_000 });
       const editorShareUrl = await alice.page.getByLabel("Conversation share link").inputValue();
+      expect(editorShareUrl).toMatch(
+        /\/share\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      );
       const editorSharePath = new URL(editorShareUrl).pathname;
 
       const editorLandingResp = await incognitoPage.goto(editorSharePath);
       expect(editorLandingResp?.status()).toBe(200);
       await expect(incognitoPage.getByText(/Shared Conversation · Can Edit/i)).toBeVisible();
-      await incognitoPage.getByRole("link", { name: /Join & Edit/i }).click();
-      await expect(incognitoPage.getByTestId("authoring-share-signin-required")).toBeVisible({ timeout: 15_000 });
+      await incognitoPage.getByRole("button", { name: /Join & Edit/i }).click();
+      await expect(incognitoPage.getByTestId("keycloak-oidc-login")).toBeVisible({ timeout: 15_000 });
       await expect(
         incognitoPage.getByText("Clockwork Owl (3 mana 2/3) is ready with crisp 1x brass plumage pixel art."),
       ).toHaveCount(0);

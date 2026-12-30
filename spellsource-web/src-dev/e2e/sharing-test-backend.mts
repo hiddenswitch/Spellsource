@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import type { UIMessageChunk } from "ai";
@@ -9,7 +10,6 @@ import sharingMod, {
   type AuthoringParticipantProfile,
   type AuthoringShareLinkRecord,
   type AuthoringThreadBroadcastEvent,
-  type ResolvedSharedBundleRecord,
   type SharingEventBus,
   type SharingPersistenceAdapter,
 } from "../../src/server/authoring/sharing-service";
@@ -23,17 +23,65 @@ const {
   createAuthoringGraphQLHttpHandler,
   createAuthoringGraphQLWsServer,
 } = subgraphMod;
-const { InMemoryOpenFgaClient } = fgaMod;
+const { InMemoryOpenFgaClient, isGuestUsername } = fgaMod;
 const { AuthoringSharingService, buildParticipantProfile } = sharingMod;
 
 const PORT = Number(process.env.SHARING_TEST_BACKEND_PORT || 3206);
+const ISSUER = `http://127.0.0.1:${PORT}/realms/hiddenswitch`;
 
-const USERS = [
-  { sub: "owner-a", username: "alice", displayName: "Alice Designer", token: "tok-owner-a" },
-  { sub: "editor-b", username: "bob", displayName: "Bob Collaborator", token: "tok-editor-b" },
-  { sub: "viewer-c", username: "carol", displayName: "Carol Reviewer", token: "tok-viewer-c" },
+interface KnownActor {
+  sub: string;
+  username: string;
+  displayName: string;
+  token: string;
+  isGuest: boolean;
+}
+
+const STATIC_USERS: KnownActor[] = [
+  { sub: "owner-a", username: "alice", displayName: "Alice Designer", token: "tok-owner-a", isGuest: false },
+  { sub: "editor-b", username: "bob", displayName: "Bob Collaborator", token: "tok-editor-b", isGuest: false },
+  { sub: "viewer-c", username: "carol", displayName: "Carol Reviewer", token: "tok-viewer-c", isGuest: false },
 ];
-const TOKEN_TO_SUB: Record<string, string> = Object.fromEntries(USERS.map((u) => [u.token, u.sub]));
+
+const actorsByToken = new Map<string, KnownActor>();
+const actorsBySub = new Map<string, KnownActor>();
+
+function seedStaticActors() {
+  actorsByToken.clear();
+  actorsBySub.clear();
+  for (const u of STATIC_USERS) {
+    actorsByToken.set(u.token, u);
+    actorsBySub.set(u.sub, u);
+  }
+}
+seedStaticActors();
+
+function mintGuestJwtActor(): KnownActor {
+  const sub = randomUUID();
+  const username = `guest_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({
+      iss: ISSUER,
+      sub,
+      preferred_username: username,
+      aud: ["spellsource-web", "account"],
+      exp,
+    })
+  ).toString("base64url");
+  const token = `${header}.${payload}.e2e_sig`;
+  const actor: KnownActor = {
+    sub,
+    username,
+    displayName: username,
+    token,
+    isGuest: true,
+  };
+  actorsByToken.set(token, actor);
+  actorsBySub.set(sub, actor);
+  return actor;
+}
 
 // Shared durable backing store (models PostgreSQL + OpenFGA + Redis Pub/Sub across stateless pods).
 // Replica A and Replica B each have their own isolated AuthoringSharingService instance with ZERO shared Maps!
@@ -52,7 +100,17 @@ let activeRun: ChatRun | null = null;
 let activeModelController: ReadableStreamDefaultController<UIMessageChunk> | null = null;
 
 const dbShareLinks = new Map<string, AuthoringShareLinkRecord>();
-const dbThreadMembers = new Map<string, { threadId: string; projectId: string; userSub: string; projectOwnerSub: string; role: "EDITOR" | "VIEWER" }>();
+const dbThreadMembers = new Map<
+  string,
+  {
+    threadId: string;
+    projectId: string;
+    userSub: string;
+    projectOwnerSub: string;
+    role: "EDITOR" | "VIEWER";
+    viaInviteId: string | null;
+  }
+>();
 const dbActiveRunOwners = new Map<string, string>();
 
 const sharedEventBus: SharingEventBus = {
@@ -77,21 +135,27 @@ const sharedEventBus: SharingEventBus = {
   },
 };
 
-function profileForSub(userSub: string, role: "OWNER" | "EDITOR" | "VIEWER"): AuthoringParticipantProfile {
-  const known = USERS.find((u) => u.sub === userSub);
+function profileForSub(
+  userSub: string,
+  role: "OWNER" | "EDITOR" | "VIEWER",
+  viaInviteId: string | null = null
+): AuthoringParticipantProfile {
+  const known = actorsBySub.get(userSub);
   return buildParticipantProfile({
     userSub,
     username: known?.username ?? userSub,
     displayName: known?.displayName ?? userSub,
     role,
+    viaInviteId,
   });
 }
 
 function getDbParticipants(tid: string): AuthoringParticipantProfile[] {
-  const out: AuthoringParticipantProfile[] = [profileForSub(projectOwnerSub, "OWNER")];
+  const out: AuthoringParticipantProfile[] = [profileForSub(projectOwnerSub, "OWNER", null)];
   for (const m of dbThreadMembers.values()) {
-    if (m.threadId === tid && m.userSub !== projectOwnerSub) {
-      out.push(profileForSub(m.userSub, m.role));
+    const known = actorsBySub.get(m.userSub);
+    if (m.threadId === tid && m.userSub !== projectOwnerSub && !(m.viaInviteId && known?.isGuest)) {
+      out.push(profileForSub(m.userSub, m.role, m.viaInviteId));
     }
   }
   return out;
@@ -101,8 +165,12 @@ const sharedPersistence: SharingPersistenceAdapter = {
   eventBus: sharedEventBus,
   async lookupCollaborator(query) {
     const q = query.trim().toLowerCase();
-    const match = USERS.find((u) => u.sub.toLowerCase() === q || u.username.toLowerCase() === q);
-    return match ? { userSub: match.sub, username: match.username, displayName: match.displayName } : null;
+    const match = STATIC_USERS.find(
+      (u) => u.sub.toLowerCase() === q || u.username.toLowerCase() === q
+    );
+    return match
+      ? { userSub: match.sub, username: match.username, displayName: match.displayName }
+      : null;
   },
   async getThreadSharingMeta(tid) {
     if (tid !== threadId) return null;
@@ -125,6 +193,7 @@ const sharedPersistence: SharingPersistenceAdapter = {
       userSub: params.userSub,
       projectOwnerSub: params.projectOwnerSub,
       role: params.role,
+      viaInviteId: null,
     });
   },
   async removeThreadMember(params) {
@@ -145,91 +214,62 @@ const sharedPersistence: SharingPersistenceAdapter = {
   async updateShareLink(id, patch) {
     const cur = dbShareLinks.get(id);
     if (!cur) return false;
-    dbShareLinks.set(id, {
+    const next = {
       ...cur,
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.role !== undefined ? { role: patch.role } : {}),
       ...(patch.requiresAuth !== undefined ? { requiresAuth: patch.requiresAuth } : {}),
       ...(patch.revokedAt !== undefined ? { revokedAt: patch.revokedAt } : {}),
-    });
+    };
+    dbShareLinks.set(id, next);
+    if (patch.revokedAt) {
+      // Mirrors PostgreSQL V56 trg_cascade_revoked_authoring_invite trigger!
+      for (const [key, m] of dbThreadMembers.entries()) {
+        if (m.viaInviteId === id) {
+          dbThreadMembers.delete(key);
+        }
+      }
+    }
     return true;
   },
-  async resolveSharedBundle(token, requestedTid, auth): Promise<ResolvedSharedBundleRecord | null> {
-    const link = [...dbShareLinks.values()].find(
-      (l) => l.token === token && !l.revokedAt && (!l.expiresAt || Date.parse(l.expiresAt) > Date.now())
-    );
-    if (!link) return null;
-    if (link.scope === "THREAD" && requestedTid && link.threadId !== requestedTid) return null;
-    const targetTid = requestedTid || link.threadId || threadId;
-    const participants = getDbParticipants(targetTid);
-    const requiresSignIn = Boolean(link.requiresAuth && !auth?.userSub);
-    const threadObj = {
-      id: targetTid,
-      projectId: link.projectId,
-      title: threadTitle,
-      isArchived: false,
-    };
-    const projectObj = requiresSignIn
-      ? null
-      : {
-          id: link.projectId,
-          ownerSub: projectOwnerSub,
-          title: threadTitle,
-          scope: "SINGLE_CARD",
-          headRevisionId: "rev-1",
-          isShared: true,
-          chatThread: threadObj,
-          threads: [threadObj],
-          headRevision: {
-            id: "rev-1",
-            projectId: link.projectId,
-            revisionNumber: 1,
-            cardsMap: {
-              minion_clockwork_owl: {
-                cardKey: "minion_clockwork_owl",
-                cardDesc: {
-                  name: "Clockwork Owl",
-                  type: "MINION",
-                  heroClass: "ANY",
-                  rarity: "RARE",
-                  baseManaCost: 3,
-                  baseAttack: 2,
-                  baseHp: 3,
-                  description: "Opener: Draw a spell.",
-                  collectible: true,
-                  set: "CUSTOM",
-                  fileFormatVersion: 1,
-                },
-              },
-            },
-          },
-        };
+  async getInviteLanding(inviteId) {
+    const link = dbShareLinks.get(inviteId);
+    if (!link || link.revokedAt) return null;
+    if (link.expiresAt && Date.parse(link.expiresAt) <= Date.now()) return null;
+    const targetTid = link.threadId || threadId;
     return {
-      link: { ...link, participants },
-      participants,
-      requiresSignIn,
-      project: projectObj,
-      thread: requiresSignIn ? null : threadObj,
-      messages: requiresSignIn ? [] : rows.filter((r) => r.threadId === targetTid).map((r) => ({ ...r })),
+      ...link,
+      participants: getDbParticipants(targetTid),
     };
   },
-  async claimShareLinkMembership(token, auth) {
+  async redeemInviteRow(inviteId, auth) {
     if (!auth?.userSub) return null;
-    const bundle = await this.resolveSharedBundle!(token, null, auth);
-    if (!bundle) return null;
-    if (auth.userSub !== projectOwnerSub && bundle.link.threadId) {
-      dbThreadMembers.set(`${bundle.link.threadId}:${auth.userSub}`, {
-        threadId: bundle.link.threadId,
-        projectId: bundle.link.projectId,
+    const link = await this.getInviteLanding!(inviteId, auth);
+    if (!link) return null;
+    const isGuest = Boolean(auth.isGuest) || isGuestUsername(auth.username);
+    if ((link.requiresAuth || link.role === "EDITOR") && isGuest) {
+      throw new Error("FORBIDDEN: Full Spellsource account required.");
+    }
+    const effectiveRole =
+      auth.userSub === projectOwnerSub
+        ? "OWNER"
+        : link.role === "EDITOR" && !isGuest
+        ? "EDITOR"
+        : "VIEWER";
+    if (auth.userSub !== projectOwnerSub && link.threadId) {
+      const key = `${link.threadId}:${auth.userSub}`;
+      const existing = dbThreadMembers.get(key);
+      dbThreadMembers.set(key, {
+        threadId: link.threadId,
+        projectId: link.projectId,
         userSub: auth.userSub,
         projectOwnerSub,
-        role: bundle.link.role,
+        role:
+          existing?.role === "EDITOR" || effectiveRole === "EDITOR" ? "EDITOR" : "VIEWER",
+        viaInviteId: existing && existing.viaInviteId === null ? null : link.id,
       });
     }
-    return {
-      role: auth.userSub === projectOwnerSub ? "OWNER" : bundle.link.role,
-      bundle,
-    };
+    return { role: effectiveRole, isGuest };
   },
   async listSharedWithMeThreads(auth) {
     if (!auth?.userSub) return [];
@@ -245,7 +285,6 @@ const sharedPersistence: SharingPersistenceAdapter = {
   },
 };
 
-// Two completely independent AuthoringSharingService replicas (zero shared RAM inside AuthoringSharingService!)
 let replicaA = new AuthoringSharingService(sharedFga, sharedPersistence);
 let replicaB = new AuthoringSharingService(sharedFga, sharedPersistence);
 
@@ -256,6 +295,7 @@ async function resetState(opts?: {
   initialMessages?: AuthoringChatMessageRecord[];
   skipOwnershipSeed?: boolean;
 }) {
+  seedStaticActors();
   sharedFga.clear();
   dbShareLinks.clear();
   dbThreadMembers.clear();
@@ -265,14 +305,12 @@ async function resetState(opts?: {
   projectOwnerSub = "owner-a";
   threadTitle = opts?.title ?? "Soundstage 12 Workshop";
 
-  // Recreate fresh isolated service instances on every reset (simulating fresh pods!)
   replicaA = new AuthoringSharingService(sharedFga, sharedPersistence);
   replicaB = new AuthoringSharingService(sharedFga, sharedPersistence);
   for (const svc of [replicaA, replicaB]) {
-    for (const u of USERS) svc.registerProfile(u.sub, u.username, u.displayName);
+    for (const u of STATIC_USERS) svc.registerProfile(u.sub, u.username, u.displayName);
   }
   if (!opts?.skipOwnershipSeed) {
-    // Register ownership ONLY on Replica A; Replica B must hydrate from persistence/OpenFGA!
     await replicaA.registerThreadOwnership({
       projectId,
       threadId,
@@ -312,7 +350,6 @@ const dataClient = {
 };
 
 function buildReplicaSchema(getReplica: () => InstanceType<typeof AuthoringSharingService>) {
-  // Proxy delegates dynamically to the current replica instance across /__test/reset calls
   const proxySharing = new Proxy({} as InstanceType<typeof AuthoringSharingService>, {
     get(_target, prop) {
       const svc = getReplica();
@@ -402,21 +439,112 @@ function buildReplicaSchema(getReplica: () => InstanceType<typeof AuthoringShari
   });
 }
 
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+async function readBodyText(req: http.IncomingMessage): Promise<string> {
   let raw = "";
   for await (const chunk of req) raw += chunk;
-  return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+  return raw;
+}
+
+function resolveBearerActor(
+  req: http.IncomingMessage,
+  connectionParams?: Record<string, unknown>
+): KnownActor | null {
+  const raw =
+    (typeof req.headers.authorization === "string" && req.headers.authorization) ||
+    String(connectionParams?.Authorization ?? connectionParams?.authorization ?? "");
+  const token = raw.startsWith("Bearer ") ? raw.slice(7).trim() : raw.trim();
+  return actorsByToken.get(token) ?? null;
+}
+
+function canReadProjectInDb(actorSub: string | undefined, requestedProjectId: string): boolean {
+  if (!actorSub || requestedProjectId !== projectId) return false;
+  if (actorSub === projectOwnerSub) return true;
+  for (const m of dbThreadMembers.values()) {
+    if (m.projectId === requestedProjectId && m.userSub === actorSub) return true;
+  }
+  return false;
+}
+
+function buildMockPostGraphileProjectPayload() {
+  const nowIso = new Date().toISOString();
+  const threadNode = {
+    id: threadId,
+    projectId,
+    createdBySub: projectOwnerSub,
+    title: threadTitle,
+    activeRevisionId: "rev-1",
+    activeSessionId: null,
+    generationContextJson: { badges: {} },
+    isArchived: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const revNode = {
+    id: "rev-1",
+    projectId,
+    parentRevisionId: null,
+    mergeParentRevisionId: null,
+    revisionNumber: 1,
+    authorSub: projectOwnerSub,
+    source: "INITIAL",
+    summary: "Initial Clockwork Owl card",
+    cardsMap: {
+      minion_clockwork_owl: {
+        cardKey: "minion_clockwork_owl",
+        cardDesc: {
+          name: "Clockwork Owl",
+          type: "MINION",
+          heroClass: "ANY",
+          rarity: "RARE",
+          baseManaCost: 3,
+          baseAttack: 2,
+          baseHp: 3,
+          description: "Opener: Draw a spell.",
+          collectible: true,
+          set: "CUSTOM",
+          fileFormatVersion: 1,
+        },
+      },
+    },
+    encounterSpec: null,
+    testsMap: {},
+    validationStatus: "VALID",
+    validationReport: null,
+    createdAt: nowIso,
+  };
+  return {
+    id: projectId,
+    ownerSub: projectOwnerSub,
+    slug: "soundstage-12",
+    title: threadTitle,
+    scope: "SINGLE_CARD",
+    headRevisionId: "rev-1",
+    defaultStyleSheetArtHash: null,
+    defaultPaletteHexes: [],
+    isArchived: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    threads: { nodes: [threadNode] },
+    headRevision: revNode,
+    revisionsConn: { nodes: [revNode] },
+  };
 }
 
 async function main() {
   await resetState();
-  const resolveAuth = async (req: http.IncomingMessage, connectionParams?: Record<string, unknown>) => {
-    const raw =
-      (typeof req.headers.authorization === "string" && req.headers.authorization) ||
-      String(connectionParams?.Authorization ?? connectionParams?.authorization ?? "");
-    const token = raw.startsWith("Bearer ") ? raw.slice(7).trim() : raw.trim();
-    const userSub = TOKEN_TO_SUB[token];
-    return userSub ? { userSub, accessToken: token } : null;
+  const resolveAuth = async (
+    req: http.IncomingMessage,
+    connectionParams?: Record<string, unknown>
+  ) => {
+    const actor = resolveBearerActor(req, connectionParams);
+    return actor
+      ? {
+          userSub: actor.sub,
+          accessToken: actor.token,
+          username: actor.username,
+          isGuest: actor.isGuest,
+        }
+      : null;
   };
 
   const schemaA = buildReplicaSchema(() => replicaA);
@@ -434,7 +562,10 @@ async function main() {
 
   const server = http.createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Headers", "content-type, authorization, traceparent, tracestate, baggage");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "content-type, authorization, traceparent, tracestate, baggage"
+    );
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     if (req.method === "OPTIONS") {
       res.writeHead(204).end();
@@ -445,9 +576,56 @@ async function main() {
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
+
+    // Single-issuer mock Keycloak OIDC discovery + login page for unmocked EDITOR sign-in redirects
+    if (url.pathname === "/realms/hiddenswitch/.well-known/openid-configuration") {
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(
+          JSON.stringify({
+            issuer: ISSUER,
+            authorization_endpoint: `${ISSUER}/protocol/openid-connect/auth`,
+            token_endpoint: `${ISSUER}/protocol/openid-connect/token`,
+            userinfo_endpoint: `${ISSUER}/protocol/openid-connect/userinfo`,
+            jwks_uri: `${ISSUER}/protocol/openid-connect/certs`,
+            response_types_supported: ["code"],
+            subject_types_supported: ["public"],
+            id_token_signing_alg_values_supported: ["RS256"],
+          })
+        );
+      return;
+    }
+    if (url.pathname === "/realms/hiddenswitch/protocol/openid-connect/auth") {
+      res
+        .writeHead(200, { "content-type": "text/html; charset=utf-8" })
+        .end(
+          `<!doctype html><html><body><h1 data-testid="keycloak-oidc-login">Sign in to Spellsource</h1><p>Client: ${
+            url.searchParams.get("client_id") ?? ""
+          }</p></body></html>`
+        );
+      return;
+    }
+    if (url.pathname === "/realms/hiddenswitch/protocol/openid-connect/userinfo") {
+      const actor = resolveBearerActor(req);
+      if (!actor) {
+        res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(
+          JSON.stringify({
+            sub: actor.sub,
+            preferred_username: actor.username,
+          })
+        );
+      return;
+    }
+
     if (url.pathname === "/__test/reset" && req.method === "POST") {
-      const body = await readJson(req);
-      await resetState(body as Parameters<typeof resetState>[0]);
+      const raw = await readBodyText(req);
+      const body = raw ? (JSON.parse(raw) as Parameters<typeof resetState>[0]) : undefined;
+      await resetState(body);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
@@ -459,9 +637,9 @@ async function main() {
       return;
     }
     if (url.pathname === "/__test/say" && req.method === "POST") {
-      const body = await readJson(req);
-      const chunks = (body.chunks ?? []) as UIMessageChunk[];
-      for (const c of chunks) activeModelController?.enqueue(c);
+      const raw = await readBodyText(req);
+      const body = raw ? (JSON.parse(raw) as { chunks?: UIMessageChunk[] }) : {};
+      for (const c of body.chunks ?? []) activeModelController?.enqueue(c);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
@@ -485,7 +663,8 @@ async function main() {
       return;
     }
     if (url.pathname === "/__test/fail-turn" && req.method === "POST") {
-      const body = await readJson(req);
+      const raw = await readBodyText(req);
+      const body = raw ? (JSON.parse(raw) as { errorText?: string }) : {};
       const errorText = String(body.errorText ?? "The response failed before it finished.");
       activeModelController?.enqueue({ type: "error", errorText } as UIMessageChunk);
       activeModelController?.close();
@@ -493,7 +672,100 @@ async function main() {
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
     }
-    // Round-robin every GraphQL HTTP request across isolated Replica A and Replica B!
+
+    // Intercept server/PostGraphile GraphQL operations (`createAccount`, `GetAuthoringProject`,
+    // `ListAuthoringSnapshots`, `AuthoringConversationHistory`) so unmocked Next.js SSR & API routes
+    // exercise real Keycloak Guest JWT issuance and FORCE RLS visibility!
+    if (req.method === "POST" && url.pathname === "/graphql") {
+      const rawBody = await readBodyText(req);
+      const parsed = rawBody
+        ? (JSON.parse(rawBody) as { query?: string; variables?: Record<string, unknown> })
+        : {};
+      const q = parsed.query ?? "";
+      if (q.includes("createAccount") && q.includes("guest: true")) {
+        const guest = mintGuestJwtActor();
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(
+            JSON.stringify({
+              data: {
+                createAccount: {
+                  userEntity: { id: guest.sub, username: guest.username },
+                  accessToken: { token: guest.token },
+                },
+              },
+            })
+          );
+        return;
+      }
+      if (q.includes("authoringProjectById")) {
+        const actor = resolveBearerActor(req);
+        const requestedId = String(parsed.variables?.id ?? "");
+        const allowed = canReadProjectInDb(actor?.sub, requestedId);
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(
+            JSON.stringify({
+              data: {
+                authoringProjectById: allowed ? buildMockPostGraphileProjectPayload() : null,
+              },
+            })
+          );
+        return;
+      }
+      if (q.includes("allAuthoringGameSnapshots")) {
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ data: { allAuthoringGameSnapshots: { nodes: [] } } }));
+        return;
+      }
+      if (q.includes("allAuthoringChatThreads")) {
+        const actor = resolveBearerActor(req);
+        const allowed = canReadProjectInDb(actor?.sub, projectId);
+        const nowIso = new Date().toISOString();
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(
+            JSON.stringify({
+              data: {
+                allAuthoringChatThreads: {
+                  nodes: allowed
+                    ? [
+                        {
+                          id: threadId,
+                          projectId,
+                          title: threadTitle,
+                          isArchived: false,
+                          createdAt: nowIso,
+                          updatedAt: nowIso,
+                          project: { title: threadTitle, isArchived: false },
+                        },
+                      ]
+                    : [],
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
+              },
+            })
+          );
+        return;
+      }
+
+      // Replay buffered body into a synthetic IncomingMessage for Replica A / Replica B handler
+      const replayReq = Object.assign(
+        (async function* () {
+          yield Buffer.from(rawBody, "utf8");
+        })(),
+        {
+          method: req.method,
+          url: req.url,
+          headers: req.headers,
+        }
+      ) as unknown as http.IncomingMessage;
+      const handler = httpHandlers[rrHttp++ % httpHandlers.length];
+      void handler(replayReq, res);
+      return;
+    }
+
     const handler = httpHandlers[rrHttp++ % httpHandlers.length];
     void handler(req, res);
   });
@@ -511,7 +783,9 @@ async function main() {
   });
 
   server.listen(PORT, "127.0.0.1", () => {
-    console.log(`[sharing-test-backend] 2-replica load-balanced backend listening on http://127.0.0.1:${PORT}`);
+    console.log(
+      `[sharing-test-backend] 2-replica load-balanced single-issuer backend listening on http://127.0.0.1:${PORT}`
+    );
   });
 }
 

@@ -797,7 +797,8 @@ public class AuthoringWorkspaceTests {
 						INSERT INTO keycloak.realm (id, name) VALUES ('hiddenswitch', 'hiddenswitch') ON CONFLICT DO NOTHING;
 						INSERT INTO keycloak.user_entity (id, username, realm_id, email) VALUES
 						  ('user-a-uuid-0001', 'alice', 'hiddenswitch', 'alice@example.com'),
-						  ('user-b-uuid-0002', 'bob', 'hiddenswitch', 'bob@example.com')
+						  ('user-b-uuid-0002', 'bob', 'hiddenswitch', 'bob@example.com'),
+						  ('guest-v-uuid-0009', 'guest_1798672192421', 'hiddenswitch', '')
 						ON CONFLICT DO NOTHING;
 						""");
 			}
@@ -950,6 +951,7 @@ public class AuthoringWorkspaceTests {
 			long nowSec = Instant.now().getEpochSecond();
 			String tokenA = mintRs256Jwt(priv, kid, issuer, "user-a-uuid-0001", nowSec - 10, nowSec + 3600);
 			String tokenB = mintRs256Jwt(priv, kid, issuer, "user-b-uuid-0002", nowSec - 10, nowSec + 3600);
+			String tokenGuest = mintRs256Jwt(priv, kid, issuer, "guest-v-uuid-0009", nowSec - 10, nowSec + 3600);
 			verifyDeckMembershipVisibility(jdbcUrl, tokenA, tokenB);
 			String expiredTokenA = mintRs256Jwt(priv, kid, issuer, "user-a-uuid-0001", nowSec - 7200, nowSec - 60);
 			String tamperedTokenA = tokenA.substring(0, tokenA.length() - 6) + "XXXXXX";
@@ -1744,11 +1746,27 @@ public class AuthoringWorkspaceTests {
 					}
 				}
 
+				// ── V56 Single-Issuer Keycloak + OpenFGA Invite UUIDs, Guest RLS Isolation & Cascade Revocation ──
+				// Verify ad-hoc token columns/tables/bundle functions were removed by V56
+				try (Statement st = conn.createStatement()) {
+					try (ResultSet rs = st.executeQuery("SELECT to_regclass('spellsource.snapshot_play_links')")) {
+						assertTrue(rs.next());
+						assertNull(rs.getString(1), "V56 must drop legacy snapshot_play_links table");
+					}
+					try (ResultSet rs = st.executeQuery("""
+							SELECT count(*) FROM information_schema.columns
+							WHERE table_schema = 'spellsource' AND table_name = 'authoring_share_links' AND column_name = 'token'
+							""")) {
+						assertTrue(rs.next());
+						assertEquals(0, rs.getInt(1), "V56 must drop ad-hoc token column from authoring_share_links");
+					}
+				}
+
 				// authoring_share_links: CHECK constraint rejects anonymous EDITOR link
 				var beforeBadLink = conn.setSavepoint();
 				try (PreparedStatement ps = conn.prepareStatement("""
-						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, thread_id, role, requires_auth, created_by_sub)
-						VALUES ('tok_bad_anon_editor_123456', 'THREAD', ?, ?, 'EDITOR', false, 'user-a-uuid-0001')
+						INSERT INTO spellsource.authoring_share_links (scope, project_id, thread_id, role, requires_auth, created_by_sub)
+						VALUES ('THREAD', ?, ?, 'EDITOR', false, 'user-a-uuid-0001')
 						""")) {
 					ps.setObject(1, projectAId);
 					ps.setObject(2, threadId);
@@ -1757,42 +1775,100 @@ public class AuthoringWorkspaceTests {
 				}
 				conn.rollback(beforeBadLink);
 
-				// Valid active THREAD share link + expired ARTIFACT share link
-				String activeToken = "tok_active_thread_share_0001";
-				String expiredToken = "tok_expired_artifact_0000001";
+				// lookup_authoring_collaborator resolves User B by sub
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT user_sub FROM spellsource.lookup_authoring_collaborator('user-b-uuid-0002')")) {
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						assertEquals("user-b-uuid-0002", rs.getString(1));
+					}
+				}
+
+				// Verify is_guest_subject identifies Guest_* accounts and never flags regular users
+				try (PreparedStatement ps = conn.prepareStatement("SELECT spellsource.is_guest_subject(?)")) {
+					ps.setString(1, "guest-v-uuid-0009");
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next() && rs.getBoolean(1));
+					}
+					ps.setString(1, "user-b-uuid-0002");
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next() && !rs.getBoolean(1));
+					}
+				}
+
+				// Direct INSERT of Guest_* with EDITOR role into authoring_thread_members MUST fail with 42501
+				var beforeGuestEditor = conn.setSavepoint();
 				try (PreparedStatement ps = conn.prepareStatement("""
-						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, thread_id, role, requires_auth, created_by_sub)
-						VALUES (?, 'THREAD', ?, ?, 'VIEWER', false, 'user-a-uuid-0001')
+						INSERT INTO spellsource.authoring_thread_members (thread_id, project_id, user_sub, project_owner_sub, role, invited_by_sub)
+						VALUES (?, ?, 'guest-v-uuid-0009', 'user-a-uuid-0001', 'EDITOR', 'user-a-uuid-0001')
 						""")) {
-					ps.setString(1, activeToken);
+					ps.setObject(1, threadId);
 					ps.setObject(2, projectAId);
-					ps.setObject(3, threadId);
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeUpdate).getSQLState(),
+							"Guest account must be statically blocked from holding EDITOR thread role");
+				}
+				conn.rollback(beforeGuestEditor);
+
+				// Create active VIEWER invite, active EDITOR invite, and expired ARTIFACT invite (UUID ids only!)
+				UUID publicInviteId = UUID.randomUUID();
+				UUID editorInviteId = UUID.randomUUID();
+				UUID expiredInviteId = UUID.randomUUID();
+				try (PreparedStatement ps = conn.prepareStatement("DELETE FROM spellsource.authoring_thread_members WHERE thread_id = ?")) {
+					ps.setObject(1, threadId);
+					ps.executeUpdate();
+				}
+				// Directly invite User B as VIEWER (via_invite_id IS NULL) to verify direct collaborators survive link revocation
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_thread_members (thread_id, project_id, user_sub, project_owner_sub, role, invited_by_sub, via_invite_id)
+						VALUES (?, ?, 'user-b-uuid-0002', 'user-a-uuid-0001', 'VIEWER', 'user-a-uuid-0001', NULL)
+						""")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, projectAId);
 					assertEquals(1, ps.executeUpdate());
 				}
 				try (PreparedStatement ps = conn.prepareStatement("""
-						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, artifact_key, artifact_kind, role, requires_auth, created_by_sub, expires_at)
-						VALUES (?, 'ARTIFACT', ?, 'minion_pyro_adept', 'CARD', 'VIEWER', false, 'user-a-uuid-0001', clock_timestamp() - interval '1 minute')
+						INSERT INTO spellsource.authoring_share_links (id, scope, project_id, thread_id, title, role, requires_auth, created_by_sub)
+						VALUES (?, 'THREAD', ?, ?, 'Shared Clockwork Workshop', 'VIEWER', false, 'user-a-uuid-0001'),
+						       (?, 'THREAD', ?, ?, 'Collaborative Clockwork Workshop', 'EDITOR', true, 'user-a-uuid-0001')
 						""")) {
-					ps.setString(1, expiredToken);
+					ps.setObject(1, publicInviteId);
+					ps.setObject(2, projectAId);
+					ps.setObject(3, threadId);
+					ps.setObject(4, editorInviteId);
+					ps.setObject(5, projectAId);
+					ps.setObject(6, threadId);
+					assertEquals(2, ps.executeUpdate());
+				}
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_share_links (id, scope, project_id, artifact_key, artifact_kind, title, role, requires_auth, created_by_sub, expires_at)
+						VALUES (?, 'ARTIFACT', ?, 'minion_pyro_adept', 'CARD', 'Pyro Adept', 'VIEWER', false, 'user-a-uuid-0001', clock_timestamp() - interval '1 minute')
+						""")) {
+					ps.setObject(1, expiredInviteId);
 					ps.setObject(2, projectAId);
 					assertEquals(1, ps.executeUpdate());
 				}
 				conn.commit();
 
-				// Anonymous resolves active link via SECURITY DEFINER RPC, gets 0 rows for expired link, and 0 rows on direct table SELECT
+				// Crawler / anonymous SSR checks get_authoring_invite_landing: gets header metadata ONLY (never messages/cardsMap),
+				// and gets NULL for expired invite + 0 rows on direct authoring_share_links SELECT.
 				enterAuthoringAppTx(conn, "");
 				try (PreparedStatement ps = conn.prepareStatement(
-						"SELECT scope, thread_id, role FROM spellsource.resolve_authoring_share_link(?)")) {
-					ps.setString(1, activeToken);
+						"SELECT spellsource.get_authoring_invite_landing(?)::text")) {
+					ps.setObject(1, publicInviteId);
 					try (ResultSet rs = ps.executeQuery()) {
 						assertTrue(rs.next());
-						assertEquals("THREAD", rs.getString(1));
-						assertEquals(threadId, rs.getObject(2, UUID.class));
-						assertEquals("VIEWER", rs.getString(3));
+						String landingJson = rs.getString(1);
+						assertNotNull(landingJson);
+						assertTrue(landingJson.contains("Shared Clockwork Workshop"));
+						assertFalse(landingJson.contains("Owner thread 1 msg"),
+								"Landing metadata RPC must NEVER return conversation messages anonymously");
+						assertFalse(landingJson.contains("cardsMap"),
+								"Landing metadata RPC must NEVER return revision cardsMap anonymously");
 					}
-					ps.setString(1, expiredToken);
+					ps.setObject(1, expiredInviteId);
 					try (ResultSet rs = ps.executeQuery()) {
-						assertFalse(rs.next(), "Expired share link must not resolve");
+						assertTrue(rs.next());
+						assertNull(rs.getString(1), "Expired invite must return NULL");
 					}
 				}
 				try (Statement st = conn.createStatement();
@@ -1802,105 +1878,98 @@ public class AuthoringWorkspaceTests {
 				}
 				conn.rollback();
 
-				// Revoking the active link immediately prevents resolution
+				// Keycloak Guest RS256 JWT (tokenGuest):
+				// 1. Before redeeming invite, sees 0 messages under FORCE RLS
+				// 2. Rejected with 42501 when attempting to redeem EDITOR invite
+				// 3. Redeems VIEWER invite -> reads shared thread messages via standard FORCE RLS (0 sibling thread2 messages!)
+				// 4. Rejected under FORCE RLS when attempting INSERT into authoring_chat_messages
+				enterAuthoringAppTx(conn, tokenGuest);
+				try (Statement st = conn.createStatement();
+				     ResultSet rs = st.executeQuery("SELECT count(*) FROM spellsource.authoring_chat_messages")) {
+					assertTrue(rs.next());
+					assertEquals(0, rs.getInt(1), "Unredeemed guest JWT must see 0 messages under FORCE RLS");
+				}
+				var beforeGuestRedeemEditor = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.redeem_authoring_invite_row(?)::text")) {
+					ps.setObject(1, editorInviteId);
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeQuery).getSQLState(),
+							"Keycloak Guest JWT must be rejected when redeeming an EDITOR invite");
+				}
+				conn.rollback(beforeGuestRedeemEditor);
+
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT spellsource.redeem_authoring_invite_row(?)::text")) {
+					ps.setObject(1, publicInviteId);
+					try (ResultSet rs = ps.executeQuery()) {
+						assertTrue(rs.next());
+						String redeemedJson = rs.getString(1);
+						assertTrue(redeemedJson.contains("\"role\": \"VIEWER\"") || redeemedJson.contains("\"role\":\"VIEWER\""));
+						assertTrue(redeemedJson.contains("\"isGuest\": true") || redeemedJson.contains("\"isGuest\":true"));
+					}
+				}
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT parts_json::text FROM spellsource.authoring_chat_messages ORDER BY created_at ASC")) {
+					try (ResultSet rs = ps.executeQuery()) {
+						StringBuilder all = new StringBuilder();
+						int count = 0;
+						while (rs.next()) {
+							count++;
+							all.append(rs.getString(1));
+						}
+						assertTrue(count >= 1, "Redeemed Keycloak Guest JWT must read shared thread messages via FORCE RLS");
+						assertTrue(all.toString().contains("Owner thread 1 msg"));
+						assertFalse(all.toString().contains("Owner secret thread 2 msg"),
+								"FORCE RLS must isolate sibling thread2 messages from redeemed guest");
+					}
+				}
+				var beforeGuestWriteMsg = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_chat_messages (id, thread_id, project_id, author_sub, role, parts_json, status)
+						VALUES (?, ?, ?, 'guest-v-uuid-0009', 'user', '[{"type":"text","text":"spoof"}]'::jsonb, 'COMPLETE')
+						""")) {
+					ps.setObject(1, UUID.randomUUID());
+					ps.setObject(2, threadId);
+					ps.setObject(3, projectAId);
+					assertThrows(SQLException.class, ps::executeUpdate,
+							"Guest JWT must be blocked by FORCE RLS from inserting chat messages");
+				}
+				conn.rollback(beforeGuestWriteMsg);
+				conn.commit();
+
+				// Owner revokes publicInviteId -> trg_cascade_revoked_authoring_invite immediately deletes
+				// Guest's via_invite_id membership while preserving User B's direct membership (via_invite_id IS NULL)!
 				enterAuthoringAppTx(conn, tokenA);
 				try (PreparedStatement ps = conn.prepareStatement(
-						"UPDATE spellsource.authoring_share_links SET revoked_at = clock_timestamp() WHERE token = ?")) {
-					ps.setString(1, activeToken);
+						"UPDATE spellsource.authoring_share_links SET revoked_at = clock_timestamp() WHERE id = ?")) {
+					ps.setObject(1, publicInviteId);
 					assertEquals(1, ps.executeUpdate());
 				}
 				conn.commit();
 
-				enterAuthoringAppTx(conn, "");
-				try (PreparedStatement ps = conn.prepareStatement(
-						"SELECT id FROM spellsource.resolve_authoring_share_link(?)")) {
-					ps.setString(1, activeToken);
-					try (ResultSet rs = ps.executeQuery()) {
-						assertFalse(rs.next(), "Revoked share link must not resolve");
-					}
+				enterAuthoringAppTx(conn, tokenGuest);
+				try (Statement st = conn.createStatement();
+				     ResultSet rs = st.executeQuery("SELECT count(*) FROM spellsource.authoring_chat_messages")) {
+					assertTrue(rs.next());
+					assertEquals(0, rs.getInt(1),
+							"Revoking invite must immediately cut off Guest's FORCE RLS read access");
 				}
 				conn.rollback();
 
-				// lookup_authoring_collaborator resolves User B by sub
-				enterAuthoringAppTx(conn, tokenA);
-				try (PreparedStatement ps = conn.prepareStatement(
-						"SELECT user_sub FROM spellsource.lookup_authoring_collaborator('user-b-uuid-0002')")) {
-					try (ResultSet rs = ps.executeQuery()) {
-						assertTrue(rs.next());
-						assertEquals("user-b-uuid-0002", rs.getString(1));
-					}
-				}
-				conn.rollback();
-
-				// ── V55 Anonymous & Auth-Gated Shared Bundle Reads + Share Link Acceptance ──
-				String v55PublicToken = "tok_v55_public_thread_0001";
-				String v55EditorToken = "tok_v55_editor_thread_0002";
-				enterAuthoringAppTx(conn, tokenA);
-				try (PreparedStatement ps = conn.prepareStatement("DELETE FROM spellsource.authoring_thread_members WHERE thread_id = ?")) {
-					ps.setObject(1, threadId);
-					ps.executeUpdate();
-				}
-				try (PreparedStatement ps = conn.prepareStatement("""
-						INSERT INTO spellsource.authoring_share_links (token, scope, project_id, thread_id, title, role, requires_auth, created_by_sub)
-						VALUES (?, 'THREAD', ?, ?, 'Shared Clockwork Workshop', 'VIEWER', false, 'user-a-uuid-0001'),
-						       (?, 'THREAD', ?, ?, 'Collaborative Clockwork Workshop', 'EDITOR', true, 'user-a-uuid-0001')
-						""")) {
-					ps.setString(1, v55PublicToken);
-					ps.setObject(2, projectAId);
-					ps.setObject(3, threadId);
-					ps.setString(4, v55EditorToken);
-					ps.setObject(5, projectAId);
-					ps.setObject(6, threadId);
-					assertEquals(2, ps.executeUpdate());
-				}
-				conn.commit();
-
-				// Anonymous (incognito) visitor reads public VIEWER bundle (messages + project cards),
-				// is rejected if passing mismatched thread2Id, and gets requiresSignIn=true (with null project & 0 messages) on EDITOR link
-				enterAuthoringAppTx(conn, "");
-				try (PreparedStatement ps = conn.prepareStatement(
-						"SELECT spellsource.get_shared_authoring_bundle(?, ?)::text")) {
-					ps.setString(1, v55PublicToken);
-					ps.setObject(2, threadId);
-					try (ResultSet rs = ps.executeQuery()) {
-						assertTrue(rs.next());
-						String bundleJson = rs.getString(1);
-						assertNotNull(bundleJson, "Anonymous viewer must resolve active public share bundle");
-						assertTrue(bundleJson.contains("Shared Clockwork Workshop"));
-						assertTrue(bundleJson.contains("Owner thread 1 msg"), "Bundle must include shared thread messages");
-						assertFalse(bundleJson.contains("Owner secret thread 2 msg"), "Bundle must NEVER leak sibling thread messages");
-						assertTrue(bundleJson.contains("\"requiresSignIn\": false") || bundleJson.contains("\"requiresSignIn\":false"));
-					}
-
-					ps.setString(1, v55PublicToken);
-					ps.setObject(2, thread2Id);
-					try (ResultSet rs = ps.executeQuery()) {
-						assertTrue(rs.next());
-						assertNull(rs.getString(1), "Mismatched thread_id must return NULL");
-					}
-
-					ps.setString(1, v55EditorToken);
-					ps.setObject(2, threadId);
-					try (ResultSet rs = ps.executeQuery()) {
-						assertTrue(rs.next());
-						String gatedJson = rs.getString(1);
-						assertNotNull(gatedJson);
-						assertTrue(gatedJson.contains("Collaborative Clockwork Workshop"));
-						assertTrue(gatedJson.contains("\"requiresSignIn\": true") || gatedJson.contains("\"requiresSignIn\":true"));
-						assertFalse(gatedJson.contains("Owner thread 1 msg"), "Auth-gated EDITOR link must withhold messages from anonymous caller");
-					}
-				}
-				conn.rollback();
-
-				// Signed-in User B accepts EDITOR share link via SECURITY DEFINER claim_authoring_share_link_membership RPC
+				// Direct collaborator User B still reads shared thread AND can upgrade to EDITOR via editorInviteId
+				// without setting via_invite_id (preserving immunity to future link revocations!)
 				enterAuthoringAppTx(conn, tokenB);
+				try (Statement st = conn.createStatement();
+				     ResultSet rs = st.executeQuery("SELECT count(*) FROM spellsource.authoring_chat_messages WHERE thread_id = '" + threadId + "'")) {
+					assertTrue(rs.next());
+					assertTrue(rs.getInt(1) >= 1, "Directly invited collaborator User B must retain access after link revocation");
+				}
 				try (PreparedStatement ps = conn.prepareStatement(
-						"SELECT spellsource.claim_authoring_share_link_membership(?)::text")) {
-					ps.setString(1, v55EditorToken);
+						"SELECT spellsource.redeem_authoring_invite_row(?)::text")) {
+					ps.setObject(1, editorInviteId);
 					try (ResultSet rs = ps.executeQuery()) {
 						assertTrue(rs.next());
-						String acceptedJson = rs.getString(1);
-						assertTrue(acceptedJson.contains("\"role\": \"EDITOR\"") || acceptedJson.contains("\"role\":\"EDITOR\""));
+						assertTrue(rs.getString(1).contains("EDITOR"));
 					}
 				}
 				try (PreparedStatement ps = conn.prepareStatement(
@@ -1912,6 +1981,7 @@ public class AuthoringWorkspaceTests {
 						assertNotNull(participantsJson);
 						assertTrue(participantsJson.contains("user-a-uuid-0001"));
 						assertTrue(participantsJson.contains("user-b-uuid-0002"));
+						assertFalse(participantsJson.contains("guest-v-uuid-0009"));
 					}
 				}
 				conn.commit();

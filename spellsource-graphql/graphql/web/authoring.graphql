@@ -15,7 +15,6 @@ fragment AuthoringParticipantFields on AuthoringParticipant {
 
 fragment AuthoringShareLinkFields on AuthoringShareLink {
   id
-  token
   scope
   projectId
   threadId
@@ -45,8 +44,8 @@ fragment AuthoringShareSummaryFields on AuthoringShareSummary {
   }
 }
 
-query AuthoringConversation($threadId: ID!, $shareToken: String) {
-  authoringConversation(threadId: $threadId, shareToken: $shareToken) {
+query AuthoringConversation($threadId: ID!) {
+  authoringConversation(threadId: $threadId) {
     threadId
     activeMessageId
     messagesJson
@@ -85,22 +84,9 @@ query AuthoringAllShares {
   }
 }
 
-query ResolveAuthoringShareLink($token: String!) {
-  resolveAuthoringShareLink(token: $token) {
+query ResolveAuthoringShareLink($inviteId: ID!) {
+  resolveAuthoringShareLink(inviteId: $inviteId) {
     ...AuthoringShareLinkFields
-    participants {
-      ...AuthoringParticipantFields
-    }
-  }
-}
-
-query AuthoringSharedWorkspace($shareToken: String!, $threadId: ID) {
-  authoringSharedWorkspace(shareToken: $shareToken, threadId: $threadId) {
-    link {
-      ...AuthoringShareLinkFields
-    }
-    requiresSignIn
-    projectJson
     participants {
       ...AuthoringParticipantFields
     }
@@ -185,8 +171,8 @@ mutation RevokeAuthoringShareLink($linkId: ID!) {
   revokeAuthoringShareLink(linkId: $linkId)
 }
 
-mutation AcceptAuthoringShareLink($token: String!) {
-  acceptAuthoringShareLink(token: $token) {
+mutation AcceptAuthoringShareLink($inviteId: ID!) {
+  acceptAuthoringShareLink(inviteId: $inviteId) {
     ...AuthoringShareLinkFields
   }
 }
@@ -206,8 +192,8 @@ subscription AuthoringChatStream($threadId: ID!, $messageId: ID!) {
   }
 }
 
-subscription AuthoringThreadEvents($threadId: ID!, $shareToken: String) {
-  authoringThreadEvents(threadId: $threadId, shareToken: $shareToken) {
+subscription AuthoringThreadEvents($threadId: ID!) {
+  authoringThreadEvents(threadId: $threadId) {
     type
     threadId
     actorSub

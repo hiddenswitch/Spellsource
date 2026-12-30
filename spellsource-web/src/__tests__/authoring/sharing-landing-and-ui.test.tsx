@@ -57,7 +57,24 @@ jest.mock("next/head", () => ({
 }));
 
 jest.mock("next/router", () => ({
-  useRouter: () => ({ pathname: "/share/[token]", asPath: "/share/test-token", query: {} }),
+  useRouter: () => ({
+    pathname: "/share/[token]",
+    asPath: "/share/test-token",
+    query: {},
+    push: jest.fn(async () => true),
+  }),
+}));
+
+jest.mock("next-auth/react", () => ({
+  useSession: () => ({ data: null, status: "unauthenticated" }),
+  getSession: jest.fn(async () => ({ token: { sub: "guest-1", accessToken: "tok-guest-1", isGuest: true } })),
+  signIn: jest.fn(async () => ({ ok: true })),
+}));
+
+jest.mock("@apollo/client/react", () => ({
+  useApolloClient: () => ({
+    mutate: jest.fn(async () => ({ data: {} })),
+  }),
 }));
 
 function renderHtml(element: React.ReactElement): string {
@@ -131,13 +148,13 @@ describe("Shared Conversation & Artifact OpenGraph Landing + Conversant Avatars 
     });
 
     // Confirm web pod's local singleton does NOT have the link in RAM
-    expect(getAuthoringSharingService().resolveShareLink(link.token)).toBeNull();
+    expect(getAuthoringSharingService().resolveShareLink(link.id)).toBeNull();
 
     const remote = await startRemoteSharingGraphQLServer(remoteAgentSharing);
     try {
       const res = { statusCode: 200 };
       const ssr = await getServerSideProps({
-        params: { token: link.token },
+        params: { token: link.id },
         req: { headers: { host: "spellsource.com" } },
         res,
       } as never);
@@ -227,7 +244,7 @@ describe("Shared Conversation & Artifact OpenGraph Landing + Conversant Avatars 
     try {
       const res = { statusCode: 200 };
       const ssr = await getServerSideProps({
-        params: { token: link.token },
+        params: { token: link.id },
         req: { headers: { host: "localhost:3000", "x-forwarded-proto": "http" } },
         res,
       } as never);
@@ -249,7 +266,7 @@ describe("Shared Conversation & Artifact OpenGraph Landing + Conversant Avatars 
       artifactKey: "soundstage_12",
       artifactKind: "SPRITE",
       projectId: "proj-2",
-      token: "tok-fallback-1",
+      inviteId: "00000000-0000-4000-8000-000000000111",
     });
     expect(fallbackArtifact[0].prompt).toContain("soundstage_12");
 
@@ -257,7 +274,7 @@ describe("Shared Conversation & Artifact OpenGraph Landing + Conversant Avatars 
       scope: "THREAD",
       title: "",
       projectId: "proj-2",
-      token: "tok-fallback-2",
+      inviteId: "00000000-0000-4000-8000-000000000222",
     });
     expect(fallbackDefault[0].prompt).toContain("this creation");
   });

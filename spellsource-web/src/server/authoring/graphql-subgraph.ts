@@ -143,7 +143,6 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
   const AuthoringShareLinkType = new GraphQLObjectType<
     {
       id: string;
-      token: string;
       scope: string;
       projectId: string;
       threadId?: string | null;
@@ -169,7 +168,6 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
     name: "AuthoringShareLink",
     fields: {
       id: { type: new GraphQLNonNull(GraphQLID) },
-      token: { type: new GraphQLNonNull(GraphQLString) },
       scope: { type: new GraphQLNonNull(GraphQLString) },
       projectId: { type: new GraphQLNonNull(GraphQLID) },
       threadId: { type: GraphQLID },
@@ -193,18 +191,6 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           }
           return [sharing.getProfile(link.createdBySub, "OWNER")];
         },
-      },
-    },
-  });
-
-  const AuthoringSharedWorkspaceType = new GraphQLObjectType({
-    name: "AuthoringSharedWorkspace",
-    fields: {
-      link: { type: new GraphQLNonNull(AuthoringShareLinkType) },
-      requiresSignIn: { type: new GraphQLNonNull(GraphQLBoolean) },
-      projectJson: { type: GraphQLString },
-      participants: {
-        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringParticipantType))),
       },
     },
   });
@@ -299,13 +285,11 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
   async function resolveThreadAccess(
     auth: ResolvedAuthoringAuth | null,
     threadId: string,
-    shareToken?: string | null,
     projectIdHint?: string | null
   ) {
     const fgaAccess = await sharing.getConversationAccess(
       auth?.userSub ?? null,
       threadId,
-      shareToken,
       auth
     );
     if (fgaAccess.canView) {
@@ -318,7 +302,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
       }
       return fgaAccess;
     }
-    if (auth && sharing.getThreadOwnerSub(threadId) === null) {
+    if (auth && !auth.isGuest && sharing.getThreadOwnerSub(threadId) === null) {
       const client = createDataClient(auth);
       if (await client.canReadThread(threadId)) {
         await sharing.registerThreadOwnership({
@@ -485,44 +469,21 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         type: new GraphQLNonNull(AuthoringConversationStateType),
         args: {
           threadId: { type: new GraphQLNonNull(GraphQLID) },
-          shareToken: { type: GraphQLString },
         },
         resolve: async (_root, args, ctx) => {
-          const access = await resolveThreadAccess(ctx.auth, args.threadId, args.shareToken);
+          const auth = requireAuth(ctx);
+          const access = await resolveThreadAccess(auth, args.threadId);
           if (!access.canView) {
-            if (!ctx.auth?.userSub) {
-              throw new Error("UNAUTHENTICATED: Bearer token or session required.");
-            }
             throw new Error("NOT_FOUND: Thread not found.");
           }
-          const sharedBundle = args.shareToken
-            ? await sharing.resolveSharedBundle(args.shareToken, args.threadId, ctx.auth)
-            : null;
-          const effectiveAuth: ResolvedAuthoringAuth = ctx.auth ?? {
-            userSub: "anonymous-viewer",
-            accessToken: "",
-          };
-          const client = createDataClient(effectiveAuth, {
-            allowAnonymous: !ctx.auth?.userSub,
-          });
-          let rows = sharedBundle?.messages ?? [];
-          if (rows.length === 0) {
-            try {
-              rows = await client.getThreadMessages(args.threadId);
-            } catch (err) {
-              if (ctx.auth?.accessToken && !args.shareToken) throw err;
-              rows = [];
-            }
-          }
+          const client = createDataClient(auth);
+          const rows = await client.getThreadMessages(args.threadId);
           const conv = await loadConv(
             client as unknown as AuthoringGraphQLDataClient,
             args.threadId,
             rows
           );
-          const participants =
-            sharedBundle?.participants && sharedBundle.participants.length > 0
-              ? sharedBundle.participants
-              : await sharing.getThreadParticipants(args.threadId, ctx.auth);
+          const participants = await sharing.getThreadParticipants(args.threadId, auth);
           return {
             threadId: args.threadId,
             activeMessageId: conv.active?.messageId ?? null,
@@ -555,32 +516,9 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
       },
       resolveAuthoringShareLink: {
         type: AuthoringShareLinkType,
-        args: { token: { type: new GraphQLNonNull(GraphQLString) } },
-        resolve: async (_root, args, ctx) => sharing.resolveShareLinkAsync(args.token, ctx.auth),
-      },
-      authoringSharedWorkspace: {
-        type: AuthoringSharedWorkspaceType,
-        args: {
-          shareToken: { type: new GraphQLNonNull(GraphQLString) },
-          threadId: { type: GraphQLID },
-        },
-        resolve: async (_root, args, ctx) => {
-          const bundle = await sharing.resolveSharedBundle(
-            args.shareToken,
-            args.threadId ?? null,
-            ctx.auth
-          );
-          if (!bundle) return null;
-          return {
-            link: bundle.link,
-            requiresSignIn: bundle.requiresSignIn,
-            projectJson:
-              bundle.requiresSignIn || !bundle.project
-                ? null
-                : JSON.stringify(bundle.project),
-            participants: bundle.participants,
-          };
-        },
+        args: { inviteId: { type: new GraphQLNonNull(GraphQLID) } },
+        resolve: async (_root, args, ctx) =>
+          sharing.resolveShareLinkAsync(String(args.inviteId), ctx.auth),
       },
       authoringFollowUps: {
         type: new GraphQLNonNull(AuthoringFollowUpQueueType),
@@ -626,6 +564,9 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         args: { input: { type: new GraphQLNonNull(SendAuthoringChatMessageInput) } },
         resolve: async (_root, { input }, ctx) => {
           const auth = requireAuth(ctx);
+          if (auth.isGuest) {
+            throw new Error("FORBIDDEN: Guest viewers cannot send messages.");
+          }
           if (input.threadId) {
             const access = await resolveThreadAccess(auth, String(input.threadId));
             if (access.canView && !access.canEdit) {
@@ -827,7 +768,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           const auth = requireAuth(ctx);
           const projectId = String(input.projectId);
           const threadId = String(input.threadId);
-          await resolveThreadAccess(auth, threadId, null, projectId);
+          await resolveThreadAccess(auth, threadId, projectId);
           const role = input.role === "EDITOR" ? "EDITOR" : "VIEWER";
           return sharing.inviteCollaborator({
             actorSub: auth.userSub,
@@ -871,7 +812,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           const projectId = String(input.projectId);
           const threadId = input.threadId ? String(input.threadId) : null;
           if (threadId) {
-            await resolveThreadAccess(auth, threadId, null, projectId);
+            await resolveThreadAccess(auth, threadId, projectId);
           }
           return sharing.createOrUpdateShareLink({
             actorSub: auth.userSub,
@@ -898,12 +839,14 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
       },
       acceptAuthoringShareLink: {
         type: new GraphQLNonNull(AuthoringShareLinkType),
-        args: { token: { type: new GraphQLNonNull(GraphQLString) } },
+        args: { inviteId: { type: new GraphQLNonNull(GraphQLID) } },
         resolve: async (_root, args, ctx) => {
           const auth = requireAuth(ctx);
           const accepted = await sharing.acceptShareLink({
             userSub: auth.userSub,
-            token: String(args.token),
+            username: auth.username,
+            isGuest: auth.isGuest,
+            inviteId: String(args.inviteId),
             auth,
           });
           return accepted.link;
@@ -971,10 +914,10 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         type: new GraphQLNonNull(AuthoringThreadEventType),
         args: {
           threadId: { type: new GraphQLNonNull(GraphQLID) },
-          shareToken: { type: GraphQLString },
         },
         subscribe: async function* (_root, args, ctx) {
-          const access = await resolveThreadAccess(ctx.auth, args.threadId, args.shareToken);
+          const auth = requireAuth(ctx);
+          const access = await resolveThreadAccess(auth, args.threadId);
           if (!access.canView) {
             throw new Error("FORBIDDEN: Access denied to thread events.");
           }

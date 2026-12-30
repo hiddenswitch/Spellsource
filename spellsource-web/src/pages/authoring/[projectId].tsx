@@ -13,11 +13,6 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signIn, useSession } from "next-auth/react";
-import { useApolloClient } from "@apollo/client/react";
-import {
-  AcceptAuthoringShareLinkDocument,
-  AuthoringSharedWorkspaceDocument,
-} from "../../__generated__/client";
 import studio from "../../components/authoring/Studio.module.css";
 import LargeCardPreview from "../../components/authoring/LargeCardPreview";
 import {CurrentCards} from "../../components/authoring/DeckReply";
@@ -70,11 +65,12 @@ type RightWorkspaceTab =
 
 const AuthoringWorkspacePage: React.FC = () => {
   const router = useRouter();
-  const apolloClient = useApolloClient();
   const projectId = typeof router.query.projectId === "string" ? router.query.projectId : "";
-  const shareToken = typeof router.query.shareToken === "string" ? router.query.shareToken.trim() : "";
   const { data: session, status: sessionStatus } = useSession();
   const accessToken = (session?.token?.accessToken as string | undefined) ?? "";
+  const isFullAuthenticatedUser = Boolean(
+    accessToken && sessionStatus === "authenticated" && !session?.token?.isGuest
+  );
 
   const [project, setProject] = useState<AuthoringProject | null>(null);
   const [snapshots, setSnapshots] = useState<AuthoringGameSnapshot[]>([]);
@@ -111,7 +107,6 @@ const AuthoringWorkspacePage: React.FC = () => {
   const [activeConflict, setActiveConflict] = useState<RevisionConflictPayload | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [requiresSignInForShare, setRequiresSignInForShare] = useState(false);
   const [shareOpen,setShareOpen] = useState(false);
   const [submittingTreasure, setSubmittingTreasure] = useState(false);
 
@@ -142,7 +137,6 @@ const AuthoringWorkspacePage: React.FC = () => {
       loadedSnapshots: AuthoringGameSnapshot[] = []
     ) => {
       setLoadError(null);
-      setRequiresSignInForShare(false);
       setProject(loadedProject);
       const selectedThread = requestedThread
         ? loadedProject.threads?.find((thread) => thread.id === requestedThread)
@@ -167,62 +161,8 @@ const AuthoringWorkspacePage: React.FC = () => {
 
   const loadProject = useCallback(async () => {
     if (!projectId) return;
-    if (shareToken && sessionStatus === "loading") return;
+    if (sessionStatus === "loading") return;
     const request = ++projectRequest.current;
-
-    if (shareToken) {
-      const sharedRes = await apolloClient.query({
-        query: AuthoringSharedWorkspaceDocument,
-        variables: {
-          shareToken,
-          ...(requestedThread ? { threadId: requestedThread } : {}),
-        },
-        fetchPolicy: "network-only",
-      });
-      if (request !== projectRequest.current) return;
-      const shared = sharedRes.data?.authoringSharedWorkspace;
-      if (!shared || shared.link.projectId !== projectId) {
-        setRequiresSignInForShare(false);
-        setLoadError("This share link has expired or was revoked by its owner.");
-        return;
-      }
-      if (shared.requiresSignIn) {
-        setLoadError(null);
-        setRequiresSignInForShare(true);
-        return;
-      }
-      if (sessionStatus === "authenticated") {
-        await apolloClient
-          .mutate({
-            mutation: AcceptAuthoringShareLinkDocument,
-            variables: { token: shareToken },
-          })
-          .catch(() => undefined);
-        if (request !== projectRequest.current) return;
-        if (shared.link.role === "EDITOR") {
-          const authedRes = await fetch(
-            `/api/authoring/projects?projectId=${encodeURIComponent(projectId)}`
-          );
-          if (request !== projectRequest.current) return;
-          if (authedRes.ok) {
-            const json = (await authedRes.json()) as {
-              project: AuthoringProject & { threads?: AuthoringChatThreadSummary[] };
-              snapshots: AuthoringGameSnapshot[];
-            };
-            if (request !== projectRequest.current) return;
-            hydrateLoadedProject(json.project, json.snapshots ?? []);
-            return;
-          }
-        }
-      }
-      if (shared.projectJson) {
-        const parsedProject = JSON.parse(shared.projectJson) as AuthoringProject & {
-          threads?: AuthoringChatThreadSummary[];
-        };
-        hydrateLoadedProject(parsedProject, []);
-        return;
-      }
-    }
 
     const res = await fetch(`/api/authoring/projects?projectId=${encodeURIComponent(projectId)}`);
     if (request !== projectRequest.current) return;
@@ -241,14 +181,7 @@ const AuthoringWorkspacePage: React.FC = () => {
     };
     if (request !== projectRequest.current) return;
     hydrateLoadedProject(json.project, json.snapshots ?? []);
-  }, [
-    apolloClient,
-    hydrateLoadedProject,
-    projectId,
-    requestedThread,
-    sessionStatus,
-    shareToken,
-  ]);
+  }, [hydrateLoadedProject, projectId, sessionStatus]);
 
   useEffect(() => {
     setArtGallery([]);
@@ -452,60 +385,6 @@ const AuthoringWorkspacePage: React.FC = () => {
       setSubmittingTreasure(false);
     }
   };
-
-  if (requiresSignInForShare) {
-    return (
-      <div
-        data-testid="authoring-share-signin-required"
-        style={{
-          minHeight: "100vh",
-          background: "#0f111d",
-          color: "#e9ecf8",
-          display: "grid",
-          placeItems: "center",
-          fontFamily: "system-ui, sans-serif",
-          padding: 24,
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 480,
-            background: "#15182b",
-            border: "1px solid #3a2b3f",
-            borderRadius: 10,
-            padding: 24,
-            textAlign: "center",
-          }}
-        >
-          <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Sign in to collaborate</h2>
-          <p style={{ margin: "0 0 16px", fontSize: 14, opacity: 0.85 }}>
-            This shared Workshop link requires signing in so your edits run in an isolated sandbox.
-          </p>
-          <button
-            type="button"
-            onClick={() =>
-              void signIn("keycloak", {
-                callbackUrl: typeof window !== "undefined" ? window.location.href : "/authoring",
-              })
-            }
-            style={{
-              display: "inline-block",
-              padding: "8px 16px",
-              borderRadius: 6,
-              background: "#6b5ce7",
-              border: "none",
-              color: "#ffffff",
-              fontWeight: 700,
-              cursor: "pointer",
-              fontSize: 13,
-            }}
-          >
-            Sign in to Join & Edit
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   if (loadError || (project && requestedThread && !requestedBelongs && conversations?.ready)) {
     return (
@@ -1178,21 +1057,28 @@ const AuthoringWorkspacePage: React.FC = () => {
     />
               <ArtReviewProvider key={resolvedThreadId} projectId={project.id} threadId={resolvedThreadId}
                 revision={project.headRevisionId} onSaved={applyNewRevision}
-                enabled={Boolean(accessToken && sessionStatus === "authenticated")}>
+                enabled={isFullAuthenticatedUser}>
               <CurrentCards.Provider value={cardsMap}>
               <ChatPane
                 header={<><header className={navigation.header}><strong>{chatTitle || project.title}</strong>
-                  {sessionStatus === "authenticated" ? (
+                  {isFullAuthenticatedUser ? (
                     <button className={navigation.share} onClick={()=>{setShareOpen(true);}}><FiShare />Share</button>
-                  ) : shareToken ? (
-                    <Link className={navigation.share} href={`/authoring?fromShare=${encodeURIComponent(shareToken)}`}>
-                      Remix in Workshop
-                    </Link>
-                  ) : null}
+                  ) : (
+                    <button
+                      type="button"
+                      className={navigation.share}
+                      onClick={() =>
+                        void signIn("keycloak", {
+                          callbackUrl: typeof window !== "undefined" ? window.location.href : "/authoring",
+                        })
+                      }
+                    >
+                      Sign in
+                    </button>
+                  )}
                 </header><ArtReviewBar/>{statusBanner && !shareOpen && <output className={studio.status}>{statusBanner}</output>}</>}
                 projectId={project.id}
                 threadId={resolvedThreadId || project.id}
-                shareToken={shareToken || undefined}
                 tools={tools}
                 widget={widgetOpen ? <><button className={navigation.iconButton} aria-label="Close tool" onClick={()=>setWidgetOpen(false)}><FiX /></button>{widget}</> : null}
                 dimetricView={dimetric2to1View}

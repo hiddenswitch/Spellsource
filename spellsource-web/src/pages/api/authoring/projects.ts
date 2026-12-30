@@ -22,6 +22,7 @@ import {
   parseNextApiJsonBody,
   requireAuthoringApiAuth,
 } from "../../../server/authoring/request-auth";
+import { getAuthoringSharingService } from "../../../server/authoring/sharing-service";
 
 export default async function authoringProjectsHandler(
   req: NextApiRequest,
@@ -145,6 +146,25 @@ export default async function authoringProjectsHandler(
       }>(req);
 
       const op = body.operation ?? body.action ?? "create_project";
+      const guestBlockedOps = new Set([
+        "create_project",
+        "commit_patch",
+        "submit_treasure",
+        "set_sharing",
+        "set_style_config",
+        "fork_shared_project",
+        "save_snapshot",
+        "set_snapshot_play_link",
+        "create_thread",
+        "rename_thread",
+        "archive_thread",
+      ]);
+      if (auth.isGuest && guestBlockedOps.has(op)) {
+        res.status(403).json({
+          error: "Sign in with a full Spellsource account to edit or save changes.",
+        });
+        return;
+      }
 
       if (op === "match_state" || op === "match_action") {
         if (!body.sessionId || (op === "match_action" && !Number.isInteger(body.actionIndex))) {
@@ -181,10 +201,23 @@ export default async function authoringProjectsHandler(
           res.status(400).json({ error: "Snapshot and sharing state required" });
           return;
         }
-        const data = await gqlClient.executeGraphQL<{setSnapshotPlayLink: {json: {token: string | null}}}>(
+        const data = await gqlClient.executeGraphQL<{
+          setSnapshotPlayLink: { json: { inviteId?: string | null; token: string | null } };
+        }>(
           `mutation SnapshotPlayLink($input: SetSnapshotPlayLinkInput!) { setSnapshotPlayLink(input: $input) { json } }`,
           { input: { snapshot: body.snapshotId, enabled: body.enabled } }
         );
+        const inviteId =
+          data.setSnapshotPlayLink.json?.inviteId ?? data.setSnapshotPlayLink.json?.token ?? null;
+        if (inviteId && body.enabled) {
+          await getAuthoringSharingService()
+            .resolveShareLinkAsync(inviteId, auth)
+            .catch(() => undefined);
+        } else if (!body.enabled) {
+          await getAuthoringSharingService()
+            .revokeSnapshotInvitesInFga(body.snapshotId, auth)
+            .catch(() => undefined);
+        }
         res.setHeader("Cache-Control", "private, no-store");
         res.status(200).json(data.setSnapshotPlayLink.json);
         return;
