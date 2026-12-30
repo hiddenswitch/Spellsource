@@ -196,7 +196,7 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - custom-mechanic-and-card: Authoring custom triggers, auras, ValueProviders, safe DiscoverSpell pools, or custom Java/Groovy Spell classes with RED-to-GREEN TestBase.runGym verification.
 - live-playtest-and-rebalance: Launching playtests, mutating live Unity WebGL or server matches via touch_live_game / steer, and saving/forking PINNED, FAST_FORWARD, or TRANSPLANT snapshots across card rebalances.
 - rogue-boss-and-treasures: Designing single-player Rogue dungeon bosses, scaling onInitialized enchantments, passive equipment_* treasures, and /encounterSpec playtests.
-- spellsource-art: Unified art & VFX guide — ComfyUI presets & custom workflows (Krea 2 t2i/ref+t2i, LoRA overrides, Ideogram 4/4.6), Besprited 1x1 pixel craft (besprited-drawing.md), spell and status VFX with 12 FPS cels and 60 FPS motion (vfx-runtime.md and luau-playbook.md). For scripted VFX use build_spell_vfx with luauPreset or luauScript, check validateOnly coverage before previewOnly, then inspect the actual Unity frames, and card art slots.
+- spellsource-art covers ComfyUI, Besprited, card art and VFX. For custom spells or statuses use the sandbox recipe in luau-playbook.md. In run_workspace_python start with spellsource-vfx init, edit Luau and cels, rerun study.py and inspectPng. Pass the printed hierarchyPath and hierarchySha256 to build_spell_vfx for a checked preview before attaching. Preserve 12 FPS cels and 60 FPS motion.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
 export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {
@@ -314,7 +314,7 @@ function elideJsonBinaryStringsDeterministically(value: unknown, depth = 0): unk
 
 export function formatToolResultForModel(argument: unknown) {
   // The AI SDK passes a tool-call envelope. Mastra also invokes this hook with the raw result.
-  const output = argument && typeof argument === "object" && "output" in argument
+  const output = argument && typeof argument === "object" && "output" in argument && !("exitCode" in argument)
     ? argument.output : argument;
   if (!output || typeof output !== "object") {
     return { type: "text" as const, value: String(output ?? "") };
@@ -324,6 +324,13 @@ export function formatToolResultForModel(argument: unknown) {
     media?: SpellsourceMediaAttachment[];
   };
   const { media, cardsMap: _cardsMap, resources: _resources, webglCommands: _webglCommands, ...restWithoutMedia } = obj;
+  // File-backed studies can be edited and resubmitted by path. Keep full hierarchies on
+  // the tool result for Unity, and spend model context on the filmstrip and diagnostics.
+  if (typeof obj.hierarchyPath === "string") {
+    delete restWithoutMedia.particleHierarchySpec;
+    delete restWithoutMedia.previousHierarchy;
+    delete restWithoutMedia.cardDesc;
+  }
   const cleanRest = elideJsonBinaryStringsDeterministically(restWithoutMedia);
   const textPayload = obj.summaryText
     ? `${obj.summaryText}\n${canonicalJsonStringify(cleanRest)}`
@@ -599,6 +606,7 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       description: byName.get("run_workspace_python")!,
       inputSchema: workspacePythonInput,
       execute: async input => unwrapToolOutput(await core.runWorkspacePython(input)),
+      toModelOutput: formatToolResultForModel,
     }),
     search_reference_art: tool({
       description: byName.get("search_reference_art")!,

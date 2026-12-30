@@ -4,7 +4,7 @@ Choose the gesture that identifies the spell in a single frame. A cut should spl
 
 ## Measure before editing
 
-Work in the code sandbox. Save the preview's `particleHierarchySpec` as `effect.json`, use a card with `art.particleHierarchyJson`, or start with the [playable two-layer example](particle-hierarchy-spec.json). `spellsource-vfx lint` reads all three. It emits JSON and exits 1 for findings. `validate` checks hierarchy invariants. A valid hierarchy can still have incorrect pitch.
+Start an [editable sandbox study](luau-playbook.md#start-in-the-coding-sandbox) in `run_workspace_python`, use a card with `art.particleHierarchyJson`, or start with the [playable two-layer example](particle-hierarchy-spec.json). `spellsource-vfx lint` reads all three. It emits JSON and exits 1 for findings. `validate` checks hierarchy invariants and runs the same native Luau probes as the save API. A valid hierarchy can still have incorrect pitch.
 
 | Symptom | Evidence | Fix |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ For statuses use one attached `OngoingStatus` hierarchy per host, reconcile refr
 
 For silhouette-bound Web or cloth, the Unity compositor reads `art.statusVisualJson` separately. Keep front strands below the eyes, route back strands behind the weapon, and use actual flank anchors. The Web preset starts with exact ink, a one-pixel bridge limit, 2–5 anchors by tier, one knot and a clear upper 45%. Its mean front alpha over ink is budgeted at 0.10 and opaque ink coverage at 0.05. Let contours yield to Divine Shield and Deflect. Check playable outlines and the pedestal in the live scene. The optional Luau companion can draw into the status buffers with a declarative fallback. Keep repeating poses in cels, emitter physics in the hierarchy and geometry-dependent drawing in the compositor. The particle filmstrip alone cannot verify that stack.
 
-After review, pass the exact chosen spec as `hierarchySpecOverride` with `previewOnly: false` to attach it. Keep the source cels and evidence beside the reviewed JSON.
+Use `hierarchyPath` with the corresponding `hierarchySha256` from the sandbox study. For a complete in-memory spec use `hierarchySpecOverride` instead. After review, repeat the chosen input with `previewOnly: false` to attach it. Keep the source cels and evidence beside the reviewed JSON.
 
 ## Scripted choreography with Luau API 3
 

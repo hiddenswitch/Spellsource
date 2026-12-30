@@ -390,6 +390,63 @@ def ember_program(source):
     }
 
 
+compiler = pytest.mark.skipif(
+    not (Path(os.environ.get("SS_LUAU_CLI_PATH") or ROOT / "native/spellsource-luau/build/linux-x86_64/ss_luau_cli").is_file()
+         and (ROOT / "node_modules/.bin/tsx").exists()),
+    reason="Build the Luau CLI and install the web dependencies to run the save API preflight")
+
+
+@compiler
+@pytest.mark.parametrize("name", ["classic-arc", "ember-recall", "rim-light"])
+def test_offline_study_round_trip_and_preview_handoff(tmp_path, name):
+    import hashlib
+
+    dest = tmp_path / "my-study"
+    init = [sys.executable, CLI, "init", name, "--spell-card-id", "spell_test", "--out-dir", dest]
+    subprocess.run(init, check=True)
+    source = dest / f"{name}.luau"
+    edited = "-- my edit\n" + source.read_text()
+    source.write_text(edited)
+    assert subprocess.run(init).returncode != 0
+    run = subprocess.run([sys.executable, dest / "study.py", "--check"], check=True,
+                         env={**os.environ, "PATH": str(CLI.parent) + os.pathsep + os.environ["PATH"]},
+                         capture_output=True, text=True)
+    request = json.loads(run.stdout.splitlines()[-1])
+    assert request["cardKey"] == "spell_test" and request["validateOnly"]
+    raw = Path(request["hierarchyPath"]).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == request["hierarchySha256"]
+    assert json.loads(raw)["luauScript"]["source"] == edited and b"bytecodeB64" not in raw
+    assert (dest / "control.json").is_file() and list((dest / "cels").glob("*.aseprite"))
+    assert Image.open(dest / "cels.png").width > 512
+    assert json.loads((dest / "lint.json").read_text())["ok"]
+    assert all(p["coverage"]["covered"] for p in json.loads((dest / "coverage.json").read_text())["programs"])
+
+
+@compiler
+def test_validate_runs_real_bindings_procedural_pixels_and_status():
+    data = spec()
+    source = (REFERENCES / "ember-recall.luau").read_text()
+
+    def check(command, *options, raw=None, code=1):
+        result = subprocess.run([sys.executable, CLI, command, "-", *options], input=raw or json.dumps(data),
+                                text=True, capture_output=True)
+        assert result.returncode == code, result.stderr
+        return json.loads(result.stdout)
+
+    data["luauScript"] = ember_program(source)
+    assert "plan_launch" in check("validate", code=0)["luauValidation"]["hooks"]
+    issues = check("lint", "--max-ink", "Ember=3x3")["issues"]
+    assert issues and all(i["kind"] == "drawing" and "Ember" in i["message"] for i in issues)
+    data["luauScript"]["source"] = source.replace('"Sparks"', '"Absent"')
+    assert "Absent" in check("validate")["error"]
+    data["luauScript"]["source"] = "return {"
+    assert check("validate")["error"]
+    assert check("validate", "--status", raw="return function() end", code=0)["luauValidation"]["programs"][0]["name"] == "Status"
+    # A v1 chunk can draw at top level. Make the larger host fail inside the callback.
+    error = check("validate", "--status", raw='return function() assert(width < 50, "wide actor") end')
+    assert "wide actor" in error["error"]
+
+
 @native
 @pytest.mark.parametrize("actor", ["Floating Eye", "Bogling", "Cat", "Dryad", "Dreadnaught", "Tank Demon"])
 def test_scripted_return_uses_two_flights_but_only_one_contact(tmp_path, actor):

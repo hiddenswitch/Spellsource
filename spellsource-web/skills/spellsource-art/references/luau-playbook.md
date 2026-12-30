@@ -2,7 +2,30 @@
 
 Use this with [the VFX runtime and drawing reference](vfx-runtime.md). Work on a real project card. Replace `spell_my_card` below with its key. The first pass is read-only.
 
-## Get a working program
+## Start in the coding sandbox
+
+Use `run_workspace_python` with this code. Choose an empty folder for each direction. The sandbox already contains the studies, the native Luau VM and Unity. No downloads or editor interaction are needed.
+
+```python
+from pathlib import Path
+from subprocess import run
+
+d = Path("/workspace/artifacts/vfx/recall")
+if not (d / "study.py").exists():
+    run(["spellsource-vfx", "init", "ember-recall", "--out-dir", d,
+         "--spell-card-id", "spell_my_card"], check=True)
+run(["python3", d / "study.py"], check=True)
+```
+
+In that same tool call set `inspectPng` to `["/workspace/artifacts/vfx/recall/cels.png", "/workspace/artifacts/vfx/recall/review/effect-filmstrip.png"]`. Read the actual pixels. The first image shows the painted and procedural cels at 1× and integer zoom. The second shows the Unity composition on actors. A subsequent call with `code: "pass"` can inspect two more PNGs, including crops or comparisons you wrote with Pillow. Keep whole-pixel scaling and use nearest-neighbor.
+
+1. Choose one gesture. Inspect the script before changing it. In Ember Recall, lowering the return dip changes the curve while keeping the impact fixed. For a new silhouette edit `ember-cels.luau` or the tagged Aseprite strips in `cels/`. The original `control.json` stays available for comparison.
+2. Change emitter settings in `tune(spec)` in the local `study.py`. Put builder flags in `study.json`. The next run regenerates `effect.json` from those sources. Preserve the source files between calls. To try new frame counts or tile sizes start a separate build with `--clip`.
+3. Rerun `python3 study.py --check` for rapid feedback. Read `coverage.json` for per-line hits and misses, and `lint.json` for each sheet's pitch and painted bounds. Use `--probe-target-card-id hero_my_variant` for conditional paths. Errors stop the run. Review output from the latest successful run only.
+4. Rerun without `--check` for the filmstrip, animated WebP, HTML and metrics in `review/`. Use `--compare` for the unscripted control. Try `--target "Floating Eye"` and `--target "Tank Demon"` in separate calls. Inspect or copy each result before rerendering. Each Python call has 15 seconds and 16 KiB of text output. Print specific measurements and use `inspectPng` for images.
+5. Pass the last JSON line directly to `build_spell_vfx`. A full run prints a preview request. A check prints a validation request. The path preserves all custom textures and code. The digest catches changed files. Recheck the real Unity preview, then use the same arguments with `previewOnly: false` to attach, following the project's artwork confirmation. A digest mismatch means you need a new preview. Never paste a binary placeholder into a hierarchy.
+
+## Probe a preset directly
 
 ```json
 {
@@ -21,7 +44,7 @@ Call `build_spell_vfx` with that input. It returns editable `luauScript` source 
 | [Ember Recall](ember-recall.luau) and [Ember cels](ember-cels.luau) | `PROJECTILE`, `luauPreset: "ember-recall"` with default sheets | Change the return dip or its four 9×9 drawings. Keep one hit per target and one returning ember per volley. |
 | [Rim Light](rim-light.luau) and [Glint cels](glint-cels.luau) | `BUFF_AURA`, `referenceSheet: "status_enchanted_aura"`, `luauPreset: "rim-light"`, `fitActor: "Dryad"`, `target: "Dryad"` | Move the 7×7 glints along opposite edges. Leave a pause between them so the face stays dominant. |
 
-The same files are readable under `spellsource://skills/spellsource-art/references/`. The code sandbox has a separate working directory. Materialize source from the skill or the validation result before using paths in shell commands.
+The same files are readable under `spellsource://skills/spellsource-art/references/`. The sandbox command `spellsource-vfx init` copies the selected sources into your working directory.
 
 ## Choose the owner of each movement
 
@@ -57,19 +80,19 @@ On the default Dryad → Dreadnaught review plane, Ember Recall launches at tick
 
 In a sandbox screenshot comparison, isolate the two equal-size actor panels and ignore the filmstrip's one-texel border. Measure uniform physical pixel blocks at the displayed pitch before comparing the same 60 Hz sample. A changed trail speck and a shifted actor outline have very different consequences. Check the changed pixels around the actor separately.
 
-For a reproducible sandbox comparison, save the two Ember sources under their file names and run these commands.
+For a manual build, run these commands in the initialized Ember directory.
 
 ```sh
 spellsource-vfx build --name Control --category PROJECTILE --out control.json
 spellsource-vfx build --name Recall --category PROJECTILE --plan ember-recall.luau \
   --procedural Ember:9x9x4=ember-cels.luau --out recall.json
-spellsource-vfx validate recall.json
-spellsource-vfx lint recall.json
+spellsource-vfx validate recall.json --spell-card-id spell_my_card --proof cels.png
+spellsource-vfx lint recall.json --spell-card-id spell_my_card --max-ink Ember=9x7
 spellsource-vfx render recall.json --compare control.json --spell-card-id spell_my_card \
   --caster Dryad --target Dreadnaught --frames 12 --review --out-dir review
 ```
 
-`validate` checks hierarchy invariants and `lint` measures pitch and ink. Use `build_spell_vfx(validateOnly: true)` for Luau execution and line coverage. A source-only sandbox render compiles locally. The browser player needs API-generated bytecode. If the render fails, fix the reported hook, line or binding before retrying.
+`validate` checks hierarchy invariants, executes Luau probes and returns coverage. `lint` also measures fresh procedural drawings. Use `spellsource-vfx validate --status companion.luau` for a static status. The API repeats preflight and generates the browser bytecode. If a check fails, fix the reported hook, line or binding before retrying.
 
 ## Draw a status on the actor mask
 

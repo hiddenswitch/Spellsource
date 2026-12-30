@@ -126,6 +126,12 @@ def lint_vfx(spec: dict, *, limits=None, capture=None, repair=False) -> dict:
             walk(child, world, path, rotated)
 
     walk(spec["root"], (1, 1), "")
+    # Procedural clips may be referenced only by plan code, with no sprite renderer in the tree.
+    for clip in (spec.get("luauScript") or {}).get("proceduralSprites") or []:
+        name = clip["name"]
+        if name in atlases:
+            measure("luauScript/" + name, "procedural", [
+                {"assetPath": "inline://" + name, "frameIndex": i} for i in range(clip["frameCount"])])
     if not layers and not issues:
         issue("unverified", "root", "No measurable sprite layer.")
     for unused in sorted(set(limits) - measured):

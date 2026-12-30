@@ -6,6 +6,8 @@ Auto-starts a warm loopback daemon (`127.0.0.1:18096`, idle-exiting after 120s) 
 so repeated VFX filmstrip renders take ~200ms without wasting memory when idle.
 
 Examples:
+  spellsource-vfx init ember-recall --out-dir /workspace/artifacts/ember --spell-card-id spell_ember
+  python3 /workspace/artifacts/ember/study.py
   spellsource-vfx build --name spell_frost_bolt --category PROJECTILE --palette "#21215c,#5996cd,#e6ffff" --out /workspace/artifacts/vfx/frost.json
   spellsource-vfx render /workspace/artifacts/vfx/frost.json --category PROJECTILE --out-dir /workspace/artifacts/vfx
   spellsource-vfx inspect /workspace/artifacts/vfx/frost.json
@@ -35,6 +37,12 @@ from typing import Any
 checkout = Path(__file__).resolve().parents[1] / "python"
 if (checkout / "spellsource_art_mcp").is_dir():
     sys.path.insert(0, str(checkout))
+    KIT = Path(__file__).resolve().parent
+    ART = checkout.parents[1] / "spellsource-web/skills/spellsource-art"
+    REFERENCES = ART / "references"
+    ASSETS = ART / "assets"
+else:
+    KIT = REFERENCES = ASSETS = Path("/opt/spellsource-vfx")
 
 ACTORS = ["Dryad", "Dreadnaught", "Floating Eye", "Bogling", "Cat", "Tank Demon"]
 DEFAULT_RENDERER_BIN = os.environ.get(
@@ -82,6 +90,7 @@ def ensure_daemon(base_url: str) -> None:
     env.setdefault("XDG_CONFIG_HOME", RUNTIME_TMP_DIR)
     env.setdefault("XDG_CACHE_HOME", RUNTIME_TMP_DIR)
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    env["PULSE_CLIENTCONFIG"] = str(KIT / "pulse-client.conf")
     env.setdefault("LP_NUM_THREADS", "2")
     env["PORT"] = str(DEFAULT_PORT)
     env["HAND_RENDERER_BIND"] = "127.0.0.1"
@@ -123,7 +132,7 @@ def ensure_daemon(base_url: str) -> None:
         cmd = unity_cmd
 
     with open(os.devnull, "wb") as devnull:
-        subprocess.Popen(
+        daemon = subprocess.Popen(
             cmd,
             cwd=str(bin_path.parent),
             env=env,
@@ -137,6 +146,8 @@ def ensure_daemon(base_url: str) -> None:
     while time.monotonic() < deadline:
         if is_daemon_healthy(base_url, timeout=0.5):
             return
+        if daemon.poll() is not None:
+            break
         time.sleep(0.2)
 
     tail = ""
@@ -145,7 +156,8 @@ def ensure_daemon(base_url: str) -> None:
             tail = "\n" + "\n".join(Path(log_path).read_text(errors="replace").splitlines()[-20:])
         except Exception:
             pass
-    raise RuntimeError(f"Timed out waiting for headless Unity renderer at {base_url}.{tail}")
+    reason = "Timed out" if daemon.returncode is None else f"Exited with code {daemon.returncode}"
+    raise RuntimeError(f"{reason} waiting for headless Unity renderer at {base_url}.{tail}")
 
 
 def post_json(url: str, payload: dict[str, Any], timeout: float = 45.0) -> tuple[int, str, bytes]:
@@ -642,6 +654,25 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def prepare_luau(spec, args, status=None):
+    """Run the save API's preflight offline. Keep regenerated pixels in memory only."""
+    if status is None and spec.get("luauScript") is None:
+        return None
+    command = ["node", str(KIT / "validate-luau.cjs")]
+    if KIT != REFERENCES:
+        command = [str(checkout.parents[1] / "node_modules/.bin/tsx"), command[1]]
+    request = dict(spec=spec, status=status, spellCardId=args.spell_card_id, probeTargetCardId=args.probe_target_card_id)
+    result = subprocess.run(command, input=json.dumps(request), capture_output=True, text=True)
+    if not result.stdout:
+        raise RuntimeError(result.stderr[:1200] or "Luau preflight unavailable")
+    info = json.loads(result.stdout)
+    if result.returncode or "error" in info:
+        raise ValueError(info.get("error", "Luau preflight failed"))
+    if "sheets" in info:
+        spec["inlineTextures"] = info["sheets"]
+    return info["luauValidation"]
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     from spellsource_art_mcp.vfx_lint import lint_vfx
 
@@ -656,6 +687,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
     if args.metrics and args.fix_pitch:
         raise ValueError("Render the corrected copy before linting its metrics.")
     capture = json.loads(args.metrics.read_text()) if args.metrics else None
+    prepare_luau(spec, args)
     report = lint_vfx(spec, limits=limits, capture=capture, repair=bool(args.fix_pitch))
     if args.fix_pitch:
         # Even a CardDesc input yields a standalone hierarchy. Never overwrite its source.
@@ -666,12 +698,99 @@ def cmd_lint(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def write_cel_proof(spec, path):
+    """Show the exact compiled pixels at native pitch and a whole-number zoom."""
+    from PIL import Image, ImageDraw
+
+    rows = []
+    width, cursor, top, height = 1056, 8, 0, 0
+    for sheet in spec.get("inlineTextures", []):
+        png = Image.open(io.BytesIO(base64.b64decode(sheet["base64Png"])))
+        cols, count = sheet["gridCols"], sheet["gridCols"] * sheet["gridRows"]
+        w, h = png.width // cols, png.height // sheet["gridRows"]
+        if max(w, h) > 256 or count > 256:
+            raise ValueError("Cel proof supports up to 256 cels per sheet and 256 px per cel.")
+        zoom = max(1, min(8, 128 // max(w, h), max(2, ((width-16)//count - 4)//w)))
+        across = min(count, (width-16) // (w * zoom + 4))
+        span = max(224, across * (w*zoom+4))
+        if cursor + span > width - 8:
+            top, cursor = height, 8
+        rows.append((cursor, top, sheet["name"], png, w, h, cols, count, zoom, across))
+        cursor += span + 8
+        height = max(height, top + 20 + ((count + across - 1) // across) * (h + h * zoom + 8))
+    if not 0 < height <= 8192:
+        raise ValueError("Cel proof needs at least one inline sheet and at most 8192 rows of pixels.")
+    board = Image.new("RGB", (width, height + 8), "#171830")
+    draw = ImageDraw.Draw(board)
+    draw.fontmode = "1"
+    for start, top, name, png, w, h, cols, count, zoom, across in rows:
+        draw.text((start, top+5), f"{name[:24]}  {w}x{h}  {count} cels  1x / {zoom}x", fill="#d3dafa")
+        for i in range(count):
+            x, y = i % cols * w, i // cols * h
+            cel = png.crop((x, y, x+w, y+h)).convert("RGBA")
+            left = start + i % across * (w*zoom+4)
+            base = top + 20 + i // across * (h+h*zoom+8)
+            board.paste(cel, (left + (w*zoom-w)//2, base), cel)
+            base += h + 4
+            draw.rectangle((left, base, left+w*zoom-1, base+h*zoom-1), fill="#46435b")
+            enlarged = cel.resize((w*zoom, h*zoom), Image.Resampling.NEAREST)
+            board.paste(enlarged, (left, base), enlarged)
+    board.save(path, format="PNG")
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     from spellsource_art_mcp.vfx_builder import _validate_hierarchy_fixed_gradients_and_ppu
 
-    _, spec = load_spec_json(args.spec)
-    _validate_hierarchy_fixed_gradients_and_ppu(spec)
-    print(json.dumps({"ok": True, "valid": True}))
+    report = {"ok": True, "valid": True}
+    try:
+        if args.status:
+            if args.proof:
+                raise ValueError("A status companion has no inline sheets.")
+            source = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
+            validation = prepare_luau({}, args, {"source": source})
+        else:
+            _, spec = load_spec_json(args.spec)
+            validation = prepare_luau(spec, args)
+            _validate_hierarchy_fixed_gradients_and_ppu(spec)
+            if args.proof:
+                write_cel_proof(spec, args.proof)
+                report["proof"] = str(args.proof)
+        if validation:
+            report["luauValidation"] = validation
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+        print(json.dumps({"ok": False, "valid": False, "error": str(error)}))
+        return 1
+    print(json.dumps(report))
+    return 0
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    directory = args.out_dir
+    if directory.exists() and any(directory.iterdir()):
+        raise ValueError("Choose an empty directory. To rebuild an existing study run its study.py.")
+    directory.mkdir(parents=True, exist_ok=True)
+    status = args.preset == "rim-light"
+    category = "BUFF_AURA" if status else "PROJECTILE"
+    plan = args.preset + ".luau"
+    shutil.copyfile(REFERENCES / plan, directory / plan)
+    extra = []
+    if status:
+        sheet = "status_enchanted_aura.aseprite"
+        shutil.copyfile(ASSETS / sheet, directory / sheet)
+        extra = ["--sheet", sheet, "--fit-actor", "Dryad"]
+    procedural = []
+    if args.preset != "classic-arc":
+        cel = "glint-cels.luau" if status else "ember-cels.luau"
+        shutil.copyfile(REFERENCES / cel, directory / cel)
+        procedural = ["--procedural", ("Glint:7x7x5=" if status else "Ember:9x9x4=") + cel]
+    settings = dict(cardKey=args.spell_card_id, effectCategory=category, target="Dryad" if status else "Dreadnaught",
+                    build=extra, script=["--plan", plan, *procedural])
+    (directory / "study.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    shutil.copyfile(KIT / "study.py", directory / "study.py")
+    subprocess.run([sys.executable, str(Path(__file__).resolve()), "build", "--name", args.spell_card_id,
+                    "--category", category, *extra, "--export-cels", "cels", "--out", "control.json"],
+                   cwd=directory, check=True, stdout=subprocess.DEVNULL)
+    print(json.dumps({"ok": True, "run": ["python3", str(directory / "study.py")], "edit": [plan, "cels/", "study.py"]}))
     return 0
 
 
@@ -720,6 +839,12 @@ def main() -> int:
         description="Lightweight headless Unity VFX filmstrip, animated WebP, telemetry, and hand-card CLI.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser("init", help="Make a fresh editable Python, Luau and Aseprite study with an unscripted control.")
+    p_init.add_argument("preset", choices=["classic-arc", "ember-recall", "rim-light"])
+    p_init.add_argument("--out-dir", type=Path, required=True)
+    p_init.add_argument("--spell-card-id", default="spell_preview")
+    p_init.set_defaults(func=cmd_init)
 
     p_render = sub.add_parser("render", help="Render a real Unity filmstrip PNG, 60 FPS animated WebP, and pixel telemetry.")
     p_render.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-' for stdin.")
@@ -777,8 +902,13 @@ def main() -> int:
                         help="Write a fresh hierarchy with corrected PPU and unambiguous constant sizes.")
     p_lint.set_defaults(func=cmd_lint)
 
-    p_val = sub.add_parser("validate", help="Validate ParticleHierarchySpec schema and 50-PPU / budget invariants.")
+    p_val = sub.add_parser("validate", help="Check hierarchy, 50 PPU, Luau hooks, bindings, procedural cels and line coverage offline.")
     p_val.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-'.")
+    p_val.add_argument("--status", action="store_true", help="Check raw v1 status companion Luau source instead.")
+    p_val.add_argument("--proof", type=Path, help="Write a PNG of hand-painted and freshly compiled procedural cels.")
+    for command in (p_val, p_lint):
+        command.add_argument("--spell-card-id", default="spell_preview", help="Project card key passed to Luau.")
+        command.add_argument("--probe-target-card-id", help="Extra card ID to probe as hero and minion.")
     p_val.set_defaults(func=cmd_validate)
 
     p_hand = sub.add_parser("hand", help="Render a native hand-card PNG via the same headless Unity binary.")
@@ -795,7 +925,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return args.func(args)
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 
 

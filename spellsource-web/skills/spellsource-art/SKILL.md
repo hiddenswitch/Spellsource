@@ -37,7 +37,8 @@ Read [references/besprited-drawing.md](references/besprited-drawing.md) before c
 
 ## 4. Spell & Status VFX (`build_spell_vfx`)
 Read [the runtime guide](references/vfx-runtime.md) before authoring VFX. For scripted animation also open [the Luau playbook](references/luau-playbook.md).
-- Start a scripted spell with `build_spell_vfx({cardKey, effectCategory: "PROJECTILE", luauPreset: "ember-recall", validateOnly: true})`. The tool returns editable source and line coverage. Try `classic-arc` for a single arc or `rim-light` for a `BUFF_AURA`. Replace the preset with edited `luauScript` source to customize it.
+- Work directly in `run_workspace_python`. Follow the [editable study recipe](references/luau-playbook.md#start-in-the-coding-sandbox) to run `spellsource-vfx init` once, edit the local Python, Luau and Aseprite files, then rerun `study.py`. Use `inspectPng` for the actual cels and Unity filmstrip. Choose `classic-arc` for a single arc, `ember-recall` for a return or `rim-light` for a `BUFF_AURA`.
+- Pass the printed `hierarchyPath` and `hierarchySha256` to `build_spell_vfx`. Keep edited sheets in the artifact. For a quick API probe use `build_spell_vfx({cardKey, effectCategory: "PROJECTILE", luauPreset: "ember-recall", validateOnly: true})`.
 - Read missed lines for every program. Use `probeTargetCardId` to exercise a conditional actor branch. Remove `validateOnly` before rendering. Verify actual Unity playback, actor overlap, hit timing and the tail. Compare in WebGL and check the recorded battlefield cast.
 - Check a static `statusVisualJson.luauCompanion` with `build_spell_vfx({cardKey, validateOnly: true, statusCompanion: {source}})`. The [status example](references/luau-playbook.md#draw-a-status-on-the-actor-mask) explains the masks, fallback, and save path.
 - Inspect the approved battlefield reference via `inspect_project_and_catalogue({ includeApprovedStatusReference: true, includeAnalytics: false })`.

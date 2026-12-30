@@ -381,3 +381,65 @@ test.each(["classic-arc", "ember-recall", "rim-light"] as const)("agent can lint
   expect(structured.luauValidation.programs).toHaveLength(luauPreset === "classic-arc" ? 1 : 2);
   expect(commit).not.toHaveBeenCalled();
 });
+
+test("a workspace study binds the reviewed bytes, rechecks source and never reads outside the owner artifacts", async () => {
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const files = await import("../../server/authoring/user-files");
+  const status = {schemaVersion:"1.0", effectCategory:"OngoingStatus", root:{name:"test"}, inlineTextures:[],
+    luauScript:{apiVersion:3, source:"return {plan_status = function(ctx, p) end}", bytecodeB64:"discard"}};
+  const getArtifact = jest.fn().mockResolvedValue({bytes:Buffer.from(JSON.stringify(status))});
+  const close = jest.fn();
+  const store = jest.spyOn(files, "userUploadStore").mockReturnValue({getArtifact, close} as any);
+  const commit = jest.fn();
+  const core = new SpellsourceToolCore({
+    userSub:"alice", accessToken:"seat", getHeadState:async () => ({cardsMap:{spell:{cardDesc:{}}}}),
+    gqlClient:{commitProjectPatch:commit},
+  } as any);
+  const args = {cardKey:"spell", hierarchyPath:"/workspace/artifacts/one/effect.json", effectCategory:"BUFF_AURA" as const};
+  try {
+    await expect(core.buildSpellVfx({...args, hierarchyPath:"/workspace/artifacts/../secret.json"})).rejects.toThrow();
+    await expect(core.buildSpellVfx({...args, hierarchySpecOverride:status})).rejects.toThrow(/Choose one/);
+    expect(store).not.toHaveBeenCalled();
+    const out = (await core.buildSpellVfx({...args, validateOnly:true})).structured as any;
+    expect(out.hierarchySha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(out.luauValidation.hooks).toContain("plan_status");
+    expect(store).toHaveBeenCalledWith("alice", "seat");
+    expect(getArtifact).toHaveBeenCalledWith("one/effect.json");
+    expect(close).toHaveBeenCalledTimes(1);
+    const invalid = {...status, luauScript:{...status.luauScript, source:"return {"}};
+    getArtifact.mockResolvedValue({bytes:Buffer.from(JSON.stringify(invalid))});
+    await expect(core.buildSpellVfx({...args, hierarchySha256:out.hierarchySha256})).rejects.toThrow(/changed/);
+    await expect(core.buildSpellVfx(args)).rejects.toThrow(/Luau/);
+    expect(commit).not.toHaveBeenCalled();
+  } finally {
+    store.mockRestore();
+  }
+});
+
+test("workspace vision delivers PNGs with stdout in both invocation formats and rejects traversal", async () => {
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const {formatToolResultForModel} = await import("../../server/authoring/tools");
+  const files = await import("../../server/authoring/user-files");
+  const sharp = (await import("sharp")).default;
+  const bytes = await sharp({create:{width:5,height:5,channels:4,background:"#dd4411"}}).png().toBuffer();
+  const getArtifact = jest.fn().mockResolvedValueOnce({bytes}).mockResolvedValueOnce({bytes:Buffer.from("no image")});
+  const store = jest.spyOn(files, "userUploadStore").mockReturnValue({getArtifact, close:jest.fn()} as any);
+  const runWorkspacePython = jest.fn().mockResolvedValue({exitCode:0,output:"20/20",timedOut:false});
+  const core = new SpellsourceToolCore({userSub:"alice",sandboxClient:{runWorkspacePython}} as any);
+  try {
+    await expect(core.runWorkspacePython({code:"pass", inspectPng:["/workspace/artifacts/../file.png"]})).rejects.toThrow();
+    expect(runWorkspacePython).not.toHaveBeenCalled();
+    const output = await core.runWorkspacePython({code:"pass",inspectPng:["/workspace/artifacts/a.png","/workspace/artifacts/b.png"]});
+    expect(output.structured.inspected).toEqual(["/workspace/artifacts/a.png"]);
+    expect(output.structured.warnings).toHaveLength(1);
+    const raw = {...output.structured,media:output.media};
+    const formatted = formatToolResultForModel(raw);
+    expect(formatted).toEqual(formatToolResultForModel({output:raw}));
+    expect(formatted.value).toMatchObject([{text:expect.stringContaining("20/20")},{type:"file",data:{data:bytes.toString("base64")}}]);
+    const compact = formatToolResultForModel({hierarchyPath:"/workspace/artifacts/v.json",particleHierarchySpec:{marker:"huge"}});
+    expect(compact.value).toContain("v.json");
+    expect(compact.value).not.toContain("huge");
+  } finally {
+    store.mockRestore();
+  }
+});

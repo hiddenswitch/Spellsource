@@ -1,8 +1,20 @@
 # Purpose-built warm JDK 25 + Groovy 4 + Python 3 + Besprited Document Server + Lua 5.4 + @hiddenswitch/besprited-mcp v0.7.0 + single-entrypoint headless Unity CLI sandbox image
 # Runs non-root (uid 1000) under zero-egress SandboxTemplate/spellsource-authoring-sandbox-workspace.
 ARG UNITY_RENDERER_IMAGE=ghcr.io/hiddenswitch/spellsource/hand-renderer:latest
+# Pin the save API's compiler, native VM and editable studies together. No web server runs in the sandbox.
+ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:ebf33ce-1798594590@sha256:57586ba42087642662cfc03311416eac9c9371aa1b835d6e94e138e80d796014
 FROM eclipse-temurin:25-jdk-noble AS jdk
 FROM ${UNITY_RENDERER_IMAGE} AS unity_renderer
+
+FROM ${LUAU_TOOLS_IMAGE} AS luau_tools
+WORKDIR /spellsource
+COPY vfx/validate-luau.cjs spellsource-authoring-sandbox/vfx/
+RUN node_modules/.bin/esbuild spellsource-authoring-sandbox/vfx/validate-luau.cjs \
+      --bundle --platform=node --format=cjs --external:sharp --outfile=/kit/validate-luau.cjs \
+    && mkdir /kit/node_modules \
+    && cp -a node_modules/sharp node_modules/@img node_modules/detect-libc node_modules/semver /kit/node_modules/ \
+    && cp spellsource-web/skills/spellsource-art/references/*.luau \
+          spellsource-web/skills/spellsource-art/assets/status_enchanted_aura.aseprite /kit/
 
 FROM node:26-bookworm AS besprited_mcp
 WORKDIR /opt/besprited/mcp
@@ -85,6 +97,9 @@ RUN (if id -u 1000 >/dev/null 2>&1; then \
 
 COPY besprited/sandbox-besprited-mcp.mjs /usr/local/bin/sandbox-besprited-mcp
 COPY besprited/sandbox-besprited-ws-tunnel.py /usr/local/bin/sandbox-besprited-ws-tunnel
+COPY --from=luau_tools /usr/local/bin/ss_luau_cli /usr/local/bin/ss_luau_cli
+COPY --from=luau_tools /kit/ /opt/spellsource-vfx/
+COPY vfx/study.py vfx/pulse-client.conf /opt/spellsource-vfx/
 COPY vfx/spellsource-vfx /usr/local/bin/spellsource-vfx
 RUN chmod 0755 /usr/local/bin/sandbox-besprited-mcp /usr/local/bin/sandbox-besprited-ws-tunnel /usr/local/bin/spellsource-vfx \
     && chown -R 1000:1000 /opt/spellsource-unity-renderer

@@ -531,6 +531,9 @@ const effectClip = z.object({
   frameCount: z.number().int().min(1).max(256).optional(),
 });
 
+const buildSpellVfxDescription =
+  "Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python and spellsource-vfx init, then pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
+
 export const buildSpellVfxInputSchema = z.object({
   clips: z.array(effectClip).min(1).max(5).optional()
     .describe("Use one source per role. For fragment, combat_fragments has sun_chip, frost_spall, mint_cross and ink_petal tags. Omitted phases use the matching pixel-art defaults."),
@@ -552,6 +555,11 @@ export const buildSpellVfxInputSchema = z.object({
     .record(z.string(), z.unknown())
     .optional()
     .describe("Optional full ParticleHierarchySpec v1.0 JSON override"),
+  hierarchyPath: z.string().regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]{0,180}\.json$/)
+    .refine(value => !value.includes("..") && !value.includes("//"), "Use a workspace artifact path.")
+    .optional().describe("Load an entire ParticleHierarchySpec from your sandbox artifact, including edited cels and Luau source."),
+  hierarchySha256: z.string().regex(/^[a-f0-9]{64}$/).optional()
+    .describe("Digest from study.py or the preview. Reject a changed hierarchyPath before rendering or saving."),
   hierarchyPatches: z
     .array(
       z.object({
@@ -755,8 +763,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   },
   {
     name: "build_spell_vfx",
-    description:
-      "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet, per-role Aseprite tags, transparent PNG grids, or sandboxed Luau choreography & procedural 50-PPU sprite scripts (luauScript). Start with validateOnly for Luau probe coverage, then previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
+    description: buildSpellVfxDescription,
     zodSchema: buildSpellVfxInputSchema,
     jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
   },
@@ -4195,6 +4202,8 @@ export class SpellsourceToolCore {
       durationSeconds = effectCategory === "PROJECTILE" ? 1 : 0.8,
       colorStopsHex,
       hierarchySpecOverride,
+      hierarchyPath,
+      hierarchySha256,
       hierarchyPatches,
       luauScript,
       luauPreset,
@@ -4207,15 +4216,16 @@ export class SpellsourceToolCore {
     const state = await this.ctx.getHeadState();
     const entry = state.cardsMap?.[cardKey];
     if (!entry) throw new Error(`Unknown project card: ${cardKey}`);
+    if (hierarchySha256 && !hierarchyPath) throw new Error("hierarchySha256 requires hierarchyPath.");
     if (statusCompanion) {
-      if (!validateOnly || luauScript || luauPreset) throw new Error("Check statusCompanion separately with validateOnly: true.");
+      if (!validateOnly || luauScript || luauPreset || hierarchyPath) throw new Error("Check statusCompanion separately with validateOnly: true.");
       const { validation } = await compileStatusCompanion(statusCompanion);
       return {
         summaryText: `Checked status drawing without saving. ${summarizeLuauValidation(validation)}.`,
         structured: { kind: "data-vfxValidation", cardKey, luauValidation: validation },
       };
     }
-    if ([referenceSheet, animationCardKey, clips, hierarchySpecOverride].filter(Boolean).length > 1) {
+    if ([referenceSheet, animationCardKey, clips, hierarchySpecOverride, hierarchyPath].filter(Boolean).length > 1) {
       throw new Error("Choose one animation source, a list of clips, or a complete hierarchy.");
     }
     const sprites = [];
@@ -4260,7 +4270,22 @@ export class SpellsourceToolCore {
     }
 
     let particleHierarchySpec: ParticleHierarchySpec;
-    if (hierarchySpecOverride) {
+    let artifact;
+    if (hierarchyPath) {
+      const file = await readWorkspaceArtBytes(this.ctx, hierarchyPath);
+      if (!file) throw new Error("VFX artifact unavailable. Check the workspace path.");
+      const digest = createHash("sha256").update(file.bytes).digest("hex");
+      if (hierarchySha256 && digest !== hierarchySha256) {
+        throw new Error("The VFX artifact changed. Rebuild and preview the updated effect before attaching it.");
+      }
+      artifact = { hierarchyPath, hierarchySha256: digest };
+      const raw = JSON.parse(file.bytes.toString("utf8"));
+      if (raw?.schemaVersion !== "1.0" || !raw.root?.name || !Array.isArray(raw.inlineTextures)
+          || raw.effectCategory !== (effectCategory === "BUFF_AURA" ? "OngoingStatus" : "SpellVfx")) {
+        throw new Error("Expected a ParticleHierarchySpec 1.0 artifact matching effectCategory. Use BUFF_AURA for OngoingStatus.");
+      }
+      particleHierarchySpec = raw;
+    } else if (hierarchySpecOverride) {
       particleHierarchySpec = JSON.parse(JSON.stringify(hierarchySpecOverride)) as unknown as ParticleHierarchySpec;
     } else {
       const vfxOut = await this.ctx.sandboxClient.callInPodArtMcpTool<{
@@ -4331,7 +4356,7 @@ export class SpellsourceToolCore {
       if (!luauValidation) throw new Error("Supply luauScript to check a VFX program.");
       return {
         summaryText: `Validated Luau without rendering or saving. ${summarizeLuauValidation(luauValidation)}.`,
-        structured: { kind: "data-vfxValidation", cardKey, luauValidation, ...(preset ? { luauScript: preset } : {}) },
+        structured: { kind: "data-vfxValidation", cardKey, luauValidation, ...artifact, ...(preset ? { luauScript: preset } : {}) },
       };
     }
 
@@ -4373,6 +4398,7 @@ export class SpellsourceToolCore {
         structured: {
           kind: "data-vfxPreview" as const,
           previewOnly: true,
+          ...artifact,
           cardKey,
           effectCategory,
           effectSource,
@@ -4401,12 +4427,13 @@ export class SpellsourceToolCore {
       const effectSource =
         "particle effect " + createHash("sha256").update(hierarchyJson).digest("hex").slice(0, 12);
       return {
-        summaryText:
-          confirmation.summaryText +
-          " To apply the preview after confirmation, pass this exact particleHierarchySpec as hierarchySpecOverride.",
+        summaryText: confirmation.summaryText + (artifact
+          ? " After confirmation reuse the same inputs including hierarchyPath and hierarchySha256."
+          : " To apply the preview after confirmation, pass this exact particleHierarchySpec as hierarchySpecOverride."),
         structured: {
           ...confirmation.structured,
           kind: "data-effectProposal",
+          ...artifact,
           cardKey,
           effectSource,
           previousHierarchy,
@@ -5260,8 +5287,30 @@ export class SpellsourceToolCore {
   }
 
   async runWorkspacePython(input: z.input<typeof workspacePythonInput>) {
-    const result = await this.ctx.sandboxClient.runWorkspacePython(input);
-    return {summaryText: result.exitCode === 0 ? "Workspace code completed." : "Workspace code failed.", structured: result};
+    const {code, inspectPng} = workspacePythonInput.parse(input);
+    const result = await this.ctx.sandboxClient.runWorkspacePython({code});
+    const media: SpellsourceMediaAttachment[] = [];
+    const warnings: string[] = [];
+    if (result.exitCode === 0 && !result.timedOut) {
+      for (const filename of inspectPng ?? []) {
+        try {
+          // Only resolve the signed-in user's artifact keys, never paths on the API host.
+          const file = await readWorkspaceArtBytes(this.ctx, filename);
+          if (!file || file.bytes.length > 2 * 1024 * 1024) throw new Error();
+          const meta = await sharp(file.bytes, {limitInputPixels: 4_194_304}).metadata();
+          if (meta.format !== "png") throw new Error();
+          media.push({kind: "pixel_art", label: filename, mimeType: "image/png",
+            base64Data: file.bytes.toString("base64"), width: meta.width, height: meta.height});
+        } catch {
+          warnings.push(`Could not inspect ${filename}. Check the path and PNG size, then retry with code set to 'pass'.`);
+        }
+      }
+    }
+    return {
+      summaryText: result.exitCode === 0 ? "Workspace code completed." : "Workspace code failed.",
+      structured: {...result, ...(media.length ? {inspected: media.map(m => m.label)} : {}), ...(warnings.length ? {warnings} : {})},
+      ...(media.length ? {media} : {}),
+    };
   }
 
   async searchWorkshop(raw: z.input<typeof searchWorkshopArtifactsInputSchema>) {
@@ -5592,8 +5641,7 @@ export class SpellsourceToolCore {
       }),
       defineToolDescriptor({
         name: "build_spell_vfx",
-        description:
-          "Compose 50 PPU, 12 FPS cels and 60 FPS motion for projectile, impact and status VFX from a reference sheet or per-role Aseprite tags and transparent PNG grids. Start with validateOnly for Luau probe coverage, then previewOnly to review the Unity animation, filmstrip and critique on chosen actors. Set previewOnly to false to attach the hierarchy.",
+        description: buildSpellVfxDescription,
         zodSchema: buildSpellVfxInputSchema,
         jsonSchema: buildJsonSchema(buildSpellVfxInputSchema),
         execute: (input) => this.buildSpellVfx(input),
