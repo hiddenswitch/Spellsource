@@ -6,7 +6,7 @@ import {
   ApolloServerPluginLandingPageProductionDefault,
 } from "@apollo/server/plugin/landingPage/default";
 import express, { Application } from "express";
-import { createFullSchema } from "./schema/stitching";
+import { createLiveSchemaGateway } from "./schema/stitching";
 import { AuthRequest, matchesPgJwtSecret, verifyBearerToken } from "./auth";
 import { isMaintenanceMode, isProduction } from "./config";
 import { WebSocketServer } from "ws";
@@ -29,14 +29,40 @@ async function resolveVerifiedSubscriptionContext(
 }
 
 export const setupApolloServer = async (app: Application, httpServer: Server): Promise<ApolloServer> => {
-  const schema = await createFullSchema();
-
-  // Modern graphql-transport-ws protocol (graphql-ws library)
+  const liveGateway = createLiveSchemaGateway();
   const graphqlWsServer = new WebSocketServer({ noServer: true });
-  const serverCleanup = useServer(
+  const legacyWsServer = new WebSocketServer({ noServer: true });
+  let serverCleanup: { dispose: () => Promise<void> | void } | null = null;
+
+  const apolloServer = new ApolloServer({
+    gateway: liveGateway,
+    plugins: [
+      isProduction
+        ? ApolloServerPluginLandingPageProductionDefault()
+        : ApolloServerPluginLandingPageLocalDefault({ embed: true }),
+      ApolloServerPluginDrainHttpServer({ httpServer }),
+      {
+        async serverWillStart() {
+          return {
+            async drainServer() {
+              const reason = isMaintenanceMode ? "maintenance" : "service restart";
+              for (const server of [graphqlWsServer, legacyWsServer]) {
+                for (const client of server.clients) client.close(1012, reason);
+              }
+              await serverCleanup?.dispose();
+            },
+          };
+        },
+      },
+    ],
+  });
+
+  await apolloServer.start();
+
+  // Modern graphql-transport-ws protocol (graphql-ws library) — reads live hot-reloaded schema
+  serverCleanup = useServer(
     {
-      schema,
-      keepAlive: 15_000,
+      schema: () => liveGateway.getCurrentSchema(),
       onConnect: async (ctx) => {
         const token = subscriptionToken(ctx.connectionParams, ctx.extra.request.url);
         if (token) {
@@ -44,9 +70,8 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
         }
         return true;
       },
-      onSubscribe: (_ctx, _id, payload) => {
+      onSubscribe: () => {
         if (!isProduction) return;
-        // Let graphql-ws run standard parse/validate, plus block production introspection over WS.
         return undefined;
       },
       validate: (targetSchema, documentAST, rules) =>
@@ -67,10 +92,9 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
   );
 
   // Legacy graphql-ws subprotocol (subscriptions-transport-ws library) — for Strawberry Shake clients
-  const legacyWsServer = new WebSocketServer({ noServer: true });
   SubscriptionServer.create(
     {
-      schema,
+      schema: liveGateway.getCurrentSchema(),
       execute: execute as any,
       subscribe: subscribe as any,
       validationRules: isProduction ? [NoSchemaIntrospectionCustomRule] : [],
@@ -81,7 +105,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
         return resolveVerifiedSubscriptionContext(token);
       },
       onOperation: (_msg: any, params: any) => {
-        return params;
+        return { ...params, schema: liveGateway.getCurrentSchema() };
       },
       onDisconnect: () => {
         console.log("[legacy-ws] client disconnected");
@@ -112,31 +136,6 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
       wss.emit("connection", ws, req);
     });
   });
-
-  const apolloServer = new ApolloServer({
-    schema,
-    plugins: [
-      isProduction
-        ? ApolloServerPluginLandingPageProductionDefault()
-        : ApolloServerPluginLandingPageLocalDefault({ embed: true }),
-      ApolloServerPluginDrainHttpServer({ httpServer }),
-      {
-        async serverWillStart() {
-          return {
-            async drainServer() {
-              const reason = isMaintenanceMode ? "maintenance" : "service restart";
-              for (const server of [graphqlWsServer, legacyWsServer]) {
-                for (const client of server.clients) client.close(1012, reason);
-              }
-              await serverCleanup.dispose();
-            },
-          };
-        },
-      },
-    ],
-  });
-
-  await apolloServer.start();
 
   app.use(
     "/graphql",

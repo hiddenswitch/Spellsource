@@ -5,7 +5,10 @@ import {
 } from "../config";
 import { createRemoteSubschema } from "./remote-subschema";
 
-export const createAuthoringAgentSchema = async () => {
+export const createAuthoringAgentSchema = async (options?: {
+  retryAttempts?: number;
+  retryDelayMs?: number;
+}) => {
   if (!authoringAgentGraphqlUrl) {
     return null;
   }
@@ -14,11 +17,11 @@ export const createAuthoringAgentSchema = async () => {
       name: "Spellsource authoring agent",
       httpEndpoint: authoringAgentGraphqlUrl,
       wsEndpoint: authoringAgentWsUrl,
-      retryAttempts: authoringAgentRequired ? 30 : 3,
-      retryDelayMs: 2000,
+      retryAttempts: options?.retryAttempts ?? (authoringAgentRequired ? 30 : 3),
+      retryDelayMs: options?.retryDelayMs ?? 2000,
     });
   } catch (error) {
-    if (authoringAgentRequired) {
+    if (authoringAgentRequired && !options) {
       throw error;
     }
     console.warn(

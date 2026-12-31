@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { ApolloServer } from "@apollo/server";
+import { makeExecutableSchema } from "@graphql-tools/schema";
 import { buildSchema, execute, graphql, parse, subscribe } from "graphql";
 import { useServer } from "graphql-ws/use/ws";
 import { WebSocketServer } from "ws";
 import { createRemoteSubschema } from "../src/schema/remote-subschema";
+import { createLiveSchemaGateway } from "../src/schema/stitching";
 
 test("createRemoteSubschema stitches remote HTTP queries & graphql-ws subscriptions with Bearer auth", async () => {
   const remoteSchema = buildSchema(`
@@ -105,5 +108,73 @@ test("createRemoteSubschema stitches remote HTTP queries & graphql-ws subscripti
   } finally {
     await wsCleanup.dispose();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("createLiveSchemaGateway hot-reloads new authoring-agent fields in ApolloServer without restarting", async () => {
+  const baseSpellsourceSchema = makeExecutableSchema({
+    typeDefs: `type Query { backendVersion: String! }`,
+    resolvers: { Query: { backendVersion: () => "0.10.55" } },
+  });
+
+  let version: 1 | 2 = 1;
+  const v1Authoring = makeExecutableSchema({
+    typeDefs: `type Query { authoringAgentStatus: String! }`,
+    resolvers: { Query: { authoringAgentStatus: () => "v1" } },
+  });
+  const v2Authoring = makeExecutableSchema({
+    typeDefs: `
+      type Query {
+        authoringAgentStatus: String!
+        authoringConversations: [String!]!
+      }
+    `,
+    resolvers: {
+      Query: {
+        authoringAgentStatus: () => "v2",
+        authoringConversations: () => ["thread-1", "thread-2"],
+      },
+    },
+  });
+
+  const liveGateway = createLiveSchemaGateway({
+    pollIntervalMs: 40,
+    loadBaseSchemas: async () => ({ spellsource: baseSpellsourceSchema }),
+    loadAuthoringSchema: async () => (version === 1 ? v1Authoring : v2Authoring),
+  });
+
+  const apolloServer = new ApolloServer({ gateway: liveGateway });
+  await apolloServer.start();
+  try {
+    // Initially v1: authoringConversations does not exist yet
+    const before = await apolloServer.executeOperation({
+      query: "{ authoringConversations }",
+    });
+    assert.equal(before.body.kind, "single");
+    if (before.body.kind === "single") {
+      assert.ok(
+        before.body.singleResult.errors?.[0]?.message.includes("authoringConversations")
+      );
+    }
+
+    // Upgrade remote authoring-agent to v2 -> liveGateway polls and hot-swaps ApolloServer in place!
+    version = 2;
+    await new Promise((r) => setTimeout(r, 140));
+
+    const after = await apolloServer.executeOperation({
+      query: "{ backendVersion authoringAgentStatus authoringConversations }",
+    });
+    assert.equal(after.body.kind, "single");
+    if (after.body.kind === "single") {
+      assert.equal(after.body.singleResult.errors, undefined);
+      assert.deepEqual({ ...after.body.singleResult.data }, {
+        backendVersion: "0.10.55",
+        authoringAgentStatus: "v2",
+        authoringConversations: ["thread-1", "thread-2"],
+      });
+    }
+    assert.ok(liveGateway.getCurrentSchema().getQueryType()?.getFields().authoringConversations);
+  } finally {
+    await apolloServer.stop();
   }
 });
