@@ -24,7 +24,8 @@ afterEach(async () => {await run.finish();});
 it("orders by delivery boundary, deduplicates retries, and seals when drained", async () => {
   for (const entry of [item("1","queue"), item("2"), item("3"), item("4","queue")]) await queue.add(messageId, entry);
   const reloaded = new ChatQueue(run.options.threadId, "designer");
-  expect(await new ChatQueue(run.options.threadId, "other").list()).toEqual([]);
+  expect((await new ChatQueue(run.options.threadId, "other").list()).map(entry => entry.id)).toEqual(["1","2","3","4"]);
+  expect(await new ChatQueue(run.options.threadId + "-isolated", "other").list()).toEqual([]);
   expect((await reloaded.takeSteers(messageId)).map(entry => entry.id)).toEqual(["2","3"]);
   await queue.add(messageId, item("2"));
   expect((await queue.nextTurn(messageId))?.id).toBe("1");

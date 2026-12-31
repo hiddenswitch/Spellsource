@@ -117,7 +117,15 @@ describe("Canonical server config & AuthoringModelRegistry regression suite", ()
     ).toEqual({
       userSub: "attacker",
       accessToken: "",
+      username: "attacker",
+      isGuest: false,
     });
+
+    const prodCfg = getServerConfig({
+      NODE_ENV: "production",
+      AUTHORING_ALLOW_INSECURE_DEV_AUTH: "true",
+    });
+    expect(prodCfg.auth.allowInsecureDevAuth).toBe(false);
   });
 
   test("userUploadStore requires AUTHORING_FILES_ENDPOINT and never falls back to non-STS S3_ENDPOINT_URL", () => {

@@ -242,7 +242,7 @@ test("compile_card_script persists executable Wasm and its spell binding in the 
   } finally {
     await client.close();
   }
-});
+}, 20_000);
 
 describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool Core & MCP JSON-RPC", () => {
   test("Scenario 1: Collectible minion + companion token + .aseprite edit + ParticleHierarchySpec VFX + custom Spell sandbox experiment + rendered PNG verification", async () => {

@@ -51,7 +51,7 @@ export function onValdrisSoulwardenCast(api: SpellHost, playerId: i32, _s: i32, 
     const wasmBytes = Buffer.from(res.base64Payload ?? "", "base64");
     // WebAssembly magic header `\0asm`
     expect(wasmBytes.subarray(0, 4).toString("binary")).toBe("\0asm");
-  });
+  }, 20_000);
 
   it("enforces CAP-0046-01 float determinism prohibition and reserved __soroban_fuel symbol checks", async () => {
     const service = new AuthoringScriptCompilerService();

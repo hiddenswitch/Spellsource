@@ -81,24 +81,30 @@ describe("OpenFGA v2 Permission Consolidation — Protecting Against 6-Model Dri
     expect(await fga.check({ user: bob, relation: "can_spectate", object: match })).toBe(false);
   });
 
-  test("Retiring is_shared boolean: project public tuple governs can_view & can_fork without drift", async () => {
+  test("Retiring is_shared boolean: revocable invite:<uuid>#redeemed_viewer tuple governs can_view & can_fork without drift", async () => {
     const fga = new InMemoryOpenFgaClient();
     const alice = fgaUser("owner-a");
-    const guest = fgaUser("guest-99");
+    const guest = "guest:guest-99";
     const proj = fgaProject("proj-public");
+    const inviteObj = "invite:11111111-2222-3333-4444-555555555555";
+    const inviteViewers = `${inviteObj}#redeemed_viewer`;
 
     await fga.writeTuples([{ user: alice, relation: "owner", object: proj }]);
     expect(await fga.check({ user: guest, relation: "can_view", object: proj })).toBe(false);
     expect(await fga.check({ user: guest, relation: "can_fork", object: proj })).toBe(false);
 
-    // Public sharing replaces legacy is_shared=true
-    await fga.writeTuples([{ user: fgaUser("*"), relation: "viewer", object: proj }]);
+    // Revocable invite redemption replaces legacy unrevocable is_shared=true / user:*
+    await fga.writeTuples([
+      { user: inviteViewers, relation: "viewer", object: proj },
+      { user: guest, relation: "redeemed_viewer", object: inviteObj },
+    ]);
     expect(await fga.check({ user: guest, relation: "can_view", object: proj })).toBe(true);
     expect(await fga.check({ user: guest, relation: "can_fork", object: proj })).toBe(true);
     expect(await fga.check({ user: guest, relation: "can_edit", object: proj })).toBe(false);
 
-    // Revoking public tuple immediately revokes both view & fork
-    await fga.writeTuples([], [{ user: fgaUser("*"), relation: "viewer", object: proj }]);
+    // Revoking the invite tuple immediately revokes both view & fork for all redeemed guests
+    await fga.writeTuples([], [{ user: inviteViewers, relation: "viewer", object: proj }]);
+    expect(await fga.check({ user: guest, relation: "can_view", object: proj })).toBe(false);
     expect(await fga.check({ user: guest, relation: "can_fork", object: proj })).toBe(false);
   });
 

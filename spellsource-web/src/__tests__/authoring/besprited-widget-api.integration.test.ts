@@ -427,8 +427,9 @@ describe("/api/authoring/besprited-widget POST", () => {
     expect(rNoGrant.get().statusCode).toBe(404);
   });
 
-  test("user_save saves sandbox sprite, records version, stores private preview, and skips MCP save when readOnly", async () => {
-    mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, readOnly: true });
+  test("user_save saves sandbox sprite, records version, and stores private preview for writable grant", async () => {
+    mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, readOnly: false });
+    mockCallMcp.mockResolvedValueOnce({});
     mockReadSandboxAse.mockResolvedValueOnce(Buffer.from("ase-bytes"));
     mockRecordVersion.mockResolvedValueOnce({ versionId: "ase_v9" });
     mockStorePrivateArt.mockResolvedValueOnce({
@@ -445,7 +446,7 @@ describe("/api/authoring/besprited-widget POST", () => {
       r.res
     );
     expect(r.get().statusCode).toBe(200);
-    expect(mockCallMcp).not.toHaveBeenCalled();
+    expect(mockCallMcp).toHaveBeenCalled();
     expect(r.get().body).toEqual({
       ok: true,
       artifactTitle: "Human:ember_fox",
@@ -458,6 +459,37 @@ describe("/api/authoring/besprited-widget POST", () => {
       revision: 4,
       versionId: "ase_v9",
     });
+  });
+
+  test("denies POST user_save and publish_to_card with 403 when widget grant is readOnly", async () => {
+    mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, readOnly: true });
+    const rSave = makeRes();
+    await bespritedWidgetHandler(
+      makeReq({
+        method: "POST",
+        body: { session: VALID_SESSION, action: "user_save", revision: 4 },
+      }),
+      rSave.res
+    );
+    expect(rSave.get().statusCode).toBe(403);
+    expect(rSave.get().body).toEqual({
+      error: "Read-only Besprited sessions cannot save or assign artwork.",
+    });
+    expect(mockCallMcp).not.toHaveBeenCalled();
+    expect(mockRecordVersion).not.toHaveBeenCalled();
+    expect(mockStorePrivateArt).not.toHaveBeenCalled();
+
+    mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, readOnly: true });
+    const rPublish = makeRes();
+    await bespritedWidgetHandler(
+      makeReq({
+        method: "POST",
+        body: { session: VALID_SESSION, action: "publish_to_card" },
+      }),
+      rPublish.res
+    );
+    expect(rPublish.get().statusCode).toBe(403);
+    expect(commitPatchSpy).not.toHaveBeenCalled();
   });
 
   test("publish_to_card validates targetCardKey, project/card existence, and 409 revision conflict", async () => {

@@ -366,12 +366,13 @@ describe("/api/authoring/rogue-run integration", () => {
 });
 
 describe("/api/authoring/sandbox-test integration", () => {
-  test("enforces POST-only method validation and authentication", async () => {
+  test("enforces POST-only method validation, authentication, guest rejection, and fuzzGames cap", async () => {
     const rMethod = makeRes();
     await sandboxTestHandler({ method: "GET" } as NextApiRequest, rMethod.res);
     expect(rMethod.get().statusCode).toBe(405);
     expect(mockAuth).toHaveBeenCalledWith(expect.anything(), rMethod.res, {
       allowedMethods: ["POST"],
+      rejectGuest: true,
     });
     expect(getProjectSpy).not.toHaveBeenCalled();
 
