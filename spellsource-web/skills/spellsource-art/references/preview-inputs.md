@@ -14,7 +14,15 @@ Decide what the player does before animating the result. Read the card, includin
 
 Use a position that explains the action. A bounce needs room in the receiving hand, a burn from overflow needs a full hand and a legible graveyard, and a deck effect needs cards to inspect. Each player accepts `deckCount`, `deckCardIds` (the owner's unordered contents, repeat IDs for copies), `knownDeckCardIds` (only copies the other side can prove are still present), `graveyardCount` and `graveyardCardIds` (public, oldest first). Counts include the named cards. Other slots are unknown. Supplying a hidden card in that seat's inventory does not reveal it to the other seat.
 
-For example, if a unit was visibly shuffled into an 18-card deck and there have been no draws, include its ID in both lists. An unseen draw can remove that guarantee. Keep only the minimum number of copies that must remain. Never claim a draw order. Use these fields only for synthetic demonstrations.
+For example, give the defender two copies of a unit, one just shuffled in publicly. Update the position before sending it to `build_spell_vfx`. Keep the same lists when switching POV.
+
+```python
+soldier = "minion_holdout_soldier"
+study["player1"].update(deckCount=18, deckCardIds=[soldier, soldier],
+                        knownDeckCardIds=[soldier])
+```
+
+With Auto-play off, click the defender's deck. From Opponent, its owner sees two copies and ×16 unknown. From Friend, the attacker sees one copy and ×17 unknown. After an unseen draw, even the publicly shuffled copy could be gone. Keep only the minimum count that must remain. Never claim a draw order. Use these fields only for synthetic demonstrations.
 
 Check the near and far hands on first load and again after reset. Check the leading edge of a cast against the hero, the landing against the recipient, and returned cards over the graveyard. Keep rear ground shadows separate from foreground cels and particles. Size contact to the recipient's visible silhouette.
 
