@@ -2511,6 +2511,60 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       detachShared();
     });
 
+    test("opening another reply waits for the starting seat and actors even when the hands match", async () => {
+      const bridge = new UnityBridgeController("board_preview");
+      const commands: string[] = [];
+      const attacker = {id:20, owner:0, hp:7, location:{zone:"BATTLEFIELD"}};
+      const target = {id:30, owner:1, hp:3, location:{zone:"BATTLEFIELD"}};
+      const message = {localPlayerId:0,gameState:{entities:[attacker,target]}};
+      const state = {
+        ok:true, currentRoute:12, hasGameController:true, localPlayerId:0, recordedCastPhase:"idle",
+        localPlayer:{handCount:0,battlefield:[{...attacker,hp:1}]},
+        opposingPlayer:{handCount:0,battlefield:[] as typeof target[]},
+      };
+      jest.spyOn(bridge, "inspectUnityGameState").mockImplementation(() => state as unknown as ReturnType<typeof inspectUnityGameState>);
+      const dispatch = jest.spyOn(bridge, "dispatchCommand");
+      global.fetch = jest.fn(async () => ({ok:true,json:async () => ({loaderUrl:"/unity.js",baseUrl:"/"})} as Response));
+      window.createUnityInstance = jest.fn(async () => ({
+        SendMessage: (_obj: string, _method: string, cmd: string) => {commands.push(JSON.parse(cmd).action);},
+        Quit: async () => undefined,
+      }));
+      const advance = (ms: number) => act(() => {jest.advanceTimersByTime(ms);});
+      jest.useFakeTimers();
+      const mount = mountElement(<BattlefieldAuthoring live={false} controller={bridge} serverGameMessage={message}
+        recordedCast={{sourceId:20,targetId:30,autoPlay:false}}/>);
+      try {
+        await flushMicrotasks(12);
+        advance(1750);
+        const load = {action:"load_visual_snapshot",serverGameMessage:message};
+        expect(dispatch.mock.calls.filter(([c]) => c.action === load.action)).toHaveLength(2);
+        expect(dispatch).toHaveBeenLastCalledWith(load);
+        state.opposingPlayer.battlefield = [target];
+        advance(750); // Actor still injured.
+        state.localPlayer.battlefield = [attacker];
+        state.localPlayerId = 1;
+        advance(750); // Wrong seat.
+        expect(commands).not.toContain("play_recorded_cast");
+        state.localPlayerId = 0;
+        advance(750);
+        expect(commands.filter(c => c === "play_recorded_cast")).toHaveLength(1);
+        state.recordedCastPhase = "missing_actor";
+        advance(750);
+        expect(dispatch).toHaveBeenLastCalledWith(load);
+        state.recordedCastPhase = "idle";
+        advance(750);
+        expect(commands.filter(c => c === "play_recorded_cast")).toHaveLength(2);
+        const count = dispatch.mock.calls.length;
+        state.recordedCastPhase = "attack";
+        state.opposingPlayer.battlefield = [];
+        advance(5000);
+        expect(dispatch.mock.calls).toHaveLength(count);
+      } finally {
+        mount.unmount();
+        jest.useRealTimers();
+      }
+    });
+
     test("single configurable SpellsourceWebGLCanvas powers fullscreen mode and thin CardAuthoring, BattlefieldAuthoring, and VfxAuthoring wrappers", async () => {
       const cardBridge = new UnityBridgeController("card_preview");
       const cardRef = createRef<SpellsourceWebGLCanvasHandle>();

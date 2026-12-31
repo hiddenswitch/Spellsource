@@ -1289,11 +1289,24 @@ export interface BattlefieldAuthoringProps {
 /**
  * Simple, non-configured board/match wrapper around `<SpellsourceWebGLCanvas />`.
  */
-function snapshotHandCount(message: Record<string, unknown>): number | undefined {
-  const state = message.gameState as {entities?: Array<{owner?: number; location?: {zone?: string; player?: number}}>} | undefined;
-  if (!Array.isArray(state?.entities)) return undefined;
-  return state.entities.filter(e => e.location?.zone === "HAND" &&
-    (e.owner ?? e.location.player) === (message.localPlayerId ?? 0)).length;
+function snapshotOpening(message: Record<string, unknown>) {
+  type Actor = {id: number; owner?: number; hp?: number; location?: {zone?: string; player?: number}};
+  const entities = (message.gameState as {entities?: Actor[]} | undefined)?.entities;
+  if (!Array.isArray(entities)) return undefined;
+  const viewer = message.localPlayerId ?? 0;
+  const handCount = entities.filter(e => e.location?.zone === "HAND" &&
+    (e.owner ?? e.location.player) === viewer).length;
+  // Consecutive replies can have identical hands and actor IDs. A late
+  // combat update from the previous reply can still damage or remove a unit.
+  const units = entities.filter(e => e.location?.zone === "BATTLEFIELD");
+  function matches(state: UnityInternalGameState) {
+    if (state.localPlayerId !== viewer) return false;
+    const board = [...state.localPlayer.battlefield, ...state.opposingPlayer.battlefield];
+    return units.length === board.length && units.every(unit => board.some(current =>
+      current.id === unit.id && current.owner === (unit.owner ?? unit.location?.player ?? 0) &&
+      (unit.hp == null || current.hp === unit.hp)));
+  }
+  return {handCount, matches};
 }
 
 function snapshotHandMounted(bridge: UnityBridgeController, expectedCount: number, canvas: HTMLCanvasElement | null) {
@@ -1537,7 +1550,8 @@ export const BattlefieldAuthoring = forwardRef<
     const battlefieldRoute = 12; // GameUIRoutes.battlefield
     // The first native report may still describe the menu, the previous POV
     // or an empty tray. Only an empty *fixture* can skip the hand check.
-    const expected = snapshotHandCount(serverGameMessage);
+    const opening = snapshotOpening(serverGameMessage);
+    let starting = false;
     let lastRefresh = Date.now();
     let stableSince = 0;
     let attempts = 0;
@@ -1554,12 +1568,24 @@ export const BattlefieldAuthoring = forwardRef<
       // snapshot. Replay the local fixture while the recorded cast is pending.
       const onBoard = state.currentRoute === battlefieldRoute;
       if (!onBoard && !recordedCast) return;
-      const count = expected ?? state.localPlayer.handCount;
-      if (onBoard && state.localPlayer.handCount === count && snapshotHandMounted(bridge, count, playerCanvas.current)) {
+      // A view may still be leaving its pool when the first input runs.
+      // Only retry a rejected start. Never rewind a turn that actually began.
+      if (starting && state.recordedCastPhase !== "missing_actor") {
+        if (state.recordedInput !== "preparing" && state.recordedCastPhase !== "idle")
+          window.clearInterval(timer);
+        return;
+      }
+      const count = opening?.handCount ?? state.localPlayer.handCount;
+      const fresh = !recordedCast || ((!state.recordedCastPhase || state.recordedCastPhase === "idle") &&
+        (!opening || opening.matches(state)));
+      if (onBoard && fresh && state.localPlayer.handCount === count && snapshotHandMounted(bridge, count, playerCanvas.current)) {
         stableSince ||= Date.now();
         if (Date.now() - stableSince > (recordedCast?.autoPlay === false ? 350 : 2200)) {
-          window.clearInterval(timer);
-          if (recordedCast) bridge.dispatchCommand({action: "play_recorded_cast", ...recordedCast});
+          if (!recordedCast) window.clearInterval(timer);
+          else {
+            starting = true;
+            bridge.dispatchCommand({action: "play_recorded_cast", ...recordedCast});
+          }
         }
         return;
       }
@@ -1568,6 +1594,7 @@ export const BattlefieldAuthoring = forwardRef<
       if (Date.now() - lastRefresh < 1500) return;
       lastRefresh = Date.now();
       attempts++;
+      starting = false;
       bridge.dispatchCommand({action: "load_visual_snapshot", serverGameMessage});
     }, 250);
     return () => window.clearInterval(timer);
