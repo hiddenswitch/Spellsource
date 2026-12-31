@@ -605,8 +605,20 @@ export const SpellsourceWebGLCanvas = forwardRef<
   const replayMatchRef = useRef(onReplayMatch);
   replayMatchRef.current = onReplayMatch;
   const lastHandledReplayEventRef = useRef<object | null>(null);
+  // MatchReply can reuse a running player for a local replay. A pending
+  // socket retry from the previous seat must never cover or resume over it.
+  const recoveryEnabled = useRef(resolvedShowRecovery);
+  recoveryEnabled.current = resolvedShowRecovery;
+  useEffect(() => {
+    if (resolvedShowRecovery) return;
+    recoveryReason.current = undefined;
+    resumeRequested.current = undefined;
+    setResumePhase("idle");
+    setCanReconnect(false);
+    setSessionStatus(undefined);
+  }, [resolvedShowRecovery]);
   const resumeWhenOnline = useCallback(async () => {
-    if (resumeRequested.current || !resumeMatchRef.current || !navigator.onLine || document.hidden) return;
+    if (!recoveryEnabled.current || resumeRequested.current || !resumeMatchRef.current || !navigator.onLine || document.hidden) return;
     const attempt = Symbol();
     resumeRequested.current = attempt;
     setResumePhase("request");
@@ -754,7 +766,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
 
     const onSession = (event: Event) => {
       const state = (event as CustomEvent<{ phase: string; message?: string; canvas?: HTMLCanvasElement }>).detail;
-      if (!state || (state.canvas && state.canvas !== canvas)) return;
+      if (!recoveryEnabled.current || !state || (state.canvas && state.canvas !== canvas)) return;
       const settled = ["live", "idle", "ended", "authenticationRequired"].includes(state.phase);
       if (settled) {
         recoveryReason.current = undefined;
@@ -1574,7 +1586,7 @@ export const BattlefieldAuthoring = forwardRef<
       initialMode={isLive ? "live_match" : "board_preview"}
       motionPreview={Boolean(recordedCast)}
       showDefaultLoadingOverlay
-      showSessionRecoveryOverlay
+      showSessionRecoveryOverlay={isLive}
       onResumeMatch={onResumeMatch}
       onReplayMatch={onReplayMatch}
       containerStyle={{ height: height ?? "auto", minHeight: 0, aspectRatio: height ? undefined : "var(--battlefield-aspect, 16 / 9)" }}

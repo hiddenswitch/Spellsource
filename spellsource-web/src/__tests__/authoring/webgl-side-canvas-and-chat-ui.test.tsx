@@ -2546,23 +2546,23 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       boardMount.unmount();
 
       const previousFetch = global.fetch;
-      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ loaderUrl: "/unity.js", baseUrl: "/" }) })) as any;
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ loaderUrl: "/unity.js", baseUrl: "/" }) } as Response));
       const sent: string[] = [];
-      const commands: any[] = [];
+      const commands: Array<{action: string; sessionId?: string}> = [];
       window.createUnityInstance = jest.fn(async () => ({
         SendMessage: (_obj: string, _method: string, command: string) => {commands.push(JSON.parse(command)); sent.push(JSON.parse(command).action);},
         Quit: async () => undefined,
       }));
       const liveBridge = new UnityBridgeController("live_match");
       const state = { ok: true, authenticated: false, isClientReady: false };
-      jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as any);
-      jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as any);
+      jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as ReturnType<typeof inspectUnityGameState>);
+      jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as ReturnType<typeof inspectUnitySessionAuth>);
       const resume = jest.fn(async () => {});
       const liveSeat = (hash: string, preview = false) => (
         <BattlefieldAuthoring
           matchId="match-1" onResumeMatch={resume}
           reviewSprites={preview ? [{cardKey:"draft",hash:"c".repeat(64),base64ArtPng:"png"}] : undefined}
-          liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION"}}} as any}
+          liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION"}}} as CardsMap}
           controller={liveBridge}
           playerKey="pk-wrap"
           playerSecret="ps-wrap"
@@ -2595,7 +2595,7 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       state.isClientReady = true;
       Object.assign(state, {sessionPhase:"Live", totalEntityCount:12});
       await new Promise(resolve => setTimeout(resolve, 1200));
-      expect(commands.find(c => c.action === "connect_authoring_match").sessionId).toBe("match-1");
+      expect(commands.find(c => c.action === "connect_authoring_match")?.sessionId).toBe("match-1");
       const update = (hash: string) => ({action:"update_match_art", sessionId:"match-1",
         cards:[{cardId:"unit",spriteNamed:"/art/"+hash.repeat(64)+".png",
           particleHierarchyJson:null, statusVisualJson:null, vfxProgramJson:null}]});
@@ -2621,6 +2621,23 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       expect(retry!.disabled).toBe(true);
       act(() => window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"live"}})) && undefined);
       expect(liveMount.container.textContent).not.toContain("Reconnecting");
+      // Replies share a player. Simulate both an in-flight retry and a late
+      // disconnect from its former seat while a recorded action is on screen.
+      const disconnect = () => act(() => {
+        window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"reconnecting"}}));
+      });
+      disconnect();
+      expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeTruthy();
+      act(() => liveMount.render(<BattlefieldAuthoring
+        controller={liveBridge} live={false} recordedCast={{sourceId:20,targetId:30}}
+        serverGameMessage={{localPlayerId:0,gameState:{turnNumber:2,entities:[]}}}
+      />));
+      disconnect();
+      expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeNull();
+      act(() => liveMount.render(liveSeat("b".repeat(64))));
+      expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeNull();
+      disconnect();
+      expect(liveMount.container.textContent).toContain("Reconnect to match");
       liveMount.unmount();
       global.fetch = previousFetch;
       window.createUnityInstance = undefined;
