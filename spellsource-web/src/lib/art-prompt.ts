@@ -1,5 +1,5 @@
 import workflow from "./krea2-workflow.json";
-import type { ComfyGraph } from "./comfy-graph";
+import { loraPixelScale, type ComfyGraph } from "./comfy-graph";
 import type { PromptNode } from "../__generated__/comfyclient";
 
 export interface MutationGenerateArtArgs {
@@ -11,6 +11,8 @@ export interface MutationGenerateArtArgs {
   height?: number;
   /** Maximum painted span in a fixed 8px VFX cell. Opts into the particle workflow. */
   particleSize?: number;
+  /** Optional Krea 2 LoRA checkpoint filename override (e.g. a specific global_step). */
+  loraName?: string;
 }
 
 export function resolveArtSeed(value: string | number) {
@@ -71,7 +73,7 @@ export function particleMatte(prompt: string, hex?: string) {
 // doesn't have enough repeating edges to infer its pitch from the VAE output.
 export function configureParticleGraph(graph: ComfyGraph, args: {
   particleSize: number; width?: number; height?: number; backgroundSource?: string;
-  projection?: string; backgroundHex?: string; batchSize?: number;
+  projection?: string; backgroundHex?: string; batchSize?: number; loraName?: string;
 }, prompt: string, guided: boolean) {
   if (!Number.isInteger(args.particleSize) || args.particleSize < 1 || args.particleSize > particleCell ||
       (args.width ?? particleCanvas) !== particleCanvas || (args.height ?? particleCanvas) !== particleCanvas ||
@@ -79,7 +81,7 @@ export function configureParticleGraph(graph: ComfyGraph, args: {
     throw new ParticleInputError("Use particleSize 1–8 on a 128x128 canvas with a keyed border and orthogonal projection.");
   }
   const matte = particleMatte(prompt, args.backgroundHex);
-  graph.adapter.inputs.lora_name = particleLora;
+  graph.adapter.inputs.lora_name = args.loraName ?? particleLora;
   graph.positive = {class_type: "CLIPTextEncode", inputs: {clip: ["clip", 0], text: matte.text}};
   Object.assign(graph.native.inputs, {grid_method: "nominal0", scale: 8, background_hex: matte.hex,
     background_source: "border", projection: "orthogonal", reject_degenerate: false});
@@ -109,6 +111,14 @@ export function getPrompt(args: MutationGenerateArtArgs & {
     return graph;
   }
   const backgroundSource = args.backgroundSource ?? "border";
+  if (args.loraName) {
+    graph.adapter.inputs.lora_name = args.loraName;
+    const scale = loraPixelScale(args.loraName);
+    if (scale) {
+      graph.native.inputs.scale = scale;
+      graph.native.inputs.upscale_factor = scale;
+    }
+  }
   const brief = args.positiveText.trim();
   const matte = backgroundSource === "border" ? withSpriteMatte(brief) : {text: brief, hex: undefined};
   const activeReferences = references.slice(0, 3);

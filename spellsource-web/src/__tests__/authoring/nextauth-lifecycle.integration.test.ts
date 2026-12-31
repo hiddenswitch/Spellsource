@@ -451,6 +451,24 @@ describe("NextAuth Lifecycle, Cookie Hygiene & Keycloak Guest/OIDC Transitions",
     expect(refreshedOidcJwt.error).toBeUndefined();
     expect(refreshedOidcJwt.refreshToken).toBe("rotated-refresh-1");
     expect((refreshedOidcJwt.accessTokenExpires ?? 0) - Date.now()).toBeGreaterThan(500_000);
+
+    // 5. When RefreshAccessTokenError is present, session callback omits the dead accessToken so client never sends it
+    const sessionCb = opts.callbacks!.session!;
+    const erroredSession = (await sessionCb({
+      session: { expires: "2099-01-01T00:00:00.000Z" },
+      token: poisonedExpiredToken,
+    } as never)) as {
+      token?: {
+        sub?: string;
+        error?: string;
+        accessToken?: string;
+        accessTokenExpires?: number;
+      };
+    };
+    expect(erroredSession.token?.sub).toBe("stale-user");
+    expect(erroredSession.token?.error).toBe("RefreshAccessTokenError");
+    expect(erroredSession.token?.accessToken).toBeUndefined();
+    expect(erroredSession.token?.accessTokenExpires).toBeUndefined();
   });
 
   it("ensureKeycloakGuestNextAuthSession writes a cookie readable by getSessionDirect even when NODE_ENV=production over HTTP and preserves prior Set-Cookie headers", async () => {

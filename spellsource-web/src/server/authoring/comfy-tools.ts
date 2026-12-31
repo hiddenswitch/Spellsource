@@ -8,8 +8,13 @@ import {
   checkGraph,
   completeGraph,
   inputChoices,
+  installedLoraNames,
+  isIntermediateStepLora,
+  listKrea2Loras,
+  loraPixelScale,
   nodeAllowed,
   pixelReports,
+  resolveKrea2LoraChoice,
   SERVER_NODE,
   type ComfyCatalogue,
   type ComfyGraph,
@@ -71,20 +76,48 @@ type WorkflowName = keyof typeof WORKFLOWS;
 const workflowNames = Object.keys(WORKFLOWS) as [WorkflowName, ...WorkflowName[]];
 
 export const inspectComfyDescription =
-  "Look up what the image service can run: starter workflows, installed models, and ComfyUI nodes with their exact inputs and choices. Call with no arguments for the workflows and models, workflow for a complete graph to edit, query to search nodes, and nodes for full input details.";
+  "Look up what the image service can run: starter workflows, installed models, Krea 2 LoRA training runs and available training steps, and ComfyUI nodes with their exact inputs and choices. Call with no arguments for workflows, models and Krea 2 step summaries, loraRun to list exact Krea 2 training-step checkpoints, workflow for a complete graph to edit, query to search nodes, and nodes for full input details.";
 export const inspectComfyInputSchema = z.object({
   workflow: z.enum(workflowNames).optional().describe("Return this starter workflow."),
   query: z.string().trim().min(1).max(80).optional().describe("Words in a node's name, category or output type."),
   nodes: z.array(z.string().min(1).max(100)).max(12).optional().describe("Exact node names to describe."),
+  loraRun: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .optional()
+    .describe(
+      "List available Krea 2 LoRA training-step checkpoints ('all' for every Krea 2 run, or a run name/substring such as 'krea2-sprites-s8-vl-mix', 'krea2-sprites-s8-fit', or 'krea2-illustrations-s4-sota')."
+    ),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe("Force a fresh /object_info listing from ComfyUI to pick up newly exported training steps."),
 });
 
 export const runComfyDescription =
-  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. For distinctive 4–8 px VFX motifs prefer krea2-pixel-ref with particleSize and a small PNG guide in images.ref0. Hand-place 1–3 px accents and decay cels. Returns private particle cells, ink measurements and drafts. Activate spellsource-art first.";
+  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. Supports Krea 2 LoRA training-step selection via loraStep / loraRun (query available steps with inspect_comfy). For distinctive 4–8 px VFX motifs prefer krea2-pixel-ref with particleSize and a small PNG guide in images.ref0. Hand-place 1–3 px accents and decay cels. Returns private particle cells, ink measurements and drafts. Activate spellsource-art first.";
 export const runComfyInputSchema = z.object({
   preset: z.enum(workflowNames).optional().describe("Starter preset to run without supplying a full workflow graph (e.g. 'krea2-pixel', 'krea2-pixel-ref', 'ideogram-4.6', 'ideogram-4.6-edit', 'ideogram-4', 'flux3-pixel')."),
   prompt: z.string().trim().min(1).max(4000).optional().describe("Direct prompt text for preset mode: write per spellsource-art/references/caption-guide.md for sprites, or a bare minified JSON caption per spellsource-art/references/ideogram-4-prompting.md for ideogram-4.6 / ideogram-4.6-edit / ideogram-4."),
   brief: z.string().trim().min(1).max(400).optional().describe("Short label for what the picture shows (defaults to prompt or preset)."),
-  lora: z.string().trim().min(1).max(200).optional().describe("Optional LoRA filename override in preset mode (e.g. 'krea2-sprites-s8-vl-mix-latest.safetensors'). Call inspect_comfy() to list installed LoRAs."),
+  lora: z.string().trim().min(1).max(200).optional().describe("Optional LoRA filename override in preset mode (e.g. 'krea2-sprites-s8-vl-mix-latest.safetensors'). Call inspect_comfy() to list installed LoRAs and Krea 2 steps."),
+  loraRun: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .optional()
+    .describe(
+      "Optional Krea 2 LoRA training run family for preset mode (defaults to 'krea2-sprites-s8-vl-mix'; e.g. 'krea2-sprites-s8-fit', 'krea2-illustrations-s8-fit', 'krea2-illustrations-s4-sota')."
+    ),
+  loraStep: z
+    .union([z.number().int().min(1), z.enum(["latest", "final"])])
+    .optional()
+    .describe(
+      "Optional Krea 2 LoRA training step to sample in preset mode (an available integer global_step from inspect_comfy, 'latest', or 'final')."
+    ),
   batchSize: z.number().int().min(1).max(8).optional().describe("Number of variations to generate in preset mode (1-8, default 1)."),
   particleSize: z.number().int().min(1).max(particleCell).optional().describe("Maximum painted width and height in an 8×8 VFX cell. Selects the final Krea 2 LoRA and 128×128 canvas. For krea2-pixel-ref supply one 1× guide PNG from /workspace/artifacts in images.ref0. Both PNG dimensions including padding must fit particleSize. Try a 4×5 guide for a 6×6 chip. Text alone uses krea2-pixel. No card assignment."),
   width: z.number().int().min(64).max(2048).optional().describe("Krea canvas width in preset mode. Use 128 for particleSize, 192 for tokens/items, 352 for small minions, 544 for minions/heroes (default), 1024 for bosses."),
@@ -126,8 +159,21 @@ const MODEL_INPUTS = { diffusion_models: ["UNETLoader", "unet_name"], text_encod
   vae: ["VAELoader", "vae_name"], loras: ["LoraLoader", "lora_name"] } as const;
 
 function installedModels(catalogue: ComfyCatalogue) {
-  return Object.fromEntries(Object.entries(MODEL_INPUTS).map(([kind, [node, input]]) =>
-    [kind, inputChoices(catalogue[node]?.input?.required?.[input]) ?? []]));
+  return Object.fromEntries(
+    Object.entries(MODEL_INPUTS).map(([kind, [node, input]]) => {
+      const choices = inputChoices(catalogue[node]?.input?.required?.[input]) ?? [];
+      if (kind !== "loras") return [kind, choices];
+      // Keep top-level LoRAs (-latest, -final, standalone, and the promoted default s8-fit step)
+      // concise here while `krea2Loras` enumerates every run's training step integers cleanly.
+      const filtered = choices.filter(
+        (item) =>
+          typeof item !== "string" ||
+          item === "krea2-sprites-s8-fit-global_step35761.safetensors" ||
+          !isIntermediateStepLora(item)
+      );
+      return [kind, filtered];
+    })
+  );
 }
 
 function describeNode(name: string, info: ComfyNodeInfo) {
@@ -144,7 +190,7 @@ function describeNode(name: string, info: ComfyNodeInfo) {
 }
 
 export function inspectComfy(catalogue: ComfyCatalogue, raw: z.input<typeof inspectComfyInputSchema>) {
-  const { workflow, query, nodes } = inspectComfyInputSchema.parse(raw);
+  const { workflow, query, nodes, loraRun } = inspectComfyInputSchema.parse(raw);
   const usable = Object.entries(catalogue).filter(([name, info]) => nodeAllowed(name, info));
   const result: Record<string, unknown> = {};
   if (workflow) {
@@ -167,9 +213,16 @@ export function inspectComfy(catalogue: ComfyCatalogue, raw: z.input<typeof insp
       return info && nodeAllowed(name, info) ? describeNode(name, info) : { name, unavailable: true };
     });
   }
-  if (!workflow && !query && !nodes) {
+  if (loraRun) {
+    result.krea2Loras = listKrea2Loras(catalogue, {
+      run: loraRun,
+      includeCheckpoints: true,
+    });
+  }
+  if (!workflow && !query && !nodes && !loraRun) {
     result.workflows = workflowNames.map(name => ({ name, about: WORKFLOWS[name].about }));
     result.models = installedModels(catalogue);
+    result.krea2Loras = listKrea2Loras(catalogue);
     result.nodeCount = usable.length;
   }
   return result;
@@ -196,8 +249,24 @@ export interface ComfyPicture {
 
 function applyPresetOverrides(
   graph: ComfyGraph,
-  input: z.output<typeof runComfyInputSchema>
+  input: z.output<typeof runComfyInputSchema>,
+  catalogue: ComfyCatalogue
 ): ComfyGraph {
+  const isKreaPreset = input.preset === "krea2-pixel" || input.preset === "krea2-pixel-ref";
+  if ((input.loraStep !== undefined || input.loraRun !== undefined) && !isKreaPreset) {
+    throw new Error("Use loraStep and loraRun with a Krea 2 preset ('krea2-pixel' or 'krea2-pixel-ref').");
+  }
+  const resolvedKrea =
+    input.loraStep !== undefined || input.loraRun !== undefined
+      ? resolveKrea2LoraChoice(catalogue, {
+          lora: input.lora,
+          loraRun: input.loraRun,
+          loraStep: input.loraStep,
+          defaultRun: "krea2-sprites-s8-vl-mix",
+        })
+      : undefined;
+  const effectiveLora = resolvedKrea?.lora ?? input.lora;
+  const detectedScale = effectiveLora ? loraPixelScale(effectiveLora) : undefined;
   const seed = input.seed ?? Math.floor(Math.random() * 2_147_483_647);
   for (const node of Object.values(graph)) {
     const inputs = node.inputs;
@@ -215,12 +284,12 @@ function applyPresetOverrides(
       }
     }
     if (
-      input.lora &&
+      effectiveLora &&
       (node.class_type === "LoraLoader" || node.class_type === "LoraLoaderModelOnly") &&
       "lora_name" in inputs &&
       String(inputs.lora_name ?? "").indexOf("magic_prompt") === -1
     ) {
-      inputs.lora_name = input.lora;
+      inputs.lora_name = effectiveLora;
     }
     if (typeof inputs.seed === "number") inputs.seed = seed;
     if (typeof inputs.noise_seed === "number") inputs.noise_seed = seed;
@@ -228,6 +297,10 @@ function applyPresetOverrides(
     if (input.width && "width" in inputs) inputs.width = input.width;
     if (input.height && "height" in inputs) inputs.height = input.height;
     if (node.class_type === "PixelArtFixSprite") {
+      if (detectedScale && input.particleSize === undefined) {
+        inputs.scale = detectedScale;
+        if ("upscale_factor" in inputs) inputs.upscale_factor = detectedScale;
+      }
       if (input.backgroundSource) inputs.background_source = input.backgroundSource;
       if (input.backgroundHex) inputs.background_hex = input.backgroundHex;
       if (input.projection) inputs.projection = input.projection;
@@ -235,27 +308,51 @@ function applyPresetOverrides(
   }
   if (input.particleSize !== undefined) {
     const guided = input.preset === "krea2-pixel-ref";
-    if ((!guided && input.preset !== "krea2-pixel") || !input.prompt || input.cardKey ||
-        (input.lora && input.lora !== particleLora) || input.outputs) {
-      throw new Error("Use particleSize with a Krea 2 pixel preset and prompt. Omit cardKey, LoRA and output overrides.");
+    const installedSet = new Set(installedLoraNames(catalogue));
+    const allowedParticleLora =
+      !effectiveLora ||
+      effectiveLora === particleLora ||
+      (/^krea2[-_]/i.test(effectiveLora) &&
+        (loraPixelScale(effectiveLora) ?? 8) === 8 &&
+        installedSet.has(effectiveLora));
+    if (
+      (!guided && input.preset !== "krea2-pixel") ||
+      !input.prompt ||
+      input.cardKey ||
+      !allowedParticleLora ||
+      input.outputs
+    ) {
+      throw new Error(
+        "Use particleSize with a Krea 2 s8 pixel preset and prompt. Omit cardKey and output overrides."
+      );
     }
     if (Object.keys(input.images ?? {}).length !== Number(guided) || (guided && !input.images?.ref0)) {
       throw new Error("Use just images.ref0 for a particle guide with krea2-pixel-ref, or no images with krea2-pixel.");
     }
-    configureParticleGraph(graph, {...input, particleSize: input.particleSize}, input.prompt, guided);
+    configureParticleGraph(
+      graph,
+      { ...input, particleSize: input.particleSize, loraName: effectiveLora },
+      input.prompt,
+      guided
+    );
   }
   return graph;
 }
 
 export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalogue: ComfyCatalogue) {
   const input = runComfyInputSchema.parse(raw);
-  if (input.workflow && input.particleSize !== undefined) throw new Error("particleSize requires a Krea 2 preset.");
+  if (
+    input.workflow &&
+    (input.particleSize !== undefined || input.loraStep !== undefined || input.loraRun !== undefined)
+  ) {
+    throw new Error("particleSize, loraStep, and loraRun require a Krea 2 preset.");
+  }
   if (!input.workflow && !input.preset) {
     throw new Error("Provide either a starter preset or a custom workflow graph.");
   }
   const graph: ComfyGraph = input.workflow
     ? (input.workflow as ComfyGraph)
-    : applyPresetOverrides(starterWorkflow(input.preset!), input);
+    : applyPresetOverrides(starterWorkflow(input.preset!), input, catalogue);
   const outputs: ComfyOutput[] = input.outputs?.length
     ? input.outputs
     : input.preset

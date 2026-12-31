@@ -88,7 +88,8 @@ async function artRequest(path: string, options: ComfyRequestOptions, init: Requ
       injectActiveTraceHeaders(headers);
     }
     try {
-      const signal = AbortSignal.timeout(path === "/object_info" ? CATALOGUE_REQUEST_MS : REQUEST_MS);
+      const isCataloguePath = path === "/object_info" || path.startsWith("/object_info?");
+      const signal = AbortSignal.timeout(isCataloguePath ? CATALOGUE_REQUEST_MS : REQUEST_MS);
       const response = await fetch(getServerConfig().comfy.url + path, {
         ...init, headers, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
       });
@@ -292,30 +293,105 @@ export function withoutPngText(png: Buffer): Buffer {
   throw new Error("Missing PNG end");
 }
 
-let cached: { expires: number; catalogue: Promise<ComfyCatalogue> } | undefined;
+export interface ComfyCatalogueOptions extends ComfyRequestOptions {
+  /** Force a fresh `/object_info` read (e.g. when looking up a newly published LoRA checkpoint). */
+  forceRefresh?: boolean;
+}
 
-async function readCatalogue(options: ComfyRequestOptions, attempts = 3): Promise<ComfyCatalogue> {
+interface CatalogueCacheEntry {
+  expires: number;
+  value?: ComfyCatalogue;
+  inflight?: Promise<ComfyCatalogue>;
+}
+
+const catalogueCache = new Map<string, CatalogueCacheEntry>();
+
+export function resetComfyCatalogueCacheForTesting(): void {
+  catalogueCache.clear();
+}
+
+function isValidComfyCatalogue(payload: unknown): payload is ComfyCatalogue {
+  return Boolean(payload && typeof payload === "object" && !Array.isArray(payload));
+}
+
+async function readCatalogue(
+  options: ComfyRequestOptions,
+  attempts = 3,
+  path = "/object_info"
+): Promise<ComfyCatalogue> {
   try {
-    const response = await artRequest("/object_info", options);
+    const response = await artRequest(path, options);
     if (!response.ok) throw new Error(`ComfyUI node list returned ${response.status}`);
-    return await response.json();
+    const parsed: unknown = await response.json();
+    if (!isValidComfyCatalogue(parsed)) {
+      throw new Error("ComfyUI node list returned an invalid payload");
+    }
+    return parsed;
   } catch (error) {
     if (error instanceof ArtOffline || options.signal?.aborted || attempts <= 1) throw error;
-    return readCatalogue(options, attempts - 1);
+    return readCatalogue(options, attempts - 1, path);
   }
 }
 
-/** The nodes, inputs and model names the running ComfyUI accepts. An unreachable ComfyUI leaves the last list in use. */
-export function comfyCatalogue(options: ComfyRequestOptions = {}): Promise<ComfyCatalogue> {
-  if (options.accessToken || getServerConfig().comfy.authModeConfigured) return readCatalogue(options);
-  if (cached && cached.expires > Date.now()) return cached.catalogue;
-  const previous = cached?.catalogue;
-  const catalogue = readCatalogue(options).catch(error => {
-    cached = undefined;
-    if (!previous) throw error;
-    cached = { expires: 0, catalogue: previous };
-    return previous;
+/**
+ * The nodes, inputs and model names the running ComfyUI accepts.
+ * Cached across authenticated requests (while still enforcing caller token exchange in
+ * `exchange` mode), with single-flight coalescing and last-known-good fallback if ComfyUI
+ * is momentarily restarting or busy.
+ */
+export async function comfyCatalogue(
+  options: ComfyCatalogueOptions = {}
+): Promise<ComfyCatalogue> {
+  options.signal?.throwIfAborted();
+  const cfg = getServerConfig();
+  if (cfg.comfy.authMode === "exchange") {
+    await comfyHeaders(options.accessToken);
+  }
+  const cacheKey = `${cfg.comfy.url}|${cfg.comfy.authMode}`;
+  const existing = catalogueCache.get(cacheKey);
+  const now = Date.now();
+
+  if (!options.forceRefresh) {
+    if (existing?.value && existing.expires > now) {
+      return existing.value;
+    }
+    if (existing?.inflight) {
+      return existing.inflight;
+    }
+  }
+
+  const previous = existing?.value;
+  const path = options.forceRefresh ? "/object_info?refresh=1" : "/object_info";
+  const inflight = readCatalogue(options, 3, path).then(
+    (fresh) => {
+      catalogueCache.set(cacheKey, {
+        expires: Date.now() + CATALOGUE_MS,
+        value: fresh,
+      });
+      return fresh;
+    },
+    (error) => {
+      if (options.signal?.aborted) {
+        if (previous) {
+          catalogueCache.set(cacheKey, { expires: 0, value: previous });
+        } else {
+          catalogueCache.delete(cacheKey);
+        }
+        throw error;
+      }
+      if (!previous) {
+        catalogueCache.delete(cacheKey);
+        throw error;
+      }
+      catalogueCache.set(cacheKey, { expires: 0, value: previous });
+      return previous;
+    }
+  );
+
+  catalogueCache.set(cacheKey, {
+    expires: existing?.expires ?? 0,
+    value: previous,
+    inflight,
   });
-  cached = { expires: Date.now() + CATALOGUE_MS, catalogue };
-  return catalogue;
+  return inflight;
 }

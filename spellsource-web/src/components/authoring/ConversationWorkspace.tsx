@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useSubscription } from "@apollo/client/react";
+import { useApolloClient, useMutation, useQuery, useSubscription } from "@apollo/client/react";
 import { FiCheckCircle } from "@react-icons/all-files/fi/FiCheckCircle";
 import { FiLayers } from "@react-icons/all-files/fi/FiLayers";
 import { FiUsers } from "@react-icons/all-files/fi/FiUsers";
-import { useSession } from "next-auth/react";
+import { signIn, useSession } from "next-auth/react";
 import { useRouter } from "next/router";
 import React, {
   createContext,
@@ -20,6 +20,7 @@ import {
   CreateAuthoringThreadDocument,
   RenameAuthoringThreadDocument,
 } from "../../__generated__/client";
+import { syncApolloAuthSession } from "../../lib/apollo";
 import type { ChatArtifactReference } from "../../lib/authoring-artifact-reference";
 import { getWorkshopViewportScrollController } from "../../lib/authoring-chat-scroll";
 import { hydrateAuthoringThreadFromGql } from "../../lib/authoring-graphql-workspace";
@@ -49,11 +50,18 @@ const Context = createContext<{
 export const useConversationHistory = () => useContext(Context);
 
 export default function ConversationWorkspace({ children }: React.PropsWithChildren) {
-  const { data: session } = useSession();
-  const owner = session?.token?.sub;
+  const { data: session, update: updateSession } = useSession();
+  const sessionExpired = session?.token?.error === "RefreshAccessTokenError";
+  const owner = sessionExpired ? undefined : session?.token?.sub;
   return (
     <WorkshopSearchProvider key={owner ?? ""}>
-      <OwnerWorkspace owner={owner}>{children}</OwnerWorkspace>
+      <OwnerWorkspace
+        owner={owner}
+        sessionExpired={sessionExpired}
+        updateSession={updateSession}
+      >
+        {children}
+      </OwnerWorkspace>
     </WorkshopSearchProvider>
   );
 }
@@ -161,9 +169,20 @@ function useAuthoringVisualViewport(workspaceRef: React.RefObject<HTMLDivElement
 
 function OwnerWorkspace({
   owner,
+  sessionExpired = false,
+  updateSession,
   children,
-}: React.PropsWithChildren<{ owner?: string }>) {
+}: React.PropsWithChildren<{
+  owner?: string;
+  sessionExpired?: boolean;
+  updateSession?: () => Promise<unknown>;
+}>) {
   const router = useRouter();
+  const apolloClient = useApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
+  const updateSessionRef = useRef(updateSession);
+  updateSessionRef.current = updateSession;
   const sidebar = useConversationSidebar();
   const workspaceRef = useRef<HTMLDivElement>(null);
   useAuthoringVisualViewport(workspaceRef);
@@ -190,6 +209,7 @@ function OwnerWorkspace({
 
   const [newChatRequest, setNewChatRequest] = useState(0);
   const [mutationError, setMutationError] = useState("");
+  const [clearedQueryError, setClearedQueryError] = useState<unknown>(null);
   const currentRoute = useRef(router.asPath);
   currentRoute.current = router.asPath;
 
@@ -252,8 +272,10 @@ function OwnerWorkspace({
   }, [convData?.authoringConversations]);
 
   const ready = !owner || Boolean(convData) || (!convLoading && !convQueryError);
+  const activeQueryError =
+    convQueryError && convQueryError !== clearedQueryError ? convQueryError : undefined;
   const error =
-    mutationError || (convQueryError && !convData ? "Could not load conversations." : "");
+    mutationError || (activeQueryError && !convData ? "Could not load conversations." : "");
 
   const routeKey = projectId + "/" + currentId;
   const [draft, setDraft] = useState<{
@@ -285,15 +307,41 @@ function OwnerWorkspace({
     );
   }
 
+  const triggerReSignIn = useCallback(() => {
+    void signIn("keycloak", {
+      callbackUrl: typeof window !== "undefined" ? window.location.href : "/authoring",
+    });
+  }, []);
+
   const refresh = useCallback(async () => {
-    if (!owner) return;
     setMutationError("");
     try {
-      await refetchConversations();
+      const synced = await syncApolloAuthSession(
+        apolloClientRef.current,
+        updateSessionRef.current
+      );
+      if (synced.sessionExpired) {
+        return;
+      }
+      if (!owner) return;
+      const fresh = await apolloClientRef.current.query({
+        query: AuthoringConversationsDocument,
+        fetchPolicy: "network-only",
+      });
+      if (!fresh.data?.authoringConversations) {
+        throw new Error("Could not load conversations.");
+      }
+      apolloClientRef.current.cache.writeQuery({
+        query: AuthoringConversationsDocument,
+        data: { authoringConversations: fresh.data.authoringConversations },
+      });
+      setClearedQueryError(convQueryError ?? null);
+      await refetchConversations().catch(() => undefined);
     } catch {
+      setClearedQueryError(null);
       setMutationError("Could not load conversations.");
     }
-  }, [owner, refetchConversations]);
+  }, [convQueryError, owner, refetchConversations]);
 
   const mutate = async (
     operation: "create_thread" | "rename_thread" | "archive_thread",
@@ -472,10 +520,22 @@ function OwnerWorkspace({
             }}
           />
           <section className={navigation.column}>
-            {error && (
+            {sessionExpired ? (
               <div role="alert">
-                {error} <button onClick={() => void refresh()}>Retry</button>
+                Your session expired.{" "}
+                <button type="button" onClick={triggerReSignIn}>
+                  Sign in
+                </button>
               </div>
+            ) : (
+              error && (
+                <div role="alert">
+                  {error}{" "}
+                  <button type="button" onClick={() => void refresh()}>
+                    Retry
+                  </button>
+                </div>
+              )
             )}
             {children}
           </section>

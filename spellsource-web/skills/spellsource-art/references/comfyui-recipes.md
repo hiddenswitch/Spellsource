@@ -25,7 +25,7 @@ The private `/api/art/generate` endpoint accepts the same `particleSize` with `p
 
 ## Preset Mode Overrides
 Pass `preset`, `prompt`, and any optional overrides directly to `run_comfy_workflow`:
-- `lora`: Override the installed LoRA filename (call `inspect_comfy()` to see available checkpoints such as `krea2-sprites-s8-vl-mix-latest.safetensors`).
+- `loraStep` / `loraRun` / `lora`: Sample Krea 2 at any published training step (`loraStep: 15400 | "latest" | "final"`, optional `loraRun` such as `"krea2-sprites-s8-vl-mix"`, `"krea2-sprites-s8-fit"`, or `"krea2-illustrations-s4-sota"`), or pass an exact `lora` filename. Call `inspect_comfy()` for run summaries or `inspect_comfy({ loraRun: "all" })` (add `refresh: true` for newly exported checkpoints) to list available `global_step` numbers. `/api/art/generate` also serves `GET /api/art/generate?loras=krea2` and accepts `loraStep`, `loraRun`, and `lora`.
 - `batchSize`: `1..8` variations in one call.
 - `width` / `height`: Use `128` for particles, `192` for tokens, `352` for small creatures, `544` for standard sprites or `1024` for giants.
 - `seed`: Explicit integer seed (omit for a fresh random seed).

@@ -41,6 +41,8 @@ import {
   type ThreadMessage,
 } from "@assistant-ui/react";
 import { useApolloClient, useMutation, useQuery, useSubscription } from "@apollo/client/react";
+import { useSession } from "next-auth/react";
+import { syncApolloAuthSession } from "../../lib/apollo";
 import {
   createWorkshopViewportScrollController,
   getWorkshopViewportScrollController,
@@ -507,6 +509,7 @@ interface LoadedConversation {
 
 const SavedConversation: React.FC<ChatPaneProps> = (props) => {
   const apolloClient = useApolloClient();
+  const { update: updateSession } = useSession();
   const [history, setHistory] = useState<LoadedConversation | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -621,7 +624,14 @@ const SavedConversation: React.FC<ChatPaneProps> = (props) => {
     return (
       <div role="alert" style={{ padding: 14, fontSize: 13 }}>
         Could not load this conversation.{" "}
-        <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+        <button
+          type="button"
+          onClick={() => {
+            void syncApolloAuthSession(apolloClient, updateSession).finally(() =>
+              setAttempt((n) => n + 1)
+            );
+          }}
+        >
           Retry
         </button>
       </div>

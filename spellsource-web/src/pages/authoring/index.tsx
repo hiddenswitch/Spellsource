@@ -26,7 +26,9 @@ const AuthoringHubPage: React.FC = () => {
   const router = useRouter();
   const apolloClient = useApolloClient();
   const { data: session, status } = useSession();
-  const isFullAuthenticatedUser = status === "authenticated" && !session?.token?.isGuest;
+  const sessionExpired = session?.token?.error === "RefreshAccessTokenError";
+  const isAuthenticatedSession = status === "authenticated" && !sessionExpired;
+  const isFullAuthenticatedUser = isAuthenticatedSession && !session?.token?.isGuest;
   const history = useConversationHistory();
   const references = history?.references ?? [];
   const [title, setTitle] = useState("");
@@ -205,7 +207,7 @@ const AuthoringHubPage: React.FC = () => {
             onKeyDown={e => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (status === "unauthenticated") {
+                if (!isAuthenticatedSession) {
                   void triggerSignIn();
                 } else {
                   e.currentTarget.form?.requestSubmit();
@@ -216,13 +218,13 @@ const AuthoringHubPage: React.FC = () => {
             aria-label="Message Spellsource"
           />
           <div className={navigation.composerActions}>
-            {status==="authenticated" && <>
+            {isAuthenticatedSession && <>
               <input hidden tabIndex={-1} type="file" multiple ref={picker} accept={acceptedUploads.join(",")} onChange={e=>{
                 addImages(Array.from(e.target.files || [])); e.target.value="";
               }}/>
               <button type="button" aria-label="Attach file" title="Attach image or document" disabled={creating} onClick={()=>picker.current?.click()}><FiImage /></button>
             </>}
-            {status==="unauthenticated" ? <button type="button" className={navigation.signIn} onClick={()=>void triggerSignIn()}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length && !references.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
+            {!isAuthenticatedSession ? <button type="button" className={navigation.signIn} onClick={()=>void triggerSignIn()}>Sign in</button> : <button disabled={creating || (!title.trim() && !files.length && !references.length)} className={navigation.send} aria-label="Start chat" title="Start chat"><FiArrowUp /></button>}</div>
         </form>
         <div className={studio.examples}><small>Suggested</small>{["Make a two-mana spell that discovers a card.", "Play my card against an aggressive deck.", "Design a dusk palette for my set."].map(t=><button key={t} onClick={()=>setTitle(t)}>{t}</button>)}</div>
         {errorMsg && <p role="alert">{errorMsg}</p>}

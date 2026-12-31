@@ -4,10 +4,10 @@ import { ENDUSER_ID_ATTR, runWithChildSpan } from "../../../server/telemetry/tra
 import { z } from "zod";
 import { NextApiRequest, NextApiResponse } from "next";
 import { getValidNextAuthSession } from "../../../server/authoring/request-auth";
-import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, withComfyPromptAbortCancel, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
-import { pixelReports } from "../../../lib/comfy-graph";
+import { ComfyRejection, comfyCatalogue, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, withComfyPromptAbortCancel, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
+import { installedLoraNames, listKrea2Loras, loraPixelScale, pixelReports, resolveKrea2LoraChoice } from "../../../lib/comfy-graph";
 import { prepareReference, prepareReferencePixels } from "../../../lib/art-reference";
-import { getPrompt, artModelUri, particleCell, particleMatte, ParticleInputError, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
+import { getPrompt, artLoraName, artModelUri, particleCell, particleLora, particleMatte, ParticleInputError, resolveArtSeed, type MutationGenerateArtArgs } from "../../../lib/art-prompt";
 import {finishParticle, particleGuide, type ParticleCandidate} from "../../../server/particle-art";
 import { pngDimensions } from "../../../lib/png-dimensions";
 import { getRequiredRedisClient } from "../../../lib/redis-client";
@@ -19,6 +19,9 @@ export interface ExtendedGenerateArtArgs extends MutationGenerateArtArgs {
   projection?: "orthogonal" | "iso_2to1";
   backgroundHex?: string;
   modelUri?: string;
+  lora?: string;
+  loraRun?: string;
+  loraStep?: number | "latest" | "final";
   projectId?: string;
   referenceArtHash?: string;
   privatePropIsSprite?: boolean;
@@ -60,6 +63,8 @@ type PrivateArtSink = (bytes: Buffer, filename?: string) => Promise<{sha256: str
 interface PromptState {
   privateConcept?: boolean;
   particleSize?: number;
+  scale?: number;
+  lora?: string;
   seed: number;
   count: number;
   result?: ArtJobResult;
@@ -122,7 +127,7 @@ export async function readOwnedArtResult(id: string, owner: string, privateSink?
         const png = await readComfyImage(file, {accessToken, signal});
         const dims = pngDimensions(png);
         const {sha256,artUrl} = await (state.privateConcept ? privateSink! : storeContentAddressedArt)(png);
-        return {sha256, url: artUrl, seed: state.seed, width: dims.width, height: dims.height, scale: 8,
+        return {sha256, url: artUrl, seed: state.seed, width: dims.width, height: dims.height, scale: state.scale ?? 8,
           rankScore: reports[index]?.rank_score};
       }));
       result.urls = result.items.map(item => item.url);
@@ -152,6 +157,39 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
       if (args.particleSize && (!privateSink || setCard || args.referenceArtHash || args.modelUri)) {
         throw new ParticleInputError("Particle studies require private output and an optional private PNG guide.");
       }
+      let effectiveLora = args.loraName;
+      if (!effectiveLora && (args.lora || args.loraRun || args.loraStep !== undefined)) {
+        let catalogue = await comfyCatalogue({ accessToken: args.accessToken, signal: args.abortSignal });
+        const resolveFrom = (cat: typeof catalogue) => {
+          if (args.lora && args.loraStep === undefined && args.loraRun === undefined) {
+            const candidate = args.lora.endsWith(".safetensors") ? args.lora : `${args.lora}.safetensors`;
+            if (!/^krea2[-_]/i.test(candidate) || !new Set(installedLoraNames(cat)).has(candidate)) {
+              throw new ParticleInputError(`Krea 2 LoRA "${args.lora}" is not installed.`);
+            }
+            return candidate;
+          }
+          return resolveKrea2LoraChoice(cat, {
+            lora: args.lora,
+            loraRun: args.loraRun,
+            loraStep: args.loraStep,
+            defaultRun: args.particleSize ? "krea2-sprites-s8-vl-mix" : "krea2-sprites-s8-fit",
+          }).lora;
+        };
+        try {
+          effectiveLora = resolveFrom(catalogue);
+        } catch {
+          catalogue = await comfyCatalogue({
+            accessToken: args.accessToken,
+            signal: args.abortSignal,
+            forceRefresh: true,
+          });
+          effectiveLora = resolveFrom(catalogue);
+        }
+        if (args.particleSize && (loraPixelScale(effectiveLora) ?? 8) !== 8) {
+          throw new ParticleInputError("Particle studies require an s8 Krea 2 LoRA checkpoint.");
+        }
+      }
+      const effectiveScale = effectiveLora ? (loraPixelScale(effectiveLora) ?? 8) : 8;
       const seed = resolveArtSeed(args.seed);
       const references = [];
       if (privateProp && args.particleSize) {
@@ -162,14 +200,14 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
       } else if (args.referenceArtHash) {
         references.push(await prepareReference(args.referenceArtHash, "prop"));
       }
-      const prompt = getPrompt({...args, seed}, references);
+      const prompt = getPrompt({...args, seed, ...(effectiveLora ? { loraName: effectiveLora } : {})}, references);
       const promptText = typeof prompt.positive.inputs.prompt === "string"
         ? prompt.positive.inputs.prompt
         : prompt.positive.inputs.text;
       const redis = stateClient();
       const deadline = Date.now() + (args.timeoutMs ?? 90000);
       const fingerprint = createHash("sha256").update(JSON.stringify([args.userSub, args.projectId, setCard,
-        args.positiveText, args.width, args.height, args.projection, args.backgroundSource, args.backgroundHex, Boolean(privateSink), privateProp ? createHash("sha256").update(privateProp).digest("hex") : args.referenceArtHash, args.batchSize])).digest("hex");
+        args.positiveText, args.width, args.height, args.projection, args.backgroundSource, args.backgroundHex, effectiveLora ?? null, Boolean(privateSink), privateProp ? createHash("sha256").update(privateProp).digest("hex") : args.referenceArtHash, args.batchSize])).digest("hex");
       const reuseKey = `art:card-prompt:${fingerprint}`;
       const reservation = "submitting-" + randomUUID();
       const options = { accessToken: args.accessToken, signal: args.abortSignal, onProgress: args.onProgress };
@@ -193,7 +231,7 @@ export async function submitArtPrompt(args: Request, setCard?: {threadId: string
           id = await submitComfyGraph(prompt, options);
           ownedSubmission = true;
           await redis.set(stateKey(id, args.userSub), JSON.stringify({seed, count: args.batchSize ?? 1, prompt: promptText,
-            privateConcept: Boolean(privateSink), particleSize: args.particleSize}), "EX", ttlSeconds);
+            privateConcept: Boolean(privateSink), particleSize: args.particleSize, scale: effectiveScale, ...(effectiveLora ? { lora: effectiveLora } : {})}), "EX", ttlSeconds);
           if (setCard) await redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end",1,reuseKey,reservation,id,ttlSeconds);
         }
         span.setAttribute("comfy.prompt_id", id);
@@ -238,6 +276,19 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
   try {
     if (req.method === "GET") {
       res.setHeader("Cache-Control", "private, no-store");
+      if (req.query.loras !== undefined) {
+        const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+        const runFilter = typeof req.query.run === "string" ? req.query.run : undefined;
+        const catalogue = await comfyCatalogue({ accessToken, forceRefresh });
+        return res.status(200).json({
+          defaultLora: artLoraName,
+          particleLora,
+          krea2Loras: listKrea2Loras(catalogue, {
+            run: runFilter,
+            includeCheckpoints: Boolean(runFilter),
+          }),
+        });
+      }
       const result = await readOwnedArtResult(String(req.query.entry ?? ""), userId, (bytes,name)=>storePrivateArt({userSub:userId,accessToken},bytes,name), accessToken);
       if (!result) return res.status(404).json({ error: "Art request unavailable" });
       return res.status(200).json(result);
@@ -260,6 +311,9 @@ export default async function generateArtHandler(req: NextApiRequest, res: NextA
       projection: z.enum(["orthogonal", "iso_2to1"]).optional(),
       backgroundSource: z.enum(["border", "rect", "none"]).optional(),
       backgroundHex: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+      lora: z.string().trim().min(1).max(200).optional(),
+      loraRun: z.string().trim().min(1).max(160).optional(),
+      loraStep: z.union([z.coerce.number().int().min(1), z.enum(["latest", "final"])]).optional(),
       async: z.boolean().optional(),
     }).safeParse(typeof req.body === "string" ? JSON.parse(req.body) : req.body);
     if (!input.success) return res.status(400).json({error: "Invalid art request"});

@@ -267,4 +267,93 @@ test.describe("Multi-Session Realtime GraphQL + Apollo Cache Sync (Playwright E2
       }
     }
   });
+
+  test("recovers from 'Could not load conversations.' when pressing Retry after session refresh or transient failure, and offers Sign in on RefreshAccessTokenError", async ({
+    browser,
+  }) => {
+    const projectId = "proj-e2e-retry-conv";
+    const threadId = "thread-e2e-retry-conv";
+    await backendPost("/__test/reset", {
+      projectId,
+      threadId,
+      title: "Recovered Workshop Thread",
+      initialMessages: [],
+    });
+
+    // 1. Initial load hits a failure with an expired token -> pressing Retry refreshes /api/auth/session and loads conversations
+    const retryContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const sessionExpiredContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    });
+    try {
+      const page = await retryContext.newPage();
+      let sessionRefreshed = false;
+      let sessionCalls = 0;
+
+      await page.route("**/api/auth/session*", async (route) => {
+        sessionCalls += 1;
+        if (sessionCalls >= 2) {
+          sessionRefreshed = true;
+        }
+        await route.fulfill({
+          json: {
+            user: { name: ALICE.displayName, email: "alice@spellsource.test" },
+            token: {
+              sub: ALICE.sub,
+              accessToken: sessionRefreshed ? ALICE.token : "stale-unusable-token",
+            },
+            expires: "2099-01-01T00:00:00.000Z",
+          },
+        });
+      });
+
+      await page.route("**/graphql", async (route) => {
+        const auth = route.request().headers()["authorization"] ?? "";
+        const bodyText = route.request().postData() ?? "";
+        if (bodyText.includes("AuthoringConversations") && auth !== `Bearer ${ALICE.token}`) {
+          await route.fulfill({
+            status: 502,
+            contentType: "application/json",
+            body: JSON.stringify({ errors: [{ message: "Gateway restarting" }] }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.goto("/authoring");
+      const alert = page.locator("div[role='alert']");
+      await expect(alert).toContainText("Could not load conversations.", { timeout: 15_000 });
+
+      await alert.getByRole("button", { name: "Retry" }).click();
+      await expect(alert).toHaveCount(0, { timeout: 15_000 });
+
+      const nav = page.getByRole("navigation", { name: "Chats" });
+      if (!(await nav.isVisible())) {
+        await page.getByRole("button", { name: "Open sidebar" }).click();
+      }
+      await expect(nav).toContainText("Recovered Workshop Thread", { timeout: 15_000 });
+
+      // 2. Unrefreshable session (RefreshAccessTokenError) prompts Sign in instead of a dead Retry button
+      const expiredPage = await sessionExpiredContext.newPage();
+      await expiredPage.route("**/api/auth/session*", (route) =>
+        route.fulfill({
+          json: {
+            user: { name: ALICE.displayName },
+            token: { sub: ALICE.sub, error: "RefreshAccessTokenError" },
+            expires: "2099-01-01T00:00:00.000Z",
+          },
+        })
+      );
+
+      await expiredPage.goto("/authoring");
+      const expiredAlert = expiredPage.locator("div[role='alert']");
+      await expect(expiredAlert).toContainText("Your session expired.", { timeout: 15_000 });
+      await expect(expiredAlert.getByRole("button", { name: "Sign in" })).toBeVisible();
+      await expect(expiredAlert).not.toContainText("Could not load conversations.");
+    } finally {
+      await retryContext.close().catch(() => undefined);
+      await sessionExpiredContext.close().catch(() => undefined);
+    }
+  });
 });

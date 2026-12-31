@@ -181,13 +181,14 @@ export function buildNextAuthOptions(): NextAuthOptions {
         if (token) {
           // Whitelist only client-necessary session fields; never expose long-lived
           // `refreshToken`, `idToken`, or raw `account` credentials via `/api/auth/session`.
+          const hasRefreshError = token.error === "RefreshAccessTokenError";
           session.token = {
             sub: token.sub,
             name: token.name,
             email: token.email,
             picture: token.picture,
-            accessToken: token.accessToken,
-            accessTokenExpires: token.accessTokenExpires,
+            accessToken: hasRefreshError ? undefined : token.accessToken,
+            accessTokenExpires: hasRefreshError ? undefined : token.accessTokenExpires,
             isGuest: token.isGuest,
             ...(token.error ? { error: token.error } : {}),
             ...(token.user ? { user: token.user } : {}),
@@ -260,7 +261,9 @@ export function buildNextAuthOptions(): NextAuthOptions {
         }
 
         const tokenExpiresIn = (token.accessTokenExpires ?? 0) - Date.now();
-        if (tokenExpiresIn <= 1000 * 60) {
+        // Refresh ahead of `_app.tsx`'s 2-minute SessionProvider poll so 5-minute
+        // Keycloak access tokens never expire between browser session refreshes.
+        if (tokenExpiresIn <= 1000 * 150) {
           return refreshAccessToken(token);
         }
 

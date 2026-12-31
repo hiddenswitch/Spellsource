@@ -11,7 +11,11 @@ import ConversationWorkspace from "../components/authoring/ConversationWorkspace
 
 export default ({ Component, pageProps, router }: AppProps) => {
   return (
-    <SessionProvider refetchInterval={5 * 60} session={pageProps?.session}>
+    <SessionProvider
+      refetchInterval={2 * 60}
+      refetchOnWindowFocus={true}
+      session={pageProps?.session}
+    >
       <ApolloClientProvider>
         <Head>
           <link rel="shortcut icon" href="/static/assets/icon.png" />

@@ -44,16 +44,274 @@ const pixelAdapters = new Map([
   ["fibo2-s16-c1024.safetensors", { modelUri: "models:/fibo2-s16-c1024/2", scale: 16 }],
 ]);
 
-const SPRITE_SCALE_LORA_RE = /(?:^|[-_])sprites-s(8|16)(?:[-_.]|$)/i;
+const PIXEL_SCALE_LORA_RE =
+  /(?:^|[-_/])(?:(?:krea2|flux[23]|moss_image|fibo2|qwen_image(?:21)?|pixeldit)(?:[-_][a-z0-9]+)*[-_]|(?:sprites|illustrations|pixel)[-_])s(4|8|16)(?:[-_.]|$)/i;
+const KREA2_LORA_FILE_RE =
+  /^(?:.*\/)?(krea2-[a-z0-9_-]+?)(?:-(global_step(\d+)|latest|final))?\.safetensors$/i;
+
+export function loraPixelScale(loraName: string): 4 | 8 | 16 | undefined {
+  const known = pixelAdapters.get(loraName);
+  if (known) return known.scale as 4 | 8 | 16;
+  const match = PIXEL_SCALE_LORA_RE.exec(loraName);
+  if (!match) return undefined;
+  return Number(match[1]) as 4 | 8 | 16;
+}
 
 export function pixelAdapter(graph: ComfyGraph) {
   for (const { inputs } of Object.values(graph)) {
     if (typeof inputs.lora_name !== "string") continue;
     const adapter = pixelAdapters.get(inputs.lora_name);
     if (adapter) return adapter;
-    const match = SPRITE_SCALE_LORA_RE.exec(inputs.lora_name);
-    if (match) return { modelUri: inputs.lora_name, scale: Number(match[1]) };
+    const scale = loraPixelScale(inputs.lora_name);
+    if (scale) return { modelUri: inputs.lora_name, scale };
   }
+}
+
+export interface Krea2LoraStepEntry {
+  tag: "latest" | "final" | "standalone" | `global_step${number}`;
+  step?: number;
+  lora: string;
+}
+
+export interface Krea2LoraRunSummary {
+  run: string;
+  scale: 4 | 8 | 16;
+  latest?: string;
+  final?: string;
+  standalone?: string;
+  steps: number[];
+  checkpoints?: Krea2LoraStepEntry[];
+}
+
+export function installedLoraNames(catalogue: ComfyCatalogue): string[] {
+  const raw =
+    inputChoices(catalogue.LoraLoaderModelOnly?.input?.required?.lora_name) ??
+    inputChoices(catalogue.LoraLoader?.input?.required?.lora_name) ??
+    [];
+  return raw.filter((item): item is string => typeof item === "string");
+}
+
+export function isIntermediateStepLora(loraName: string): boolean {
+  return /-global_step\d+\.safetensors$/i.test(loraName);
+}
+
+const PREFERRED_KREA2_RUN_ORDER = [
+  "krea2-sprites-s8-vl-mix",
+  "krea2-sprites-s8-fit",
+  "krea2-illustrations-s8-fit",
+  "krea2-illustrations-s4-sota",
+  "krea2-illustrations-s8-sota",
+];
+
+export function listKrea2Loras(
+  catalogue: ComfyCatalogue,
+  options?: { run?: string; includeCheckpoints?: boolean }
+): Krea2LoraRunSummary[] {
+  const groups = new Map<
+    string,
+    {
+      run: string;
+      scale: 4 | 8 | 16;
+      latest?: string;
+      final?: string;
+      standalone?: string;
+      stepsMap: Map<number, string>;
+    }
+  >();
+
+  for (const lora of installedLoraNames(catalogue)) {
+    const match = KREA2_LORA_FILE_RE.exec(lora);
+    if (!match) continue;
+    const run = match[1];
+    const suffix = match[2]?.toLowerCase();
+    const stepStr = match[3];
+    const scale = loraPixelScale(lora) ?? 8;
+    let group = groups.get(run);
+    if (!group) {
+      group = { run, scale, stepsMap: new Map() };
+      groups.set(run, group);
+    }
+    if (stepStr !== undefined) {
+      group.stepsMap.set(Number(stepStr), lora);
+    } else if (suffix === "latest") {
+      group.latest = lora;
+    } else if (suffix === "final") {
+      group.final = lora;
+    } else {
+      group.standalone = lora;
+    }
+  }
+
+  const filterRaw = options?.run?.trim().toLowerCase();
+  const normalizedFilter =
+    filterRaw && filterRaw !== "all" && filterRaw !== "krea2"
+      ? filterRaw.replace(/\.safetensors$/i, "")
+      : undefined;
+
+  const summaries: Krea2LoraRunSummary[] = [];
+  for (const group of groups.values()) {
+    if (normalizedFilter) {
+      const lowerRun = group.run.toLowerCase();
+      const withoutPrefix = lowerRun.replace(/^krea2-/, "");
+      if (
+        lowerRun !== normalizedFilter &&
+        withoutPrefix !== normalizedFilter &&
+        !lowerRun.includes(normalizedFilter)
+      ) {
+        continue;
+      }
+    }
+    const steps = [...group.stepsMap.keys()].sort((a, b) => a - b);
+    const checkpoints: Krea2LoraStepEntry[] | undefined = options?.includeCheckpoints
+      ? [
+          ...steps.map((step) => ({
+            tag: `global_step${step}` as const,
+            step,
+            lora: group.stepsMap.get(step)!,
+          })),
+          ...(group.latest ? [{ tag: "latest" as const, lora: group.latest }] : []),
+          ...(group.final ? [{ tag: "final" as const, lora: group.final }] : []),
+          ...(group.standalone
+            ? [{ tag: "standalone" as const, lora: group.standalone }]
+            : []),
+        ]
+      : undefined;
+    summaries.push({
+      run: group.run,
+      scale: group.scale,
+      ...(group.latest ? { latest: group.latest } : {}),
+      ...(group.final ? { final: group.final } : {}),
+      ...(group.standalone ? { standalone: group.standalone } : {}),
+      steps,
+      ...(checkpoints ? { checkpoints } : {}),
+    });
+  }
+
+  summaries.sort((a, b) => {
+    const ai = PREFERRED_KREA2_RUN_ORDER.indexOf(a.run);
+    const bi = PREFERRED_KREA2_RUN_ORDER.indexOf(b.run);
+    if (ai !== -1 || bi !== -1) {
+      return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+    }
+    return a.run.localeCompare(b.run);
+  });
+  return summaries;
+}
+
+export function resolveKrea2LoraChoice(
+  catalogue: ComfyCatalogue,
+  selection: {
+    lora?: string;
+    loraRun?: string;
+    loraStep?: number | "latest" | "final";
+    defaultRun?: string;
+  }
+): {
+  lora: string;
+  scale: 4 | 8 | 16;
+  run: string;
+  step?: number | "latest" | "final";
+} {
+  const allRuns = listKrea2Loras(catalogue, { includeCheckpoints: true });
+  const installedSet = new Set(installedLoraNames(catalogue));
+
+  if (
+    selection.lora &&
+    selection.loraStep === undefined &&
+    selection.loraRun === undefined
+  ) {
+    const direct = selection.lora.endsWith(".safetensors")
+      ? selection.lora
+      : `${selection.lora}.safetensors`;
+    if (installedSet.has(direct) && /^krea2[-_]/i.test(direct)) {
+      const parsed = KREA2_LORA_FILE_RE.exec(direct);
+      return {
+        lora: direct,
+        scale: loraPixelScale(direct) ?? 8,
+        run: parsed?.[1] ?? direct.replace(/\.safetensors$/i, ""),
+      };
+    }
+  }
+
+  const rawRun = (
+    selection.loraRun ??
+    (selection.lora
+      ? selection.lora
+          .replace(/\.safetensors$/i, "")
+          .replace(/-(?:latest|final|global_step\d+)$/i, "")
+      : undefined) ??
+    selection.defaultRun ??
+    "krea2-sprites-s8-vl-mix"
+  ).trim();
+  const normalizedRun = rawRun.toLowerCase().startsWith("krea2-")
+    ? rawRun.toLowerCase()
+    : `krea2-${rawRun.toLowerCase()}`;
+
+  const matchedRun =
+    allRuns.find((r) => r.run.toLowerCase() === normalizedRun) ??
+    allRuns.find((r) => r.run.toLowerCase() === rawRun.toLowerCase());
+
+  if (!matchedRun) {
+    const available = allRuns.map((r) => r.run).join(", ") || "none";
+    throw new Error(
+      `Krea 2 LoRA run "${rawRun}" is not installed. Available Krea 2 LoRA runs: ${available}.`
+    );
+  }
+
+  const requestedStep = selection.loraStep ?? "latest";
+  if (requestedStep === "latest") {
+    const latestStep = matchedRun.steps.at(-1);
+    const chosen =
+      matchedRun.latest ??
+      (latestStep !== undefined
+        ? `${matchedRun.run}-global_step${latestStep}.safetensors`
+        : undefined) ??
+      matchedRun.final ??
+      matchedRun.standalone;
+    if (!chosen) {
+      throw new Error(`Krea 2 LoRA run "${matchedRun.run}" has no installed checkpoints.`);
+    }
+    return { lora: chosen, scale: matchedRun.scale, run: matchedRun.run, step: "latest" };
+  }
+
+  if (requestedStep === "final") {
+    if (!matchedRun.final) {
+      const hint = matchedRun.latest
+        ? ` Use loraStep: "latest"${
+            matchedRun.steps.length ? ` (step ${matchedRun.steps.at(-1)})` : ""
+          } or one of its ${matchedRun.steps.length} published steps.`
+        : "";
+      throw new Error(
+        `Krea 2 LoRA run "${matchedRun.run}" does not have a final checkpoint installed.${hint}`
+      );
+    }
+    return {
+      lora: matchedRun.final,
+      scale: matchedRun.scale,
+      run: matchedRun.run,
+      step: "final",
+    };
+  }
+
+  const entry = matchedRun.checkpoints?.find((c) => c.step === requestedStep);
+  if (!entry) {
+    const nearest = [...matchedRun.steps]
+      .sort((a, b) => Math.abs(a - requestedStep) - Math.abs(b - requestedStep))
+      .slice(0, 5)
+      .sort((a, b) => a - b);
+    const rangeHint = matchedRun.steps.length
+      ? ` Nearest available steps: ${nearest.join(", ")} (${matchedRun.steps.length} steps from ${matchedRun.steps[0]} to ${matchedRun.steps.at(-1)}).`
+      : " No numeric global_step checkpoints are installed for this run.";
+    throw new Error(
+      `Training step ${requestedStep} is not installed for ${matchedRun.run}.${rangeHint}`
+    );
+  }
+  return {
+    lora: entry.lora,
+    scale: matchedRun.scale,
+    run: matchedRun.run,
+    step: requestedStep,
+  };
 }
 const LIMITS: Record<string, number> = { width: 2048, height: 2048, batch_size: 8, steps: 100, megapixels: 4, amount: 16 };
 const MAX_NODES = 100;
@@ -88,7 +346,13 @@ function carriesRawPixelArt(graph: ComfyGraph, id: string, seen = new Set<string
   seen.add(id);
   const { class_type, inputs } = graph[id];
   if (PIXEL_FIXERS.has(class_type)) return false;
-  if (typeof inputs.lora_name === "string" && (/flux3-pixel/i.test(inputs.lora_name) || pixelAdapters.has(inputs.lora_name) || SPRITE_SCALE_LORA_RE.test(inputs.lora_name))) return true;
+  if (
+    typeof inputs.lora_name === "string" &&
+    (/flux3-pixel/i.test(inputs.lora_name) ||
+      pixelAdapters.has(inputs.lora_name) ||
+      Boolean(loraPixelScale(inputs.lora_name)))
+  )
+    return true;
   return Object.values(inputs).some(value => isLink(value) && carriesRawPixelArt(graph, value[0], seen));
 }
 

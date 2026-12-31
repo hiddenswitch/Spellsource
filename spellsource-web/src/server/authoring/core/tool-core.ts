@@ -2270,11 +2270,31 @@ export class SpellsourceToolCore {
   }
 
   async inspectComfy(raw: z.input<typeof inspectComfyInputSchema>): Promise<SpellsourceToolOutput> {
-    return { summaryText: "Image service details.", structured: inspectComfy(await comfyCatalogue({accessToken: this.ctx.accessToken}), raw) };
+    const catalogue = await comfyCatalogue({
+      accessToken: this.ctx.accessToken,
+      forceRefresh: Boolean(raw?.refresh),
+    });
+    return { summaryText: "Image service details.", structured: inspectComfy(catalogue, raw) };
   }
 
   async runComfyWorkflow(raw: z.input<typeof runComfyInputSchema>, options?: ToolRunOptions): Promise<SpellsourceToolOutput> {
-    const { graph, images = {}, outputs, brief, batchSize, cardKey, particleSize } = prepareComfyRun(raw, await comfyCatalogue({accessToken: this.ctx.accessToken}));
+    let catalogue = await comfyCatalogue({ accessToken: this.ctx.accessToken });
+    let prepared: ReturnType<typeof prepareComfyRun>;
+    try {
+      prepared = prepareComfyRun(raw, catalogue);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      const mayNeedFreshCatalogue =
+        Boolean(raw.lora || raw.loraRun || raw.loraStep !== undefined || raw.workflow) &&
+        /not installed|not one of.*\.safetensors/i.test(msg);
+      if (!mayNeedFreshCatalogue) throw err;
+      catalogue = await comfyCatalogue({
+        accessToken: this.ctx.accessToken,
+        forceRefresh: true,
+      });
+      prepared = prepareComfyRun(raw, catalogue);
+    }
+    const { graph, images = {}, outputs, brief, batchSize, cardKey, particleSize } = prepared;
     const { generationContext } = await this.ctx.getHeadState();
     const mergedComfyContext = await this.resolveMergedProjectGenerationContext(generationContext);
     const references = Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
@@ -2340,10 +2360,21 @@ export class SpellsourceToolCore {
             width: info.width, height: info.height, base64Data: data.toString("base64")}],
         };
       }
+      const activeLora =
+        typeof graph.adapter?.inputs?.lora_name === "string"
+          ? graph.adapter.inputs.lora_name
+          : undefined;
       return {
         summaryText: [items.length && `Made pixel art ${items.map(item => item.badge).join(", ")}.`,
           urls.length && `Made ${urls.length} concept ${urls.length === 1 ? "picture" : "pictures"}.`, ...new Set(warnings)].filter(Boolean).join(" "),
-        structured: { kind: "data-comfyArt", prompt: brief, items, urls, ...(run.texts.length ? { texts: run.texts } : {}) },
+        structured: {
+          kind: "data-comfyArt",
+          prompt: brief,
+          items,
+          urls,
+          ...(activeLora ? { lora: activeLora } : {}),
+          ...(run.texts.length ? { texts: run.texts } : {}),
+        },
       };
     } finally {
       await lease.release();

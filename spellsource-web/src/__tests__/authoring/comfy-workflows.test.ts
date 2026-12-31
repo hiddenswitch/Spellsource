@@ -1,8 +1,8 @@
 /** @jest-environment node */
 import sharp from "sharp";
-import { checkGraph, completeGraph, nodeAllowed, pixelAdapter, pixelReports, type ComfyCatalogue, type ComfyGraph } from "../../lib/comfy-graph";
+import { checkGraph, completeGraph, listKrea2Loras, loraPixelScale, nodeAllowed, pixelAdapter, pixelReports, resolveKrea2LoraChoice, type ComfyCatalogue, type ComfyGraph } from "../../lib/comfy-graph";
 import { getPrompt } from "../../lib/art-prompt";
-import { comfyCatalogue, withoutPngText } from "../../server/comfy-client";
+import { comfyCatalogue, resetComfyCatalogueCacheForTesting, withoutPngText } from "../../server/comfy-client";
 import { comfyReference, inspectComfy, prepareComfyRun, runComfyGraph } from "../../server/authoring/comfy-tools";
 import fixture from "./fixtures/comfy-catalogue.json";
 
@@ -10,7 +10,13 @@ const catalogue = fixture as unknown as ComfyCatalogue;
 const starter = (workflow: "flux3-pixel" | "krea2-pixel" | "krea2-pixel-ref" | "moss_image-s16-c1024" | "fibo2-s16-c1024" | "ideogram-4" | "ideogram-4.6" | "ideogram-4.6-edit") =>
   inspectComfy(catalogue, { workflow }) as { workflow: ComfyGraph; outputs: Parameters<typeof checkGraph>[3]; unavailable?: string[] };
 const fetchBefore = global.fetch;
-afterEach(() => { global.fetch = fetchBefore; });
+const savedAuthMode = process.env.COMFY_AUTH_MODE;
+afterEach(() => {
+  global.fetch = fetchBefore;
+  if (savedAuthMode === undefined) delete process.env.COMFY_AUTH_MODE;
+  else process.env.COMFY_AUTH_MODE = savedAuthMode;
+  resetComfyCatalogueCacheForTesting();
+});
 
 it.each(["flux3-pixel", "krea2-pixel", "krea2-pixel-ref", "moss_image-s16-c1024", "fibo2-s16-c1024", "ideogram-4", "ideogram-4.6", "ideogram-4.6-edit"] as const)("the %s starter runs on the installed nodes and models (both inspect and preset mode)", name => {
   expect(starter(name).unavailable).toBeUndefined();
@@ -192,4 +198,191 @@ it("the node list survives a slow or restarting ComfyUI", async () => {
     global.fetch = jest.fn().mockResolvedValue(Response.json({ VAEDecode: {} }));
     expect(await comfyCatalogue()).toEqual({ VAEDecode: {} });
   } finally { clock.mockRestore(); }
+});
+
+it("caches /object_info in production even when accessToken and COMFY_AUTH_MODE=exchange are configured, while still enforcing auth and supporting forceRefresh", async () => {
+  process.env.COMFY_AUTH_MODE = "exchange";
+  const exchanged = (tok: string) =>
+    Response.json({ access_token: tok, expires_in: 120, token_type: "Bearer" });
+
+  let objectInfoHits = 0;
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/protocol/openid-connect/token")) {
+      return exchanged("comfy-exchanged-jwt");
+    }
+    if (url.includes("/object_info")) {
+      objectInfoHits += 1;
+      return Response.json({
+        KSampler: {},
+        ...(url.includes("refresh=1") ? { RefreshedNode: {} } : {}),
+      });
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  }) as unknown as typeof fetch;
+
+  // Unauthenticated caller in exchange mode must still be rejected before reading cache
+  await expect(comfyCatalogue()).rejects.toThrow(/required/i);
+  expect(objectInfoHits).toBe(0);
+
+  // Concurrent authenticated calls coalesce into a single /object_info request
+  const [c1, c2, c3] = await Promise.all([
+    comfyCatalogue({ accessToken: "user-session-1" }),
+    comfyCatalogue({ accessToken: "user-session-1" }),
+    comfyCatalogue({ accessToken: "user-session-2" }),
+  ]);
+  expect(objectInfoHits).toBe(1);
+  expect(c1).toEqual({ KSampler: {} });
+  expect(c2).toEqual(c1);
+  expect(c3).toEqual(c1);
+
+  // Subsequent authenticated call hits fresh memory cache (0 extra /object_info requests)
+  expect(await comfyCatalogue({ accessToken: "user-session-2" })).toEqual({ KSampler: {} });
+  expect(objectInfoHits).toBe(1);
+
+  // Unauthenticated caller is STILL rejected even after cache is populated!
+  await expect(comfyCatalogue()).rejects.toThrow(/required/i);
+
+  // Explicit forceRefresh queries /object_info?refresh=1 and updates the cache
+  expect(await comfyCatalogue({ accessToken: "user-session-1", forceRefresh: true })).toEqual({
+    KSampler: {},
+    RefreshedNode: {},
+  });
+  expect(objectInfoHits).toBe(2);
+});
+
+it("queries available Krea 2 LoRA training steps and builds validated graphs at specific s8 and s4 training steps", () => {
+  const multiStepLoras = [
+    "flux3-pixel-v56.safetensors",
+    "krea2-sprites-s8-vl-mix-global_step1171.safetensors",
+    "krea2-sprites-s8-vl-mix-global_step15400.safetensors",
+    "krea2-sprites-s8-vl-mix-global_step60984.safetensors",
+    "krea2-sprites-s8-vl-mix-latest.safetensors",
+    "krea2-sprites-s8-vl-mix-final.safetensors",
+    "krea2-sprites-s8-fit-global_step18774.safetensors",
+    "krea2-sprites-s8-fit-global_step35761.safetensors",
+    "krea2-sprites-s8-fit-latest.safetensors",
+    "krea2-illustrations-s4-sota-global_step128.safetensors",
+    "krea2-illustrations-s4-sota-global_step1436.safetensors",
+    "krea2-illustrations-s4-sota-global_step2586.safetensors",
+    "krea2-illustrations-s4-sota-latest.safetensors",
+  ];
+  const stepCatalogue: ComfyCatalogue = {
+    ...catalogue,
+    LoraLoader: {
+      ...catalogue.LoraLoader,
+      input: {
+        ...catalogue.LoraLoader?.input,
+        required: {
+          ...catalogue.LoraLoader?.input?.required,
+          lora_name: [multiStepLoras],
+        },
+      },
+    },
+    LoraLoaderModelOnly: {
+      ...catalogue.LoraLoaderModelOnly,
+      input: {
+        ...catalogue.LoraLoaderModelOnly?.input,
+        required: {
+          ...catalogue.LoraLoaderModelOnly?.input?.required,
+          lora_name: [multiStepLoras],
+        },
+      },
+    },
+  };
+
+  // 1. Default inspectComfy({}) keeps models.loras concise while returning krea2Loras step summaries
+  const overview = inspectComfy(stepCatalogue, {}) as {
+    models: { loras: string[] };
+    krea2Loras: ReturnType<typeof listKrea2Loras>;
+  };
+  expect(overview.models.loras).toContain("krea2-sprites-s8-vl-mix-latest.safetensors");
+  expect(overview.models.loras).toContain("krea2-sprites-s8-fit-global_step35761.safetensors");
+  expect(overview.models.loras).not.toContain("krea2-sprites-s8-vl-mix-global_step15400.safetensors");
+
+  const vlMixSummary = overview.krea2Loras.find((r) => r.run === "krea2-sprites-s8-vl-mix");
+  expect(vlMixSummary).toEqual({
+    run: "krea2-sprites-s8-vl-mix",
+    scale: 8,
+    latest: "krea2-sprites-s8-vl-mix-latest.safetensors",
+    final: "krea2-sprites-s8-vl-mix-final.safetensors",
+    steps: [1171, 15400, 60984],
+  });
+
+  // 2. Detailed step query via inspectComfy({ loraRun })
+  const detailed = inspectComfy(stepCatalogue, { loraRun: "illustrations-s4" }) as {
+    krea2Loras: ReturnType<typeof listKrea2Loras>;
+  };
+  expect(detailed.krea2Loras).toHaveLength(1);
+  expect(detailed.krea2Loras[0]).toMatchObject({
+    run: "krea2-illustrations-s4-sota",
+    scale: 4,
+    steps: [128, 1436, 2586],
+    checkpoints: [
+      { tag: "global_step128", step: 128, lora: "krea2-illustrations-s4-sota-global_step128.safetensors" },
+      { tag: "global_step1436", step: 1436, lora: "krea2-illustrations-s4-sota-global_step1436.safetensors" },
+      { tag: "global_step2586", step: 2586, lora: "krea2-illustrations-s4-sota-global_step2586.safetensors" },
+      { tag: "latest", lora: "krea2-illustrations-s4-sota-latest.safetensors" },
+    ],
+  });
+
+  // 3. prepareComfyRun selects exact Krea 2 training steps on s8 and s4 runs and adjusts PixelArtFixSprite scale
+  const step15400 = prepareComfyRun(
+    {
+      preset: "krea2-pixel",
+      prompt: "Spellsource pixel art, drawn 544x544 px at 8x scale, of a 64x64-pixel brass owl on a solid fuchsia background.",
+      loraStep: 15400,
+    },
+    stepCatalogue
+  );
+  expect(step15400.graph.adapter.inputs.lora_name).toBe(
+    "krea2-sprites-s8-vl-mix-global_step15400.safetensors"
+  );
+  expect(step15400.graph.native.inputs.scale).toBe(8);
+  expect(pixelAdapter(step15400.graph)).toEqual({
+    modelUri: "krea2-sprites-s8-vl-mix-global_step15400.safetensors",
+    scale: 8,
+  });
+
+  const s4Step2586 = prepareComfyRun(
+    {
+      preset: "krea2-pixel-ref",
+      prompt: "Spellsource pixel art, drawn 544x544 px at 4x scale, of a dragon on a solid fuchsia background.",
+      images: { ref0: "data:image/png;base64,abc" },
+      loraRun: "krea2-illustrations-s4-sota",
+      loraStep: 2586,
+    },
+    stepCatalogue
+  );
+  expect(s4Step2586.graph.adapter.inputs.lora_name).toBe(
+    "krea2-illustrations-s4-sota-global_step2586.safetensors"
+  );
+  expect(s4Step2586.graph.native.inputs.scale).toBe(4);
+  expect(s4Step2586.graph.native.inputs.upscale_factor).toBe(4);
+  expect(loraPixelScale("krea2-illustrations-s4-sota-global_step2586.safetensors")).toBe(4);
+  expect(pixelAdapter(s4Step2586.graph)).toEqual({
+    modelUri: "krea2-illustrations-s4-sota-global_step2586.safetensors",
+    scale: 4,
+  });
+
+  // 4. Direct art-prompt getPrompt also honors loraName and scale
+  const directS4 = getPrompt({
+    positiveText: "a bronze dragon",
+    negativeText: "",
+    seed: 7,
+    loraName: "krea2-illustrations-s4-sota-global_step1436.safetensors",
+  });
+  expect(directS4.adapter.inputs.lora_name).toBe(
+    "krea2-illustrations-s4-sota-global_step1436.safetensors"
+  );
+  expect(directS4.native.inputs.scale).toBe(4);
+  expect(directS4.native.inputs.upscale_factor).toBe(4);
+
+  // 5. Missing step reports nearest installed steps clearly
+  expect(() =>
+    resolveKrea2LoraChoice(stepCatalogue, {
+      loraRun: "krea2-sprites-s8-vl-mix",
+      loraStep: 15000,
+    })
+  ).toThrow(/Nearest available steps: 1171, 15400, 60984/);
 });
