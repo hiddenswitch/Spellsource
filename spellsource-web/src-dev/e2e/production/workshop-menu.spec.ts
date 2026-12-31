@@ -26,10 +26,21 @@ async function click(page: Page, item: UnityUiTargetSpec) {
   await page.mouse.click(point.x, point.y, {delay:80});
 }
 
-test("the Workshop menu keeps Escape and the end of a match inside the battlefield", async ({ page }, info) => {
+test("the Workshop menu keeps Escape and Replay inside the same Unity battlefield", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(pathFor("/try/spell_lightning_strike"));
-  await page.getByRole("button", { name: "Play this card" }).click();
+  const startSeat = async (press: () => Promise<void>) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith("/api/authoring/share-play") && r.ok()
+        && r.request().postDataJSON()?.operation === "start_shared_match"),
+      press(),
+    ]);
+    const payload = await response.json();
+    const id = (payload.match ?? payload.session)?.sessionId;
+    expect(id).toBeTruthy();
+    return id;
+  };
+  const first = await startSeat(() => page.getByRole("button", { name: "Play this card" }).click());
   await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
   const hamburger = await target(page, item => item.name === "Button - Hamburger");
   await click(page, hamburger);
@@ -52,15 +63,22 @@ test("the Workshop menu keeps Escape and the end of a match inside the battlefie
     const state = await queryUnityGameState(page);
     return state?.isGameOver || state?.sessionPhase === "Ended";
   }, { timeout: 20_000 }).toBe(true);
-  await click(page, await target(page, item => /^home$/i.test(item.label)));
-  // The native Home button debounces navigation for 200ms.
-  for (let frame = 0; frame < 8; frame++) {
-    await page.waitForTimeout(100);
-    expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
-  }
+  const canvas = page.locator("canvas").last();
+  const originalCanvas = await canvas.elementHandle();
+  const replay = await target(page, item => /^replay$/i.test(item.label));
+  expect((await queryUnityUiTargets(page)).some(item => /^home$/i.test(item.label))).toBe(false);
+  await canvas.screenshot({path: info.outputPath("workshop-end-game.png")});
+  const next = await startSeat(() => click(page, replay));
+  expect(next === first).toBe(false);
+  await expect.poll(async () => {
+    const state = await queryUnityGameState(page);
+    return state?.sessionPhase === "Live" && !state.isGameOver && state.currentRoute === 12
+      && state.turnNumber === 1 && state.turnCommandsEnabled;
+  }, {timeout: 90_000}).toBe(true);
+  expect(await canvas.evaluate((element, original) => element === original, originalCanvas)).toBe(true);
   await page.keyboard.press("Escape");
   expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
-  await page.locator("canvas").last().screenshot({ path: info.outputPath("workshop-after-exit-attempt.png") });
+  await canvas.screenshot({ path: info.outputPath("workshop-replayed.png") });
 });
 
 test("the standalone main menu retains its Friends action and native button faces", async ({ page }, info) => {
