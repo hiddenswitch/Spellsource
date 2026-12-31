@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { posix } from "node:path";
 import { graphql } from "graphql";
 import { RequestContext } from "@mastra/core/request-context";
 import { createSkillTools } from "@mastra/core/workspace";
@@ -73,6 +74,28 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     }
   });
 
+  it("resolves local guide links through the same skill reader as the authoring agent", () => {
+    for (const { name, references } of listSpellsourceSkillsCatalog()) {
+      const paths = ["SKILL.md", ...references.filter(file => file.endsWith(".md")).map(file => "references/" + file)];
+      for (const path of paths) {
+        const guide = readSpellsourceSkillFile(name, path)!.content;
+        for (const [, link] of guide.matchAll(/\]\(([^)]+)\)/g)) {
+          if (link.includes("://") || link.startsWith("/workspace/artifacts/")) continue;
+          const [file, section] = link.split("#");
+          const target = file ? posix.join(posix.dirname(path), file) : path;
+          const result = readSpellsourceSkillFile(name, target);
+          if (!result) throw new Error(name + "/" + path + " has an unreadable link to " + link);
+          if (section) {
+            const headings = [...result.content.matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
+              title.toLowerCase().replace(/[^a-z0-9 _-]/g, "").replaceAll(" ", "-")
+            );
+            expect(headings).toContain(section);
+          }
+        }
+      }
+    }
+  });
+
   it("discovers all authoring SKILL.md bundles and executes skill, skill_read, and skill_search tools via Mastra Workspace", async () => {
     const catalog = listSpellsourceSkillsCatalog();
     expect(catalog.map((s) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
@@ -133,9 +156,9 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     expect(JSON.stringify(art)).toContain("includeApprovedStatusReference");
     expect(JSON.stringify(art)).toContain("particleSize");
     expect(JSON.stringify(art)).toContain("vfxStudy");
-    expect(AUTHORING_SYSTEM_PROMPT).toContain("layered-casts.md");
-    expect(AUTHORING_SYSTEM_PROMPT).toContain("catalogue-casts.md");
-    expect(AUTHORING_SYSTEM_PROMPT).toContain("battlefield-casts.md");
+    for (const file of ["layered-casts.md", "catalogue-casts.md", "battlefield-casts.md"]) {
+      expect(JSON.stringify(art)).toContain("references/" + file);
+    }
     const staging = await (skillTools.skill_read as any).execute({
       skillName, path: "references/battlefield-casts.md",
     });
@@ -159,10 +182,10 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     });
     expect(JSON.stringify(bindings)).toContain("MissileFiredHandler");
     expect(JSON.stringify(bindings)).toContain("spall-01.png");
-    for (const guide of [JSON.stringify(art), JSON.stringify(bindings), AUTHORING_SYSTEM_PROMPT]) {
+    for (const guide of [JSON.stringify(bindings), AUTHORING_SYSTEM_PROMPT]) {
       expect(guide).toMatch(/!\[[^\]]+\]\(\/workspace\/artifacts\//);
     }
-    for (const guidance of [JSON.stringify(art), JSON.stringify(bindings), AUTHORING_SYSTEM_PROMPT, runComfyDescription]) {
+    for (const guidance of [JSON.stringify(art), JSON.stringify(bindings), runComfyDescription]) {
       expect(guidance).toContain("4–8 px");
       expect(guidance).toContain("1–3 px");
       expect(guidance).toMatch(/decay cels/i);

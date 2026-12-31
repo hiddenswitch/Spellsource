@@ -505,9 +505,11 @@ test("spell art completeness rules, hasVfx project summary, and warm VFX rendere
   const { SpellsourceToolCore } = await import("../../server/authoring/core/tool-core");
   const native = await import("../../server/native-hand-worker");
 
-  expect(AUTHORING_SYSTEM_PROMPT).toContain(
-    "Asking for art on a SPELL (or on cards or sets that include spells) always requires BOTH the card illustration (run_comfy_workflow) AND the spell's cast/impact particle effect and inline preview (build_spell_vfx)"
-  );
+  const spellArt = AUTHORING_SYSTEM_PROMPT.split("\n").find(line => line.includes("run_comfy_workflow"));
+  expect(spellArt).toContain("build_spell_vfx");
+  expect(spellArt).toMatch(/illustration.*cast.*inline Unity preview.*each spell/);
+  expect(spellArt).toMatch(/batches.*illustration choices/);
+  expect(spellArt).toContain("illustration only");
 
   const summary = JSON.parse(
     buildDeterministicProjectSummary({

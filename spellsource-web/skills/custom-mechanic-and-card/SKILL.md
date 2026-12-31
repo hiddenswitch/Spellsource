@@ -1,50 +1,51 @@
 ---
 name: custom-mechanic-and-card
-description: >-
-  Author and test a Spellsource card using CardDesc, triggers, auras, ValueProviders, Discover pools,
-  tokens and enchantments. Use author-card-code for custom SpellHost handlers.
+description: Create, repair or test a card and its supporting rules. Covers CardDesc, tokens, targeting, triggers, auras, ValueProviders, tooltips and engine assertions.
 ---
 
-# Custom mechanics and cards
+# Cards and mechanics
 
-Build the requested card and its necessary tokens or rules. Give each card a clear purpose and a concise name. For a new named character, use the name alone without an appended title or epithet. Keep names supplied by the designer. If a choice changes who gets an effect, when it expires or which zone it uses, check the brief and project first. Ask one focused question if the answer still matters. Leave related cycles and extra cards for a requested expansion.
+## Find the smallest change that solves the problem
 
-## References
+Read the selected card, its callers, tokens and existing tests with `inspect_project_and_catalogue`. Search `includeCatalogue: true` with a focused `query`, `spellClass` or `keywords` for a working precedent. Translate the request into one turn the player can take and the result they should see.
 
-Use `skill_read` or MCP `resources/read` for the relevant example.
-- `references/spelldesc-cookbook.md` — Canonical `battlecry` vs `deathrattle` shapes, `MetaSpell`, `EitherOrSpell`, and `DiscoverSpell`.
-- `references/triggers-auras-filters.md` — `hostTargetType` scoping, `targetPlayer` allegiance, `AuraDesc`, `EntityFilter`, and `AlgebraicValueProvider`.
-- `references/rungym-assertions.groovy` — Deterministic `TestBase.runGym` Groovy test harness templates.
+If “this keeps buffing the wrong unit” describes an existing card, reproduce the event with a bystander. Check who caused the event, who received it and where the spell applies. Patch the incorrect field, keep the key and replay the same turn. If the rule works but its state is invisible, improve the text, tooltip or status art.
 
-## Check catalogue precedents
-1. Use `inspect_project_and_catalogue` with `includeCatalogue: true` and a focused `query`, `spellClass` or `keywords` filter. Check existing project cards and the printed rules of the closest precedent.
-2. Prefer declarative `CardDesc` composition (`MetaSpell` + `ConditionalSpell` + `ValueProvider` + `TriggerDesc`) whenever canonical engine primitives express the mechanic cleanly.
+## Write the card and its dependencies
 
-## Author the CardDesc and required tokens
+Create with `upsert_cards` and `{summary, cards: [{cardKey, cardDesc}]}`. For a targeted edit use `patch_project_state` with `summary` and RFC 6902 `patches` under `/cards_map/<cardKey>/cardDesc/`. Preserve existing bindings. Resolve all referenced keys, including noncollectible tokens. Keep supplied names and give new characters short names without epithets.
 
-Call `upsert_cards` with `summary` and `cards: [{cardKey, cardDesc}]`. Reuse stable keys, mark tokens noncollectible and check references. Use `patch_project_state` with `summary` and `patches` for a narrow RFC 6902 edit.
+Use `net.demilich.metastone.game.cards.desc.CardDesc`. Supply `name`, `type`, `heroClass`, `rarity`, `description`, `collectible`, `set` (normally `CUSTOM`) and `fileFormatVersion: 1`. Use the catalogue ID, the saved class UUID or `ANY` for neutral. For a new class see `new-hero-class`.
 
-1. **`Opener:`** wraps its spell. For an aimed Opener, use `"battlecry": {"targetSelection": "ENEMY_MINIONS", "spell": {"class": "DamageSpell", "value": 2}}` and set `attributes.BATTLECRY` to `true`. Use `"NONE"` for an untargeted Opener.
-2. **`Aftermath:`** takes the effect directly. Use `"deathrattle": {"class": "BuffSpell", "target": "FRIENDLY_HERO", "armorBonus": 4}` and set `attributes.DEATHRATTLES` to `true`.
-3. **Trigger scope (`trigger` or `triggers`)**
-   - Scope the relevant side of `eventTrigger`. For example, `sourcePlayer: "SELF"` restricts `AfterSpellCastedTrigger` to your casts, while `targetPlayer: "SELF"` restricts `DamageReceivedTrigger` to damage on your side. Use `OPPONENT` or `BOTH` as the rule requires.
-   - For “this minion takes damage” use `hostTargetType: "IGNORE_OTHER_TARGETS"`. For “this minion attacks” use `"IGNORE_OTHER_SOURCES"`. Without the host check, other matching actors can also trigger it.
-4. **Discover (`DiscoverSpell`)**
-   - For the usual add-to-hand effect, include `"spell": { "class": "ReceiveCardSpell" }` and `"excludeSource": true`. Check that the pool can offer at least three distinct eligible cards.
-5. **Tooltips**
-   - For a shared keyword such as `Fuse`, `Rig` or `Web`, reuse its definition or author one `MISC_CONTENT` card in `cardsMap` (e.g. `misc_tooltip_fuse`) with `"type": "MISC_CONTENT"`, `"collectible": false`, and `"tooltips": [{ "keywords": ["fuse"], "text": "<b>Fuse (X):</b> Counts down when advanced. At 0, triggers its effect." }]`. The server automatically attaches matching keyword tooltips to every card, minion, weapon, hero power, and enchantment whose text uses that keyword.
-   - For a one-off card-specific explanation (such as summarizing a summoned token on a spell), add `"tooltips": [{ "text": "<b>Rat Hatch:</b> 0/3 Rig. Fuse 2: Summon three Tin Rats." }]` directly on that card (`keywords` omitted or empty).
-6. **Enchantments and status art**
-   - Always set explicit `"name"` and `"description"` on player-visible `ModifyAttributeSpell` / `AddAttributeSpell` / `AddEnchantmentSpell` effects (e.g., `"name": "Fuse", "description": "Fuse -1."` or `"name": "Webbed", "description": "Can't attack until freed."`) instead of relying on auto-inferred attribute names.
-   - Keep internal bookkeeping attributes (`RESERVED_INTEGER_1..4`, `RESERVED_BOOLEAN_1..4`) out of player text. Name and describe visible changes. For a hidden inline counter, omit `description` and show its value on the card with `dynamicDescription` and `AttributeValueProvider`.
-   - For persistent custom status effects (e.g., `Web`, `Vines`, `Chains`, `Runes`, `Burn`), set `"art": { "statusIcon": "...", "statusVisualJson": "{ ... StatusVisualSpec v1.0 ... }" }` on the `ENCHANTMENT` card (or the spell applying it) to render custom 50 PPU outlines (`Solid`, `SegmentedDashes`, `Beveled2px`) and patterned semi-translucent overlays (`TensionStrands`, `ClothFolds`, `GlacialFacets`, `TiledPattern`) with an optional `luauCompanion` pixel-art script. Verify faces and weapons stay readable.
+| Card | Required shape for ordinary plays |
+| --- | --- |
+| `MINION` | Integer `baseManaCost`, nonnegative `baseAttack` and positive `baseHp` |
+| `WEAPON` | `baseManaCost`, `damage` and positive `durability` |
+| `SPELL` or `HERO_POWER` | `baseManaCost`, `targetSelection` for the player’s choice and `spell` for the effect. Use `NONE` for an untargeted play. |
 
-## Verify the behavior
+For a unit received into hand or deck, print cost/attack/health at the granted cost. For a summon print attack/health. Include the cost of a generated spell. Match printed keywords to attributes even when using catalogue wording.
 
-Use `execute_sandbox_check` with `groovyOrJavaTest: {testKey, language: "GROOVY", source}`. Start from `references/rungym-assertions.groovy` or a Java JUnit 5 `TestBase` test. Assert the effect and an unaffected case with diagnostic messages. For example, hit a bystander before the host and verify only the second hit fires the host’s trigger. Iterate with `fuzzGames: 0`, then run the default five smoke games. Set `groovyOrJavaTest.commitToProject: true` for a lasting test. Report the actual result.
+| Player text | Attribute | Player text | Attribute |
+| --- | --- | --- | --- |
+| Guard | `TAUNT` | Hidden | `STEALTH` |
+| Dash | `RUSH` | Dodge | `DIVINE_SHIELD` |
+| Blitz / Charge | `CHARGE` | Toxic | `POISONOUS` |
+| Lifedrain / Drain | `LIFESTEAL` | Extra Strike / Double Attack | `WINDFURY` |
+| Elusive | `UNTARGETABLE_BY_SPELLS` | Reborn | `REBORN` |
 
-When declarative effects cannot express the rule, follow `author-card-code` to compile and bind the handler. Rerun the same test against the saved module. Use `search_spellsource` and `read_spellsource_source` for signatures. Keep reflection and diagnostic probes out of tests.
+## Express the rule
 
-## Art and playback
+- [Spell composition](references/spelldesc-cookbook.md) shows an aimed Opener, Aftermath, sequences and choices. Set `attributes.BATTLECRY` and wrap the Opener’s `spell` with `targetSelection` inside `battlecry`. Set `attributes.DEATHRATTLES` and give `deathrattle` the direct SpellDesc.
+- [Triggers, auras and filters](references/triggers-auras-filters.md) separates `sourcePlayer`, `targetPlayer` and `hostTargetType`. Choose the zone and lifetime. For a self-only event test another actor, the opposing side and the host.
+- For Discover into hand, use `ReceiveCardSpell`, exclude the source and check the remaining pool for at least three distinct eligible choices.
+- Prefer composition when existing effects express the rule. For a new SpellHost handler use `author-card-code`. A custom animation belongs in `spellsource-art`.
 
-Follow `spellsource-art` for card art, statuses and animations. For unpublished project cards and tokens, assign finished art by default. Choose the strongest suitable `run_comfy_workflow` sprite and pass its badge to `upsert_cards` with `cards[].assignBadgeOrArtHash`. Attach reviewed spell and hero power effects or a minion’s `actorEvents` using `build_spell_vfx`. Preserve existing art and bindings when editing mechanics. Verify the result in the appropriate card frame or battlefield view.
+## Make state visible
+
+For a shared keyword reuse the definition or add `tooltips` on a noncollectible `MISC_CONTENT` card or the CLASS. For example, `[{"keywords":["fuse"],"text":"<b>Fuse (X):</b> Counts down when advanced. At 0, triggers its effect."}]`. For a single card add the tooltip there and omit `keywords`.
+
+Give player-visible enchantments an explicit `name` and `description`. Keep internal `RESERVED_INTEGER_1..4` and `RESERVED_BOOLEAN_1..4` names out of the text. For a hidden counter omit its description and show the value with `dynamicDescription` and `AttributeValueProvider`. For a persistent status use `art.statusIcon` and `art.statusVisualJson` on the enchantment or applying spell. Use `spellsource-art` for the status drawing and for finishing unpublished project cards.
+
+## Verify the interaction
+
+Use `execute_sandbox_check` with `groovyOrJavaTest: {testKey, language: "GROOVY", source}`. Adapt the [runGym assertions](references/rungym-assertions.groovy) to the real keys. Assert both the intended result and the unaffected case. Iterate with `fuzzGames: 0`, then run the default five smoke games. Set `groovyOrJavaTest.commitToProject: true` to save a passing regression test. Report the observed result and remaining limits.

@@ -1,5 +1,7 @@
 # Spellsource Web-First Card & Art Authoring Workspace and Unity Navigation Plan
 
+> Historical design plan. For current Workshop behavior, skills and examples, see [card authoring](card-authoring.md#where-guidance-lives). Tool names, endpoints and model choices below describe the original proposal.
+
 **Target Repository:** `hiddenswitch/Spellsource` (`develop` branch baseline `423d5675d`)  
 **Client Submodule Baseline:** `spellsource-client/src/unity` (`hiddenswitch/Spellsource-Client`, `origin/develop` baseline `e1029370`, inspected via warm worktree `/tmp/spell-friends-ui`)  
 **Issue Queue Baseline:** `/mnt/data/spellsource-issue-queue.md` (76 open issues across *Keep or narrow*, *Verify on current build*, and *Roadmap or routing decision*)  

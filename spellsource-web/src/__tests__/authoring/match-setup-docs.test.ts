@@ -7,10 +7,19 @@ import { manageGameSessionInputSchema } from "../../server/authoring/core/tool-c
 const readGuide = (name: string) => readFileSync(resolve(__dirname, "../../../skills/live-playtest-and-rebalance", name), "utf8");
 const examples = (name: string) => [...readGuide(name).matchAll(/```json\n([\s\S]+?)\n```/g)].map(m => JSON.parse(m[1]));
 
-it("shows the same playable board test in the tool and playtest guide", () => {
-  const sample = JSON.parse(gameSessionDescription.split("\n").find(line => line.startsWith("{"))!);
-  expect(examples("SKILL.md")).toEqual([sample]);
-  expect(manageGameSessionInputSchema.parse(sample).scenario?.player1.boardCardIds).toEqual(["minion_moon_fox"]);
+it("stages the focused test in the linked skill with the spell, resources and legal target", () => {
+  expect(gameSessionDescription).toContain("live-playtest-and-rebalance");
+  const [sample] = examples("SKILL.md");
+  const setup = manageGameSessionInputSchema.parse(sample);
+  expect(setup).toMatchObject({
+    operation: "start_match",
+    mode: "HOTSEAT_STEERED",
+    scenario: {
+      player0: { handCardIds: ["spell_bang"], mana: 2, maxMana: 2, deckCardIds: ["minion_doodles"] },
+      player1: { boardCardIds: ["minion_moon_fox"] },
+    },
+  });
+  expect(setup.opponentDecks).toBeUndefined();
 });
 
 it("provides two complete premade lists, with opening cards removed from each draw pile", () => {

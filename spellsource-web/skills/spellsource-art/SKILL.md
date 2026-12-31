@@ -1,27 +1,23 @@
 ---
 name: spellsource-art
-description: >-
-  Unified guide for Spellsource card pixel art, ComfyUI sprite & concept workflows, Besprited pixel
-  editing, scripted Luau spell and status VFX with 12 FPS cels and 60 FPS motion, and card art slots. Activate ONCE per thread whenever generating,
-  editing, critiquing, or assigning card art, concept studies, spell VFX, minion event animations, or recorded battlefield action previews.
+description: Draw, repair or assign card art and status effects. Choreograph a spell or minion event, demonstrate a turn in Unity or make a requested concept study.
 ---
 
-# Spellsource Art, ComfyUI, Besprited & Spell VFX
+# Spellsource art and animation
 
-## Choose the requested result
+## Choose what the player should see
 
-For game content, work from the actual project and catalogue. Read the card and its nested rules, create any requested cards, and give them playable sprites and effects. Preserve supplied and catalogue names. For original names use a compact name or descriptive phrase such as *Alley Lookout*. Omit comma-separated epithets.
+Read the card, its rules and existing assets. For a battlefield, hand or matchup, use the saved project cards and stage them with `live-playtest-and-rebalance`. Only design a new background or standalone image when that is the requested object.
 
 | Request | Start here |
 | --- | --- |
-| See a unit attack, cast a spell or use a hero power | [Direct a playable turn](references/preview-inputs.md) with `build_spell_vfx`. Use the real Unity player in chat. |
-| Design or generate art for a spell or status | Draw the card sprite (`run_comfy_workflow`) **and** [choreograph the cast](references/battlefield-casts.md) + [compose and preview the particle effect](references/vfx-runtime.md) (`build_spell_vfx`). |
-| Give a minion a custom attack, hit, heal, death, summon, afterAttack or trigger | [Bind an actor event](references/actor-events.md). Start with `moon-cut` for a slash. |
-| Draw a card sprite or refine an animation | [Krea 2 captions](references/caption-guide.md) and [Besprited drawing](references/besprited-drawing.md). |
-| Create a board or floor tile | [Battlefield backgrounds](references/backgrounds.md) and [2:1 dimetric pixels](references/besprited-dimetric.md). |
-| Make a concept or edit an image | [ComfyUI presets and custom graphs](references/comfyui-recipes.md) and [Ideogram captions](references/ideogram-4-prompting.md). |
-
-Respect requests limited to rules, previews or standalone studies. A playable turn needs no substitute illustration, HTML board or separate movie.
+| Demonstrate an existing action | [Direct a turn in Unity](references/preview-inputs.md). Keep the saved cards intact. |
+| Create or illustrate a spell | Pair its [sprite](references/caption-guide.md) with a [choreographed cast](references/battlefield-casts.md) and an inline preview for each spell. This includes batches and sprite choices. Respect illustration-only and effect-only requests. |
+| Show a persistent condition | [Draw on the actor mask](references/luau-playbook.md#draw-a-status-on-the-actor-mask) or [attach an aura](references/vfx-runtime.md#status-contours-and-attachment). Check removal. |
+| Give a minion a new move or reaction | [Bind the relevant actor event](references/actor-events.md). Keep the other events intact. |
+| Repair a sprite or refine its animation | [Open the existing art in Besprited](references/besprited-drawing.md). |
+| Draw a play surface or prop | [Battlefield backgrounds](references/backgrounds.md) and [2:1 dimetric pixels](references/besprited-dimetric.md). |
+| Make a concept or edit a reference image | [ComfyUI presets](references/comfyui-recipes.md) and [Ideogram captions](references/ideogram-4-prompting.md). |
 
 ## The first spell preview
 
@@ -39,12 +35,11 @@ Review at game size. Could a recolor pass for an unrelated spell? Is a recipient
 
 ## Stage the turn in Unity
 
-Use one `build_spell_vfx` call with `previewOnly: true` and `battlefieldStudy` per turn. Project and catalogue cards can both appear in a study. The designer can switch **POV**, leave **Auto-play** on or clear it to reset and take the action manually. A preview leaves the match and cards unchanged.
+Use one `build_spell_vfx` call per turn with `previewOnly: true` and `battlefieldStudy`. [Set up the position](references/battlefield-casts.md#design-a-different-position) to expose the action. Supply real cards for draws, summons and Aftermath.
 
-- **Ordinary physical attack.** Go directly to `battlefieldStudy.action: "attack"` with the attacking minion as `cardKey`, its `attackerIndex` and one legal defender. Omit the hierarchy. Supply real cards for draws, Aftermath and summons. The engine resolves the attack for both seats. Check the red crossed swords over the defender’s chest, contact particles, damage, survivors, deaths and reset.
-- **Spell or hero power.** [Set the board](references/battlefield-casts.md#design-a-different-position) to make the effect visible. Give the right champion enough Lun and choose relevant hand cards, wounds, survivors and eligible targets. Include the checked `hierarchyPath` and `hierarchySha256`. These scenes illustrate the specified outcomes. Verify gameplay rules in a playtest.
-- **Input and visibility.** Set `requiresTarget` from the player's choice independently of recipient count. Use `battlefieldStudy.inputLuau` to direct the gesture or give the opposite seat more time. For inspectable piles, set each owner's `deckCardIds`, the still-public subset `knownDeckCardIds` and any `graveyardCardIds`. Include named copies in the totals.
-- **Depth and transfers.** [Inspect both views](references/battlefield-casts.md#stage-the-two-views-of-a-transfer). Trace the receiving hand border, pull replacement sprites to their slots and check the arriving cards. Use the foreground Lun rim for resource grants. Test overhead effects on a crowded row through contact.
+- For ordinary combat set `action: "attack"`, the attacker’s `cardKey`, `attackerIndex` and one legal defender. Omit the hierarchy. The engine resolves combat.
+- For spells and hero powers include the checked `hierarchyPath` and `hierarchySha256`. The scene illustrates the specified outcomes. Verify rules in a playtest.
+- [Direct the input](references/preview-inputs.md) separately from the motion. Set `requiresTarget` from the player’s choice. [Check both views](references/battlefield-casts.md#stage-the-two-views-of-a-transfer) for occlusion, hand transfers and readable counters. Clear Auto-play to test manual input and reset.
 
 ## Compose and review an effect
 
@@ -56,23 +51,21 @@ Use one `build_spell_vfx` call with `previewOnly: true` and `battlefieldStudy` p
 
 ## Present or attach
 
-For unpublished project cards, assign the finished art and attach reviewed VFX by default. Choose the strongest fitting result for each intended card, including new class or scene cards and requested replacements. Preserve existing art on unrelated edits.
+For unpublished project cards, assign the finished art and attach reviewed VFX by default. Preserve existing art on unrelated edits.
 
-- **Scope.** Respect preview-only, rules-only and no-assignment requests. Keep concepts and references private. When the designer wants to choose, show the alternatives without assigning one. Resolve an unclear image or destination first. For existing project cards check `matchingProjectCards[].publication` in `inspect_project_and_catalogue`. Published cards require an explicit assignment request or approval of the exact change. Treat `unknown` as published. Separate protected cards from draft batches. Publishing and standalone saves to a collection or workspace require their own explicit request.
-- **Spell art completeness.** Whenever the designer asks for art on a spell (or on a batch of cards that includes spells), deliver **both** the card illustration (`run_comfy_workflow`) **and** its particle effect + inline preview (`build_spell_vfx`) unless they explicitly request 2D illustrations only. When showing multiple sprite options for the designer to pick from, leave the sprite options unassigned for selection while still creating and previewing each spell's particle effect (and attaching reviewed VFX to unpublished project spells unless asked not to save).
-- **Finished project effect.** Chat displays the Unity preview from `build_spell_vfx`. Attach the reviewed hierarchy using its `hierarchyPath` and `hierarchySha256` with `previewOnly: false`. Omit `battlefieldStudy` and `validateOnly`. Verify the returned revision. A pending proposal or preview leaves the card unchanged.
-- **Standalone drawings and studies.** [Present the selected work](references/vfx-runtime.md#present-a-cast) in one reply. For sandbox redraws inspect a compact nearest-neighbor preview privately with `inspectPng`, then embed it with `![Finished cels](/workspace/artifacts/chips-preview.png)` using the actual path. Include the native PNG. Chat groups these files in one player. A row of 8×8 cels named `*-strip.png` plays at 12 FPS. Identify the chosen pose and avoid repeating images already visible in chat.
+- **Scope.** Respect preview-only, rules-only and no-assignment requests. When the designer wants to choose, leave the alternatives unassigned. If only the illustration is undecided, still preview the cast and attach it to the draft unless asked to hold it. Check `matchingProjectCards[].publication` for existing cards. Published cards require an explicit assignment request or approval of that exact change. Treat `unknown` as published. Handle these separately from drafts. Publishing and standalone saves require an explicit request.
+- **Attach an effect.** Reuse the exact reviewed `hierarchyPath` and `hierarchySha256` with `previewOnly: false`. Omit `battlefieldStudy` and `validateOnly`. Verify the returned revision. A preview or pending proposal leaves the card unchanged.
+- **Standalone studies.** [Present the selected drawing or animation](references/vfx-runtime.md#present-a-cast) with actual artifact paths. `inspectPng` is private. Avoid repeating images already visible in chat.
 
 ## Draw and assign sprites
 
-- **Card art.** Write the [sprite caption](references/caption-guide.md) and call `run_comfy_workflow` with `preset: "krea2-pixel"` for text or `"krea2-pixel-ref"` with `images.ref0` for a reference. Match square `width` and `height` to the subject. Use 192 for tokens and items, 352 for small minions, 544 for standard units and heroes, or 1024 for giants. Set `batchSize` from 1 to 8. See [preset options](references/comfyui-recipes.md) for background, projection and LoRA choices. Call `inspect_comfy()` for installed models or pass `workflow` for a starter graph.
-- **Tiny fragments.** For distinctive **4–8 px** motifs [guide Krea 2 on a 128×128 canvas](references/vfx-runtime.md#tiny-fragments-and-krea-2) with `krea2-pixel-ref`. Set `particleSize` to the longest painted side. The entire 1× PNG in `images.ref0` must fit that limit. Try a 4×5 guide for a 6×6 chip. Pick one private 8×8 cell, keep its `workspacePath` for editing or use its `pngUrl` for a one-frame clip. Hand-place **1–3 px** accents and draw decay cels on a fixed pivot as in the [fragment sheet](assets/combat_fragments.aseprite).
-- **Reference and concept.** Use `search_reference_art({query, source: "auto", view})` for an `artUrl`. For a concept study, write a [bare minified JSON caption](references/ideogram-4-prompting.md) for `ideogram-4.6`. For `ideogram-4.6-edit`, supply `images.source` and an `instruction_caption` object. Use the concept URL to guide a fresh pixel sprite through `krea2-pixel-ref`. Keep the original concept out of production art slots.
-- **Refinement.** Read the [drawing guide](references/besprited-drawing.md) before calling `edit_aseprite_asset`. Open the strongest generated character with `besprited_open` and `connectWidget: true`. Inspect the complete sprite at 8× and 1×. Pass `revision` as `expectedRevision`. Repair anatomy, eyes, palette or matte pixels with 1×1 edits. Regenerate for large pose changes. For scratch characters, audit exterior and interior linework before flat fills, upper-left lighting and selective outlines. Save with `besprited_save`.
+- **New sprite.** Pass the intended `cardKey` for a project sprite. Choose the [subject size and caption](references/caption-guide.md). Call `run_comfy_workflow` with `krea2-pixel` for text or `krea2-pixel-ref` with `images.ref0` to guide a new sprite. A reference from `search_reference_art` supplies an `artUrl`. Keep concept art out of playable slots.
+- **Tiny fragments.** For distinctive **4–8 px** poses, [guide Krea 2 on a 128×128 canvas](references/vfx-runtime.md#tiny-fragments-and-krea-2) with `particleSize` set to the longest painted side. Hand-place **1–3 px** accents and draw decay cels on a fixed pivot.
+- **Refinement.** Read the [drawing guide](references/besprited-drawing.md) before calling `edit_aseprite_asset`. Open the strongest generated character with `besprited_open` and `connectWidget: true`. Inspect the complete sprite at 8× and 1×. Pass `revision` as `expectedRevision`. Repair anatomy, eyes, palette or matte pixels with 1×1 edits. Save with `besprited_save`.
 - **Assignment.** Use the actual variation badge, saved Besprited art hash or workspace PNG path. For example, call `upsert_cards({summary: "Assign the lookout sprite", cards: [{cardKey: "minion_alley_lookout", assignBadgeOrArtHash: "A2"}]})`. Include the full `cardDesc` when creating a card in the same call. For an art-only edit, omit `cardDesc` to preserve the rules. Check the returned card frame. Keep raw concepts and particle cells out of sprite slots.
 
 ## Card art slots and layout overrides (`cardDesc.art`)
 - `art.sprite` (default), `art.cardSprite` (`artSlot: "cardSprite"`), `art.battlefieldSprite` (`artSlot: "battlefieldSprite"`).
 - Flip overrides: `{ named, pivot, flipX, flipY, overrideFlip: true }` (or `flipOverride` in `upsert_cards`).
 - `art.cardLayoutJson`: `cardSize: { width, height }` (`32..512`, default `124×190`), `fullArt: true`, `showSpellEffectOnCard`, `hide: [...]`, and per-slot `elements` overrides.
-- `art.skinOverridesJson` (on `MISC_CONTENT`, `FORMAT`, or game-rules setup cards): replaces backgrounds, base tiles, icons, frames, or any Unity sprite/element match-wide without touching prefabs (`{ "slots": { "board.background"|"board.tile"|"board.podium"|"mana.available"|"mana.used"|"mana.locked"|"card.frame"|"card.banner"|"icon.attack"|"icon.health"|"icon.armor"|"icon.end_turn"|"icon.deck"|"icon.gold"|"status.<name>": "/art/<sha256>.png" | { sprite, color, imageType, pixelsPerUnitMultiplier, active } }, "sprites": { "<builtInSpriteName>": ... }, "paths": { "Background/Layer 1": ... } }`). Live-updates in active WebGL matches and restores losslessly on match exit.
+- For match-wide `art.skinOverridesJson` see [backgrounds and skin slots](references/backgrounds.md#match-wide-art-overrides).

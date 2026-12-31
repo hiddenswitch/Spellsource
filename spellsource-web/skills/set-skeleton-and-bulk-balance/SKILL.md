@@ -7,9 +7,11 @@ description: >-
 
 # Set planning and bulk balance
 
-Match the size of the brief. If a designer wants a few ideas, develop a few distinct, playable cards. Expand into a full set or a cycle only when requested. For a large brief, agree on any missing scope that changes the work, such as the classes or format. Respect explicit counts. An audit alone leaves the project unchanged.
+Distinguish a request to assess the set from a request to change it. For ideas or an audit, report concrete options and leave the project unchanged. To improve a set, reproduce the problem with its existing cards, then edit or fill the specific gaps. Respect requested counts and formats. A new class starts in `new-hero-class`.
 
-Use `references/asfan-and-skeleton-matrix.md` for an optional ten-slot example, theme density math and a patch example.
+If the set only works with a particular Rare, check which cheap cards enable the theme and which only reward it. Try an opener without the rare. Turning a narrow payoff into a useful setup card may solve the problem within the same set size.
+
+See the [slot matrix, theme frequency and patch example](references/asfan-and-skeleton-matrix.md).
 
 ## Audit the current set
 
@@ -24,7 +26,7 @@ Treat these as diagnostics. A small package may be intentionally asymmetric. Che
 
 ## Fill only the gaps in scope
 
-Use slot codes such as `C-M1` or `R-S1` to track class, rarity, mana and purpose. Give every addition a distinct play pattern. Use short names without epithets for new characters. For a requested cycle, compare costs, rarity and strength across classes while keeping their play styles distinct. Save coherent, reviewable groups with `upsert_cards` (`summary` and `cards`) and reuse shared `MISC_CONTENT` tooltips from `custom-mechanic-and-card`. For new unpublished project cards, follow `spellsource-art` to assign finished sprites and attach reviewed effects. Keep balance-only changes scoped to the rules.
+Use slot codes such as `C-M1` or `R-S1` to track class, rarity, mana and purpose. Give every addition a distinct play pattern. For a requested cycle, compare costs, rarity and strength across classes while keeping their play styles distinct. Use `custom-mechanic-and-card` for rules and shared tooltips. Save related cards together with `upsert_cards`. Finish unpublished project cards with `spellsource-art`. Keep balance-only changes scoped to the rules.
 
 ## Apply scoped changes
 
@@ -35,4 +37,4 @@ Check the affected keys first. Supply a `summary` with `patch_project_state` and
 
 ## Recheck the result
 
-Repeat the same audit and compare the affected cards. Exercise changed interactions with a focused `runGym` test. Run `execute_sandbox_check` (five smoke games by default, or `fuzzGames: 8` for a wider sweep). Report observed results, unresolved issues and the saved revision. Smoke games can expose errors but cannot establish competitive balance.
+Repeat the audit using the same filters. Recheck both the weak and strong openings with `execute_sandbox_check`. Confirm the changed keys and compare results before and after. Report observed differences and remaining concerns. Smoke games can expose errors but cannot establish competitive balance.

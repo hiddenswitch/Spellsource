@@ -54,8 +54,11 @@ A Spellsource battleground is strictly divided into two zones so characters, sta
   - **No 1×1 checkerboard noise** across the floor — high-frequency dither shimmers at HiDPI and destroys minion silhouette separation.
 - **Lighting**: Match all Spellsource sprites with **upper-left directional light**; cast soft dark ground shadows from raised perimeter structures toward the lower-right.
 
-## 4. Assigning Backgrounds & Tiles in a Match (`art.skinOverridesJson`)
-Attach `art.skinOverridesJson` to a `MISC_CONTENT` or `FORMAT` card (via `upsert_cards`). It merges automatically into `GameState.skin_overrides_json`, hot-swaps live in WebGL matches, and restores losslessly on match exit:
+## Match-wide art overrides
+
+For a requested board skin, store a JSON string in `art.skinOverridesJson` on a `MISC_CONTENT`, `FORMAT` or game-rules setup card with `upsert_cards`. Preserve unrelated slots. Verify the override in a WebGL match and check that the original art returns on exit.
+
+Use `slots` for `board.background`, `board.tile`, `board.podium`, `mana.available`, `mana.used`, `mana.locked`, `card.frame`, `card.banner`, `icon.attack`, `icon.health`, `icon.armor`, `icon.end_turn`, `icon.deck`, `icon.gold` and `status.<name>`. Values can be sprite paths or objects with `sprite`, `color`, `imageType`, `pixelsPerUnitMultiplier` and `active`. Use `sprites` for built-in sprite names or `paths` for objects such as `Background/Layer 1`. The following object shows two slots before serialization.
 
 ```json
 {

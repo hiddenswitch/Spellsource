@@ -1,14 +1,35 @@
-# Card Authoring
+# Card authoring
 
-## CardDesc Field Reference
+## Choose the change
 
-Every card JSON file deserializes into a `CardDesc`. These are all the fields:
+Describe the turn you want to improve, then inspect the existing cards, dependencies and a comparable play. A designer can ask for an experience without specifying the implementation.
+
+| Request | What to author or edit | How to check it |
+| --- | --- | --- |
+| “The combo never comes together.” | Find the missing setup or timing window. Adjust an existing enabler, power or payoff where possible. | Replay an ordinary opening and the strongest opening. |
+| “I can’t tell which unit paid the cost.” | Check the rule first. If it resolves correctly, give the payer a readable cue and improve the text or tooltip. | Compare the payer, recipient and an unrelated unit in the same turn. |
+| “Show me a battlefield with these factions.” | Reuse cards, author missing pieces, finish their art and stage the hand and board in Unity. | Check both sides and the player’s legal next move. |
+| “Show this attack.” | Stage the existing action. Bind custom event art only for a requested change. | Check contact, responses and the resulting state. |
+
+In Workshop, use the active project revision. Preserve stable keys, unrelated rules and art. A request for ideas, analysis or a preview can be satisfied without changing saved content. Ask one focused question if context leaves an important choice unresolved.
+
+### Where guidance lives
+
+Shared design decisions and permission boundaries belong in the [Workshop instructions](../spellsource-web/src/server/authoring/tools.ts). Keep implementation details in the relevant skill and worked examples in its references. Use the same guides through Workshop’s `skill` and `skill_read` tools or the MCP catalogue at `spellsource://skills`.
+
+- [Cards and mechanics](../spellsource-web/skills/custom-mechanic-and-card/SKILL.md) covers project edits and engine tests. [Scripted handlers](../spellsource-web/skills/author-card-code/SKILL.md) covers custom rules.
+- [Classes](../spellsource-web/skills/new-hero-class/SKILL.md), [sets and balance](../spellsource-web/skills/set-skeleton-and-bulk-balance/SKILL.md) and [Rogue encounters](../spellsource-web/skills/rogue-boss-and-treasures/SKILL.md) cover content that spans several cards.
+- [Art and animation](../spellsource-web/skills/spellsource-art/SKILL.md) covers sprites, effects and recorded turns. [Live playtests](../spellsource-web/skills/live-playtest-and-rebalance/SKILL.md) covers playable positions, snapshots and steering.
+
+## CardDesc field reference
+
+These are common fields in [CardDesc](../spellsource-game/src/main/java/net/demilich/metastone/game/cards/desc/CardDesc.java). Check the [protocol enums](../spellsource-protos/src/main/proto/spellsource.proto) and the compiler revision for exact names.
 
 | Field | Type | Used by | Purpose |
 |-------|------|---------|---------|
 | `name` | string | all | Display name |
-| `baseManaCost` | int | all | Mana cost. Set to 0 for tokens. |
-| `type` | string | all | `MINION`, `SPELL`, `WEAPON`, `HERO`, `HERO_POWER`, `CLASS`, `CHOOSE_ONE`, `ENCHANTMENT` |
+| `baseManaCost` | int | all | Play cost. Tokens received into a hand can have a cost. |
+| `type` | string | all | `MINION`, `SPELL`, `WEAPON`, `HERO`, `HERO_POWER`, `CLASS`, `CHOOSE_ONE`, `ENCHANTMENT`, `MISC_CONTENT`, `FORMAT`, `GROUP`, `ROGUE_CHOICE` |
 | `heroClass` | string | all | Class UUID, legacy catalogue ID, or `"ANY"` for neutral. Workshop assigns the UUID on first upsert using the project ID and CLASS card key. |
 | `heroClasses` | string[] | multi-class | For tri-class cards |
 | `rarity` | string | all | `FREE`, `COMMON`, `RARE`, `EPIC`, `LEGENDARY`, `ALLIANCE` |
@@ -20,7 +41,7 @@ Every card JSON file deserializes into a `CardDesc`. These are all the fields:
 | `durability` | int | weapons | Weapon durability |
 | `heroPower` | string | heroes | Card ID of the hero power |
 | `hero` | string | CLASS cards | Card ID of the default hero |
-| `collectible` | bool | all | Whether it appears in discovers/collection. Default `true`. |
+| `collectible` | bool | all | Set explicitly. Generated tokens are noncollectible. |
 | `set` | string | all | Always `"CUSTOM"` for community cards |
 | `fileFormatVersion` | int | all | Always `1` |
 | `attributes` | object | all | Map of attribute names to `true` or a number |
@@ -68,7 +89,7 @@ Every card JSON file deserializes into a `CardDesc`. These are all the fields:
 ```
 The `targetSelection` on a battlecry determines what the player picks. The spell receives the chosen target. You must also set `"BATTLECRY": true` in `attributes`.
 
-**Deathrattle (SpellDesc)** — a direct spell object. Do NOT wrap it in `{"spell": ...}`:
+**Aftermath** uses a direct SpellDesc in `deathrattle` and `"DEATHRATTLES": true` in `attributes`.
 ```json
 "deathrattle": {
   "class": "SummonSpell",
@@ -133,25 +154,11 @@ Aura classes include `BuffAura`, `AttributeAura`, `CardCostModifierAura`, `Spell
 }
 ```
 
-## File Naming and Placement
+## Catalogue files
 
-File names: `{type}_{name}.json`, all lowercase, underscores for spaces.
+In the repository, the file name without `.json` is the card ID. Use lowercase names with underscores such as `minion_big_bro.json`. Under [cards](../spellsource-cards-git/src/main/resources/cards), place community files in `collectible/{heroClass}/custom/` or `uncollectible/{heroClass}/custom/` as appropriate. Keep existing names stable. To retire a collectible, set `collectible` to `false` and retain the referenced record.
 
-Type prefixes: `minion_`, `spell_`, `weapon_`, `hero_`, `hero_power_`, `token_`, `enchantment_`, `permanent_`.
-
-Card ID = filename without `.json`. Never change a card's filename after release.
-
-Collectible cards go in `cards/collectible/{heroClass}/custom/`. Tokens and uncollectible cards go in `cards/uncollectible/{heroClass}/custom/`.
-
-## Engineering Rules
-
-- Never rename existing card files.
-- Never delete cards. Set `"collectible": false` instead.
-- Always include `"set": "CUSTOM"` and `"fileFormatVersion": 1`.
-- Deathrattle is a direct SpellDesc. Wrong: `"deathrattle": {"spell": {...}}`. Right: `"deathrattle": {"class": "...", ...}`.
-- Battlecry needs both the `battlecry` field and `"BATTLECRY": true` in attributes.
-
-## TargetSelection Values
+## Common TargetSelection values
 
 `NONE` — no target prompt. `ANY` — any character. `MINIONS` — any minion. `ENEMY_CHARACTERS` — enemy hero or minions. `FRIENDLY_CHARACTERS` — friendly hero or minions. `ENEMY_MINIONS` — enemy minions only. `FRIENDLY_MINIONS` — friendly minions only. `HEROES` — either hero. `ENEMY_HERO` — enemy hero only. `FRIENDLY_HERO` — friendly hero only.
 
@@ -200,7 +207,7 @@ Use these as string values for `"target"` in spell JSON.
 | `DIVINE_SHIELD` | true | Dodge |
 | `STEALTH` | true | Hidden |
 | `POISONOUS` | true | Toxic |
-| `LIFESTEAL` | true | Drain |
+| `LIFESTEAL` | true | Lifedrain / Drain |
 | `WINDFURY` | true | Extra Strike |
 | `UNTARGETABLE_BY_SPELLS` | true | Elusive |
 | `DECAY` | true | Loses 1 HP/durability each turn |
@@ -218,7 +225,9 @@ Use these as string values for `"target"` in spell JSON.
 
 For a unit added to a hand or deck, write **cost/attack/health**, using the cost the effect gives that unit. Enlist reads “Receive a 1/2/2 Knight.” Conscript creates the same Knight for free and reads “Receive a 0/2/2 Knight.” For a unit summoned directly to the battlefield, write **attack/health**. For a generated spell, give its cost before its name. When a token pool has several possible costs, describe the range or the condition that determines the cost.
 
-## Complete Card Examples
+## Catalogue examples
+
+These descriptors reference existing cards and tokens. Resolve those keys and adapt the class, text and dependencies when creating a new card.
 
 **Minion with battlecry:**
 ```json

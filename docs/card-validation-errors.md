@@ -1,13 +1,11 @@
 # Card Validation Errors Reference
 
-Analysis of 215 CardValidationTests failures in `spellsource-cards-private` (internalcontent).
+This report records 215 CardValidationTests failures in `spellsource-cards-private` (internalcontent). Its class and enum lists describe the version examined. For a new card use the [current field reference](card-authoring.md#carddesc-field-reference) and verify the exact spell, filter or trigger in the compiler revision.
 
 ## Error Categories
 
 ### 1. Invalid Card Type: LOCATION (28 cards)
 `"type": "LOCATION"` does not exist in the protobuf `CardType` enum.
-
-Valid `CardType` values: `HERO`, `MINION`, `SPELL`, `WEAPON`, `HERO_POWER`, `GROUP`, `CHOOSE_ONE`, `ENCHANTMENT`, `CLASS`, `FORMAT`.
 
 **Fix**: Convert to `"type": "SPELL"` with appropriate spell/trigger implementation.
 
@@ -154,10 +152,9 @@ Fields that don't exist on the expected descriptor classes:
 - `minion_dragon_breeder.json` - unknown crash
 - `minion_manari_mosher.json` - unknown crash
 
-## Valid Enum Reference
+## Enums at the time of the audit
 
-### CardType
-`HERO`, `MINION`, `SPELL`, `WEAPON`, `HERO_POWER`, `GROUP`, `CHOOSE_ONE`, `ENCHANTMENT`, `CLASS`, `FORMAT`
+See [CardType in the protocol](../spellsource-protos/src/main/proto/spellsource.proto) for the current card types.
 
 ### SpellArg
 `AFTERMATH_ID`, `ARMOR_BONUS`, `ATTACK_BONUS`, `ATTRIBUTE`, `AURA`, `BATTLECRY`, `BOARD_POSITION_ABSOLUTE`, `BOARD_POSITION_RELATIVE`, `CANNOT_RECEIVE_OWNED`, `CARD`, `CARD_COST_MODIFIER`, `CARD_DESC_TYPE`, `CARD_FILTER`, `CARD_FILTERS`, `CARD_LOCATION`, `CARDS`, `CARD_SOURCE`, `CARD_SOURCES`, `CARD_TYPE`, `CLASS`, `CONDITION`, `CONDITIONS`, `DESCRIPTION`, `EXCLUSIVE`, `FILTER`, `FULL_MANA_CRYSTALS`, `GROUP`, `HOW_MANY`, `HP_BONUS`, `IGNORE_SPELL_DAMAGE`, `MANA`, `NAME`, `OPERATION`, `PACT`, `QUEST`, `RACE`, `RANDOM_TARGET`, `REVERT_TRIGGER`, `SECONDARY_NAME`, `SECONDARY_TARGET`, `SECONDARY_VALUE`, `SECOND_REVERT_TRIGGER`, `SECRET`, `SOURCE`, `SPELL`, `SPELLS`, `SUMMON_AURA`, `SUMMON_BASE_ATTACK`, `SUMMON_BASE_HP`, `SUMMON_BATTLECRY`, `SUMMON_CHARGE`, `SUMMON_DEATHRATTLE`, `SUMMON_DIVINE_SHIELD`, `SUMMON_STEALTH`, `SUMMON_TAUNT`, `SUMMON_TRIGGERS`, `SUMMON_WINDFURY`, `TARGET`, `TARGET_PLAYER`, `TARGET_SELECTION`, `TRIGGER`, `TRIGGERS`, `VALUE`, `ZONES`
