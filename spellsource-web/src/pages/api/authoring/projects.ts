@@ -416,7 +416,9 @@ export default async function authoringProjectsHandler(
         if (!setup.success) {
           return res.status(400).json({error: "Incomplete match setup. Ask for a new Play button with both players, hands, decks, resources and a seed.", issues: setup.error.issues});
         }
-        const sourceMessageId = await awaitMatchSetup(gqlClient, userSub, body);
+        const sourceMessageId = await awaitMatchSetup(gqlClient, userSub, body, {
+          isGuest: auth.isGuest,
+        });
         const scenario = setup.data.scenario;
         if (body.opponentLobby) {
           const previous = await readMatchReceipt(accessToken,body.previousResumeToken);
@@ -437,8 +439,20 @@ export default async function authoringProjectsHandler(
           fromSnapshotId: body.fromSnapshotId,
           compatibilityMode: body.compatibilityMode,
         });
+        const allowReadOnlyViewer =
+          auth.isGuest ||
+          Boolean(
+            body.threadId &&
+              !(await getAuthoringSharingService().getConversationAccess(userSub, body.threadId, auth))
+                .canEdit
+          );
         try {
-          await recordMatchOrigin(gqlClient, matchSession.id, {...body,sourceMessageId});
+          await recordMatchOrigin(
+            gqlClient,
+            matchSession.id,
+            { ...body, sourceMessageId },
+            { allowReadOnlyViewer }
+          );
         } catch (error) {
           if (matchSession.playerSecret) await gqlClient.executeGraphQL(
             "mutation RetireUnboundSeat($id:String!,$secret:String!) { retireAuthoringMatch(sessionId:$id,playerSecret:$secret) }",

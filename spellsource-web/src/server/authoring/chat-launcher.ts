@@ -560,6 +560,15 @@ export async function launchAuthoringChatTurn(
         }
         await response.finish();
         await lease.release();
+        const sharingSvc = getAuthoringSharingService();
+        sharingSvc.setActiveRunOwner(thread.id, null);
+        sharingSvc.publishThreadEvent({
+          type: "RUN_FINISHED",
+          threadId: thread.id,
+          actorSub: userSub,
+          messageId: assistantMessageId,
+          timestamp: new Date().toISOString(),
+        });
         if (turnLoopLaunched) {
           turnSpan.end();
         }

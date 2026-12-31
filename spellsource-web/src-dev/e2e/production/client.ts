@@ -250,7 +250,30 @@ export async function useGuestSession(page: Page) {
   seats.set(ctx,seat);
   await ctx.route("**/api/auth/session*", route => route.fulfill({json:{
     user:{name:"Browser test"}, expires:new Date(Date.now()+3600000).toISOString(),
-    token:{sub:seat.userId,accessToken:seat.token},
+    token:{sub:seat.userId,accessToken:seat.token,isGuest:true},
+  }}));
+  return seat;
+}
+
+export async function useFullAccountSession(page: Page) {
+  const ctx = page.context();
+  const existing = seats.get(ctx);
+  if (existing) return existing;
+  const origin = process.env.SPELLSOURCE_GRAPHQL_ORIGIN ?? "https://graphql.spellsource.com";
+  const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const username = `qa_${nonce}`;
+  const password = `QaPass!${nonce}9`;
+  const response = await ctx.request.post(origin + "/graphql", {data:{
+    query: "mutation TestAccount($input:CreateAccountInput!) {createAccount(input:$input) {userEntity{id} accessToken{token}}}",
+    variables: {input: {guest: false, decks: true, username, email: `${username}@spellsource.com`, password}},
+  }});
+  const acct = (await response.json()).data?.createAccount;
+  if (!acct?.accessToken?.token) throw new Error("Could not provision full authoring test account");
+  const seat = {userId:acct.userEntity.id, token:acct.accessToken.token, origin};
+  seats.set(ctx,seat);
+  await ctx.route("**/api/auth/session*", route => route.fulfill({json:{
+    user:{name:username}, expires:new Date(Date.now()+3600000).toISOString(),
+    token:{sub:seat.userId,accessToken:seat.token,isGuest:false},
   }}));
   return seat;
 }

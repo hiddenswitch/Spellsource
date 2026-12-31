@@ -22,15 +22,25 @@ export default async function artifacts(req: NextApiRequest, res: NextApiRespons
   if (after !== undefined && (typeof after !== "string" || after.length > 2048)) return res.status(400).end();
   try {
     const client = new AuthoringGraphQLDataClient(auth);
+    const isUploads = tab === "uploads";
     const {allAuthoringChatMessages: page} = await client.executeGraphQL<{allAuthoringChatMessages: Page}>(
-      `query WorkshopArtifactHistory($owner: String!, $after: Cursor, $role: String!) {
-        allAuthoringChatMessages(first: 20, after: $after, condition: {authorSub: $owner, role: $role},
-          orderBy: [CREATED_AT_DESC, ID_DESC]) {
-          nodes { id authorSub role projectId threadId partsJson }
-          pageInfo {hasNextPage endCursor}
-        }
-      }`, {owner: auth.userSub, after: after ?? null, role:tab === "uploads" ? "user" : "assistant"});
-    const items = page.nodes.flatMap(tab === "uploads" ? messageUploads : messageArtifacts);
+      isUploads
+        ? `query WorkshopUploadHistory($owner: String!, $after: Cursor) {
+            allAuthoringChatMessages(first: 20, after: $after, condition: {authorSub: $owner, role: "user"},
+              orderBy: [CREATED_AT_DESC, ID_DESC]) {
+              nodes { id authorSub role projectId threadId partsJson }
+              pageInfo {hasNextPage endCursor}
+            }
+          }`
+        : `query WorkshopArtifactHistory($after: Cursor) {
+            allAuthoringChatMessages(first: 20, after: $after, condition: {role: "assistant"},
+              orderBy: [CREATED_AT_DESC, ID_DESC]) {
+              nodes { id authorSub role projectId threadId partsJson }
+              pageInfo {hasNextPage endCursor}
+            }
+          }`,
+      isUploads ? {owner: auth.userSub, after: after ?? null} : {after: after ?? null});
+    const items = page.nodes.flatMap(isUploads ? messageUploads : messageArtifacts);
     return res.json({items:kinds.size ? items.filter(item => kinds.has(item.kind)) : items, after:page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null});
   } catch (error) {
     recordFailure(error);

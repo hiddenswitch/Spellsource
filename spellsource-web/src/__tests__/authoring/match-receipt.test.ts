@@ -81,3 +81,66 @@ test("match sources resolve a selected saved position against the owned assistan
     await expect(awaitMatchSetup(client,"other",{...scope,fromSnapshotId:"first"})).rejects.toThrow("saved reply");
   }
 });
+
+test("an OpenFGA-redeemed guest viewer can play a match from a shared conversation without mutating owner messages", async () => {
+  const { awaitMatchSetup, recordMatchOrigin } = await import("../../server/authoring/match-receipt");
+  const { fgaInvite, fgaThread, getAuthoringOpenFgaClient } = await import("../../server/authoring/openfga-client");
+  const fga = getAuthoringOpenFgaClient();
+  const inviteId = "11111111-2222-4333-8444-555555555555";
+  const threadId = "thread-shared-guest-play";
+  await fga.writeTuples([
+    { user: "user:alice-owner", relation: "owner", object: fgaThread(threadId) },
+    { user: "guest:*", relation: "can_redeem_guest", object: fgaInvite(inviteId) },
+    { user: "guest:guest-viewer-1", relation: "redeemed_viewer", object: fgaInvite(inviteId) },
+    { user: `${fgaInvite(inviteId)}#redeemed_viewer`, relation: "viewer", object: fgaThread(threadId) },
+  ]);
+  const message = {
+    id: "shared-play-msg",
+    projectId: "proj-shared",
+    threadId,
+    role: "assistant",
+    status: "COMPLETE",
+    authorSub: "alice-owner",
+    partsJson: [{ toolCallId: "play-shared", output: { matchSetup: { mode: "BOT" } } }],
+  };
+  const client = {
+    getThreadMessages: async () => [message],
+    executeGraphQL: async () => {
+      throw new Error("ERROR 42501: new row violates row-level security policy");
+    },
+  } as unknown as AuthoringGraphQLDataClient;
+  const origin = { projectId: "proj-shared", threadId, toolCallId: "play-shared" };
+  expect(await awaitMatchSetup(client, "guest-viewer-1", origin, { isGuest: true })).toBe("shared-play-msg");
+  await expect(awaitMatchSetup(client, "uninvited-guest", origin, { isGuest: true })).rejects.toThrow("saved reply");
+  await expect(
+    recordMatchOrigin(client, "session-guest-1", { ...origin, sourceMessageId: "shared-play-msg" }, { allowReadOnlyViewer: true })
+  ).resolves.toBeUndefined();
+
+  // Also verify resumeMatch on page reload succeeds for the guest viewer without 409 MatchOriginError!
+  const guestJwt =
+    "test." +
+    Buffer.from(
+      JSON.stringify({ sub: "guest-viewer-1", preferred_username: "guest_1798679000" })
+    ).toString("base64url") +
+    ".test";
+  const { resumeToken } = await matchCredentials(guestJwt, {
+    sessionId: "session-guest-1",
+    gameId: "game-guest-1",
+    playerKey: "seat-g",
+    playerSecret: "secret-g",
+  });
+  const resumeClient = {
+    getThreadMessages: async () => [message],
+    executeGraphQL: jest.fn(async (q: string) => {
+      if (q.includes("BindWorkshopPosition")) {
+        throw new Error("ERROR 42501: new row violates row-level security policy");
+      }
+      return { authoringMatchActive: true };
+    }),
+  } as unknown as AuthoringGraphQLDataClient;
+  const reply = { setHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn() };
+  await resumeMatch(resumeClient, guestJwt, resumeToken, reply as unknown as NextApiResponse, origin);
+  expect(reply.json).toHaveBeenCalledWith(
+    expect.objectContaining({ resumeToken, webglAccessToken: guestJwt })
+  );
+});

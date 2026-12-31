@@ -910,23 +910,80 @@ public final class AuthoringMatchManager {
 			return Future.failedFuture("Invalid project UUID: " + projectId);
 		}
 
+		boolean requireWriteAccess = draftCardsOverride != null;
 		String sql;
 		Tuple params;
 		if (revisionId != null && !revisionId.isBlank()) {
-			sql = """
+			sql = requireWriteAccess
+					? """
 					SELECT r.id, r.cards_map, r.encounter_spec
 					FROM spellsource.authoring_revisions r
-					JOIN spellsource.authoring_project_members m ON m.project_id = r.project_id
-					WHERE r.project_id = $1 AND r.id = $2 AND m.user_sub = $3 AND m.role IN ('OWNER', 'EDITOR')
+					WHERE r.project_id = $1 AND r.id = $2
+					  AND (
+					    EXISTS (
+					      SELECT 1 FROM spellsource.authoring_project_members m
+					      WHERE m.project_id = r.project_id AND m.user_sub = $3 AND m.role IN ('OWNER', 'EDITOR')
+					    )
+					    OR EXISTS (
+					      SELECT 1 FROM spellsource.authoring_thread_members tm
+					      WHERE tm.project_id = r.project_id AND tm.user_sub = $3 AND tm.role = 'EDITOR'
+					    )
+					  )
+					"""
+					: """
+					SELECT r.id, r.cards_map, r.encounter_spec
+					FROM spellsource.authoring_revisions r
+					JOIN spellsource.authoring_projects p ON p.id = r.project_id
+					WHERE r.project_id = $1 AND r.id = $2 AND NOT p.is_archived
+					  AND (
+					    p.owner_sub = $3
+					    OR p.is_shared
+					    OR EXISTS (
+					      SELECT 1 FROM spellsource.authoring_project_members m
+					      WHERE m.project_id = r.project_id AND m.user_sub = $3
+					    )
+					    OR EXISTS (
+					      SELECT 1 FROM spellsource.authoring_thread_members tm
+					      WHERE tm.project_id = r.project_id AND tm.user_sub = $3
+					    )
+					  )
 					""";
 			params = Tuple.of(projectUuid, UUID.fromString(revisionId), userId);
 		} else {
-			sql = """
+			sql = requireWriteAccess
+					? """
 					SELECT r.id, r.cards_map, r.encounter_spec
 					FROM spellsource.authoring_projects p
 					JOIN spellsource.authoring_revisions r ON r.id = p.head_revision_id
-					JOIN spellsource.authoring_project_members m ON m.project_id = p.id
-					WHERE p.id = $1 AND m.user_sub = $2 AND m.role IN ('OWNER', 'EDITOR')
+					WHERE p.id = $1
+					  AND (
+					    EXISTS (
+					      SELECT 1 FROM spellsource.authoring_project_members m
+					      WHERE m.project_id = p.id AND m.user_sub = $2 AND m.role IN ('OWNER', 'EDITOR')
+					    )
+					    OR EXISTS (
+					      SELECT 1 FROM spellsource.authoring_thread_members tm
+					      WHERE tm.project_id = p.id AND tm.user_sub = $2 AND tm.role = 'EDITOR'
+					    )
+					  )
+					"""
+					: """
+					SELECT r.id, r.cards_map, r.encounter_spec
+					FROM spellsource.authoring_projects p
+					JOIN spellsource.authoring_revisions r ON r.id = p.head_revision_id
+					WHERE p.id = $1 AND NOT p.is_archived
+					  AND (
+					    p.owner_sub = $2
+					    OR p.is_shared
+					    OR EXISTS (
+					      SELECT 1 FROM spellsource.authoring_project_members m
+					      WHERE m.project_id = p.id AND m.user_sub = $2
+					    )
+					    OR EXISTS (
+					      SELECT 1 FROM spellsource.authoring_thread_members tm
+					      WHERE tm.project_id = p.id AND tm.user_sub = $2
+					    )
+					  )
 					""";
 			params = Tuple.of(projectUuid, userId);
 		}
@@ -957,10 +1014,15 @@ public final class AuthoringMatchManager {
 	private static Future<StoredSnapshot> loadSnapshot(String userId, String projectId, String snapshotId) {
 		var cached = SNAPSHOTS_CACHE.get(snapshotId);
 		if (cached != null) {
-			if (!cached.projectId().equals(projectId) || !cached.ownerSub().equals(userId)) {
+			if (!cached.projectId().equals(projectId)) {
 				return Future.failedFuture("Snapshot not found or unauthorized");
 			}
-			return Future.succeededFuture(cached);
+			if (cached.ownerSub().equals(userId)) {
+				return Future.succeededFuture(cached);
+			}
+			if (Vertx.currentContext() == null) {
+				return Future.failedFuture("Snapshot not found or unauthorized");
+			}
 		}
 		if (Vertx.currentContext() == null) {
 			return Future.failedFuture("Snapshot not found: " + snapshotId);
@@ -970,8 +1032,20 @@ public final class AuthoringMatchManager {
 				       s.cards_manifest_json, s.trace_json, s.game_state_json, s.scenario_spec_json,
 				       s.turn_number, s.active_player_id
 				FROM spellsource.authoring_game_snapshots s
-				JOIN spellsource.authoring_project_members m ON m.project_id = s.project_id
-				WHERE s.id = $1 AND s.project_id = $2 AND m.user_sub = $3 AND m.role IN ('OWNER', 'EDITOR')
+				JOIN spellsource.authoring_projects p ON p.id = s.project_id
+				WHERE s.id = $1 AND s.project_id = $2 AND NOT p.is_archived
+				  AND (
+				    p.owner_sub = $3
+				    OR p.is_shared
+				    OR EXISTS (
+				      SELECT 1 FROM spellsource.authoring_project_members m
+				      WHERE m.project_id = s.project_id AND m.user_sub = $3
+				    )
+				    OR EXISTS (
+				      SELECT 1 FROM spellsource.authoring_thread_members tm
+				      WHERE tm.project_id = s.project_id AND tm.user_sub = $3
+				    )
+				  )
 				""")
 				.execute(Tuple.of(UUID.fromString(snapshotId), UUID.fromString(projectId), userId))
 				.compose(rows -> {

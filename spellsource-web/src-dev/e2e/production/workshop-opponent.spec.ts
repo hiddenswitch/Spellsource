@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { queryUnityGameState, test, useGuestSession } from "./client";
+import { queryUnityGameState, test, useFullAccountSession } from "./client";
 
 test.use({ trace: "off" });
 test("a Workshop guest joins the unpublished opponent seat and reloads", async ({
@@ -11,7 +11,7 @@ test("a Workshop guest joins the unpublished opponent seat and reloads", async (
   test.setTimeout(240_000);
   const sender = await browser.newContext();
   try {
-    const owner = await useGuestSession(await sender.newPage());
+    const owner = await useFullAccountSession(await sender.newPage());
     const headers = { Authorization: "Bearer " + owner.token };
     const post = async (data: object, route = "projects") => {
       const response = await request.post("/api/authoring/" + route, { headers, data });
@@ -109,7 +109,7 @@ for (const mode of ["assigned", "choice", "collection"])
     test.skip(process.env.WORKSHOP_E2E_OPPONENT !== "1", "Creates private QA playtests");
     test.setTimeout(240_000);
     const sender = await browser.newContext();
-    const owner = await useGuestSession(await sender.newPage());
+    const owner = await useFullAccountSession(await sender.newPage());
     const headers = { Authorization: "Bearer " + owner.token };
     const post = async (data: object, route = "share-play") => {
       const response = await request.post("/api/authoring/" + route, { headers, data });

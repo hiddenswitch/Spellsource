@@ -1809,6 +1809,34 @@ public class AuthoringWorkspaceTests {
 				}
 				conn.rollback(beforeGuestEditor);
 
+				// Seed stream events on thread 1 (shared) vs thread 2 (unshared) + project art asset for V57 RLS verification
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_stream_events (thread_id, project_id, message_id, seq, chunk_json)
+						VALUES (?, ?, ?, 1, '{"delta":"shared-stream-1"}'::jsonb)
+						""")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, projectAId);
+					ps.setObject(3, thread1OwnerMsgId);
+					assertEquals(1, ps.executeUpdate());
+				}
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_stream_events (thread_id, project_id, message_id, seq, chunk_json)
+						SELECT thread_id, project_id, id, 1, '{"delta":"secret-stream-2"}'::jsonb
+						FROM spellsource.authoring_chat_messages WHERE thread_id = ? LIMIT 1
+						""")) {
+					ps.setObject(1, thread2Id);
+					assertEquals(1, ps.executeUpdate());
+				}
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_art_assets (
+						  sha256, project_id, owner_sub, s3_key_1x, art_w, art_h, scale
+						) VALUES (repeat('c', 64), ?, 'user-a-uuid-0001', 'sha256/' || repeat('c', 64) || '.png', 32, 32, 1)
+						ON CONFLICT DO NOTHING
+						""")) {
+					ps.setObject(1, projectAId);
+					ps.executeUpdate();
+				}
+
 				// Create active VIEWER invite, active EDITOR invite, and expired ARTIFACT invite (UUID ids only!)
 				UUID publicInviteId = UUID.randomUUID();
 				UUID editorInviteId = UUID.randomUUID();
@@ -1923,6 +1951,29 @@ public class AuthoringWorkspaceTests {
 								"FORCE RLS must isolate sibling thread2 messages from redeemed guest");
 					}
 				}
+				// V57: Redeemed Guest viewer reads project art assets and ONLY shared thread1 stream events (0 secret thread2 stream events)
+				try (Statement st = conn.createStatement();
+				     ResultSet rs = st.executeQuery("SELECT count(*) FROM spellsource.authoring_art_assets WHERE project_id = '" + projectAId + "'")) {
+					assertTrue(rs.next());
+					assertTrue(rs.getInt(1) >= 1, "Redeemed guest viewer must read shared project art assets via V57 FORCE RLS");
+				}
+				try (Statement st = conn.createStatement();
+				     ResultSet rs = st.executeQuery("SELECT count(*) FROM spellsource.authoring_art_assets WHERE project_id <> '" + projectAId + "'")) {
+					assertTrue(rs.next());
+					assertEquals(0, rs.getInt(1), "Redeemed guest viewer must see 0 art assets from unshared projects");
+				}
+				try (Statement st = conn.createStatement();
+				     ResultSet rs = st.executeQuery("SELECT chunk_json::text FROM spellsource.authoring_stream_events")) {
+					int evCount = 0;
+					StringBuilder evPayload = new StringBuilder();
+					while (rs.next()) {
+						evCount++;
+						evPayload.append(rs.getString(1));
+					}
+					assertTrue(evCount >= 1, "Redeemed guest viewer must see shared thread stream events and 0 sibling thread stream events");
+					assertTrue(evPayload.toString().contains("shared-stream-1"));
+					assertFalse(evPayload.toString().contains("secret-stream-2"));
+				}
 				var beforeGuestWriteMsg = conn.setSavepoint();
 				try (PreparedStatement ps = conn.prepareStatement("""
 						INSERT INTO spellsource.authoring_chat_messages (id, thread_id, project_id, author_sub, role, parts_json, status)
@@ -1971,6 +2022,16 @@ public class AuthoringWorkspaceTests {
 						assertTrue(rs.next());
 						assertTrue(rs.getString(1).contains("EDITOR"));
 					}
+				}
+				// V57: Thread-level EDITOR (User B) can write stream events on the shared thread under FORCE RLS
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_stream_events (thread_id, project_id, message_id, seq, chunk_json)
+						VALUES (?, ?, ?, 99, '{"delta":"collab-editor-stream"}'::jsonb)
+						""")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, projectAId);
+					ps.setObject(3, thread1OwnerMsgId);
+					assertEquals(1, ps.executeUpdate());
 				}
 				try (PreparedStatement ps = conn.prepareStatement(
 						"SELECT spellsource.get_authoring_thread_participants(?)::text")) {

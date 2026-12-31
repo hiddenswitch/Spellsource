@@ -7,8 +7,6 @@ import { isGuestUsername } from "../../../server/authoring/openfga-client";
 import type { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
 import { NextApiRequest, NextApiResponse } from "next";
 
-const initialAuthConfig = getServerConfig();
-
 interface MintedKeycloakGuest {
   sub: string;
   username: string;
@@ -38,6 +36,27 @@ function parseJwtIdentity(accessToken: string): {
   } catch {
     return {};
   }
+}
+
+export function shouldUseSecureNextAuthCookies(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const cfg = getServerConfig();
+  const nextAuthUrl = env.NEXTAUTH_URL ?? cfg.publicBaseUrl ?? "";
+  return nextAuthUrl.startsWith("https://");
+}
+
+function appendSetCookieHeader(res: NextApiResponse, cookieValue: string): void {
+  const existing = res.getHeader("Set-Cookie");
+  if (!existing) {
+    res.setHeader("Set-Cookie", cookieValue);
+    return;
+  }
+  if (Array.isArray(existing)) {
+    res.setHeader("Set-Cookie", [...existing.map(String), cookieValue]);
+    return;
+  }
+  res.setHeader("Set-Cookie", [String(existing), cookieValue]);
 }
 
 export async function mintKeycloakGuestViaGraphQL(options?: {
@@ -97,147 +116,162 @@ export async function mintKeycloakGuestViaGraphQL(options?: {
   return { sub, username, accessToken, accessTokenExpires };
 }
 
-export const NextOptions: NextAuthOptions = {
-  secret: initialAuthConfig.auth.sessionSecret,
-  session: {
-    strategy: "jwt",
-  },
-  providers: [
-    KeycloakProvider({
-      clientId: initialAuthConfig.auth.clientId,
-      clientSecret: initialAuthConfig.auth.clientSecret,
-      issuer: initialAuthConfig.auth.issuer,
-      checks: initialAuthConfig.isProduction ? "pkce" : "none",
-      authorization: {
-        params: { scope: "openid profile email offline_access" },
-      },
-    }),
-    CredentialsProvider({
-      id: "keycloak-guest",
-      name: "Spellsource Guest",
-      credentials: {
-        decks: { label: "Starter Decks", type: "text" },
-      },
-      authorize: async (credentials) => {
-        const minted = await mintKeycloakGuestViaGraphQL({
-          decks: credentials?.decks === "true" || credentials?.decks === "1",
-        });
-        return {
-          id: minted.sub,
-          name: minted.username,
-          accessToken: minted.accessToken,
-          accessTokenExpires: minted.accessTokenExpires,
-          isGuest: true,
-        };
-      },
-    }),
-  ],
-  cookies: {
-    pkceCodeVerifier: {
-      name: "next-auth.pkce.code_verifier",
-      options: {
-        httpOnly: true,
-        sameSite: "none",
-        path: "/",
-        secure: initialAuthConfig.isProduction,
-      },
-    },
-  },
-  events: {
-    signOut: async ({ token }) => {
-      if (token.isGuest || !token.idToken) return;
-      const { auth } = getServerConfig();
-      await fetch(
-        `${auth.issuer}/protocol/openid-connect/logout?client_id=${auth.clientId}&id_token_hint=${token.idToken}`
-      );
-    },
-  },
-  callbacks: {
-    session: async ({ session, token }) => {
-      if (token) {
-        session.token = token;
-      }
-      return session;
-    },
-    jwt: async ({ token, user, account }) => {
-      if (account?.provider === "keycloak-guest" && user) {
-        const guestUser = user as unknown as {
-          id: string;
-          name: string;
-          accessToken: string;
-          accessTokenExpires: number;
-        };
-        return {
-          ...token,
-          sub: guestUser.id,
-          name: guestUser.name,
-          accessToken: guestUser.accessToken,
-          accessTokenExpires: guestUser.accessTokenExpires,
-          isGuest: true,
-          user: { id: guestUser.id, name: guestUser.name },
-        };
-      }
+export function buildNextAuthOptions(): NextAuthOptions {
+  const cfg = getServerConfig();
+  const useSecureCookies = shouldUseSecureNextAuthCookies();
 
-      if (account && user) {
-        const claims = account.access_token ? parseJwtIdentity(account.access_token) : {};
-        return {
-          ...token,
-          idToken: account.id_token,
-          accessToken: account.access_token,
-          refreshToken: account.refresh_token,
-          accessTokenExpires: account.expires_at! * 1000,
-          refreshTokenExpires: Date.now() + (account.refresh_expires_in ?? 0) * 1000,
-          sessionState: account.session_state,
-          isGuest: isGuestUsername(claims.username ?? user.name),
-          account,
-          user,
-        };
-      }
+  return {
+    secret: cfg.auth.sessionSecret,
+    useSecureCookies,
+    session: {
+      strategy: "jwt",
+    },
+    providers: [
+      KeycloakProvider({
+        clientId: cfg.auth.clientId,
+        clientSecret: cfg.auth.clientSecret,
+        issuer: cfg.auth.issuer,
+        checks: useSecureCookies ? "pkce" : ["pkce", "state"],
+        authorization: {
+          params: { scope: "openid profile email offline_access" },
+        },
+      }),
+      CredentialsProvider({
+        id: "keycloak-guest",
+        name: "Spellsource Guest",
+        credentials: {
+          decks: { label: "Starter Decks", type: "text" },
+        },
+        authorize: async (credentials) => {
+          const minted = await mintKeycloakGuestViaGraphQL({
+            decks: credentials?.decks === "true" || credentials?.decks === "1",
+          });
+          return {
+            id: minted.sub,
+            name: minted.username,
+            accessToken: minted.accessToken,
+            accessTokenExpires: minted.accessTokenExpires,
+            isGuest: true,
+          };
+        },
+      }),
+    ],
+    cookies: {
+      pkceCodeVerifier: {
+        name: `${useSecureCookies ? "__Secure-" : ""}next-auth.pkce.code_verifier`,
+        options: {
+          httpOnly: true,
+          sameSite: useSecureCookies ? "none" : "lax",
+          path: "/",
+          secure: useSecureCookies,
+        },
+      },
+    },
+    events: {
+      signOut: async ({ token }) => {
+        if (token.isGuest || !token.idToken) return;
+        const { auth } = getServerConfig();
+        await fetch(
+          `${auth.issuer}/protocol/openid-connect/logout?client_id=${auth.clientId}&id_token_hint=${token.idToken}`
+        ).catch(() => undefined);
+      },
+    },
+    callbacks: {
+      session: async ({ session, token }) => {
+        if (token) {
+          session.token = token;
+        }
+        return session;
+      },
+      jwt: async ({ token, user, account }) => {
+        if (account?.provider === "keycloak-guest" && user) {
+          const guestUser = user as unknown as {
+            id: string;
+            name: string;
+            accessToken: string;
+            accessTokenExpires: number;
+          };
+          // Return a clean JWT object so stale fields (error, refreshToken, idToken, email)
+          // from any prior expired session cookie never contaminate a newly minted guest session.
+          const guestJwt: JWT = {
+            sub: guestUser.id,
+            name: guestUser.name,
+            accessToken: guestUser.accessToken,
+            accessTokenExpires: guestUser.accessTokenExpires,
+            isGuest: true,
+            user: { id: guestUser.id, name: guestUser.name },
+          };
+          return guestJwt;
+        }
 
-      const tokenExpiresIn = (token.accessTokenExpires ?? 0) - Date.now();
-      if (tokenExpiresIn <= 1000 * 60) {
+        if (account && user) {
+          const claims = account.access_token ? parseJwtIdentity(account.access_token) : {};
+          const resolvedSub = claims.sub || user.id;
+          const resolvedName = user.name || claims.username;
+          const expiresAtMs =
+            typeof account.expires_at === "number" && Number.isFinite(account.expires_at)
+              ? account.expires_at * 1000
+              : claims.exp
+              ? claims.exp * 1000
+              : Date.now() + 300_000;
+          // Return a clean JWT object so upgrading from a guest session or recovering from a
+          // prior RefreshAccessTokenError never retains `isGuest: true` or `error`.
+          const oidcJwt: JWT = {
+            sub: resolvedSub,
+            name: resolvedName,
+            email: user.email ?? undefined,
+            picture: user.image ?? undefined,
+            idToken: account.id_token,
+            accessToken: account.access_token,
+            refreshToken: account.refresh_token,
+            accessTokenExpires: expiresAtMs,
+            refreshTokenExpires: Date.now() + (account.refresh_expires_in ?? 1800) * 1000,
+            sessionState: account.session_state,
+            isGuest: isGuestUsername(claims.username ?? user.name),
+            account,
+            user,
+          };
+          return oidcJwt;
+        }
+
         if (token.isGuest && !token.refreshToken) {
-          try {
-            const renewed = await mintKeycloakGuestViaGraphQL();
+          // Keep the guest's `sub` immutable for the full validity of their Keycloak guest JWT
+          // so redeemed OpenFGA `guest:<sub>` tuples, Postgres `authoring_thread_members`, and
+          // match receipts stay bound to the exact subject.
+          if (Date.now() >= (token.accessTokenExpires ?? 0)) {
             return {
               ...token,
-              sub: renewed.sub,
-              name: renewed.username,
-              accessToken: renewed.accessToken,
-              accessTokenExpires: renewed.accessTokenExpires,
-              isGuest: true,
-              user: { id: renewed.sub, name: renewed.username },
+              error: "RefreshAccessTokenError",
             };
-          } catch {
-            return { ...token, error: "RefreshAccessTokenError" };
           }
+          return token;
         }
-        return refreshAccessToken(token);
-      }
 
-      return token;
+        const tokenExpiresIn = (token.accessTokenExpires ?? 0) - Date.now();
+        if (tokenExpiresIn <= 1000 * 60) {
+          return refreshAccessToken(token);
+        }
+
+        return token;
+      },
     },
-  },
-};
+  };
+}
+
+export const NextOptions: NextAuthOptions = buildNextAuthOptions();
 
 export default function nextAuthHandler(req: NextApiRequest, res: NextApiResponse) {
-  return NextAuth(req, res, {
-    ...NextOptions,
-    secret: getServerConfig().auth.sessionSecret,
-  });
+  return NextAuth(req, res, buildNextAuthOptions());
 }
 
 const emptyResponse = {
-  getHeader: () => {},
+  getHeader: () => undefined,
   setHeader: () => {},
   setCookie: () => {},
 } as unknown as NextApiResponse;
 
 export const getSessionDirect = async (req: NextApiRequest) =>
-  getServerSession(req, emptyResponse, {
-    ...NextOptions,
-    secret: getServerConfig().auth.sessionSecret,
-  });
+  getServerSession(req, emptyResponse, buildNextAuthOptions());
 
 /**
  * Ensures the caller holds an active NextAuth session backed by a real Keycloak RS256 JWT
@@ -286,11 +320,10 @@ export async function ensureKeycloakGuestNextAuthSession(
       user: { id: minted.sub, name: minted.username },
     };
     const encodedSession = await encode({ secret, maxAge, token: jwtPayload });
-    const nextAuthUrl = process.env.NEXTAUTH_URL ?? cfg.publicBaseUrl ?? "";
-    const useSecureCookie = nextAuthUrl.startsWith("https://") || cfg.isProduction;
+    const useSecureCookie = shouldUseSecureNextAuthCookies();
     const cookieName = `${useSecureCookie ? "__Secure-" : ""}next-auth.session-token`;
-    res.setHeader(
-      "Set-Cookie",
+    appendSetCookieHeader(
+      res,
       `${cookieName}=${encodedSession}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${
         useSecureCookie ? "; Secure" : ""
       }`
@@ -328,14 +361,20 @@ const refreshAccessToken = async (token: JWT): Promise<JWT> => {
     });
     const refreshedTokens = await response.json();
     if (!response.ok) throw refreshedTokens;
-    return {
+    const nextToken: JWT = {
       ...token,
       accessToken: refreshedTokens.access_token,
       accessTokenExpires: Date.now() + refreshedTokens.expires_in * 1000,
       refreshToken: refreshedTokens.refresh_token ?? token.refreshToken,
-      refreshTokenExpires: Date.now() + refreshedTokens.refresh_expires_in * 1000,
-      idToken: refreshedTokens.id_token,
+      refreshTokenExpires:
+        typeof refreshedTokens.refresh_expires_in === "number" &&
+        refreshedTokens.refresh_expires_in > 0
+          ? Date.now() + refreshedTokens.refresh_expires_in * 1000
+          : token.refreshTokenExpires,
+      idToken: refreshedTokens.id_token ?? token.idToken,
     };
+    delete nextToken.error;
+    return nextToken;
   } catch {
     return {
       ...token,

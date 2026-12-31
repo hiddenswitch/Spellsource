@@ -1,6 +1,6 @@
 {
   "name": "spellsource-web",
-  "version": "0.10.175",
+  "version": "0.10.176",
   "description": "Spellsource Internet presence, including documentation, wiki and editor",
   "main": "index.js",
   "private": true,
@@ -17,6 +17,7 @@
     "test-coverage-collections": "jest --coverage --coverageDirectory=coverage/collections --collectCoverageFrom='src/components/collection/**/*.{ts,tsx}' --collectCoverageFrom='src/pages/collection.tsx' --collectCoverageFrom='src/pages/cards/**/*.{ts,tsx}' --collectCoverageFrom='src/lib/collection-*.ts' --collectCoverageFrom='src/lib/constructed-decks.ts' --collectCoverageFrom='!**/*.test.{ts,tsx}' --collectCoverageFrom='!**/*.d.ts'",
     "lint": "eslint --max-warnings=0 \"src/server/authoring/core/**/*.ts\" \"src/server/mastra/**/*.ts\" \"src/server/mcp/**/*.ts\" \"src/pages/api/mcp.ts\" \"src/pages/api/authoring/chat.ts\" \"src/components/authoring/**/*.{ts,tsx}\" \"src/pages/authoring/**/*.{ts,tsx}\" \"src/pages/privacy.tsx\" \"src/pages/dpa.tsx\" \"src/lib/seo.ts\" \"src/components/seo.tsx\"",
     "test-production": "yarn playwright test -c playwright.production.config.ts",
+    "test-real-sharing": "yarn playwright test -c playwright.real-sharing.config.ts",
     "test-android": "yarn playwright test -c playwright.android.config.ts",
     "playwrightInstall": "yarn playwright install",
     "develop": "node scripts/install-besprited.mjs && next dev --webpack",

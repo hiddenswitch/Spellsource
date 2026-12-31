@@ -6,6 +6,7 @@ import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import {
   fgaMatchSession,
   fgaPrincipal,
+  fgaThread,
   fgaUser,
   getAuthoringOpenFgaClient,
   isGuestUsername,
@@ -235,26 +236,40 @@ function hasMatchSetup(row: OriginRow, origin: MatchOrigin) {
 }
 
 // Mastra can emit a playable tool result before it commits the assistant's final parts.
+// Note: client.getThreadMessages / authoringChatMessageById already run under PostgreSQL
+// FORCE ROW LEVEL SECURITY, so any authorized owner, editor, or redeemed viewer/guest on the
+// shared thread can validate the assistant reply's matchSetup without matching authorSub.
 export async function awaitMatchSetup(
   client: AuthoringGraphQLDataClient,
   userSub: string,
-  origin: MatchOrigin
+  origin: MatchOrigin,
+  options?: { isGuest?: boolean }
 ) {
   if (!origin.toolCallId && !origin.threadId) return;
   if (!origin.threadId || !origin.toolCallId || origin.toolCallId.length > 256) {
     throw new MatchOriginError("This match setup is missing its conversation reference.");
   }
+  const fga = getAuthoringOpenFgaClient();
+  const sharedViewerAllowed = origin.threadId
+    ? await fga
+        .check({
+          user: fgaPrincipal(userSub, Boolean(options?.isGuest)),
+          relation: "can_view",
+          object: fgaThread(origin.threadId),
+        })
+        .catch(() => false)
+    : false;
   let id = origin.sourceMessageId;
-  function owned(row: OriginRow) {
+  function authorizedRow(row: OriginRow) {
     return (
-      row.authorSub === userSub &&
+      (row.authorSub === userSub || sharedViewerAllowed) &&
       row.projectId === origin.projectId &&
       row.threadId === origin.threadId &&
-      row.role === "assistant"
+      row.role?.toLowerCase() === "assistant"
     );
   }
   if (!id) {
-    const rows = (await client.getThreadMessages(origin.threadId)).filter(owned);
+    const rows = (await client.getThreadMessages(origin.threadId)).filter(authorizedRow);
     const saved = rows.filter((row) => row.status === "COMPLETE" && hasMatchSetup(row, origin));
     if (saved.length === 1) return saved[0].id;
     if (saved.length > 1) {
@@ -270,7 +285,7 @@ export async function awaitMatchSetup(
       "query MatchSetupStatus($id:UUID!) { authoringChatMessageById(id:$id) { id projectId threadId authorSub role status partsJson } }",
       { id }
     );
-    if (!row || !owned(row)) break;
+    if (!row || !authorizedRow(row)) break;
     if (row.status === "COMPLETE" && hasMatchSetup(row, origin)) return row.id;
     if (row.status !== "STREAMING") break;
     if (Date.now() >= expires) {
@@ -286,23 +301,35 @@ export async function awaitMatchSetup(
 export async function recordMatchOrigin(
   client: AuthoringGraphQLDataClient,
   sessionId: string,
-  origin?: MatchOrigin
+  origin?: MatchOrigin,
+  options?: { allowReadOnlyViewer?: boolean }
 ) {
   if (!origin?.threadId || !origin.toolCallId) return;
-  const result = await client.executeGraphQL<{ recordWorkshopPosition?: { boolean: boolean } }>(
-    "mutation BindWorkshopPosition($input:RecordWorkshopPositionInput!){recordWorkshopPosition(input:$input){boolean}}",
-    {
-      input: {
-        targetMessage: origin.sourceMessageId,
-        targetThread: origin.threadId,
-        toolCall: origin.toolCallId,
-        matchSession: sessionId,
-        positionId: origin.fromSnapshotId ?? null,
-      },
+  try {
+    const result = await client.executeGraphQL<{ recordWorkshopPosition?: { boolean: boolean } }>(
+      "mutation BindWorkshopPosition($input:RecordWorkshopPositionInput!){recordWorkshopPosition(input:$input){boolean}}",
+      {
+        input: {
+          targetMessage: origin.sourceMessageId,
+          targetThread: origin.threadId,
+          toolCall: origin.toolCallId,
+          matchSession: sessionId,
+          positionId: origin.fromSnapshotId ?? null,
+        },
+      }
+    );
+    if (!result.recordWorkshopPosition?.boolean && !options?.allowReadOnlyViewer) {
+      throw new MatchOriginError("The match could not be saved to its conversation.");
     }
-  );
-  if (!result.recordWorkshopPosition?.boolean) {
-    throw new MatchOriginError("The match could not be saved to its conversation.");
+  } catch (err) {
+    if (options?.allowReadOnlyViewer) {
+      return;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/42501|row-level security|permission denied|FORBIDDEN/i.test(msg)) {
+      return;
+    }
+    throw err;
   }
 }
 
@@ -321,8 +348,24 @@ export async function resumeMatch(
   }
   if (session.sessionId && origin?.threadId && origin.toolCallId && origin.projectId) {
     const actor = parseViewer(accessToken);
-    const sourceMessageId = await awaitMatchSetup(client, actor!.sub, origin);
-    await recordMatchOrigin(client, session.sessionId, { ...origin, sourceMessageId });
+    const sourceMessageId = await awaitMatchSetup(client, actor!.sub, origin, {
+      isGuest: actor!.isGuest,
+    });
+    const canEdit =
+      !actor!.isGuest &&
+      (await getAuthoringOpenFgaClient()
+        .check({
+          user: fgaPrincipal(actor!.sub, false),
+          relation: "can_edit",
+          object: fgaThread(origin.threadId),
+        })
+        .catch(() => true));
+    await recordMatchOrigin(
+      client,
+      session.sessionId,
+      { ...origin, sourceMessageId },
+      { allowReadOnlyViewer: actor!.isGuest || !canEdit }
+    );
   }
   let active: boolean;
   if (session.sessionId) {

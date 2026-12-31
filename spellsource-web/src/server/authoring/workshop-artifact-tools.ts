@@ -175,12 +175,15 @@ function selectedDetail(item: WorkshopArtifact, row: Row, preview: boolean): Dic
 
 export async function readWorkshopArtifact(client: Client, owner: string, raw: z.input<typeof readWorkshopArtifactInputSchema>, preview = false) {
   const input = readWorkshopArtifactInputSchema.parse(raw);
+  const condition = preview ? { id: input.messageId } : { id: input.messageId, authorSub: owner };
   const { allAuthoringChatMessages } = await client.executeGraphQL<{ allAuthoringChatMessages: { nodes: Row[] } }>(
-    rowQuery, { condition: { id: input.messageId, authorSub: owner } });
+    rowQuery, { condition });
   const row = allAuthoringChatMessages.nodes[0];
   if (!row || row.id !== input.messageId) return null;
-  const selected = ownItems(row, owner).find(item => item.id === input.artifactId && item.toolCallId === input.toolCallId);
+  const effectiveAuthor = preview && row.role === "assistant" ? row.authorSub : owner;
+  const selected = ownItems(row, effectiveAuthor).find(item => item.id === input.artifactId && item.toolCallId === input.toolCallId);
   if (!selected) return null;
+  if (selected.kind === "Upload" && row.authorSub !== owner) return null;
   const detail = selectedDetail(selected, row, preview);
   if (selected.kind === "Upload" && !detail.workspacePath) return null;
   if (selected.kind === "Match") {
