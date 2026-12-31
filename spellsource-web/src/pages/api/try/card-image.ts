@@ -1,32 +1,15 @@
 import { createHash } from "node:crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
-import { displayCard } from "../../../lib/card-face/portrait";
 import { renderCardImage } from "../../../server/card-image";
-import { getPublicCatalogueCard } from "../../../server/public-catalogue-card";
-import { AuthoringGraphQLDataClient } from "../../../server/authoring/graphql-data-client";
-import { getSessionDirect } from "../auth/[...nextauth]";
+import { resolveTryCard } from "../../../server/try-card";
 
 export default async function cardImage(req: NextApiRequest, res: NextApiResponse) {
   const cardId = typeof req.query.cardId === "string" ? req.query.cardId : null;
   if (!cardId) return res.status(400).end();
-  const projectId = typeof req.query.projectId === "string" ? req.query.projectId : null;
-  res.setHeader("Cache-Control", projectId ? "private, no-store" : "public, max-age=0, must-revalidate");
-  let card;
-  if (projectId) {
-    const session = await getSessionDirect(req);
-    const client = new AuthoringGraphQLDataClient(
-      {
-        userSub: session?.token?.sub ?? "",
-        accessToken: String(session?.token?.accessToken ?? ""),
-      },
-      { allowAnonymous: true }
-    );
-    const preview = await client.getSharedCardPreview({ projectId, cardKey: cardId });
-    if (!preview || preview.cardKey !== cardId) return res.status(404).end();
-    card = displayCard(preview.cardDesc, preview.cardsMap?.[cardId]?.artHash);
-  } else {
-    card = await getPublicCatalogueCard(cardId);
-  }
+  if (Array.isArray(req.query.projectId)) return res.status(400).end();
+  const projectId = req.query.projectId ?? null;
+  res.setHeader("Cache-Control", projectId !== null ? "private, no-store" : "public, max-age=0, must-revalidate");
+  const card = await resolveTryCard(req, cardId, projectId);
   if (!card) return res.status(404).end();
   let png: Buffer;
   try {

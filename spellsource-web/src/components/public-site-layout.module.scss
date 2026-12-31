@@ -674,16 +674,50 @@
   }
 }
 
-.sharedCard {
-  display: flex;
-  gap: clamp(16px, 4vw, 48px);
-  flex-wrap: wrap;
+.site > main:has(> .sharedCard) {
+  display: grid;
   align-items: center;
-  padding-bottom: 24px;
-}
-@media (hover: hover) and (pointer: fine) {
-  /* Leave room for the open hand on desktop playtest pages. */
-  .sharedCard + div { --battlefield-aspect: 3 / 2; }
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.sharedCard > div { flex: 1 1 260px; }
+.sharedCard {
+  width: 100%;
+  max-width: 1080px;
+  margin: 32px auto;
+  text-align: center;
+
+  // Keep the card at 2x until the player takes its place.
+  > header { margin-bottom: 16px; }
+  > header img { filter: drop-shadow(0 4px 0 #1c1b425c); }
+  &:has(> div[aria-label="Playtest"]:not([data-ready])) > header { display: none; }
+  > div[data-ready] {
+    margin: 0;
+    > button {
+      justify-content: center;
+      width: 232px;
+      min-height: 44px;
+      border: 2px solid var(--frame);
+      border-radius: 4px;
+      background: #383880;
+      box-shadow: inset 0 2px #656cc0, 0 4px #1c1b42;
+      color: white;
+      font: 24px/28px compasspromedium, sans-serif;
+      text-shadow: 0 2px #1c1b42;
+      > svg { display: none; }
+      &::before {
+        content: "";
+        margin-right: 4px;
+        width: 10px;
+        height: 14px;
+        background: #a2ffea;
+        clip-path: polygon(0 0, 2px 0, 2px 2px, 4px 2px, 4px 4px, 8px 4px, 8px 6px,
+          10px 6px, 10px 8px, 8px 8px, 8px 10px, 4px 10px, 4px 12px, 2px 12px, 2px 14px, 0 14px);
+      }
+      &:enabled:hover { background: #47499a; }
+      &:enabled:active { transform: translateY(2px); box-shadow: 0 2px #1c1b42; }
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    > div { --battlefield-aspect: 3 / 2; }
+  }
+}
