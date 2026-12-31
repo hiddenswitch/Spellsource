@@ -272,12 +272,18 @@ public class ModelConversions {
 				.setEventType(GameEventType.TRIGGER_FIRED)
 				.setTriggerFired(triggerFired);
 		var source = triggerEvent.getSource();
-		if (source != null && source.getZone() == Zones.DECK) {
+		boolean ownDeckTrigger = source instanceof Card && source.getZone() == Zones.DECK
+				&& source.getOwner() == playerId && !source.hasAttribute(Attribute.HIDDEN);
+		if (source != null && source.getZone() == Zones.DECK && !ownDeckTrigger) {
 			messageEvent.getTriggerFiredBuilder().clearTriggerSourceId();
 		}
 		messageEvent.setIsSourcePlayerLocal(source != null && source.getOwner() == playerId);
 		if (source != null && (source.isInPlay() || source.getOwner() == playerId)) {
-			messageEvent.setSource(ModelConversions.getEntity(workingContext, source, playerId));
+			var historySource = getEntity(workingContext, source, playerId);
+			// The owner's power history correlates repeated triggers by ID. This detached
+			// event source has no deck location and no matching ID in the inventory.
+			if (ownDeckTrigger) historySource.setId(source.getId());
+			messageEvent.setSource(historySource);
 		} else if (source instanceof Card card && !card.isSecret() && !card.hasAttribute(Attribute.HIDDEN)
 				&& triggerEvent.isHostRevealed()) {
 			// The public reveal identifies the printed card. Keep its deck position and instance state private.

@@ -44,10 +44,13 @@ class TriggerHistoryTests extends TestBase {
 			assertFalse(opposing.getIsSourcePlayerLocal());
 			assertFalse(opposing.getSource().hasLocation());
 			assertNotEquals(wynk.getId(), opposing.getSource().getId());
+			assertEquals(0, opposing.getTriggerFired().getTriggerSourceId());
 			var local = localHistory.stream().filter(e -> e.getSource().getCardId().equals("minion_aegwynn"))
 					.findFirst().orElseThrow();
 			assertTrue(local.getIsSourcePlayerLocal());
 			assertEquals(wynk.getId(), local.getSource().getId());
+			assertFalse(local.getSource().hasLocation());
+			assertEquals(wynk.getId(), local.getTriggerFired().getTriggerSourceId());
 			var message = Spellsource.ServerToClientMessage.newBuilder()
 					.setMessageType(Spellsource.MessageTypeMessage.MessageType.ON_GAME_EVENT)
 					.setEvent(opposing).build();
