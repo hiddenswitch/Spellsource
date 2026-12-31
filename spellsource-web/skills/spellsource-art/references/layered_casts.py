@@ -255,6 +255,11 @@ def play(title, seed, head, cast, missile, hit, extras, plan, *, card="spell_pre
         "localScale": _vec3(1, 1, 1),
         "children": [node for node in [cast, missile, hit, *extras] if node is not None],
     }
+    if layout and extras:
+        # Unity copies individual emitters for each scheduled track. The catalogue
+        # itself must stay dormant, including looping children with playOnAwake.
+        library = dict(root, name="Templates", active=False, children=extras)
+        root["children"] = [node for node in (cast, missile, hit, library) if node is not None]
     proof = Image.new(
         "RGBA", (max(tex.width for tex in proofs), sum(tex.height + 2 for tex in proofs)), "#383850"
     )

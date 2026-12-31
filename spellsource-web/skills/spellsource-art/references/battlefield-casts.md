@@ -69,6 +69,8 @@ Call **build_spell_vfx** with the last JSON line, including `previewOnly:true`, 
 
 ## Script vocabulary
 
+Keep reusable burst and wake emitters in an inactive parent named `Templates` with active children. Unity clones the named children on cue. Leaving a looping template live can paint a stray spark at board center even when the filmstrip looks clean. Check a full turn and an idle frame.
+
 All names below refer to measured, read-only camera-plane points. Keep the `slot` on offset endpoints and use plain coordinates for cubic handles. Units can supply hand, feet, crown, center and return sockets through Unity's `VfxActorAnchors`. Fallbacks project the actual sprite and respect facing. A fresh local card drag supplies `drop`. A recording without the gesture uses a point between hand and hero.
 
 - `ctx.source` and each member of `ctx.targets` have `center`, `feet`, `crown`, `hand` (casting hand), `owner_hand` (card zone), `opposing_hand`, `hero`, `opposing_hero`, `graveyard`, `lun`, `drop`, `destination`. Older `cast` and `torso` are still valid. Use `s.hero` and `s.opposing_hero` for symmetric rewards even if the hit was friendly.
