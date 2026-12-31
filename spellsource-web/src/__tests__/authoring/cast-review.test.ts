@@ -65,6 +65,17 @@ test("a custom turn preserves wounded allies, ordered enemies, receipts and priv
   const backs = copy.gameState.entities.filter((e:{owner:number;location:{zone:string}})=>e.owner===1 && e.location.zone==="HAND");
   expect(backs).toHaveLength(9);
   expect(backs[0].cardId).toBe("");
+  expect(replay.departingIds).toEqual([31,30]);
+  const reverse = await resolve({...input,viewAs:"opponent",player1:{...input.player1,handCount:1,handCardIds:["unit"]}});
+  const other = JSON.parse(JSON.stringify(castBoard));
+  const alt = stageBattlefieldStudy(other,reverse);
+  expect(other.localPlayerId).toBe(1);
+  expect(other.gameState.isLocalPlayerTurn).toBe(false);
+  expect(other.gameState.entities).toContainEqual(expect.objectContaining({id:60, owner:1, cardId:"unit", attack:2, hp:6}));
+  expect(alt.departingIds).toEqual([31,30]);
+  expect(alt.graveyardTargetId).toBeUndefined();
+  expect(copy.localPlayerId).toBe(0);
+  await expect(resolve({...input,player1:{...input.player1,handCardIds:["unit"]}})).rejects.toThrow(/handCount/);
   expect(copy.gameState.entities.some((e:{id:number})=>e.id===17)).toBe(false);
   expect(castBoard.gameState.turnNumber).toBe(1);
   await expect(resolve({...input,targets:[{player:1,index:2}]})).rejects.toThrow(/present/);

@@ -27,6 +27,9 @@ export interface BattlefieldStudy {
   }>;
   hand: StudyCard[];
   handCount: number;
+  opponentHand?: StudyCard[];
+  viewAs?: "caster" | "opponent";
+  departingIds?: number[];
   targetIds: number[];
   graveyardTargetId?: number;
 }
@@ -56,6 +59,9 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
     ...(card.hp != null ? {hp: card.hp, maxHp: card.hp, baseHp: card.hp} : {}),
     art: card.sprite ? {sprite: {named: card.sprite}} : undefined,
   });
+  const reversed = study.viewAs === "opponent";
+  message.localPlayerId = reversed ? 1 : 0;
+  message.gameState.isLocalPlayerTurn = !reversed;
   state.turnNumber = study.turn;
   state.entities = [{...source, ...face(study.source), art: source.art}];
   for (const [owner, p] of study.players.entries()) {
@@ -77,7 +83,19 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
     };
     backs("DECK", 100 + 100 * owner, p.deckCount);
     backs("GRAVEYARD", 300 + 100 * owner, p.graveyardCount);
-    if (owner === 1) backs("HAND", 60, study.handCount);
+    if (owner === 1) {
+      if (!reversed) backs("HAND", 60, study.handCount);
+      else {
+        // The study is synthetic. An older recording contains only a count for
+        // this seat. Use its own cast of characters to fill unspecified slots.
+        const examples = [...study.hand, ...p.units, ...study.players[0].units];
+        for (let index = 0; index < study.handCount; index++) {
+          const card = study.opponentHand?.[index] ?? examples[index % examples.length];
+          state.entities.push({...back, ...(card ? face(card) : {}), owner, id: 60 + index,
+            location: {zone: "HAND", player: owner, index}});
+        }
+      }
+    }
   }
   study.hand.forEach((card, i) => state.entities.push({...source, ...face(card),
     id: 40 + i, playable: card.manaCost <= study.players[0].mana, location: {zone: "HAND", player: 0, index: i + 1}}));
@@ -85,5 +103,5 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
   message.actions.all = [{...action, targetKeyToActions: study.targetIds.map((target, i) =>
     ({target, action: 8 + i, friendlyBattlefieldIndex: 0}))}];
   return {sourceId: 9, multiTarget: study.targetIds.length > 1, untargeted: study.targetIds.length === 0,
-    graveyardTargetId: study.graveyardTargetId};
+    graveyardTargetId: study.graveyardTargetId, departingIds: study.departingIds};
 }

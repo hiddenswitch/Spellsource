@@ -20,7 +20,10 @@ export const battlefieldStudyInput = z.object({
   turn: z.number().int().min(1).max(999),
   player0: z.object({...seat, handCardIds: z.array(id).max(9)
     .describe("Other cards in hand. The cast spell is inserted automatically.")}).strict(),
-  player1: z.object({...seat, handCount: z.number().int().min(0).max(10)}).strict(),
+  player1: z.object({...seat, handCount: z.number().int().min(0).max(10),
+    handCardIds: z.array(id).max(10).optional()
+      .describe("Cards to show only when viewing this recorded position from the opponent's seat. Supply one per hand slot.")}).strict(),
+  viewAs: z.enum(["caster", "opponent"]).optional().describe("Initial seat in the recorded battlefield. The player can switch sides."),
   targets: z.array(z.object({
     player: z.union([z.literal(0), z.literal(1)]),
     index: z.number().int().min(-1).max(6).describe("Zero-based boardMinions index, or -1 for that player's hero."),
@@ -64,7 +67,11 @@ export async function resolveBattlefieldStudy(
     };
   });
   const hand = input.player0.handCardIds.map(key => face(key));
+  const opponentHand = input.player1.handCardIds?.map(key => face(key));
+  if (opponentHand && opponentHand.length !== input.player1.handCount)
+    throw new Error("Give the opponent exactly handCount card IDs, or omit handCardIds.");
   const remaining = [10 - hand.length, 10 - input.player1.handCount];
+  const departingIds: number[] = [];
   const used = new Set<number>();
   let graveyardTargetId: number | undefined;
   const targetIds = input.targets.map(({player, index, exit}) => {
@@ -72,6 +79,7 @@ export async function resolveBattlefieldStudy(
     const id = index < 0 ? 2 + 2 * player : 20 + player * 10 + index;
     if (used.has(id)) throw new Error("Select each actor once. Schedule repeated hits in plan_launch.");
     used.add(id);
+    if (exit) departingIds.push(id);
     if (exit === "discard" || (exit === "return" && remaining[player]-- <= 0)) {
       if (graveyardTargetId !== undefined) throw new Error("A recording supports one graveyard redirect. For a whole discard wave use each target's graveyard socket.");
       graveyardTargetId = id;
@@ -79,5 +87,8 @@ export async function resolveBattlefieldStudy(
     return id;
   });
   return {version: 1, turn: input.turn, source: face(source, "SPELL"), players, hand,
-    handCount: input.player1.handCount, targetIds, graveyardTargetId};
+    handCount: input.player1.handCount, targetIds, graveyardTargetId,
+    ...(departingIds.length ? {departingIds} : {}),
+    ...(input.viewAs ? {viewAs: input.viewAs} : {}),
+    ...(opponentHand ? {opponentHand} : {})};
 }

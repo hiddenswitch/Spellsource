@@ -1245,6 +1245,7 @@ export interface BattlefieldAuthoringProps {
   recordedCast?: {
     sourceId: number;
     graveyardTargetId?: number;
+    departingIds?: number[];
     targetId?: number;
     multiTarget?: boolean;
     untargeted?: boolean;

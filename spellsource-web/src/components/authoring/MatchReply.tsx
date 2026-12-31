@@ -78,6 +78,7 @@ type Seat = {
         recordedCast?: {
           sourceId: number;
           graveyardTargetId?: number;
+          departingIds?: number[];
           targetId?: number;
           multiTarget?: boolean;
           untargeted?: boolean;
@@ -453,6 +454,14 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
             previous={!!showing.compare} sourceId={seat.connection.recordedCast.sourceId}
             statusKind={seat.connection.recordedCast.statusKind}/>}
       </>}
+      {showing?.battlefieldStudy && <button type="button" disabled={Boolean(pending)}
+        onClick={() => {
+          const study = showing.battlefieldStudy!;
+          const viewAs: BattlefieldStudy["viewAs"] = study.viewAs === "opponent" ? "caster" : "opponent";
+          void request({...reply, setup: {...showing, battlefieldStudy: {...study, viewAs}}}, "start");
+        }}>
+        {showing.battlefieldStudy.viewAs === "opponent" ? "View as caster" : "View as opponent"}
+      </button>}
       {effect && (showing ?? setup).previous && <button type="button" onClick={() => {
         const cur = showing ?? setup;
         void request({...reply, setup: {...cur, compare: !cur.compare}}, "start");

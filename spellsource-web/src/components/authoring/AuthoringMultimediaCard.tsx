@@ -730,7 +730,15 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
       referenceMedia.length > 0 ||
       historyNotes.length > 0;
 
-    const study = isBattlefieldStudy(proposed?.battlefieldStudy) ? proposed.battlefieldStudy : undefined;
+    let study = isBattlefieldStudy(proposed?.battlefieldStudy) ? proposed.battlefieldStudy : undefined;
+    // Before departure IDs were stored, only the recorded tool input named the exits.
+    if (study && !study.departingIds) {
+      const original = args?.battlefieldStudy as {targets?: {exit?: string}[]} | undefined;
+      if (Array.isArray(original?.targets)) {
+        const departingIds = study.targetIds.filter((_, i) => !!original.targets?.[i]?.exit);
+        if (departingIds.length) study = {...study, departingIds};
+      }
+    }
     const effectCardDesc = (
       (proposed?.cardDesc && typeof proposed.cardDesc === "object" ? proposed.cardDesc : undefined) ??
       (result?.cardDesc && typeof result.cardDesc === "object" ? result.cardDesc : undefined)

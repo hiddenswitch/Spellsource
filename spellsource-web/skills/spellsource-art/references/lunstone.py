@@ -24,6 +24,16 @@ def gleam(p, i):
     fleck(p, 0, 0, 2-(i%2), "l")
 
 
+def lun_rim(p, i):
+    # The 23px meter has a legible numeral even at the brightest instant.
+    for side in (0,180):
+        a = 18 + side + 42*i
+        arc(p, "m" if i>3 else "l", 11, 11, a-35, a+40-i*6)
+        arc(p, "w" if i<4 else "l", 12, 12, a+8, a+36-i*4)
+        x,y = point(12,12,a+32)
+        fleck(p,x,y,(1,2,2,1,1,0)[i],"a")
+
+
 def crown(p, i, x, y):
     for k in range(3):
         a = 120*k+13*i
@@ -42,8 +52,8 @@ scene("spell_lunstone", "Lunstone", 815,
             p:clip("Bloom"..tier,b,hit)
             p:burst("Lights",b,hit,7)
             local light = p:flight("Lun",b,mix(b,c,.34,-2,12),mix(b,c,.7,0,8),c,hit+1,4)
-            p:clip("Gesture",c,light.arrival)
+            p:clip("LunRim",c,light.arrival)
 """, anchor="drop", layout=position("ascella_aeon", 3, ["minion_reckless_hero"], [],
                 [("sky_high_surveyor",None)], [], hp=30, enemy_hp=30, enemy_hand=4), reaction="""
         p:offset(t,{x=0,y=step},1,4)
-""", extras=[("Gem",14,4,gem),("Crystal",22,4,crystal),("Lun",10,2,gleam)])
+""", extras=[("Gem",14,4,gem),("Crystal",22,4,crystal),("Lun",10,2,gleam),("LunRim",34,6,lun_rim)])
