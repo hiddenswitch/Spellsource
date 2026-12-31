@@ -4,6 +4,7 @@ export interface StudyCard {
   description: string;
   manaCost: number;
   cardType: string;
+  rarity?: string;
   sprite?: string;
   particleHierarchyJson?: string;
   heroPower?: string;
@@ -91,7 +92,7 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
   const unit = copy(17);
   const face = (card: StudyCard) => ({
     name: card.name, cardId: card.cardId, cardType: card.cardType, description: card.description,
-    manaCost: card.manaCost, baseManaCost: card.manaCost,
+    manaCost: card.manaCost, baseManaCost: card.manaCost, rarity: card.rarity ?? "FREE",
     ...(card.attack != null ? {attack: card.attack, baseAttack: card.attack} : {}),
     ...(card.hp != null ? {hp: card.hp, maxHp: card.hp, baseHp: card.hp} : {}),
     art: card.sprite || card.particleHierarchyJson ? {

@@ -54,6 +54,7 @@ export async function resolveBattlefieldStudy(
       cardId, name: desc.name ?? cardId, cardType: desc.type ?? "SPELL",
       description: (desc.description ?? "").replace(/\$(?=\d)/g, ""), manaCost: desc.baseManaCost ?? 0,
       ...(named ? {sprite: named} : {}),
+      ...(desc.rarity && {rarity: desc.rarity}),
       // Keep bound actor art on the board without copying scripts into hidden hands or deck summaries.
       ...(type === "MINION" && desc.art?.particleHierarchyJson && {particleHierarchyJson: desc.art.particleHierarchyJson}),
       ...(desc.heroPower ? {heroPower: desc.heroPower} : {}),

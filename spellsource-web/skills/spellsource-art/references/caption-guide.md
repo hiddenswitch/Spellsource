@@ -10,8 +10,8 @@ Choose the canvas for the subject and describe the intended painted dimensions s
 | One distinctive particle key pose | **`128x128`** | `16×16` px | 4–8 px on the longest side in an `8×8` cell | [Guided shard or glint](vfx-runtime.md#tiny-fragments-and-krea-2). Hand-place 1–3 px accents and decay cels. |
 | Tiny minion, token, critter, small item/prop | **`192x192`** | `24×24` px | ~`15–20px` | Floating Eye (`15×15`), wisp, dagger, gem |
 | Small / compact minion (1–3 mana characters) | **`352x352`** | `44×44` px | ~`24–40px` | Bogling (`22×23`), Cat (`21×32`), Dryad (`28×40`) |
-| Standard / medium-large minion or hero *(default)* | **`544x544`** | `68×68` px | ~`44–64px` | Dreadnaught (`43×59`), Tank Demon (`54×75`), heroes |
-| Massive boss, dragon, giant, colossus, full scene | **`1024x1024`** | `128×128` px | ~`80–116px` | Raid bosses, towering golems, dragons |
+| Standard / medium-large minion or hero *(default)* | **`544x544`** | `68×68` px | ~`44–64px` | Dreadnaught (`43×59`), heroes |
+| Massive boss, dragon, giant, colossus, full scene | **`1024x1024`** | `128×128` px | ~`75–116px` | Tank Demon (`54×75`), raid bosses, towering golems, dragons |
 
 - **Tiny particle**. Set `particleSize` in addition to the canvas. For an ice splinter try `Spellsource pixel art, drawn 128x128 px at 8x scale, of a 6x6-pixel shard of glacier ice tipped to the right. A white glint in its upper left face and a sapphire shadow on the right. Centered on a solid fuchsia background.` Pick one gesture with a lit edge. Skip character anatomy and heavy outlines.
 - **Sampling**: `8` steps, `euler`, `simple`, `cfg: 1`, `ConditioningZeroOut` negative, followed by `PixelArtFixSprite` (`scale: 8`, `palette: "drawn:0.02"`, `spec: "spellsource"`).
@@ -31,7 +31,7 @@ With `particleSize`, the reference is a small painted guide encoded into the sta
 4. **Outline & lighting**: Close with the exterior outline and top-left cel lighting:
    - `A full 1px deep indigo #21215c outline follows the exterior. Upper-left light shapes flat cel-shaded planes with hard-edged color clusters and restrained interior seams.`
 
-## 4. Reference Eval Captions (`krea2-sprites-s8-fit`)
+## 4. Example captions from the earlier `krea2-sprites-s8-fit` evaluations
 - **544×544 Spellsource creature**:
   > `Spellsource pixel art, drawn 544x544 px at 8x scale, of a 64x64-pixel sprite centered on a solid fuchsia background. A floating turquoise sea imp faces forward. Its inverted teardrop body opens into one blackberry crescent mouth with four blunt cream snagglefangs and a coral tongue. Five gold eyes with vertical pupils sit in a pair on the brow, a pair on side stalks and a tiny spot on the cheek. One arm hooks up at left, one bends right and two curls hang below with open gaps. Mint highlights, jade midtones and deep petrol shadows. A full 1px deep indigo #21215c outline follows the exterior. Upper-left light shapes flat cel-shaded planes with hard-edged color clusters and restrained interior seams.`
 - **352×352 Spellsource character**:

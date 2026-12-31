@@ -1,4 +1,4 @@
-# Choreograph the rules on a playable-looking board
+# Choreograph the rules on the Unity battlefield
 
 A name alone is enough to start. Look up the exact card in the project and catalogue, read its rules and nested spell classes, then work out a representative turn. For an original spell, use its design brief. Give the designer a cast they can play in chat. Make these decisions yourself unless the designer wants to direct them.
 

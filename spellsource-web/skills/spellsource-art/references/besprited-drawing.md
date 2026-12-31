@@ -2,24 +2,19 @@
 
 Grounded in Derek Yu’s [Pixel Art Tutorial: Basics](https://www.derekyu.com/makegames/pixelart.html) & [Common Mistakes](https://www.derekyu.com/makegames/pixelart2.html) and Dinky Diner’s production `besprited-mcp` craft workflow.
 
-## 1. Choose the Right Mode First: Fix Generated Art vs. Re-Generate vs. Draw From Scratch
+## 1. Choose a starting point
 
-- **Default — Surgically fix the generated sprite (`besprited_open`)**:
-  - Generated sprites almost always have stronger proportions, pose, and lighting than a hand-plotted scratch redraw. Start by opening the generated sprite (`source: "A1"`, `layerPreset: "derek_yu"`, `connectWidget: true`).
-  - Check `besprited_list_layers` first; if a `"Notes"` (or human annotation) layer exists, call `besprited_review_notes` so human notes are honored and never overwritten.
-  - **Keep `"Generated base"` visible and edit it directly in place.** Inspect the full `8x` image and `1x` readability, list the exact local defects (mushy `1x2` eyes, jaggy shoulder arc, curvy trash-can walls, unreadable prop edge, uneven soles, stray off-palette noise, harsh interior ink), and apply **surgical `1x1` pixel edits directly on `"Generated base"`**! When replacing a curvy edge or unwanted detail on `"Generated base"`, **explicitly erase the old pixels on `"Generated base"` with `rgba: [0, 0, 0, 0]`** before painting the replacement pixels—if you paint on `"Outline"` on top of `"Generated base"` without clearing `"Generated base"`, the old curvy pixels will bleed out from underneath!
-  - **Bring another generated image directly into a layer with `besprited_import_layer`**: When switching to a new candidate (`E2`, `C1`, etc.) or compositing a reference/generated image into the currently open `.aseprite` file, call `besprited_import_layer` (`{ source: "E2", layerName: "Generated base", mode: "replace_layer" }` or `mode: "new_layer"` / `"overlay"`). It copies the exact raw pixel bytes directly into the open Besprited layer in one atomic undoable step with zero token burn—no redrawing from scratch and no spawning extra `.aseprite` tabs!
-  - **Never hide `"Generated base"` and hand-plot a whole character from scratch on blank layers** unless the designer explicitly asks to draw from scratch.
-- **Major pose, angle, or style changes** (e.g., turning 3/4 left, changing a costume/prop silhouette, or pushing to a sharper angular style):
-  - Generate a fresh candidate first (`run_comfy_workflow` with `preset: "krea2-pixel"` or `"krea2-pixel-ref"` conditioned on a reference image, or `ideogram-4.6-edit` → `krea2-pixel-ref`), pick the strongest result, and then open *that* generated sprite in Besprited for surgical pixel polish.
-- **Drawing a brand-new small sprite from scratch (`besprited_create`, only when explicitly requested or for tiny icons/props)**:
-  - Use a separate concept image (from `search_reference_art`, Ideogram 4, or Ideogram 4.6) to settle pose, silhouette, and prop placement if needed. **Never sample, trace, downscale, quantize, or threshold a concept image into production pixels.**
-  - Draw the sprite in strict passes: complete monochrome line drawing -> clean jaggies & junctions -> region-bounded flat fills -> directional shading -> selective interior outlines (sel-out).
+- **Local repair.** Open the strongest generated sprite with `besprited_open` (`source: "A1"`, `layerPreset: "derek_yu"`, `connectWidget: true`). Check `besprited_list_layers`. If there is a `"Notes"` layer or other annotation, read `besprited_review_notes` and preserve the notes.
+- **Keep `"Generated base"` visible.** Compare the full sprite at 8× and 1×. Identify specific defects such as an uneven sole, a jagged shoulder or a stray matte pixel. Correct them directly on the base with 1×1 edits. Erase replaced pixels with `rgba: [0, 0, 0, 0]` so they cannot show through a new contour.
+- **Major changes to pose, angle or costume.** Generate candidates with `run_comfy_workflow` using `krea2-pixel` or `krea2-pixel-ref`. To switch candidates in the same document, call `besprited_import_layer` with `{source: "E2", layerName: "Generated base", mode: "replace_layer"}`. Use `"new_layer"` or `"overlay"` to keep the original.
+- **Drawing from scratch.** Use `besprited_create` for a requested scratch drawing, tiny icon or prop. Concept images can guide pose and composition. Draw production pixels on the native grid. For characters, finish the structural line drawing before region fills, shading and selective interior outlines.
 
-## 2. Hard Anti-Patterns (Why Sprites Turn Blobby)
+## 2. Character linework
 
-1. **Never draw only an outer perimeter contour.** An exterior loop with an empty interior produces a potato blob, not a drawing. Your line-art pass MUST draw **both** the outer `#21215c` silhouette **and** every primary interior structural seam (hood/helmet opening, face and eyes, hands and held props, collar/shoulders, sleeve and arm boundaries, coat lapels/opening, belt/waist, legs, and boots).
-2. **Never generate outlines with scripts, scanline tables, or math shapes.** Do not write Lua scanline spans (`rows='25:34 22:37 ...'`), rasterized ellipses, Bézier paths, or SDF blobs to construct contours. Subtracted or rasterized curves produce doubled diagonals, `2x2` elbows, and lifeless silhouettes. Place `1x1` runs deliberately with `besprited_preview_patch` -> `besprited_paint`, inspecting `8x` after each anatomical part.
+These checks apply to drawing a character from scratch. For tiled geometry see [dimetric drawing](besprited-dimetric.md). For procedural effects and actor masks see the [Luau playbook](luau-playbook.md).
+
+1. **Never draw only an outer perimeter contour.** Draw the `#21215c` silhouette and the major interior seams. Check that the face, hands, props and costume read before the first fill.
+2. **Never generate outlines with scripts, scanline tables, or math shapes.** Place `1x1` runs deliberately with `besprited_preview_patch` and `besprited_paint`. Inspect each part at `8x` for doubled diagonals and `2x2` elbows.
 3. **Never fill a hull with horizontal `y`-band color stripes.** Paint each anatomical and garment region separately inside your closed line drawing.
 4. **Never color before the monochrome line drawing passes visual review.** If hiding fills leaves an unrecognizable outer shell, stop and finish the interior structural sketch first.
 5. **Never chunk `8x` slices at Spellsource sizes.** Sprites `<= 128x128` fit in one full unchunked `8x` PNG (`512x512` for `64x64`, `1024x1024` for `128x128`). Inspect the entire sprite at `8x` after every step, and verify silhouette/value grouping at `1x` native scale.
@@ -246,5 +241,6 @@ Example — sel-out recoloring of interior seam pixels on `"Interior outlines"` 
 ```
 
 ### Multi-Frame Animation & Final Sign-Off
-- Keep every animation frame on the **fixed full canvas** (never tight-crop individual frames, which shifts the 50-PPU foot pivot). Duplicate frames with `besprited_structure` (`kind: "duplicate-frame"`, `duration: 100`), copy invariant masses with `besprited_copy_region`, and animate motion arcs on the `1x1` grid.
+- Keep the **fixed full canvas** and the same 50 PPU foot pivot across cels. In `besprited_lua`, `local s = app.activeSprite` followed by `local f = s:newFrame()` appends a copy of the last frame. For a blank insertion use `besprited_structure` with `kind: "insert-frame"`, a zero-based `index` and the current `expectedRevision`. Use `besprited_copy_region` for a partial transfer.
+- For new animation use **12 FPS**. Repeat 83, 84, 83 ms across the cels, including the first one. Lua frame durations are in seconds. For a new sequence starting at frame 1, set `f.duration = ({0.083, 0.084, 0.083})[(f.frameNumber - 1) % 3 + 1]` for each frame. Keep intentional holds. Unity can tween paths at 60 FPS between drawings, snapping the final position to the pixel grid.
 - **Final check**: Inspect the full unchunked sprite at **`8x`** (clean junctions, zero stray pixels, clean sel-out) and verify **`1x` native readability** (silhouette, face, props, value grouping), then call `besprited_save` to persist to `/workspace/artifacts/<cardKey>.aseprite`.

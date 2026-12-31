@@ -7,11 +7,11 @@ Spellsource renders actors and UI on a crisp `50 PPU` pixel grid (`FilterMode.Po
 
 | Asset Type | Native Pixel Canvas | Aspect | When to Use |
 |---|---|---|---|
-| **Full Illustrated Battleground** (`board.background`) | **`960 × 600` px** (canonical, matches *Battleground City* and *Swamp Battlefield*) or **`1088 × 640` px** (with `64 px` bleed margin on all 4 sides) | `16:10` (bleed covers `16:9` & `4:3`/iPad) | Custom themed arenas (plaza, saloon, swamp, dungeon, rooftop) |
+| **Full Illustrated Battleground** (`board.background`) | **`960 × 600` px** (canonical, matches *Battleground City* and *Swamp Battlefield*) or **`1088 × 640` px** (with 64 px extra on each side and 20 px above and below) | `16:10` or `17:10` | Custom themed arenas (plaza, saloon, swamp, dungeon, rooftop) |
 | **Seamless Base Ground Tile** (`board.tile`) | **`32 × 16` px** (canonical `ground.png`, `2:1` dimetric) or **`64 × 32` px** / **`64 × 64` px** | `2:1` or `1:1` | Infinite `Image.Type.Tiled` coverage across any screen aspect ratio |
 
 ### Covering Modern Displays Without Stretching
-- **Desktop `16:9` (`1920×1080`, `2560×1440`, `3840×2160`)**: A `960 × 600` canvas at `2×` integer scale fills `1920 × 1200` (cropping `60 px` top/bottom on `1080p` cleanly into the raised border). Adding a `64 px` perimeter bleed (`1088 × 640`) guarantees zero edge clipping on ultra-wide desktop, iPad `4:3`, and mobile portrait/landscape viewports.
+- **Desktop `16:9`.** At 2×, a `960 × 600` canvas fills `1920 × 1200`. A centered `1920 × 1080` view crops 60 display pixels from both top and bottom. Use the larger canvas for extra bleed. Check the visible edges at the intended resolution and device pixel ratio, especially on ultrawide, 4:3 and portrait screens.
 - **Pixel Pitch Consistency**: Never mix soft high-res paintings with `50 PPU` pixel sprites. Every background texel must sit on the same crisp integer pixel grid as the minions and heroes standing on it (`1×` native pixels upscaled cleanly with nearest-neighbor / `FilterMode.Point`).
 - **ComfyUI Workflow**: Generate concept/layout at `1024 × 640` (`ideogram-4.6`), then convert/redraw on the exact native pixel grid (`960 × 600` or `64 × 32` tile) in Besprited or pixel-art pass — never ship raw blurred concept art directly as a background.
 
@@ -24,7 +24,7 @@ A Spellsource battleground is strictly divided into two zones so characters, sta
 │  walls, cliffs, lanterns, overhanging props)             │
 │   ┌──────────────────────────────────────────────────┐   │
 │ R │                                                  │ R │
-│ A │           FLAT PLAY SURFACE (~65–70%)            │ A │
+│ A │           FLAT PLAY SURFACE (center)             │ A │
 │ I │        Center ~660 × 380 px (x:150..810,         │ I │
 │ S │        y:110..490 on a 960×600 canvas)           │ S │
 │ E │                                                  │ E │
@@ -37,7 +37,7 @@ A Spellsource battleground is strictly divided into two zones so characters, sta
   Left/Right raised margins: ~140–150 px each side
 ```
 
-- **Flat Play Surface (≥ 65–70% of the canvas, center `~660 × 380` px)**:
+- **Flat Play Surface (center `~660 × 380` px, about 69% of the width and 63% of the height)**:
   - **Allowed**: Flagstones, worn dirt/sand, cobbles, wood planks, low carpet, shallow still water, flat stepped circular stone dais rings, subtle floor cracks, faint carved sigils.
   - **Forbidden**: Vertical walls, tall pillars, standing furniture, high-contrast `#21215c` outlines, bright specular hotspots, or dense 1×1 noise. Keep local value contrast inside the flat play zone **`≤ 15%`**.
 - **Raised Perimeter Framing (outer ~15–18% border & all four corners)**:

@@ -1,23 +1,33 @@
 ---
 name: author-card-code
-description: Implement a card mechanic from a designer's request, compile it, exercise it in the game engine, and repair failing behavior.
+description: Implement and verify a scripted SpellHost handler when a card needs custom code. Diagnose compiler errors and failing game-engine tests.
 ---
 
-For a card, module or snapshot from an earlier conversation, search_workshop_artifacts finds the saved revision in the designer’s history. Pass its exact messageId, toolCallId and artifactId to read_workshop_artifact before using it.
+Start with the requested behavior on one card. Check the active revision and existing handlers. For earlier work, use `search_workshop_artifacts` and pass the matching `messageId`, `toolCallId` and `artifactId` to `read_workshop_artifact`. If the rules leave a material choice open, ask one focused question, such as whether a counter survives returning to hand. Use the designer’s existing names and IDs.
 
-Inspect the active project and its current revision. Use search_spellsource to find an engine implementation, a similar published card, and an example test at the compiler revision. Use revision `develop` for newly indexed documentation and examples. Use read_spellsource_source with its returned commit, path and line number to check exact types and signatures before writing source. Find a similar card and check the actual handler contract in references/SpellHost.java. Reuse existing effects for declarative mechanics. Write the implementation yourself when the mechanic needs code. Preserve the designer's other cards and handlers.
+## Choose the implementation
 
-Use compile_card_script to compile and bind the exported handler on the target card. Examine the compiler diagnostics and fix the source. A successful compile only verifies the artifact. Use `execute_sandbox_check` to execute a deterministic `runGym` scenario against the card. For a custom spell experiment, supply both the experimental implementation and its test. For a lasting regression test, set `groovyOrJavaTest.commitToProject: true`. For custom keywords or enchantments, author a `MISC_CONTENT` card with `tooltips` and always set explicit `"name"` and `"description"` on player-visible attribute-modifying enchantments.
+Use `search_spellsource` at the default `compiler` revision to find a similar card, implementation and test. Read exact signatures with `read_spellsource_source` using the returned `commit` and `path`. Set `start` to the relevant line number. Use `develop` for newer documents and examples. If existing effects cover the rules, use `custom-mechanic-and-card` for declarative composition. For animation alone use `spellsource-art`.
 
-### Test Authoring Rules (`execute_sandbox_check` / `runGym`)
-- **Never use tests as reflection probes**: Do NOT write throwaway JUnit/Groovy tests that inspect protobuf descriptors, call `println`, or deliberately `throw` exceptions to learn engine/proto schemas. Use `search_spellsource` + `read_spellsource_source` (e.g. `spellsource-protos/src/main/proto/spellsource.proto`) to read exact schemas and signatures directly.
-- **Prefer Groovy `runGym { context, player, opponent -> ... }` scripts** (see `references/rungym-assertions.groovy`) where all `TestBase` helpers (`playMinionCard`, `playCard`, `receiveCard`, `putOnTopOfDeck`, `destroy`, `useHeroPower`) are pre-bound without JUnit class boilerplate, OR use a proper Java `extends TestBase` JUnit 5 `@Test` class.
-- **Always write clear assertion failure messages**: e.g. `assert target.hp == 2 : "Expected 2 HP after Snap the Web, got ${target.hp}"`.
-- **Assert both positive behavior and negative scoping**: set explicit board/hand/deck state (`player.mana = 10`, `playMinionCard`, `putOnTopOfDeck`), exercise the mechanic, and verify both the intended effect and that unaffected bystanders/heroes stay untouched.
-- **Fast iteration vs. full sign-off**: Pass `fuzzGames: 0` while iterating on a targeted `runGym` test; run with default smoke fuzzing (`fuzzGames: 5`) before final sign-off.
+## Compile a scripted card
 
-Report the actual result and saved revision. When the designer asks to play, call manage_game_session with operation start_match and the requested scenario. The session result renders as a playable reply. Leave publication to the designer.
+Read `references/SpellHost.java`. The host passes frame-local entity handles starting at 1. Never retain a handle between handler invocations or substitute an engine entity ID. A typical handler is `public static void onCast(SpellHost api, int playerId, int sourceId, int targetId, int value)` in Java or Groovy. AssemblyScript uses `export function onCast(api: SpellHost, playerId: i32, sourceId: i32, targetId: i32, value: i32): i32` with an integer return.
+
+Call `compile_card_script` with `language` (`groovy`, `java` or `assemblyscript`), `moduleId` and `source`. Use `persistToProject: false` for a compile-only experiment. For a saved handler, supply the existing `cardKey`, `entryPoint`, `bindSlot` (`auto`, `spell`, `battlecry` or `deathrattle`) and `persistToProject: true`. Use `none` to preserve a manually wired slot. Keep any prior exported handlers when replacing a module. Inspect the diagnostics and repair the source.
+
+For persistent counters use `api.ensureEnchantment(playerId, hostHandle, tag, eventType, "moduleId/onTrigger")`, `api.addEnchantmentCounter(enchHandle, key, delta)` and `api.getEnchantmentCounter(hostHandle, tag, key)`. For example, `rule:extra_hand_cards` on `api.playerEntity(playerId)` changes hand capacity. Reuse this mechanism for custom state without adding enum values.
+
+## Test the mechanic in the engine
+
+- Use `execute_sandbox_check` with `groovyOrJavaTest` containing `testKey`, `language` (`GROOVY` or `JAVA`) and `source`. Set `commitToProject: true` inside that object for a lasting regression test. A temporary `customSpellExperiment` needs its own implementation and test source.
+- Prefer Groovy `runGym { context, player, opponent -> ... }` with the bound `TestBase` helpers `playMinionCard`, `playCard`, `receiveCard`, `putOnTopOfDeck`, `destroy` and `useHeroPower`. Java tests extend `TestBase` and use JUnit 5 `@Test`. See `references/rungym-assertions.groovy`.
+- Set the relevant state explicitly. Assert the intended result and a boundary case with clear failure messages. Use source lookup for schemas and signatures. Avoid reflection, print probes or deliberate test exceptions.
+- Iterate with `fuzzGames: 0`, then run the default five smoke games. Check the test results separately from compilation and report the actual status and saved revision.
+
+For a requested playtest, use `live-playtest-and-rebalance` to prepare the Play button with `manage_game_session`. The match starts when the designer presses Play. Leave publication to the designer.
+
+## Optional workspace work
 
 Use `run_workspace_python` for design briefs, CSVs and JSON. Read the upload paths supplied with the turn. Save reusable derived files in `/workspace/artifacts`, using distinct filenames for independent work, and return their paths for subsequent tool calls. These are private working files. Publishing a card or sharing a project is a separate operation.
 
-New hosted workspaces expose the full read-only public source checkout at `/workspace/spellsource`; read source files there directly. To edit and run Java with Gradle, first call `run_workspace_gradle` with `tasks: ["help"]` to prepare the private copy at `/workspace/java-project` (if the offline Java workspace volume is not mounted in the pod, use `search_spellsource`, `compile_card_script`, and `execute_sandbox_check`). Edit `/workspace/java-project`, run the appropriate project task and optional test filter, and keep the returned build-log path. Gradle runs offline against the shared dependency cache. Save work you want to reuse in `/workspace/artifacts`.
+In hosted workspaces, read the public checkout at `/workspace/spellsource`. The first `run_workspace_gradle` call prepares a private writable copy at `/workspace/java-project`. Use `tasks: ["help"]` if you need the copy before editing. Run project-qualified tasks offline with an optional test filter and keep the build-log path. If the Java volume is unavailable, use `search_spellsource`, `compile_card_script` and `execute_sandbox_check`.

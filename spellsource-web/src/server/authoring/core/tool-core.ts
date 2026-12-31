@@ -817,7 +817,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "compile_card_script",
     description:
-      "Compile, closed-world verify, Soroban fuel-instrument, and durably persist a custom card script written in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API, optionally binding ScriptSpell onto a project card and rendering a card frame PNG.",
+      "Compile, closed-world verify, Soroban fuel-instrument, and durably persist a custom card script written in Groovy, Java, or AssemblyScript against the SpellHost API, optionally binding ScriptSpell onto a project card and rendering a card frame PNG.",
     zodSchema: compileCardScriptInputSchema,
     jsonSchema: buildJsonSchema(compileCardScriptInputSchema),
   },
@@ -5827,7 +5827,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "compile_card_script",
         description:
-          "Compile, closed-world verify, Soroban fuel-instrument, and durably persist a custom card script written in Groovy, Java, or AssemblyScript against the unified 20-method SpellHost API, optionally binding ScriptSpell onto a project card and rendering a card frame PNG.",
+          "Compile, closed-world verify, Soroban fuel-instrument, and durably persist a custom card script written in Groovy, Java, or AssemblyScript against the SpellHost API, optionally binding ScriptSpell onto a project card and rendering a card frame PNG.",
         zodSchema: compileCardScriptInputSchema,
         jsonSchema: buildJsonSchema(compileCardScriptInputSchema),
         execute: (input) => this.compileCardScript(input),

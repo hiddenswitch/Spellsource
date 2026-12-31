@@ -38,6 +38,8 @@ Follow the verbatim Ideogram 4.6 edit magic-prompt training instructions (`MAGIC
 
 # Ideogram 4 prompting guide
 
+**Workshop scope.** The upstream notes below describe the older `ideogram-4` model. Use its ordered JSON schema with `run_comfy_workflow`. The upstream CLI, API keys and optional Magic Prompt steps are outside the Workshop workflow. For either 4.6 preset, use the direct JSON instructions above and omit coordinates.
+
 Vendored snapshot from: https://github.com/ideogram-oss/ideogram4/blob/main/docs/prompting.md (commit 990fe1c, 2026-06-30)
 
 Fetched: 2026-10-02

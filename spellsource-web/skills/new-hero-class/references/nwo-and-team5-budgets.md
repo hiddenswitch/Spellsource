@@ -1,4 +1,4 @@
-# Team 5 Stat Budgets, New World Order (NWO), and Core Skeleton Rules
+# Team 5 Stat Budgets, New World Order (NWO), and Optional Expansion
 
 ## 1. Vanilla Minion Stat Budget (`Attack + Health = 2 * Mana + 1`)
 | Mana Cost | Baseline Neutral Total | Example Neutral Splits | Class Identity Allowance (`+1` pt) |
@@ -29,7 +29,10 @@
 - **LEGENDARY (`1` per deck)**:
   - Named character or iconic artifact crystallizing the class fantasy into a memorable win condition or engine.
 
-## 3. 10-Card Starter Class Core Skeleton
+## 3. Optional expansion to a set
+
+Use this example only when expanding a class into a larger set. Keep the original decisions and fill gaps revealed by play. Check existing cards before adding a redundant effect.
+
 1. **1-Mana Class Enabler Minion (`COMMON`)** — Early board presence + primary keyword/tribe enabler.
 2. **1-Mana Class Utility/Removal Spell (`COMMON`)** — Cheap interaction or cantrip feeding class synergy.
 3. **2-Mana Core Minion (`COMMON`)** — Solid 2-drop (`2/3` or `3/2`) advancing the class mechanic.

@@ -1,6 +1,9 @@
 # Canonical `SpellDesc` Composition Cookbook
 
-## 1. Wrapped `battlecry` (`Opener:`) vs Unwrapped `deathrattle` (`Aftermath:`)
+## 1. Wrapped `battlecry` (`Opener:`) and unwrapped `deathrattle` (`Aftermath:`)
+
+The `runGym` example uses `minion_cinderplate_sentinel` as the card key for this descriptor.
+
 ```json
 {
   "name": "Cinderplate Sentinel",

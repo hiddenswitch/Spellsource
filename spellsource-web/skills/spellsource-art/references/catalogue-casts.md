@@ -21,7 +21,7 @@ For any board study start with [the battlefield playbook](battlefield-casts.md).
 | [winds-grace](winds-grace.py) | `spell_wind_s_grace` | A swallow swoops under the lane. The white feathers unfold on the recipient. | Lift and sidestep, without a damage tag. |
 | [healing-word](healing-word.py) | `spell_healing_word` | A turquoise quaver becomes ascending crosses and two gold lights. | A delayed, gentle rise. Leave the cast free of a hit flinch. |
 
-Each study shows the spell's visual gesture on one review actor. The rules engine resolves targets, damage, deaths, buffs and follow-up effects. A single-recipient preview cannot establish how a board-wide spell resolves.
+The sandbox filmstrip isolates the gesture on a review actor. For a board-wide spell, use a [Unity turn](battlefield-casts.md) to show all intended recipients together. A spell preview illustrates the selected outcomes. Use a real playtest to establish targeting, damage, deaths, buffs and follow-up effects.
 
 ## Run a study
 
@@ -49,7 +49,7 @@ A splash belongs to the body it hits. Start with a spark at the torso, send the 
 
 ## Multiple missiles, one resolved hit per occurrence
 
-In API 3, `plan_launch` gets ordered target occurrences. Respect duplicates. Choose the actual socket. Keep its slot when offsetting it. For the single-actor demo, each row in `paths` gives launch delay, first and second perpendicular curve offsets in art pixels, and travel time in 12 Hz ticks over 150 pixels. The engine tweens at 60 Hz. Give simultaneous heads different paths. Stagger pairs by two ticks, shorten wakes and keep the brightest flash for the final arrival.
+In a [preview position](preview-inputs.md), list each actor once in `battlefieldStudy.targets`. In live play, API 3 supplies ordered target occurrences to `plan_launch`. Respect repeated actors and retain the slot of each occurrence when offsetting its socket. For the single-actor demo, each row in `paths` gives launch delay, first and second perpendicular curve offsets in art pixels, and travel time in 12 Hz ticks over 150 pixels. The engine tweens at 60 Hz. Give simultaneous heads different paths. Stagger pairs by two ticks, shorten wakes and keep the brightest flash for the final arrival.
 
 When one target gets a visual fan, use `p:flight` per head and use `p:clip` or `p:burst` for the first taps. Call `p:contact` once on the last arriving flight. Keep lanes ordered by arrival at short and long ranges. When the game supplies a list, allocate one missile and contact per occurrence. Multiplying the whole formation by every target obscures hits and can exceed the 16-flight budget. Check repeat targets and singletons in the native probes, then verify the actual match for gameplay timing.
 

@@ -47,7 +47,7 @@ test("a custom turn preserves wounded allies, ordered enemies, receipts and priv
     player1:{...p,boardMinions:[{cardId:"unit"},{cardId:"unit",attack:5}],handCount:9},
     targets:[{player:1,index:1,exit:"return"},{player:1,index:0,exit:"return"}],
   });
-  const catalogue = new Map([["test_hero",{type:"HERO"}],["unit",{type:"MINION",baseHp:6,baseAttack:2}],
+  const catalogue = new Map([["test_hero",{type:"HERO"}],["unit",{type:"MINION",baseHp:6,baseAttack:2,rarity:"EPIC"}],
     ["spell",{type:"SPELL",name:"Tug",baseManaCost:5}]]);
   const resolve = (args:typeof input) => resolveBattlefieldStudy(args,"spell",{},catalogue);
   const full = {...input.player0, deckCount: 3, deckCardIds:["unit","spell","unit"], knownDeckCardIds:["unit"],
@@ -77,18 +77,19 @@ test("a custom turn preserves wounded allies, ordered enemies, receipts and priv
   expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:31,attack:5}));
   expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:9,name:"Tug",manaCost:5}));
   expect(copy.gameState.entities).toContainEqual(expect.objectContaining({
-    id:40, cardId:"unit", attack:2, baseAttack:2, hp:6, maxHp:6, baseHp:6,
+    id:40, cardId:"unit", rarity:"EPIC", attack:2, baseAttack:2, hp:6, maxHp:6, baseHp:6,
   }));
   const backs = copy.gameState.entities.filter((e:{owner:number;location:{zone:string}})=>e.owner===1 && e.location.zone==="HAND");
   expect(backs).toHaveLength(9);
   expect(backs[0].cardId).toBe("");
+  expect(backs[0].rarity).toBe("FREE");
   expect(replay.departingIds).toEqual([31,30]);
   const reverse = await resolve({...input,viewAs:"opponent",player1:{...input.player1,handCount:1,handCardIds:["unit"]}});
   const other = JSON.parse(JSON.stringify(castBoard));
   const alt = stageBattlefieldStudy(other,reverse);
   expect(other.localPlayerId).toBe(1);
   expect(other.gameState.isLocalPlayerTurn).toBe(false);
-  expect(other.gameState.entities).toContainEqual(expect.objectContaining({id:60, owner:1, cardId:"unit", attack:2, hp:6}));
+  expect(other.gameState.entities).toContainEqual(expect.objectContaining({id:60, owner:1, cardId:"unit", rarity:"EPIC", attack:2, hp:6}));
   expect(alt.departingIds).toEqual([31,30]);
   expect(alt.graveyardTargetId).toBeUndefined();
   expect(copy.localPlayerId).toBe(0);

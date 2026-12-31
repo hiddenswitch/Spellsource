@@ -87,6 +87,18 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     expect(AUTHORING_SYSTEM_PROMPT).toContain("Default to authoring game content");
     expect(AUTHORING_SYSTEM_PROMPT).toContain("ask one focused clarifying question");
 
+    for (const guide of [AUTHORING_SYSTEM_PROMPT, JSON.stringify(activated)]) {
+      expect(guide).toContain("three to five");
+      expect(guide).toMatch(/mechanic/i);
+      expect(guide).toMatch(/epithets/i);
+      expect(guide).toContain("includeCatalogue");
+      expect(guide).not.toMatch(/10\+ card|project_overview|design_audit|artSelections|publish_project_cards/i);
+    }
+    expect(AUTHORING_SYSTEM_PROMPT).toMatch(/Preserve existing names/);
+    for (const name of SPELLSOURCE_SKILL_NAMES) {
+      expect(AUTHORING_SYSTEM_PROMPT).toContain(name);
+    }
+
     const skillName = "spellsource-art";
     const art = await (skillTools.skill as any).execute({ name: skillName });
     expect(JSON.stringify(art)).toContain("includeApprovedStatusReference");
@@ -151,6 +163,7 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
       path: "references/class-triad-template.json",
     });
     expect(JSON.stringify(refContent)).toContain("hero_power_chronomancer");
+    expect(JSON.stringify(refContent)).not.toMatch(/Vaelen,? the /i);
 
     const searchOut = await (skillTools.skill_search as any).execute({
       query: "FAST_FORWARD touch_live_game snapshot",
@@ -341,7 +354,7 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
       method: "prompts/get",
       params: {
         name: "spellsource-art",
-        arguments: { goal: "Draw a clockwork owl sprite and 10 FPS teal temporal missile VFX" },
+        arguments: { goal: "Draw a clockwork owl sprite and 12 FPS teal temporal missile VFX" },
       },
     })) as any;
     expect(promptGet.result.messages[0].content.text).toContain("caption-guide.md");

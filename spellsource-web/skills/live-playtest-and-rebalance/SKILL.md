@@ -1,18 +1,15 @@
 ---
 name: live-playtest-and-rebalance
 description: >-
-  Launch live Spellsource playtest matches, mutate live server/WebGL game state via authenticated
-  token operations (touch_live_game), inspect board state, save and fork 3-tier playtest snapshots
-  (PINNED, FAST_FORWARD, TRANSPLANT) across mid-match card rebalancing, and generate PvP invite QR codes.
+  Stage an example board and hand in Unity, launch a playtest, inspect or steer a match,
+  replay a position after revisions, or invite a guest.
   Activate whenever the user wants to playtest, set up a board scenario, test a rebalance mid-game,
   inspect the WebGL game, or invite an opponent.
 ---
 
 # Live Playtest, Board Steering & 3-Tier Snapshot Rebalancing
 
-Follow this workflow to set up exact gameplay board states, verify live Unity WebGL interactions, rebalance cards mid-match without replaying early turns, or share a scannable PvP invite.
-
-For a screenshot or sample position, stage the requested board and hand directly in the opening scenario. Use real cards with their assigned art and effects. Leave the turn ready for the designer.
+For a screenshot or sample position, first create or reuse the actual cards, sprites and effects. Stage the hand, board and resources in a focused opening scenario. Leave the turn ready for the designer. For an animated demonstration of an action use the recorded Unity player in `spellsource-art` with `battlefieldStudy`.
 
 ## Choose how to start
 
@@ -29,10 +26,10 @@ Use `manage_game_session`. In Workshop chat the result contains a Play button pi
 ## Assemble a complete match
 
 1. Read [the full game example](references/full-game.json) with `skill_read`. It contains two complete 30-card premades, Quick Draw Outlaw and Tempo Witch. Copy the structure and replace the sides the designer wants to change.
-2. Use `inspect_project_and_catalogue` with `mode: "project_overview"` for draft keys and `mode: "search_catalogue"` for built-ins. For saved lists use `manage_collection_decks_and_invites` with `operation: "list_saved_content"`. Choose a random opponent before creating the button. If no premade is available, say so and build a legal opponent from verified cards. Name the actual opponent in `playLabel`.
+2. Use `inspect_project_and_catalogue` for draft keys. Set `includeCatalogue: true` and a focused `query` for built-ins. For saved lists use `manage_collection_decks_and_invites` with `operation: "list_saved_content"`. Choose a random opponent before creating the button. If no premade is available, say so and build a legal opponent from verified cards. Name the actual opponent in `playLabel`.
 3. Set `scenario.player0` to the designer and `scenario.player1` to the opponent. For each custom class copy the committed CLASS card’s `heroClass` UUID, its `hero` into `heroCardId`, and the linked HERO card’s `heroPower` into `heroPowerCardId`. Use the same revision for all three. Built-in classes retain catalogue IDs such as COPPER. A palette sets appearance only.
 4. Build each list from collectible class and neutral spells, minions and weapons. Use one ID per copy. Keep heroes, powers, CLASS cards, MISC_CONTENT cards and generated tokens out of the deck. For a regular game shuffle each list once, place four cards in `handCardIds` and put the remaining 26 in `deckCardIds`. Check the combined counts. A requested opening card uses one of those four slots. Empty arrays intentionally create empty zones.
-5. The scenario starts on player 0’s turn with the specified hands already dealt. Set both players to 30 hp and maxHp, 0 armor, and player 0 to 1 mana and maxMana. Set player 1 to 0 mana and maxMana before their first turn. Supply an integer `scenario.seed` for engine randomness. To reproduce a test keep the same seed, revision, hands and deck order.
+5. The scenario starts on player 0’s turn with the specified hands already dealt. For a regular opening set both players to 30 hp and maxHp, 0 armor, and player 0 to 1 mana and maxMana. Set player 1 to 0 mana and maxMana before their first turn. Supply an integer `scenario.seed` for engine randomness. To reproduce a test keep the same seed, revision, hands and deck order.
 6. Send the full payload in one call. If validation reports a missing field, correct the indicated player and resubmit. If an ID is unknown, check the saved project revision or catalogue. Announce the matchup only after the tool returns its Play button. Use a separate button for each alternative.
 
 ## Set up a focused test
@@ -66,7 +63,7 @@ Use `search_workshop_artifacts` with kind Match or Snapshot to find prior playte
 
 ## Live opponent decks in Workshop
 
-Use `manage_game_session` with `operation: "start_match"` and a complete scenario. For an ordinary playtest omit `opponentDecks`. Return a single Play button. Only when the designer asks to invite another player, set `opponentDecks` beside `scenario` and choose the policy in the tool. Workshop shows the guest URL beside Play. Never print a ticket or ask the host to configure the invitation. The link grants one opposing seat. Anyone using the link can join without creating an account.
+For an ordinary playtest omit `opponentDecks`. Only when the designer asks to invite another player, set `opponentDecks` beside `scenario` and choose the policy in the tool. Workshop shows the guest URL beside Play. Never print a ticket or ask the host to configure the invitation. The link grants one opposing seat. Anyone using the link can join without creating an account.
 
 - To share the current board with its existing opponent, set `{"mode":"assigned"}`. Use this for saved positions.
 - To let the opponent choose any playable deck in their Collection, set `{"mode":"collection"}`. Signed-out guests choose from starter decks.

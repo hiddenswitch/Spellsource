@@ -42,7 +42,7 @@
     "fileFormatVersion": 1
   },
   "hero_chronomancer": {
-    "name": "Vaelen the Timeweaver",
+    "name": "Vaelen",
     "baseManaCost": 0,
     "type": "HERO",
     "heroClass": "class_chronomancer",

@@ -27,7 +27,7 @@ Repair handles inline PPU and constant particle widths with a known uniform scal
 
 ## Compose one effect
 
-**For a full cast or a request for ideas**, start with the [layered studies](layered-casts.md). Pick a gesture, give the material and the light different motion, and carry a motif from the caster to the target. The `vfxStudy` option on `run_workspace_python` supplies editable drawings, the Shuriken hierarchy builder and the Luau plan. For a specific clip substitution use the recipe below.
+Start with [the card's rules and battlefield](battlefield-casts.md). Find the point of origin, each contact and what remains afterward. For a projectile, [layered studies](layered-casts.md) show how to give light and material separate motion. For volleys and target-sized splashes see [catalogue studies](catalogue-casts.md). The `vfxStudy` option on `run_workspace_python` supplies editable drawings, the Shuriken hierarchy builder and the Luau plan.
 
 Use `build_spell_vfx` with `previewOnly: true`. Choose a complete `referenceSheet` or `animationCardKey`, or compose `clips` with one source per role. A projectile accepts cast, head, wake, hit and fragment. Impact and nova accept hit and fragment. A loop accepts aura. Omitted roles use the starter choreography. A supplied hit can stand alone. Add a fragment only if the motion needs it.
 
@@ -104,9 +104,11 @@ Choose a drawing for each recipient using both `width_px` and `height_px`. Inspe
 
 ### Present a cast
 
-A project spell needs one reviewed effect. Use `build_spell_vfx` on the card. The Workshop automatically displays the current render and offers the filmstrip. Avoid duplicating it with links. After approval the project revision holds the playable `art.particleHierarchyJson`, including inline textures and scripts. Never assign the preview image as spell art.
+For a project or catalogue turn, call `build_spell_vfx` with `previewOnly: true` and [a battlefieldStudy](preview-inputs.md). A normal attack needs only the position and attacking card key. A spell or hero power also needs the checked `hierarchyPath` and `hierarchySha256`. Chat embeds the Unity player. Keep sandbox review files private.
 
-For comparison tabs, give each copy a distinct filename such as `Chaos-bolts.webp`. Only use letters, numbers, periods, underscores and hyphens. A space or `%20` can cause a missing tab.
+For a project spell, a preview without `battlefieldStudy` shows the close-up animation and filmstrip. After [approval and attachment](luau-playbook.md#validate-render-then-decide), the revision holds the playable `art.particleHierarchyJson` with inline textures and scripts. Never assign a preview image as spell art.
+
+For standalone comparison tabs, give each copy a distinct filename such as `Chaos-bolts.webp`. Only use letters, numbers, periods, underscores and hyphens. A space or `%20` can cause a missing tab.
 
 For a standalone study only, use ordinary Markdown links together in one reply. For example, `[Animation](/workspace/artifacts/vfx/recall/review/effect-preview.webp) · [Filmstrip](/workspace/artifacts/vfx/recall/review/effect-filmstrip.png)`. Substitute actual paths. Add a source ZIP only on request. Chat groups these files into one player. A single row named `*-strip.png` with 8×8 cels plays at 12 FPS. Use an animated WebP, GIF or APNG for other timings.
 
@@ -158,7 +160,7 @@ For statuses use one attached `OngoingStatus` hierarchy per host, reconcile refr
 
 For silhouette-bound Web or cloth, the Unity compositor reads `art.statusVisualJson` separately. Keep front strands below the eyes, route back strands behind the weapon, and use actual flank anchors. The Web preset starts with exact ink, a one-pixel bridge limit, 2–5 anchors by tier, one knot and a clear upper 45%. Its mean front alpha over ink is budgeted at 0.10 and opaque ink coverage at 0.05. Let contours yield to Divine Shield and Deflect. Check playable outlines and the pedestal in the live scene. The optional Luau companion can draw into the status buffers with a declarative fallback. Keep repeating poses in cels, emitter physics in the hierarchy and geometry-dependent drawing in the compositor. The particle filmstrip alone cannot verify that stack.
 
-Use `hierarchyPath` with the corresponding `hierarchySha256` from the sandbox study. For a complete in-memory spec use `hierarchySpecOverride` instead. After review, repeat the chosen input with `previewOnly: false` to attach it. Keep the source cels and evidence beside the reviewed JSON.
+Preview a project aura with `effectCategory: "BUFF_AURA"` and `previewOnly: true` on a host, without `battlefieldStudy`. Supply the study's `hierarchyPath` and `hierarchySha256` or a complete in-memory `hierarchySpecOverride`. Keep the source cels and evidence beside the reviewed JSON. See [the companion workflow](luau-playbook.md#draw-a-status-on-the-actor-mask) for a static silhouette drawing.
 
 ## Scripted choreography with Luau API 3
 
@@ -168,13 +170,7 @@ Start with [Classic Arc](classic-arc.luau) to match the existing missile on the 
 
 Use the hierarchy for sprite sheets, sorting, lifetime and physics. Paint the head, fragments and impact shapes in Besprited or Aseprite. Use Luau to decide **where and when** the pieces play. For example, [Ember Recall](ember-recall.luau) staggers a volley by one cel per target and sends a single [tiny ember](ember-cels.luau) home beneath the impact. The returning spark has no contact. The target reacts just once.
 
-```sh
-# Run with both .luau examples in the working directory.
-spellsource-vfx build --name Control --category PROJECTILE --out control.json
-spellsource-vfx build --name Recall --category PROJECTILE --plan ember-recall.luau \
-  --procedural Ember:9x9x4=ember-cels.luau --out recall.json
-spellsource-vfx render recall.json --compare control.json --frames 12 --review --out-dir review
-```
+[Build and compare Ember Recall with an unscripted control](luau-playbook.md#read-a-real-comparison) to check timing, coverage and recoil.
 
 In `build_spell_vfx`, pass the result as `hierarchySpecOverride` or use `luauScript` with `apiVersion: 3`, `source` and optional `proceduralSprites`. Include source so the web compiler can validate each hook and produce portable bytecode. Confirm `playback` is `plan` and `scriptApi` is 3. A diagram or `not_evaluated` result cannot verify choreography. Read the Unity preview's `planHooks` bit mask, `contacts`, `cues` (tick, ms, slot and delivery), `motionFps` and `celFps`. The reference actors are static. Check actual animation tags in a recorded cast. One frame of travel at 60 Hz is 1/60 s. Five samples are one cel. Check that the contact lands as the head disappears and the last frame is clean.
 

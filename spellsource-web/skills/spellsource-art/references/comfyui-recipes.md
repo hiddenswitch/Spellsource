@@ -11,8 +11,8 @@ Use `run_comfy_workflow` in **preset mode** for standard generation, or pass a f
 | `flux3-pixel` | FLUX.3 Klein + pixel LoRA | Alternative sprites (`16` Euler steps, CFG `1`; end prompt with `Draw each art pixel as a square 8x8 block.`) | none |
 | `moss_image-s16-c1024` | MOSS Image Base + 16× LoRA | `1024×1024` 16× sprites | none |
 | `fibo2-s16-c1024` | Fibo 2 Dev + 16× LoRA | `1024×1024` 16× sprites | none |
-| `ideogram-4.6` | Ideogram 4.6 + MagicPrompt | Plain-language concept art | none |
-| `ideogram-4.6-edit` | Ideogram 4.6 + Snapback | Targeted edit of one existing picture | `source` |
+| `ideogram-4.6` | Ideogram 4.6 | Concept art from a [minified JSON caption](ideogram-4-prompting.md) | none |
+| `ideogram-4.6-edit` | Ideogram 4.6 + Snapback | Edit one picture with a minified `instruction_caption` JSON object | `source` |
 | `ideogram-4` | Ideogram 4 | Concept art from a strict JSON caption (`references/ideogram-4-prompting.md`) | none |
 
 ## One tiny particle
@@ -36,5 +36,5 @@ Pass `preset`, `prompt`, and any optional overrides directly to `run_comfy_workf
 1. Call `inspect_comfy({ workflow: "<preset>" })` to start from a working graph, and `inspect_comfy({ query, nodes })` before adding any new node.
 2. Link inputs with `["nodeId", outputSlot]`. Omit save/load/preview nodes; declare results in `outputs` (`pixel_art` from `PixelArtFixSprite` slot `0`, `concept_art`, or `text`).
 3. Limits: 100 nodes, 2048px per side, batch size 8, 100 steps.
-4. For `ideogram-4.6`, keep the magic-prompt LoRA only on the caption encoder (not the image encoder) and remove `Ideogram46Snapback` for a full restyle.
+4. For `ideogram-4.6` and `ideogram-4.6-edit`, feed the [ordered caption](ideogram-4-prompting.md) directly to `CLIPTextEncode`. Omit bounding boxes. Keep `Ideogram46Snapback` on edits that should preserve untouched regions.
 5. For `ideogram-4`, always write a valid JSON caption (`references/ideogram-4-prompting.md`) and match `width`/`height` on `sigmas` and `latent`.
