@@ -4,32 +4,62 @@ A name alone is enough to start. Look up the exact card in the project and catal
 
 ## Read the card as a sequence of events
 
-1. Identify what is spent, who acts, which objects change, who receives the consequences, and what remains when the dust clears. Follow nested spells, counts, ownership, actual zone transitions and the ordering of "then", "if", "random" and "excess". Distinguish the selected unit from secondary recipients. Read any generated card too. A name like Web can suggest a persistent status even when the rules return two units.
-2. Set the stage before drawing. Choose a caster of the right class, enough Lun, the source card, a credible hand, health and a small readable board. Put a wounded ally under a heal, a survivor beside a lethal target for cleave, two eligible units under a two-unit return, an enemy row and one untouched ally under an enemy-only quake. For excess damage pick a recipient with less HP than the hit. For a discount, put the newly affordable card in hand. Use a second recorded position when a full hand, a kill or another condition changes the story. Keep the canonical six-actor line for private size checks.
-3. Place the cause, the moving material, and its destination independently. A cast gesture can come from the champion's hand or feet while the force begins elsewhere. A dropped stone can ignite at release, an asteroid falls from above a shadow, vines seek feet, a snare can shoot out of the **receiving** zone. A silence, transformation or quake may have no projectile. A player-level gift can touch their hero, a physical card goes to a hand, a resource pulse can finish at the meter.
-4. Choose timing from mass, elasticity and intention. Gravity accelerates down. Lightning is a broken flash with a dark gap. Thread has slack on the way out, tension on the return. A damaging delivery lands hard. A reward leaves the actual hit point, travels more gently, settles with a glint and has no damage recoil. Different forces deserve different curves, sizes, colors and beat lengths. Count what the text counts. Repeated damage and a fan of rewards are different actions.
-5. Draw the few decisive poses first. Keep one unmistakable silhouette at game scale. Separate a 12 FPS animated head or contour, a short physical Shuriken wake and sparse fragments. Use 60 Hz motion on the grid. Tie response to contact and real body dimensions. Press a heavy target down before rebound, push along a gust, flinch twice for a double stroke, let a heal rise. An eye usually moves one pixel. Keep long flashes off faces. A unit remains visible unless a replacement pose takes its place.
-6. Decide the ending. Show the new location, reveal, dissipate or sustain. For a genuine ongoing ensnarement land a line, weave an open mesh around shoulders and feet, then use a separate status drawing through removal. For return, close the mesh into a small cocoon only when hiding the unit and pull it into its destination. Avoid an invented ongoing debuff. Spell VFX draw the outcome. The rules engine owns cards, damage, death and zone changes.
+1. **Follow the rules.** Read nested spells and generated cards. Track ownership, player choices, random recipients, counts and zone changes in order. Give each important consequence a visible beat. Leave damage, death and card movement to the game. Avoid duplicating its targeting marks and combat feedback.
+2. **Set up a telling turn.** Choose the right class, Lun, hand and targets. Give a heal a wound, a cleave a survivor beside a lethal target, an enemy quake an untouched ally, a discount a newly affordable card. Stage a second position when a full hand, a kill or another condition changes the outcome.
+3. **Draw the action.** Place the gesture, source of force and destination independently. Choose the key poses and timing from the material. Lightning breaks for a dark gap. A gust pushes along its path. A heal lifts. Fit the response to the actor. A one-pixel flinch can be enough for Floating Eye. Keep a body visible until a replacement covers it.
+4. **Check the ending.** Compare the same plan on the six reference actors for scale. Check the complete battlefield for occlusion, ownership, arrivals and anything that persists. A single-target filmstrip can miss an entire second delivery. Review a quiet frame after the action as well as the peak.
+
+## Why these casts work
+
+Borrow the reasoning. Give the new card its own silhouette and rhythm. For a set, share a small palette and material across casts so the spells feel related even when their actions differ.
+
+### Web Wrap · the destination pulls
+
+**Read the verb.** The player chooses one enemy unit. A second random enemy also returns to its owner’s hand. A web left on two stationary bodies would read as a persistent restraint. Let the receiving hand supply the pull so the viewer can predict the destination before either body moves.
+
+**Show it.** Stage two eligible enemies and visible room in their hand. Keep the caster’s brief gesture in front of the hero. After targeting clears, trace the receiving hand in white. Launch slightly slack silk from two points on its border to the separate bodies. Let the open weave reveal each silhouette. Close the weave into white bundles, conceal the actors under the closed poses, then tighten the threads and pull the smaller cocoons back. Land a knot at each slot as the cards arrive.
+
+**Check the transition.** In [Web Wrap](web-wrap.py), each main strand grows for four cels, holds for seven and retracts for six. The return flight takes those same six cels. This keeps the bundle on the thread. Use each unit’s resolved `destination`. Switch POV without swapping owners. From the receiving seat, the outline surrounds the foreground hand and both cards arrive face up. From the casting seat, only their backs are visible. With nine cards, the first return fills the hand and the other goes to the graveyard. If a different card actually **roots** a unit, leave the body on the field and sustain an open status overlay until removal.
+
+### Coin Toss · one hit changes into two gifts
+
+**Read the recipients.** One chosen character takes 2 damage. Each player gets a zero-cost Gold Coin that discounts their next card. The target can be friendly. The two beneficiaries stay the same. Keep one damage contact and use both champions as the visual endpoints for the gifts.
+
+**Show it.** Start a hot, spinning coin at the card drop. Draw alternating face and edge poses so its material survives motion. Give it a short ember wake, a sharp stop and one fitted flinch. Let the fire break off at contact. From that very point split two smaller gold coins onto separate soft arcs to `s.hero` and `s.opposing_hero`. Resolve each with a quiet glint. A second flinch would imply more damage.
+
+**Check the transition.** In [Coin Toss](coin-toss.py), the hot flight takes seven cels. Two cels after the hit the gifts begin their twelve-cel flights. Check the exact fork and both arrivals together on the battlefield. For a different spell that grants spendable Lun, [Lunstone](lunstone.py) follows the hero with a spark to the actual meter and lights the rim around the readable value.
+
+### Meteor / Asteroid Impact · the ground predicts the fall
+
+**Read the force.** The caster calls down mass. A hand gesture can announce the cast while the target’s shadow tells the viewer where to look. A horizontal fireball would imply a throw.
+
+**Show it.** Stage a target beside other units so depth and splash size are visible. Grow a dark oval under its feet. Start the bright-edged rock above its crown, barely moving at first. The study gives the shadow a one-cel lead on a six-cel fall. Pack most of the displacement into the last part of the fall. Keep the rock in front of the victim through contact. Compress the body briefly, rebound, then let a low broken ring and angular chips spread from the floor. Scale the contact to the body and leave its neighbors legible.
+
+**Check the consequence.** [Asteroid Impact](asteroid-impact.py) demonstrates the primary slam. The card deals 10 damage to an enemy unit and distributes excess damage randomly among enemies. To show a complete cast, choose a position that explains the branch. A unit with 10 Health takes the entire hit. An unprotected 7-Health unit leaves three points. For that branch, author the resolved follow-ups from the crater to their actual recipients. Repeated hits can land on the same recipient. Keep the first fall unique. Verify actual damage and death in a game.
+
+### Transfer the reasoning
+
+For a new card, ask which earlier decision still applies and which must change. A drain can reuse Coin Toss’s handoff at contact, with a single stream carrying stolen life back to a wounded ally. Let that ally lift and brighten on arrival. A floor rupture can use Meteor’s warning and impact while sending the force **up** through the feet. Drop the falling object entirely.
 
 ## Runnable starting points
 
-Choose by mechanics, then adapt to the actual card. The Python file contains a sample turn at the bottom. Each `vfxStudy` emits its own editable cels, plan, art, coverage, size report and turn.
+For an optional starting point, ask `run_workspace_python` for a `vfxStudy` below. The sandbox supplies the editable source. Each scene includes a sample turn, cels, plan, emitters and private checks.
 
-| Study | What the viewer should understand |
+| Study | Use it to explore |
 | --- | --- |
-| [coin-toss](coin-toss.py) | Yasha releases a hot spinning coin from the card drop. It strikes one enemy for 2. Fire breaks off. Two smaller cool gold coins emerge from that exact strike, drift on opposing curves to both champions and gleam. One damage contact. Each player receives a zero-cost Gold Coin which discounts their next card. |
-| [lunstone](lunstone.py) | A released blue crystal arcs to its owner's hero, then a glint lands at the Lun meter. Paired lights chase around its rim while the value stays readable. The extra Lun this turn would pay for the four-cost unit beside it. No enemy hit. |
-| [web-wrap](web-wrap.py) | A white line traces the receiving hand. Two threads leave the border for a chosen and a random enemy. Open net, tight white bundles, taut pull, two cards appear. Switch seats to read the same cast from the receiving side. Try a second take with nine cards in their hand. One unit fits, the next goes to the graveyard. |
-| [asteroid-impact](asteroid-impact.py) | An omen gathers over the feet. A rock drops from above the crown and throws jagged debris out of the floor. This example studies the primary slam. For a resolved excess branch send additional fragments from the crater to the actual secondary recipients. |
-| [earthshake](earthshake.py) | Stamp at the feet, stagger floor fractures across only the enemy row. Each body lifts and settles. The draw belongs to the hand, separate from the damage wave. |
-| [lightning-strike](lightning-strike.py) | A leader forks from the sky into the crown. Flash, gap, return stroke, settle. |
-| [grim-vortex](grim-vortex.py) | Both sides are affected. Curl local arcs inward, stagger the pull slightly and let the last sparks fall into the empty center. |
+| [web-wrap](web-wrap.py) | Receiving-zone origins, multiple returns, overflow and reversed POV |
+| [coin-toss](coin-toss.py) | A damaging delivery that splits into gentle player rewards |
+| [asteroid-impact](asteroid-impact.py) | A warning on the ground, acceleration from above and a body-sized slam |
+| [lunstone](lunstone.py) | Release the crystal to the hero, then chase two lights around the meter. Show the newly affordable card in hand. |
+| [earthshake](earthshake.py) | A stamp followed by staggered fractures across the enemy row. Show the separate draw at the hand. |
+| [lightning-strike](lightning-strike.py) | A fork from the sky into the crown, a dark gap and a return stroke |
+| [grim-vortex](grim-vortex.py) | Both sides drawn into a shared center with staggered pulls |
 
-For homing volleys, feathered buffs, healing notes and split damage see [catalogue casts](catalogue-casts.md). For a new spell, do the reasoning above even when no starter shares its name.
+For homing volleys, feathered buffs, healing notes and split damage see [catalogue casts](catalogue-casts.md).
 
 ## Make the real Unity player appear in chat
 
-Use `run_workspace_python` with the selected `vfxStudy`. Keep each render in its own call. Create a fresh folder. For an existing project spell add `"--card", "spell_actual_id"` on every run. Inspect the private review, fix issues and preserve the SHA of the exact result.
+For a new effect, [create a plan in the sandbox](luau-playbook.md#start-in-the-coding-sandbox). To adapt a study, use the optional example below. Use a fresh folder and keep each render in its own call. When adapting a study for an existing project spell, add `"--card", "spell_actual_id"` on every run. Inspect the private review, fix issues and preserve the SHA of the exact result.
 
 ```json
 {
@@ -39,7 +69,7 @@ Use `run_workspace_python` with the selected `vfxStudy`. Keep each render in its
 }
 ```
 
-Call **build_spell_vfx** with the last JSON line, including `previewOnly:true`, `hierarchyPath`, `hierarchySha256`, `effectCategory` and `battlefieldStudy`. This tool call embeds the real recorded Unity battlefield in this conversation. Use one call for each turn the user should see. Skip stand-alone file links and tiny stage previews for board-dependent scenes. A self-contained study can use a real catalogue spell without creating a project card. Never report a save or a match result for a recording.
+For any cast, call **build_spell_vfx** with the reviewed turn (the last JSON line when using a starter), including `previewOnly:true`, `hierarchyPath`, `hierarchySha256`, `effectCategory` and `battlefieldStudy`. This tool call embeds the real recorded Unity battlefield in this conversation. Use one call for each turn the user should see. Skip stand-alone file links and tiny stage previews for board-dependent scenes. A self-contained study can use a real catalogue spell without creating a project card. Never report a save or a match result for a recording.
 
 ### Direct the input
 
