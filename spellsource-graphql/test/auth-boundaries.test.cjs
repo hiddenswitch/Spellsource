@@ -7,7 +7,6 @@ const {
   sanitizeBaggageEnduserHeader,
 } = require('../src/auth');
 const { buildUpstreamHeaders } = require('../src/schema/remote-subschema');
-const { addGraphqlCorsHeaders } = require('../src/apollo-server');
 
 test('anonymous database requests use the restricted website role without setting empty user.id', () => {
   assert.deepEqual(databaseSettings({}), { role: 'website' });
@@ -66,22 +65,4 @@ test('spoofed enduser.id in W3C baggage is stripped for anonymous callers and pi
   });
   assert.equal(adminHeaders.Authorization, undefined);
   assert.equal(adminHeaders.baggage, undefined);
-});
-
-test('addGraphqlCorsHeaders rejects third-party studio.apollographql.com and allows spellsource.com', () => {
-  const studioHeaders = {};
-  addGraphqlCorsHeaders(
-    { method: 'POST', headers: { origin: 'https://studio.apollographql.com' } },
-    { setHeader(k, v) { studioHeaders[k] = v; } },
-    () => {}
-  );
-  assert.equal(studioHeaders['access-control-allow-origin'], undefined);
-
-  const allowedHeaders = {};
-  addGraphqlCorsHeaders(
-    { method: 'POST', headers: { origin: 'https://spellsource.com' } },
-    { setHeader(k, v) { allowedHeaders[k] = v; } },
-    () => {}
-  );
-  assert.equal(allowedHeaders['access-control-allow-origin'], 'https://spellsource.com');
 });

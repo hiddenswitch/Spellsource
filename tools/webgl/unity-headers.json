@@ -1,0 +1,10 @@
+{
+  "unityRevision": "bab4fdf47976fbced072a08b133f14e217696e12",
+  "headers": [
+    "accept",
+    "authorization",
+    "content-type",
+    "traceparent",
+    "uber-trace-id"
+  ]
+}

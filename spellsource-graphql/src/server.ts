@@ -4,10 +4,9 @@ import { createServer } from "node:http";
 import express from "express";
 import { graphqlHost, graphqlPort, isProduction, spellsourceHost, spellsourcePort } from "./config";
 import { pgPool } from "./graphile.config";
-import { authenticate } from "./auth";
 import cors from "cors";
 import { setupApolloServer } from "./apollo-server";
-import { registerTracesProxyRoutes } from "./traces-proxy";
+import { registerGatewayRoutes } from "./gateway-routes";
 
 (async () => {
   console.log("Starting express server");
@@ -68,9 +67,7 @@ import { registerTracesProxyRoutes } from "./traces-proxy";
     }
   });
 
-  registerTracesProxyRoutes(app);
-
-  app.use(`/graphql`, authenticate);
+  registerGatewayRoutes(app);
 
   const server = createServer(app);
   server.on("error", () => {});

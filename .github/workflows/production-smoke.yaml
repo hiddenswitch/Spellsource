@@ -22,6 +22,9 @@ jobs:
         suite: [workshop, client]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify deployed Unity preflights
+        if: matrix.suite == 'client'
+        run: python3 tools/webgl/check_cors.py --live
       - name: Checkout the workspace submodule
         run: |
           git config --global url."https://github.com/".insteadOf "git@github.com:"
@@ -35,6 +38,9 @@ jobs:
         run: yarn install
       - name: Install browser
         run: yarn workspace spellsource-web playwright install --with-deps chromium
+      - name: Verify browser access to successful and rejected GraphQL requests
+        if: matrix.suite == 'client'
+        run: node --test tools/webgl/browser-cors.test.cjs
       - name: Smoke test the deployed site
         timeout-minutes: 40
         run: |

@@ -1,11 +1,11 @@
+import { requestHeaders } from "./browser-cors.json";
 import { context as otelContext, propagation, trace } from "@opentelemetry/api";
 import express, { Application, Request, Response } from "express";
 import { spellsourceHost, spellsourcePort } from "./config";
 
 const TRACES_CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "Authorization, Content-Type, Accept, uber-trace-id, traceparent, tracestate, baggage",
+  "Access-Control-Allow-Headers": requestHeaders.join(", "),
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 

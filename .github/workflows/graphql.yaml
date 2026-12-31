@@ -45,6 +45,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify Unity request headers against the gateway policy
+        run: python3 tools/webgl/check_cors.py
       - name: Test GraphQL gateway
         run: |
           yarn install --immutable

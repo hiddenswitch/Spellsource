@@ -6,7 +6,6 @@ import { buildSchema, execute, graphql, parse, subscribe } from "graphql";
 import { useServer } from "graphql-ws/use/ws";
 import { WebSocketServer } from "ws";
 import { createRemoteSubschema } from "../src/schema/remote-subschema";
-import { addGraphqlCorsHeaders } from "../src/apollo-server";
 
 test("createRemoteSubschema stitches remote HTTP queries & graphql-ws subscriptions with Bearer auth", async () => {
   const remoteSchema = buildSchema(`
@@ -107,40 +106,4 @@ test("createRemoteSubschema stitches remote HTTP queries & graphql-ws subscripti
     await wsCleanup.dispose();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-});
-
-test("addGraphqlCorsHeaders allows https://spellsource.com and handles OPTIONS preflight", () => {
-  // Match the headers Unity sends during authenticated account restoration.
-  const requested = ["accept", "authorization", "content-type", "traceparent", "uber-trace-id"];
-  const headers: Record<string, string> = {};
-  let statusCode = 0;
-  let ended = false;
-  let nextCalled = false;
-
-  addGraphqlCorsHeaders(
-    { method: "OPTIONS", headers: {
-      origin: "https://spellsource.com",
-      "access-control-request-method": "POST",
-      "access-control-request-headers": requested.join(","),
-    } } as never,
-    {
-      setHeader: (k: string, v: string) => {
-        headers[k.toLowerCase()] = v;
-      },
-      status: (code: number) => {
-        statusCode = code;
-        return { end: () => { ended = true; } };
-      },
-    } as never,
-    () => {
-      nextCalled = true;
-    }
-  );
-
-  assert.equal(headers["access-control-allow-origin"], "https://spellsource.com");
-  const allowed = headers["access-control-allow-headers"].toLowerCase().split(/,\s*/);
-  for (const header of requested) assert.ok(allowed.includes(header), `Unity preflight blocked ${header}`);
-  assert.equal(statusCode, 204);
-  assert.equal(ended, true);
-  assert.equal(nextCalled, false);
 });

@@ -5,6 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+python3 -m unittest discover -s tools/webgl -p 'test_*.py'
+python3 tools/webgl/check_cors.py
 python3 scripts/lint_security_and_deployments.py --repo-root .
 node spellsource-web/scripts/check-authoring-invariants.mjs spellsource-web
 
@@ -26,4 +28,4 @@ if [ -x /home/administrator/Documents/appmana/node_modules/.bin/oxlint ]; then
     spellsource-web/src/pages/game.tsx
 fi
 
-echo "[lint-release] All Roslyn analyzer, security, authoring, deduplication, and Oxlint checks passed."
+echo "[lint-release] All Roslyn analyzer, WebGL CORS, security, authoring, deduplication, and Oxlint checks passed."

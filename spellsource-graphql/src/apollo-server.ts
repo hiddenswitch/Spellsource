@@ -5,7 +5,7 @@ import {
   ApolloServerPluginLandingPageLocalDefault,
   ApolloServerPluginLandingPageProductionDefault,
 } from "@apollo/server/plugin/landingPage/default";
-import express, { Application, NextFunction, Request, Response } from "express";
+import express, { Application } from "express";
 import { createFullSchema } from "./schema/stitching";
 import { AuthRequest, matchesPgJwtSecret, verifyBearerToken } from "./auth";
 import { isMaintenanceMode, isProduction } from "./config";
@@ -16,8 +16,6 @@ import { useServer } from "graphql-ws/use/ws";
 import { NoSchemaIntrospectionCustomRule, execute, subscribe, validate } from "graphql";
 import { GRAPHQL_WS, SubscriptionServer } from "subscriptions-transport-ws";
 import { ApolloServerPluginDrainHttpServer } from "@apollo/server/plugin/drainHttpServer";
-
-type Handler = (req: Request, res: Response, next: NextFunction) => void;
 
 async function resolveVerifiedSubscriptionContext(
   rawToken: string | undefined
@@ -139,7 +137,6 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
 
   await apolloServer.start();
 
-  app.use("/graphql", addGraphqlCorsHeaders);
   app.use(
     "/graphql",
     express.json({ limit: "20mb" }),
@@ -149,29 +146,4 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
   );
 
   return apolloServer;
-};
-
-const ALLOWED_GRAPHQL_ORIGINS = new Set([
-  "https://spellsource.com",
-  "https://www.spellsource.com",
-  "https://playspellsource.com",
-]);
-
-export const addGraphqlCorsHeaders: Handler = (req, res, next) => {
-  const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
-  if (ALLOWED_GRAPHQL_ORIGINS.has(origin)) {
-    res.setHeader("access-control-allow-origin", origin);
-    res.setHeader("vary", "Origin");
-    res.setHeader("access-control-allow-credentials", "true");
-    res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
-    res.setHeader(
-      "access-control-allow-headers",
-      "Content-Type, Authorization, Accept, uber-trace-id, traceparent, tracestate, baggage"
-    );
-  }
-  if (req.method === "OPTIONS") {
-    res.status(204).end();
-    return;
-  }
-  next();
 };

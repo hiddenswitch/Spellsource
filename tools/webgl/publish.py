@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import urllib.error
@@ -126,6 +127,10 @@ def main():
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
     build = descriptor(args.directory, manifest, args.source_revision)
+    if args.operation == "promote":
+        # Check the deployed gateway before switching the public player. Rollbacks stay independent.
+        subprocess.run([sys.executable, str(Path(__file__).with_name("check_cors.py")),
+                        "--player-revision", build["unityRevision"], "--live"], check=True)
     with tempfile.TemporaryDirectory() as temp:
         output = Path(temp) / "build.json"
         output.write_text(json.dumps(build, indent=2) + "\n")

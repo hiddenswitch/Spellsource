@@ -1,0 +1,16 @@
+{
+  "origins": [
+    "https://spellsource.com",
+    "https://www.spellsource.com",
+    "https://playspellsource.com"
+  ],
+  "requestHeaders": [
+    "Content-Type",
+    "Authorization",
+    "Accept",
+    "uber-trace-id",
+    "traceparent",
+    "tracestate",
+    "baggage"
+  ]
+}
