@@ -1,3 +1,5 @@
+import { useAuthoringApolloClient } from "../../lib/apollo";
+import { executeProjectActionGql } from "../../lib/authoring-graphql-workspace";
 import {actionFailure} from "../../lib/workshop-client-error";
 import {useState} from "react";
 import {FiShare} from "@react-icons/all-files/fi/FiShare";
@@ -6,6 +8,7 @@ import ShareLink from "./ShareLink";
 import styles from "./sharing.module.css";
 
 export default function SnapshotPlayLink({ snapshotId }: { snapshotId: string }) {
+  const apolloClient = useAuthoringApolloClient();
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
@@ -14,10 +17,12 @@ export default function SnapshotPlayLink({ snapshotId }: { snapshotId: string })
     setPending(true);
     setCopied(false);
     try {
-      const res = await fetch("/api/authoring/projects", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operation: "set_snapshot_play_link", snapshotId, enabled }) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Unable to update play link");
+      const data = await executeProjectActionGql<{ inviteId?: string; token?: string }>(
+        apolloClient,
+        "set_snapshot_play_link",
+        { snapshotId, enabled }
+      );
+      if (data.status >= 400) throw new Error(data.error || "Unable to update play link");
       const inviteId = data.inviteId ?? data.token;
       setUrl(inviteId ? new URL("/playtest/" + inviteId, location.origin).href : "");
       setStatus(enabled ? "" : "Revoked");

@@ -1078,6 +1078,24 @@ export function normalizeBespritedPaintOrPreviewArgs(
   return args;
 }
 
+const recentVfxVisualsCache = new Map<
+  string,
+  {
+    durationSeconds?: number;
+    scriptEvaluation?: string;
+    filmstripBase64: string;
+    filmstripWidth: number;
+    filmstripHeight: number;
+    filmstripUrl?: string;
+    animatedUrl?: string;
+    panelWidth?: number;
+    panelHeight?: number;
+    renderer: string;
+    metrics?: import("../../native-hand-worker").UnityVfxMetrics;
+    frames?: Array<Omit<import("../../native-hand-worker").UnityVfxFrameMetrics, "base64Png">>;
+  }
+>();
+
 export class SpellsourceToolCore {
   public readonly ctx: SpellsourceToolCoreContext;
 
@@ -1330,7 +1348,11 @@ export class SpellsourceToolCore {
         cardKey,
         publication: publication.get(cardKey),
         cardDesc: entry.cardDesc,
-        hasArt: Boolean(entry.artHash || entry.cardDesc.art?.sprite?.named),
+        hasArt: Boolean(
+          entry.artHash ||
+            entry.cardDesc.art?.sprite?.named ||
+            entry.cardDesc.art?.cardSprite?.named
+        ),
         hasAseprite: Boolean(entry.asepriteBase64 || entry.asepriteUri),
         hasVfx: Boolean(entry.cardDesc.art?.particleHierarchyJson),
       }));
@@ -4077,12 +4099,46 @@ export class SpellsourceToolCore {
     metrics?: import("../../native-hand-worker").UnityVfxMetrics;
     frames?: Array<Omit<import("../../native-hand-worker").UnityVfxFrameMetrics, "base64Png">>;
   }> {
+    const vfxCacheKey = createHash("sha256")
+      .update(
+        JSON.stringify({
+          userSub: this.ctx.userSub ?? "",
+          cardKey: params.cardKey,
+          hierarchyJson: params.hierarchyJson,
+          effectCategory: params.effectCategory,
+          durationSeconds: params.durationSeconds,
+          caster: params.caster ?? null,
+          target: params.target ?? null,
+        })
+      )
+      .digest("hex");
+    const cachedVisuals = recentVfxVisualsCache.get(vfxCacheKey);
+    if (cachedVisuals) {
+      return cachedVisuals;
+    }
+
     let unityResult: import("../../native-hand-worker").UnityVfxFilmstripResponse | null = null;
     const isK8s =
       typeof this.ctx.sandboxClient?.isKubernetesMode === "function" &&
       this.ctx.sandboxClient.isKubernetesMode();
 
-    if (isK8s && typeof this.ctx.sandboxClient.renderInPodVfxFilmstrip === "function") {
+    const { requestVfxFilmstrip } = await import("../../native-hand-worker");
+    const safeCat = params.effectCategory === "BUFF_AURA" ? "STATUS_AURA" : params.effectCategory;
+    if (typeof requestVfxFilmstrip === "function") {
+      unityResult = await requestVfxFilmstrip({
+        spellCardId: params.cardKey,
+        hierarchyJson: params.hierarchyJson,
+        caster: params.caster,
+        target: params.target,
+        effectCategory: safeCat,
+        durationSeconds: params.durationSeconds,
+        frameCount: 8,
+        fps: 60,
+        includeFrames: true,
+      }).catch(() => null);
+    }
+
+    if (!unityResult && isK8s && typeof this.ctx.sandboxClient.renderInPodVfxFilmstrip === "function") {
       unityResult = await this.ctx.sandboxClient
         .renderInPodVfxFilmstrip({
           name: params.cardKey,
@@ -4095,24 +4151,6 @@ export class SpellsourceToolCore {
           fps: 60,
         })
         .catch(() => null);
-    }
-
-    if (!unityResult) {
-      const { requestVfxFilmstrip } = await import("../../native-hand-worker");
-      const safeCat = params.effectCategory === "BUFF_AURA" ? "STATUS_AURA" : params.effectCategory;
-      if (typeof requestVfxFilmstrip === "function") {
-        unityResult = await requestVfxFilmstrip({
-          spellCardId: params.cardKey,
-          hierarchyJson: params.hierarchyJson,
-          effectCategory: safeCat,
-          durationSeconds: params.durationSeconds,
-          caster: params.caster,
-          target: params.target,
-          frameCount: 8,
-          fps: 60,
-          includeFrames: true,
-        }).catch(() => null);
-      }
     }
 
     const script = params.particleHierarchySpec.luauScript;
@@ -4176,7 +4214,7 @@ export class SpellsourceToolCore {
           : Promise.resolve(undefined),
       ]);
 
-      return {
+      const builtVisuals = {
         durationSeconds: unityResult.durationSeconds,
         scriptEvaluation,
         filmstripBase64: unityResult.filmstripBase64Png,
@@ -4190,6 +4228,12 @@ export class SpellsourceToolCore {
         metrics: unityResult.metrics,
         frames: unityResult.frames?.map(({ base64Png: _omit, ...rest }) => rest),
       };
+      if (recentVfxVisualsCache.size >= 32) {
+        const oldest = recentVfxVisualsCache.keys().next().value;
+        if (oldest) recentVfxVisualsCache.delete(oldest);
+      }
+      recentVfxVisualsCache.set(vfxCacheKey, builtVisuals);
+      return builtVisuals;
     }
 
     const fallback = await renderVfxPreviewPng(
@@ -4539,6 +4583,7 @@ export class SpellsourceToolCore {
           previewOnly: true,
           ...artifact,
           cardKey,
+          cardDesc: nextMap[cardKey].cardDesc,
           effectCategory,
           effectSource,
           durationSeconds,
@@ -4650,6 +4695,7 @@ export class SpellsourceToolCore {
     const structured = {
       kind: "data-webglCommand" as const,
       cardKey,
+      cardDesc: nextMap[cardKey].cardDesc,
       revisionId: commitRes.revision.id,
       webglCommand: {
         action: "set_authoring_mode",

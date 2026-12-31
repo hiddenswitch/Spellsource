@@ -778,6 +778,10 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
               ? humanizeArtifactTitle(proposed.cardKey)
               : undefined),
           cardDescription: effectCardDesc?.description,
+          cardTargetSelection:
+            typeof effectCardDesc?.targetSelection === "string"
+              ? effectCardDesc.targetSelection
+              : undefined,
           manaCost:
             typeof effectCardDesc?.baseManaCost === "number"
               ? effectCardDesc.baseManaCost

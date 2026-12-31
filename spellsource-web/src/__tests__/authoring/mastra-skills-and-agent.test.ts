@@ -1,11 +1,11 @@
 /** @jest-environment node */
-import type { NextApiRequest, NextApiResponse } from "next";
+import { graphql } from "graphql";
 import { RequestContext } from "@mastra/core/request-context";
 import { createSkillTools } from "@mastra/core/workspace";
 import type { GenerationContextJson } from "../../lib/authoring-types";
 import { editorActions } from "../../lib/besprited-operations";
-import authoringChatHandler from "../../pages/api/authoring/chat";
 import { editAsepriteInputSchema } from "../../server/authoring/core/tool-core";
+import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
 import {
   KubernetesAuthoringSandboxClient,
@@ -328,26 +328,20 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     }
   });
 
-  it("exposes GET /api/authoring/chat metadata with engine='mastra' and all authoring skills", async () => {
-    let statusCode = 200;
-    let jsonPayload: any = null;
-    const req = { method: "GET", headers: {} } as unknown as NextApiRequest;
-    const res = {
-      status(code: number) {
-        statusCode = code;
-        return this;
-      },
-      json(body: unknown) {
-        jsonPayload = body;
-        return this;
-      },
-    } as unknown as NextApiResponse;
-
-    await authoringChatHandler(req, res);
-    expect(statusCode).toBe(200);
-    expect(jsonPayload.engine).toBe("mastra");
-    expect(Array.isArray(jsonPayload.models)).toBe(true);
-    expect(jsonPayload.skills.map((s: any) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);
+  it("exposes authoringAgentStatus GraphQL query with all authoring skills and configured models", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const res = await graphql({
+      schema,
+      source: `query { authoringAgentStatus { activeRuns draining skillNames models { id label provider modelId } } }`,
+      contextValue: { auth: { userSub: "user-mastra-status", accessToken: "tok", isGuest: false } },
+    });
+    expect(res.errors).toBeUndefined();
+    const status = res.data?.authoringAgentStatus as {
+      skillNames: string[];
+      models: Array<{ id: string }>;
+    };
+    expect(Array.isArray(status.models)).toBe(true);
+    expect(status.skillNames).toEqual([...SPELLSOURCE_SKILL_NAMES]);
   });
 
   it("exposes all authoring skills and their reference templates over SpellsourceMcpServer prompts and resources", async () => {

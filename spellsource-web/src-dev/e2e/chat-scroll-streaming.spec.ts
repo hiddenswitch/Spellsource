@@ -112,34 +112,6 @@ async function openAuthoringSession(
     }),
   );
 
-  const summary = {
-    id: options.threadId,
-    projectId: options.projectId,
-    projectTitle: "Chrono Lancer VFX",
-    title: "Chrono Lancer VFX",
-    isArchived: false,
-  };
-
-  await page.route("**/api/authoring/projects*", (route) => {
-    const url = new URL(route.request().url());
-    if (url.searchParams.get("view") === "conversations") {
-      return route.fulfill({ json: { threads: [summary] } });
-    }
-    return route.fulfill({
-      json: {
-        project: {
-          id: options.projectId,
-          title: summary.title,
-          ownerSub: ALICE.sub,
-          threads: [summary],
-          chatThread: summary,
-          headRevision: { id: "rev-1", cardsMap: {} },
-        },
-        snapshots: [],
-      },
-    });
-  });
-
   await page.route("**/api/authoring/uploads*", async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.get("delayed")) {
@@ -546,6 +518,22 @@ test.describe("Authoring Chat Scroll-Up & Reader Anchor Preservation During Live
             viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
           )
           .toBeGreaterThan(150);
+
+        // Wait until Chromium's inertial touch momentum fling fully decelerates to rest
+        // before measuring reader anchor stability during ongoing streaming growth.
+        let prevScrollTop = await viewport.evaluate((el) => el.scrollTop);
+        await expect
+          .poll(
+            async () => {
+              await page.waitForTimeout(120);
+              const cur = await viewport.evaluate((el) => el.scrollTop);
+              const delta = Math.abs(cur - prevScrollTop);
+              prevScrollTop = cur;
+              return delta;
+            },
+            { timeout: 3000 }
+          )
+          .toBeLessThanOrEqual(1);
 
         const topAfterSwipe = await viewport.evaluate((el) => el.scrollTop);
         const heightAfterSwipe = await viewport.evaluate((el) => el.scrollHeight);

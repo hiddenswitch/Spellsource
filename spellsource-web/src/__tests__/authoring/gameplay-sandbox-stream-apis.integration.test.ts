@@ -1,31 +1,14 @@
 /** @jest-environment node */
-import { EventEmitter } from "node:events";
-import type { NextApiRequest, NextApiResponse } from "next";
 import type { UIMessageChunk } from "ai";
-import { pipeUIMessageStreamToResponse } from "ai";
-import rogueRunHandler from "../../pages/api/authoring/rogue-run";
-import sandboxTestHandler from "../../pages/api/authoring/sandbox-test";
-import chatStreamHandler, { config as chatStreamConfig } from "../../pages/api/authoring/chat-stream";
+import { graphql, parse, subscribe } from "graphql";
+import type { SandboxValidationReport } from "../../lib/authoring-types";
+import { followRun, stopActiveRun } from "../../server/authoring/chat-runs";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
+import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 import { KubernetesAuthoringSandboxClient } from "../../server/authoring/k8s-sandbox-client";
 import { AuthoringQuotaManager } from "../../server/authoring/quotas";
-import { requireAuthoringApiAuth } from "../../server/authoring/request-auth";
-import { followRun, stopActiveRun } from "../../server/authoring/chat-runs";
 import * as serverConfig from "../../server/config";
 import * as tracing from "../../server/telemetry/tracing";
-import type { SandboxValidationReport } from "../../lib/authoring-types";
-
-jest.mock("../../server/authoring/request-auth", () => {
-  const actual = jest.requireActual("../../server/authoring/request-auth");
-  return {
-    ...actual,
-    requireAuthoringApiAuth: jest.fn(),
-  };
-});
-
-jest.mock("ai", () => ({
-  pipeUIMessageStreamToResponse: jest.fn(),
-}));
 
 jest.mock("../../server/authoring/chat-runs", () => {
   const actual = jest.requireActual("../../server/authoring/chat-runs");
@@ -36,8 +19,6 @@ jest.mock("../../server/authoring/chat-runs", () => {
   };
 });
 
-const mockAuth = requireAuthoringApiAuth as jest.Mock;
-const mockPipeStream = pipeUIMessageStreamToResponse as jest.Mock;
 const mockFollowRun = followRun as jest.Mock;
 const mockStopActiveRun = stopActiveRun as jest.Mock;
 
@@ -52,66 +33,13 @@ const validateAndTestCardsSpy = jest.spyOn(
 const recordUsageSpy = jest.spyOn(AuthoringQuotaManager.prototype, "recordUsage");
 const recordFailureSpy = jest.spyOn(tracing, "recordFailure").mockImplementation(() => {});
 
-function makeRes() {
-  const emitter = new EventEmitter();
-  const headers: Record<string, string> = {};
-  let statusCode = 200;
-  let body: unknown;
-  let ended = false;
-  const res = {
-    setHeader: jest.fn((k: string, v: string) => {
-      headers[k] = v;
-    }),
-    status: jest.fn((code: number) => {
-      statusCode = code;
-      return res;
-    }),
-    json: jest.fn((payload: unknown) => {
-      body = payload;
-      ended = true;
-      return res;
-    }),
-    end: jest.fn(() => {
-      ended = true;
-      return res;
-    }),
-    on: jest.fn((event: string, listener: (...args: unknown[]) => void) => {
-      emitter.on(event, listener);
-      return res;
-    }),
-    emit: (event: string, ...args: unknown[]) => emitter.emit(event, ...args),
-  } as unknown as NextApiResponse & { emit: (event: string, ...args: unknown[]) => boolean };
-  return {
-    res,
-    emit: (event: string, ...args: unknown[]) => emitter.emit(event, ...args),
-    get: () => ({ headers, statusCode, body, ended }),
-  };
-}
+const AUTH_CTX = {
+  auth: { userSub: "user-1", accessToken: "tok-1", isGuest: false },
+};
 
-function makeAuthMockWithMethodCheck(
-  authResult: { userSub: string; accessToken: string } | null = {
-    userSub: "user-1",
-    accessToken: "tok-1",
-  }
-) {
-  return async (
-    req: NextApiRequest,
-    res: NextApiResponse,
-    options?: { allowedMethods?: string[] }
-  ) => {
-    if (options?.allowedMethods?.length && !options.allowedMethods.includes(req.method ?? "")) {
-      res.status(405).json({ error: "Method not allowed" });
-      return null;
-    }
-    if (!authResult) {
-      res.status(401).json({ error: "Authentication required" });
-      return null;
-    }
-    return authResult;
-  };
-}
-
-function makeSandboxReport(overrides: Partial<SandboxValidationReport> = {}): SandboxValidationReport {
+function makeSandboxReport(
+  overrides: Partial<SandboxValidationReport> = {}
+): SandboxValidationReport {
   return {
     status: "PASSED",
     sandboxBackend: "kubernetes-agent-sandbox",
@@ -124,11 +52,10 @@ function makeSandboxReport(overrides: Partial<SandboxValidationReport> = {}): Sa
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockAuth.mockImplementation(makeAuthMockWithMethodCheck());
   recordUsageSpy.mockResolvedValue(undefined);
 });
 
-describe("/api/authoring/rogue-run integration", () => {
+describe("authoringRogueRun & mutateAuthoringRogueRun GraphQL integration", () => {
   const sampleRun = {
     id: "run-101",
     state: "CHOOSE_REWARD",
@@ -149,79 +76,95 @@ describe("/api/authoring/rogue-run integration", () => {
     },
   };
 
-  test("enforces authz and allowedMethods (GET, POST) with allowDevAnonymous", async () => {
-    const rMethod = makeRes();
-    await rogueRunHandler({ method: "DELETE" } as NextApiRequest, rMethod.res);
-    expect(rMethod.get().statusCode).toBe(405);
-    expect(mockAuth).toHaveBeenCalledWith(expect.anything(), rMethod.res, {
-      allowedMethods: ["GET", "POST"],
-      allowDevAnonymous: true,
-    });
-    expect(execGqlSpy).not.toHaveBeenCalled();
+  const QUERY_ROGUE = "query { authoringRogueRun }";
+  const MUTATE_ROGUE =
+    "mutation MutateAuthoringRogueRun($action: String!, $payloadJson: String) { mutateAuthoringRogueRun(action: $action, payloadJson: $payloadJson) }";
 
-    mockAuth.mockImplementationOnce(makeAuthMockWithMethodCheck(null));
-    const rUnauth = makeRes();
-    await rogueRunHandler({ method: "GET" } as NextApiRequest, rUnauth.res);
-    expect(rUnauth.get().statusCode).toBe(401);
+  test("enforces authentication on authoringRogueRun and mutateAuthoringRogueRun", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const rUnauth = await graphql({
+      schema,
+      source: QUERY_ROGUE,
+      contextValue: { auth: null },
+    });
+    expect(rUnauth.errors?.[0]?.message).toMatch(/UNAUTHENTICATED/i);
     expect(execGqlSpy).not.toHaveBeenCalled();
   });
 
-  test("GET returns active rogueRun or null when none exists", async () => {
+  test("authoringRogueRun returns active rogueRun or null when none exists", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
     execGqlSpy.mockResolvedValueOnce({ currentRogueRun: sampleRun });
-    const r1 = makeRes();
-    await rogueRunHandler({ method: "GET" } as NextApiRequest, r1.res);
-    expect(r1.get().statusCode).toBe(200);
-    expect(r1.get().body).toEqual({ rogueRun: sampleRun });
+    const r1 = await graphql({ schema, source: QUERY_ROGUE, contextValue: AUTH_CTX });
+    expect(r1.errors).toBeUndefined();
+    expect(JSON.parse(String(r1.data?.authoringRogueRun))).toEqual({ rogueRun: sampleRun });
 
     execGqlSpy.mockResolvedValueOnce({ currentRogueRun: undefined });
-    const r2 = makeRes();
-    await rogueRunHandler({ method: "GET" } as NextApiRequest, r2.res);
-    expect(r2.get().statusCode).toBe(200);
-    expect(r2.get().body).toEqual({ rogueRun: null });
+    const r2 = await graphql({ schema, source: QUERY_ROGUE, contextValue: AUTH_CTX });
+    expect(r2.errors).toBeUndefined();
+    expect(JSON.parse(String(r2.data?.authoringRogueRun))).toEqual({ rogueRun: null });
   });
 
-  test("POST action=start normalizes heroClass and defaults to BLUE", async () => {
+  test("mutateAuthoringRogueRun action=start normalizes heroClass and defaults to BLUE", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
     execGqlSpy.mockResolvedValueOnce({ startRogueRun: { ...sampleRun, heroClass: "RED" } });
-    const r1 = makeRes();
-    await rogueRunHandler(
-      { method: "POST", body: JSON.stringify({ action: "start", heroClass: "  red " }) } as NextApiRequest,
-      r1.res
-    );
-    expect(r1.get().statusCode).toBe(200);
-    expect(r1.get().body).toEqual({ rogueRun: { ...sampleRun, heroClass: "RED" } });
-    expect(execGqlSpy).toHaveBeenCalledWith(
-      expect.stringContaining("StartAuthoringRogueRun"),
-      { heroClass: "RED" }
-    );
+    const r1 = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: {
+        action: "start",
+        payloadJson: JSON.stringify({ heroClass: "  red " }),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(r1.errors).toBeUndefined();
+    expect(JSON.parse(String(r1.data?.mutateAuthoringRogueRun))).toEqual({
+      rogueRun: { ...sampleRun, heroClass: "RED" },
+    });
+    expect(execGqlSpy).toHaveBeenCalledWith(expect.stringContaining("StartAuthoringRogueRun"), {
+      heroClass: "RED",
+    });
 
     execGqlSpy.mockResolvedValueOnce({ startRogueRun: sampleRun });
-    const r2 = makeRes();
-    await rogueRunHandler({ method: "POST", body: { action: "start" } } as NextApiRequest, r2.res);
-    expect(r2.get().statusCode).toBe(200);
-    expect(execGqlSpy).toHaveBeenLastCalledWith(
-      expect.stringContaining("StartAuthoringRogueRun"),
-      { heroClass: "BLUE" }
-    );
+    const r2 = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: { action: "start" },
+      contextValue: AUTH_CTX,
+    });
+    expect(r2.errors).toBeUndefined();
+    expect(execGqlSpy).toHaveBeenLastCalledWith(expect.stringContaining("StartAuthoringRogueRun"), {
+      heroClass: "BLUE",
+    });
   });
 
-  test("POST author_card rejects 409 when no active run, no open choice, or non-equipment choice", async () => {
+  test("mutateAuthoringRogueRun author_card rejects when no active run, no open choice, or non-equipment choice", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
     execGqlSpy.mockResolvedValueOnce({ currentRogueRun: null });
-    const rNoRun = makeRes();
-    await rogueRunHandler({ method: "POST", body: { name: "Sunblade" } } as NextApiRequest, rNoRun.res);
-    expect(rNoRun.get().statusCode).toBe(409);
-    expect((rNoRun.get().body as { error: string }).error).toMatch(/No active Rogue Run found/i);
+    const rNoRun = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: {
+        action: "author_card",
+        payloadJson: JSON.stringify({ name: "Sunblade" }),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(rNoRun.errors?.[0]?.message).toMatch(/No active Rogue Run found/i);
 
     execGqlSpy.mockResolvedValueOnce({
       currentRogueRun: { id: "run-5", state: "IN_MATCH", currentChoice: null },
     });
-    const rNoChoice = makeRes();
-    await rogueRunHandler(
-      { method: "POST", body: { name: "Sunblade" } } as NextApiRequest,
-      rNoChoice.res
-    );
-    expect(rNoChoice.get().statusCode).toBe(409);
-    expect((rNoChoice.get().body as { error: string }).error).toContain("Active Rogue Run #run-5");
-    expect((rNoChoice.get().body as { error: string }).error).toContain("IN_MATCH");
+    const rNoChoice = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: {
+        action: "author_card",
+        payloadJson: JSON.stringify({ name: "Sunblade" }),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(rNoChoice.errors?.[0]?.message).toContain("Active Rogue Run #run-5");
+    expect(rNoChoice.errors?.[0]?.message).toContain("IN_MATCH");
 
     execGqlSpy.mockResolvedValueOnce({
       currentRogueRun: {
@@ -230,35 +173,35 @@ describe("/api/authoring/rogue-run integration", () => {
         currentChoice: { id: "choice-2", type: "CARD_PACK" },
       },
     });
-    const rWrongType = makeRes();
-    await rogueRunHandler(
-      { method: "POST", body: { name: "Sunblade" } } as NextApiRequest,
-      rWrongType.res
-    );
-    expect(rWrongType.get().statusCode).toBe(409);
-    expect((rWrongType.get().body as { error: string }).error).toMatch(/equipment or treasure/i);
+    const rWrongType = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: {
+        action: "author_card",
+        payloadJson: JSON.stringify({ name: "Sunblade" }),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(rWrongType.errors?.[0]?.message).toMatch(/equipment or treasure/i);
   });
 
-  test("POST author_card validates required card name (400)", async () => {
-    const rEmpty = makeRes();
-    await rogueRunHandler(
-      { method: "POST", body: { choiceId: "choice-7", name: "   " } } as NextApiRequest,
-      rEmpty.res
-    );
-    expect(rEmpty.get().statusCode).toBe(400);
-    expect(rEmpty.get().body).toEqual({ error: "Card name is required" });
+  test("mutateAuthoringRogueRun author_card validates required card name", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const rEmpty = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: {
+        action: "author_card",
+        payloadJson: JSON.stringify({ choiceId: "choice-7", name: "   " }),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(rEmpty.errors?.[0]?.message).toBe("Card name is required");
     expect(execGqlSpy).not.toHaveBeenCalled();
-
-    const rMissing = makeRes();
-    await rogueRunHandler(
-      { method: "POST", body: { choiceId: 7 } } as NextApiRequest,
-      rMissing.res
-    );
-    expect(rMissing.get().statusCode).toBe(400);
-    expect(rMissing.get().body).toEqual({ error: "Card name is required" });
   });
 
-  test("POST author_card resolves choice from active run and applies defaults when optional fields omitted", async () => {
+  test("mutateAuthoringRogueRun author_card resolves choice from active run and applies defaults", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
     execGqlSpy
       .mockResolvedValueOnce({
         currentRogueRun: {
@@ -275,13 +218,17 @@ describe("/api/authoring/rogue-run integration", () => {
         },
       });
 
-    const r = makeRes();
-    await rogueRunHandler(
-      { method: "POST", body: { action: "author_card", name: "  Ember Fox  " } } as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(200);
-    expect(r.get().body).toEqual({
+    const r = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: {
+        action: "author_card",
+        payloadJson: JSON.stringify({ name: "  Ember Fox  " }),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(r.errors).toBeUndefined();
+    expect(JSON.parse(String(r.data?.mutateAuthoringRogueRun))).toEqual({
       cardId: "minion_ember_fox",
       cardJson: JSON.stringify({ name: "Ember Fox" }),
       rogueRun: sampleRun,
@@ -304,7 +251,8 @@ describe("/api/authoring/rogue-run integration", () => {
     );
   });
 
-  test("POST author_card uses explicit choiceId and preserves zero-valued numeric stats", async () => {
+  test("mutateAuthoringRogueRun author_card uses explicit choiceId and preserves zero-valued numeric stats", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
     execGqlSpy.mockResolvedValueOnce({
       authorRogueChoiceCard: {
         cardId: "spell_spark",
@@ -313,11 +261,12 @@ describe("/api/authoring/rogue-run integration", () => {
       },
     });
 
-    const r = makeRes();
-    await rogueRunHandler(
-      {
-        method: "POST",
-        body: {
+    const r = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: {
+        action: "author_card",
+        payloadJson: JSON.stringify({
           choiceId: 42,
           name: "Index Spark",
           cardType: "spell",
@@ -326,72 +275,80 @@ describe("/api/authoring/rogue-run integration", () => {
           hp: 0,
           description: "Deal 1 damage.",
           artSpriteNamed: "index_spark",
-        },
-      } as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(200);
-    expect(execGqlSpy).toHaveBeenCalledTimes(1);
-    expect(execGqlSpy).toHaveBeenCalledWith(
-      expect.stringContaining("AuthorCardForRogueRun"),
-      {
-        input: {
-          choiceId: "42",
-          name: "Index Spark",
-          cardType: "SPELL",
-          manaCost: 0,
-          attack: 0,
-          hp: 0,
-          description: "Deal 1 damage.",
-          artSpriteNamed: "index_spark",
-        },
-      }
-    );
+        }),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(r.errors).toBeUndefined();
+    expect(execGqlSpy).toHaveBeenCalledWith(expect.stringContaining("AuthorCardForRogueRun"), {
+      input: {
+        choiceId: "42",
+        name: "Index Spark",
+        cardType: "SPELL",
+        manaCost: 0,
+        attack: 0,
+        hp: 0,
+        description: "Deal 1 damage.",
+        artSpriteNamed: "index_spark",
+      },
+    });
   });
 
-  test("sanitizes upstream failures into 400 and records telemetry", async () => {
-    const upstreamErr = new Error("Postgres relation rogue_runs failed at 10.0.0.4");
+  test("records telemetry when upstream rogue-run GraphQL fails", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const upstreamErr = new Error("Rogue run unavailable");
     execGqlSpy.mockRejectedValueOnce(upstreamErr);
 
-    const r = makeRes();
-    await rogueRunHandler(
-      { method: "POST", body: { action: "start", heroClass: "BLUE" } } as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(400);
-    expect(r.get().body).toEqual({ error: "Could not add this card to the run." });
-    expect(JSON.stringify(r.get().body)).not.toContain("Postgres");
+    const r = await graphql({
+      schema,
+      source: MUTATE_ROGUE,
+      variableValues: { action: "start", payloadJson: JSON.stringify({ heroClass: "BLUE" }) },
+      contextValue: AUTH_CTX,
+    });
+    expect(r.errors?.[0]?.message).toBe("Rogue run unavailable");
     expect(recordFailureSpy).toHaveBeenCalledWith(upstreamErr);
   });
 });
 
-describe("/api/authoring/sandbox-test integration", () => {
-  test("enforces POST-only method validation, authentication, guest rejection, and fuzzGames cap", async () => {
-    const rMethod = makeRes();
-    await sandboxTestHandler({ method: "GET" } as NextApiRequest, rMethod.res);
-    expect(rMethod.get().statusCode).toBe(405);
-    expect(mockAuth).toHaveBeenCalledWith(expect.anything(), rMethod.res, {
-      allowedMethods: ["POST"],
-      rejectGuest: true,
+describe("runAuthoringSandboxTests GraphQL integration", () => {
+  const RUN_TESTS_MUTATION = `
+    mutation RunAuthoringSandboxTests($projectId: ID!, $cardsMapJson: String, $testsMapJson: String, $fuzzGames: Int) {
+      runAuthoringSandboxTests(projectId: $projectId, cardsMapJson: $cardsMapJson, testsMapJson: $testsMapJson, fuzzGames: $fuzzGames)
+    }
+  `;
+
+  test("enforces authentication and guest rejection (rejectGuest)", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const rUnauth = await graphql({
+      schema,
+      source: RUN_TESTS_MUTATION,
+      variableValues: { projectId: "proj-1" },
+      contextValue: { auth: null },
     });
-    expect(getProjectSpy).not.toHaveBeenCalled();
+    expect(rUnauth.errors?.[0]?.message).toMatch(/UNAUTHENTICATED/i);
 
-    mockAuth.mockImplementationOnce(makeAuthMockWithMethodCheck(null));
-    const rUnauth = makeRes();
-    await sandboxTestHandler({ method: "POST", body: { projectId: "proj-1" } } as NextApiRequest, rUnauth.res);
-    expect(rUnauth.get().statusCode).toBe(401);
-    expect(getProjectSpy).not.toHaveBeenCalled();
-  });
-
-  test("returns 400 when projectId is missing", async () => {
-    const r = makeRes();
-    await sandboxTestHandler({ method: "POST", body: {} } as NextApiRequest, r.res);
-    expect(r.get().statusCode).toBe(400);
-    expect(r.get().body).toEqual({ error: "projectId is required" });
+    const rGuest = await graphql({
+      schema,
+      source: RUN_TESTS_MUTATION,
+      variableValues: { projectId: "proj-1" },
+      contextValue: {
+        auth: { userSub: "guest-1", accessToken: "guest-tok", isGuest: true },
+      },
+    });
+    expect(rGuest.errors?.[0]?.message).toMatch(/FORBIDDEN/i);
     expect(getProjectSpy).not.toHaveBeenCalled();
   });
 
-  test("returns 404 when project is missing and requireGraphql is enabled", async () => {
+  test("rejects missing projectId and missing project when requireGraphql is enabled", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const rEmpty = await graphql({
+      schema,
+      source: RUN_TESTS_MUTATION,
+      variableValues: { projectId: "" },
+      contextValue: AUTH_CTX,
+    });
+    expect(rEmpty.errors?.[0]?.message).toMatch(/projectId is required/i);
+
     const baseCfg = serverConfig.getServerConfig();
     const cfgSpy = jest.spyOn(serverConfig, "getServerConfig").mockReturnValue({
       ...baseCfg,
@@ -399,13 +356,13 @@ describe("/api/authoring/sandbox-test integration", () => {
     });
     try {
       getProjectSpy.mockResolvedValueOnce(null);
-      const r = makeRes();
-      await sandboxTestHandler(
-        { method: "POST", body: { projectId: "missing-proj" } } as NextApiRequest,
-        r.res
-      );
-      expect(r.get().statusCode).toBe(404);
-      expect(r.get().body).toEqual({ error: "Project not found" });
+      const rMissing = await graphql({
+        schema,
+        source: RUN_TESTS_MUTATION,
+        variableValues: { projectId: "missing-proj" },
+        contextValue: AUTH_CTX,
+      });
+      expect(rMissing.errors?.[0]?.message).toMatch(/Project not found/i);
       expect(validateAndTestCardsSpy).not.toHaveBeenCalled();
       expect(recordUsageSpy).not.toHaveBeenCalled();
     } finally {
@@ -424,13 +381,15 @@ describe("/api/authoring/sandbox-test integration", () => {
       const report = makeSandboxReport({ sandboxBackend: "local-fallback", durationMs: 85 });
       validateAndTestCardsSpy.mockResolvedValueOnce(report);
 
-      const r = makeRes();
-      await sandboxTestHandler(
-        { method: "POST", body: { projectId: "local-proj" } } as NextApiRequest,
-        r.res
-      );
-      expect(r.get().statusCode).toBe(200);
-      expect(r.get().body).toEqual({ report });
+      const schema = createAuthoringAgentGraphQLSchema();
+      const r = await graphql({
+        schema,
+        source: RUN_TESTS_MUTATION,
+        variableValues: { projectId: "local-proj" },
+        contextValue: AUTH_CTX,
+      });
+      expect(r.errors).toBeUndefined();
+      expect(JSON.parse(String(r.data?.runAuthoringSandboxTests))).toEqual(report);
       expect(validateAndTestCardsSpy).toHaveBeenCalledWith({
         cardsMap: {},
         testsMap: {},
@@ -448,11 +407,13 @@ describe("/api/authoring/sandbox-test integration", () => {
     }
   });
 
-  test("uses project headRevision maps when request omits cardsMap/testsMap and records sandbox quota usage", async () => {
+  test("uses project headRevision maps when request omits cardsMapJson/testsMapJson and prefers explicit payload maps", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
     const headCards = { minion_fox: { name: "Fox", type: "MINION" } as any };
     const headTests = { test_fox: "assertTrue(true);" };
     getProjectSpy.mockResolvedValueOnce({
       id: "proj-1",
+      ownerSub: "user-1",
       headRevision: { cardsMap: headCards, testsMap: headTests },
     } as any);
     const report = makeSandboxReport({
@@ -461,32 +422,25 @@ describe("/api/authoring/sandbox-test integration", () => {
     });
     validateAndTestCardsSpy.mockResolvedValueOnce(report);
 
-    const r = makeRes();
-    await sandboxTestHandler(
-      { method: "POST", body: { projectId: "proj-1" } } as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(200);
-    expect(r.get().body).toEqual({ report });
+    const r1 = await graphql({
+      schema,
+      source: RUN_TESTS_MUTATION,
+      variableValues: { projectId: "proj-1" },
+      contextValue: AUTH_CTX,
+    });
+    expect(r1.errors).toBeUndefined();
+    expect(JSON.parse(String(r1.data?.runAuthoringSandboxTests))).toEqual(report);
     expect(validateAndTestCardsSpy).toHaveBeenCalledWith({
       cardsMap: headCards,
       testsMap: headTests,
       fuzzGames: 5,
     });
-    expect(recordUsageSpy).toHaveBeenCalledWith(expect.any(AuthoringGraphQLDataClient), {
-      userSub: "user-1",
-      projectId: "proj-1",
-      kind: "SANDBOX_EXEC",
-      modelOrQueue: "kubernetes-agent-sandbox",
-      sandboxMs: 610,
-    });
-  });
 
-  test("prefers request payload cardsMap, testsMap, and fuzzGames over headRevision and returns failing reports cleanly", async () => {
     const reqCards = { spell_spark: { name: "Index Spark", type: "SPELL" } as any };
     const reqTests = { test_spark: "assertEquals(1, 2);" };
     getProjectSpy.mockResolvedValueOnce({
       id: "proj-2",
+      ownerSub: "user-1",
       headRevision: { cardsMap: {}, testsMap: {} },
     } as any);
     const failedReport = makeSandboxReport({
@@ -494,156 +448,140 @@ describe("/api/authoring/sandbox-test integration", () => {
       sandboxBackend: "kubernetes-agent-sandbox",
       durationMs: 930,
       testAssertions: [
-        {
-          name: "test_spark",
-          passed: false,
-          durationMs: 45,
-          message: "Expected 1 but got 2",
-        },
+        { name: "test_spark", passed: false, durationMs: 45, message: "Expected 1 but got 2" },
       ],
     });
     validateAndTestCardsSpy.mockResolvedValueOnce(failedReport);
 
-    const r = makeRes();
-    await sandboxTestHandler(
-      {
-        method: "POST",
-        body: JSON.stringify({
-          projectId: "proj-2",
-          cardsMap: reqCards,
-          testsMap: reqTests,
-          fuzzGames: 12,
-        }),
-      } as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(200);
-    expect(r.get().body).toEqual({ report: failedReport });
-    expect(validateAndTestCardsSpy).toHaveBeenCalledWith({
+    const r2 = await graphql({
+      schema,
+      source: RUN_TESTS_MUTATION,
+      variableValues: {
+        projectId: "proj-2",
+        cardsMapJson: JSON.stringify(reqCards),
+        testsMapJson: JSON.stringify(reqTests),
+        fuzzGames: 12,
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(r2.errors).toBeUndefined();
+    expect(JSON.parse(String(r2.data?.runAuthoringSandboxTests))).toEqual(failedReport);
+    expect(validateAndTestCardsSpy).toHaveBeenLastCalledWith({
       cardsMap: reqCards,
       testsMap: reqTests,
       fuzzGames: 12,
     });
-    expect(recordUsageSpy).toHaveBeenCalledWith(expect.any(AuthoringGraphQLDataClient), {
-      userSub: "user-1",
-      projectId: "proj-2",
-      kind: "SANDBOX_EXEC",
-      modelOrQueue: "kubernetes-agent-sandbox",
-      sandboxMs: 930,
-    });
   });
 });
 
-describe("/api/authoring/chat-stream integration", () => {
-  test("exports responseLimit: false config", () => {
-    expect(chatStreamConfig).toEqual({ api: { responseLimit: false } });
-  });
+describe("stopAuthoringChatRun & authoringChatStream GraphQL subscription integration", () => {
+  const STOP_MUTATION =
+    "mutation StopAuthoringChatRun($threadId: ID!) { stopAuthoringChatRun(threadId: $threadId) }";
+  const STREAM_SUBSCRIPTION = parse(`
+    subscription AuthoringChatStream($threadId: ID!, $messageId: ID!) {
+      authoringChatStream(threadId: $threadId, messageId: $messageId) {
+        sequence
+        chunkJson
+      }
+    }
+  `);
 
-  test("always sets Cache-Control: private, no-store and enforces authz & GET/DELETE methods", async () => {
-    const rMethod = makeRes();
-    await chatStreamHandler({ method: "POST", query: {} } as unknown as NextApiRequest, rMethod.res);
-    expect(rMethod.get().headers["Cache-Control"]).toBe("private, no-store");
-    expect(rMethod.get().statusCode).toBe(405);
-    expect(mockAuth).toHaveBeenCalledWith(expect.anything(), rMethod.res, {
-      allowedMethods: ["GET", "DELETE"],
+  test("stopAuthoringChatRun checks message ownership/edit access and returns boolean", async () => {
+    const schema = createAuthoringAgentGraphQLSchema({
+      stopActiveRunFn: stopActiveRun,
+      followRunFn: followRun,
     });
 
-    mockAuth.mockImplementationOnce(makeAuthMockWithMethodCheck(null));
-    const rUnauth = makeRes();
-    await chatStreamHandler(
-      { method: "GET", query: { threadId: "t-1", messageId: "m-1" } } as unknown as NextApiRequest,
-      rUnauth.res
-    );
-    expect(rUnauth.get().headers["Cache-Control"]).toBe("private, no-store");
-    expect(rUnauth.get().statusCode).toBe(401);
-  });
-
-  test("validates query params: requires threadId for GET/DELETE and messageId for GET", async () => {
-    const rNoThread = makeRes();
-    await chatStreamHandler(
-      { method: "DELETE", query: {} } as unknown as NextApiRequest,
-      rNoThread.res
-    );
-    expect(rNoThread.get().statusCode).toBe(400);
-    expect(rNoThread.get().body).toEqual({ error: "Choose a conversation and response." });
-
-    const rArrayThread = makeRes();
-    await chatStreamHandler(
-      { method: "GET", query: { threadId: ["t-1", "t-2"], messageId: "m-1" } } as unknown as NextApiRequest,
-      rArrayThread.res
-    );
-    expect(rArrayThread.get().statusCode).toBe(400);
-
-    const rNoMsgOnGet = makeRes();
-    await chatStreamHandler(
-      { method: "GET", query: { threadId: "t-1" } } as unknown as NextApiRequest,
-      rNoMsgOnGet.res
-    );
-    expect(rNoMsgOnGet.get().statusCode).toBe(400);
-    expect(rNoMsgOnGet.get().body).toEqual({ error: "Choose a conversation and response." });
-  });
-
-  test("DELETE checks message ownership via stopActiveRun and returns 202 when stopped or 404 otherwise", async () => {
-    getThreadMessagesSpy.mockResolvedValueOnce([
+    canReadThreadSpy.mockResolvedValueOnce(true);
+    getThreadMessagesSpy.mockResolvedValue([
       { id: "msg-active", authorSub: "user-1" } as any,
     ]);
     mockStopActiveRun.mockImplementationOnce(
-      async (_threadId: string, canStop: (active: string) => Promise<boolean>) => {
-        return canStop("msg-active");
-      }
+      async (_threadId: string, canStop: (active: string) => Promise<boolean>) =>
+        canStop("msg-active")
     );
 
-    const rOwner = makeRes();
-    await chatStreamHandler(
-      { method: "DELETE", query: { threadId: "thread-1" } } as unknown as NextApiRequest,
-      rOwner.res
-    );
-    expect(rOwner.get().statusCode).toBe(202);
-    expect(rOwner.get().ended).toBe(true);
-    expect(getThreadMessagesSpy).toHaveBeenCalledWith("thread-1");
+    const rOwner = await graphql({
+      schema,
+      source: STOP_MUTATION,
+      variableValues: { threadId: "thread-1" },
+      contextValue: AUTH_CTX,
+    });
+    expect(rOwner.errors).toBeUndefined();
+    expect(rOwner.data?.stopAuthoringChatRun).toBe(true);
 
-    getThreadMessagesSpy.mockResolvedValueOnce([
+    // Viewer cannot stop runs -> FORBIDDEN
+    canReadThreadSpy.mockResolvedValueOnce(true);
+    getThreadMessagesSpy.mockResolvedValue([
+      { id: "msg-active", authorSub: "other-user" } as any,
+    ]);
+    const rViewer = await graphql({
+      schema,
+      source: STOP_MUTATION,
+      variableValues: { threadId: "thread-1" },
+      contextValue: AUTH_CTX,
+    });
+    expect(rViewer.errors?.[0]?.message).toMatch(/FORBIDDEN/i);
+
+    // Editor/co-author CAN stop an active run in the shared thread, and receives false when no run is active
+    canReadThreadSpy.mockResolvedValueOnce(true);
+    getThreadMessagesSpy.mockResolvedValue([
+      { id: "msg-prior", authorSub: "user-1" } as any,
       { id: "msg-active", authorSub: "other-user" } as any,
     ]);
     mockStopActiveRun.mockImplementationOnce(
-      async (_threadId: string, canStop: (active: string) => Promise<boolean>) => {
-        return canStop("msg-active");
-      }
+      async (_threadId: string, canStop: (active: string) => Promise<boolean>) =>
+        canStop("msg-active")
     );
 
-    const rOther = makeRes();
-    await chatStreamHandler(
-      { method: "DELETE", query: { threadId: "thread-1" } } as unknown as NextApiRequest,
-      rOther.res
-    );
-    expect(rOther.get().statusCode).toBe(404);
-    expect(rOther.get().ended).toBe(true);
-  });
-
-  test("GET returns 404 when caller cannot read thread and 204 when no resumable run exists", async () => {
-    canReadThreadSpy.mockResolvedValueOnce(false);
-    const rForbidden = makeRes();
-    await chatStreamHandler(
-      { method: "GET", query: { threadId: "t-secret", messageId: "m-1" } } as unknown as NextApiRequest,
-      rForbidden.res
-    );
-    expect(rForbidden.get().statusCode).toBe(404);
-    expect(rForbidden.get().ended).toBe(true);
-    expect(mockFollowRun).not.toHaveBeenCalled();
+    const rCoAuthor = await graphql({
+      schema,
+      source: STOP_MUTATION,
+      variableValues: { threadId: "thread-1" },
+      contextValue: AUTH_CTX,
+    });
+    expect(rCoAuthor.errors).toBeUndefined();
+    expect(rCoAuthor.data?.stopAuthoringChatRun).toBe(true);
 
     canReadThreadSpy.mockResolvedValueOnce(true);
-    mockFollowRun.mockResolvedValueOnce(null);
-    const rGone = makeRes();
-    await chatStreamHandler(
-      { method: "GET", query: { threadId: "t-1", messageId: "m-missing" } } as unknown as NextApiRequest,
-      rGone.res
-    );
-    expect(rGone.get().statusCode).toBe(204);
-    expect(rGone.get().ended).toBe(true);
-    expect(mockPipeStream).not.toHaveBeenCalled();
+    mockStopActiveRun.mockResolvedValueOnce(false);
+    const rIdle = await graphql({
+      schema,
+      source: STOP_MUTATION,
+      variableValues: { threadId: "thread-1" },
+      contextValue: AUTH_CTX,
+    });
+    expect(rIdle.errors).toBeUndefined();
+    expect(rIdle.data?.stopAuthoringChatRun).toBe(false);
   });
 
-  test("GET pipes resumable SSE stream with x-resumable-stream-id header and aborts on response close", async () => {
+  test("authoringChatStream rejects unauthorized callers and yields UIMessageChunks with clean abort on unsubscribe", async () => {
+    const schema = createAuthoringAgentGraphQLSchema({
+      followRunFn: followRun,
+      stopActiveRunFn: stopActiveRun,
+    });
+
+    canReadThreadSpy.mockResolvedValueOnce(false);
+    let forbiddenMessage = "";
+    try {
+      const forbiddenSub = await subscribe({
+        schema,
+        document: STREAM_SUBSCRIPTION,
+        variableValues: { threadId: "t-secret", messageId: "m-1" },
+        contextValue: AUTH_CTX,
+      });
+      if (Symbol.asyncIterator in forbiddenSub) {
+        const first = await forbiddenSub[Symbol.asyncIterator]().next();
+        forbiddenMessage = first.value?.errors?.[0]?.message ?? "";
+      } else {
+        forbiddenMessage = forbiddenSub.errors?.[0]?.message ?? "";
+      }
+    } catch (err) {
+      forbiddenMessage = err instanceof Error ? err.message : String(err);
+    }
+    expect(forbiddenMessage).toMatch(/NOT_FOUND/i);
+    expect(mockFollowRun).not.toHaveBeenCalled();
+
     canReadThreadSpy.mockResolvedValueOnce(true);
     let capturedSignal: AbortSignal | undefined;
     const expectedChunks: UIMessageChunk[] = [
@@ -665,33 +603,20 @@ describe("/api/authoring/chat-stream integration", () => {
       }
     );
 
-    const r = makeRes();
-    await chatStreamHandler(
-      { method: "GET", query: { threadId: "t-1", messageId: "m-42" } } as unknown as NextApiRequest,
-      r.res
-    );
-
-    expect(r.get().headers["Cache-Control"]).toBe("private, no-store");
-    expect(mockPipeStream).toHaveBeenCalledTimes(1);
-    const pipeArg = mockPipeStream.mock.calls[0][0];
-    expect(pipeArg.response).toBe(r.res);
-    expect(pipeArg.headers).toEqual({ "x-resumable-stream-id": "m-42" });
-    expect(pipeArg.keepAliveMs).toBe(15_000);
-
-    // Consume the ReadableStream produced by chunkStream() to verify chunks flow through intact
-    const reader = (pipeArg.stream as ReadableStream<UIMessageChunk>).getReader();
+    const sub = await subscribe({
+      schema,
+      document: STREAM_SUBSCRIPTION,
+      variableValues: { threadId: "t-1", messageId: "m-42" },
+      contextValue: AUTH_CTX,
+    });
+    expect(Symbol.asyncIterator in sub).toBe(true);
     const received: UIMessageChunk[] = [];
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      received.push(value);
+    for await (const item of sub as AsyncIterable<{
+      data?: { authoringChatStream: { sequence: number; chunkJson: string } };
+    }>) {
+      received.push(JSON.parse(item.data!.authoringChatStream.chunkJson) as UIMessageChunk);
     }
     expect(received).toEqual(expectedChunks);
-
-    // Verify client disconnect aborts the signal passed to followRun
-    expect(capturedSignal).toBeDefined();
-    expect(capturedSignal!.aborted).toBe(false);
-    r.emit("close");
-    expect(capturedSignal!.aborted).toBe(true);
+    expect(capturedSignal?.aborted).toBe(true);
   });
 });

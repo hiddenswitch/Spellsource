@@ -11,7 +11,12 @@ import React, { useEffect, useState } from "react";
 import {useConversationHistory} from "../../components/authoring/ConversationWorkspace";
 import {WORKSHOP_COMPOSER_PLACEHOLDER} from "../../components/authoring/ChatPane";
 import { useApolloClient } from "@apollo/client/react";
-import { AcceptAuthoringShareLinkDocument } from "../../__generated__/client";
+import {
+  AcceptAuthoringShareLinkDocument,
+  AuthoringConversationsDocument,
+  AuthoringSharedCardPreviewDocument,
+  CreateAuthoringProjectDocument,
+} from "../../__generated__/client";
 import { revisionCards } from "../../lib/revision-cards";
 import type { CardsMap } from "../../lib/authoring-types";
 import { signIn, useSession } from "next-auth/react";
@@ -103,16 +108,20 @@ const AuthoringHubPage: React.FC = () => {
           .catch(() => null);
         const link = redeemed?.data?.acceptAuthoringShareLink;
         if (link?.projectId) {
-          const previewQuery = new URLSearchParams({ projectId: link.projectId });
-          if (link.artifactKey) previewQuery.set("cardKey", link.artifactKey);
-          const previewRes = await fetch(`/api/authoring/share-play?${previewQuery.toString()}`).catch(
-            () => null
-          );
-          if (previewRes?.ok) {
-            const previewJson = (await previewRes.json()) as {
-              preview?: { cardsMap?: CardsMap };
-            };
-            const cards = revisionCards(previewJson.preview?.cardsMap, true);
+          const previewRes = await apolloClient
+            .query({
+              query: AuthoringSharedCardPreviewDocument,
+              variables: {
+                projectId: link.projectId,
+                cardKey: link.artifactKey ?? null,
+              },
+              fetchPolicy: "network-only",
+            })
+            .catch(() => null);
+          const rawPreview = previewRes?.data?.authoringSharedCardPreview;
+          if (rawPreview) {
+            const parsedPreview = JSON.parse(rawPreview) as { cardsMap?: CardsMap };
+            const cards = revisionCards(parsedPreview.cardsMap, true);
             if (Object.keys(cards).length > 0) {
               initialCardsMap =
                 link.scope === "ARTIFACT" && link.artifactKey && cards[link.artifactKey]
@@ -123,29 +132,51 @@ const AuthoringHubPage: React.FC = () => {
         }
       }
       const images = await Promise.all(files.map(file => uploadChatFile(file)));
-      const res = await fetch("/api/authoring/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operation: "create_project",
+      const createdRes = await apolloClient.mutate({
+        mutation: CreateAuthoringProjectDocument,
+        variables: {
           title: (title.trim() || files[0]?.name || references[0]?.title || "New chat").slice(0, 80),
           scope: "SINGLE_CARD",
-          ...(initialCardsMap ? { initialCardsMap } : {}),
-        }),
+          ...(initialCardsMap
+            ? { initialCardsMapJson: JSON.stringify(initialCardsMap) }
+            : {}),
+        },
+        update: (cache, { data }) => {
+          const createdThread = data?.createAuthoringProject?.chatThread;
+          if (!createdThread) return;
+          cache.updateQuery({ query: AuthoringConversationsDocument }, (prev) => ({
+            authoringConversations: [
+              createdThread,
+              ...(prev?.authoringConversations ?? []).filter(
+                (t) => t.id !== createdThread.id
+              ),
+            ],
+          }));
+        },
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to create project"));
+      const createdProject = createdRes.data?.createAuthoringProject;
+      if (!createdProject) {
+        setErrorMsg("Failed to create project");
         return;
       }
-      const key = "authoring-first-message:" + json.project.id;
+      if (!createdProject.chatThread && typeof history?.refresh === "function") {
+        await history.refresh();
+      }
+      const key = "authoring-first-message:" + createdProject.id;
       sessionStorage.setItem(key, title.trim());
       if (references.length) sessionStorage.setItem(key + ":references",JSON.stringify(references));
       if (images.length) sessionStorage.setItem(key + ":images", JSON.stringify(images));
-      await history?.refresh();
-      await router.push(`/authoring/${json.project.id}`);
+      await router.push(`/authoring/${createdProject.id}`);
     } catch (err) {
-      setErrorMsg(actionFailure(err, "Could not create the project. Please try again."));
+      if (
+        err instanceof TypeError ||
+        err instanceof SyntaxError ||
+        err instanceof RangeError
+      ) {
+        setErrorMsg(actionFailure(err, "Could not create the project. Please try again."));
+      } else {
+        setErrorMsg(sanitizeWorkshopErrorText(err));
+      }
     } finally {
       setCreating(false);
     }

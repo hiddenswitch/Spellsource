@@ -497,3 +497,160 @@ test("a physical attack offers one Unity turn without an art artifact or a commi
     expect(commit).not.toHaveBeenCalled();
   } finally {cards.mockRestore();}
 });
+
+test("spell art completeness rules, hasVfx project summary, and warm VFX renderer priority + caching + cardDesc attachment", async () => {
+  const { AUTHORING_SYSTEM_PROMPT, buildDeterministicProjectSummary } = await import(
+    "../../server/authoring/tools"
+  );
+  const { SpellsourceToolCore } = await import("../../server/authoring/core/tool-core");
+  const native = await import("../../server/native-hand-worker");
+
+  expect(AUTHORING_SYSTEM_PROMPT).toContain(
+    "Asking for art on a SPELL (or on cards or sets that include spells) always requires BOTH the card illustration (run_comfy_workflow) AND the spell's cast/impact particle effect and inline preview (build_spell_vfx)"
+  );
+
+  const summary = JSON.parse(
+    buildDeterministicProjectSummary({
+      id: "proj-sitcom",
+      title: "Sitcom",
+      scope: "HERO_CLASS_OR_SET",
+      headRevisionId: "rev-1",
+      headRevision: {
+        cardsMap: {
+          spell_sitcom_box_of_donuts: {
+            cardKey: "spell_sitcom_box_of_donuts",
+            cardDesc: {
+              name: "Box of Donuts",
+              type: "SPELL",
+              baseManaCost: 1,
+              heroClass: "ANY",
+              rarity: "COMMON",
+              description: "Choose a friendly unit. Restore 3 Health to its neighbors.",
+              targetSelection: "FRIENDLY_MINIONS",
+              art: { cardSprite: { named: "/art/abc.png" } },
+            },
+          },
+          spell_sitcom_babka: {
+            cardKey: "spell_sitcom_babka",
+            cardDesc: {
+              name: "Babka",
+              type: "SPELL",
+              baseManaCost: 2,
+              heroClass: "ANY",
+              rarity: "COMMON",
+              description: "Restore 4 Health.",
+              art: {
+                cardSprite: { named: "/art/def.png" },
+                particleHierarchyJson: "{\"schemaVersion\":\"1.0\"}",
+              },
+            },
+          },
+        },
+      },
+    })
+  );
+
+  expect(summary.cards).toEqual([
+    expect.objectContaining({ cardKey: "spell_sitcom_babka", hasArt: true, hasVfx: true }),
+    expect.objectContaining({ cardKey: "spell_sitcom_box_of_donuts", hasArt: true, hasVfx: false }),
+  ]);
+
+  const inPodSpy = jest.fn();
+  const tinyPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR42mP8z8AARAwMjDAGACXBAf8c9b4LAAAAAElFTkSuQmCC",
+    "base64"
+  ).toString("base64");
+  const warmSpy = jest.spyOn(native, "requestVfxFilmstrip").mockResolvedValue({
+    ok: true,
+    renderer: "unity-headless",
+    width: 16,
+    height: 8,
+    panelWidth: 8,
+    panelHeight: 8,
+    columns: 2,
+    rows: 1,
+    durationSeconds: 0.8,
+    filmstripBase64Png: tinyPng,
+    metrics: {
+      visibleFlightFrames: 4,
+      playback: "hierarchy",
+      warnings: [],
+    } as any,
+  });
+  const handSpy = jest.spyOn(native, "requestHandPng").mockRejectedValue(new Error("skip hand png"));
+
+  try {
+    const cardEntry = {
+      cardKey: "spell_sitcom_box_of_donuts",
+      cardDesc: {
+        id: "spell_sitcom_box_of_donuts",
+        name: "Box of Donuts",
+        type: "SPELL",
+        baseManaCost: 1,
+        heroClass: "ANY",
+        rarity: "COMMON",
+        description: "Choose a friendly unit. Restore 3 Health to its neighbors.",
+        targetSelection: "FRIENDLY_MINIONS",
+        fileFormatVersion: 1,
+      },
+    };
+    const core = new SpellsourceToolCore({
+      userSub: "user-vfx-fast",
+      projectId: "proj-vfx-fast",
+      threadId: "thread-vfx-fast",
+      gqlClient: {
+        commitProjectPatch: jest.fn(async () => ({
+          ok: true,
+          revision: { id: "rev-2" },
+        })),
+      } as any,
+      sandboxClient: {
+        isKubernetesMode: () => true,
+        renderInPodVfxFilmstrip: inPodSpy,
+      } as any,
+      quotaManager: {} as any,
+      getHeadState: async () => ({
+        headRevisionId: "rev-1",
+        cardsMap: { spell_sitcom_box_of_donuts: cardEntry as any },
+        testsMap: {},
+        generationContext: { nextSeriesIndex: 0, badges: {} },
+      }),
+      onGenerationContextUpdated: async () => {},
+    });
+
+    const specOverride = {
+      schemaVersion: "1.0" as const,
+      effectCategory: "SpellVfx" as const,
+      inlineTextures: [],
+      root: { name: "spell_sitcom_box_of_donuts", children: [] },
+    };
+
+    // 1. previewOnly: true uses warm requestVfxFilmstrip directly without waiting 45s on cold in-pod render
+    const previewRes = await core.buildSpellVfx({
+      cardKey: "spell_sitcom_box_of_donuts",
+      effectCategory: "PROJECTILE",
+      durationSeconds: 0.8,
+      hierarchySpecOverride: specOverride,
+      previewOnly: true,
+    });
+    expect(warmSpy).toHaveBeenCalledTimes(1);
+    expect(inPodSpy).not.toHaveBeenCalled();
+    expect((previewRes.structured as any).cardDesc?.targetSelection).toBe("FRIENDLY_MINIONS");
+
+    // 2. Subsequent previewOnly: false attach reuses cached render (0 extra Unity renders) and includes cardDesc!
+    const attachRes = await core.buildSpellVfx({
+      cardKey: "spell_sitcom_box_of_donuts",
+      effectCategory: "PROJECTILE",
+      durationSeconds: 0.8,
+      hierarchySpecOverride: specOverride,
+      previewOnly: false,
+    });
+    expect(warmSpy).toHaveBeenCalledTimes(1);
+    expect(inPodSpy).not.toHaveBeenCalled();
+    expect((attachRes.structured as any).kind).toBe("data-webglCommand");
+    expect((attachRes.structured as any).cardDesc?.targetSelection).toBe("FRIENDLY_MINIONS");
+  } finally {
+    warmSpy.mockRestore();
+    handSpy.mockRestore();
+  }
+});

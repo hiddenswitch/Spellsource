@@ -6,10 +6,7 @@ import sharp from "sharp";
 import { pngDimensions } from "../../lib/png-dimensions";
 import type { AuthoringCardDesc, BulkRecodeRow, GenerationContextJson } from "../../lib/authoring-types";
 import { stageSpreadsheetRowEdit } from "../../lib/card-consistency";
-import bulkRecodeHandler from "../../pages/api/authoring/bulk-recode";
-import authoringProjectsHandler from "../../pages/api/authoring/projects";
 import { graphql } from "graphql";
-import authoringSharePlayHandler from "../../pages/api/authoring/share-play";
 import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 import spellsourceMcpApiHandler from "../../pages/api/mcp";
 import readinessHandler from "../../pages/api/readiness";
@@ -726,7 +723,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
 
   test("Scenario 4: 8-card Enabler/Payoff synergy package + bulk-recode + selective approve + atomic revert", async () => {
     mockSessionState.sub = "scen4-designer";
-    const { core, project } = await createDesignerWorkspace(
+    const { core, project, gqlClient } = await createDesignerWorkspace(
       "scen4-designer",
       "Mech Overclock Package",
       "HERO_CLASS_OR_SET"
@@ -809,63 +806,62 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       baseAttack: 5,
     });
     const rows: BulkRecodeRow[] = Object.values(staged);
+    const bulkSchema = createAuthoringAgentGraphQLSchema({
+      createDataClient: () => gqlClient,
+    });
+    const runBulkGql = async (input: Record<string, unknown>) => {
+      const out = await graphql({
+        schema: bulkSchema,
+        source:
+          "mutation BulkRecode($input: AuthoringBulkRecodeInput!) { mutateAuthoringBulkRecode(input: $input) { resultJson } }",
+        variableValues: { input },
+        contextValue: {
+          auth: {
+            userSub: mockSessionState.sub || "designer-alice",
+            accessToken: "",
+            isGuest: false,
+          },
+        },
+      });
+      expect(out.errors).toBeUndefined();
+      return JSON.parse(
+        (out.data?.mutateAuthoringBulkRecode as { resultJson: string }).resultJson
+      );
+    };
 
     // 1. commit_recode
-    const recodeMock = createMockRes();
-    await bulkRecodeHandler(
-      {
-        method: "POST",
-        body: {
-          action: "commit_recode",
-          projectId: project.id,
-          baseRevisionId: baseRevId,
-          rows,
-        },
-      } as any,
-      recodeMock.res
-    );
-    expect(recodeMock.getStatus()).toBe(200);
-    expect(recodeMock.getHeaders()["x-spellsource-prompt-cache-key"]).toBe(
-      `spellsource-bulk-recode:${project.id}`
-    );
-    const batchId = recodeMock.getJson().batch.id;
+    const recodeOut = await runBulkGql({
+      action: "commit_recode",
+      projectId: project.id,
+      baseRevisionId: baseRevId,
+      rowsJson: JSON.stringify(rows),
+    });
+    expect(recodeOut.status).toBe(200);
+    expect(recodeOut.promptCacheKey).toBe(`spellsource-bulk-recode:${project.id}`);
+    const batchId = recodeOut.batch.id;
 
     // 2. Selective apply_approved (approve ONLY enabler_1 and enabler_3; leave enabler_2 and enabler_4 untouched!)
-    const applyMock = createMockRes();
-    await bulkRecodeHandler(
-      {
-        method: "POST",
-        body: {
-          action: "apply_approved",
-          projectId: project.id,
-          batchId,
-          approvedCardKeys: ["minion_clockwork_enabler_1", "minion_clockwork_enabler_3"],
-        },
-      } as any,
-      applyMock.res
-    );
-    expect(applyMock.getStatus()).toBe(200);
-    const appliedRev = applyMock.getJson().revision;
+    const applyOut = await runBulkGql({
+      action: "apply_approved",
+      projectId: project.id,
+      batchId,
+      approvedCardKeys: ["minion_clockwork_enabler_1", "minion_clockwork_enabler_3"],
+    });
+    expect(applyOut.status).toBe(200);
+    const appliedRev = applyOut.revision;
     expect(appliedRev.cardsMap.minion_clockwork_enabler_1.cardDesc.attributes.BATTLECRY).toBe(true);
     expect(appliedRev.cardsMap.minion_clockwork_enabler_3.cardDesc.baseHp).toBe(6);
     // Unapproved rows remained untouched!
     expect(appliedRev.cardsMap.minion_clockwork_enabler_4.cardDesc.baseAttack).toBe(4);
 
     // 3. Atomic revert_batch
-    const revertMock = createMockRes();
-    await bulkRecodeHandler(
-      {
-        method: "POST",
-        body: {
-          action: "revert_batch",
-          projectId: project.id,
-          batchId,
-        },
-      } as any,
-      revertMock.res
-    );
-    expect(revertMock.getStatus()).toBe(200);
-    const revertedRev = revertMock.getJson().revision;
+    const revertOut = await runBulkGql({
+      action: "revert_batch",
+      projectId: project.id,
+      batchId,
+    });
+    expect(revertOut.status).toBe(200);
+    const revertedRev = revertOut.revision;
     expect(revertedRev.cardsMap.minion_clockwork_enabler_3.cardDesc.baseHp).toBe(4);
     expect(revertedRev.cardsMap.minion_clockwork_enabler_1.cardDesc.description).toBe("Guard.");
   });
@@ -1361,37 +1357,42 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     const ws1 = await createDesignerWorkspace("scen10-architect", "Project Alpha");
     const ws2 = await createDesignerWorkspace("scen10-architect", "Project Beta");
 
-    // 1. Multi-thread lifecycle via /api/authoring/projects
-    const createT2 = createMockRes();
-    await authoringProjectsHandler(
-      {
-        method: "POST",
-        body: {
-          operation: "create_thread",
-          projectId: ws1.project.id,
-          title: "Balance Exploration Thread",
-        },
-      } as any,
-      createT2.res
-    );
-    expect(createT2.getStatus()).toBe(201);
-    const thread2Id = createT2.getJson().thread.id;
-    expect(createT2.getJson().threads.length).toBe(2);
+    const subgraphSchema = createAuthoringAgentGraphQLSchema({
+      createDataClient: () => ws1.gqlClient,
+    });
+    const subgraphSchemaBeta = createAuthoringAgentGraphQLSchema({
+      createDataClient: () => ws2.gqlClient,
+    });
+    const authCtx = {
+      auth: { userSub: "scen10-architect", accessToken: "test-token", isGuest: false },
+    };
 
-    const renameT2 = createMockRes();
-    await authoringProjectsHandler(
-      {
-        method: "POST",
-        body: {
-          operation: "rename_thread",
-          threadId: thread2Id,
-          title: "Aggro Balance Pass",
-        },
-      } as any,
-      renameT2.res
+    // 1. Multi-thread lifecycle via GraphQL mutations
+    const createT2Res = await graphql({
+      schema: subgraphSchema,
+      source: `mutation($p: ID!, $title: String) {
+        createAuthoringThread(projectId: $p, title: $title) { id title }
+      }`,
+      variableValues: { p: ws1.project.id, title: "Balance Exploration Thread" },
+      contextValue: authCtx,
+    });
+    expect(createT2Res.errors).toBeUndefined();
+    const thread2Id = (createT2Res.data?.createAuthoringThread as { id: string }).id;
+    const afterCreateProj = await ws1.gqlClient.getProject(ws1.project.id);
+    expect(afterCreateProj?.threads?.length).toBe(2);
+
+    const renameT2Res = await graphql({
+      schema: subgraphSchema,
+      source: `mutation($t: ID!, $title: String!) {
+        renameAuthoringThread(threadId: $t, title: $title) { id title }
+      }`,
+      variableValues: { t: thread2Id, title: "Aggro Balance Pass" },
+      contextValue: authCtx,
+    });
+    expect(renameT2Res.errors).toBeUndefined();
+    expect((renameT2Res.data?.renameAuthoringThread as { title: string }).title).toBe(
+      "Aggro Balance Pass"
     );
-    expect(renameT2.getStatus()).toBe(200);
-    expect(renameT2.getJson().thread.title).toBe("Aggro Balance Pass");
 
     // Persist distinct messages in Thread 1 vs Thread 2 + Project Beta to verify zero cross-talk
     await ws1.gqlClient.upsertChatMessage({
@@ -1416,54 +1417,72 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     });
 
     const beforeSwitch = await ws1.gqlClient.getChatThread(ws1.thread.id);
-    const beforeOrder = (await ws1.gqlClient.listConversationHistory()).map(t=>t.id);
-    const switchT1 = createMockRes();
-    await authoringProjectsHandler(
-      {
-        method: "POST",
-        body: {
-          operation: "switch_thread",
-          threadId: ws1.thread.id,
-        },
-      } as any,
-      switchT1.res
+    const beforeOrder = (await ws1.gqlClient.listConversationHistory()).map((t) => t.id);
+    const switchT1Res = await graphql({
+      schema: subgraphSchema,
+      source: `mutation($t: ID!) {
+        switchAuthoringThread(threadId: $t) { messagesJson }
+      }`,
+      variableValues: { t: ws1.thread.id },
+      contextValue: authCtx,
+    });
+    expect(switchT1Res.errors).toBeUndefined();
+    const switchedMessages = JSON.parse(
+      (switchT1Res.data?.switchAuthoringThread as { messagesJson: string }).messagesJson
     );
-    expect(switchT1.getStatus()).toBe(200);
-    expect(switchT1.getJson().messages).toHaveLength(1);
-    expect(switchT1.getJson().messages[0].id).toBe("msg-t1");
+    expect(switchedMessages).toHaveLength(1);
+    expect(switchedMessages[0].id).toBe("msg-t1");
 
     // Verify getProject returns threads[] ordered by updatedAt DESC with chatThread = threads[0]
     const projHydrated = await ws1.gqlClient.getProject(ws1.project.id);
     expect(projHydrated!.threads!.length).toBe(2);
-    expect((await ws1.gqlClient.getChatThread(ws1.thread.id))!.updatedAt).toBe(beforeSwitch!.updatedAt);
-    expect((await ws1.gqlClient.listConversationHistory()).map(t=>t.id)).toEqual(beforeOrder);
-
-    // Archive Thread 2 and confirm list_threads only shows active threads
-    const archiveT2 = createMockRes();
-    await authoringProjectsHandler(
-      {
-        method: "POST",
-        body: {
-          operation: "archive_thread",
-          projectId: ws1.project.id,
-          threadId: thread2Id,
-        },
-      } as any,
-      archiveT2.res
+    expect((await ws1.gqlClient.getChatThread(ws1.thread.id))!.updatedAt).toBe(
+      beforeSwitch!.updatedAt
     );
-    expect(archiveT2.getStatus()).toBe(200);
-    expect(archiveT2.getJson().threads.map((t: any) => t.id)).toEqual([ws1.thread.id]);
+    expect((await ws1.gqlClient.listConversationHistory()).map((t) => t.id)).toEqual(beforeOrder);
+
+    // Archive Thread 2 and confirm authoringProject.threads only shows active threads
+    const archiveT2Res = await graphql({
+      schema: subgraphSchema,
+      source: `mutation($t: ID!, $p: ID) {
+        archiveAuthoringThread(threadId: $t, projectId: $p) { id isArchived }
+      }`,
+      variableValues: { t: thread2Id, p: ws1.project.id },
+      contextValue: authCtx,
+    });
+    expect(archiveT2Res.errors).toBeUndefined();
+    const projAlphaAfterArchive = await graphql({
+      schema: subgraphSchema,
+      source: `query($p: ID!) { authoringProject(projectId: $p) { threads { id isArchived } } }`,
+      variableValues: { p: ws1.project.id },
+      contextValue: authCtx,
+    });
+    expect(
+      (
+        projAlphaAfterArchive.data?.authoringProject as {
+          threads: Array<{ id: string; isArchived: boolean }>;
+        }
+      ).threads
+        .filter((t) => !t.isArchived)
+        .map((t) => t.id)
+    ).toEqual([ws1.thread.id]);
 
     // Verify Project Beta has zero messages or threads from Project Alpha
-    const listBeta = createMockRes();
-    await authoringProjectsHandler(
-      {
-        method: "POST",
-        body: { operation: "list_threads", projectId: ws2.project.id },
-      } as any,
-      listBeta.res
-    );
-    expect(listBeta.getJson().threads.map((t: any) => t.id)).toEqual([ws2.thread.id]);
+    const projBetaRes = await graphql({
+      schema: subgraphSchemaBeta,
+      source: `query($p: ID!) { authoringProject(projectId: $p) { threads { id isArchived } } }`,
+      variableValues: { p: ws2.project.id },
+      contextValue: authCtx,
+    });
+    expect(
+      (
+        projBetaRes.data?.authoringProject as {
+          threads: Array<{ id: string; isArchived: boolean }>;
+        }
+      ).threads
+        .filter((t) => !t.isArchived)
+        .map((t) => t.id)
+    ).toEqual([ws2.thread.id]);
 
     // 2. A reopened conversation names the response that is still running
     const run = await ChatRun.claim({
@@ -1477,9 +1496,6 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
       role: "assistant" as const, partsJson: [], status: "STREAMING" as const, createdAt: new Date().toISOString(),
     };
     await ws1.gqlClient.upsertChatMessage(streamingRow);
-    const subgraphSchema = createAuthoringAgentGraphQLSchema({
-      createDataClient: () => ws1.gqlClient,
-    });
     const openThread = async () => {
       const res = await graphql({
         schema: subgraphSchema,
@@ -1512,31 +1528,32 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
     assertValidPngBuffer(sharedQr.media![0].base64Data);
 
     mockSessionState.sub = undefined; // Anonymous viewer!
-    const previewMock = createMockRes();
-    await authoringSharePlayHandler(
-      {
-        method: "GET",
-        query: { projectId: ws1.project.id, cardKey: firstCardKey },
-      } as any,
-      previewMock.res
-    );
-    expect(previewMock.getStatus()).toBe(200);
-    expect(previewMock.getJson().preview.cardKey).toBe(firstCardKey);
+    const previewRes = await graphql({
+      schema: subgraphSchema,
+      source: `query($p: ID!, $c: String) { authoringSharedCardPreview(projectId: $p, cardKey: $c) }`,
+      variableValues: { p: ws1.project.id, c: firstCardKey },
+      contextValue: { auth: null },
+    });
+    expect(previewRes.errors).toBeUndefined();
+    const parsedPreview = JSON.parse(String(previewRes.data?.authoringSharedCardPreview));
+    expect(parsedPreview.cardKey).toBe(firstCardKey);
 
-    const playSharedMock = createMockRes();
-    await authoringSharePlayHandler(
-      {
-        method: "POST",
-        body: {
-          operation: "start_shared_match",
+    const playSharedRes = await graphql({
+      schema: subgraphSchema,
+      source: `mutation($op: String!, $payloadJson: String!) { mutateAuthoringSharePlay(operation: $op, payloadJson: $payloadJson) }`,
+      variableValues: {
+        op: "start_shared_match",
+        payloadJson: JSON.stringify({
           projectId: ws1.project.id,
           cardKey: firstCardKey,
-        },
-      } as any,
-      playSharedMock.res
-    );
-    expect(playSharedMock.getStatus()).toBe(200);
-    expect(playSharedMock.getJson().match.sessionId).toBeTruthy();
+        }),
+      },
+      contextValue: { auth: null },
+    });
+    expect(playSharedRes.errors).toBeUndefined();
+    const parsedPlayShared = JSON.parse(String(playSharedRes.data?.mutateAuthoringSharePlay));
+    expect(parsedPlayShared.status).toBe(200);
+    expect(parsedPlayShared.match.sessionId).toBeTruthy();
 
     // Player B forks shared project
     const playerBForker = await createDesignerWorkspace("scen10-player-b", "Player B Workspace");

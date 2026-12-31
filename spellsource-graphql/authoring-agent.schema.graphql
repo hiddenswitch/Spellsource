@@ -5,6 +5,17 @@ type Query {
   resolveAuthoringShareLink(inviteId: ID!): AuthoringShareLink
   authoringFollowUps(threadId: ID!): AuthoringFollowUpQueue!
   authoringAgentStatus: AuthoringAgentStatus!
+  authoringProjects: [AuthoringProject!]!
+  authoringProject(projectId: ID!): AuthoringProject
+  authoringConversations: [AuthoringThreadSummary!]!
+  authoringArtReview(projectId: ID!, threadId: ID!, revisionId: ID): AuthoringArtReviewState!
+  authoringPendingChanges(projectId: ID!, threadId: ID): AuthoringPendingChangesState!
+  authoringArtifacts(tab: String, kinds: [String!], after: String): AuthoringArtifactPage!
+  authoringArtifactPreview(projectId: ID, messageId: ID!, toolCallId: String!, artifactId: String!): AuthoringArtifactDetail
+  authoringArtifactHistory(projectId: ID!, cardKey: String, filePath: String, kind: String): [AuthoringArtifactVersion!]!
+  workshopSearch(after: String): WorkshopSearchPage!
+  authoringSharedCardPreview(projectId: ID!, cardKey: String): String
+  authoringRogueRun: String!
 }
 
 type AuthoringConversationState {
@@ -99,6 +110,132 @@ type AuthoringModelInfo {
   selfHosted: Boolean!
 }
 
+type AuthoringProject {
+  id: ID!
+  ownerSub: ID!
+  title: String!
+  scope: String!
+  isShared: Boolean!
+  sharedCardKey: String
+  defaultStyleSheetArtHash: String
+  defaultPaletteHexes: [String!]!
+  headRevisionId: ID!
+  headRevision: AuthoringRevision
+  revisions: [AuthoringRevision!]!
+  chatThread: AuthoringThreadSummary
+  threads: [AuthoringThreadSummary!]!
+  snapshots: [AuthoringSnapshotSummary!]!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type AuthoringRevision {
+  id: ID!
+  projectId: ID!
+  revisionNumber: Int!
+  parentRevisionId: ID
+  source: String!
+  summary: String!
+  cardsMapJson: String!
+  testsMapJson: String!
+  encounterSpecJson: String
+  createdAt: String!
+}
+
+type AuthoringThreadSummary {
+  id: ID!
+  projectId: ID!
+  projectTitle: String
+  createdBySub: ID!
+  title: String!
+  activeRevisionId: ID
+  activeSessionId: ID
+  badgesJson: String!
+  isArchived: Boolean!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type AuthoringSnapshotSummary {
+  id: ID!
+  projectId: ID!
+  pinnedRevisionId: ID!
+  label: String!
+  snapshotJson: String!
+  createdAt: String!
+}
+
+type AuthoringArtReviewState {
+  id: ID!
+  projectId: ID!
+  threadId: ID!
+  revisionId: ID!
+  activeReviewJson: String
+  appliedProposalIds: [String!]!
+}
+
+type AuthoringPendingChangesState {
+  id: ID!
+  projectId: ID!
+  threadId: ID
+  revisionId: ID
+  count: Int!
+  items: [AuthoringPendingChangeItem!]!
+}
+
+type AuthoringPendingChangeItem {
+  id: ID!
+  cardKey: String!
+  title: String!
+  category: String!
+  summary: String!
+  thumbnailUrl: String
+  cardDescJson: String
+  proposalSource: String
+  bespritedVersionId: String
+  effectHierarchyJson: String
+  messageId: ID
+  toolCallId: String
+}
+
+type AuthoringArtifactPage {
+  items: [AuthoringArtifactItem!]!
+  after: String
+}
+
+type AuthoringArtifactItem {
+  id: ID!
+  kind: String!
+  title: String!
+  projectId: ID!
+  threadId: ID!
+  messageId: ID!
+  toolCallId: String!
+  thumbnail: String
+  cardKey: String
+  filePath: String
+}
+
+type AuthoringArtifactDetail {
+  json: String!
+}
+
+type AuthoringArtifactVersion {
+  id: ID!
+  source: String!
+  title: String!
+  summary: String!
+  createdAt: String!
+  thumbnailUrl: String
+  revisionNumber: Int
+  isCurrent: Boolean!
+}
+
+type WorkshopSearchPage {
+  gzipBase64: String!
+  after: String
+}
+
 type Mutation {
   sendAuthoringChatMessage(input: SendAuthoringChatMessageInput!): AuthoringChatRunStarted!
   enqueueAuthoringFollowUp(input: EnqueueAuthoringFollowUpInput!): AuthoringFollowUpQueue!
@@ -111,6 +248,23 @@ type Mutation {
   acceptAuthoringShareLink(inviteId: ID!): AuthoringShareLink!
   deleteAuthoringMessage(threadId: ID!, messageId: ID!): [ID!]!
   rewindAuthoringThread(threadId: ID!, messageId: ID!): [ID!]!
+  createAuthoringProject(title: String!, scope: String, initialCardsMapJson: String): AuthoringProject!
+  commitAuthoringProjectPatch(input: CommitAuthoringProjectPatchInput!): CommitAuthoringProjectPatchResult!
+  createAuthoringThread(projectId: ID!, title: String, activeRevisionId: ID): AuthoringThreadSummary!
+  renameAuthoringThread(threadId: ID!, title: String!): AuthoringThreadSummary!
+  switchAuthoringThread(threadId: ID!, activeRevisionId: ID, activeSessionId: ID): AuthoringSwitchThreadResult!
+  archiveAuthoringThread(threadId: ID!, projectId: ID): AuthoringThreadSummary!
+  mutateAuthoringArtReview(input: AuthoringArtReviewInput!): AuthoringArtReviewMutationResult!
+  publishAuthoringPendingChanges(input: PublishAuthoringPendingChangesInput!): PublishAuthoringPendingChangesResult!
+  revertAuthoringArtifactVersion(input: RevertAuthoringArtifactVersionInput!): RevertAuthoringArtifactVersionResult!
+  uploadAuthoringArt(projectId: ID!, cardKey: String, pngBase64: String!, prompt: String): AuthoringUploadedArt!
+  saveAuthoringBespritedWidget(session: String!, action: String, cardKey: String, revision: Int): SaveAuthoringBespritedWidgetResult!
+  runAuthoringSandboxTests(projectId: ID!, cardsMapJson: String, testsMapJson: String, fuzzGames: Int): String!
+  mutateAuthoringBulkRecode(input: AuthoringBulkRecodeInput!): AuthoringBulkRecodeResult!
+  mutateAuthoringProjectAction(operation: String!, payloadJson: String!): String!
+  mutateAuthoringSharePlay(operation: String!, payloadJson: String!): String!
+  mutateAuthoringRogueRun(action: String!, payloadJson: String): String!
+  reportAuthoringClientError(input: ReportAuthoringClientErrorInput!): Boolean!
 }
 
 type AuthoringChatRunStarted {
@@ -154,9 +308,130 @@ input UpsertAuthoringShareLinkInput {
   rotate: Boolean
 }
 
+type CommitAuthoringProjectPatchResult {
+  ok: Boolean!
+  revision: AuthoringRevision
+  project: AuthoringProject
+  conflictJson: String
+}
+
+input CommitAuthoringProjectPatchInput {
+  projectId: ID!
+  expectedBaseRevisionId: ID!
+  restoreRevisionId: ID
+  patchesJson: String
+  proposedCardsMapJson: String
+  encounterSpecJson: String
+  testsMapJson: String
+  artAssignmentsJson: String
+  summary: String
+}
+
+type AuthoringSwitchThreadResult {
+  thread: AuthoringThreadSummary!
+  messagesJson: String!
+}
+
+type AuthoringArtReviewMutationResult {
+  state: AuthoringArtReviewState!
+  revision: AuthoringRevision
+  project: AuthoringProject
+}
+
+input AuthoringArtReviewInput {
+  projectId: ID!
+  threadId: ID!
+  revision: ID!
+  action: String!
+  id: ID
+  proposal: String
+  cardKey: String
+  artifact: AuthoringArtReviewArtifactRefInput
+}
+
+input AuthoringArtReviewArtifactRefInput {
+  messageId: ID!
+  toolCallId: String!
+  artifactId: String!
+}
+
+type PublishAuthoringPendingChangesResult {
+  state: AuthoringPendingChangesState!
+  project: AuthoringProject
+  revisionId: ID
+  publishedCardKeys: [String!]!
+  errorsJson: String
+}
+
+input PublishAuthoringPendingChangesInput {
+  projectId: ID!
+  threadId: ID
+  action: String!
+  itemId: String
+}
+
+type RevertAuthoringArtifactVersionResult {
+  revertedSource: String!
+  versionId: String
+  thumbnailUrl: String
+  revisionId: ID
+  revisionNumber: Int
+  project: AuthoringProject
+}
+
+input RevertAuthoringArtifactVersionInput {
+  projectId: ID!
+  versionId: String!
+  kind: String
+  cardKey: String
+  filePath: String
+}
+
+type AuthoringUploadedArt {
+  sha256: String!
+  artUrl: String!
+}
+
+type SaveAuthoringBespritedWidgetResult {
+  resultJson: String!
+  project: AuthoringProject
+}
+
+type AuthoringBulkRecodeResult {
+  resultJson: String!
+  revision: AuthoringRevision
+  project: AuthoringProject
+}
+
+input AuthoringBulkRecodeInput {
+  projectId: ID!
+  action: String
+  baseRevisionId: ID
+  batchId: ID
+  rowsJson: String
+  approvedCardKeys: [String!]
+  batchCardKeys: [String!]
+  modelId: String
+}
+
+input ReportAuthoringClientErrorInput {
+  source: String!
+  name: String!
+  message: String!
+  stack: String
+  buildId: String
+  action: String
+  width: Int
+  height: Int
+  dpr: Float
+  heapBytes: Int
+}
+
 type Subscription {
   authoringChatStream(threadId: ID!, messageId: ID!): AuthoringChatChunk!
   authoringThreadEvents(threadId: ID!): AuthoringThreadEvent!
+  authoringWorkspaceUpdated(projectId: ID!): AuthoringWorkspaceEvent!
+  authoringConversationsUpdated: AuthoringConversationsEvent!
 }
 
 type AuthoringChatChunk {
@@ -171,5 +446,24 @@ type AuthoringThreadEvent {
   actorDisplayName: String
   messageId: ID
   removedMessageIds: [ID!]!
+  timestamp: String!
+}
+
+type AuthoringWorkspaceEvent {
+  type: String!
+  projectId: ID!
+  threadId: ID
+  revisionId: ID
+  actorSub: ID
+  timestamp: String!
+  project: AuthoringProject
+  artReview: AuthoringArtReviewState
+  pendingChanges: AuthoringPendingChangesState
+}
+
+type AuthoringConversationsEvent {
+  type: String!
+  thread: AuthoringThreadSummary
+  removedThreadId: ID
   timestamp: String!
 }

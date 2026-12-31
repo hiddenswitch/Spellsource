@@ -1,8 +1,13 @@
+import {
+  AuthoringArtifactHistoryDocument,
+  RevertAuthoringArtifactVersionDocument,
+} from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import {actionFailure} from "../../lib/workshop-client-error";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FiChevronLeft } from "@react-icons/all-files/fi/FiChevronLeft";
 import { FiChevronRight } from "@react-icons/all-files/fi/FiChevronRight";
-import type { ArtifactVersionRecord } from "../../pages/api/authoring/artifact-history";
+import type { ArtifactVersionRecord } from "../../server/authoring/artifacts-service";
 import styles from "./ArtworkReply.module.css";
 import { broadcastAuthoringProjectUpdate } from "./useAuthoringProjectSync";
 
@@ -31,6 +36,9 @@ export default function ArtifactHistoryList({
   onSelectVersion,
   onReverted,
 }: ArtifactHistoryListProps) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const [versions, setVersions] = useState<ArtifactVersionRecord[]>([]);
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -45,16 +53,31 @@ export default function ArtifactHistoryList({
     setLoading(true);
     setError("");
     try {
-      const q = new URLSearchParams({ projectId });
-      if (kind) q.set("kind", kind);
-      if (cardKey) q.set("cardKey", cardKey);
-      if (filePath) q.set("filePath", filePath);
-      const res = await fetch(`/api/authoring/artifact-history?${q.toString()}`, {
-        cache: "no-store",
+      const res = await apolloClientRef.current.query({
+        query: AuthoringArtifactHistoryDocument,
+        variables: {
+          projectId,
+          kind: kind ?? null,
+          cardKey: cardKey ?? null,
+          filePath: filePath ?? null,
+        },
+        fetchPolicy: "network-only",
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Could not load history.");
-      const next = Array.isArray(json.versions) ? (json.versions as ArtifactVersionRecord[]) : [];
+      const raw = res.data?.authoringArtifactHistory;
+      const next: ArtifactVersionRecord[] = Array.isArray(raw)
+        ? raw.map((v) => ({
+            id: v.id,
+            source: v.source as ArtifactVersionRecord["source"],
+            title: v.title,
+            summary: v.summary,
+            createdAt: v.createdAt,
+            ...(v.thumbnailUrl ? { thumbnailUrl: v.thumbnailUrl } : {}),
+            ...(typeof v.revisionNumber === "number"
+              ? { revisionNumber: v.revisionNumber }
+              : {}),
+            isCurrent: v.isCurrent,
+          }))
+        : [];
       setVersions(next);
       setPage((cur) => {
         const maxPage = Math.max(0, Math.ceil(next.length / pageSize) - 1);
@@ -76,20 +99,30 @@ export default function ArtifactHistoryList({
     setRevertingId(versionId);
     setError("");
     try {
-      const res = await fetch("/api/authoring/artifact-history", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, versionId, kind, cardKey, filePath }),
+      const res = await apolloClient.mutate({
+        mutation: RevertAuthoringArtifactVersionDocument,
+        variables: {
+          input: {
+            projectId,
+            versionId,
+            kind: kind ?? null,
+            cardKey: cardKey ?? null,
+            filePath: filePath ?? null,
+          },
+        },
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Could not revert.");
-      if (json.revisionId) {
-        broadcastAuthoringProjectUpdate(projectId, json.revisionId);
+      const result = res.data?.revertAuthoringArtifactVersion;
+      if (!result) throw new Error("Could not revert.");
+      if (result.revisionId) {
+        broadcastAuthoringProjectUpdate(projectId, result.revisionId);
       }
       window.dispatchEvent(new Event("spellsource-artifacts-updated"));
       window.dispatchEvent(new Event("spellsource-pending-changes-updated"));
       onSelectVersion?.(null);
-      onReverted?.({ revisionId: json.revisionId, thumbnailUrl: json.thumbnailUrl });
+      onReverted?.({
+        revisionId: result.revisionId ?? undefined,
+        thumbnailUrl: result.thumbnailUrl ?? undefined,
+      });
       await load();
     } catch (err) {
       setError(actionFailure(err, "Could not revert."));

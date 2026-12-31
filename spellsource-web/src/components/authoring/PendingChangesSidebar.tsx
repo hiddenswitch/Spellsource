@@ -1,51 +1,46 @@
+import { useMutation, useQuery } from "@apollo/client/react";
+import {
+  AuthoringPendingChangesDocument,
+  PublishAuthoringPendingChangesDocument,
+} from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
+import { hydratePendingChangeItemFromGql } from "../../lib/authoring-graphql-workspace";
 import {actionFailure} from "../../lib/workshop-client-error";
 import {SearchControl, useSearchMatches} from "./WorkshopSearch";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiImage } from "@react-icons/all-files/fi/FiImage";
 import { FiSquare } from "@react-icons/all-files/fi/FiSquare";
 import { FiX } from "@react-icons/all-files/fi/FiX";
 import { FiZap } from "@react-icons/all-files/fi/FiZap";
-import type { PendingChangeItem } from "../../pages/api/authoring/pending-changes";
+import type { PendingChangeItem } from "../../server/authoring/pending-changes-service";
 import LargeCardPreview from "./LargeCardPreview";
 import MatchReply from "./MatchReply";
 import styles from "./artifact-sidebar.module.css";
 import { broadcastAuthoringProjectUpdate } from "./useAuthoringProjectSync";
 
 export function usePendingChangesCount(projectId: string, threadId: string): number {
-  const [count, setCount] = useState(0);
+  const apolloClient = useAuthoringApolloClient();
+  const { data, refetch } = useQuery(AuthoringPendingChangesDocument, {
+    client: apolloClient,
+    variables: { projectId, threadId: threadId || null },
+    skip: !projectId,
+    fetchPolicy: "cache-and-network",
+  });
   useEffect(() => {
-    if (!projectId) {
-      setCount(0);
-      return;
-    }
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const q = new URLSearchParams({ projectId });
-        if (threadId) q.set("threadId", threadId);
-        const res = await fetch(`/api/authoring/pending-changes?${q.toString()}`, {
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!cancelled && Array.isArray(json.items)) {
-          setCount(json.items.length);
-        }
-      } catch {
-        // Ignore transient network errors on badge count
-      }
+    if (!projectId || typeof refetch !== "function") return;
+    const refresh = () => {
+      void refetch().catch(() => undefined);
     };
-    void refresh();
     window.addEventListener("spellsource-artifacts-updated", refresh);
     window.addEventListener("spellsource-pending-changes-updated", refresh);
     return () => {
-      cancelled = true;
       window.removeEventListener("spellsource-artifacts-updated", refresh);
       window.removeEventListener("spellsource-pending-changes-updated", refresh);
     };
-  }, [projectId, threadId]);
-  return count;
+  }, [projectId, threadId, refetch]);
+  if (!projectId) return 0;
+  return data?.authoringPendingChanges?.count ?? data?.authoringPendingChanges?.items?.length ?? 0;
 }
 
 export default function PendingChangesSidebar({
@@ -57,6 +52,12 @@ export default function PendingChangesSidebar({
   threadId?: string;
   onClose: () => void;
 }) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
+  const [mutatePublish] = useMutation(PublishAuthoringPendingChangesDocument, {
+    client: apolloClient,
+  });
   const [items, setItems] = useState<PendingChangeItem[]>([]);
   const [busy, setBusy] = useState(true);
   const [publishingId, setPublishingId] = useState<string | null>(null);
@@ -77,7 +78,7 @@ export default function PendingChangesSidebar({
   }, [previewItem]);
 
   const [query,setQuery] = useState("");
-  const entries = React.useMemo(()=>items.map(item=>({id:item.id,title:item.title,
+  const entries = useMemo(()=>items.map(item=>({id:item.id,title:item.title,
     text:[item.category,item.summary,item.cardKey].join(" ")})),[items]);
   const matches = useSearchMatches(query,entries,true);
   const ids = matches && new Set(matches.map(hit=>hit.id));
@@ -91,14 +92,13 @@ export default function PendingChangesSidebar({
     setBusy(true);
     setError("");
     try {
-      const q = new URLSearchParams({ projectId });
-      if (threadId) q.set("threadId", threadId);
-      const res = await fetch(`/api/authoring/pending-changes?${q.toString()}`, {
-        cache: "no-store",
+      const res = await apolloClientRef.current.query({
+        query: AuthoringPendingChangesDocument,
+        variables: { projectId, threadId: threadId || null },
+        fetchPolicy: "network-only",
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Could not load pending changes.");
-      setItems(Array.isArray(json.items) ? json.items : []);
+      const rawItems = res.data?.authoringPendingChanges?.items;
+      setItems(Array.isArray(rawItems) ? rawItems.map(hydratePendingChangeItemFromGql) : []);
     } catch (err) {
       setError(actionFailure(err, "Could not load pending changes."));
     } finally {
@@ -127,18 +127,23 @@ export default function PendingChangesSidebar({
     setPublishingId(action === "publish_all" ? "__all__" : itemId ?? null);
     setError("");
     try {
-      const res = await fetch("/api/authoring/pending-changes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, threadId, action, itemId }),
+      const res = await mutatePublish({
+        variables: {
+          input: {
+            projectId,
+            threadId: threadId || null,
+            action,
+            itemId: itemId ?? null,
+          },
+        },
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Could not publish changes.");
-      if (json.revisionId) {
-        broadcastAuthoringProjectUpdate(projectId, json.revisionId);
+      const result = res.data?.publishAuthoringPendingChanges;
+      if (!result) throw new Error("Could not publish changes.");
+      if (result.revisionId) {
+        broadcastAuthoringProjectUpdate(projectId, result.revisionId);
       }
-      if (Array.isArray(json.items)) {
-        const nextItems = json.items as PendingChangeItem[];
+      if (Array.isArray(result.state?.items)) {
+        const nextItems = result.state.items.map(hydratePendingChangeItemFromGql);
         setItems(nextItems);
         setPreviewItem((cur) =>
           cur ? nextItems.find((it) => it.id === cur.id) ?? null : null

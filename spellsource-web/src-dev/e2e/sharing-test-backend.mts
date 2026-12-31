@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import type { UIMessageChunk } from "ai";
+import artReviewMod from "../../src/server/authoring/art-review-service";
 import chatQueueMod from "../../src/server/authoring/chat-queue";
 import chatRunsMod from "../../src/server/authoring/chat-runs";
 import subgraphMod from "../../src/server/authoring/graphql-subgraph";
@@ -16,6 +17,7 @@ import sharingMod, {
 import type { AuthoringChatMessageRecord } from "../../src/server/authoring/graphql-data-client";
 import type { AuthoringStreamEventRecord } from "../../src/lib/authoring-types";
 
+const { resetArtReviewMemoryStoresForTesting } = artReviewMod;
 const { ChatQueue } = chatQueueMod;
 const { ChatRun, activeMessageId, followRun, loadConversation, stopActiveRun } = chatRunsMod;
 const {
@@ -98,6 +100,8 @@ let streamEvents: AuthoringStreamEventRecord[] = [];
 let runCount = 0;
 let activeRun: ChatRun | null = null;
 let activeModelController: ReadableStreamDefaultController<UIMessageChunk> | null = null;
+let blackholeWsOutgoing = false;
+let failNextFollowUpError = "";
 
 const dbShareLinks = new Map<string, AuthoringShareLinkRecord>();
 const dbThreadMembers = new Map<
@@ -288,11 +292,69 @@ const sharedPersistence: SharingPersistenceAdapter = {
 let replicaA = new AuthoringSharingService(sharedFga, sharedPersistence);
 let replicaB = new AuthoringSharingService(sharedFga, sharedPersistence);
 
+interface StoredE2eThread {
+  id: string;
+  projectId: string;
+  projectTitle: string;
+  createdBySub: string;
+  title: string;
+  activeRevisionId: string | null;
+  activeSessionId: string | null;
+  generationContextJson: {
+    nextSeriesIndex: number;
+    badges: Record<string, Record<string, unknown>>;
+  };
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredE2eRevision {
+  id: string;
+  projectId: string;
+  parentRevisionId: string | null;
+  revisionNumber: number;
+  authorSub: string;
+  source: string;
+  summary: string;
+  cardsMap: Record<string, unknown>;
+  testsMap: Record<string, string>;
+  encounterSpec: null;
+  validationStatus: string;
+  createdAt: string;
+}
+
+const DEFAULT_CARDS_MAP: Record<string, unknown> = {
+  minion_clockwork_owl: {
+    cardKey: "minion_clockwork_owl",
+    cardDesc: {
+      name: "Clockwork Owl",
+      type: "MINION",
+      heroClass: "ANY",
+      rarity: "RARE",
+      baseManaCost: 3,
+      baseAttack: 2,
+      baseHp: 3,
+      description: "Opener: Draw a spell.",
+      collectible: true,
+      set: "CUSTOM",
+      fileFormatVersion: 1,
+    },
+  },
+};
+
+const dbThreads = new Map<string, StoredE2eThread>();
+const extraThreadMessages = new Map<string, AuthoringChatMessageRecord[]>();
+let dbHeadRevisionId = "rev-1";
+let dbRevisions: StoredE2eRevision[] = [];
+
 async function resetState(opts?: {
   projectId?: string;
   threadId?: string;
   title?: string;
   initialMessages?: AuthoringChatMessageRecord[];
+  initialBadges?: Record<string, Record<string, unknown>>;
+  initialCardsMap?: Record<string, unknown>;
   skipOwnershipSeed?: boolean;
 }) {
   seedStaticActors();
@@ -300,10 +362,53 @@ async function resetState(opts?: {
   dbShareLinks.clear();
   dbThreadMembers.clear();
   dbActiveRunOwners.clear();
+  dbThreads.clear();
+  extraThreadMessages.clear();
   projectId = opts?.projectId ?? "proj-e2e-soundstage";
   threadId = opts?.threadId ?? "thread-e2e-soundstage";
   projectOwnerSub = "owner-a";
   threadTitle = opts?.title ?? "Soundstage 12 Workshop";
+
+  const nowIso = new Date().toISOString();
+  dbHeadRevisionId = "rev-1";
+  dbRevisions = [
+    {
+      id: "rev-1",
+      projectId,
+      parentRevisionId: null,
+      revisionNumber: 1,
+      authorSub: projectOwnerSub,
+      source: "USER_EDIT",
+      summary: "Initial Clockwork Owl card",
+      cardsMap: JSON.parse(
+        JSON.stringify(opts?.initialCardsMap ?? DEFAULT_CARDS_MAP)
+      ) as Record<string, unknown>,
+      testsMap: {},
+      encounterSpec: null,
+      validationStatus: "PASSED",
+      createdAt: nowIso,
+    },
+  ];
+
+  dbThreads.set(threadId, {
+    id: threadId,
+    projectId,
+    projectTitle: threadTitle,
+    createdBySub: projectOwnerSub,
+    title: threadTitle,
+    activeRevisionId: "rev-1",
+    activeSessionId: null,
+    generationContextJson: {
+      nextSeriesIndex: Object.keys(opts?.initialBadges ?? {}).length + 1,
+      badges: JSON.parse(JSON.stringify(opts?.initialBadges ?? {})) as Record<
+        string,
+        Record<string, unknown>
+      >,
+    },
+    isArchived: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
 
   replicaA = new AuthoringSharingService(sharedFga, sharedPersistence);
   replicaB = new AuthoringSharingService(sharedFga, sharedPersistence);
@@ -323,31 +428,317 @@ async function resetState(opts?: {
   runCount = 0;
   activeRun = null;
   activeModelController = null;
+  blackholeWsOutgoing = false;
+  failNextFollowUpError = "";
 }
 
-const dataClient = {
-  canReadThread: async () => true,
-  appendStreamEvents: async (added: AuthoringStreamEventRecord[]) => {
-    streamEvents.push(...added);
-    return true;
-  },
-  getStreamEvents: async (_tid: string, after = 0, msgId?: string) =>
-    streamEvents.filter((e) => e.seq > after && (!msgId || e.messageId === msgId)),
-  getThreadMessages: async () => rows.map((r) => ({ ...r })),
-  upsertChatMessage: async (row: AuthoringChatMessageRecord) => {
-    const idx = rows.findIndex((r) => r.id === row.id);
-    if (idx < 0) rows.push({ ...row });
-    else rows[idx] = { ...row };
-    return row;
-  },
-  deleteOrRewindMessages: async (_tid: string, messageId: string, rewind: boolean) => {
-    const idx = rows.findIndex((r) => r.id === messageId);
-    if (idx < 0) return [];
-    const removed = rewind ? rows.slice(idx).map((r) => r.id) : [messageId];
-    rows = rows.filter((r) => !removed.includes(r.id));
-    return removed;
-  },
-};
+function createScopedDataClient(actorSub = projectOwnerSub) {
+  const getActiveThreadsForProject = (pid: string): StoredE2eThread[] =>
+    [...dbThreads.values()]
+      .filter((t) => t.projectId === pid && !t.isArchived)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  return {
+    canReadThread: async (tid?: string) => {
+      if (tid === "thread-shared-1" && actorSub === "owner-a") return true;
+      const targetPid = (tid && dbThreads.get(tid)?.projectId) || projectId;
+      return canReadProjectInDb(actorSub, targetPid);
+    },
+    appendStreamEvents: async (added: AuthoringStreamEventRecord[]) => {
+      streamEvents.push(...added);
+      return true;
+    },
+    getStreamEvents: async (_tid: string, after = 0, msgId?: string) =>
+      streamEvents.filter((e) => e.seq > after && (!msgId || e.messageId === msgId)),
+    getThreadMessages: async (tid?: string) => {
+      if (tid && tid !== threadId) {
+        return (extraThreadMessages.get(tid) ?? []).map((r) => ({ ...r }));
+      }
+      return rows.map((r) => ({ ...r }));
+    },
+    upsertChatMessage: async (row: AuthoringChatMessageRecord) => {
+      const targetList =
+        row.threadId && row.threadId !== threadId
+          ? extraThreadMessages.get(row.threadId) ?? []
+          : rows;
+      const idx = targetList.findIndex((r) => r.id === row.id);
+      if (idx < 0) targetList.push({ ...row });
+      else targetList[idx] = { ...row };
+      if (row.threadId && row.threadId !== threadId) {
+        extraThreadMessages.set(row.threadId, targetList);
+      }
+      return row;
+    },
+    deleteOrRewindMessages: async (_tid: string, messageId: string, rewind: boolean) => {
+      const idx = rows.findIndex((r) => r.id === messageId);
+      if (idx < 0) return [];
+      const removed = rewind ? rows.slice(idx).map((r) => r.id) : [messageId];
+      rows = rows.filter((r) => !removed.includes(r.id));
+      return removed;
+    },
+    getProject: async (requestedPid: string) => {
+      if (requestedPid === "proj-shared-1" && actorSub === "owner-a") {
+        const nowIso = new Date().toISOString();
+        const navThread = {
+          id: "thread-shared-1",
+          projectId: "proj-shared-1",
+          projectTitle: "Nav E2E Project",
+          createdBySub: "owner-a",
+          title: "Nav E2E Project",
+          activeRevisionId: "rev-nav-1",
+          activeSessionId: null,
+          generationContextJson: { nextSeriesIndex: 1, badges: {} },
+          isArchived: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const navRev = {
+          id: "rev-nav-1",
+          projectId: "proj-shared-1",
+          parentRevisionId: null,
+          revisionNumber: 1,
+          authorSub: "owner-a",
+          source: "USER_EDIT",
+          summary: "Initial Nav fixture",
+          cardsMap: DEFAULT_CARDS_MAP,
+          testsMap: {},
+          encounterSpec: null,
+          validationStatus: "PASSED",
+          createdAt: nowIso,
+        };
+        return {
+          id: "proj-shared-1",
+          ownerSub: "owner-a",
+          slug: "proj-shared-1",
+          title: "Nav E2E Project",
+          scope: "SINGLE_CARD",
+          headRevisionId: "rev-nav-1",
+          headRevision: navRev,
+          revisions: [navRev],
+          chatThread: navThread,
+          threads: [navThread],
+          defaultStyleSheetArtHash: null,
+          defaultPaletteHexes: [],
+          isShared: false,
+          sharedCardKey: null,
+          isArchived: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+      if (!canReadProjectInDb(actorSub, requestedPid)) return null;
+      const activeThreads = getActiveThreadsForProject(projectId);
+      const nowIso = new Date().toISOString();
+      return {
+        id: projectId,
+        ownerSub: projectOwnerSub,
+        slug: "soundstage-12",
+        title: threadTitle,
+        scope: "SINGLE_CARD",
+        headRevisionId: dbHeadRevisionId,
+        headRevision: dbRevisions[0],
+        revisions: dbRevisions,
+        chatThread: activeThreads[0],
+        threads: activeThreads,
+        defaultStyleSheetArtHash: null,
+        defaultPaletteHexes: [],
+        isShared: false,
+        sharedCardKey: null,
+        isArchived: false,
+        createdAt: dbRevisions[dbRevisions.length - 1]?.createdAt ?? nowIso,
+        updatedAt: dbRevisions[0]?.createdAt ?? nowIso,
+      };
+    },
+    listProjects: async () => {
+      if (!canReadProjectInDb(actorSub, projectId)) return [];
+      const proj = await createScopedDataClient(actorSub).getProject(projectId);
+      return proj ? [proj] : [];
+    },
+    listSnapshots: async () => [],
+    listConversationHistory: async () => {
+      if (!canReadProjectInDb(actorSub, projectId)) return [];
+      return getActiveThreadsForProject(projectId);
+    },
+    getChatThread: async (tid: string) => {
+      if (tid === "thread-shared-1" && actorSub === "owner-a") {
+        const nowIso = new Date().toISOString();
+        return {
+          id: "thread-shared-1",
+          projectId: "proj-shared-1",
+          projectTitle: "Nav E2E Project",
+          createdBySub: "owner-a",
+          title: "Nav E2E Project",
+          activeRevisionId: "rev-nav-1",
+          activeSessionId: null,
+          generationContextJson: { nextSeriesIndex: 1, badges: {} },
+          isArchived: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+      const found = dbThreads.get(tid);
+      if (!found || !canReadProjectInDb(actorSub, found.projectId)) return null;
+      return found;
+    },
+    listChatThreads: async (pid: string) => {
+      if (!canReadProjectInDb(actorSub, pid)) return [];
+      return getActiveThreadsForProject(pid);
+    },
+    createChatThread: async (input: {
+      projectId: string;
+      title?: string;
+      activeRevisionId?: string | null;
+    }) => {
+      const nowIso = new Date().toISOString();
+      const newTid = randomUUID();
+      const created: StoredE2eThread = {
+        id: newTid,
+        projectId: input.projectId,
+        projectTitle: threadTitle,
+        createdBySub: actorSub,
+        title: input.title?.trim() || "New chat",
+        activeRevisionId: input.activeRevisionId ?? dbHeadRevisionId,
+        activeSessionId: null,
+        generationContextJson: { nextSeriesIndex: 1, badges: {} },
+        isArchived: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      dbThreads.set(newTid, created);
+      await replicaA.registerThreadOwnership({
+        projectId: input.projectId,
+        threadId: newTid,
+        ownerSub: actorSub,
+        title: created.title,
+      });
+      return created;
+    },
+    updateChatThread: async (input: {
+      threadId: string;
+      title?: string;
+      activeRevisionId?: string | null;
+      activeSessionId?: string | null;
+    }) => {
+      const cur = dbThreads.get(input.threadId);
+      if (!cur) throw new Error("Conversation not found.");
+      const next: StoredE2eThread = {
+        ...cur,
+        ...(input.title !== undefined ? { title: input.title, updatedAt: new Date().toISOString() } : {}),
+        ...(input.activeRevisionId !== undefined ? { activeRevisionId: input.activeRevisionId } : {}),
+        ...(input.activeSessionId !== undefined ? { activeSessionId: input.activeSessionId } : {}),
+      };
+      dbThreads.set(input.threadId, next);
+      return next;
+    },
+    archiveChatThread: async (tid: string) => {
+      const cur = dbThreads.get(tid);
+      if (!cur) throw new Error("Conversation not found.");
+      const next: StoredE2eThread = {
+        ...cur,
+        isArchived: true,
+        updatedAt: new Date().toISOString(),
+      };
+      dbThreads.set(tid, next);
+      return next;
+    },
+    getSharedCardPreview: async (input: { projectId: string; cardKey?: string }) => {
+      if (!canReadProjectInDb(actorSub, input.projectId)) return null;
+      const isOwner = actorSub === projectOwnerSub;
+      let isEditor = isOwner;
+      for (const m of dbThreadMembers.values()) {
+        if (m.projectId === input.projectId && m.userSub === actorSub && m.role === "EDITOR") {
+          isEditor = true;
+        }
+      }
+      const headCards = dbRevisions[0]?.cardsMap ?? {};
+      return {
+        projectId,
+        title: threadTitle,
+        cardKey: input.cardKey ?? Object.keys(headCards)[0] ?? "minion_clockwork_owl",
+        headRevisionId: dbHeadRevisionId,
+        canEditProject: isEditor,
+        cardsMap: headCards,
+      };
+    },
+    commitProjectPatch: async (input: {
+      projectId: string;
+      expectedBaseRevisionId: string;
+      patches?: Array<{ op: string; path: string; value?: unknown }>;
+      proposedCardsMap?: Record<string, unknown>;
+      source?: string;
+      summary?: string;
+    }) => {
+      if (input.expectedBaseRevisionId !== dbHeadRevisionId) {
+        return {
+          ok: false as const,
+          conflict: { headRevisionId: dbHeadRevisionId },
+        };
+      }
+      const nextCards: Record<string, unknown> = input.proposedCardsMap
+        ? (JSON.parse(JSON.stringify(input.proposedCardsMap)) as Record<string, unknown>)
+        : (JSON.parse(JSON.stringify(dbRevisions[0]?.cardsMap ?? {})) as Record<string, unknown>);
+      if (!input.proposedCardsMap && Array.isArray(input.patches)) {
+        for (const p of input.patches) {
+          if ((p.op === "replace" || p.op === "add") && p.path.startsWith("/cards_map/")) {
+            const rawKey = p.path.slice("/cards_map/".length).replace(/~1/g, "/").replace(/~0/g, "~");
+            nextCards[rawKey] = p.value;
+          }
+        }
+      }
+      const nextNum = (dbRevisions[0]?.revisionNumber ?? 1) + 1;
+      const nextRev: StoredE2eRevision = {
+        id: `rev-${nextNum}`,
+        projectId: input.projectId,
+        parentRevisionId: dbHeadRevisionId,
+        revisionNumber: nextNum,
+        authorSub: actorSub,
+        source: input.source ?? "USER_EDIT",
+        summary: input.summary ?? `Revision ${nextNum}`,
+        cardsMap: nextCards,
+        testsMap: {},
+        encounterSpec: null,
+        validationStatus: "PASSED",
+        createdAt: new Date().toISOString(),
+      };
+      dbHeadRevisionId = nextRev.id;
+      dbRevisions = [nextRev, ...dbRevisions];
+      return { ok: true as const, revision: nextRev };
+    },
+    listSavedContent: async () => ({
+      projects: [],
+      editableCards: [],
+      publishedCards: [],
+      decks: [],
+    }),
+    executeGraphQL: async (query: string) => {
+      if (query.includes("LatestArtworkProposal") || query.includes("allAuthoringChatMessages")) {
+        return {
+          allAuthoringChatMessages: {
+            nodes: [...rows].reverse(),
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+          authoringProjectById: {
+            title: threadTitle,
+            headRevisionId: dbHeadRevisionId,
+            head: { cardsMap: dbRevisions[0]?.cardsMap ?? {} },
+          },
+        };
+      }
+      if (query.includes("ArtifactUsage")) {
+        return {
+          authoringProjectById: {
+            title: threadTitle,
+            headRevisionId: dbHeadRevisionId,
+            head: { cardsMap: dbRevisions[0]?.cardsMap ?? {} },
+          },
+        };
+      }
+      return {};
+    },
+  };
+}
+
+const dataClient = createScopedDataClient(projectOwnerSub);
 
 function buildReplicaSchema(getReplica: () => InstanceType<typeof AuthoringSharingService>) {
   const proxySharing = new Proxy({} as InstanceType<typeof AuthoringSharingService>, {
@@ -360,8 +751,20 @@ function buildReplicaSchema(getReplica: () => InstanceType<typeof AuthoringShari
 
   return createAuthoringAgentGraphQLSchema({
     sharingService: proxySharing,
-    createDataClient: () => dataClient as never,
-    createQueue: (tid, sub) => new ChatQueue(tid, sub),
+    createDataClient: (auth) => createScopedDataClient(auth.userSub) as never,
+    createQueue: (tid, sub) => {
+      const q = new ChatQueue(tid, sub);
+      const origAdd = q.add.bind(q);
+      q.add = async (...args: Parameters<typeof origAdd>) => {
+        if (failNextFollowUpError) {
+          const errText = failNextFollowUpError;
+          failNextFollowUpError = "";
+          throw new Error(errText);
+        }
+        return origAdd(...args);
+      };
+      return q;
+    },
     loadConversationFn: (client, tid, msgs) => loadConversation(client as never, tid, msgs),
     followRunFn: (client, tid, msgId, signal) => followRun(client as never, tid, msgId, signal),
     stopActiveRunFn: (tid, canStop) => stopActiveRun(tid, canStop),
@@ -625,6 +1028,7 @@ async function main() {
     if (url.pathname === "/__test/reset" && req.method === "POST") {
       const raw = await readBodyText(req);
       const body = raw ? (JSON.parse(raw) as Parameters<typeof resetState>[0]) : undefined;
+      resetArtReviewMemoryStoresForTesting();
       await resetState(body);
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
       return;
@@ -670,6 +1074,39 @@ async function main() {
       activeModelController?.close();
       activeModelController = null;
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (url.pathname === "/__test/drop-ws" && req.method === "POST") {
+      let dropped = 0;
+      for (const wsSrv of wsServers) {
+        for (const client of wsSrv.wss.clients) {
+          client.terminate();
+          dropped++;
+        }
+      }
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ ok: true, dropped }));
+      return;
+    }
+    if (url.pathname === "/__test/blackhole-ws" && req.method === "POST") {
+      const raw = await readBodyText(req);
+      const body = raw ? (JSON.parse(raw) as { enabled?: boolean }) : {};
+      blackholeWsOutgoing = Boolean(body.enabled);
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ ok: true, blackholeWsOutgoing }));
+      return;
+    }
+    if (url.pathname === "/__test/fail-next-followup" && req.method === "POST") {
+      const raw = await readBodyText(req);
+      const body = raw ? (JSON.parse(raw) as { errorText?: string }) : {};
+      failNextFollowUpError = String(
+        body.errorText ?? "Workshop connection interrupted. Please try sending again."
+      );
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ ok: true, errorText: failNextFollowUpError }));
       return;
     }
 
@@ -775,6 +1212,19 @@ async function main() {
     if (pathname === "/subscriptions" || pathname === "/graphql") {
       const targetWs = wsServers[rrWs++ % wsServers.length];
       targetWs.wss.handleUpgrade(req, socket, head, (client) => {
+        const origSend = client.send.bind(client);
+        client.send = ((data: unknown, ...rest: unknown[]) => {
+          if (blackholeWsOutgoing && typeof data === "string") {
+            if (data.includes('"type":"next"') || data.includes('"type":"complete"')) {
+              const maybeCb = rest.find((arg) => typeof arg === "function") as
+                | ((err?: Error) => void)
+                | undefined;
+              maybeCb?.();
+              return;
+            }
+          }
+          return (origSend as (...a: unknown[]) => unknown)(data, ...rest);
+        }) as typeof client.send;
         targetWs.wss.emit("connection", client, req);
       });
     } else {

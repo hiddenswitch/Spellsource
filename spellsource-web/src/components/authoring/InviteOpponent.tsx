@@ -1,3 +1,5 @@
+import { useAuthoringApolloClient } from "../../lib/apollo";
+import { executeSharePlayActionGql } from "../../lib/authoring-graphql-workspace";
 import {useEffect, useRef, useState} from "react";
 import {IoPlayCircleOutline} from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import {reportClientFailure} from "../../lib/workshop-client-error";
@@ -8,6 +10,7 @@ import studio from "./Studio.module.css";
 export default function InviteOpponent({lobbyId, projectId, receipt, start, pending, label}: {
   lobbyId: string; projectId: string; receipt: string; start: () => void; pending: boolean; label: string;
 }) {
+  const apolloClient = useAuthoringApolloClient();
   const [url, setUrl] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState("");
@@ -27,17 +30,18 @@ export default function InviteOpponent({lobbyId, projectId, receipt, start, pend
     const operation = receipt ? "invite_opponent" : loaded ? "opponent_ready" : "invitation_link";
     async function poll() {
       try {
-        const response = await fetch("/api/authoring/share-play", {
-          method: "POST", headers: {"Content-Type": "application/json"}, signal: controller.signal,
-          body: JSON.stringify({operation, projectId, lobbyId, resumeToken: receipt || undefined}),
-        });
+        const result = await executeSharePlayActionGql<{ token?: string; ready?: boolean }>(
+          apolloClient,
+          operation,
+          { projectId, lobbyId, resumeToken: receipt || undefined },
+          { signal: controller.signal }
+        );
         if (controller.signal.aborted) return;
-        if (response.status === 410) {
+        if (result.status === 410) {
           setExpired(true);
           return;
         }
-        if (!response.ok) throw Error("Invitation request failed (" + response.status + ")");
-        const result = await response.json();
+        if (result.status >= 400) throw Error("Invitation request failed (" + result.status + ")");
         if (controller.signal.aborted) return;
         if (operation === "invitation_link") {
           if (!result.token) throw Error("Missing opponent ticket");
@@ -69,7 +73,7 @@ export default function InviteOpponent({lobbyId, projectId, receipt, start, pend
     }
     void poll();
     return () => {controller.abort(); window.clearTimeout(timer);};
-  }, [lobbyId, projectId, receipt, loaded, waiting, retry, published]);
+  }, [apolloClient, lobbyId, projectId, receipt, loaded, waiting, retry, published]);
 
   if (published || (expired && receipt)) return null;
   if (expired) return <small>This invitation expired. Ask for a new link.</small>;

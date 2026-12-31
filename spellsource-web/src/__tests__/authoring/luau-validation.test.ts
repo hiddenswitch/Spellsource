@@ -143,29 +143,54 @@ jest.mock("../../server/authoring/request-auth", () => ({
   parseNextApiJsonBody: (request: {body: unknown}) => request.body,
 }));
 
-test("the authenticated editor preflight and commit route expose validation errors without a project mutation", async () => {
-  const {default: handler} = await import("../../pages/api/authoring/projects");
-  const request = async (body: unknown) => {
-    const response = {status: jest.fn().mockReturnThis(), json: jest.fn(), setHeader: jest.fn()};
-    await handler({method:"POST",body} as any,response as any);
-    return {code:response.status.mock.calls[0][0], ...response.json.mock.calls[0][0]};
+test("the authenticated editor preflight and commit GraphQL mutations expose validation errors without a project mutation", async () => {
+  const { createAuthoringAgentGraphQLSchema } = await import("../../server/authoring/graphql-subgraph");
+  const { graphql } = await import("graphql");
+  const schema = createAuthoringAgentGraphQLSchema();
+  const auth = { userSub: "owner", accessToken: "test", isGuest: false };
+
+  const runValidate = async (payload: Record<string, unknown>) => {
+    const res = await graphql({
+      schema,
+      source:
+        "mutation Validate($op: String!, $payloadJson: String!) { mutateAuthoringProjectAction(operation: $op, payloadJson: $payloadJson) }",
+      variableValues: { op: "validate_vfx", payloadJson: JSON.stringify(payload) },
+      contextValue: { auth },
+    });
+    expect(res.errors).toBeUndefined();
+    const parsed = JSON.parse(String(res.data?.mutateAuthoringProjectAction));
+    return { code: parsed.status, ...parsed };
   };
-  const preflight = await request({operation:"validate_vfx", hierarchyJson:hierarchy(program)});
+
+  const preflight = await runValidate({ hierarchyJson: hierarchy(program) });
   expect(preflight.code).toEqual(200);
   expect(preflight.validation.programs[0].coverage.missed).toEqual([3]);
   expect(JSON.parse(preflight.hierarchyJson).luauScript.bytecodeB64).not.toEqual("stale");
-  const status = await request({operation:"validate_vfx", statusVisualJson: JSON.stringify({
-    luauCompanion:{source:'canvas.pset("front", 0, 0, 255, 0, 0, 255)'},
-  })});
+  const status = await runValidate({
+    statusVisualJson: JSON.stringify({
+      luauCompanion: { source: 'canvas.pset("front", 0, 0, 255, 0, 0, 255)' },
+    }),
+  });
   expect(status.code).toEqual(200);
   expect(status.validation.programs[0].coverage.hits["1"]).toBe(2);
   const invalid = hierarchy("return { imapct = function() end }");
-  const errors = await request({operation:"validate_vfx", hierarchyJson:invalid});
-  expect(errors).toMatchObject({code:422,error:expect.stringMatching(/hook/i)});
-  const rejected = await request({operation:"commit_patch",projectId:"p",expectedBaseRevisionId:"r",patches:[
-    {op:"replace",path,value:invalid},
-  ]});
-  expect(rejected).toMatchObject({code:422,error:errors.error});
+  const errors = await runValidate({ hierarchyJson: invalid });
+  expect(errors).toMatchObject({ code: 422, error: expect.stringMatching(/hook/i) });
+
+  const commitRes = await graphql({
+    schema,
+    source:
+      "mutation Commit($input: CommitAuthoringProjectPatchInput!) { commitAuthoringProjectPatch(input: $input) { ok } }",
+    variableValues: {
+      input: {
+        projectId: "p",
+        expectedBaseRevisionId: "r",
+        patchesJson: JSON.stringify([{ op: "replace", path, value: invalid }]),
+      },
+    },
+    contextValue: { auth },
+  });
+  expect(commitRes.errors?.[0]?.message).toBe(errors.error);
 });
 
 test("the API probes battlefield points, silk travel and bounded concealment before saving", async () => {

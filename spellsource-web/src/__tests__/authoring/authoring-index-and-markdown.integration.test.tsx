@@ -1,6 +1,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MockedProvider } from "@apollo/client/testing/react";
+import { ApolloClient, HttpLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 
 const mockPush = jest.fn<Promise<boolean>, [string]>();
 const mockUseRouter = jest.fn();
@@ -42,9 +43,16 @@ function mount(element: React.ReactElement) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root: Root = createRoot(container);
+  const client = new ApolloClient({
+    link: new HttpLink({
+      uri: "/graphql",
+      fetch: (uri, options) => global.fetch(uri, options),
+    }),
+    cache: new InMemoryCache(),
+  });
   const render = (page: React.ReactElement) => {
     act(() => {
-      root.render(<MockedProvider>{page}</MockedProvider>);
+      root.render(<ApolloProvider client={client}>{page}</ApolloProvider>);
     });
   };
   render(element);
@@ -58,6 +66,43 @@ function mount(element: React.ReactElement) {
   };
 }
 
+function createJsonResponse(body: unknown, ok = true, status = ok ? 200 : 500): Response {
+  const raw = JSON.stringify(body);
+  return {
+    ok,
+    status,
+    headers: { get: () => "application/json" },
+    text: async () => raw,
+    json: async () => body,
+  } as unknown as Response;
+}
+
+function createCreateProjectGqlResponse(projectId: string): Response {
+  return createJsonResponse({
+    data: {
+      createAuthoringProject: {
+        __typename: "AuthoringProject",
+        id: projectId,
+        ownerSub: "11111111-1111-1111-1111-111111111111",
+        title: "Test Project",
+        scope: "SINGLE_CARD",
+        isShared: false,
+        sharedCardKey: null,
+        defaultStyleSheetArtHash: null,
+        defaultPaletteHexes: [],
+        headRevisionId: "rev-1",
+        headRevision: null,
+        revisions: [],
+        chatThread: null,
+        threads: [],
+        snapshots: [],
+        createdAt: "2026-12-31T00:00:00Z",
+        updatedAt: "2026-12-31T00:00:00Z",
+      },
+    },
+  });
+}
+
 function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(
     HTMLTextAreaElement.prototype,
@@ -67,14 +112,6 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
     setter?.call(textarea, value);
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
-}
-
-function createJsonResponse(body: unknown, ok = true, status = ok ? 200 : 500): Response {
-  return {
-    ok,
-    status,
-    json: async () => body,
-  } as unknown as Response;
 }
 
 describe("ConversationMarkdown UI & renderConversationText", () => {
@@ -462,8 +499,8 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
           })
         );
       }
-      if (url === "/api/authoring/projects") {
-        return Promise.resolve(createJsonResponse({ project: { id: "proj-42" } }));
+      if (url === "/graphql") {
+        return Promise.resolve(createCreateProjectGqlResponse("proj-42"));
       }
       return Promise.reject(new Error(`Unexpected fetch: ${url}`));
     });
@@ -524,17 +561,15 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
         "/api/authoring/uploads?filename=spark.png",
         expect.objectContaining({ method: "POST" })
       );
-      expect(global.fetch).toHaveBeenCalledWith(
-        "/api/authoring/projects",
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({
-            operation: "create_project",
-            title: "A".repeat(80),
-            scope: "SINGLE_CARD",
-          }),
-        })
-      );
+      const gqlCall = (global.fetch as jest.Mock).mock.calls.find(([u]) => u === "/graphql")!;
+      expect(gqlCall).toBeDefined();
+      expect(JSON.parse(String(gqlCall[1].body))).toMatchObject({
+        operationName: "CreateAuthoringProject",
+        variables: {
+          title: "A".repeat(80),
+          scope: "SINGLE_CARD",
+        },
+      });
 
       expect(sessionStorage.getItem("authoring-first-message:proj-42")).toBe(longPrompt);
       expect(
@@ -572,23 +607,21 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
       rerender(<AuthoringHubPage />);
 
       (global.fetch as jest.Mock).mockResolvedValueOnce(
-        createJsonResponse({ project: { id: "proj-ref" } })
+        createCreateProjectGqlResponse("proj-ref")
       );
 
       await act(async () => {
         form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
 
-      expect(global.fetch).toHaveBeenCalledWith(
-        "/api/authoring/projects",
-        expect.objectContaining({
-          body: JSON.stringify({
-            operation: "create_project",
-            title: "Ref Card",
-            scope: "SINGLE_CARD",
-          }),
-        })
-      );
+      const refGqlCall = (global.fetch as jest.Mock).mock.calls.find(([u]) => u === "/graphql")!;
+      expect(JSON.parse(String(refGqlCall[1].body))).toMatchObject({
+        operationName: "CreateAuthoringProject",
+        variables: {
+          title: "Ref Card",
+          scope: "SINGLE_CARD",
+        },
+      });
       expect(sessionStorage.getItem("authoring-first-message:proj-ref:images")).toBeNull();
       expect(mockPush).toHaveBeenCalledWith("/authoring/proj-ref");
     } finally {
@@ -603,9 +636,11 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
       const form = container.querySelector("form")!;
       setTextareaValue(textarea, "Build a frost mage");
 
-      // 1) Non-OK HTTP response with internal details -> sanitized alert
+      // 1) GraphQL error with internal details -> sanitized alert
       (global.fetch as jest.Mock).mockResolvedValueOnce(
-        createJsonResponse({ error: "Internal Server Error at db.svc.cluster.local" }, false, 500)
+        createJsonResponse({
+          errors: [{ message: "Internal Server Error at db.svc.cluster.local" }],
+        })
       );
       await act(async () => {
         form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -615,8 +650,10 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
       expect(alert1.textContent).not.toContain("svc.cluster.local");
       expect(mockPush).not.toHaveBeenCalled();
 
-      // 2) Non-OK HTTP response with missing error field -> default "Failed to create project"
-      (global.fetch as jest.Mock).mockResolvedValueOnce(createJsonResponse({}, false, 400));
+      // 2) Null project payload -> default "Failed to create project"
+      (global.fetch as jest.Mock).mockResolvedValueOnce(
+        createJsonResponse({ data: { createAuthoringProject: null } })
+      );
       await act(async () => {
         form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
@@ -625,9 +662,11 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
       );
 
       // 3) Thrown network TypeError -> actionFailure fallback
-      (global.fetch as jest.Mock).mockImplementation((url: string) => {
-        if (url === "/api/authoring/client-error") {
-          return Promise.resolve(createJsonResponse({ ok: true }));
+      (global.fetch as jest.Mock).mockImplementation((_url: string, init?: RequestInit) => {
+        if (String(init?.body ?? "").includes("ReportAuthoringClientError")) {
+          return Promise.resolve(
+            createJsonResponse({ data: { reportAuthoringClientError: true } })
+          );
         }
         return Promise.reject(new TypeError("Failed to fetch"));
       });
@@ -720,24 +759,22 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
         form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
       expect(
-        (global.fetch as jest.Mock).mock.calls.filter(([u]) => u === "/api/authoring/projects")
+        (global.fetch as jest.Mock).mock.calls.filter(([u]) => u === "/graphql")
       ).toHaveLength(1);
 
       await act(async () => {
-        resolveProject(createJsonResponse({ project: { id: "proj-doc" } }));
+        resolveProject(createCreateProjectGqlResponse("proj-doc"));
         await Promise.resolve();
       });
 
-      expect(global.fetch).toHaveBeenCalledWith(
-        "/api/authoring/projects",
-        expect.objectContaining({
-          body: JSON.stringify({
-            operation: "create_project",
-            title: "card-spec.txt",
-            scope: "SINGLE_CARD",
-          }),
-        })
-      );
+      const docGqlCall = (global.fetch as jest.Mock).mock.calls.find(([u]) => u === "/graphql")!;
+      expect(JSON.parse(String(docGqlCall[1].body))).toMatchObject({
+        operationName: "CreateAuthoringProject",
+        variables: {
+          title: "card-spec.txt",
+          scope: "SINGLE_CARD",
+        },
+      });
       expect(mockPush).toHaveBeenCalledWith("/authoring/proj-doc");
     } finally {
       unmount();

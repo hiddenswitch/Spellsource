@@ -1,4 +1,9 @@
 import React, {useEffect, useRef, useState} from "react";
+import {
+  AuthoringArtifactHistoryDocument,
+  AuthoringArtifactPreviewDocument,
+} from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import type {WorkshopArtifact} from "../../lib/authoring-artifacts";
 
 // Legacy messages may have only a layered document path or inline tool media.
@@ -8,6 +13,9 @@ export function ArtworkFallback({projectId, filePath, cardKey, item, children}: 
   projectId?: string; filePath?: string; cardKey?: string; item?: WorkshopArtifact;
   children: (url?: string) => React.ReactNode;
 }) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const anchor = useRef<HTMLSpanElement>(null);
   const [url,setUrl] = useState<string>();
   useEffect(() => {
@@ -17,23 +25,44 @@ export function ArtworkFallback({projectId, filePath, cardKey, item, children}: 
     setUrl(undefined);
     async function resolve() {
       if (filePath || cardKey) {
-        const q = new URLSearchParams({projectId:projectId!, kind:"Artwork"});
-        if (filePath) q.set("filePath",filePath);
-        if (cardKey) q.set("cardKey",cardKey);
-        const response = await fetch("/api/authoring/artifact-history?" + q, {signal});
-        if (response.ok) {
-          const history = await response.json();
-          const preview = history.versions?.find((v:{thumbnailUrl?:string})=>v.thumbnailUrl)?.thumbnailUrl;
-          if (preview && !signal.aborted) { setUrl(preview); return; }
+        const historyRes = await apolloClientRef.current
+          .query({
+            query: AuthoringArtifactHistoryDocument,
+            variables: {
+              projectId: projectId!,
+              kind: "Artwork",
+              filePath: filePath ?? null,
+              cardKey: cardKey ?? null,
+            },
+            fetchPolicy: "network-only",
+            context: { fetchOptions: { signal } },
+          })
+          .catch(() => null);
+        const preview = historyRes?.data?.authoringArtifactHistory?.find(
+          (v) => v.thumbnailUrl
+        )?.thumbnailUrl;
+        if (preview && !signal.aborted) {
+          setUrl(preview);
+          return;
         }
       }
       if (!item || signal.aborted) return;
-      const response = await fetch("/api/authoring/artifact-preview", {
-        method:"POST", signal, headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({projectId,messageId:item.messageId,toolCallId:item.toolCallId,artifactId:item.id})
-      });
-      if (!response.ok) return;
-      const data = await response.json();
+      const previewRes = await apolloClientRef.current
+        .query({
+          query: AuthoringArtifactPreviewDocument,
+          variables: {
+            projectId,
+            messageId: item.messageId,
+            toolCallId: item.toolCallId,
+            artifactId: item.id,
+          },
+          fetchPolicy: "network-only",
+          context: { fetchOptions: { signal } },
+        })
+        .catch(() => null);
+      const rawJson = previewRes?.data?.authoringArtifactPreview?.json;
+      if (!rawJson || signal.aborted) return;
+      const data = JSON.parse(rawJson) as { url?: unknown };
       if (!signal.aborted && typeof data.url === "string" && /^(?:\/(?:art\/|api\/authoring\/uploads\?)|data:image\/(?:png|webp);base64,)/.test(data.url))
         setUrl(data.url);
     }

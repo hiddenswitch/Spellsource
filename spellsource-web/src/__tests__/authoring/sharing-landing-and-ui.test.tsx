@@ -71,10 +71,15 @@ jest.mock("next-auth/react", () => ({
   signIn: jest.fn(async () => ({ ok: true })),
 }));
 
+const mockSharingApolloClient = {
+  query: jest.fn(async () => ({ data: {} })),
+  mutate: jest.fn(async () => ({ data: {} })),
+};
 jest.mock("@apollo/client/react", () => ({
-  useApolloClient: () => ({
-    mutate: jest.fn(async () => ({ data: {} })),
-  }),
+  useApolloClient: () => mockSharingApolloClient,
+  useQuery: () => ({ data: undefined, loading: false, error: undefined, refetch: jest.fn() }),
+  useMutation: () => [jest.fn(async () => ({ data: {} })), { loading: false }],
+  useSubscription: () => ({ data: undefined, loading: false, error: undefined }),
 }));
 
 function renderHtml(element: React.ReactElement): string {

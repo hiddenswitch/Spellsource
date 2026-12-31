@@ -36,6 +36,7 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
   const serverCleanup = useServer(
     {
       schema,
+      keepAlive: 15_000,
       onConnect: async (ctx) => {
         const token = subscriptionToken(ctx.connectionParams, ctx.extra.request.url);
         if (token) {

@@ -171,6 +171,12 @@ export function lintSpellsourceWeb(webRoot) {
     "src/pages/api/art/[...name].ts",
     "src/pages/api/art/generated/[hash].ts",
     "src/pages/api/art/uploaded/[userId]/[uuid].ts",
+    // Protocol-required authoring streams: binary media (<img src> / PNG / .aseprite),
+    // vendored @hiddenswitch/besprited-mcp/browser polling, and GET-only Besprited WS upgrade bootstrap.
+    "src/pages/api/authoring/uploads.ts",
+    "src/pages/api/authoring/card-image.ts",
+    "src/pages/api/authoring/layered-art.ts",
+    "src/pages/api/authoring/besprited.ts",
     "src/pages/api/authoring/besprited-widget.ts",
   ]);
   const LEGACY_REST_API_ALLOWLIST = new Set([
@@ -178,25 +184,6 @@ export function lintSpellsourceWeb(webRoot) {
     "src/pages/api/art/publish.ts",
     "src/pages/api/art/upload.ts",
     "src/pages/api/auth/profile.ts",
-    "src/pages/api/authoring/art-review.ts",
-    "src/pages/api/authoring/art.ts",
-    "src/pages/api/authoring/artifact-history.ts",
-    "src/pages/api/authoring/artifact-preview.ts",
-    "src/pages/api/authoring/artifacts.ts",
-    "src/pages/api/authoring/besprited.ts",
-    "src/pages/api/authoring/bulk-recode.ts",
-    "src/pages/api/authoring/card-image.ts",
-    "src/pages/api/authoring/chat-stream.ts",
-    "src/pages/api/authoring/chat.ts",
-    "src/pages/api/authoring/client-error.ts",
-    "src/pages/api/authoring/layered-art.ts",
-    "src/pages/api/authoring/pending-changes.ts",
-    "src/pages/api/authoring/projects.ts",
-    "src/pages/api/authoring/rogue-run.ts",
-    "src/pages/api/authoring/sandbox-test.ts",
-    "src/pages/api/authoring/search.ts",
-    "src/pages/api/authoring/share-play.ts",
-    "src/pages/api/authoring/uploads.ts",
     "src/pages/api/public-config.ts",
     "src/pages/api/try/card-image.ts",
     "src/pages/api/try/deck-cards.ts",
@@ -218,6 +205,50 @@ export function lintSpellsourceWeb(webRoot) {
       errors.push(
         `${legacy}: listed in LEGACY_REST_API_ALLOWLIST but already deleted — remove it from the allowlist to tighten the GraphQL-only ratchet.`
       );
+    }
+  }
+
+  // 7b. Zero Authoring JSON REST Client/Handler Invariant:
+  //     No client code under src/components/**, src/pages/** (non-API), or src/lib/** may reference
+  //     any /api/authoring/* endpoint other than the 5 protocol-required binary/WS endpoints,
+  //     and besprited-widget.ts must never re-introduce a POST JSON mutation handler.
+  const bespritedWidgetFile = path.join(webRoot, "src", "pages", "api", "authoring", "besprited-widget.ts");
+  if (fs.existsSync(bespritedWidgetFile)) {
+    const bwSrc = fs.readFileSync(bespritedWidgetFile, "utf8");
+    if (/req\.method\s*===\s*["']POST["']/.test(bwSrc)) {
+      errors.push(
+        "src/pages/api/authoring/besprited-widget.ts: POST mutations are forbidden; use SaveAuthoringBespritedWidget GraphQL mutation instead."
+      );
+    }
+  }
+  const AUTHORING_API_REF_RE = /\/api\/authoring\/([a-z0-9_-]+)/gi;
+  const ALLOWED_AUTHORING_PROTOCOL_PATHS = new Set([
+    "uploads",
+    "card-image",
+    "layered-art",
+    "besprited",
+    "besprited-widget",
+    "besprited-ws",
+  ]);
+  for (const file of walkFiles(srcDir)) {
+    const rel = path.relative(webRoot, file).replace(/\\/g, "/");
+    if (
+      rel.includes("__tests__") ||
+      rel.endsWith(".test.ts") ||
+      rel.endsWith(".test.tsx") ||
+      rel.startsWith("src/pages/api/") ||
+      rel.startsWith("src/server/")
+    ) {
+      continue;
+    }
+    const text = fs.readFileSync(file, "utf8");
+    for (const match of text.matchAll(AUTHORING_API_REF_RE)) {
+      const slug = match[1];
+      if (!ALLOWED_AUTHORING_PROTOCOL_PATHS.has(slug)) {
+        errors.push(
+          `${rel}: forbidden REST reference '/api/authoring/${slug}'; all authoring JSON operations must use generated GraphQL documents.`
+        );
+      }
     }
   }
 

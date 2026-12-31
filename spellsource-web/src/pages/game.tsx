@@ -1,3 +1,8 @@
+import { useApolloClient } from "@apollo/client/react";
+import {
+  ensureBrowserKeycloakGuestToken,
+  executeSharePlayActionGql,
+} from "../lib/authoring-graphql-workspace";
 import type { DeckOption } from "../lib/opponent-decks";
 import { useEffect, useRef, useState } from "react";
 import { signIn, useSession } from "next-auth/react";
@@ -7,6 +12,7 @@ import SpellsourceWebGLCanvas, { BattlefieldAuthoring } from "../components/webg
 
 type Seat = { playerKey: string; playerSecret: string; serverGameId?: string; gameId?: string };
 function WorkshopOpponent({ token }: { token: string }) {
+  const apolloClient = useApolloClient();
   const [connection, setConnection] = useState<{ seat: Seat; auth: string; trace?: string; attempt: number }>();
   const [height, setHeight] = useState(window.innerHeight);
   const [busy, setBusy] = useState(false);
@@ -26,30 +32,56 @@ function WorkshopOpponent({ token }: { token: string }) {
     setError("");
     try {
       const resumeToken = sessionStorage.getItem(storageKey);
-      const response = await fetch("/api/authoring/share-play", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          resumeToken
-            ? { operation: "resume_match", opponent: true, resumeToken }
-            : { operation: "join_opponent", token, inspect, deckId: deckId || undefined }
-        ),
+      type OpponentJoinResult = {
+        choices?: DeckOption[];
+        mode?: string;
+        resumeToken?: string;
+        match?: Seat;
+        session?: Seat;
+        webglAccessToken?: string;
+      };
+      const operation = resumeToken ? "resume_match" : "join_opponent";
+      const payload = resumeToken
+        ? { opponent: true, resumeToken }
+        : { token, inspect, deckId: deckId || undefined };
+      let accessToken = await ensureBrowserKeycloakGuestToken({
+        allowCreate: !resumeToken && !inspect,
+        decks: true,
       });
+      let result = await executeSharePlayActionGql<OpponentJoinResult>(
+        apolloClient,
+        operation,
+        payload,
+        { accessToken }
+      );
+      if (!resumeToken && inspect && result.status === 401 && !accessToken) {
+        accessToken = await ensureBrowserKeycloakGuestToken({
+          allowCreate: true,
+          decks: true,
+        });
+        if (accessToken) {
+          result = await executeSharePlayActionGql<OpponentJoinResult>(
+            apolloClient,
+            operation,
+            payload,
+            { accessToken }
+          );
+        }
+      }
       if (!alive.current) return;
-      if (!response.ok) {
+      if (result.status >= 400) {
         setWaiting(false);
-        if (resumeToken && [403, 410].includes(response.status)) sessionStorage.removeItem(storageKey);
+        if (resumeToken && [403, 410].includes(result.status)) sessionStorage.removeItem(storageKey);
         setError(
-          response.status === 410
+          result.status === 410
             ? "This invitation or match has ended. Ask the host for another link."
-            : response.status === 409
+            : result.status === 409
               ? "This seat or deck is unavailable. Check your current match or ask the host for a new link."
               : "Could not join. Check that the match is open and the invitation belongs to you."
         );
         return;
       }
-      const result = await response.json();
-      if (response.status === 202) {
+      if (result.status === 202) {
         setWaiting(true);
         retry.current = window.setTimeout(() => void join(false), 2000);
         return;
@@ -61,11 +93,16 @@ function WorkshopOpponent({ token }: { token: string }) {
         return;
       }
       setWaiting(false);
-      sessionStorage.setItem(storageKey, result.resumeToken);
+      if (result.resumeToken) {
+        sessionStorage.setItem(storageKey, result.resumeToken);
+      }
+      const nextSeat = result.match ?? result.session;
+      if (!nextSeat || !result.webglAccessToken) {
+        throw new Error("Missing opponent match seat");
+      }
       setConnection((previous) => ({
-        seat: result.match ?? result.session,
-        auth: result.webglAccessToken,
-        trace: response.headers.get("traceparent") ?? undefined,
+        seat: nextSeat,
+        auth: result.webglAccessToken!,
         attempt: (previous?.attempt ?? 0) + 1,
       }));
     } catch (cause) {

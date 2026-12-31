@@ -1,8 +1,11 @@
-import { useApolloClient } from "@apollo/client/react";
 import {
+  AuthoringArtifactHistoryDocument,
   AuthoringFollowUpsDocument,
   EnqueueAuthoringFollowUpDocument,
+  SaveAuthoringBespritedWidgetDocument,
+  UploadAuthoringArtDocument,
 } from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import {actionFailure, reportClientFailure} from "../../lib/workshop-client-error";
 import {ArtworkFallback} from "./ArtworkFallback";
 import {humanizeArtifactTitle} from "../../lib/authoring-artifact-title";
@@ -47,7 +50,7 @@ import {
   activeResponseStorage,
 } from "../../lib/authoring-chat-connection";
 import ArtifactHistoryList from "./ArtifactHistoryList";
-import type { ArtifactVersionRecord } from "../../pages/api/authoring/artifact-history";
+import type { ArtifactVersionRecord } from "../../server/authoring/artifacts-service";
 import artworkStyles from "./ArtworkReply.module.css";
 import { connectEditorOperations } from "./besprited-session";
 import MatchReply from "./MatchReply";
@@ -182,6 +185,7 @@ export function BespritedFrame({
   title?: string;
   onClose?: () => void;
 }) {
+  const apolloClient = useAuthoringApolloClient();
   const sectionRef = useRef<HTMLElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const connection = useRef<BespritedIframeConnection | null>(null);
@@ -229,17 +233,17 @@ export function BespritedFrame({
       if (reference.texture) {
         body = await (await fetch(saved.png)).blob();
       } else {
-        const upload = await fetch("/api/authoring/art", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const upload = await apolloClient.mutate({
+          mutation: UploadAuthoringArtDocument,
+          variables: {
             projectId: project,
             cardKey: card,
             pngBase64: saved.png,
-          }),
+          },
         });
-        if (!upload.ok) throw new Error("Could not upload the sprite");
-        query.set("hash", (await upload.json()).sha256);
+        const sha256 = upload.data?.uploadAuthoringArt?.sha256;
+        if (!sha256) throw new Error("Could not upload the sprite");
+        query.set("hash", sha256);
       }
       const response = await fetch(endpoint(reference, saved.copy) + "&" + query, {
         method: "POST",
@@ -742,7 +746,7 @@ export function BespritedWorkspaceProvider({
   onSendUserMessage?: (text: string) => void | Promise<void>;
   children: React.ReactNode;
 }) {
-  const apolloClient = useApolloClient();
+  const apolloClient = useAuthoringApolloClient();
   const apolloClientRef = useRef(apolloClient);
   apolloClientRef.current = apolloClient;
   const [slots, setSlots] = useState<RegisteredSlot[]>([]);
@@ -854,16 +858,20 @@ export function BespritedWorkspaceProvider({
       if (handlingSaveRef.current) return;
       handlingSaveRef.current = true;
       try {
-        const res = await fetch("/api/authoring/besprited-widget", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session: grant.widgetSessionId,
-            action: "user_save",
-            revision,
-          }),
-        });
-        const json = await res.json().catch(() => ({}));
+        const res = await apolloClientRef.current
+          .mutate({
+            mutation: SaveAuthoringBespritedWidgetDocument,
+            variables: {
+              session: grant.widgetSessionId,
+              action: "user_save",
+              revision: revision ?? null,
+            },
+          })
+          .catch(() => null);
+        const rawJson = res?.data?.saveAuthoringBespritedWidget?.resultJson;
+        const json = rawJson
+          ? (JSON.parse(rawJson) as { artifactTitle?: string; filePath?: string })
+          : {};
         const title =
           (typeof json?.artifactTitle === "string" && json.artifactTitle) ||
           grant.cardKey ||
@@ -1538,6 +1546,9 @@ function WorkspacePortalContent({
   onSave: () => void;
   onCancel: () => void;
 }) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const [showHistory, setShowHistory] = useState(false);
   const [selectedHistoryVersion, setSelectedHistoryVersion] =
     useState<ArtifactVersionRecord | null>(null);
@@ -1551,24 +1562,27 @@ function WorkspacePortalContent({
   // Supplement inline turn frames with saved artifact-history checkpoints when inline frames < 2
   useEffect(() => {
     if (replayFrames.length >= 2 || !projectId || (!effectiveCardKey && !effectiveFilePath)) {
-      setHistoryReplayFrames([]);
+      setHistoryReplayFrames((prev) => (prev.length === 0 ? prev : []));
       return;
     }
     let cancelled = false;
     (async () => {
       try {
-        const q = new URLSearchParams({ projectId, kind: "Artwork" });
-        if (effectiveCardKey) q.set("cardKey", effectiveCardKey);
-        if (effectiveFilePath) q.set("filePath", effectiveFilePath);
-        const res = await fetch(`/api/authoring/artifact-history?${q.toString()}`, {
-          cache: "no-store",
+        const res = await apolloClientRef.current.query({
+          query: AuthoringArtifactHistoryDocument,
+          variables: {
+            projectId,
+            kind: "Artwork",
+            cardKey: effectiveCardKey ?? null,
+            filePath: effectiveFilePath ?? null,
+          },
+          fetchPolicy: "network-only",
         });
-        if (!res.ok) return;
-        const json = await res.json();
-        if (cancelled || !Array.isArray(json?.versions)) return;
-        const chronological = [...json.versions]
+        const versions = res.data?.authoringArtifactHistory;
+        if (cancelled || !Array.isArray(versions)) return;
+        const chronological = [...versions]
           .reverse()
-          .map((v: { thumbnailUrl?: string }) => v.thumbnailUrl)
+          .map((v) => v.thumbnailUrl)
           .filter((u): u is string => typeof u === "string" && u.length > 0);
         const deduped: string[] = [];
         for (const u of chronological) {
@@ -2253,6 +2267,9 @@ export function BespritedSharedWidget({
   artifactTitle?: string;
   standalone?: boolean;
 }) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const frame = useRef<HTMLIFrameElement>(null);
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [grant, setGrant] = useState<ResolvedSharedGrant | null>(null);
@@ -2311,18 +2328,20 @@ export function BespritedSharedWidget({
             if (!active) return;
             if (evt.trigger === "editor" && !standalone) {
               setChrome("minimal");
-              void fetch("/api/authoring/besprited-widget", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  session: grant.widgetSessionId,
-                  action: "user_save",
-                  revision: evt.revision,
-                }),
-              }).then(() => {
-                window.dispatchEvent(new Event("spellsource-artifacts-updated"));
-                window.dispatchEvent(new Event("spellsource-pending-changes-updated"));
-              });
+              void apolloClientRef.current
+                .mutate({
+                  mutation: SaveAuthoringBespritedWidgetDocument,
+                  variables: {
+                    session: grant.widgetSessionId,
+                    action: "user_save",
+                    revision: evt.revision ?? null,
+                  },
+                })
+                .then(() => {
+                  window.dispatchEvent(new Event("spellsource-artifacts-updated"));
+                  window.dispatchEvent(new Event("spellsource-pending-changes-updated"));
+                })
+                .catch(() => undefined);
             }
           },
         }
@@ -2400,14 +2419,13 @@ export function BespritedSharedWidget({
         setChrome("minimal");
       }
       if (grant) {
-        await fetch("/api/authoring/besprited-widget", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        await apolloClientRef.current.mutate({
+          mutation: SaveAuthoringBespritedWidgetDocument,
+          variables: {
             session: grant.widgetSessionId,
             action: "user_save",
-            revision: evt?.revision,
-          }),
+            revision: evt?.revision ?? null,
+          },
         });
         window.dispatchEvent(new Event("spellsource-artifacts-updated"));
         window.dispatchEvent(new Event("spellsource-pending-changes-updated"));

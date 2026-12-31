@@ -58,12 +58,24 @@ test.each([
   }}])).rejects.toThrow(/actorEvents/);
 });
 
-test("one-shot Shuriken and hand-painted sheets survive API preflight, copy and manifest validation", async () => {
-  const {default:handler} = await import("../../pages/api/authoring/projects");
-  const response = {status:jest.fn().mockReturnThis(),json:jest.fn(),setHeader:jest.fn()};
-  await handler({method:"POST",body:{operation:"validate_vfx",cardKey:"guard",hierarchyJson:JSON.stringify(bundle)}} as Parameters<typeof handler>[0],response as unknown as Parameters<typeof handler>[1]);
-  expect(response.status).toHaveBeenCalledWith(200);
-  const {actorEventValidation,hierarchyJson} = response.json.mock.calls[0][0];
+test("one-shot Shuriken and hand-painted sheets survive GraphQL preflight, copy and manifest validation", async () => {
+  const { createAuthoringAgentGraphQLSchema } = await import("../../server/authoring/graphql-subgraph");
+  const { graphql } = await import("graphql");
+  const schema = createAuthoringAgentGraphQLSchema();
+  const gqlRes = await graphql({
+    schema,
+    source:
+      "mutation Validate($op: String!, $payloadJson: String!) { mutateAuthoringProjectAction(operation: $op, payloadJson: $payloadJson) }",
+    variableValues: {
+      op: "validate_vfx",
+      payloadJson: JSON.stringify({ cardKey: "guard", hierarchyJson: JSON.stringify(bundle) }),
+    },
+    contextValue: { auth: { userSub: "owner", accessToken: "test", isGuest: false } },
+  });
+  expect(gqlRes.errors).toBeUndefined();
+  const parsed = JSON.parse(String(gqlRes.data?.mutateAuthoringProjectAction));
+  expect(parsed.status).toBe(200);
+  const { actorEventValidation, hierarchyJson } = parsed;
   expect(actorEventValidation.death.programs[1].coverage.covered).toBeGreaterThan(0);
   const sheet = JSON.parse(hierarchyJson).actorEvents.death.hierarchy.inlineTextures[0];
   const script = {...hierarchy.luauScript,proceduralSprites:[]};

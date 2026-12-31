@@ -1,3 +1,5 @@
+import { useAuthoringApolloClient } from "../../lib/apollo";
+import { executeProjectActionGql } from "../../lib/authoring-graphql-workspace";
 import { summarizeLuauValidation, type LuauValidation } from "../../lib/luau-validation";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CEL_FPS, MOTION_FPS } from "../../lib/vfx-time";
@@ -972,6 +974,7 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
   spellCardId,
   onScrubInWebGL,
 }) => {
+  const apolloClient = useAuthoringApolloClient();
   const initialDoc = useMemo<AuthoredParticleHierarchyDocument>(() => {
     const check = validateParticleHierarchyJson(value);
     if (check.valid && check.parsed) {
@@ -1251,18 +1254,19 @@ export const ParticleTimelineEditor: React.FC<ParticleTimelineEditorProps> = ({
     if (checked?.hierarchyJson) return checked.hierarchyJson;
     setChecking(true);
     try {
-      const response = await fetch("/api/authoring/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operation: "validate_vfx", hierarchyJson: rawJsonDraft, cardKey: spellCardId }),
+      const result = await executeProjectActionGql<{
+        validation?: LuauValidation;
+        hierarchyJson?: string;
+      }>(apolloClient, "validate_vfx", {
+        hierarchyJson: rawJsonDraft,
+        cardKey: spellCardId,
       });
-      const result = await response.json();
       if (draft.current.json !== rawJsonDraft || draft.current.spellCardId !== spellCardId) return;
-      if (!response.ok || !result.validation || !result.hierarchyJson) {
+      if (result.status >= 400 || !result.validation || !result.hierarchyJson) {
         throw new Error(result.error || "Luau validation failed.");
       }
       setPreflight({ draft: rawJsonDraft, spellCardId, hierarchyJson: result.hierarchyJson, validation: result.validation });
-      return result.hierarchyJson as string;
+      return result.hierarchyJson;
     } catch (error) {
       setPreflight({ draft: rawJsonDraft, spellCardId, error: error instanceof Error ? error.message : "Could not validate Luau." });
     } finally {

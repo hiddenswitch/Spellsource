@@ -561,6 +561,12 @@ h6:before { content: "######";  margin-right: 9px; }*/
   background: linear-gradient(100deg, rgba(255, 193, 143, 0.38), rgba(255, 248, 242, 0.94) 54%, rgba(195, 234, 240, 0.52));
 }
 
+@media screen and (max-width: 850px), (pointer: coarse) {
+  .navbarFooter {
+    display: none !important;
+  }
+}
+
 /**
  * Code and syntax highlighting
  */

@@ -41,20 +41,13 @@ jest.mock("../../server/authoring/project-art", () => ({
   resolveProjectArt: (...args: unknown[]) => mockResolveProjectArt(...args),
 }));
 
-import pendingChangesHandler from "../../pages/api/authoring/pending-changes";
+import {
+  executePublishAuthoringPendingChanges,
+  getAuthoringPendingChangesState,
+} from "../../server/authoring/pending-changes-service";
+import type { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
 
-function makeRes() {
-  const res: Record<string, unknown> = { statusCode: 200, body: undefined };
-  res.status = jest.fn((code: number) => {
-    res.statusCode = code;
-    return res;
-  });
-  res.json = jest.fn((payload: unknown) => {
-    res.body = payload;
-    return res;
-  });
-  return res as unknown as NextApiResponse & { statusCode: number; body: Record<string, unknown> };
-}
+const TEST_AUTH = { userSub: "user-1", accessToken: "tok", isGuest: false };
 
 describe("pending-changes publish_all & flexible card art", () => {
   beforeEach(() => {
@@ -126,20 +119,12 @@ describe("pending-changes publish_all & flexible card art", () => {
       listChatThreads: jest.fn().mockResolvedValue([]),
       getThreadMessages: jest.fn().mockResolvedValue([]),
     };
-    mockRequireContext.mockResolvedValue({
-      auth: { userSub: "user-1", accessToken: "tok" },
-      gqlClient,
+    const state = await getAuthoringPendingChangesState({
+      auth: TEST_AUTH,
+      projectId: "proj-1",
+      gqlClient: gqlClient as unknown as AuthoringGraphQLDataClient,
     });
-
-    const req = {
-      method: "GET",
-      query: { projectId: "proj-1" },
-    } as unknown as NextApiRequest;
-    const res = makeRes();
-
-    await pendingChangesHandler(req, res);
-    expect(res.statusCode).toBe(200);
-    expect(res.body.items).toEqual([]);
+    expect(state.items).toEqual([]);
   });
 
   test("publish_all publishes latest head revision without pinning a stale revisionId", async () => {
@@ -200,21 +185,14 @@ describe("pending-changes publish_all & flexible card art", () => {
         };
       }),
     };
-    mockRequireContext.mockResolvedValue({
-      auth: { userSub: "user-1", accessToken: "tok" },
-      gqlClient,
+    const out = await executePublishAuthoringPendingChanges({
+      auth: TEST_AUTH,
+      projectId: "proj-2",
+      action: "publish_all",
+      gqlClient: gqlClient as unknown as AuthoringGraphQLDataClient,
     });
-
-    const req = {
-      method: "POST",
-      body: { projectId: "proj-2", action: "publish_all" },
-    } as unknown as NextApiRequest;
-    const res = makeRes();
-
-    await pendingChangesHandler(req, res);
-    expect(res.statusCode).toBe(200);
-    expect(res.body.publishedCardKeys).toEqual(["spell_spark"]);
-    expect(res.body.items).toEqual([]);
+    expect(out.publishedCardKeys).toEqual(["spell_spark"]);
+    expect(out.state.items).toEqual([]);
   });
 
   test("publishing an actor-only proposal respects the reviewed JSON, revision, and concurrent effect edits", async () => {
@@ -237,25 +215,33 @@ describe("pending-changes publish_all & flexible card art", () => {
         partsJson:[{type:"tool-result", toolName:"build_spell_vfx", toolCallId:"apply",output}]}]),
       commitProjectPatch:jest.fn(),
     };
-    mockRequireContext.mockResolvedValue({auth:{userSub:"user-1",accessToken:"tok"},gqlClient});
-    const query = {projectId:"p",threadId:"t"};
     const get = async () => {
-      const res = makeRes();
-      await pendingChangesHandler({method:"GET",query} as unknown as NextApiRequest,res);
-      expect(res.statusCode).toBe(200);
-      return (res.body.items as Array<{category:string}>).filter(i => i.category === "effect");
+      const state = await getAuthoringPendingChangesState({
+        auth: TEST_AUTH,
+        projectId: "p",
+        threadId: "t",
+        gqlClient: gqlClient as unknown as AuthoringGraphQLDataClient,
+      });
+      return state.items.filter((i: { category: string }) => i.category === "effect");
     };
-    expect(await get()).toMatchObject([{effectHierarchyJson:next}]);
+    expect(await get()).toMatchObject([{ effectHierarchyJson: next }]);
     output.baseRevisionId = "older";
     expect(await get()).toHaveLength(0);
     output.baseRevisionId = "r1";
     const newer = JSON.parse(JSON.stringify(project)) as typeof project;
-    newer.headRevision.cardsMap[cardKey].cardDesc.art.particleHierarchyJson = '{"actorEvents":{"hit":{"tag":"Blink"}}}';
+    newer.headRevision.cardsMap[cardKey].cardDesc.art.particleHierarchyJson =
+      '{"actorEvents":{"hit":{"tag":"Blink"}}}';
     gqlClient.getProject.mockResolvedValueOnce(project).mockResolvedValueOnce(newer);
-    const res = makeRes();
-    const publish = {method:"POST",body:{...query,action:"publish_one",itemId:"effect:"+cardKey}};
-    await pendingChangesHandler(publish as unknown as NextApiRequest,res);
-    expect(res.statusCode).toBe(409);
+    await expect(
+      executePublishAuthoringPendingChanges({
+        auth: TEST_AUTH,
+        projectId: "p",
+        threadId: "t",
+        action: "publish_one",
+        itemId: "effect:" + cardKey,
+        gqlClient: gqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("The card's effects changed. Review the latest version before publishing.");
     expect(gqlClient.commitProjectPatch).not.toHaveBeenCalled();
   });
 

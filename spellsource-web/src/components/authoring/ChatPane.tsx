@@ -252,17 +252,23 @@ function BespritedChatWorkspaceBridge({
   );
 }
 
+function serializeHistoryMessagesSignature(messages: UIMessage[]): string {
+  return messages
+    .map((m) => `${m.id}:${m.parts?.length ?? 0}:${JSON.stringify(m.parts ?? []).length}`)
+    .join("|");
+}
+
 function SyncExternalHistoryMessages({ messages }: { messages: UIMessage[] }) {
   const chat = useAISDKChat();
-  const prevSigRef = useRef<string>(messages.map((m) => m.id).join(","));
+  const prevSigRef = useRef<string>(serializeHistoryMessagesSignature(messages));
   useEffect(() => {
     if (!chat) return;
-    const nextSig = messages.map((m) => m.id).join(",");
+    if (chat.status === "streaming" || chat.status === "submitted") return;
+    const nextSig = serializeHistoryMessagesSignature(messages);
     if (prevSigRef.current === nextSig) return;
     prevSigRef.current = nextSig;
-    if (chat.status === "streaming" || chat.status === "submitted") return;
     chat.setMessages(messages);
-  }, [chat, messages]);
+  }, [chat, chat?.status, messages]);
   return null;
 }
 
@@ -846,7 +852,13 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
             </ThreadPrimitive.Viewport>
 
             {history.canEdit ? (
-              <ConversationComposer threadId={threadId} activeResponse={activeResponse} tools={tools} />
+              <ConversationComposer
+                threadId={threadId}
+                activeResponse={activeResponse}
+                transport={transport}
+                tools={tools}
+                onReloadConversation={onReloadConversation}
+              />
             ) : (
               <div
                 role="status"
@@ -885,9 +897,18 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   );
 };
 
-function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPaneProps,"threadId"|"tools"> & {
-  activeResponse: ReturnType<typeof activeResponseStorage>
+function ConversationComposer({
+  threadId,
+  activeResponse,
+  transport,
+  tools,
+  onReloadConversation,
+}: Pick<ChatPaneProps, "threadId" | "tools"> & {
+  activeResponse: ReturnType<typeof activeResponseStorage>;
+  transport: GraphQLAuthoringChatTransport;
+  onReloadConversation: () => void;
 }) {
+  const apolloClient = useApolloClient();
   const aui = useAui();
   const threadRunning = useAuiState(s => s.thread.isRunning);
   const text = useAuiState(s => s.composer.text);
@@ -897,12 +918,90 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
   const activeId = React.useSyncExternalStore(activeResponse.subscribe!, activeResponse.getStreamId, () => null);
   const running = threadRunning || Boolean(activeId);
   const attempt = useRef<FollowUp | null>(null);
+  const prevTextRef = useRef(text);
+  const activeStartedAtRef = useRef(Date.now());
+  const sawServerActiveRef = useRef(false);
+  const reconcilingActiveIdRef = useRef<string | null>(null);
 
-  const { data: followUpsData } = useQuery(AuthoringFollowUpsDocument, {
+  useEffect(() => {
+    if (prevTextRef.current !== text) {
+      prevTextRef.current = text;
+      if (error) setError("");
+    }
+  }, [error, text]);
+
+  useEffect(() => {
+    activeStartedAtRef.current = Date.now();
+    sawServerActiveRef.current = false;
+    reconcilingActiveIdRef.current = null;
+  }, [activeId]);
+
+  const { data: followUpsData, loading: followUpsLoading } = useQuery(AuthoringFollowUpsDocument, {
     variables: { threadId },
     fetchPolicy: "cache-and-network",
     pollInterval: running ? 2000 : 0,
   });
+
+  const chat = useAISDKChat();
+  const settleEndedResponse = useCallback(
+    (staleStreamId?: string | null, opts?: { skipReload?: boolean }) => {
+      if (!staleStreamId || activeResponse.getStreamId() === staleStreamId) {
+        activeResponse.clear();
+      }
+      const closedTransportStream = transport.forceCloseStream(staleStreamId);
+      if (!closedTransportStream) {
+        try {
+          if (aui.thread().getState().isRunning) {
+            aui.thread().cancelRun();
+          }
+        } catch {
+          // Ignore if runtime already settled
+        }
+      }
+      if (!opts?.skipReload) {
+        onReloadConversation();
+      }
+    },
+    [activeResponse, aui, onReloadConversation, transport]
+  );
+
+  useEffect(() => {
+    if (!activeId || followUpsLoading || !followUpsData?.authoringFollowUps) return;
+    const serverActiveId = followUpsData.authoringFollowUps.activeMessageId ?? null;
+    if (serverActiveId === activeId) {
+      sawServerActiveRef.current = true;
+      return;
+    }
+    const elapsedMs = Date.now() - activeStartedAtRef.current;
+    if (!sawServerActiveRef.current && elapsedMs < 4500) {
+      return;
+    }
+    if (reconcilingActiveIdRef.current === activeId) return;
+    reconcilingActiveIdRef.current = activeId;
+    let cancelled = false;
+    void apolloClient
+      .query({
+        query: AuthoringFollowUpsDocument,
+        variables: { threadId },
+        fetchPolicy: "network-only",
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const confirmedActiveId = res.data?.authoringFollowUps?.activeMessageId ?? null;
+        if (confirmedActiveId === activeId) {
+          sawServerActiveRef.current = true;
+          reconcilingActiveIdRef.current = null;
+          return;
+        }
+        settleEndedResponse(activeId);
+      })
+      .catch(() => {
+        if (!cancelled) reconcilingActiveIdRef.current = null;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, apolloClient, followUpsData, followUpsLoading, settleEndedResponse, threadId]);
 
   const pending: FollowUp[] = useMemo(
     () =>
@@ -941,7 +1040,11 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
     if (!row && (!text.trim() || files)) return;
     const sending = mode === "steer" || mode === "queue";
     if (sending && (attempt.current?.text !== text || attempt.current.mode !== mode)) {
-      attempt.current = {id: crypto.randomUUID(), mode, text};
+      const nextId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      attempt.current = { id: nextId, mode, text };
     }
     const item = row ?? attempt.current!;
     const streamId = activeResponse.getStreamId();
@@ -975,6 +1078,40 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Could not update the queue.";
+      if (sending && /response has ended/i.test(msg)) {
+        settleEndedResponse(streamId, { skipReload: true });
+        try {
+          // Pull the finished turn synchronously before appending the new user turn
+          // so an async reload never overwrites the optimistic user message bubble.
+          const fresh = await apolloClient
+            .query({
+              query: AuthoringConversationDocument,
+              variables: { threadId },
+              fetchPolicy: "network-only",
+            })
+            .catch(() => null);
+          const freshConv = fresh?.data?.authoringConversation;
+          if (freshConv?.messagesJson && chat) {
+            const parsedFresh = JSON.parse(freshConv.messagesJson);
+            if (Array.isArray(parsedFresh)) {
+              chat.setMessages(restoreAuthoringMessages(parsedFresh));
+            }
+          }
+          await Promise.resolve();
+          const composer = aui.composer();
+          attempt.current = null;
+          if (composer.getState().text === item.text) composer.setText("");
+          aui.thread().append({
+            role: "user",
+            content: [{ type: "text", text: item.text }],
+          });
+          scrollWorkshopViewportToBottom("smooth", { ownSend: true });
+          return;
+        } catch {
+          onReloadConversation();
+          // Fall back to formatted alert while keeping composer unlocked
+        }
+      }
       setError(sanitizeWorkshopErrorText(msg));
     }
     finally { setBusy(false); }
@@ -1002,7 +1139,18 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
         </div>;
       })}
     </div>}
-    {error && <div role="alert">{error}</div>}
+    {error && (
+      <div role="alert" className={studio.composerAlert}>
+        <span>{error}</span>
+        <button
+          type="button"
+          aria-label="Dismiss error"
+          onClick={() => setError("")}
+        >
+          <FiX aria-hidden />
+        </button>
+      </div>
+    )}
     <ComposerPrimitive.Attachments components={{Attachment: ComposerAttachment}} />
     {running && files > 0 && <small>Send attachments when the response finishes.</small>}
       <ComposerPrimitive.Input

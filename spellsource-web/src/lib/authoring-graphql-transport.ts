@@ -21,7 +21,35 @@ export interface GraphQLAuthoringChatTransportOptions {
  * Auth, WebSocket multiplexing, and caching are managed centrally by `ApolloClientProvider`.
  */
 export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
+  private readonly activeStreamClosers = new Map<string, Set<() => void>>();
+
   constructor(private readonly opts: GraphQLAuthoringChatTransportOptions) {}
+
+  /**
+   * Cleanly closes an active/wedged client stream when out-of-band server polling
+   * confirms the response has already completed on the server, avoiding false
+   * "cancelled" UI status or bounced composer drafts.
+   */
+  forceCloseStream(messageId?: string | null): boolean {
+    if (messageId) {
+      const set = this.activeStreamClosers.get(messageId);
+      if (set && set.size > 0) {
+        this.activeStreamClosers.delete(messageId);
+        for (const close of [...set]) close();
+        return true;
+      }
+      return false;
+    }
+    let closedAny = false;
+    for (const [, set] of [...this.activeStreamClosers.entries()]) {
+      for (const close of [...set]) {
+        close();
+        closedAny = true;
+      }
+    }
+    this.activeStreamClosers.clear();
+    return closedAny;
+  }
 
   private subscribeStream(
     threadId: string,
@@ -33,9 +61,19 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
     return new ReadableStream<UIMessageChunk>({
       start: (controller) => {
         let closed = false;
+        let lastSequence = 0;
+        const unregisterCloser = () => {
+          if (!cleanup) return;
+          const set = this.activeStreamClosers.get(messageId);
+          if (set) {
+            set.delete(cleanup);
+            if (set.size === 0) this.activeStreamClosers.delete(messageId);
+          }
+        };
         const finish = () => {
           if (closed) return;
           closed = true;
+          unregisterCloser();
           try {
             controller.close();
           } catch {
@@ -51,8 +89,15 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
           .subscribe({
             next: (payload) => {
               if (closed) return;
-              const chunkJson = payload.data?.authoringChatStream?.chunkJson;
+              const event = payload.data?.authoringChatStream;
+              const chunkJson = event?.chunkJson;
               if (!chunkJson) return;
+              if (typeof event.sequence === "number" && event.sequence > 0) {
+                if (event.sequence <= lastSequence) {
+                  return;
+                }
+                lastSequence = event.sequence;
+              }
               try {
                 controller.enqueue(JSON.parse(chunkJson) as UIMessageChunk);
               } catch {
@@ -62,6 +107,7 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
             error: (err) => {
               if (closed) return;
               closed = true;
+              unregisterCloser();
               const error =
                 err instanceof Error
                   ? err
@@ -82,6 +128,13 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
           subscription.unsubscribe();
           finish();
         };
+
+        let closers = this.activeStreamClosers.get(messageId);
+        if (!closers) {
+          closers = new Set();
+          this.activeStreamClosers.set(messageId, closers);
+        }
+        closers.add(cleanup);
 
         if (abortSignal) {
           if (abortSignal.aborted) {

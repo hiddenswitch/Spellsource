@@ -333,18 +333,26 @@ export async function recordMatchOrigin(
   }
 }
 
-export async function resumeMatch(
+export async function resolveResumedMatchSeat(
   client: AuthoringGraphQLDataClient,
   accessToken: string,
   token: unknown,
-  res: NextApiResponse,
   origin?: MatchOrigin
-) {
-  res.setHeader("Cache-Control", "private, no-store");
+): Promise<
+  | {
+      status: 200;
+      session: NonNullable<Awaited<ReturnType<typeof readMatchReceipt>>>;
+      webglAccessToken: string;
+      resumeToken: string;
+    }
+  | { status: 403 | 410; error: string }
+> {
   const session = await readMatchReceipt(accessToken, token);
   if (!session) {
-    res.status(403).json({ error: "This saved seat is unavailable for the current player." });
-    return;
+    return {
+      status: 403,
+      error: "This saved seat is unavailable for the current player.",
+    };
   }
   if (session.sessionId && origin?.threadId && origin.toolCallId && origin.projectId) {
     const actor = parseViewer(accessToken);
@@ -383,12 +391,37 @@ export async function resumeMatch(
     active = state.isInMatch === session.serverGameId;
   }
   if (!active) {
-    res
-      .status(410)
-      .json({ error: "This match has ended. You can restart it with the original setup." });
+    return {
+      status: 410,
+      error: "This match has ended. You can restart it with the original setup.",
+    };
+  }
+  return {
+    status: 200,
+    session,
+    webglAccessToken: accessToken,
+    resumeToken: String(token),
+  };
+}
+
+export async function resumeMatch(
+  client: AuthoringGraphQLDataClient,
+  accessToken: string,
+  token: unknown,
+  res: NextApiResponse,
+  origin?: MatchOrigin
+) {
+  res.setHeader("Cache-Control", "private, no-store");
+  const resolved = await resolveResumedMatchSeat(client, accessToken, token, origin);
+  if (resolved.status !== 200) {
+    res.status(resolved.status).json({ error: resolved.error });
     return;
   }
-  res.status(200).json({ session, webglAccessToken: accessToken, resumeToken: token });
+  res.status(200).json({
+    session: resolved.session,
+    webglAccessToken: resolved.webglAccessToken,
+    resumeToken: resolved.resumeToken,
+  });
 }
 
 // Retire only the seat the user explicitly restarted, after its replacement is ready.

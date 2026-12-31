@@ -1,3 +1,5 @@
+import { UploadAuthoringArtDocument } from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import {actionFailure} from "../../lib/workshop-client-error";
 import React, { useEffect, useMemo, useState } from "react";
 import { zlibSync } from "fflate";
@@ -469,6 +471,7 @@ export const StyleSheetBatchPanel: React.FC<StyleSheetBatchPanelProps> = ({
   onLockStyleConfig,
   onBatchGenerateSetArt,
 }) => {
+  const apolloClient = useAuthoringApolloClient();
   const [selectedPresetName, setSelectedPresetName] = useState<string>("Fae Emerald");
   const [paletteHexes, setPaletteHexes] = useState<string[]>(() =>
     normalizeSixteenColorPalette(defaultPaletteHexes)
@@ -584,28 +587,27 @@ export const StyleSheetBatchPanel: React.FC<StyleSheetBatchPanelProps> = ({
     setStatusMsg(null);
     try {
       const pngDataUrl = await renderStyleSheet512PngDataUrl(quadrantUrls);
-      const res = await fetch("/api/authoring/art", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const res = await apolloClient.mutate({
+        mutation: UploadAuthoringArtDocument,
+        variables: {
           projectId,
           pngBase64: pngDataUrl,
           prompt: `512x512 2x2 style-reference sheet on ${FLUX3_STYLE_SHEET_MATTE_HEX} neutral gray matte (${selectedPresetName})`,
-        }),
+        },
       });
-      const json = (await res.json()) as { sha256?: string; artUrl?: string; error?: string };
-      if (!res.ok || !json.sha256) {
-        throw new Error(json.error || "Failed to upload 512x512 2x2 style-reference sheet");
+      const uploaded = res.data?.uploadAuthoringArt;
+      if (!uploaded?.sha256) {
+        throw new Error("Failed to upload 512x512 2x2 style-reference sheet");
       }
       const normalizedPalette = normalizeSixteenColorPalette(paletteHexes);
-      setLockedSheetHash(json.sha256);
+      setLockedSheetHash(uploaded.sha256);
       setPaletteHexes(normalizedPalette);
       await onLockStyleConfig({
-        defaultStyleSheetArtHash: json.sha256,
+        defaultStyleSheetArtHash: uploaded.sha256,
         defaultPaletteHexes: normalizedPalette,
       });
       setStatusMsg(
-        `Locked 512x512 2x2 style sheet (${json.sha256.slice(0, 12)}) & 16-color palette.`
+        `Locked 512x512 2x2 style sheet (${uploaded.sha256.slice(0, 12)}) & 16-color palette.`
       );
     } catch (err) {
       setErrorMsg(actionFailure(err, "Could not update the selected artwork."));

@@ -34,83 +34,197 @@ for (const viewport of [
         items: [{ cardKey: "minion_owl", hash, url: thumbnail, name: "Clockwork Owl" }],
       };
       let staged = false;
-      await page.route("**/graphql", (r) => r.fulfill({ json: { data: { backendVersion: "0.10.33" } } }));
+      const gqlThread = {
+        __typename: "AuthoringThreadSummary",
+        id: "a1",
+        projectId: "alpha",
+        projectTitle: "Workshop",
+        createdBySub: "tester",
+        title: "Clockwork",
+        activeRevisionId: "r1",
+        activeSessionId: null,
+        badgesJson: "{}",
+        isArchived: false,
+        createdAt: "2026-12-31T00:00:00Z",
+        updatedAt: "2026-12-31T00:00:00Z",
+      };
+      const gqlRev = {
+        __typename: "AuthoringRevision",
+        id: "r1",
+        projectId: "alpha",
+        revisionNumber: 1,
+        parentRevisionId: null,
+        source: "USER_EDIT",
+        summary: "Initial",
+        cardsMapJson: "{}",
+        testsMapJson: "{}",
+        encounterSpecJson: null,
+        createdAt: "2026-12-31T00:00:00Z",
+      };
+      const gqlProj = {
+        __typename: "AuthoringProject",
+        id: "alpha",
+        ownerSub: "tester",
+        title: "Workshop",
+        scope: "SINGLE_CARD",
+        isShared: false,
+        sharedCardKey: null,
+        defaultStyleSheetArtHash: null,
+        defaultPaletteHexes: [],
+        headRevisionId: "r1",
+        headRevision: gqlRev,
+        revisions: [gqlRev],
+        chatThread: gqlThread,
+        threads: [gqlThread],
+        snapshots: [],
+        createdAt: "2026-12-31T00:00:00Z",
+        updatedAt: "2026-12-31T00:00:00Z",
+      };
+      const messages = [
+        {
+          id: "source",
+          role: "assistant",
+          status: "COMPLETE",
+          partsJson: [{ type: "text", text: "Clockwork Owl" }],
+        },
+        {
+          id: "proposal",
+          role: "assistant",
+          status: "COMPLETE",
+          partsJson: [
+            {
+              type: "tool-result",
+              toolName: "upsert_cards",
+              toolCallId: "batch",
+              output: {
+                kind: "data-artworkConfirmation",
+                change: { operation: "assign", assignments: [{ source: "A1", cardKey: "minion_owl" }] },
+              },
+            },
+            { type: "text", text: "Use this illustration for Clockwork Owl?" },
+          ],
+        },
+      ];
+      const buildArtReviewState = () => ({
+        __typename: "AuthoringArtReviewState",
+        id: "alpha:a1",
+        projectId: "alpha",
+        threadId: "a1",
+        revisionId: "r1",
+        activeReviewJson: staged ? JSON.stringify(review) : null,
+        appliedProposalIds: [],
+      });
+
+      await page.route("**/graphql", (r) => {
+        const body = r.request().postDataJSON?.() as {
+          operationName?: string;
+          variables?: { input?: { action?: string } };
+        } | undefined;
+        switch (body?.operationName) {
+          case "AuthoringProject":
+            return r.fulfill({ json: { data: { authoringProject: gqlProj } } });
+          case "AuthoringConversations":
+            return r.fulfill({ json: { data: { authoringConversations: [gqlThread] } } });
+          case "AuthoringConversation":
+            return r.fulfill({
+              json: {
+                data: {
+                  authoringConversation: {
+                    __typename: "AuthoringConversationState",
+                    threadId: "a1",
+                    activeMessageId: null,
+                    messagesJson: JSON.stringify(messages),
+                    accessRole: "OWNER",
+                    canEdit: true,
+                    canManageSharing: true,
+                    participants: [],
+                  },
+                },
+              },
+            });
+          case "AuthoringFollowUps":
+            return r.fulfill({
+              json: {
+                data: {
+                  authoringFollowUps: {
+                    __typename: "AuthoringFollowUpQueue",
+                    activeMessageId: null,
+                    pending: [],
+                  },
+                },
+              },
+            });
+          case "AuthoringArtifacts":
+            return r.fulfill({
+              json: {
+                data: {
+                  authoringArtifacts: {
+                    __typename: "AuthoringArtifactPage",
+                    items: [{ __typename: "AuthoringArtifactItem", ...item, cardKey: null, filePath: null }],
+                    after: null,
+                  },
+                },
+              },
+            });
+          case "AuthoringArtifactPreview":
+            return r.fulfill({
+              json: {
+                data: {
+                  authoringArtifactPreview: {
+                    __typename: "AuthoringArtifactPreviewPayload",
+                    json: JSON.stringify({
+                      url: thumbnail,
+                      project: "Workshop",
+                      revision: "r1",
+                      cards: [{ key: "minion_owl", name: "Clockwork Owl" }],
+                      assigned: [{ key: "minion_owl", name: "Clockwork Owl" }],
+                    }),
+                  },
+                },
+              },
+            });
+          case "AuthoringArtReview":
+            return r.fulfill({ json: { data: { authoringArtReview: buildArtReviewState() } } });
+          case "MutateAuthoringArtReview": {
+            const action = body.variables?.input?.action;
+            if (action === "stage") staged = true;
+            if (action === "discard") staged = false;
+            return r.fulfill({
+              json: {
+                data: {
+                  mutateAuthoringArtReview: {
+                    __typename: "AuthoringArtReviewMutationResult",
+                    state: buildArtReviewState(),
+                    revision: null,
+                    project: null,
+                  },
+                },
+              },
+            });
+          }
+          case "AuthoringPendingChanges":
+            return r.fulfill({
+              json: {
+                data: {
+                  authoringPendingChanges: {
+                    __typename: "AuthoringPendingChangesState",
+                    id: "alpha:a1",
+                    projectId: "alpha",
+                    threadId: "a1",
+                    revisionId: "r1",
+                    count: 0,
+                    items: [],
+                  },
+                },
+              },
+            });
+          default:
+            return r.fulfill({ json: { data: { backendVersion: "0.10.33" } } });
+        }
+      });
       await page.route("**/api/auth/session", (r) =>
         r.fulfill({ json: { user: { name: "Tester" }, token: { sub: "tester" }, expires: "2099-01-01" } })
       );
-      await page.route("**/api/authoring/projects*", (r) =>
-        r.fulfill({
-          json:
-            new URL(r.request().url()).searchParams.get("view") === "conversations"
-              ? { threads: [thread] }
-              : {
-                  project: {
-                    id: "alpha",
-                    title: "Workshop",
-                    threads: [thread],
-                    chatThread: thread,
-                    headRevisionId: "r1",
-                    headRevision: { cardsMap: {} },
-                  },
-                  snapshots: [],
-                },
-        })
-      );
-      await page.route("**/api/authoring/stream-resume*", (r) =>
-        r.fulfill({
-          json: {
-            threadId: "a1",
-            messages: [
-              {
-                id: "source",
-                role: "assistant",
-                status: "COMPLETE",
-                partsJson: [{ type: "text", text: "Clockwork Owl" }],
-              },
-              {
-                id: "proposal",
-                role: "assistant",
-                status: "COMPLETE",
-                partsJson: [
-                  {
-                    type: "tool-result",
-                    toolName: "upsert_cards",
-                    toolCallId: "batch",
-                    output: {
-                      kind: "data-artworkConfirmation",
-                      change: { operation: "assign", assignments: [{ source: "A1", cardKey: "minion_owl" }] },
-                    },
-                  },
-                  { type: "text", text: "Use this illustration for Clockwork Owl?" },
-                ],
-              },
-            ],
-          },
-        })
-      );
-      await page.route("**/api/authoring/chat-queue*", (r) =>
-        r.fulfill({ json: { pending: [], activeId: null } })
-      );
-      await page.route("**/api/authoring/artifacts?*", (r) =>
-        r.fulfill({ json: { items: [item], after: null } })
-      );
-      await page.route("**/api/authoring/artifact-preview", (r) =>
-        r.fulfill({
-          json: {
-            url: thumbnail,
-            project: "Workshop",
-            revision: "r1",
-            cards: [{ key: "minion_owl", name: "Clockwork Owl" }],
-            assigned: [{ key: "minion_owl", name: "Clockwork Owl" }],
-          },
-        })
-      );
-      await page.route("**/api/authoring/art-review", (r) => {
-        const { action } = r.request().postDataJSON();
-        if (action === "stage") staged = true;
-        if (action === "discard") staged = false;
-        return r.fulfill({ json: { review: staged ? review : null } });
-      });
       await page.route("**" + thumbnail, (r) =>
         r.fulfill({
           path: "public/static/card-images/art/Spellsource Minions/Clockwork Owl.png",

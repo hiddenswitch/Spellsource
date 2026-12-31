@@ -33,7 +33,7 @@ function Footer({ compact = false }: { pages?: unknown; compact?: boolean }) {
 
   if (compact) {
     return (
-      <footer className={studio.chatFooter}>
+      <footer className={studio.chatFooter} data-site-footer="true">
         <span className="d-none d-md-inline">{copyright}</span>
         {versions}
         <Dropdown drop="up">
@@ -47,7 +47,7 @@ function Footer({ compact = false }: { pages?: unknown; compact?: boolean }) {
   }
 
   return (
-    <footer className={styles.navbarFooter}>
+    <footer className={styles.navbarFooter} data-site-footer="true">
       <Container className={styles.footer}>
         <Row className={cx("justify-content-around", "w-100", "mx-0", "text-center")}>
           <Col xs="auto">{copyright} {versions}</Col>

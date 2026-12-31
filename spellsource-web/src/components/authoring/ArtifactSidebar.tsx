@@ -1,3 +1,5 @@
+import { AuthoringArtifactsDocument } from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import {ArtworkFallback} from "./ArtworkFallback";
 import {SearchControl, useSearchMatches} from "./WorkshopSearch";
 import ArtifactPreview from "./ArtifactPreview";
@@ -100,6 +102,9 @@ export function useArtifactNavigation() {
 }
 
 export default function ArtifactSidebar({onClose, buildId, onReference}: {onReference?: (item:ChatArtifactReference) => void; onClose: () => void; buildId?: string}) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const router = useRouter();
   const [tab, setTab] = useState<"artifacts"|"uploads">("artifacts");
   const [kinds, setKinds] = useState<ArtifactKind[]>([]);
@@ -128,14 +133,34 @@ export default function ArtifactSidebar({onClose, buildId, onReference}: {onRefe
       let cursor = start;
       const pageItems: WorkshopArtifact[] = [];
       do {
-        const query = new URLSearchParams(cursor ? {tab, after:cursor} : {tab});
-        if (tab === "artifacts") for (const kind of kinds) query.append("kind", kind);
-        const res = await fetch("/api/authoring/artifacts?" + query, {signal:current.signal});
-        if (!res.ok) throw Error();
-        const page = await res.json() as {items:WorkshopArtifact[]; after:string | null};
-        pageItems.push(...page.items);
-        if (page.after && cursor === page.after) throw Error();
-        cursor = page.after;
+        const res = await apolloClientRef.current.query({
+          query: AuthoringArtifactsDocument,
+          variables: {
+            tab,
+            kinds: tab === "artifacts" && kinds.length ? kinds : null,
+            after: cursor,
+          },
+          fetchPolicy: "network-only",
+          context: { fetchOptions: { signal: current.signal } },
+        });
+        const page = res.data?.authoringArtifacts;
+        if (!page) throw Error();
+        const normalizedItems: WorkshopArtifact[] = page.items.map((it) => ({
+          id: it.id,
+          kind: it.kind as WorkshopArtifact["kind"],
+          title: it.title,
+          projectId: it.projectId,
+          threadId: it.threadId,
+          messageId: it.messageId,
+          toolCallId: it.toolCallId,
+          ...(it.thumbnail ? { thumbnail: it.thumbnail } : {}),
+          ...(it.cardKey ? { cardKey: it.cardKey } : {}),
+          ...(it.filePath ? { filePath: it.filePath } : {}),
+        }));
+        pageItems.push(...normalizedItems);
+        const nextAfter = page.after ?? null;
+        if (nextAfter && cursor === nextAfter) throw Error();
+        cursor = nextAfter;
       } while (cursor && pageItems.length === 0);
       if (current.signal.aborted) return;
       setItems(old => {

@@ -188,43 +188,33 @@ function isLikelyUnityEmscriptenListener(
   return false;
 }
 
-// Emscripten cancels native zoom and scrolling even on empty areas of a canvas.
-// Keep the original browser event (and its momentum) outside receptive Unity UI.
+// Emscripten cancels native wheel scrolling and zoom on desktop even on empty areas of a canvas.
+// Preserve desktop mouse-wheel scrolling outside Unity scroll views, while locking touch drags on
+// the WebGL canvas so dragging cards, minions, or targeting arrows on mobile never scrolls the page.
 export function routeEmbeddedGestures(canvas: HTMLCanvasElement) {
-  const state = window as Window & {__unityPointerOverScrollView?: boolean;
-    __spellsourceHandLayout?: {top: number; height: number}};
+  const state = window as Window & {
+    __unityPointerOverScrollView?: boolean;
+  };
   state.__unityPointerOverScrollView = false;
+  const previousTouchAction = canvas.style.touchAction;
+  canvas.style.touchAction = "none";
+
   const wheel = (event: WheelEvent) => {
     if (event.target === canvas && (event.ctrlKey || event.metaKey || !state.__unityPointerOverScrollView)) {
       notifyWorkshopViewportWheel(event);
       event.stopImmediatePropagation();
     }
   };
-  // Let Unity see taps and drags, but only allow it to cancel native touch motion
-  // when the gesture began in the card tray or on a scroll consumer.
-  const original = canvas.addEventListener;
-  let dragging = false;
-  const touchStart = (event: TouchEvent) => {
-    const hand = state.__spellsourceHandLayout;
-    const box = canvas.getBoundingClientRect();
-    dragging = event.touches.length === 1 && !!hand?.height &&
-      event.touches[0].clientY >= box.bottom - box.height * hand.top / hand.height;
-  };
   const move = (event: TouchEvent) => {
-    if (event.touches.length === 1 && (dragging || state.__unityPointerOverScrollView) && event.cancelable)
+    if (event.cancelable) {
       event.preventDefault();
+    }
   };
-  canvas.addEventListener = function(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) {
-    const opts = typeof options === "boolean" ? {capture: options} : options;
-    original.call(canvas, type, listener, type === "touchstart" || type === "touchmove" ? {...opts, passive:true} : options);
-  } as typeof canvas.addEventListener;
   window.addEventListener("wheel", wheel, {capture:true, passive:true});
-  canvas.addEventListener("touchstart", touchStart, {capture:true});
-  original.call(canvas, "touchmove", move as EventListener, {capture:true, passive:false});
+  canvas.addEventListener("touchmove", move, {capture:true, passive:false});
   return () => {
-    canvas.addEventListener = original;
+    canvas.style.touchAction = previousTouchAction ?? "";
     window.removeEventListener("wheel", wheel, true);
-    canvas.removeEventListener("touchstart", touchStart, true);
     canvas.removeEventListener("touchmove", move, true);
     state.__unityPointerOverScrollView = false;
   };
@@ -1069,6 +1059,8 @@ export const SpellsourceWebGLCanvas = forwardRef<
               borderRadius: 8,
               border: "1px solid #2b3052",
               overflow: "hidden",
+              touchAction: "none",
+              overscrollBehavior: "none",
               ...containerStyle,
             }
       }
@@ -1094,6 +1086,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
                 height: "100%",
                 display: "block",
                 imageRendering: "pixelated",
+                touchAction: "none",
                 ...canvasStyle,
               }
         }

@@ -316,9 +316,14 @@ function ArtworkApprovalContent() {
   const proposal = pendingArtworkProposal(content);
   if (!proposal) return null;
   const reply = approvalReply(proposal);
+  const alreadyAppliedInSessionOrCache = Boolean(
+    proposal.toolCallId &&
+      (session?.saved === proposal.toolCallId ||
+        session?.appliedProposalIds?.has(proposal.toolCallId))
+  );
   if (
     !reply ||
-    session?.saved === proposal.toolCallId ||
+    alreadyAppliedInSessionOrCache ||
     (proposal.baseRevisionId && session?.revision && proposal.baseRevisionId !== session.revision)
   ) {
     return null;

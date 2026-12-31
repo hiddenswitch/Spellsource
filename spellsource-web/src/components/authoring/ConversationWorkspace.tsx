@@ -1,30 +1,61 @@
-import {actionFailure} from "../../lib/workshop-client-error";
-import {getWorkshopViewportScrollController} from "../../lib/authoring-chat-scroll";
-import {WorkshopSearchProvider} from "./WorkshopSearch";
-import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from "react";
-import {useRouter} from "next/router";
-import {useSession} from "next-auth/react";
-import ConversationSwitcherBar, {type AuthoringChatThreadSummary, conversationHref, useConversationSidebar} from "./ConversationSwitcherBar";
-import navigation from "./AuthoringNavigation.module.css";
-import {FiCheckCircle} from "@react-icons/all-files/fi/FiCheckCircle";
-import {FiLayers} from "@react-icons/all-files/fi/FiLayers";
-import {FiUsers} from "@react-icons/all-files/fi/FiUsers";
-import ArtifactSidebar, {useArtifactNavigation} from "./ArtifactSidebar";
-import ManageSharingSidebar from "./ManageSharingSidebar";
-import PendingChangesSidebar, {usePendingChangesCount} from "./PendingChangesSidebar";
+import { useMutation, useQuery, useSubscription } from "@apollo/client/react";
+import { FiCheckCircle } from "@react-icons/all-files/fi/FiCheckCircle";
+import { FiLayers } from "@react-icons/all-files/fi/FiLayers";
+import { FiUsers } from "@react-icons/all-files/fi/FiUsers";
+import { useSession } from "next-auth/react";
+import { useRouter } from "next/router";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ArchiveAuthoringThreadDocument,
+  AuthoringConversationsDocument,
+  AuthoringConversationsUpdatedDocument,
+  CreateAuthoringThreadDocument,
+  RenameAuthoringThreadDocument,
+} from "../../__generated__/client";
+import type { ChatArtifactReference } from "../../lib/authoring-artifact-reference";
+import { getWorkshopViewportScrollController } from "../../lib/authoring-chat-scroll";
+import { hydrateAuthoringThreadFromGql } from "../../lib/authoring-graphql-workspace";
+import { actionFailure } from "../../lib/workshop-client-error";
 import Footer from "../footer";
+import ArtifactSidebar, { useArtifactNavigation } from "./ArtifactSidebar";
+import navigation from "./AuthoringNavigation.module.css";
+import ConversationSwitcherBar, {
+  conversationHref,
+  useConversationSidebar,
+  type AuthoringChatThreadSummary,
+} from "./ConversationSwitcherBar";
+import ManageSharingSidebar from "./ManageSharingSidebar";
+import PendingChangesSidebar, { usePendingChangesCount } from "./PendingChangesSidebar";
 import studio from "./Studio.module.css";
+import { WorkshopSearchProvider } from "./WorkshopSearch";
 
-import type {ChatArtifactReference} from "../../lib/authoring-artifact-reference";
-
-type Conversation = AuthoringChatThreadSummary & {projectId: string};
-const Context = createContext<{threads: Conversation[]; ready: boolean; newChatRequest: number; references: ChatArtifactReference[]; removeReference: (id: string) => void; refresh: () => Promise<void>} | null>(null);
+type Conversation = AuthoringChatThreadSummary & { projectId: string };
+const Context = createContext<{
+  threads: Conversation[];
+  ready: boolean;
+  newChatRequest: number;
+  references: ChatArtifactReference[];
+  removeReference: (id: string) => void;
+  refresh: () => Promise<void>;
+} | null>(null);
 export const useConversationHistory = () => useContext(Context);
 
-export default function ConversationWorkspace({children}: React.PropsWithChildren) {
-  const {data: session} = useSession();
+export default function ConversationWorkspace({ children }: React.PropsWithChildren) {
+  const { data: session } = useSession();
   const owner = session?.token?.sub;
-  return <WorkshopSearchProvider key={owner ?? ""}><OwnerWorkspace owner={owner}>{children}</OwnerWorkspace></WorkshopSearchProvider>;
+  return (
+    <WorkshopSearchProvider key={owner ?? ""}>
+      <OwnerWorkspace owner={owner}>{children}</OwnerWorkspace>
+    </WorkshopSearchProvider>
+  );
 }
 
 function useAuthoringVisualViewport(workspaceRef: React.RefObject<HTMLDivElement | null>) {
@@ -46,7 +77,6 @@ function useAuthoringVisualViewport(workspaceRef: React.RefObject<HTMLDivElement
       }
 
       const scale = vv.scale ?? 1;
-      // Preserve native two-finger pinch-zoom & panning when the user zooms in.
       if (scale > 1.02) {
         el.style.setProperty("--vvt", "0px");
         el.style.removeProperty("--vvh");
@@ -79,7 +109,6 @@ function useAuthoringVisualViewport(workspaceRef: React.RefObject<HTMLDivElement
         }
       }
 
-      // When keyboard opens and the chat thread was pinned to the bottom, keep the latest message visible.
       if (keyboardLikelyOpen && !wasKeyboardOpen) {
         const vp = el.querySelector<HTMLElement>("[data-workshop-viewport]");
         const scrollController = getWorkshopViewportScrollController(vp);
@@ -130,7 +159,10 @@ function useAuthoringVisualViewport(workspaceRef: React.RefObject<HTMLDivElement
   }, [workspaceRef]);
 }
 
-function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: string}>) {
+function OwnerWorkspace({
+  owner,
+  children,
+}: React.PropsWithChildren<{ owner?: string }>) {
   const router = useRouter();
   const sidebar = useConversationSidebar();
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -142,6 +174,7 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
   const pendingToggle = useRef<HTMLButtonElement>(null);
   const sharingToggle = useRef<HTMLButtonElement>(null);
   useArtifactNavigation();
+
   const closeArtifacts = () => {
     setShowArtifacts(false);
     artifactToggle.current?.focus();
@@ -154,140 +187,322 @@ function OwnerWorkspace({owner, children}: React.PropsWithChildren<{owner?: stri
     setShowSharing(false);
     sharingToggle.current?.focus();
   };
-  const [threads, setThreads] = useState<Conversation[]>([]);
-  const [ready, setReady] = useState(false);
+
   const [newChatRequest, setNewChatRequest] = useState(0);
-  const [error, setError] = useState("");
-  const pending = useRef<AbortController | null>(null);
+  const [mutationError, setMutationError] = useState("");
   const currentRoute = useRef(router.asPath);
   currentRoute.current = router.asPath;
-  const projectId = typeof router.query.projectId === "string" ? router.query.projectId : "";
-  const currentId = typeof router.query.threadId === "string" ? router.query.threadId : "";
-  const buildId = typeof router.query.buildId === "string" ? router.query.buildId : undefined;
+
+  const projectId =
+    typeof router.query.projectId === "string" ? router.query.projectId : "";
+  const currentId =
+    typeof router.query.threadId === "string" ? router.query.threadId : "";
+  const buildId =
+    typeof router.query.buildId === "string" ? router.query.buildId : undefined;
   const pendingCount = usePendingChangesCount(owner ? projectId : "", currentId);
 
+  const {
+    data: convData,
+    loading: convLoading,
+    error: convQueryError,
+    refetch: refetchConversations,
+  } = useQuery(AuthoringConversationsDocument, {
+    skip: !owner,
+    fetchPolicy: "cache-and-network",
+  });
+
+  useSubscription(AuthoringConversationsUpdatedDocument, {
+    skip: !owner,
+    onData: ({ client, data }) => {
+      const evt = data.data?.authoringConversationsUpdated;
+      if (!evt) return;
+      client.cache.updateQuery({ query: AuthoringConversationsDocument }, (prev) => {
+        const list = prev?.authoringConversations ?? [];
+        if (evt.type === "ARCHIVED" || evt.thread?.isArchived) {
+          const removeId = evt.removedThreadId ?? evt.thread?.id;
+          if (!removeId) return prev;
+          return {
+            authoringConversations: list.filter((t) => t.id !== removeId),
+          };
+        }
+        if (evt.thread) {
+          const next = [
+            evt.thread,
+            ...list.filter((t) => t.id !== evt.thread!.id),
+          ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          return { authoringConversations: next };
+        }
+        return prev;
+      });
+    },
+  });
+
+  const [createThreadMut] = useMutation(CreateAuthoringThreadDocument);
+  const [renameThreadMut] = useMutation(RenameAuthoringThreadDocument);
+  const [archiveThreadMut] = useMutation(ArchiveAuthoringThreadDocument);
+
+  const threads = useMemo<Conversation[]>(() => {
+    const nodes = convData?.authoringConversations ?? [];
+    return nodes
+      .map(hydrateAuthoringThreadFromGql)
+      .filter(
+        (t): t is NonNullable<ReturnType<typeof hydrateAuthoringThreadFromGql>> =>
+          Boolean(t && !t.isArchived)
+      );
+  }, [convData?.authoringConversations]);
+
+  const ready = !owner || Boolean(convData) || (!convLoading && !convQueryError);
+  const error =
+    mutationError || (convQueryError && !convData ? "Could not load conversations." : "");
+
   const routeKey = projectId + "/" + currentId;
-  const [draft, setDraft] = useState<{key: string; references: ChatArtifactReference[]}>({key: routeKey, references: []});
+  const [draft, setDraft] = useState<{
+    key: string;
+    references: ChatArtifactReference[];
+  }>({ key: routeKey, references: [] });
   const references = draft.key === routeKey ? draft.references : [];
-  const removeReference = useCallback((id: string) => setDraft(old => ({...old, references: old.references.filter(ref => ref.artifactId !== id)})), []);
+  const removeReference = useCallback(
+    (id: string) =>
+      setDraft((old) => ({
+        ...old,
+        references: old.references.filter((ref) => ref.artifactId !== id),
+      })),
+    []
+  );
   function reference(data: ChatArtifactReference) {
-    setDraft(old => {
+    setDraft((old) => {
       const items = old.key === routeKey ? old.references : [];
-      return {key:routeKey, references:items.some(item=>item.artifactId === data.artifactId) ? items : [...items,data]};
+      return {
+        key: routeKey,
+        references: items.some((item) => item.artifactId === data.artifactId)
+          ? items
+          : [...items, data],
+      };
     });
     setShowArtifacts(false);
-    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>("textarea[data-workshop-composer]")?.focus());
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLTextAreaElement>("textarea[data-workshop-composer]")?.focus()
+    );
   }
 
   const refresh = useCallback(async () => {
     if (!owner) return;
-    pending.current?.abort();
-    const controller = new AbortController();
-    pending.current = controller;
+    setMutationError("");
     try {
-      const res = await fetch("/api/authoring/projects?view=conversations", {signal: controller.signal});
-      if (!res.ok) throw Error("Could not load conversations.");
-      const data = await res.json();
-      if (!controller.signal.aborted) {setThreads(data.threads); setReady(true); setError("");}
+      await refetchConversations();
     } catch {
-      if (!controller.signal.aborted) setError("Could not load conversations.");
+      setMutationError("Could not load conversations.");
     }
-  }, [owner]);
-  useEffect(() => {void refresh(); return () => pending.current?.abort();}, [refresh]);
+  }, [owner, refetchConversations]);
 
-  const mutate = async (operation: string, project: string, id?: string, title?: string) => {
+  const mutate = async (
+    operation: "create_thread" | "rename_thread" | "archive_thread",
+    project: string,
+    id?: string,
+    title?: string
+  ) => {
     const route = router.asPath;
+    setMutationError("");
     try {
-      const res = await fetch("/api/authoring/projects", {method: "POST", headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({operation, projectId:project, threadId:id, title})});
-      const data = await res.json();
-      if (!res.ok || !data.thread?.id) throw Error(data.error || "Could not save the conversation.");
-      await refresh();
-      if (currentRoute.current !== route) return;
-      if (operation === "create_thread") await router.push(conversationHref(project, data.thread.id, buildId));
-      if (operation === "archive_thread" && id === currentId) {
-        const next = threads.find(t => t.id !== id && !t.isArchived);
-        await router.push(next ? conversationHref(next.projectId, next.id, buildId) : "/authoring");
+      if (operation === "create_thread") {
+        const res = await createThreadMut({
+          variables: { projectId: project, title: title ?? "New chat" },
+          update: (cache, { data }) => {
+            const created = data?.createAuthoringThread;
+            if (!created) return;
+            cache.updateQuery({ query: AuthoringConversationsDocument }, (prev) => ({
+              authoringConversations: [
+                created,
+                ...(prev?.authoringConversations ?? []).filter(
+                  (t) => t.id !== created.id
+                ),
+              ],
+            }));
+          },
+        });
+        const createdId = res.data?.createAuthoringThread?.id;
+        if (!createdId) throw new Error("Could not save the conversation.");
+        if (currentRoute.current === route) {
+          await router.push(conversationHref(project, createdId, buildId));
+        }
+        return;
+      }
+
+      if (operation === "rename_thread" && id && title) {
+        await renameThreadMut({
+          variables: { threadId: id, title },
+        });
+        return;
+      }
+
+      if (operation === "archive_thread" && id) {
+        await archiveThreadMut({
+          variables: { threadId: id, projectId: project },
+          update: (cache) => {
+            cache.updateQuery({ query: AuthoringConversationsDocument }, (prev) => ({
+              authoringConversations: (prev?.authoringConversations ?? []).filter(
+                (t) => t.id !== id
+              ),
+            }));
+          },
+        });
+        if (currentRoute.current === route && id === currentId) {
+          const next = threads.find((t) => t.id !== id && !t.isArchived);
+          await router.push(
+            next ? conversationHref(next.projectId, next.id, buildId) : "/authoring"
+          );
+        }
       }
     } catch (cause) {
-      if (!(cause as {cancelled?: boolean}).cancelled) setError(actionFailure(cause, "Could not save the conversation."));
+      if (!(cause as { cancelled?: boolean }).cancelled) {
+        setMutationError(actionFailure(cause, "Could not save the conversation."));
+      }
     }
   };
-  return <Context.Provider value={{threads, ready, newChatRequest, references, removeReference, refresh}}>
-    <div ref={workspaceRef} className={studio.workspace}><div className={navigation.frame}>
-      {sidebar.open && <button className={navigation.scrim} aria-label="Dismiss sidebar" onClick={sidebar.dismissMobile} />}
-      <ConversationSwitcherBar owner={owner} threads={threads} activeThreadId={currentId} sidebarOpen={sidebar.open} onToggle={sidebar.toggle}
-        artifactAction={owner && <>
-          <button
-            ref={pendingToggle}
-            type="button"
-            className={navigation.iconButton}
-            data-testid="pending-changes-toggle"
-            aria-label={pendingCount > 0 ? `Pending changes (${pendingCount})` : "Pending changes"}
-            aria-expanded={showPendingChanges}
-            title={pendingCount > 0 ? `Pending changes (${pendingCount})` : "Pending changes"}
-            onClick={() => {
-              setShowPendingChanges((open) => !open);
-              setShowArtifacts(false);
-              setShowSharing(false);
+
+  return (
+    <Context.Provider
+      value={{
+        threads,
+        ready,
+        newChatRequest,
+        references,
+        removeReference,
+        refresh,
+      }}
+    >
+      <div ref={workspaceRef} className={studio.workspace}>
+        <div className={navigation.frame}>
+          {sidebar.open && (
+            <button
+              className={navigation.scrim}
+              aria-label="Dismiss sidebar"
+              onClick={sidebar.dismissMobile}
+            />
+          )}
+          <ConversationSwitcherBar
+            owner={owner}
+            threads={threads}
+            activeThreadId={currentId}
+            sidebarOpen={sidebar.open}
+            onToggle={sidebar.toggle}
+            artifactAction={
+              owner && (
+                <>
+                  <button
+                    ref={pendingToggle}
+                    type="button"
+                    className={navigation.iconButton}
+                    data-testid="pending-changes-toggle"
+                    aria-label={
+                      pendingCount > 0
+                        ? `Pending changes (${pendingCount})`
+                        : "Pending changes"
+                    }
+                    aria-expanded={showPendingChanges}
+                    title={
+                      pendingCount > 0
+                        ? `Pending changes (${pendingCount})`
+                        : "Pending changes"
+                    }
+                    onClick={() => {
+                      setShowPendingChanges((open) => !open);
+                      setShowArtifacts(false);
+                      setShowSharing(false);
+                      sidebar.dismissMobile();
+                    }}
+                  >
+                    <FiCheckCircle />
+                  </button>
+                  <button
+                    ref={sharingToggle}
+                    type="button"
+                    className={navigation.iconButton}
+                    data-testid="manage-sharing-toggle"
+                    aria-label="Manage sharing"
+                    aria-expanded={showSharing}
+                    title="Manage sharing"
+                    onClick={() => {
+                      setShowSharing((open) => !open);
+                      setShowArtifacts(false);
+                      setShowPendingChanges(false);
+                      sidebar.dismissMobile();
+                    }}
+                  >
+                    <FiUsers />
+                  </button>
+                  <button
+                    ref={artifactToggle}
+                    type="button"
+                    className={navigation.iconButton}
+                    aria-label="Artifacts"
+                    aria-expanded={showArtifacts}
+                    title="Artifacts"
+                    onClick={() => {
+                      setShowArtifacts((open) => !open);
+                      setShowPendingChanges(false);
+                      setShowSharing(false);
+                      sidebar.dismissMobile();
+                    }}
+                  >
+                    <FiLayers />
+                  </button>
+                </>
+              )
+            }
+            onNavigate={sidebar.dismissMobile}
+            buildId={buildId}
+            onNewInFolder={(id) => {
               sidebar.dismissMobile();
+              void mutate("create_thread", id, undefined, "New chat");
             }}
-          >
-            <FiCheckCircle />
-          </button>
-          <button
-            ref={sharingToggle}
-            type="button"
-            className={navigation.iconButton}
-            data-testid="manage-sharing-toggle"
-            aria-label="Manage sharing"
-            aria-expanded={showSharing}
-            title="Manage sharing"
-            onClick={() => {
-              setShowSharing((open) => !open);
-              setShowArtifacts(false);
-              setShowPendingChanges(false);
+            onCreateThread={async () => {
               sidebar.dismissMobile();
+              setDraft({ key: routeKey, references: [] });
+              if (projectId) await mutate("create_thread", projectId, undefined, "New chat");
+              else setNewChatRequest((value) => value + 1);
             }}
-          >
-            <FiUsers />
-          </button>
-          <button
-            ref={artifactToggle}
-            type="button"
-            className={navigation.iconButton}
-            aria-label="Artifacts"
-            aria-expanded={showArtifacts}
-            title="Artifacts"
-            onClick={() => {
-              setShowArtifacts((open) => !open);
-              setShowPendingChanges(false);
-              setShowSharing(false);
-              sidebar.dismissMobile();
+            onRenameThread={(id, title) => {
+              const t = threads.find((item) => item.id === id);
+              if (t) return mutate("rename_thread", t.projectId, id, title);
             }}
-          >
-            <FiLayers />
-          </button>
-        </>}
-        onNavigate={sidebar.dismissMobile} buildId={buildId}
-        onNewInFolder={id=>{ sidebar.dismissMobile(); void mutate("create_thread", id, undefined, "New chat"); }}
-        onCreateThread={async () => {
-          sidebar.dismissMobile();
-          setDraft({key:routeKey, references:[]});
-          if (projectId) await mutate("create_thread", projectId, undefined, "New chat");
-          else setNewChatRequest(value => value + 1);
-        }}
-        onRenameThread={(id,title) => {const t=threads.find(t=>t.id===id); if(t) return mutate("rename_thread",t.projectId,id,title);}}
-        onArchiveThread={id => {const t=threads.find(t=>t.id===id); if(t) return mutate("archive_thread",t.projectId,id);}} />
-      <section className={navigation.column}>
-        {error && <div role="alert">{error} <button onClick={()=>void refresh()}>Retry</button></div>}
-        {children}
-      </section>
-      {showArtifacts && <ArtifactSidebar onReference={reference} onClose={closeArtifacts} buildId={buildId}/>}
-      {showPendingChanges && <PendingChangesSidebar projectId={projectId} threadId={currentId} onClose={closePendingChanges}/>}
-      {showSharing && <ManageSharingSidebar open={showSharing} onClose={closeSharing} currentThreadId={currentId}/>}
-    </div>
-    <Footer compact />
-    </div>
-  </Context.Provider>;
+            onArchiveThread={(id) => {
+              const t = threads.find((item) => item.id === id);
+              if (t) return mutate("archive_thread", t.projectId, id);
+            }}
+          />
+          <section className={navigation.column}>
+            {error && (
+              <div role="alert">
+                {error} <button onClick={() => void refresh()}>Retry</button>
+              </div>
+            )}
+            {children}
+          </section>
+          {showArtifacts && (
+            <ArtifactSidebar
+              onReference={reference}
+              onClose={closeArtifacts}
+              buildId={buildId}
+            />
+          )}
+          {showPendingChanges && (
+            <PendingChangesSidebar
+              projectId={projectId}
+              threadId={currentId}
+              onClose={closePendingChanges}
+            />
+          )}
+          {showSharing && (
+            <ManageSharingSidebar
+              open={showSharing}
+              onClose={closeSharing}
+              currentThreadId={currentId}
+            />
+          )}
+        </div>
+        <Footer compact />
+      </div>
+    </Context.Provider>
+  );
 }

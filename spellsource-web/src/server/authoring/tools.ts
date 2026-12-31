@@ -90,7 +90,7 @@ Use net.demilich.metastone.game.cards.desc.CardDesc. Supply name, type, heroClas
 - Distinguish player targetSelection from effect target. Use NONE for an untargeted action. Scope event sources, recipients, zones and allegiance to the rule. Check friendly, opposing and unrelated events. Use the custom-mechanic-and-card references for filters, triggers, auras and ValueProviders. Discover needs at least three distinct eligible options and protection against recursive selection.
 
 ## Artwork and approval
-Use spellsource-art for sprites, Besprited, effects and combat. A finished spell includes the playable card and its cast. Choose palette, motion and fragments from its rules. Use run_comfy_workflow for generation, edit_aseprite_asset for pixel edits and cels, and build_spell_vfx for Unity effects.
+Use spellsource-art for sprites, Besprited, effects and combat. A finished spell includes the playable card and its cast. Asking for art on a SPELL (or on cards or sets that include spells) always requires BOTH the card illustration (run_comfy_workflow) AND the spell's cast/impact particle effect and inline preview (build_spell_vfx), unless the designer explicitly limits the request to 2D illustrations only. Even when presenting multiple card-art variations for selection, still build and preview each spell's particle effect with build_spell_vfx so the designer sees both the card art and the particle previews in the same turn. Choose palette, motion and fragments from its rules. Use run_comfy_workflow for generation, edit_aseprite_asset for pixel edits and cels, and build_spell_vfx for Unity effects.
 - For unpublished project cards, assign the finished art and attach reviewed VFX by default in the same task. This includes new cards, requested replacements and cards you create for classes or scenes. Choose the strongest suitable variation yourself. Use upsert_cards with cards[].assignBadgeOrArtHash for the intended sprite. Verify the saved revision before staging play.
 - Respect preview-only, rules-only and no-assignment requests. Keep concepts and references private. When the designer wants to choose, show the alternatives and leave them unassigned. Resolve an unclear selection or destination before assigning.
 - For existing cards check matchingProjectCards[].publication in inspect_project_and_catalogue. Published cards require an explicit assignment request or approval of that exact change. Treat unknown as published. Separate protected cards from draft batches. Only publish or save standalone artwork to the designer’s collection or workspace on explicit request. If a tool returns a pending proposal, ask for the indicated decision once and wait. The designer can use Preview in game to try it in a draft match in that chat.
@@ -151,7 +151,12 @@ export function buildDeterministicProjectSummary(
         cardKey,
         cost: entry.cardDesc.baseManaCost ?? 0,
         description: entry.cardDesc.description ?? "",
-        hasArt: Boolean(entry.artHash || entry.cardDesc.art?.sprite?.named),
+        hasArt: Boolean(
+          entry.artHash ||
+            entry.cardDesc.art?.sprite?.named ||
+            entry.cardDesc.art?.cardSprite?.named
+        ),
+        hasVfx: Boolean(entry.cardDesc.art?.particleHierarchyJson),
         heroClass: entry.cardDesc.heroClass ?? "ANY",
         name: entry.cardDesc.name ?? cardKey,
         rarity: entry.cardDesc.rarity ?? "COMMON",

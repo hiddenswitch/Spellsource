@@ -471,10 +471,23 @@ export function createWorkshopViewportScrollController(
     unpinFromBottom();
   };
 
+  const isTouchInsideWebGLCanvas = (target: EventTarget | null): boolean =>
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        "[data-testid='spellsource-webgl-embedded-root'], [data-testid='spellsource-webgl-fullscreen-root'], canvas"
+      )
+    );
+
   const onTouchStart = (event: TouchEvent) => {
     if (detached) return;
     const target = event.target;
-    if (!(target instanceof Node) || !viewport.contains(target) || event.touches.length !== 1) {
+    if (
+      !(target instanceof Node) ||
+      !viewport.contains(target) ||
+      event.touches.length !== 1 ||
+      isTouchInsideWebGLCanvas(target)
+    ) {
       lastTouchY = null;
       return;
     }
@@ -484,7 +497,12 @@ export function createWorkshopViewportScrollController(
   const onTouchMove = (event: TouchEvent) => {
     if (detached || event.defaultPrevented) return;
     const target = event.target;
-    if (!(target instanceof Node) || !viewport.contains(target) || event.touches.length !== 1) {
+    if (
+      !(target instanceof Node) ||
+      !viewport.contains(target) ||
+      event.touches.length !== 1 ||
+      isTouchInsideWebGLCanvas(target)
+    ) {
       lastTouchY = null;
       return;
     }

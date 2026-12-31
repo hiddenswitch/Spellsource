@@ -29,13 +29,20 @@ jest.mock("@assistant-ui/react-ai-sdk", () => ({
   useAISDKChat: () => undefined,
 }));
 
+const mockApolloQuery = jest.fn();
+const mockApolloMutate = jest.fn();
+const mockApolloClient = {
+  query: mockApolloQuery,
+  mutate: mockApolloMutate,
+};
+const mockUseQuery = jest.fn();
+const mockUseMutation = jest.fn();
+
 jest.mock("@apollo/client/react", () => ({
-  useApolloClient: () => ({
-    query: jest.fn().mockResolvedValue({ data: {} }),
-    mutate: jest.fn().mockResolvedValue({ data: {} }),
-  }),
-  useQuery: () => ({ data: undefined, loading: false, error: undefined }),
-  useMutation: () => [jest.fn().mockResolvedValue({ data: {} }), { loading: false }],
+  useApolloClient: () => mockApolloClient,
+  useQuery: (...args: unknown[]) => mockUseQuery(...args),
+  useMutation: (...args: unknown[]) => mockUseMutation(...args),
+  useSubscription: () => ({ data: undefined, loading: false, error: undefined }),
 }));
 
 import { createBlankAsepriteDocument } from "../../lib/aseprite-codec";
@@ -135,6 +142,18 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
       true;
     jest.clearAllMocks();
+    mockApolloQuery.mockResolvedValue({ data: {} });
+    mockApolloMutate.mockResolvedValue({ data: {} });
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: false,
+      error: undefined,
+      refetch: jest.fn().mockResolvedValue({ data: {} }),
+    });
+    mockUseMutation.mockReturnValue([
+      jest.fn().mockResolvedValue({ data: {} }),
+      { loading: false },
+    ]);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -299,18 +318,25 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
           }),
         } as Response;
       }
-      if (url === "/api/authoring/besprited-widget" && init?.method === "POST") {
-        return {
-          ok: true,
-          json: async () => ({
-            ok: true,
-            artifactTitle: "Minion Two",
-            filePath: "/workspace/artifacts/minion_two.aseprite",
-          }),
-        } as Response;
-      }
       return { ok: true, json: async () => ({ versions: [] }) } as Response;
     }) as typeof fetch;
+    mockApolloMutate.mockImplementation(async ({ variables }: { variables?: { session?: string; action?: string } }) => {
+      if (variables?.session === "ws-2" && variables?.action === "user_save") {
+        return {
+          data: {
+            saveAuthoringBespritedWidget: {
+              ok: true,
+              resultJson: JSON.stringify({
+                ok: true,
+                artifactTitle: "Minion Two",
+                filePath: "/workspace/artifacts/minion_two.aseprite",
+              }),
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
 
     const sentMessages: string[] = [];
     try {
@@ -450,80 +476,84 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
   });
 
   test("PendingChangesSidebar renders pending items and triggers Publish All", async () => {
-    const origFetch = global.fetch;
     const postBodies: Array<Record<string, unknown>> = [];
-    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("/api/authoring/pending-changes") && !init?.method) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              {
-                id: "art:minion_ember_fox",
-                category: "artwork",
-                title: "Ember Fox",
-                summary: "Pending art assignment",
-                cardKey: "minion_ember_fox",
-              },
-              {
-                id: "card:spell_index_spark",
-                category: "gameplay",
-                title: "Index Spark",
-                summary: "Unpublished gameplay changes",
-                cardKey: "spell_index_spark",
-              },
-            ],
-          }),
-        } as Response;
-      }
-      if (url === "/api/authoring/pending-changes" && init?.method === "POST") {
-        const parsed = JSON.parse(String(init.body));
-        postBodies.push(parsed);
-        return {
-          ok: true,
-          json: async () => ({
-            revisionId: "rev-published",
-            items: [],
-          }),
-        } as Response;
-      }
-      return { ok: true, json: async () => ({}) } as Response;
-    }) as typeof fetch;
-
-    try {
-      await act(async () => {
-        root.render(
-          <PendingChangesSidebar
-            projectId="proj-1"
-            threadId="thread-1"
-            onClose={() => undefined}
-          />
-        );
-      });
-      await flushMicrotasks();
-
-      expect(container.textContent).toContain("Ember Fox");
-      expect(container.textContent).toContain("Index Spark");
-
-      const publishAllBtn = container.querySelector<HTMLButtonElement>(
-        '[data-testid="publish-all-pending-btn"]'
-      )!;
-      await act(async () => {
-        publishAllBtn.click();
-      });
-      await flushMicrotasks();
-
-      expect(postBodies).toEqual([
-        {
+    mockApolloQuery.mockResolvedValue({
+      data: {
+        authoringPendingChanges: {
+          id: "proj-1:thread-1",
           projectId: "proj-1",
           threadId: "thread-1",
-          action: "publish_all",
+          revisionId: "rev-0",
+          count: 2,
+          items: [
+            {
+              id: "art:minion_ember_fox",
+              category: "artwork",
+              title: "Ember Fox",
+              summary: "Pending art assignment",
+              cardKey: "minion_ember_fox",
+            },
+            {
+              id: "card:spell_index_spark",
+              category: "gameplay",
+              title: "Index Spark",
+              summary: "Unpublished gameplay changes",
+              cardKey: "spell_index_spark",
+            },
+          ],
         },
-      ]);
-    } finally {
-      global.fetch = origFetch;
-    }
+      },
+    });
+    const publishMutateFn = jest.fn(async ({ variables }: { variables?: { input?: Record<string, unknown> } }) => {
+      if (variables?.input) postBodies.push(variables.input);
+      return {
+        data: {
+          publishAuthoringPendingChanges: {
+            revisionId: "rev-published",
+            state: {
+              id: "proj-1:thread-1",
+              projectId: "proj-1",
+              threadId: "thread-1",
+              revisionId: "rev-published",
+              count: 0,
+              items: [],
+            },
+          },
+        },
+      };
+    });
+    mockUseMutation.mockReturnValue([publishMutateFn, { loading: false }]);
+
+    await act(async () => {
+      root.render(
+        <PendingChangesSidebar
+          projectId="proj-1"
+          threadId="thread-1"
+          onClose={() => undefined}
+        />
+      );
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain("Ember Fox");
+    expect(container.textContent).toContain("Index Spark");
+
+    const publishAllBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="publish-all-pending-btn"]'
+    )!;
+    await act(async () => {
+      publishAllBtn.click();
+    });
+    await flushMicrotasks();
+
+    expect(postBodies).toEqual([
+      {
+        projectId: "proj-1",
+        threadId: "thread-1",
+        action: "publish_all",
+        itemId: null,
+      },
+    ]);
   });
 
   test("ArtworkResults uses individual view for a single image, grid view for 2..8 images, and paged grid view for > 8 images", async () => {
@@ -762,103 +792,110 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
   });
 
   test("Clicking a row in PendingChangesSidebar opens full-screen preview modal and supports Escape + Publish", async () => {
-    const origFetch = global.fetch;
     const postBodies: Array<Record<string, unknown>> = [];
-    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.startsWith("/api/authoring/pending-changes") && !init?.method) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              {
-                id: "besprited:hero_spider_man",
-                category: "artwork",
-                title: "Spider Man",
-                summary: "Edited sprite in Besprited",
-                cardKey: "hero_spider_man",
-                thumbnailUrl: "/uploads/spider_man_8x.png",
-              },
-            ],
-          }),
-        } as Response;
-      }
-      if (url === "/api/authoring/pending-changes" && init?.method === "POST") {
-        postBodies.push(JSON.parse(String(init.body)));
-        return {
-          ok: true,
-          json: async () => ({ revisionId: "rev-spider", items: [] }),
-        } as Response;
-      }
-      return { ok: true, json: async () => ({}) } as Response;
-    }) as typeof fetch;
-
-    try {
-      await act(async () => {
-        root.render(
-          <PendingChangesSidebar
-            projectId="proj-spider"
-            threadId="thread-spider"
-            onClose={() => undefined}
-          />
-        );
-      });
-      await flushMicrotasks();
-
-      expect(
-        document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
-      ).toBeNull();
-
-      const previewTrigger = container.querySelector<HTMLButtonElement>(
-        '[data-testid="preview-pending-besprited:hero_spider_man"]'
-      )!;
-      await act(async () => {
-        previewTrigger.click();
-      });
-
-      const modal = document.querySelector<HTMLElement>(
-        '[data-testid="pending-change-fullscreen-modal"]'
-      )!;
-      expect(modal).not.toBeNull();
-      const artImg = modal.querySelector<HTMLImageElement>(
-        '[data-testid="pending-fullscreen-artwork-img"]'
-      )!;
-      expect(artImg.getAttribute("src")).toBe("/uploads/spider_man_8x.png");
-
-      // Escape closes full-screen preview modal
-      await act(async () => {
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      });
-      expect(
-        document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
-      ).toBeNull();
-
-      // Re-open and Publish directly from full-screen modal
-      await act(async () => {
-        previewTrigger.click();
-      });
-      const fsPublishBtn = document.querySelector<HTMLButtonElement>(
-        '[data-testid="pending-fullscreen-publish-btn"]'
-      )!;
-      await act(async () => {
-        fsPublishBtn.click();
-      });
-      await flushMicrotasks();
-
-      expect(postBodies).toEqual([
-        {
+    mockApolloQuery.mockResolvedValue({
+      data: {
+        authoringPendingChanges: {
+          id: "proj-spider:thread-spider",
           projectId: "proj-spider",
           threadId: "thread-spider",
-          action: "publish_one",
-          itemId: "besprited:hero_spider_man",
+          revisionId: "rev-0",
+          count: 1,
+          items: [
+            {
+              id: "besprited:hero_spider_man",
+              category: "artwork",
+              title: "Spider Man",
+              summary: "Edited sprite in Besprited",
+              cardKey: "hero_spider_man",
+              thumbnailUrl: "/uploads/spider_man_8x.png",
+            },
+          ],
         },
-      ]);
-      expect(
-        document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
-      ).toBeNull();
-    } finally {
-      global.fetch = origFetch;
-    }
+      },
+    });
+    const publishMutateFn = jest.fn(async ({ variables }: { variables?: { input?: Record<string, unknown> } }) => {
+      if (variables?.input) postBodies.push(variables.input);
+      return {
+        data: {
+          publishAuthoringPendingChanges: {
+            revisionId: "rev-spider",
+            state: {
+              id: "proj-spider:thread-spider",
+              projectId: "proj-spider",
+              threadId: "thread-spider",
+              revisionId: "rev-spider",
+              count: 0,
+              items: [],
+            },
+          },
+        },
+      };
+    });
+    mockUseMutation.mockReturnValue([publishMutateFn, { loading: false }]);
+
+    await act(async () => {
+      root.render(
+        <PendingChangesSidebar
+          projectId="proj-spider"
+          threadId="thread-spider"
+          onClose={() => undefined}
+        />
+      );
+    });
+    await flushMicrotasks();
+
+    expect(
+      document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
+    ).toBeNull();
+
+    const previewTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-testid="preview-pending-besprited:hero_spider_man"]'
+    )!;
+    await act(async () => {
+      previewTrigger.click();
+    });
+
+    const modal = document.querySelector<HTMLElement>(
+      '[data-testid="pending-change-fullscreen-modal"]'
+    )!;
+    expect(modal).not.toBeNull();
+    const artImg = modal.querySelector<HTMLImageElement>(
+      '[data-testid="pending-fullscreen-artwork-img"]'
+    )!;
+    expect(artImg.getAttribute("src")).toBe("/uploads/spider_man_8x.png");
+
+    // Escape closes full-screen preview modal
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(
+      document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
+    ).toBeNull();
+
+    // Re-open and Publish directly from full-screen modal
+    await act(async () => {
+      previewTrigger.click();
+    });
+    const fsPublishBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="pending-fullscreen-publish-btn"]'
+    )!;
+    await act(async () => {
+      fsPublishBtn.click();
+    });
+    await flushMicrotasks();
+
+    expect(postBodies).toEqual([
+      {
+        projectId: "proj-spider",
+        threadId: "thread-spider",
+        action: "publish_one",
+        itemId: "besprited:hero_spider_man",
+      },
+    ]);
+    expect(
+      document.querySelector('[data-testid="pending-change-fullscreen-modal"]')
+    ).toBeNull();
   });
 
   test("Unity browser keyboard guard blocks Emscripten JSEvents preventDefault on composer textarea while MatchReply patches effect card names", async () => {
@@ -972,11 +1009,17 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
           }),
         } as Response;
       }
-      if (url.startsWith("/api/authoring/artifact-history?")) {
-        return { ok: true, json: async () => ({ versions }) } as Response;
-      }
       return { ok: true, json: async () => ({}) } as Response;
     }) as typeof fetch;
+    mockApolloQuery.mockResolvedValue({
+      data: {
+        authoringArtifactHistory: versions.map((v) => ({
+          ...v,
+          source: "besprited",
+          title: "Owl",
+        })),
+      },
+    });
 
     try {
       await act(async () => {
@@ -1478,11 +1521,44 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
       vfxPreview: {animatedUrl: "/art/flare.webp"}, cardKey: "owl", cardDesc: {art: {particleHierarchyJson: "{}"}},
       change: {operation: "assign", assignments: [{source: "particle effect 0123456789ab", cardKey: "owl"}]}}],
   ])("a saved %s proposal commits directly without appending a chat turn", async (type, label, result) => {
-    const original = global.fetch;
     const saved = jest.fn();
-    const fetchReview = jest.fn().mockResolvedValueOnce({ok: true, json: async () => ({review: null})})
-      .mockResolvedValueOnce({ok: true, json: async () => ({revision: {id: "updated"}})});
-    global.fetch = fetchReview;
+    mockUseQuery.mockReturnValue({
+      data: {
+        authoringArtReview: {
+          id: "project:thread",
+          projectId: "project",
+          threadId: "thread",
+          revisionId: "original",
+          activeReviewJson: null,
+          appliedProposalIds: [],
+        },
+      },
+      loading: false,
+      error: undefined,
+      refetch: jest.fn().mockResolvedValue({ data: {} }),
+    });
+    const mutateArtReview = jest.fn().mockResolvedValue({
+      data: {
+        mutateAuthoringArtReview: {
+          state: {
+            id: "project:thread",
+            projectId: "project",
+            threadId: "thread",
+            revisionId: "updated",
+            activeReviewJson: null,
+            appliedProposalIds: ["batch"],
+          },
+          revision: {
+            id: "updated",
+            projectId: "project",
+            revisionNumber: 2,
+            cardsMapJson: "{}",
+          },
+          project: null,
+        },
+      },
+    });
+    mockUseMutation.mockReturnValue([mutateArtReview, { loading: false }]);
     mockAppend.mockClear();
     mockAuiStateOverride = {
       thread: {isRunning: false, messages: []},
@@ -1498,15 +1574,39 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
         </ArtReviewProvider>));
       const apply = Array.from(container.querySelectorAll("button")).find(b => b.textContent === label)!;
       await act(async () => apply.click());
-      expect(JSON.parse(fetchReview.mock.calls[1][1].body)).toMatchObject({action: "apply", revision: "original", proposal: "batch"});
-      expect(saved).toHaveBeenCalledWith({id: "updated"});
+      expect(mutateArtReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variables: {
+            input: expect.objectContaining({
+              action: "apply",
+              revision: "original",
+              proposal: "batch",
+            }),
+          },
+        })
+      );
+      expect(saved).toHaveBeenCalledWith(expect.objectContaining({id: "updated"}));
       expect(mockAppend).not.toHaveBeenCalled();
 
       // Simulate a page reload / pod restart after the revision advanced to "updated":
       // the historical proposal bound to baseRevisionId "original" must stay dismissed.
       await act(async () => root.unmount());
       root = createRoot(container);
-      fetchReview.mockResolvedValueOnce({ok: true, json: async () => ({review: null})});
+      mockUseQuery.mockReturnValue({
+        data: {
+          authoringArtReview: {
+            id: "project:thread",
+            projectId: "project",
+            threadId: "thread",
+            revisionId: "updated",
+            activeReviewJson: null,
+            appliedProposalIds: ["batch"],
+          },
+        },
+        loading: false,
+        error: undefined,
+        refetch: jest.fn().mockResolvedValue({ data: {} }),
+      });
       await act(async () => root.render(
         <ArtReviewProvider projectId="project" threadId="thread" revision="updated" onSaved={saved}>
           <CurrentCards.Provider value={{owl: {cardDesc: {name: "Owl"}} as any}}>
@@ -1515,7 +1615,6 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
         </ArtReviewProvider>));
       expect(container.querySelector('[data-testid="artwork-approval-review"]')).toBeNull();
     } finally {
-      global.fetch = original;
       mockAuiStateOverride = null;
     }
   });

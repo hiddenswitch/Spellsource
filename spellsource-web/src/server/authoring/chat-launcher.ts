@@ -1,4 +1,9 @@
 import { nameNewConversation } from "./chat-title";
+import {
+  broadcastConversationChange,
+  broadcastProjectRefresh,
+  normalizeThreadSummary,
+} from "./workspace-events";
 import { expandFollowUps, userMessage, type FollowUp } from "../../lib/authoring-follow-up";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import {
@@ -161,9 +166,18 @@ export async function launchAuthoringChatTurn(
     await gqlClient.upsertChatMessage(assistantRow);
     const namingConversation =
       lastUserMessage && lastUserMessage.role === "user" && savedUserMessageId
-        ? nameNewConversation(gqlClient, thread, savedUserMessageId, lastUserMessage, userSub).catch((error) =>
-            console.warn("Could not name the conversation:", error)
-          )
+        ? nameNewConversation(gqlClient, thread, savedUserMessageId, lastUserMessage, userSub)
+            .then(async () => {
+              const refreshedThread = await gqlClient.getChatThread(thread.id).catch(() => null);
+              if (refreshedThread) {
+                await broadcastConversationChange({
+                  actorSub: userSub,
+                  type: "UPSERTED",
+                  thread: normalizeThreadSummary(refreshedThread, project.title),
+                });
+              }
+            })
+            .catch((error) => console.warn("Could not name the conversation:", error))
         : Promise.resolve();
 
     const registry = getAuthoringModelRegistry();
@@ -234,6 +248,13 @@ export async function launchAuthoringChatTurn(
       onToolProgress: (toolCallId, progress) => response.mark(toolCallId, { progress }),
       onRevisionProduced: (revId) => {
         producedRevisionId = revId;
+        void broadcastProjectRefresh({
+          gqlClient,
+          projectId,
+          type: "REVISION_UPDATED",
+          threadId: thread.id,
+          actorSub: userSub,
+        }).catch(() => undefined);
       },
     });
 
@@ -529,6 +550,7 @@ export async function launchAuthoringChatTurn(
                     data: { id: compactionId, status: "failed", beforeTokens: activeTokens },
                   });
                 }
+                await response.flush();
               }
             }
             if (status === "ERROR") {
@@ -577,6 +599,13 @@ export async function launchAuthoringChatTurn(
           messageId: assistantMessageId,
           timestamp: new Date().toISOString(),
         });
+        void broadcastProjectRefresh({
+          gqlClient,
+          projectId,
+          type: "PENDING_CHANGES_UPDATED",
+          threadId: thread.id,
+          actorSub: userSub,
+        }).catch(() => undefined);
         if (turnLoopLaunched) {
           turnSpan.end();
         }

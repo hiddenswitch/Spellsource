@@ -1,25 +1,21 @@
 /** @jest-environment node */
-import type { NextApiRequest, NextApiResponse } from "next";
-import artifactHistoryHandler from "../../pages/api/authoring/artifact-history";
-import { requireAuthoringGqlContext } from "../../server/authoring/request-auth";
+import { graphql } from "graphql";
+import {
+  executeRevertAuthoringArtifactVersion,
+  queryAuthoringArtifactHistory,
+} from "../../server/authoring/artifacts-service";
 import {
   listBespritedArtifactVersions,
   readBespritedArtifactVersionBytes,
   recordBespritedArtifactVersion,
 } from "../../server/authoring/besprited-diff-webp";
+import type { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
+import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 import {
   callSandboxBespritedMcp,
   toSandboxWorkspaceAsepritePath,
 } from "../../server/authoring/sandbox-besprited-client";
 import { userUploadStore } from "../../server/authoring/user-files";
-
-jest.mock("../../server/authoring/request-auth", () => {
-  const actual = jest.requireActual("../../server/authoring/request-auth");
-  return {
-    queryText: actual.queryText,
-    requireAuthoringGqlContext: jest.fn(),
-  };
-});
 
 jest.mock("../../server/authoring/besprited-diff-webp", () => ({
   humanizeArtifactTitle: jest.fn((s: string) => `Title:${s}`),
@@ -44,7 +40,6 @@ jest.mock("../../server/authoring/user-files", () => ({
   userUploadStore: jest.fn(),
 }));
 
-const mockRequireCtx = requireAuthoringGqlContext as jest.Mock;
 const mockListVersions = listBespritedArtifactVersions as jest.Mock;
 const mockReadVersionBytes = readBespritedArtifactVersionBytes as jest.Mock;
 const mockRecordVersion = recordBespritedArtifactVersion as jest.Mock;
@@ -54,33 +49,7 @@ const mockUserUploadStore = userUploadStore as jest.Mock;
 
 const SHA1 = "1".repeat(64);
 const SHA2 = "2".repeat(64);
-
-function makeRes() {
-  const headers: Record<string, string> = {};
-  let statusCode = 200;
-  let body: unknown;
-  let ended = false;
-  const res = {
-    setHeader: jest.fn((k: string, v: string) => {
-      headers[k] = v;
-      return res;
-    }),
-    status: jest.fn((code: number) => {
-      statusCode = code;
-      return res;
-    }),
-    json: jest.fn((payload: unknown) => {
-      body = payload;
-      ended = true;
-      return res;
-    }),
-    end: jest.fn(() => {
-      ended = true;
-      return res;
-    }),
-  } as unknown as NextApiResponse;
-  return { res, get: () => ({ headers, statusCode, body, ended }) };
-}
+const AUTH = { userSub: "user-1", accessToken: "tok-1", isGuest: false };
 
 let mockGqlClient: { getProject: jest.Mock; commitProjectPatch: jest.Mock };
 let mockStore: { putNamedArtifact: jest.Mock; close: jest.Mock };
@@ -91,10 +60,6 @@ beforeEach(() => {
     getProject: jest.fn(),
     commitProjectPatch: jest.fn(),
   };
-  mockRequireCtx.mockResolvedValue({
-    auth: { userSub: "user-1", accessToken: "tok-1" },
-    gqlClient: mockGqlClient,
-  });
   mockStore = {
     putNamedArtifact: jest.fn().mockResolvedValue(undefined),
     close: jest.fn(),
@@ -102,31 +67,35 @@ beforeEach(() => {
   mockUserUploadStore.mockReturnValue(mockStore);
 });
 
-describe("/api/authoring/artifact-history GET", () => {
-  test("stops early when auth context fails", async () => {
-    mockRequireCtx.mockImplementationOnce(async (_req: NextApiRequest, res: NextApiResponse) => {
-      res.status(401).json({ error: "Authentication required" });
-      return null;
+describe("authoringArtifactHistory GraphQL query", () => {
+  test("rejects unauthenticated GraphQL queries", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const res = await graphql({
+      schema,
+      source:
+        'query { authoringArtifactHistory(projectId: "proj-1") { id source title summary createdAt isCurrent } }',
+      contextValue: { auth: null },
     });
-    const r = makeRes();
-    await artifactHistoryHandler({ method: "GET", query: {} } as unknown as NextApiRequest, r.res);
-    expect(r.get().statusCode).toBe(401);
+    expect(res.errors?.[0]?.message).toMatch(/UNAUTHENTICATED/i);
   });
 
-  test("returns 400 when projectId is missing and 404 when project not found", async () => {
-    const r400 = makeRes();
-    await artifactHistoryHandler({ method: "GET", query: {} } as unknown as NextApiRequest, r400.res);
-    expect(r400.get().statusCode).toBe(400);
-    expect(r400.get().body).toEqual({ error: "projectId is required." });
+  test("rejects missing projectId and missing project", async () => {
+    await expect(
+      queryAuthoringArtifactHistory({
+        auth: AUTH,
+        projectId: "",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("projectId is required.");
 
     mockGqlClient.getProject.mockResolvedValueOnce(null);
-    const r404 = makeRes();
-    await artifactHistoryHandler(
-      { method: "GET", query: { projectId: "proj-missing" } } as unknown as NextApiRequest,
-      r404.res
-    );
-    expect(r404.get().statusCode).toBe(404);
-    expect(r404.get().body).toEqual({ error: "Project not found." });
+    await expect(
+      queryAuthoringArtifactHistory({
+        auth: AUTH,
+        projectId: "proj-missing",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Project not found.");
   });
 
   test("combines besprited versions and deduplicated card revisions with thumbnail mapping", async () => {
@@ -181,7 +150,6 @@ describe("/api/authoring/artifact-history GET", () => {
           },
         },
         {
-          // Identical fingerprint to r1 — should be deduplicated
           id: "r2",
           revisionNumber: 2,
           summary: "Unrelated card change",
@@ -199,16 +167,13 @@ describe("/api/authoring/artifact-history GET", () => {
       ],
     });
 
-    const r = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "GET",
-        query: { projectId: "proj-1", cardKey: "ember_fox", kind: "Artwork" },
-      } as unknown as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(200);
-    const versions = (r.get().body as any).versions;
+    const versions = await queryAuthoringArtifactHistory({
+      auth: AUTH,
+      projectId: "proj-1",
+      cardKey: "ember_fox",
+      kind: "Artwork",
+      gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+    });
     expect(versions).toHaveLength(4);
     expect(versions[0]).toMatchObject({ id: "ase_v2", source: "besprited", isCurrent: true });
     expect(versions[1]).toMatchObject({ id: "ase_v1", source: "besprited", isCurrent: false });
@@ -274,17 +239,15 @@ describe("/api/authoring/artifact-history GET", () => {
       ],
     });
 
-    const rEffect = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "GET",
-        query: { projectId: "proj-1", cardKey: "spark", kind: "Effect" },
-      } as unknown as NextApiRequest,
-      rEffect.res
-    );
+    const effectVersions = await queryAuthoringArtifactHistory({
+      auth: AUTH,
+      projectId: "proj-1",
+      cardKey: "spark",
+      kind: "Effect",
+      gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+    });
     expect(mockListVersions).not.toHaveBeenCalled();
-    expect(rEffect.get().statusCode).toBe(200);
-    expect((rEffect.get().body as any).versions).toEqual([
+    expect(effectVersions).toEqual([
       expect.objectContaining({
         id: "rev_r1",
         thumbnailUrl: "/api/authoring/uploads?owner=u&name=x",
@@ -322,53 +285,54 @@ describe("/api/authoring/artifact-history GET", () => {
         },
       ],
     });
-    const rScript = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "GET",
-        query: { projectId: "proj-1", cardKey: "spark", kind: "Script" },
-      } as unknown as NextApiRequest,
-      rScript.res
-    );
-    expect(rScript.get().statusCode).toBe(200);
-    const scriptVersions = (rScript.get().body as any).versions;
+    const scriptVersions = await queryAuthoringArtifactHistory({
+      auth: AUTH,
+      projectId: "proj-1",
+      cardKey: "spark",
+      kind: "Script",
+      gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+    });
     expect(scriptVersions).toHaveLength(2);
     expect(scriptVersions[0]).toMatchObject({ id: "rev_r2", thumbnailUrl: undefined, isCurrent: true });
     expect(scriptVersions[1]).toMatchObject({ id: "rev_r1", thumbnailUrl: undefined, isCurrent: false });
   });
 });
 
-describe("/api/authoring/artifact-history POST (revert)", () => {
-  test("validates body (object or JSON string) and project existence", async () => {
-    const r400 = makeRes();
-    await artifactHistoryHandler({ method: "POST", body: { projectId: "" } } as NextApiRequest, r400.res);
-    expect(r400.get().statusCode).toBe(400);
-    expect(r400.get().body).toEqual({ error: "Invalid artifact revert request." });
+describe("revertAuthoringArtifactVersion GraphQL mutation", () => {
+  test("validates input and project existence", async () => {
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "",
+        versionId: "ase_1",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Invalid artifact revert request.");
 
     mockGqlClient.getProject.mockResolvedValueOnce(null);
-    const r404 = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "POST",
-        body: JSON.stringify({ projectId: "proj-1", versionId: "ase_1" }),
-      } as NextApiRequest,
-      r404.res
-    );
-    expect(r404.get().statusCode).toBe(404);
-    expect(r404.get().body).toEqual({ error: "Project not found." });
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "proj-1",
+        versionId: "ase_1",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Project not found.");
   });
 
   test("reverts besprited ase_ version, handles missing version/bytes, and tolerates MCP error", async () => {
     mockGqlClient.getProject.mockResolvedValue({ id: "proj-1", headRevision: { cardsMap: {} } });
 
     mockListVersions.mockResolvedValueOnce([]);
-    const rNoVer = makeRes();
-    await artifactHistoryHandler(
-      { method: "POST", body: { projectId: "proj-1", versionId: "ase_missing", cardKey: "fox" } } as NextApiRequest,
-      rNoVer.res
-    );
-    expect(rNoVer.get().statusCode).toBe(404);
-    expect(rNoVer.get().body).toEqual({ error: "Sprite version not found." });
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "proj-1",
+        versionId: "ase_missing",
+        cardKey: "fox",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Sprite version not found.");
 
     const targetVer = {
       versionId: "ase_v1",
@@ -379,13 +343,14 @@ describe("/api/authoring/artifact-history POST (revert)", () => {
     };
     mockListVersions.mockResolvedValueOnce([targetVer]);
     mockReadVersionBytes.mockResolvedValueOnce(null);
-    const rNoBytes = makeRes();
-    await artifactHistoryHandler(
-      { method: "POST", body: { projectId: "proj-1", versionId: "ase_v1" } } as NextApiRequest,
-      rNoBytes.res
-    );
-    expect(rNoBytes.get().statusCode).toBe(404);
-    expect(rNoBytes.get().body).toEqual({ error: "Stored sprite bytes unavailable." });
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "proj-1",
+        versionId: "ase_v1",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Stored sprite bytes unavailable.");
 
     const bytes = Buffer.from("ASEF-bytes");
     mockListVersions.mockResolvedValueOnce([targetVer]);
@@ -396,45 +361,45 @@ describe("/api/authoring/artifact-history POST (revert)", () => {
       thumbnailUrl: "/thumb-v3.webp",
     });
 
-    const rOk = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "POST",
-        body: { projectId: "proj-1", versionId: "ase_v1", filePath: "/workspace/artifacts/fox.aseprite" },
-      } as NextApiRequest,
-      rOk.res
-    );
-    expect(rOk.get().statusCode).toBe(200);
-    expect(rOk.get().body).toEqual({
-      ok: true,
+    const rOk = await executeRevertAuthoringArtifactVersion({
+      auth: AUTH,
+      projectId: "proj-1",
+      versionId: "ase_v1",
+      filePath: "/workspace/artifacts/fox.aseprite",
+      gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+    });
+    expect(rOk).toMatchObject({
       revertedSource: "besprited",
       versionId: "ase_v3",
       thumbnailUrl: "/thumb-v3.webp",
     });
     expect(mockToSandboxPath).toHaveBeenCalledWith("/workspace/artifacts/fox.aseprite");
-    expect(mockStore.putNamedArtifact).toHaveBeenCalledWith("fox.aseprite", bytes, "application/octet-stream");
+    expect(mockStore.putNamedArtifact).toHaveBeenCalledWith(
+      "fox.aseprite",
+      bytes,
+      "application/octet-stream"
+    );
     expect(mockStore.close).toHaveBeenCalledTimes(1);
 
-    // Fallback when recordBespritedArtifactVersion returns null
     mockListVersions.mockResolvedValueOnce([targetVer]);
     mockReadVersionBytes.mockResolvedValueOnce(bytes);
     mockCallMcp.mockResolvedValueOnce({ ok: true });
     mockRecordVersion.mockResolvedValueOnce(null);
-    const rFallback = makeRes();
-    await artifactHistoryHandler(
-      { method: "POST", body: { projectId: "proj-1", versionId: "ase_v1", cardKey: "fox" } } as NextApiRequest,
-      rFallback.res
-    );
-    expect(rFallback.get().statusCode).toBe(200);
-    expect(rFallback.get().body).toEqual({
-      ok: true,
+    const rFallback = await executeRevertAuthoringArtifactVersion({
+      auth: AUTH,
+      projectId: "proj-1",
+      versionId: "ase_v1",
+      cardKey: "fox",
+      gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+    });
+    expect(rFallback).toMatchObject({
       revertedSource: "besprited",
       versionId: "ase_v1",
       thumbnailUrl: "/thumb-v1.webp",
     });
   });
 
-  test("reverts rev_ versions across Effect, Script, and full card (add/replace/409/404/400)", async () => {
+  test("reverts rev_ versions across Effect, Script, and full card (add/replace/conflict/missing)", async () => {
     const baseProject = {
       id: "proj-1",
       headRevisionId: "r2",
@@ -465,38 +430,39 @@ describe("/api/authoring/artifact-history POST (revert)", () => {
 
     mockGqlClient.getProject.mockResolvedValue(baseProject);
 
-    // Missing revision -> 404
-    const rNoRev = makeRes();
-    await artifactHistoryHandler(
-      { method: "POST", body: { projectId: "proj-1", versionId: "rev_missing", cardKey: "hero~1/a" } } as NextApiRequest,
-      rNoRev.res
-    );
-    expect(rNoRev.get().statusCode).toBe(404);
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "proj-1",
+        versionId: "rev_missing",
+        cardKey: "hero~1/a",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Project revision not found.");
 
-    // Missing card in revision -> 400
-    const rNoCard = makeRes();
-    await artifactHistoryHandler(
-      { method: "POST", body: { projectId: "proj-1", versionId: "rev_r1", cardKey: "absent" } } as NextApiRequest,
-      rNoCard.res
-    );
-    expect(rNoCard.get().statusCode).toBe(400);
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "proj-1",
+        versionId: "rev_r1",
+        cardKey: "absent",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Card not present in the selected revision.");
 
-    // Revert Effect only (merges particleHierarchyJson, escapes JSON pointer)
     mockGqlClient.commitProjectPatch.mockResolvedValueOnce({
       ok: true,
       revision: { id: "r3", revisionNumber: 3 },
     });
-    const rEffect = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "POST",
-        body: { projectId: "proj-1", versionId: "rev_r1", cardKey: "hero~1/a", kind: "Effect" },
-      } as NextApiRequest,
-      rEffect.res
-    );
-    expect(rEffect.get().statusCode).toBe(200);
-    expect(rEffect.get().body).toEqual({
-      ok: true,
+    const rEffect = await executeRevertAuthoringArtifactVersion({
+      auth: AUTH,
+      projectId: "proj-1",
+      versionId: "rev_r1",
+      cardKey: "hero~1/a",
+      kind: "Effect",
+      gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+    });
+    expect(rEffect).toMatchObject({
       revertedSource: "revision",
       revisionId: "r3",
       revisionNumber: 3,
@@ -519,20 +485,18 @@ describe("/api/authoring/artifact-history POST (revert)", () => {
       })
     );
 
-    // Revert Script only
     mockGqlClient.commitProjectPatch.mockResolvedValueOnce({
       ok: true,
       revision: { id: "r4", revisionNumber: 4 },
     });
-    const rScript = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "POST",
-        body: { projectId: "proj-1", versionId: "rev_r1", cardKey: "hero~1/a", kind: "Script" },
-      } as NextApiRequest,
-      rScript.res
-    );
-    expect(rScript.get().statusCode).toBe(200);
+    await executeRevertAuthoringArtifactVersion({
+      auth: AUTH,
+      projectId: "proj-1",
+      versionId: "rev_r1",
+      cardKey: "hero~1/a",
+      kind: "Script",
+      gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+    });
     expect(mockGqlClient.commitProjectPatch).toHaveBeenLastCalledWith(
       expect.objectContaining({
         patches: [
@@ -546,18 +510,16 @@ describe("/api/authoring/artifact-history POST (revert)", () => {
       })
     );
 
-    // Revert deleted card -> uses op: "add" and handles 409 conflict
     mockGqlClient.commitProjectPatch.mockResolvedValueOnce({ ok: false });
-    const rConflict = makeRes();
-    await artifactHistoryHandler(
-      {
-        method: "POST",
-        body: { projectId: "proj-1", versionId: "rev_r1", cardKey: "deleted_card" },
-      } as NextApiRequest,
-      rConflict.res
-    );
-    expect(rConflict.get().statusCode).toBe(409);
-    expect(rConflict.get().body).toEqual({ error: "Project changed concurrently; try again." });
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "proj-1",
+        versionId: "rev_r1",
+        cardKey: "deleted_card",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Project changed concurrently; try again.");
     expect(mockGqlClient.commitProjectPatch).toHaveBeenLastCalledWith(
       expect.objectContaining({
         patches: [expect.objectContaining({ op: "add", path: "/cards_map/deleted_card" })],
@@ -565,14 +527,15 @@ describe("/api/authoring/artifact-history POST (revert)", () => {
     );
   });
 
-  test("returns 400 for unsupported versionId prefixes", async () => {
+  test("rejects unsupported versionId prefixes", async () => {
     mockGqlClient.getProject.mockResolvedValueOnce({ id: "proj-1", headRevision: { cardsMap: {} } });
-    const r = makeRes();
-    await artifactHistoryHandler(
-      { method: "POST", body: { projectId: "proj-1", versionId: "other_123" } } as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(400);
-    expect(r.get().body).toEqual({ error: "Unsupported version identifier." });
+    await expect(
+      executeRevertAuthoringArtifactVersion({
+        auth: AUTH,
+        projectId: "proj-1",
+        versionId: "other_123",
+        gqlClient: mockGqlClient as unknown as AuthoringGraphQLDataClient,
+      })
+    ).rejects.toThrow("Unsupported version identifier.");
   });
 });

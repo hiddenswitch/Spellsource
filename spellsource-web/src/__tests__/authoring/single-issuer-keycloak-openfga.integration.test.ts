@@ -1,16 +1,23 @@
 /**
  * @jest-environment node
  */
+import { graphql } from "graphql";
 import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { NextApiRequest, NextApiResponse } from "next";
 import WebSocket, { WebSocketServer } from "ws";
-import authoringSharePlayHandler from "../../pages/api/authoring/share-play";
-import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
+import {
+  ensureKeycloakGuestNextAuthSession,
+  getSessionDirect,
+} from "../../pages/api/auth/[...nextauth]";
 import { sealBespritedWidgetGrant } from "../../server/authoring/besprited-widget-grants";
 import { ensureBespritedWsUpgradeAttached } from "../../server/authoring/besprited-ws-proxy";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
+import {
+  createAuthoringAgentGraphQLSchema,
+  defaultAuthFromRequest,
+} from "../../server/authoring/graphql-subgraph";
 import { matchCredentials } from "../../server/authoring/match-receipt";
 import {
   InMemoryOpenFgaClient,
@@ -170,23 +177,32 @@ describe("Single-Issuer Keycloak + OpenFGA Phase 2 & Phase 3 Integration", () =>
       })
     ).toBe(false);
 
+    const schema = createAuthoringAgentGraphQLSchema();
+    const runSharePlayGql = async (
+      operation: string,
+      payload: Record<string, unknown>,
+      reqLike: { headers: Record<string, string>; cookies: Record<string, string> }
+    ) => {
+      const auth = await defaultAuthFromRequest(reqLike as never);
+      const out = await graphql({
+        schema,
+        source:
+          "mutation SharePlay($op: String!, $payloadJson: String!) { mutateAuthoringSharePlay(operation: $op, payloadJson: $payloadJson) }",
+        variableValues: { op: operation, payloadJson: JSON.stringify(payload) },
+        contextValue: { auth },
+      });
+      expect(out.errors).toBeUndefined();
+      return JSON.parse(String(out.data?.mutateAuthoringSharePlay)) as Record<string, unknown>;
+    };
+
     // 2. Host creates opponent invite -> returns an OpenFGA invite:<uuid> resource ID (NOT a JWE token!)
-    const inviteRes = makeMockApiRes();
-    await authoringSharePlayHandler(
-      {
-        method: "POST",
-        headers: { authorization: `Bearer ${hostJwt}` },
-        cookies: {},
-        body: {
-          operation: "invite_opponent",
-          projectId: "proj-match-1",
-          resumeToken: hostCreds.resumeToken,
-        },
-      } as unknown as NextApiRequest,
-      inviteRes.res
+    const inviteBody = await runSharePlayGql(
+      "invite_opponent",
+      { projectId: "proj-match-1", resumeToken: hostCreds.resumeToken },
+      { headers: { authorization: `Bearer ${hostJwt}` }, cookies: {} }
     );
-    expect(inviteRes.getStatus()).toBe(200);
-    const inviteUuid = String(inviteRes.getBody().token);
+    expect(inviteBody.status).toBe(200);
+    const inviteUuid = String(inviteBody.token);
     expect(inviteUuid).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     );
@@ -199,41 +215,36 @@ describe("Single-Issuer Keycloak + OpenFGA Phase 2 & Phase 3 Integration", () =>
     ).toBe(true);
 
     // 3. Inspecting the assigned opponent invite does NOT mint a Keycloak guest account yet
-    const inspectRes = makeMockApiRes();
-    await authoringSharePlayHandler(
-      {
-        method: "POST",
-        headers: {},
-        cookies: {},
-        body: { operation: "join_opponent", token: inviteUuid, inspect: true },
-      } as unknown as NextApiRequest,
-      inspectRes.res
+    const inspectBody = await runSharePlayGql(
+      "join_opponent",
+      { token: inviteUuid, inspect: true },
+      { headers: {}, cookies: {} }
     );
-    expect(inspectRes.getStatus()).toBe(200);
-    expect(inspectRes.getBody()).toEqual({ mode: "assigned" });
+    expect(inspectBody.status).toBe(200);
+    expect(inspectBody.mode).toBe("assigned");
     expect(
       gqlSpy.mock.calls.some(([q]) => String(q).includes("CreateKeycloakGuestSession"))
     ).toBe(false);
 
-    // 4. Incognito opponent clicks "Join match" -> mints Keycloak Guest RS256 JWT into standard
-    //    NextAuth session cookie (NO spellsource-invited-player / spellsource-play-guest cookies!),
-    //    redeems invite:<uuid> in OpenFGA, and obtains seat-1 credentials
-    const joinRes = makeMockApiRes();
-    await authoringSharePlayHandler(
-      {
-        method: "POST",
-        headers: {},
-        cookies: {},
-        body: { operation: "join_opponent", token: inviteUuid },
-      } as unknown as NextApiRequest,
-      joinRes.res
+    // 4. Incognito opponent clicks "Join match" -> NextAuth keycloak-guest mints Keycloak Guest RS256 JWT
+    //    into standard NextAuth session cookie (NO spellsource-invited-player / spellsource-play-guest cookies!),
+    //    then mutateAuthoringSharePlay redeems invite:<uuid> in OpenFGA and obtains seat-1 credentials
+    const cookieOut = makeMockApiRes();
+    const anonGqlClient = new AuthoringGraphQLDataClient(
+      { userSub: "", accessToken: "" },
+      { allowAnonymous: true }
     );
-    expect(joinRes.getStatus()).toBe(200);
-    const setCookieHeader = String(joinRes.getHeaders()["Set-Cookie"] ?? "");
+    const guestSession = await ensureKeycloakGuestNextAuthSession(
+      { headers: {}, cookies: {} } as unknown as NextApiRequest,
+      cookieOut.res,
+      anonGqlClient,
+      { allowCreate: true, decks: true }
+    );
+    expect(guestSession?.accessToken).toBe(mintedGuestJwt);
+    const setCookieHeader = String(cookieOut.getHeaders()["Set-Cookie"] ?? "");
     expect(setCookieHeader).toContain("next-auth.session-token=");
     expect(setCookieHeader).not.toContain("spellsource-invited-player");
     expect(setCookieHeader).not.toContain("spellsource-play-guest");
-    expect(joinRes.getBody().webglAccessToken).toBe(mintedGuestJwt);
 
     // Verify NextAuth getSessionDirect reads the newly set standard NextAuth guest cookie natively!
     const cookiePair = setCookieHeader.split(";")[0];
@@ -247,6 +258,17 @@ describe("Single-Issuer Keycloak + OpenFGA Phase 2 & Phase 3 Integration", () =>
     expect(parsedSession?.token?.sub).toBe("kc-guest-opponent-77");
     expect(parsedSession?.token?.isGuest).toBe(true);
     expect(parsedSession?.token?.accessToken).toBe(mintedGuestJwt);
+
+    const joinBody = await runSharePlayGql(
+      "join_opponent",
+      { token: inviteUuid },
+      {
+        headers: { cookie: `${cookieName}=${cookieVal}` },
+        cookies: { [cookieName]: cookieVal },
+      }
+    );
+    expect(joinBody.status).toBe(200);
+    expect(joinBody.webglAccessToken).toBe(mintedGuestJwt);
 
     // Verify OpenFGA grants guest opponent seat 1 (`can_control_seat1`) and NEVER seat 0 (`can_control_seat0`)
     expect(
@@ -265,19 +287,17 @@ describe("Single-Issuer Keycloak + OpenFGA Phase 2 & Phase 3 Integration", () =>
     ).toBe(false);
 
     // 5. Guest opponent reloads `/game` -> resumes seat 1 using standard NextAuth cookie!
-    const opponentResumeToken = String(joinRes.getBody().resumeToken);
-    const resumeRes = makeMockApiRes();
-    await authoringSharePlayHandler(
+    const opponentResumeToken = String(joinBody.resumeToken);
+    const resumeBody = await runSharePlayGql(
+      "resume_match",
+      { opponent: true, resumeToken: opponentResumeToken },
       {
-        method: "POST",
         headers: { cookie: `${cookieName}=${cookieVal}` },
         cookies: { [cookieName]: cookieVal },
-        body: { operation: "resume_match", opponent: true, resumeToken: opponentResumeToken },
-      } as unknown as NextApiRequest,
-      resumeRes.res
+      }
     );
-    expect(resumeRes.getStatus()).toBe(200);
-    expect(resumeRes.getBody().webglAccessToken).toBe(mintedGuestJwt);
+    expect(resumeBody.status).toBe(200);
+    expect(resumeBody.webglAccessToken).toBe(mintedGuestJwt);
 
     // 6. A different user trying to resume the guest's seat receipt gets 403!
     const hijackerJwt = makeFakeJwt({
@@ -285,18 +305,12 @@ describe("Single-Issuer Keycloak + OpenFGA Phase 2 & Phase 3 Integration", () =>
       preferred_username: "mallory",
       exp: nowSec + 3600,
     });
-    const hijackRes = makeMockApiRes();
-    await authoringSharePlayHandler(
-      {
-        method: "POST",
-        headers: {},
-        cookies: {},
-        body: { operation: "resume_match", opponent: true, resumeToken: opponentResumeToken },
-      } as unknown as NextApiRequest,
-      hijackRes.res
+    const hijackBody = await runSharePlayGql(
+      "resume_match",
+      { opponent: true, resumeToken: opponentResumeToken },
+      { headers: { authorization: `Bearer ${hijackerJwt}` }, cookies: {} }
     );
-    expect(hijackRes.getStatus()).toBe(403);
-    expect(hijackerJwt).toBeTruthy();
+    expect(hijackBody.status).toBe(403);
 
     // 7. Snapshot playtest (`play_snapshot`) reuses the same NextAuth Keycloak Guest session
     jest
@@ -312,18 +326,16 @@ describe("Single-Issuer Keycloak + OpenFGA Phase 2 & Phase 3 Integration", () =>
         gameOver: null,
       } as never);
     const snapInviteUuid = "11111111-2222-4333-8444-555555555555";
-    const snapRes = makeMockApiRes();
-    await authoringSharePlayHandler(
+    const snapBody = await runSharePlayGql(
+      "play_snapshot",
+      { token: snapInviteUuid, webgl: true },
       {
-        method: "POST",
         headers: { cookie: `${cookieName}=${cookieVal}` },
         cookies: { [cookieName]: cookieVal },
-        body: { operation: "play_snapshot", token: snapInviteUuid, webgl: true },
-      } as unknown as NextApiRequest,
-      snapRes.res
+      }
     );
-    expect(snapRes.getStatus()).toBe(200);
-    expect(snapRes.getBody().webglAccessToken).toBe(mintedGuestJwt);
+    expect(snapBody.status).toBe(200);
+    expect(snapBody.webglAccessToken).toBe(mintedGuestJwt);
   });
 
   test("Phase 3: live HTTP Keycloak JWKS endpoint + RS256 verification on Besprited WebSocket upgrade (accepts valid aud=besprited JWT; rejects expired, wrong-aud, tampered, and wrong-sub JWTs)", async () => {

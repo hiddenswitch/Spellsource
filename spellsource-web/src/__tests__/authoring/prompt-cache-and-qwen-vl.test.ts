@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { generateText, stepCountIs, type ModelMessage } from "ai";
 import type { GenerationContextJson } from "../../lib/authoring-types";
@@ -229,6 +229,25 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
     }
 
     if (!healthy) {
+      let bestGpu = "1";
+      try {
+        const csv = execFileSync(
+          "nvidia-smi",
+          ["--query-gpu=index,memory.free", "--format=csv,noheader,nounits"],
+          { encoding: "utf8" }
+        );
+        const parsed = csv
+          .trim()
+          .split("\n")
+          .map((line) => {
+            const [idx, free] = line.split(",").map((s) => s.trim());
+            return { idx, free: Number(free) || 0 };
+          })
+          .sort((a, b) => b.free - a.free);
+        if (parsed[0]?.idx) bestGpu = parsed[0].idx;
+      } catch {
+        // default to GPU 1
+      }
       const logChunks: string[] = [];
       spawnedVllm = spawn(
         vllmBin,
@@ -244,9 +263,10 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
           "--dtype",
           "bfloat16",
           "--max-model-len",
-          "32768",
+          "28672",
           "--gpu-memory-utilization",
           "0.45",
+          "--enforce-eager",
           "--enable-prefix-caching",
           "--enable-prompt-tokens-details",
           "--enable-auto-tool-choice",
@@ -260,7 +280,7 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
           stdio: ["ignore", "pipe", "pipe"],
           env: {
             ...process.env,
-            CUDA_VISIBLE_DEVICES: "1",
+            CUDA_VISIBLE_DEVICES: bestGpu,
             HF_HUB_OFFLINE: "1",
           },
         }
@@ -307,7 +327,7 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
           providerId: "vllm",
           modelId: "qwen3-vl-2b",
           baseURL: vllmBaseUrl,
-          contextTokens: 32768,
+          contextTokens: 28672,
         },
       ]),
     });
@@ -357,10 +377,31 @@ describe("Prompt-Cache Determinism & Live Local GPU-1 Qwen/Qwen3-VL-2B-Instruct 
     const providerOptions = buildPromptCacheProviderOptions("spellsource-authoring", project.id);
 
     // TURN 1: Qwen3-VL-2B-Instruct parses & executes `upsert_cards` to create "Solaris Sunweaver"
+    const turn1ArgsJson = JSON.stringify(
+      {
+        summary: "Create Solaris Sunweaver",
+        cards: [
+          {
+            cardKey: "minion_solaris_sunweaver",
+            cardDesc: {
+              name: "Solaris Sunweaver",
+              type: "MINION",
+              heroClass: "GOLD",
+              rarity: "RARE",
+              baseManaCost: 4,
+              baseAttack: 4,
+              baseHp: 5,
+              description: "Guard.",
+            },
+          },
+        ],
+      },
+      null,
+      2
+    );
     const turn1UserMsg: ModelMessage = {
       role: "user",
-      content:
-        'Call the `upsert_cards` tool right now with summary "Create Solaris Sunweaver" and cards: [{ "cardKey": "minion_solaris_sunweaver", "cardDesc": { "name": "Solaris Sunweaver", "type": "MINION", "heroClass": "GOLD", "rarity": "RARE", "baseManaCost": 4, "baseAttack": 4, "baseHp": 5, "description": "Guard. Opener: Gain 4 Armor.", "battlecry": { "targetSelection": "NONE", "spell": { "class": "BuffSpell", "target": "FRIENDLY_HERO", "armorBonus": 4 } } } }]. Do not reply with plain text first; invoke `upsert_cards` directly.',
+      content: `Call the \`upsert_cards\` tool right now with these exact JSON arguments:\n${turn1ArgsJson}\nDo not reply with plain text first; invoke \`upsert_cards\` directly.`,
     };
 
     const turn1 = await generateText({

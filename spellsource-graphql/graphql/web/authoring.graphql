@@ -44,6 +44,106 @@ fragment AuthoringShareSummaryFields on AuthoringShareSummary {
   }
 }
 
+fragment AuthoringRevisionFields on AuthoringRevision {
+  id
+  projectId
+  revisionNumber
+  parentRevisionId
+  source
+  summary
+  cardsMapJson
+  testsMapJson
+  encounterSpecJson
+  createdAt
+}
+
+fragment AuthoringThreadSummaryFields on AuthoringThreadSummary {
+  id
+  projectId
+  projectTitle
+  createdBySub
+  title
+  activeRevisionId
+  activeSessionId
+  badgesJson
+  isArchived
+  createdAt
+  updatedAt
+}
+
+fragment AuthoringSnapshotSummaryFields on AuthoringSnapshotSummary {
+  id
+  projectId
+  pinnedRevisionId
+  label
+  snapshotJson
+  createdAt
+}
+
+fragment AuthoringProjectFields on AuthoringProject {
+  id
+  ownerSub
+  title
+  scope
+  isShared
+  sharedCardKey
+  defaultStyleSheetArtHash
+  defaultPaletteHexes
+  headRevisionId
+  headRevision {
+    ...AuthoringRevisionFields
+  }
+  revisions {
+    ...AuthoringRevisionFields
+  }
+  chatThread {
+    ...AuthoringThreadSummaryFields
+  }
+  threads {
+    ...AuthoringThreadSummaryFields
+  }
+  snapshots {
+    ...AuthoringSnapshotSummaryFields
+  }
+  createdAt
+  updatedAt
+}
+
+fragment AuthoringArtReviewStateFields on AuthoringArtReviewState {
+  id
+  projectId
+  threadId
+  revisionId
+  activeReviewJson
+  appliedProposalIds
+}
+
+fragment AuthoringPendingChangeItemFields on AuthoringPendingChangeItem {
+  id
+  cardKey
+  title
+  category
+  summary
+  thumbnailUrl
+  cardDescJson
+  proposalSource
+  bespritedVersionId
+  effectHierarchyJson
+  messageId
+  toolCallId
+}
+
+fragment AuthoringPendingChangesStateFields on AuthoringPendingChangesState {
+  id
+  projectId
+  threadId
+  revisionId
+  count
+  items {
+    ...AuthoringPendingChangeItemFields
+  }
+}
+
 query AuthoringConversation($threadId: ID!) {
   authoringConversation(threadId: $threadId) {
     threadId
@@ -120,6 +220,88 @@ query AuthoringAgentStatus {
   }
 }
 
+query AuthoringProjects {
+  authoringProjects {
+    ...AuthoringProjectFields
+  }
+}
+
+query AuthoringProject($projectId: ID!) {
+  authoringProject(projectId: $projectId) {
+    ...AuthoringProjectFields
+  }
+}
+
+query AuthoringConversations {
+  authoringConversations {
+    ...AuthoringThreadSummaryFields
+  }
+}
+
+query AuthoringArtReview($projectId: ID!, $threadId: ID!, $revisionId: ID) {
+  authoringArtReview(projectId: $projectId, threadId: $threadId, revisionId: $revisionId) {
+    ...AuthoringArtReviewStateFields
+  }
+}
+
+query AuthoringPendingChanges($projectId: ID!, $threadId: ID) {
+  authoringPendingChanges(projectId: $projectId, threadId: $threadId) {
+    ...AuthoringPendingChangesStateFields
+  }
+}
+
+query AuthoringArtifacts($tab: String, $kinds: [String!], $after: String) {
+  authoringArtifacts(tab: $tab, kinds: $kinds, after: $after) {
+    items {
+      id
+      kind
+      title
+      projectId
+      threadId
+      messageId
+      toolCallId
+      thumbnail
+      cardKey
+      filePath
+    }
+    after
+  }
+}
+
+query AuthoringArtifactPreview($projectId: ID, $messageId: ID!, $toolCallId: String!, $artifactId: String!) {
+  authoringArtifactPreview(projectId: $projectId, messageId: $messageId, toolCallId: $toolCallId, artifactId: $artifactId) {
+    json
+  }
+}
+
+query AuthoringArtifactHistory($projectId: ID!, $cardKey: String, $filePath: String, $kind: String) {
+  authoringArtifactHistory(projectId: $projectId, cardKey: $cardKey, filePath: $filePath, kind: $kind) {
+    id
+    source
+    title
+    summary
+    createdAt
+    thumbnailUrl
+    revisionNumber
+    isCurrent
+  }
+}
+
+query WorkshopSearch($after: String) {
+  workshopSearch(after: $after) {
+    gzipBase64
+    after
+  }
+}
+
+query AuthoringSharedCardPreview($projectId: ID!, $cardKey: String) {
+  authoringSharedCardPreview(projectId: $projectId, cardKey: $cardKey)
+}
+
+query AuthoringRogueRun {
+  authoringRogueRun
+}
+
 mutation SendAuthoringChatMessage($input: SendAuthoringChatMessageInput!) {
   sendAuthoringChatMessage(input: $input) {
     threadId
@@ -185,6 +367,141 @@ mutation RewindAuthoringThread($threadId: ID!, $messageId: ID!) {
   rewindAuthoringThread(threadId: $threadId, messageId: $messageId)
 }
 
+mutation CreateAuthoringProject($title: String!, $scope: String, $initialCardsMapJson: String) {
+  createAuthoringProject(title: $title, scope: $scope, initialCardsMapJson: $initialCardsMapJson) {
+    ...AuthoringProjectFields
+  }
+}
+
+mutation CommitAuthoringProjectPatch($input: CommitAuthoringProjectPatchInput!) {
+  commitAuthoringProjectPatch(input: $input) {
+    ok
+    revision {
+      ...AuthoringRevisionFields
+    }
+    project {
+      ...AuthoringProjectFields
+    }
+    conflictJson
+  }
+}
+
+mutation CreateAuthoringThread($projectId: ID!, $title: String, $activeRevisionId: ID) {
+  createAuthoringThread(projectId: $projectId, title: $title, activeRevisionId: $activeRevisionId) {
+    ...AuthoringThreadSummaryFields
+  }
+}
+
+mutation RenameAuthoringThread($threadId: ID!, $title: String!) {
+  renameAuthoringThread(threadId: $threadId, title: $title) {
+    ...AuthoringThreadSummaryFields
+  }
+}
+
+mutation SwitchAuthoringThread($threadId: ID!, $activeRevisionId: ID, $activeSessionId: ID) {
+  switchAuthoringThread(threadId: $threadId, activeRevisionId: $activeRevisionId, activeSessionId: $activeSessionId) {
+    thread {
+      ...AuthoringThreadSummaryFields
+    }
+    messagesJson
+  }
+}
+
+mutation ArchiveAuthoringThread($threadId: ID!, $projectId: ID) {
+  archiveAuthoringThread(threadId: $threadId, projectId: $projectId) {
+    ...AuthoringThreadSummaryFields
+  }
+}
+
+mutation MutateAuthoringArtReview($input: AuthoringArtReviewInput!) {
+  mutateAuthoringArtReview(input: $input) {
+    state {
+      ...AuthoringArtReviewStateFields
+    }
+    revision {
+      ...AuthoringRevisionFields
+    }
+    project {
+      ...AuthoringProjectFields
+    }
+  }
+}
+
+mutation PublishAuthoringPendingChanges($input: PublishAuthoringPendingChangesInput!) {
+  publishAuthoringPendingChanges(input: $input) {
+    state {
+      ...AuthoringPendingChangesStateFields
+    }
+    project {
+      ...AuthoringProjectFields
+    }
+    revisionId
+    publishedCardKeys
+    errorsJson
+  }
+}
+
+mutation RevertAuthoringArtifactVersion($input: RevertAuthoringArtifactVersionInput!) {
+  revertAuthoringArtifactVersion(input: $input) {
+    revertedSource
+    versionId
+    thumbnailUrl
+    revisionId
+    revisionNumber
+    project {
+      ...AuthoringProjectFields
+    }
+  }
+}
+
+mutation UploadAuthoringArt($projectId: ID!, $cardKey: String, $pngBase64: String!, $prompt: String) {
+  uploadAuthoringArt(projectId: $projectId, cardKey: $cardKey, pngBase64: $pngBase64, prompt: $prompt) {
+    sha256
+    artUrl
+  }
+}
+
+mutation SaveAuthoringBespritedWidget($session: String!, $action: String, $cardKey: String, $revision: Int) {
+  saveAuthoringBespritedWidget(session: $session, action: $action, cardKey: $cardKey, revision: $revision) {
+    resultJson
+    project {
+      ...AuthoringProjectFields
+    }
+  }
+}
+
+mutation RunAuthoringSandboxTests($projectId: ID!, $cardsMapJson: String, $testsMapJson: String, $fuzzGames: Int) {
+  runAuthoringSandboxTests(projectId: $projectId, cardsMapJson: $cardsMapJson, testsMapJson: $testsMapJson, fuzzGames: $fuzzGames)
+}
+
+mutation MutateAuthoringBulkRecode($input: AuthoringBulkRecodeInput!) {
+  mutateAuthoringBulkRecode(input: $input) {
+    resultJson
+    revision {
+      ...AuthoringRevisionFields
+    }
+    project {
+      ...AuthoringProjectFields
+    }
+  }
+}
+
+mutation MutateAuthoringProjectAction($operation: String!, $payloadJson: String!) {
+  mutateAuthoringProjectAction(operation: $operation, payloadJson: $payloadJson)
+}
+
+mutation MutateAuthoringSharePlay($operation: String!, $payloadJson: String!) {
+  mutateAuthoringSharePlay(operation: $operation, payloadJson: $payloadJson)
+}
+
+mutation MutateAuthoringRogueRun($action: String!, $payloadJson: String) {
+  mutateAuthoringRogueRun(action: $action, payloadJson: $payloadJson)
+}
+
+mutation ReportAuthoringClientError($input: ReportAuthoringClientErrorInput!) {
+  reportAuthoringClientError(input: $input)
+}
+
 subscription AuthoringChatStream($threadId: ID!, $messageId: ID!) {
   authoringChatStream(threadId: $threadId, messageId: $messageId) {
     sequence
@@ -200,6 +517,37 @@ subscription AuthoringThreadEvents($threadId: ID!) {
     actorDisplayName
     messageId
     removedMessageIds
+    timestamp
+  }
+}
+
+subscription AuthoringWorkspaceUpdated($projectId: ID!) {
+  authoringWorkspaceUpdated(projectId: $projectId) {
+    type
+    projectId
+    threadId
+    revisionId
+    actorSub
+    timestamp
+    project {
+      ...AuthoringProjectFields
+    }
+    artReview {
+      ...AuthoringArtReviewStateFields
+    }
+    pendingChanges {
+      ...AuthoringPendingChangesStateFields
+    }
+  }
+}
+
+subscription AuthoringConversationsUpdated {
+  authoringConversationsUpdated {
+    type
+    thread {
+      ...AuthoringThreadSummaryFields
+    }
+    removedThreadId
     timestamp
   }
 }

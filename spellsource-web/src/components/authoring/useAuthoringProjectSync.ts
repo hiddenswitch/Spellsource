@@ -1,4 +1,11 @@
+import { useSubscription } from "@apollo/client/react";
 import { useEffect, useRef, useState } from "react";
+import {
+  AuthoringProjectDocument,
+  AuthoringWorkspaceUpdatedDocument,
+  type AuthoringWorkspaceUpdatedSubscription,
+} from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import { graphqlHost } from "../../lib/config";
 
 export const AUTHORING_BROADCAST_CHANNEL_PREFIX = "spellsource-authoring-";
@@ -20,6 +27,9 @@ export interface AuthoringThreadSyncEvent {
   chunkJson: Record<string, unknown>;
 }
 
+export type AuthoringWorkspaceRealtimeEvent =
+  AuthoringWorkspaceUpdatedSubscription["authoringWorkspaceUpdated"];
+
 export interface UseAuthoringProjectSyncOptions {
   projectId: string;
   threadId?: string | null;
@@ -30,6 +40,7 @@ export interface UseAuthoringProjectSyncOptions {
   graphqlEndpoint?: string;
   webSocketImpl?: typeof WebSocket;
   onRemoteRevisionDetected?: (event: AuthoringProjectRevisionSyncEvent) => void;
+  onWorkspaceEvent?: (event: AuthoringWorkspaceRealtimeEvent) => void;
   onThreadEvent?: (event: AuthoringThreadSyncEvent) => void;
 }
 
@@ -41,44 +52,6 @@ export interface UseAuthoringProjectSyncState {
   lastSyncedRevisionId: string | null;
 }
 
-const PROJECT_REVISION_SUBSCRIPTION_QUERY = `
-  subscription OnAuthoringProjectRevisionUpdated($projectId: String!) {
-    projectRevisionUpdated(projectId: $projectId) {
-      projectId
-      revisionId
-      revisionNumber
-      autoMerged
-    }
-  }
-`;
-
-const EDITABLE_CARD_SUBSCRIPTION_QUERY = `
-  subscription OnAuthoringEditableCardUpdated {
-    editableCardUpdated {
-      id
-      ownerUserId
-      source
-    }
-  }
-`;
-
-const THREAD_EVENTS_SUBSCRIPTION_QUERY = `
-  subscription OnAuthoringThreadEvents($threadId: String!, $afterSeq: Int) {
-    authoringThreadEvents(threadId: $threadId, afterSeq: $afterSeq) {
-      id
-      threadId
-      projectId
-      messageId
-      seq
-      chunkJson
-    }
-  }
-`;
-
-/**
- * Broadcasts a newly committed revision to all open sibling browser tabs for the
- * same authoring project in 0ms via `BroadcastChannel`.
- */
 export function getAuthoringBroadcastChannelName(projectId: string): string {
   return `${AUTHORING_BROADCAST_CHANNEL_PREFIX}${projectId}`;
 }
@@ -106,10 +79,6 @@ export function broadcastAuthoringProjectUpdate(
   }
 }
 
-/**
- * Derives the `graphql-transport-ws` WebSocket endpoint (`/subscriptions`) from
- * `graphqlHost` (matching `spellsource-graphql/src/apollo-server.ts` and `game-3js.tsx`).
- */
 export function deriveAuthoringSubscriptionsWsUrl(
   hostOrEndpoint?: string,
   accessToken?: string | null
@@ -148,29 +117,30 @@ export function resolveAuthoringSubscriptionsWsUrl(
   return deriveAuthoringSubscriptionsWsUrl(hostOverride, accessToken);
 }
 
+/**
+ * Subscribes to `AuthoringWorkspaceUpdatedDocument` via Apollo's single multiplexed
+ * `GraphQLWsLink`. Incoming normalized entities (`AuthoringProject`, `AuthoringRevision`,
+ * `AuthoringArtReviewState`, `AuthoringPendingChangesState`) merge automatically into
+ * `ApolloClient`'s `InMemoryCache`, updating every active `useQuery` across tabs and sessions.
+ */
 export function useAuthoringProjectSync({
   projectId,
-  threadId,
   headRevisionId,
-  afterSeq = 0,
-  accessToken,
   enabled = true,
-  graphqlEndpoint,
-  webSocketImpl,
   onRemoteRevisionDetected,
-  onThreadEvent,
+  onWorkspaceEvent,
 }: UseAuthoringProjectSyncOptions): UseAuthoringProjectSyncState {
-  const [connected, setConnected] = useState(false);
-  const [transport, setTransport] = useState<"graphql-ws" | "fallback" | "idle">("idle");
+  const apolloClient = useAuthoringApolloClient();
+  const [wsActive, setWsActive] = useState(false);
+  const [wsFailed, setWsFailed] = useState(false);
   const [lastSyncedRevisionId, setLastSyncedRevisionId] = useState<string | null>(
     headRevisionId ?? null
   );
 
   const headRevisionRef = useRef<string | null>(headRevisionId ?? null);
   const lastNotifiedRevisionRef = useRef<string | null>(null);
-  const wsConnectedRef = useRef(false);
   const onRemoteRevisionRef = useRef(onRemoteRevisionDetected);
-  const onThreadEventRef = useRef(onThreadEvent);
+  const onWorkspaceEventRef = useRef(onWorkspaceEvent);
 
   useEffect(() => {
     headRevisionRef.current = headRevisionId ?? null;
@@ -181,67 +151,97 @@ export function useAuthoringProjectSync({
   }, [onRemoteRevisionDetected]);
 
   useEffect(() => {
-    onThreadEventRef.current = onThreadEvent;
-  }, [onThreadEvent]);
+    onWorkspaceEventRef.current = onWorkspaceEvent;
+  }, [onWorkspaceEvent]);
+
+  const active = Boolean(enabled && projectId);
+
+  const notifyIfRevisionAdvanced = (event: AuthoringProjectRevisionSyncEvent) => {
+    if (!event.revisionId) return;
+    if (event.revisionId === headRevisionRef.current) return;
+    if (event.revisionId === lastNotifiedRevisionRef.current) return;
+    lastNotifiedRevisionRef.current = event.revisionId;
+    setLastSyncedRevisionId(event.revisionId);
+    onRemoteRevisionRef.current?.(event);
+  };
+
+  useSubscription(AuthoringWorkspaceUpdatedDocument, {
+    client: apolloClient,
+    variables: { projectId },
+    skip: !active,
+    onData: ({ data }) => {
+      setWsActive(true);
+      setWsFailed(false);
+      const evt = data.data?.authoringWorkspaceUpdated;
+      if (!evt) return;
+      onWorkspaceEventRef.current?.(evt);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("spellsource-pending-changes-updated"));
+        if (evt.type === "REVISION_UPDATED" || evt.type === "BESPRITED_SAVED") {
+          window.dispatchEvent(new Event("spellsource-artifacts-updated"));
+        }
+      }
+      const incomingRevisionId = evt.revisionId ?? evt.project?.headRevisionId ?? null;
+      if (incomingRevisionId) {
+        notifyIfRevisionAdvanced({
+          projectId: evt.projectId || projectId,
+          revisionId: incomingRevisionId,
+          revisionNumber: evt.project?.headRevision?.revisionNumber,
+          source: "graphql-ws",
+        });
+      }
+    },
+    onError: () => {
+      setWsActive(false);
+      setWsFailed(true);
+    },
+  });
 
   useEffect(() => {
-    if (!enabled || !projectId) {
-      setConnected(false);
-      setTransport("idle");
-      wsConnectedRef.current = false;
+    if (!active) {
+      setWsActive(false);
+      setWsFailed(false);
       return;
     }
 
     let disposed = false;
 
-    const notifyIfRevisionAdvanced = (event: AuthoringProjectRevisionSyncEvent) => {
-      if (disposed || !event.revisionId) return;
-      if (event.revisionId === headRevisionRef.current) return;
-      if (event.revisionId === lastNotifiedRevisionRef.current) return;
-      lastNotifiedRevisionRef.current = event.revisionId;
-      setLastSyncedRevisionId(event.revisionId);
-      onRemoteRevisionRef.current?.(event);
-    };
-
-    const pollProjectHeadOnce = async () => {
-      if (disposed || typeof fetch !== "function") return;
+    const refreshProjectViaGraphQL = async () => {
+      if (disposed) return;
       try {
-        const res = await fetch(
-          `/api/authoring/projects?projectId=${encodeURIComponent(projectId)}`
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          project?: { headRevisionId?: string | null };
-        };
-        const remoteHead = data?.project?.headRevisionId;
+        const res = await apolloClient.query({
+          query: AuthoringProjectDocument,
+          variables: { projectId },
+          fetchPolicy: "network-only",
+        });
+        const remoteHead = res.data?.authoringProject?.headRevisionId;
         if (remoteHead && remoteHead !== headRevisionRef.current) {
           notifyIfRevisionAdvanced({
             projectId,
             revisionId: remoteHead,
+            revisionNumber: res.data?.authoringProject?.headRevision?.revisionNumber,
             source: "visibility-poll",
           });
         }
       } catch {
-        // Ignore transient network errors during background head probe
+        // Ignore transient network errors during background head refresh
       }
     };
 
-    // 1. Cross-tab instant revision sync over BroadcastChannel
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== "undefined") {
       try {
-        channel = new BroadcastChannel(`${AUTHORING_BROADCAST_CHANNEL_PREFIX}${projectId}`);
+        channel = new BroadcastChannel(getAuthoringBroadcastChannelName(projectId));
         channel.onmessage = (ev: MessageEvent) => {
           const payload = ev.data as {
-            type?: string;
             projectId?: string;
             revisionId?: string;
           } | null;
           if (
-            payload &&
-            payload.revisionId &&
+            payload?.revisionId &&
             (!payload.projectId || payload.projectId === projectId)
           ) {
+            void refreshProjectViaGraphQL();
             notifyIfRevisionAdvanced({
               projectId,
               revisionId: payload.revisionId,
@@ -254,7 +254,6 @@ export function useAuthoringProjectSync({
       }
     }
 
-    // 2. Visibility / Window Focus head-revision check when WS is unavailable or tab wakes up
     const handleVisibilityOrFocus = () => {
       if (
         typeof document !== "undefined" &&
@@ -263,9 +262,7 @@ export function useAuthoringProjectSync({
       ) {
         return;
       }
-      if (!wsConnectedRef.current) {
-        void pollProjectHeadOnce();
-      }
+      void refreshProjectViaGraphQL();
     };
 
     if (typeof document !== "undefined") {
@@ -275,195 +272,8 @@ export function useAuthoringProjectSync({
       window.addEventListener("focus", handleVisibilityOrFocus);
     }
 
-    // 3. WebSocket speaking `graphql-transport-ws` protocol
-    const WSConstructor =
-      webSocketImpl ?? (typeof WebSocket !== "undefined" ? WebSocket : undefined);
-    let ws: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryCount = 0;
-
-    const connectWebSocket = () => {
-      if (disposed || !WSConstructor) {
-        setTransport("fallback");
-        return;
-      }
-
-      const wsUrl = deriveAuthoringSubscriptionsWsUrl(graphqlEndpoint, accessToken);
-      try {
-        ws = new WSConstructor(wsUrl, "graphql-transport-ws");
-      } catch {
-        wsConnectedRef.current = false;
-        setConnected(false);
-        setTransport("fallback");
-        void pollProjectHeadOnce();
-        return;
-      }
-
-      ws.onopen = () => {
-        if (disposed || !ws) return;
-        const initPayload = accessToken
-          ? { Authorization: `Bearer ${accessToken}`, accessToken }
-          : {};
-        ws.send(JSON.stringify({ type: "connection_init", payload: initPayload }));
-      };
-
-      ws.onmessage = (rawEvent: MessageEvent) => {
-        if (disposed || !ws) return;
-        let msg: {
-          id?: string;
-          type?: string;
-          payload?: {
-            data?: {
-              projectRevisionUpdated?: {
-                projectId?: string;
-                revisionId?: string;
-                revisionNumber?: number;
-                autoMerged?: boolean;
-              };
-              editableCardUpdated?: {
-                id?: string;
-                ownerUserId?: string;
-                source?: string;
-              };
-              authoringThreadEvents?: {
-                id?: string | number;
-                threadId?: string;
-                projectId?: string;
-                messageId?: string;
-                seq?: number;
-                chunkJson?: Record<string, unknown>;
-              };
-            };
-          };
-        };
-        try {
-          msg = JSON.parse(String(rawEvent.data));
-        } catch {
-          return;
-        }
-
-        if (msg.type === "connection_ack") {
-          retryCount = 0;
-          wsConnectedRef.current = true;
-          setConnected(true);
-          setTransport("graphql-ws");
-
-          ws.send(
-            JSON.stringify({
-              id: `project-rev-${projectId}`,
-              type: "subscribe",
-              payload: {
-                query: PROJECT_REVISION_SUBSCRIPTION_QUERY,
-                variables: { projectId },
-              },
-            })
-          );
-
-          ws.send(
-            JSON.stringify({
-              id: `editable-card-${projectId}`,
-              type: "subscribe",
-              payload: {
-                query: EDITABLE_CARD_SUBSCRIPTION_QUERY,
-              },
-            })
-          );
-
-          if (threadId) {
-            ws.send(
-              JSON.stringify({
-                id: `thread-events-${threadId}`,
-                type: "subscribe",
-                payload: {
-                  query: THREAD_EVENTS_SUBSCRIPTION_QUERY,
-                  variables: { threadId, afterSeq },
-                },
-              })
-            );
-          }
-          return;
-        }
-
-        if (msg.type === "ping") {
-          ws.send(JSON.stringify({ type: "pong" }));
-          return;
-        }
-
-        if (msg.type === "next" && msg.payload?.data) {
-          const revEvent = msg.payload.data.projectRevisionUpdated;
-          if (revEvent?.revisionId) {
-            notifyIfRevisionAdvanced({
-              projectId: revEvent.projectId || projectId,
-              revisionId: revEvent.revisionId,
-              revisionNumber: revEvent.revisionNumber,
-              autoMerged: revEvent.autoMerged,
-              source: "graphql-ws",
-            });
-          }
-
-          if (msg.payload.data.editableCardUpdated) {
-            void pollProjectHeadOnce();
-          }
-
-          const threadEv = msg.payload.data.authoringThreadEvents;
-          if (threadEv && threadEv.threadId && typeof threadEv.seq === "number") {
-            onThreadEventRef.current?.({
-              id: threadEv.id,
-              threadId: threadEv.threadId,
-              projectId: threadEv.projectId || projectId,
-              messageId: threadEv.messageId || "",
-              seq: threadEv.seq,
-              chunkJson:
-                threadEv.chunkJson && typeof threadEv.chunkJson === "object"
-                  ? threadEv.chunkJson
-                  : {},
-            });
-          }
-        }
-      };
-
-      const handleDisconnect = () => {
-        if (disposed) return;
-        wsConnectedRef.current = false;
-        setConnected(false);
-        setTransport("fallback");
-        if (retryCount < 5) {
-          const delayMs = Math.min(10000, 500 * Math.pow(2, retryCount));
-          retryCount += 1;
-          reconnectTimer = setTimeout(connectWebSocket, delayMs);
-          (reconnectTimer as unknown as { unref?: () => void })?.unref?.();
-        }
-      };
-
-      ws.onerror = () => {
-        // Browser fires onclose immediately after onerror; mark fallback ready
-        wsConnectedRef.current = false;
-        setConnected(false);
-        setTransport("fallback");
-      };
-
-      ws.onclose = handleDisconnect;
-    };
-
-    connectWebSocket();
-
     return () => {
       disposed = true;
-      wsConnectedRef.current = false;
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-      }
-      if (ws) {
-        try {
-          ws.onopen = null;
-          ws.onmessage = null;
-          ws.onerror = null;
-          ws.onclose = null;
-          ws.close();
-        } catch {
-          // Ignore close errors during unmount
-        }
-      }
       if (channel) {
         try {
           channel.close();
@@ -478,19 +288,25 @@ export function useAuthoringProjectSync({
         window.removeEventListener("focus", handleVisibilityOrFocus);
       }
     };
-  }, [projectId, threadId, afterSeq, accessToken, enabled, graphqlEndpoint, webSocketImpl]);
+  }, [active, apolloClient, projectId]);
 
-  const connectionState: UseAuthoringProjectSyncState["connectionState"] = !enabled
+  const transport: UseAuthoringProjectSyncState["transport"] = !active
+    ? "idle"
+    : wsFailed
+    ? "fallback"
+    : "graphql-ws";
+
+  const connectionState: UseAuthoringProjectSyncState["connectionState"] = !active
     ? "disabled"
-    : connected
+    : wsActive
     ? "connected"
-    : transport === "fallback"
+    : wsFailed
     ? "fallback"
     : "connecting";
 
   return {
-    connected,
-    wsConnected: connected,
+    connected: active && !wsFailed,
+    wsConnected: wsActive,
     transport,
     connectionState,
     lastSyncedRevisionId,

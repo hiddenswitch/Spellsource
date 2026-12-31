@@ -21,6 +21,8 @@ jest.mock("../../components/collection/card-display", () => ({
     React.createElement("div", { "data-testid": "mock-card-display" }, String(props.name ?? "")),
 }));
 
+import { ApolloProvider } from "@apollo/client/react";
+import { createApolloClientWithDispose } from "../../lib/apollo";
 import { java, RETIRED_INPROCESS_JVM_ERROR_MESSAGE } from "../../lib/java";
 import SpellsourceTesting from "../../lib/spellsource-testing";
 import { pngDimensions } from "../../lib/png-dimensions";
@@ -267,10 +269,21 @@ describe("Track 1B: JNI JVM retirement, CodeMirror 6, StyleSheetBatchPanel, Virt
 
     // 3. Mount StyleSheetBatchPanel and verify upload, lock callback, and batch set art trigger
     const uploadedSha = "a".repeat(64);
+    const uploadResponseBody = JSON.stringify({
+      data: {
+        uploadAuthoringArt: {
+          __typename: "AuthoringUploadedArt",
+          sha256: uploadedSha,
+          artUrl: `/art/${uploadedSha}.png`,
+        },
+      },
+    });
     const fetchMock = jest.fn<typeof global.fetch>().mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => ({ sha256: uploadedSha, artUrl: `/art/${uploadedSha}.png` }),
+      headers: { get: () => "application/json" } as unknown as Headers,
+      text: async () => uploadResponseBody,
+      json: async () => JSON.parse(uploadResponseBody),
     } as Response);
     global.fetch = fetchMock;
 
@@ -341,12 +354,13 @@ describe("Track 1B: JNI JVM retirement, CodeMirror 6, StyleSheetBatchPanel, Virt
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/authoring/art");
-    const uploadBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
-      projectId: string;
-      pngBase64: string;
-      prompt: string;
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/graphql$/);
+    const uploadGql = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      operationName: string;
+      variables: { projectId: string; pngBase64: string; prompt: string };
     };
+    expect(uploadGql.operationName).toBe("UploadAuthoringArt");
+    const uploadBody = uploadGql.variables;
     expect(uploadBody.projectId).toBe("proj-set-1");
     expect(uploadBody.prompt).toContain("#898589");
     const uploadedBytes = Buffer.from(uploadBody.pngBase64.split(",")[1], "base64");
@@ -550,33 +564,46 @@ describe("Track 1B: JNI JVM retirement, CodeMirror 6, StyleSheetBatchPanel, Virt
     expect(container.textContent).toContain("Commit 2 Changed Row(s) to LLM Recoding (2 Text)");
 
     // Now click explicit Commit -> verify SideBySideCardDiff renders in review dialog
+    const bulkRecodeBody = JSON.stringify({
+      data: {
+        mutateAuthoringBulkRecode: {
+          __typename: "AuthoringBulkRecodeResult",
+          resultJson: JSON.stringify({
+            status: 200,
+            batch: {
+              id: "batch-42",
+              projectId: "proj-bulk-1",
+              baseRevisionId: "rev-1",
+              status: "READY_FOR_REVIEW",
+              createdBySub: "user-1",
+              createdAt: "2026-12-08T00:00:00Z",
+              rows: [
+                {
+                  cardKey: "spell_cheap",
+                  originalCardDesc: smallCardsMap.spell_cheap.cardDesc,
+                  editedFields: { description: "Deal 4 damage." },
+                  needsLlmRecode: true,
+                  sandboxPassed: true,
+                  proposedCardDesc: {
+                    ...smallCardsMap.spell_cheap.cardDesc,
+                    description: "Deal 4 damage.",
+                    spell: { class: "DamageSpell", value: 4 },
+                  },
+                },
+              ],
+            },
+          }),
+          revision: null,
+          project: null,
+        },
+      },
+    });
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({
-        batch: {
-          id: "batch-42",
-          projectId: "proj-bulk-1",
-          baseRevisionId: "rev-1",
-          status: "READY_FOR_REVIEW",
-          createdBySub: "user-1",
-          createdAt: "2026-12-08T00:00:00Z",
-          rows: [
-            {
-              cardKey: "spell_cheap",
-              originalCardDesc: smallCardsMap.spell_cheap.cardDesc,
-              editedFields: { description: "Deal 4 damage." },
-              needsLlmRecode: true,
-              sandboxPassed: true,
-              proposedCardDesc: {
-                ...smallCardsMap.spell_cheap.cardDesc,
-                description: "Deal 4 damage.",
-                spell: { class: "DamageSpell", value: 4 },
-              },
-            },
-          ],
-        },
-      }),
+      headers: { get: () => "application/json" } as unknown as Headers,
+      text: async () => bulkRecodeBody,
+      json: async () => JSON.parse(bulkRecodeBody),
     } as Response);
 
     const commitBtn = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -587,50 +614,78 @@ describe("Track 1B: JNI JVM retirement, CodeMirror 6, StyleSheetBatchPanel, Virt
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/authoring/bulk-recode");
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/graphql$/);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).operationName).toBe(
+      "MutateAuthoringBulkRecode"
+    );
     expect(container.querySelector('[data-testid="side-by-side-card-diff"]')).not.toBeNull();
     expect(container.querySelector("pre")).toBeNull(); // Raw <pre> replaced by SideBySideCardDiff!
   });
 
-  test("useAuthoringProjectSync syncs via graphql-transport-ws WebSocket, 0ms BroadcastChannel, and visibility focus fallback", async () => {
+  test("useAuthoringProjectSync syncs via Apollo GraphQLWsLink (AuthoringWorkspaceUpdated), 0ms BroadcastChannel, and GraphQL visibility focus fallback", async () => {
     expect(resolveAuthoringSubscriptionsWsUrl("jwt-123", "https://graphql.spellsource.com")).toBe(
       "wss://graphql.spellsource.com/subscriptions?accessToken=jwt-123"
     );
 
-    // Minimal MockWebSocket + MockBroadcastChannel for deterministic protocol verification
     class MockWebSocket {
       static instances: MockWebSocket[] = [];
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
       url: string;
-      protocol?: string | string[];
+      protocol: string;
       readyState = 0;
       sentFrames: Array<Record<string, unknown>> = [];
       onopen: (() => void) | null = null;
       onmessage: ((ev: { data: string }) => void) | null = null;
-      onerror: (() => void) | null = null;
-      onclose: (() => void) | null = null;
+      onerror: ((ev?: unknown) => void) | null = null;
+      onclose: ((ev?: { code?: number; reason?: string }) => void) | null = null;
+      private listeners = new Map<string, Set<(ev?: any) => void>>();
 
-      constructor(url: string, protocol?: string | string[]) {
+      constructor(url: string, protocols?: string | string[]) {
         this.url = url;
-        this.protocol = protocol;
+        this.protocol = Array.isArray(protocols) ? protocols[0] ?? "" : protocols ?? "";
         MockWebSocket.instances.push(this);
+      }
+
+      addEventListener(type: string, cb: (ev?: any) => void) {
+        let s = this.listeners.get(type);
+        if (!s) {
+          s = new Set();
+          this.listeners.set(type, s);
+        }
+        s.add(cb);
+      }
+
+      removeEventListener(type: string, cb: (ev?: any) => void) {
+        this.listeners.get(type)?.delete(cb);
+      }
+
+      private emit(type: string, ev?: any) {
+        for (const cb of this.listeners.get(type) ?? []) cb(ev);
       }
 
       send(raw: string) {
         this.sentFrames.push(JSON.parse(raw));
       }
 
-      close() {
+      close(code = 1000, reason = "") {
         this.readyState = 3;
-        this.onclose?.();
+        this.onclose?.({ code, reason });
+        this.emit("close", { code, reason });
       }
 
       simulateOpen() {
         this.readyState = 1;
         this.onopen?.();
+        this.emit("open");
       }
 
       simulateServerFrame(frame: Record<string, unknown>) {
-        this.onmessage?.({ data: JSON.stringify(frame) });
+        const ev = { data: JSON.stringify(frame) };
+        this.onmessage?.(ev);
+        this.emit("message", ev);
       }
     }
 
@@ -662,14 +717,20 @@ describe("Track 1B: JNI JVM retirement, CodeMirror 6, StyleSheetBatchPanel, Virt
       }
     }
 
-    const origWS = (globalThis as unknown as { WebSocket?: unknown }).WebSocket;
     const origBC = (globalThis as unknown as { BroadcastChannel?: unknown }).BroadcastChannel;
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
     (globalThis as unknown as { BroadcastChannel: unknown }).BroadcastChannel =
       MockBroadcastChannel;
 
     const detectedNotices: AuthoringProjectRevisionSyncEvent[] = [];
-    const threadEvents: AuthoringThreadSyncEvent[] = [];
+    const workspaceEvents: string[] = [];
+
+    const tokenRef = { current: "token-abc" as string | null };
+    const apolloConn = createApolloClientWithDispose(tokenRef, {
+      httpUri: "http://localhost:5678/graphql",
+      wsUri: "ws://localhost:5678/subscriptions",
+      webSocketImpl: MockWebSocket,
+      fetchImpl: (uri, opts) => global.fetch(uri, opts),
+    });
 
     const SyncHarness: React.FC<{ headRevisionId: string }> = ({ headRevisionId }) => {
       const state = useAuthoringProjectSync({
@@ -678,7 +739,7 @@ describe("Track 1B: JNI JVM retirement, CodeMirror 6, StyleSheetBatchPanel, Virt
         headRevisionId,
         accessToken: "token-abc",
         onRemoteRevisionDetected: (notice) => detectedNotices.push(notice),
-        onThreadEvent: (ev) => threadEvents.push(ev),
+        onWorkspaceEvent: (ev) => workspaceEvents.push(ev.type),
       });
       return React.createElement(
         "div",
@@ -688,142 +749,175 @@ describe("Track 1B: JNI JVM retirement, CodeMirror 6, StyleSheetBatchPanel, Virt
     };
 
     try {
+      const pollBody = JSON.stringify({
+        data: {
+          authoringProject: {
+            __typename: "AuthoringProject",
+            id: "proj-sync-1",
+            ownerSub: "u1",
+            title: "Sync Project",
+            scope: "SINGLE_CARD",
+            isShared: false,
+            sharedCardKey: null,
+            defaultStyleSheetArtHash: null,
+            defaultPaletteHexes: [],
+            headRevisionId: "rev-13",
+            headRevision: {
+              __typename: "AuthoringRevision",
+              id: "rev-13",
+              projectId: "proj-sync-1",
+              revisionNumber: 13,
+              parentRevisionId: null,
+              source: "USER_EDIT",
+              summary: "Focus poll head",
+              cardsMapJson: "{}",
+              testsMapJson: "{}",
+              encounterSpecJson: null,
+              createdAt: "2026-12-31T00:00:00Z",
+            },
+            revisions: [],
+            chatThread: null,
+            threads: [],
+            snapshots: [],
+            createdAt: "2026-12-31T00:00:00Z",
+            updatedAt: "2026-12-31T00:00:00Z",
+          },
+        },
+      });
+      const fetchMock = jest.fn<typeof global.fetch>().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" } as unknown as Headers,
+        text: async () => pollBody,
+        json: async () => JSON.parse(pollBody),
+      } as Response);
+      global.fetch = fetchMock;
+
       root = createRoot(container);
       await act(async () => {
-        root!.render(React.createElement(SyncHarness, { headRevisionId: "rev-10" }));
+        root!.render(
+          React.createElement(ApolloProvider, {
+            client: apolloConn.client,
+            children: React.createElement(SyncHarness, { headRevisionId: "rev-10" }),
+          })
+        );
       });
 
       expect(MockWebSocket.instances).toHaveLength(1);
       const ws = MockWebSocket.instances[0];
       expect(ws.protocol).toBe("graphql-transport-ws");
-      expect(ws.url).toContain("accessToken=token-abc");
 
-      // 1. Handshake: open -> connection_init -> connection_ack -> 3 subscribe frames
       await act(async () => {
         ws.simulateOpen();
+        await Promise.resolve();
       });
       expect(ws.sentFrames[0]).toMatchObject({
         type: "connection_init",
-        payload: { accessToken: "token-abc", Authorization: "Bearer token-abc" },
+        payload: { Authorization: "Bearer token-abc" },
       });
 
       await act(async () => {
         ws.simulateServerFrame({ type: "connection_ack" });
+        await Promise.resolve();
       });
+      const subFrame = ws.sentFrames.find((f) => f.type === "subscribe")!;
+      expect(subFrame).toBeDefined();
+      const subId = String(subFrame.id);
+
+      // Emit same headRevisionId ("rev-10") -> ignored; emit new "rev-11" -> notified!
+      await act(async () => {
+        ws.simulateServerFrame({
+          id: subId,
+          type: "next",
+          payload: {
+            data: {
+              authoringWorkspaceUpdated: {
+                __typename: "AuthoringWorkspaceEvent",
+                type: "REVISION_UPDATED",
+                projectId: "proj-sync-1",
+                threadId: "thread-7",
+                revisionId: "rev-10",
+                actorSub: "u1",
+                timestamp: "2026-12-31T00:00:00Z",
+                project: null,
+                artReview: null,
+                pendingChanges: null,
+              },
+            },
+          },
+        });
+        ws.simulateServerFrame({
+          id: subId,
+          type: "next",
+          payload: {
+            data: {
+              authoringWorkspaceUpdated: {
+                __typename: "AuthoringWorkspaceEvent",
+                type: "REVISION_UPDATED",
+                projectId: "proj-sync-1",
+                threadId: "thread-7",
+                revisionId: "rev-11",
+                actorSub: "u1",
+                timestamp: "2026-12-31T00:00:01Z",
+                project: null,
+                artReview: null,
+                pendingChanges: null,
+              },
+            },
+          },
+        });
+        await Promise.resolve();
+      });
+
       expect(container.querySelector('[data-testid="sync-state"]')?.textContent).toBe(
         "connected:true"
       );
-      const subscribeIds = ws.sentFrames
-        .filter((f) => f.type === "subscribe")
-        .map((f) => f.id);
-      expect(subscribeIds).toEqual([
-        "project-rev-proj-sync-1",
-        "editable-card-proj-sync-1",
-        "thread-events-thread-7",
-      ]);
-
-      // 2. Server emits same headRevisionId ("rev-10") -> ignored; emits new "rev-11" -> notified!
-      await act(async () => {
-        ws.simulateServerFrame({
-          id: "project-rev-proj-sync-1",
-          type: "next",
-          payload: {
-            data: {
-              projectRevisionUpdated: {
-                projectId: "proj-sync-1",
-                revisionId: "rev-10",
-                revisionNumber: 10,
-                autoMerged: false,
-              },
-            },
-          },
-        });
-        ws.simulateServerFrame({
-          id: "project-rev-proj-sync-1",
-          type: "next",
-          payload: {
-            data: {
-              projectRevisionUpdated: {
-                projectId: "proj-sync-1",
-                revisionId: "rev-11",
-                revisionNumber: 11,
-                autoMerged: true,
-              },
-            },
-          },
-        });
-        ws.simulateServerFrame({
-          id: "thread-events-thread-7",
-          type: "next",
-          payload: {
-            data: {
-              authoringThreadEvents: {
-                threadId: "thread-7",
-                projectId: "proj-sync-1",
-                messageId: "msg-1",
-                seq: 3,
-                chunkJson: { type: "text-delta", delta: "Hello" },
-              },
-            },
-          },
-        });
-      });
-
       expect(detectedNotices).toHaveLength(1);
       expect(detectedNotices[0]).toMatchObject({
         projectId: "proj-sync-1",
         revisionId: "rev-11",
-        revisionNumber: 11,
-        autoMerged: true,
         source: "graphql-ws",
       });
-      expect(threadEvents).toHaveLength(1);
-      expect(threadEvents[0].seq).toBe(3);
+      expect(workspaceEvents).toEqual(["REVISION_UPDATED", "REVISION_UPDATED"]);
 
-      // 3. Cross-tab 0ms BroadcastChannel notification
+      // Cross-tab 0ms BroadcastChannel notification
       expect(getAuthoringBroadcastChannelName("proj-sync-1")).toBe(
         "spellsource-authoring-proj-sync-1"
       );
       await act(async () => {
         broadcastAuthoringProjectUpdate("proj-sync-1", "rev-12", "sibling-tab");
+        await Promise.resolve();
       });
-      expect(detectedNotices).toHaveLength(2);
-      expect(detectedNotices[1]).toMatchObject({
-        projectId: "proj-sync-1",
-        revisionId: "rev-12",
-        source: "broadcast-channel",
-      });
+      expect(
+        detectedNotices.some(
+          (n) => n.revisionId === "rev-12" && n.source === "broadcast-channel"
+        )
+      ).toBe(true);
 
-      // 4. WebSocket disconnect + window focus lightweight fallback poll
-      const fetchMock = jest.fn<typeof global.fetch>().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          project: { id: "proj-sync-1", headRevisionId: "rev-13" },
-        }),
-      } as Response);
-      global.fetch = fetchMock;
-
-      await act(async () => {
-        ws.onerror?.();
-      });
+      // Window focus GraphQL refresh -> AuthoringProjectDocument
       await act(async () => {
         window.dispatchEvent(new Event("focus"));
+        await Promise.resolve();
+        await Promise.resolve();
       });
 
-      expect(fetchMock).toHaveBeenCalledWith("/api/authoring/projects?projectId=proj-sync-1");
-      expect(detectedNotices).toHaveLength(3);
-      expect(detectedNotices[2]).toMatchObject({
-        projectId: "proj-sync-1",
-        revisionId: "rev-13",
-        source: "visibility-poll",
-      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://localhost:5678/graphql",
+        expect.objectContaining({
+          body: expect.stringContaining("AuthoringProject"),
+        })
+      );
+      expect(
+        detectedNotices.some(
+          (n) => n.revisionId === "rev-13" && n.source === "visibility-poll"
+        )
+      ).toBe(true);
     } finally {
+      apolloConn.dispose();
       await act(async () => {
         root?.unmount();
       });
       root = null;
-      (globalThis as unknown as { WebSocket?: unknown }).WebSocket = origWS;
       (globalThis as unknown as { BroadcastChannel?: unknown }).BroadcastChannel = origBC;
     }
   });

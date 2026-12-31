@@ -50,33 +50,6 @@ async function openUserBrowser(
     }),
   );
 
-  const threadSummary = {
-    id: project.threadId,
-    projectId: project.projectId,
-    projectTitle: project.title,
-    title: project.title,
-    isArchived: false,
-  };
-  await page.route("**/api/authoring/projects*", (route) => {
-    const url = new URL(route.request().url());
-    if (url.searchParams.get("view") === "conversations") {
-      return route.fulfill({ json: { threads: [threadSummary] } });
-    }
-    return route.fulfill({
-      json: {
-        project: {
-          id: project.projectId,
-          title: project.title,
-          ownerSub: USERS.alice.sub,
-          threads: [threadSummary],
-          chatThread: threadSummary,
-          headRevision: { id: "rev-1", cardsMap: {} },
-        },
-        snapshots: [],
-      },
-    });
-  });
-
   await page.goto(`/authoring/${project.projectId}?threadId=${project.threadId}`);
   return { context, page };
 }
@@ -741,20 +714,9 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
           },
         }),
       );
-      await page.route("**/api/authoring/projects*", (route) =>
-        route.fulfill({
-          json: {
-            project: { id: projectId, title, ownerSub: USERS.alice.sub, activeThreadId: threadId },
-            threads: [{ id: threadId, projectId, projectTitle: title, title, isArchived: false }],
-          },
-        }),
-      );
-      await page.route("**/api/authoring/pending-changes*", (route) =>
-        route.fulfill({ json: { changes: [] } }),
-      );
       await page.route("**/graphql", async (route) => {
         const postData = route.request().postData() ?? "";
-        if (postData.includes("authoringConversation") && failRemaining > 0) {
+        if (/"operationName"\s*:\s*"AuthoringConversation"/.test(postData) && failRemaining > 0) {
           failRemaining -= 1;
           return route.fulfill({
             status: 200,

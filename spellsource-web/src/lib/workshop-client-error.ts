@@ -1,7 +1,11 @@
 import { isUnityMemoryFailure, UNITY_MEMORY_MESSAGE } from "./authoring-error-display";
+import { graphqlHost } from "./config";
 
 export const clientFailureSources = ["unity.boot", "unity.runtime", "unity.context", "unity.bridge", "match.request", "workshop.action"] as const;
 type Source = (typeof clientFailureSources)[number];
+
+const REPORT_CLIENT_ERROR_MUTATION =
+  "mutation ReportAuthoringClientError($input: ReportAuthoringClientErrorInput!) { reportAuthoringClientError(input: $input) }";
 
 export function reportClientFailure(
   source: Source,
@@ -20,16 +24,30 @@ export function reportClientFailure(
   const message = redactClientDiagnostic(error.message).slice(0, 4096);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (traceparent) headers.traceparent = traceparent;
+  const endpoint = `${graphqlHost.replace(/\/+$/, "")}/graphql`;
   // Never serialize a connection, page URL, request body, or arbitrary bridge payload.
-  void fetch("/api/authoring/client-error", {
+  void fetch(endpoint, {
     method: "POST",
     keepalive: true,
     headers,
     referrerPolicy: "no-referrer",
     body: JSON.stringify({
-      source, buildId, action, name: error.name.slice(0, 100), message,
-      stack: redactClientDiagnostic(cause instanceof Error ? error.stack ?? "" : String(cause)).slice(0, 8192),
-      width: canvas?.width, height: canvas?.height, dpr: window.devicePixelRatio, heapBytes: details.heapBytes
+      operationName: "ReportAuthoringClientError",
+      query: REPORT_CLIENT_ERROR_MUTATION,
+      variables: {
+        input: {
+          source,
+          buildId: buildId ?? null,
+          action: action ?? null,
+          name: error.name.slice(0, 100),
+          message,
+          stack: redactClientDiagnostic(cause instanceof Error ? error.stack ?? "" : String(cause)).slice(0, 8192),
+          width: canvas?.width ?? null,
+          height: canvas?.height ?? null,
+          dpr: window.devicePixelRatio ?? null,
+          heapBytes: details.heapBytes ?? null,
+        },
+      },
     }),
   })?.catch(() => undefined);
 }

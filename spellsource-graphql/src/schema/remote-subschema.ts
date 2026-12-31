@@ -59,6 +59,8 @@ export function createRemoteWsExecutor(wsEndpoint: string): Executor {
       webSocketImpl: WebSocket,
       connectionParams: token ? { Authorization: `Bearer ${token}` } : {},
       lazy: false,
+      keepAlive: 15_000,
+      retryAttempts: 5,
     });
 
     return observableToAsyncIterable({

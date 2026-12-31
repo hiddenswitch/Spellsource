@@ -19,31 +19,6 @@ test.describe("Unity EventSystem Semantic Navigation Bridge (Playwright E2E)", (
         },
       }),
     );
-    await page.route("**/api/authoring/projects*", (route) =>
-      route.fulfill({
-        json: {
-          project: {
-            id: "proj-shared-1",
-            title: "Nav E2E Project",
-            ownerSub: "owner-a",
-            activeThreadId: "thread-shared-1",
-          },
-          threads: [
-            {
-              id: "thread-shared-1",
-              projectId: "proj-shared-1",
-              projectTitle: "Nav E2E Project",
-              title: "Nav E2E Project",
-              isArchived: false,
-            },
-          ],
-        },
-      }),
-    );
-
-    await page.route("**/api/authoring/pending-changes*", (route) =>
-      route.fulfill({ json: { changes: [] } }),
-    );
     await page.goto("/authoring/proj-shared-1", { waitUntil: "domcontentloaded" });
     await page.waitForFunction(
       () => Boolean((window as unknown as Record<string, unknown>).__spellsourceNav),
@@ -198,5 +173,185 @@ test.describe("Unity EventSystem Semantic Navigation Bridge (Playwright E2E)", (
     expect(result.spectatorBlocked?.ok).toBe(false);
     expect(result.spectatorBlocked?.reason).toBe("spectator_read_only");
     expect(result.spectatorGrave?.ok).toBe(true);
+  });
+
+  test("mobile viewport hides footer everywhere, locks touch drag on WebGL canvas against scrolling, and toggles Full screen preview matches", async ({
+    browser,
+  }) => {
+    const projectId = "proj-mobile-webgl-ux";
+    const threadId = "thread-mobile-webgl-ux";
+
+    const fillerMessages = Array.from({ length: 12 }, (_, idx) => ({
+      id: `mob-msg-${idx}`,
+      threadId,
+      projectId,
+      authorSub: "owner-a",
+      role: idx % 2 === 0 ? "user" : "assistant",
+      partsJson: [
+        {
+          type: "text",
+          text: `Mobile balance iteration note #${idx + 1}: verifying touch ergonomics, hand drag targeting, and full-screen battlefield preview.`,
+        },
+      ],
+      status: "COMPLETE",
+      createdAt: new Date(1_735_600_000_000 + idx * 1000).toISOString(),
+    }));
+
+    const previewMessage = {
+      id: "mob-msg-match",
+      threadId,
+      projectId,
+      authorSub: "owner-a",
+      role: "assistant",
+      partsJson: [
+        {
+          type: "tool-result",
+          toolName: "build_spell_vfx",
+          toolCallId: "tc-mobile-vfx-match",
+          output: {
+            kind: "data-vfxPreview",
+            previewOnly: true,
+            cardKey: "spell_index_spark",
+            particleHierarchySpec: {
+              schemaVersion: "1.0",
+              effectCategory: "SpellVfx",
+              root: { name: "index_spark" },
+              inlineTextures: [],
+            },
+          },
+        },
+        {
+          type: "text",
+          text: "Tap Play to test Index Spark on mobile.",
+        },
+      ],
+      status: "COMPLETE",
+      createdAt: new Date(1_735_600_020_000).toISOString(),
+    };
+
+    const resetRes = await fetch("http://127.0.0.1:3206/__test/reset", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        projectId,
+        threadId,
+        title: "Mobile Preview UX",
+        initialMessages: [...fillerMessages, previewMessage],
+      }),
+    });
+    expect(resetRes.ok).toBe(true);
+
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    const page = await context.newPage();
+
+    try {
+      await page.route("**/api/auth/session", (route) =>
+        route.fulfill({
+          json: {
+            user: { name: "Alice Designer", email: "alice@spellsource.test" },
+            token: { sub: "owner-a", accessToken: "tok-owner-a" },
+            expires: "2099-01-01T00:00:00.000Z",
+          },
+        })
+      );
+      await page.route("**/api/webgl/build**", (route) =>
+        route.fulfill({
+          json: {
+            buildId: "mobile-e2e-build",
+            productVersion: "4.0.60",
+            baseUrl: "/mock-webgl/",
+            loaderUrl: "/mock-webgl/loader.js",
+            dataUrl: "/mock-webgl/build.data",
+            frameworkUrl: "/mock-webgl/framework.js",
+            codeUrl: "/mock-webgl/build.wasm",
+          },
+        })
+      );
+      await page.route("**/mock-webgl/loader.js", (route) =>
+        route.fulfill({
+          contentType: "application/javascript",
+          body: `window.createUnityInstance = async function(canvas, config, onProgress) {
+            if (onProgress) onProgress(1);
+            return { SendMessage: function() {}, Quit: async function() {} };
+          };`,
+        })
+      );
+
+      // 1. Public site page (/privacy) completely hides the footer on mobile!
+      await page.goto("/privacy", { waitUntil: "domcontentloaded" });
+      await expect(page.locator("h1")).toBeVisible();
+      await expect(page.locator('footer[data-site-footer="true"]')).toBeHidden();
+
+      // 2. Authoring Studio (/authoring/[projectId]) completely hides the compact footer on mobile!
+      await page.goto(`/authoring/${projectId}?threadId=${threadId}`);
+      await expect(page.locator("[data-workshop-composer]")).toBeVisible({ timeout: 25_000 });
+      await expect(page.locator('footer[data-site-footer="true"]')).toBeHidden();
+
+      // 3. Start the preview match and verify touch-dragging on the WebGL canvas does NOT scroll!
+      const playBtn = page.getByRole("button", { name: /Preview effect|Play/i }).first();
+      await expect(playBtn).toBeVisible();
+      await playBtn.click();
+
+      const canvas = page.locator("#spellsource-authoring-unity-canvas");
+      await expect(canvas).toBeVisible({ timeout: 15_000 });
+      await canvas.scrollIntoViewIfNeeded();
+
+      const viewport = page.locator("[data-workshop-viewport]");
+      const scrollBeforeTouchDrag = await viewport.evaluate((el) => el.scrollTop);
+      const canvasBox = (await canvas.boundingBox())!;
+      expect(canvasBox.width).toBeGreaterThan(200);
+      expect(canvasBox.height).toBeGreaterThan(120);
+
+      const cx = Math.round(canvasBox.x + canvasBox.width / 2);
+      const startY = Math.round(canvasBox.y + canvasBox.height * 0.25);
+      const endY = Math.round(canvasBox.y + canvasBox.height * 0.8);
+
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: cx, y: startY, id: 1 }],
+      });
+      for (let step = 1; step <= 6; step++) {
+        const y = Math.round(startY + ((endY - startY) * step) / 6);
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: cx, y, id: 1 }],
+        });
+        await page.waitForTimeout(16);
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await page.waitForTimeout(200);
+
+      const scrollAfterTouchDrag = await viewport.evaluate((el) => el.scrollTop);
+      expect(scrollAfterTouchDrag).toBe(scrollBeforeTouchDrag);
+
+      // 4. Tap Full screen -> fills the 390x844 mobile viewport without unmounting the WebGL canvas!
+      const fullscreenBtn = page.getByTestId("match-fullscreen-toggle-btn");
+      await expect(fullscreenBtn).toBeVisible();
+      await expect(fullscreenBtn).toContainText("Full screen");
+      await fullscreenBtn.click();
+
+      const matchContainer = page.locator('[data-fullscreen="true"]');
+      await expect(matchContainer).toBeVisible();
+      const fsBox = (await matchContainer.boundingBox())!;
+      expect(fsBox.width).toBe(390);
+      expect(fsBox.height).toBe(844);
+      await expect(canvas).toBeVisible();
+
+      // Tap Exit full screen -> returns cleanly to inline chat view
+      await expect(fullscreenBtn).toContainText("Exit full screen");
+      await fullscreenBtn.click();
+      await expect(page.locator('[data-fullscreen="true"]')).toHaveCount(0);
+      await expect(canvas).toBeVisible();
+    } finally {
+      await context.close();
+    }
   });
 });

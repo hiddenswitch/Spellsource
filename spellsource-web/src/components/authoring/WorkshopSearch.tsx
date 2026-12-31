@@ -1,6 +1,8 @@
-import React, {createContext, useContext, useEffect, useMemo, useState} from "react";
+import React, {createContext, useContext, useEffect, useMemo, useRef, useState} from "react";
 import {FiSearch} from "@react-icons/all-files/fi/FiSearch";
-import {buildIndex, decodeIndex, findEntries, searchOperation, type SearchEntry} from "../../lib/workshop-search";
+import { WorkshopSearchDocument } from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
+import {buildIndex, decodeIndex, findEntries, type SearchEntry} from "../../lib/workshop-search";
 import styles from "./artifact-sidebar.module.css";
 
 type Page = ReturnType<typeof decodeIndex>;
@@ -10,6 +12,9 @@ const Context = createContext<Cache & {start?: () => void}>({pages:[],loading:fa
 // Mounted inside the account-keyed workspace. The private cache is discarded
 // on logout. No query text or user documents go into browser storage.
 export function WorkshopSearchProvider({children}: React.PropsWithChildren) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const [cache,setCache] = useState<Cache>({pages:[],loading:false,failed:false});
   const [generation,setGeneration] = useState(0);
   useEffect(() => {
@@ -21,15 +26,24 @@ export function WorkshopSearchProvider({children}: React.PropsWithChildren) {
       setCache({pages:[],loading:true,failed:false});
       let after: string | null = null;
       do {
-        const response = await fetch("/api/authoring/search", {method:"POST",signal:controller.signal,
-          headers:{"Content-Type":"application/json"},body:JSON.stringify({query:searchOperation,variables:{after}})});
-        if (!response.ok) throw Error();
-        const page: {gzipBase64:string;after:string|null} = (await response.json()).data.workshopSearch;
+        const res: {
+          data?: {
+            workshopSearch?: { gzipBase64: string; after?: string | null } | null;
+          };
+        } = await apolloClientRef.current.query({
+          query: WorkshopSearchDocument,
+          variables: { after },
+          fetchPolicy: "network-only",
+          context: { fetchOptions: { signal: controller.signal } },
+        });
+        const page = res.data?.workshopSearch;
+        if (!page) throw Error();
         if (controller.signal.aborted) return;
-        if (page.after && page.after === after) throw Error();
+        const nextAfter: string | null = page.after ?? null;
+        if (nextAfter && nextAfter === after) throw Error();
         const index = decodeIndex(Uint8Array.from(atob(page.gzipBase64), c=>c.charCodeAt(0)));
-        after = page.after;
-        setCache(previous => ({...previous,pages:[...previous.pages,index],loading:!!page.after}));
+        after = nextAfter;
+        setCache(previous => ({...previous,pages:[...previous.pages,index],loading:!!nextAfter}));
       } while (after);
     }
     load().catch(() => { if (!controller.signal.aborted) setCache(c=>({...c,loading:false,failed:true})); });

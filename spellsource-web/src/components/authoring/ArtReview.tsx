@@ -1,14 +1,32 @@
-import {actionFailure} from "../../lib/workshop-client-error";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useMutation, useQuery } from "@apollo/client/react";
 import { Buffer } from "buffer";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  AuthoringArtReviewDocument,
+  MutateAuthoringArtReviewDocument,
+} from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import type { ArtReview } from "../../lib/authoring-art-review";
+import { hydrateAuthoringRevisionFromGql } from "../../lib/authoring-graphql-workspace";
 import type { AuthoringRevision } from "../../lib/authoring-types";
+import { actionFailure } from "../../lib/workshop-client-error";
 import styles from "./art-review.module.css";
 
 export type ReviewSprites = Array<{ cardKey: string; hash: string; base64ArtPng?: string }>;
+
 const Context = createContext<{
   revision?: string;
   saved?: string;
+  appliedProposalIds: ReadonlySet<string>;
   review?: ArtReview;
   sprites?: ReviewSprites;
   busy: boolean;
@@ -20,6 +38,7 @@ const Context = createContext<{
   finalize: () => void;
   ready: boolean;
 } | null>(null);
+
 export const useArtReview = () => useContext(Context);
 
 async function loadSprites(review: ArtReview, signal: AbortSignal) {
@@ -54,88 +73,160 @@ export function ArtReviewProvider({
   enabled?: boolean;
   children: ReactNode;
 }) {
-  const [review, setReview] = useState<ArtReview>();
+  const apolloClient = useAuthoringApolloClient();
   const [sprites, setSprites] = useState<ReviewSprites>();
   const [show, setShow] = useState(true);
-  const [saved, setSaved] = useState<{ revision: string; proposal?: string }>();
+  const [localSaved, setLocalSaved] = useState<{ revision: string; proposal?: string }>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const pending = useRef<AbortController | null>(null);
-  const run = useCallback(
-    async (action: "apply" | "stage" | "read" | "discard" | "finalize", id?: string, proposal?: string) => {
-      if (!enabled || !threadId || !revision) return;
-      pending.current?.abort();
-      const controller = new AbortController();
-      pending.current = controller;
-      const signal = controller.signal;
-      setBusy(true);
-      setError("");
-      try {
-        const res = await fetch("/api/authoring/art-review", {
-          method: "POST",
-          signal,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, id, proposal, projectId, threadId, revision }),
-        });
-        const data = (await res.json().catch(() => null)) as {
-          review?: ArtReview;
-          revision?: AuthoringRevision;
-          error?: string;
-        } | null;
-        if (signal.aborted) return;
-        if (!res.ok || !data) throw Error(data?.error || "Unable to load the artwork preview.");
-        setReview(data.review || undefined);
-        setSprites(undefined);
-        setShow(true);
-        if (data.revision) {
-          setSaved({ revision: data.revision.id, proposal });
-          onSaved(data.revision);
-        }
-        if (data.review) {
-          const images = await loadSprites(data.review, signal);
-          if (!signal.aborted && data.review.expires > Date.now()) setSprites(images);
-        }
-      } catch (e) {
-        if (!signal.aborted) setError(actionFailure(e, action === "apply" ? "Could not assign artwork." : "Preview failed."));
-      } finally {
-        if (!signal.aborted) setBusy(false);
-      }
+  const spriteAbortRef = useRef<AbortController | null>(null);
+
+  const canQuery = Boolean(enabled && projectId && threadId && revision);
+  const { data, refetch } = useQuery(AuthoringArtReviewDocument, {
+    client: apolloClient,
+    variables: {
+      projectId,
+      threadId,
+      revisionId: revision,
     },
-    [enabled, projectId, threadId, revision, onSaved]
+    skip: !canQuery,
+    fetchPolicy: "cache-and-network",
+  });
+
+  const [mutateArtReview, { loading: mutating }] = useMutation(
+    MutateAuthoringArtReviewDocument,
+    { client: apolloClient }
   );
+
+  const state = data?.authoringArtReview;
+  const effectiveRevision =
+    state?.revisionId && state.revisionId !== revision ? state.revisionId : revision;
+
+  const parsedReview = useMemo<ArtReview | undefined>(() => {
+    if (!state?.activeReviewJson) return undefined;
+    try {
+      const candidate = JSON.parse(state.activeReviewJson) as ArtReview;
+      if (candidate.expires <= Date.now()) return undefined;
+      return candidate;
+    } catch {
+      return undefined;
+    }
+  }, [state?.activeReviewJson]);
+
+  const appliedProposalIds = useMemo<ReadonlySet<string>>(
+    () => new Set(state?.appliedProposalIds ?? []),
+    [state?.appliedProposalIds]
+  );
+
+  // Clear any stale error banner automatically whenever the revision or synced review advances
   useEffect(() => {
-    setReview(undefined);
-    setSprites(undefined);
     setError("");
-    if (!enabled) return;
-    void run("read");
-    const refresh = () => void run("read");
+  }, [effectiveRevision, state?.activeReviewJson, state?.appliedProposalIds]);
+
+  useEffect(() => {
+    if (!canQuery) return;
+    const refresh = () => {
+      void refetch();
+    };
     window.addEventListener("spellsource-art-review", refresh);
     return () => {
       window.removeEventListener("spellsource-art-review", refresh);
-      pending.current?.abort();
     };
-  }, [enabled, run]);
+  }, [canQuery, refetch]);
+
+  const active = parsedReview?.revision === effectiveRevision ? parsedReview : undefined;
+
   useEffect(() => {
-    if (!review) return;
+    spriteAbortRef.current?.abort();
+    setSprites(undefined);
+    if (!active) return;
+    const controller = new AbortController();
+    spriteAbortRef.current = controller;
+    void loadSprites(active, controller.signal)
+      .then((loaded) => {
+        if (!controller.signal.aborted && active.expires > Date.now()) {
+          setSprites(loaded);
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setError(actionFailure(e, "Preview failed."));
+        }
+      });
     const timer = setTimeout(
       () => {
-        setReview(undefined);
         setSprites(undefined);
+        void refetch();
       },
-      Math.max(0, review.expires - Date.now())
+      Math.max(0, active.expires - Date.now())
     );
-    return () => clearTimeout(timer);
-  }, [review]);
-  const active = review?.revision === revision ? review : undefined;
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [active, refetch]);
+
+  const run = useCallback(
+    async (
+      action: "apply" | "stage" | "discard" | "finalize",
+      id?: string,
+      proposal?: string
+    ) => {
+      if (!enabled || !projectId || !threadId || !effectiveRevision) return;
+      setError("");
+      setShow(true);
+      try {
+        const res = await mutateArtReview({
+          variables: {
+            input: {
+              projectId,
+              threadId,
+              revision: effectiveRevision,
+              action,
+              ...(id ? { id } : {}),
+              ...(proposal ? { proposal } : {}),
+            },
+          },
+        });
+        const payload = res.data?.mutateAuthoringArtReview;
+        if (!payload) {
+          throw new Error("Unable to load the artwork preview.");
+        }
+        const hydratedRev = hydrateAuthoringRevisionFromGql(
+          payload.revision ?? payload.project?.headRevision
+        );
+        if (hydratedRev && (action === "apply" || action === "finalize")) {
+          setLocalSaved({ revision: hydratedRev.id, proposal });
+          onSaved(hydratedRev);
+        }
+      } catch (e) {
+        // Re-sync from server so if another tab/session already applied or updated the project,
+        // our Apollo cache updates and the stale Apply button disappears immediately.
+        void refetch();
+        setError(
+          actionFailure(
+            e,
+            action === "apply" ? "Could not assign artwork." : "Preview failed."
+          )
+        );
+      }
+    },
+    [effectiveRevision, enabled, mutateArtReview, onSaved, projectId, refetch, threadId]
+  );
+
+  const latestAppliedProposal =
+    (localSaved && localSaved.revision === effectiveRevision
+      ? localSaved.proposal
+      : undefined) ?? state?.appliedProposalIds?.[0];
+
   return (
     <Context.Provider
       value={{
-        revision,
-        saved: saved && saved.revision === revision ? saved.proposal : undefined,
+        revision: effectiveRevision,
+        saved: latestAppliedProposal,
+        appliedProposalIds,
         review: active,
         sprites: active && show ? sprites : undefined,
-        busy,
+        busy: mutating,
         error,
         ready: Boolean(sprites),
         toggle: () => setShow((s) => !s),
@@ -159,42 +250,40 @@ export function ArtReviewBar() {
       </div>
     );
   if (!state?.review) return null;
-  const { review, busy, error } = state;
+  const { review, ready, busy, error, sprites, toggle, finalize, discard } = state;
+  const count = review.items.length;
   return (
-    <div className={styles.bar}>
-      <details>
-        <summary>
-          {review.items.length} {review.items.length === 1 ? "illustration" : "illustrations"} (unsaved preview)
-        </summary>
-        <p>
-          Only draft matches in this chat use these illustrations. The preview expires at{" "}
-          {new Date(review.expires).toLocaleTimeString()}.
-        </p>
-        <div className={styles.items}>
-          {review.items.map((item) => (
-            <div key={item.cardKey}>
-              <img src={item.url} alt="" />
-              <span>
-                {item.name}
-                <small>{item.cardKey}</small>
-              </span>
-            </div>
-          ))}
-        </div>
-      </details>
-      <span>{busy ? "Loading…" : state.sprites ? "Draft matches in this chat" : "Showing saved art"}</span>
+    <section aria-label="Artwork preview" className={styles.bar}>
+      <div className={styles.summary}>
+        <strong>
+          {ready ? "Previewing" : "Loading preview for"} {count}{" "}
+          {count === 1 ? "illustration" : "illustrations"}
+        </strong>
+        <span>
+          {review.items
+            .slice(0, 3)
+            .map((item) => item.name)
+            .join(", ")}
+          {count > 3 ? ` +${count - 3} more` : ""}
+        </span>
+      </div>
       <div className={styles.actions}>
-        <button disabled={busy || !state.ready} onClick={state.toggle}>
-          {state.sprites ? "Show saved" : "Show preview"}
+        <button type="button" disabled={!ready || busy} onClick={toggle}>
+          {sprites ? "Show saved art" : "Show new art"}
         </button>
-        <button disabled={busy} onClick={state.discard}>
+        <button type="button" disabled={busy} onClick={discard}>
           Discard
         </button>
-        <button disabled={busy || !state.ready} onClick={state.finalize}>
-          Finalize {review.items.length}
+        <button
+          type="button"
+          className={styles.primary}
+          disabled={!ready || busy}
+          onClick={finalize}
+        >
+          Finalize
         </button>
       </div>
-      {error && <p role="alert" style={{ flexBasis: "100%", width: "100%", margin: "6px 0 0", color: "#ffbcc5" }}>{error}</p>}
-    </div>
+      {error && <p role="alert">{error}</p>}
+    </section>
   );
 }

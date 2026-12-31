@@ -389,4 +389,42 @@ describe("WorkshopViewportScrollController", () => {
     notifyWorkshopViewportWheel(new WheelEvent("wheel", { deltaY: -20 }));
     strayDiv.remove();
   });
+
+  test("touch dragging anywhere on an embedded WebGL canvas cancels native scroll and keeps chat pinned while desktop wheel still scrolls", () => {
+    const ctrl = createWorkshopViewportScrollController(env.viewport);
+    const canvas = document.createElement("canvas");
+    env.messages[9].appendChild(canvas);
+    const detachUnityGestures = routeEmbeddedGestures(canvas);
+
+    try {
+      expect(canvas.style.touchAction).toBe("none");
+      expect(ctrl.isFollowingBottom).toBe(true);
+
+      const touchStart = new Event("touchstart", { bubbles: true, cancelable: true }) as TouchEvent;
+      Object.defineProperty(touchStart, "touches", {
+        value: [{ clientX: 200, clientY: 180 }],
+      });
+      canvas.dispatchEvent(touchStart);
+
+      const touchMove = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+      Object.defineProperty(touchMove, "touches", {
+        value: [{ clientX: 200, clientY: 340 }],
+      });
+      canvas.dispatchEvent(touchMove);
+
+      // Native browser touch scrolling must be prevented anywhere on the WebGL canvas,
+      // and touch-dragging inside Unity must never unpin the Workshop chat controller.
+      expect(touchMove.defaultPrevented).toBe(true);
+      expect(ctrl.isFollowingBottom).toBe(true);
+
+      // Desktop mouse wheel over the same canvas still scrolls and unpins as in 0.10.151.
+      canvas.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: -48, bubbles: true, cancelable: true })
+      );
+      expect(ctrl.isFollowingBottom).toBe(false);
+    } finally {
+      detachUnityGestures();
+      expect(canvas.style.touchAction || "").toBe("");
+    }
+  });
 });

@@ -1,4 +1,4 @@
-import { ApolloProvider } from "@apollo/client/react";
+import { ApolloProvider, useApolloClient } from "@apollo/client/react";
 import { ApolloClient, ApolloLink, HttpLink, InMemoryCache } from "@apollo/client";
 import { setContext } from "@apollo/client/link/context";
 import { GraphQLWsLink } from "@apollo/client/link/subscriptions";
@@ -35,6 +35,36 @@ export const ApolloClientProvider: FunctionComponent<PropsWithChildren> = ({ chi
   return <ApolloProvider client={connection.client}>{children}</ApolloProvider>;
 };
 
+let standaloneFallbackClient: ApolloClient | null = null;
+
+function getStandaloneFallbackApolloClient(): ApolloClient {
+  if (!standaloneFallbackClient) {
+    standaloneFallbackClient = new ApolloClient({
+      link: new HttpLink({
+        uri: `${graphqlHost.replace(/\/+$/, "")}/graphql`,
+        fetch: (uri, options) => globalThis.fetch(uri, options),
+      }),
+      cache: new InMemoryCache(),
+    });
+  }
+  return standaloneFallbackClient;
+}
+
+/**
+ * Returns the active `<ApolloProvider>` client (always present in pages wrapped by `_app.tsx`),
+ * or a fetch-delegating fallback `ApolloClient` when an authoring component is rendered directly
+ * in an isolated component unit test without `<ApolloProvider>`.
+ */
+export function useAuthoringApolloClient(): ApolloClient {
+  try {
+    const client = useApolloClient();
+    if (client) return client;
+  } catch {
+    // Standalone component render outside <ApolloProvider>
+  }
+  return getStandaloneFallbackApolloClient();
+}
+
 export function createApolloClientWithDispose(
   tokenRef: RefObject<string | null>,
   options?: CreateApolloClientOptions
@@ -69,6 +99,7 @@ export function createApolloClientWithDispose(
       connectionParams: () =>
         tokenRef.current ? { Authorization: `Bearer ${tokenRef.current}` } : {},
       lazy: true,
+      keepAlive: 15_000,
       retryAttempts: 5,
     });
     const wsLink = new GraphQLWsLink(wsClient);
@@ -90,6 +121,75 @@ export function createApolloClientWithDispose(
     devtools: { enabled: process.env.NODE_ENV !== "production" },
     cache: new InMemoryCache({
       typePolicies: {
+        Query: {
+          fields: {
+            authoringConversations: {
+              merge(_existing, incoming) {
+                return incoming;
+              },
+            },
+            authoringProjects: {
+              merge(_existing, incoming) {
+                return incoming;
+              },
+            },
+          },
+        },
+        AuthoringProject: {
+          keyFields: ["id"],
+          fields: {
+            revisions: {
+              merge(_existing, incoming) {
+                return incoming;
+              },
+            },
+            threads: {
+              merge(_existing, incoming) {
+                return incoming;
+              },
+            },
+            snapshots: {
+              merge(_existing, incoming) {
+                return incoming;
+              },
+            },
+          },
+        },
+        AuthoringRevision: {
+          keyFields: ["id"],
+        },
+        AuthoringThreadSummary: {
+          keyFields: ["id"],
+        },
+        AuthoringSnapshotSummary: {
+          keyFields: ["id"],
+        },
+        AuthoringArtReviewState: {
+          keyFields: ["id"],
+          fields: {
+            appliedProposalIds: {
+              merge(_existing, incoming) {
+                return incoming;
+              },
+            },
+          },
+        },
+        AuthoringPendingChangesState: {
+          keyFields: ["id"],
+          fields: {
+            items: {
+              merge(_existing, incoming) {
+                return incoming;
+              },
+            },
+          },
+        },
+        AuthoringArtifactItem: {
+          keyFields: ["id"],
+        },
+        AuthoringArtifactVersion: {
+          keyFields: ["id"],
+        },
         AuthoringConversationState: {
           keyFields: ["threadId"],
         },

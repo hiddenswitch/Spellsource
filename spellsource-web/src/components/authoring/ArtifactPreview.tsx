@@ -1,3 +1,8 @@
+import {
+  AuthoringArtifactPreviewDocument,
+  MutateAuthoringArtReviewDocument,
+} from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
 import {actionFailure} from "../../lib/workshop-client-error";
 import { useRouter } from "next/router";
 import { useEffect, useRef, useState } from "react";
@@ -37,6 +42,9 @@ export default function ArtifactPreview({
   original: () => void;
   reference?: () => void;
 }) {
+  const apolloClient = useAuthoringApolloClient();
+  const apolloClientRef = useRef(apolloClient);
+  apolloClientRef.current = apolloClient;
   const router = useRouter();
   const { projectId, threadId } = router.query;
   const [target, setTarget] = useState("");
@@ -60,19 +68,20 @@ export default function ArtifactPreview({
     const signal = controller.signal;
     setFailed(false);
     void (async () => {
-      const res = await fetch("/api/authoring/artifact-preview", {
-        method: "POST",
-        signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId,
+      const res = await apolloClientRef.current.query({
+        query: AuthoringArtifactPreviewDocument,
+        variables: {
+          projectId: typeof projectId === "string" ? projectId : null,
           messageId: item.messageId,
           toolCallId: item.toolCallId,
           artifactId: item.id,
-        }),
+        },
+        fetchPolicy: "network-only",
+        context: { fetchOptions: { signal } },
       });
-      if (!res.ok) throw Error();
-      const data: Detail = await res.json();
+      const rawJson = res.data?.authoringArtifactPreview?.json;
+      if (!rawJson) throw Error();
+      const data: Detail = JSON.parse(rawJson) as Detail;
       if (!signal.aborted) setDetail(data);
       if (item.kind === "Upload" && !item.thumbnail && data.url) {
         const file = await fetch(data.url, { signal });
@@ -89,20 +98,25 @@ export default function ArtifactPreview({
     setError("");
     setStaging(true);
     try {
-      const response = await fetch("/api/authoring/art-review", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "stage",
-          projectId,
-          threadId,
-          revision: detail?.revision,
-          cardKey: target,
-          artifact: { messageId: item.messageId, toolCallId: item.toolCallId, artifactId: item.id },
-        }),
+      const response = await apolloClient.mutate({
+        mutation: MutateAuthoringArtReviewDocument,
+        variables: {
+          input: {
+            action: "stage",
+            projectId: String(projectId ?? ""),
+            threadId: String(threadId ?? ""),
+            revision: String(detail?.revision ?? ""),
+            cardKey: target,
+            artifact: {
+              messageId: item.messageId,
+              toolCallId: item.toolCallId,
+              artifactId: item.id,
+            },
+          },
+        },
       });
-      const data = await response.json();
-      if (!response.ok || !data.review) throw Error(data.error || "Could not start a preview.");
+      const activeReviewJson = response.data?.mutateAuthoringArtReview?.state?.activeReviewJson;
+      if (!activeReviewJson) throw Error("Could not start a preview.");
       window.dispatchEvent(new Event("spellsource-art-review"));
       staged();
     } catch (e) {

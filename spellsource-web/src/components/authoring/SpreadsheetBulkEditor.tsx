@@ -1,3 +1,9 @@
+import {
+  CommitAuthoringProjectPatchDocument,
+  MutateAuthoringBulkRecodeDocument,
+} from "../../__generated__/client";
+import { useAuthoringApolloClient } from "../../lib/apollo";
+import { hydrateAuthoringRevisionFromGql } from "../../lib/authoring-graphql-workspace";
 import {actionFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, { useCallback, useMemo, useRef, useState } from "react";
@@ -275,6 +281,7 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
   onRevisionCommitted,
   onPreviewCardInWebGL,
 }) => {
+  const apolloClient = useAuthoringApolloClient();
   // Local staged edits: zero LLM calls occur while editing cells or pasting TSV/CSV!
   const [stagedEdits, setStagedEdits] = useState<StagedSpreadsheetEditMap>({});
   const [newCardKeyInput, setNewCardKeyInput] = useState("");
@@ -341,29 +348,35 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     try {
       const next = { ...cardsMap };
       for (const [key, hash] of artChanges) next[key] = assignCardArt(next[key], hash);
-      const res = await fetch("/api/authoring/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operation: "commit_patch",
-          projectId,
-          expectedBaseRevisionId: baseRevisionId,
-          proposedCardsMap: next,
-          artAssignments: artChanges.map(([cardKey, hash]) => ({cardKey, url: gallery.find(item => item.sha256 === hash)?.artUrl})),
-          summary: `Assigned artwork to ${artChanges.length} cards`,
-        }),
+      const res = await apolloClient.mutate({
+        mutation: CommitAuthoringProjectPatchDocument,
+        variables: {
+          input: {
+            projectId,
+            expectedBaseRevisionId: baseRevisionId,
+            proposedCardsMapJson: JSON.stringify(next),
+            artAssignmentsJson: JSON.stringify(
+              artChanges.map(([cardKey, hash]) => ({
+                cardKey,
+                url: gallery.find((item) => item.sha256 === hash)?.artUrl,
+              }))
+            ),
+            summary: `Assigned artwork to ${artChanges.length} cards`,
+          },
+        },
       });
-      const data = await res.json();
-      if (res.status === 409) {
+      const patchResult = res.data?.commitAuthoringProjectPatch;
+      if (patchResult && !patchResult.ok && patchResult.conflictJson) {
         throw new Error(
           "These cards changed in another revision. Reload the project to review the latest art."
         );
       }
-      if (!res.ok || !data.revision) {
-        throw new Error(data.error || "Could not save the artwork.");
+      const hydrated = hydrateAuthoringRevisionFromGql(patchResult?.revision);
+      if (!patchResult?.ok || !hydrated) {
+        throw new Error("Could not save the artwork.");
       }
       setArtSelections({});
-      commitAndBroadcastRevision(data.revision);
+      commitAndBroadcastRevision(hydrated);
     } catch (error) {
       setErrorMsg(actionFailure(error, "Could not update the selected cards."));
     } finally {
@@ -450,29 +463,40 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     const approved = new Set(pureStatRows.map((r) => r.cardKey));
     const { patches, nextCardsMap } = buildBatchApplyPatches(cardsMap, pureStatRows, approved);
 
-    const res = await fetch("/api/authoring/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        operation: "commit_patch",
-        projectId,
-        expectedBaseRevisionId: baseRevisionId,
-        patches,
-        proposedCardsMap: nextCardsMap,
-        summary: `Updated stats on ${pureStatRows.length} spreadsheet row(s)`,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to save stat edits"));
-      return;
+    try {
+      const res = await apolloClient.mutate({
+        mutation: CommitAuthoringProjectPatchDocument,
+        variables: {
+          input: {
+            projectId,
+            expectedBaseRevisionId: baseRevisionId,
+            patchesJson: JSON.stringify(patches),
+            proposedCardsMapJson: JSON.stringify(nextCardsMap),
+            summary: `Updated stats on ${pureStatRows.length} spreadsheet row(s)`,
+          },
+        },
+      });
+      const patchResult = res.data?.commitAuthoringProjectPatch;
+      const hydrated = hydrateAuthoringRevisionFromGql(patchResult?.revision);
+      if (!patchResult?.ok || !hydrated) {
+        setErrorMsg(
+          sanitizeWorkshopErrorText(
+            patchResult?.conflictJson
+              ? "These cards changed in another revision. Reload before saving."
+              : "Failed to save stat edits"
+          )
+        );
+        return;
+      }
+      setStagedEdits((prev) => {
+        const next = { ...prev };
+        for (const r of pureStatRows) delete next[r.cardKey];
+        return next;
+      });
+      commitAndBroadcastRevision(hydrated);
+    } catch (err) {
+      setErrorMsg(sanitizeWorkshopErrorText(err instanceof Error ? err.message : "Failed to save stat edits"));
     }
-    setStagedEdits((prev) => {
-      const next = { ...prev };
-      for (const r of pureStatRows) delete next[r.cardKey];
-      return next;
-    });
-    commitAndBroadcastRevision(json.revision);
   };
 
   // Explicit user button click triggers LLM recoding + isolated sandbox tests!
@@ -481,22 +505,24 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     setIsRecoding(true);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/authoring/bulk-recode", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "commit_recode",
-          projectId,
-          baseRevisionId,
-          rows: dirtyRowsList,
-        }),
+      const res = await apolloClient.mutate({
+        mutation: MutateAuthoringBulkRecodeDocument,
+        variables: {
+          input: {
+            action: "commit_recode",
+            projectId,
+            baseRevisionId,
+            rowsJson: JSON.stringify(dirtyRowsList),
+          },
+        },
       });
-      const json = await res.json();
-      if (!res.ok) {
+      const raw = res.data?.mutateAuthoringBulkRecode?.resultJson;
+      const json = raw ? (JSON.parse(raw) as { status?: number; error?: string; batch?: BulkRecodeBatch }) : {};
+      if ((json.status && json.status >= 400) || !json.batch) {
         setErrorMsg(sanitizeWorkshopErrorText(json.error || "Bulk recode failed"));
         return;
       }
-      const batch = json.batch as BulkRecodeBatch;
+      const batch = json.batch;
       setReviewBatch(batch);
       setApprovedKeys(
         new Set(batch.rows.filter((r) => r.approved !== false).map((r) => r.cardKey))
@@ -513,59 +539,77 @@ export const SpreadsheetBulkEditor: React.FC<SpreadsheetBulkEditorProps> = ({
     setErrorMsg(null);
     const appliedList = Array.from(approvedKeys);
 
-    const res = await fetch("/api/authoring/bulk-recode", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "apply_approved",
-        projectId,
-        baseRevisionId: reviewBatch.baseRevisionId,
-        batchId: reviewBatch.id,
-        rows: reviewBatch.rows,
-        approvedCardKeys: appliedList,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to apply approved rows"));
-      return;
-    }
+    try {
+      const res = await apolloClient.mutate({
+        mutation: MutateAuthoringBulkRecodeDocument,
+        variables: {
+          input: {
+            action: "apply_approved",
+            projectId,
+            baseRevisionId: reviewBatch.baseRevisionId,
+            batchId: reviewBatch.id,
+            rowsJson: JSON.stringify(reviewBatch.rows),
+            approvedCardKeys: appliedList,
+          },
+        },
+      });
+      const payload = res.data?.mutateAuthoringBulkRecode;
+      const json = payload?.resultJson
+        ? (JSON.parse(payload.resultJson) as { status?: number; error?: string; revision?: AuthoringRevision })
+        : {};
+      const revision = hydrateAuthoringRevisionFromGql(payload?.revision) ?? json.revision;
+      if ((json.status && json.status >= 400) || !revision) {
+        setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to apply approved rows"));
+        return;
+      }
 
-    setLastAppliedSnapshot({
-      batchId: reviewBatch.id,
-      appliedRevisionId: json.revision.id,
-      batchCardKeys: appliedList,
-    });
-    setReviewBatch(null);
-    setStagedEdits((prev) => {
-      const next = { ...prev };
-      for (const k of appliedList) delete next[k];
-      return next;
-    });
-    commitAndBroadcastRevision(json.revision);
+      setLastAppliedSnapshot({
+        batchId: reviewBatch.id,
+        appliedRevisionId: revision.id,
+        batchCardKeys: appliedList,
+      });
+      setReviewBatch(null);
+      setStagedEdits((prev) => {
+        const next = { ...prev };
+        for (const k of appliedList) delete next[k];
+        return next;
+      });
+      commitAndBroadcastRevision(revision);
+    } catch (err) {
+      setErrorMsg(sanitizeWorkshopErrorText(err instanceof Error ? err.message : "Failed to apply approved rows"));
+    }
   };
 
   const handleRevertAppliedBatch = async () => {
     if (!lastAppliedSnapshot) return;
     setErrorMsg(null);
-    const res = await fetch("/api/authoring/bulk-recode", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "revert_batch",
-        projectId,
-        batchId: lastAppliedSnapshot.batchId,
-        baseRevisionId: lastAppliedSnapshot.appliedRevisionId,
-        batchCardKeys: lastAppliedSnapshot.batchCardKeys,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to revert batch"));
-      return;
+    try {
+      const res = await apolloClient.mutate({
+        mutation: MutateAuthoringBulkRecodeDocument,
+        variables: {
+          input: {
+            action: "revert_batch",
+            projectId,
+            batchId: lastAppliedSnapshot.batchId ?? null,
+            baseRevisionId: lastAppliedSnapshot.appliedRevisionId,
+            batchCardKeys: lastAppliedSnapshot.batchCardKeys,
+          },
+        },
+      });
+      const payload = res.data?.mutateAuthoringBulkRecode;
+      const json = payload?.resultJson
+        ? (JSON.parse(payload.resultJson) as { status?: number; error?: string; revision?: AuthoringRevision })
+        : {};
+      const revision = hydrateAuthoringRevisionFromGql(payload?.revision) ?? json.revision;
+      if ((json.status && json.status >= 400) || !revision) {
+        setErrorMsg(sanitizeWorkshopErrorText(json.error || "Failed to revert batch"));
+        return;
+      }
+      setLastAppliedSnapshot(null);
+      commitAndBroadcastRevision(revision);
+    } catch (err) {
+      setErrorMsg(sanitizeWorkshopErrorText(err instanceof Error ? err.message : "Failed to revert batch"));
     }
-    setLastAppliedSnapshot(null);
-    commitAndBroadcastRevision(json.revision);
   };
 
   const tableData = useMemo<SpreadsheetTableRow[]>(() => {

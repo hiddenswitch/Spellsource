@@ -8,6 +8,7 @@ import {
 } from "@opentelemetry/api";
 import {
   GraphQLBoolean,
+  GraphQLFloat,
   GraphQLID,
   GraphQLInputObjectType,
   GraphQLInt,
@@ -24,6 +25,14 @@ import {
 } from "graphql";
 import { useServer } from "graphql-ws/use/ws";
 import { WebSocketServer } from "ws";
+import { executeAuthoringArtReview } from "./art-review-service";
+import {
+  executeRevertAuthoringArtifactVersion,
+  queryAuthoringArtifactHistory,
+  queryAuthoringArtifactPreview,
+  queryAuthoringArtifacts,
+  queryWorkshopSearchPage,
+} from "./artifacts-service";
 import { ChatQueue } from "./chat-queue";
 import {
   activeMessageId,
@@ -34,6 +43,10 @@ import {
 import type { LaunchAuthoringChatParams } from "./chat-launcher";
 import { AuthoringGraphQLDataClient } from "./graphql-data-client";
 import { getAuthoringModelRegistry } from "./model-registry";
+import {
+  executePublishAuthoringPendingChanges,
+  getAuthoringPendingChangesState,
+} from "./pending-changes-service";
 import {
   resolveAuthoringCallerAuth,
   type ResolvedAuthoringAuth,
@@ -50,6 +63,34 @@ import {
   type ShareLinkRole,
   type ShareScope,
 } from "./sharing-service";
+import {
+  executeMutateAuthoringBulkRecode,
+  executeMutateAuthoringRogueRun,
+  executeMutateAuthoringSharePlay,
+  executeReportAuthoringClientError,
+  executeRunAuthoringSandboxTests,
+  executeSaveAuthoringBespritedWidget,
+  executeUploadAuthoringArt,
+  queryAuthoringRogueRun,
+  queryAuthoringSharedCardPreview,
+} from "./studio-tools-service";
+import {
+  broadcastConversationChange,
+  getAuthoringRealtimeEventBus,
+  normalizeThreadSummary,
+} from "./workspace-events";
+import {
+  executeArchiveAuthoringThread,
+  executeAuthoringProjectAction,
+  executeCommitAuthoringProjectPatch,
+  executeCreateAuthoringProject,
+  executeCreateAuthoringThread,
+  executeRenameAuthoringThread,
+  executeSwitchAuthoringThread,
+  queryAuthoringConversations,
+  queryAuthoringProject,
+  queryAuthoringProjects,
+} from "./workspace-service";
 import { listSpellsourceSkillsCatalog } from "../mastra/skills-catalog";
 
 const DRAINING_SYMBOL = Symbol.for("spellsource.draining");
@@ -449,6 +490,386 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
     },
   });
 
+  const asFullDataClient = (auth: ResolvedAuthoringAuth): AuthoringGraphQLDataClient => {
+    const candidate = createDataClient(auth) as unknown as AuthoringGraphQLDataClient;
+    return typeof candidate.getProject === "function" ||
+      typeof candidate.getSharedCardPreview === "function" ||
+      typeof candidate.executeGraphQL === "function"
+      ? candidate
+      : new AuthoringGraphQLDataClient(
+          { userSub: auth.userSub, accessToken: auth.accessToken }
+        );
+  };
+
+  const AuthoringRevisionType = new GraphQLObjectType({
+    name: "AuthoringRevision",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      revisionNumber: { type: new GraphQLNonNull(GraphQLInt) },
+      parentRevisionId: { type: GraphQLID },
+      source: { type: new GraphQLNonNull(GraphQLString) },
+      summary: { type: new GraphQLNonNull(GraphQLString) },
+      cardsMapJson: { type: new GraphQLNonNull(GraphQLString) },
+      testsMapJson: { type: new GraphQLNonNull(GraphQLString) },
+      encounterSpecJson: { type: GraphQLString },
+      createdAt: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringThreadSummaryType = new GraphQLObjectType({
+    name: "AuthoringThreadSummary",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      projectTitle: { type: GraphQLString },
+      createdBySub: { type: new GraphQLNonNull(GraphQLID) },
+      title: { type: new GraphQLNonNull(GraphQLString) },
+      activeRevisionId: { type: GraphQLID },
+      activeSessionId: { type: GraphQLID },
+      badgesJson: { type: new GraphQLNonNull(GraphQLString) },
+      isArchived: { type: new GraphQLNonNull(GraphQLBoolean) },
+      createdAt: { type: new GraphQLNonNull(GraphQLString) },
+      updatedAt: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringSnapshotSummaryType = new GraphQLObjectType({
+    name: "AuthoringSnapshotSummary",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      pinnedRevisionId: { type: new GraphQLNonNull(GraphQLID) },
+      label: { type: new GraphQLNonNull(GraphQLString) },
+      snapshotJson: { type: new GraphQLNonNull(GraphQLString) },
+      createdAt: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringProjectType = new GraphQLObjectType({
+    name: "AuthoringProject",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      ownerSub: { type: new GraphQLNonNull(GraphQLID) },
+      title: { type: new GraphQLNonNull(GraphQLString) },
+      scope: { type: new GraphQLNonNull(GraphQLString) },
+      isShared: { type: new GraphQLNonNull(GraphQLBoolean) },
+      sharedCardKey: { type: GraphQLString },
+      defaultStyleSheetArtHash: { type: GraphQLString },
+      defaultPaletteHexes: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(GraphQLString))),
+      },
+      headRevisionId: { type: new GraphQLNonNull(GraphQLID) },
+      headRevision: { type: AuthoringRevisionType },
+      revisions: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringRevisionType))),
+      },
+      chatThread: { type: AuthoringThreadSummaryType },
+      threads: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringThreadSummaryType))),
+      },
+      snapshots: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringSnapshotSummaryType))),
+      },
+      createdAt: { type: new GraphQLNonNull(GraphQLString) },
+      updatedAt: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringArtReviewStateType = new GraphQLObjectType({
+    name: "AuthoringArtReviewState",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      threadId: { type: new GraphQLNonNull(GraphQLID) },
+      revisionId: { type: new GraphQLNonNull(GraphQLID) },
+      activeReviewJson: { type: GraphQLString },
+      appliedProposalIds: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(GraphQLString))),
+      },
+    },
+  });
+
+  const AuthoringPendingChangeItemType = new GraphQLObjectType({
+    name: "AuthoringPendingChangeItem",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      cardKey: { type: new GraphQLNonNull(GraphQLString) },
+      title: { type: new GraphQLNonNull(GraphQLString) },
+      category: { type: new GraphQLNonNull(GraphQLString) },
+      summary: { type: new GraphQLNonNull(GraphQLString) },
+      thumbnailUrl: { type: GraphQLString },
+      cardDescJson: { type: GraphQLString },
+      proposalSource: { type: GraphQLString },
+      bespritedVersionId: { type: GraphQLString },
+      effectHierarchyJson: { type: GraphQLString },
+      messageId: { type: GraphQLID },
+      toolCallId: { type: GraphQLString },
+    },
+  });
+
+  const AuthoringPendingChangesStateType = new GraphQLObjectType({
+    name: "AuthoringPendingChangesState",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      threadId: { type: GraphQLID },
+      revisionId: { type: GraphQLID },
+      count: { type: new GraphQLNonNull(GraphQLInt) },
+      items: {
+        type: new GraphQLNonNull(
+          new GraphQLList(new GraphQLNonNull(AuthoringPendingChangeItemType))
+        ),
+      },
+    },
+  });
+
+  const AuthoringArtifactItemType = new GraphQLObjectType({
+    name: "AuthoringArtifactItem",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      kind: { type: new GraphQLNonNull(GraphQLString) },
+      title: { type: new GraphQLNonNull(GraphQLString) },
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      threadId: { type: new GraphQLNonNull(GraphQLID) },
+      messageId: { type: new GraphQLNonNull(GraphQLID) },
+      toolCallId: { type: new GraphQLNonNull(GraphQLString) },
+      thumbnail: { type: GraphQLString },
+      cardKey: { type: GraphQLString },
+      filePath: { type: GraphQLString },
+    },
+  });
+
+  const AuthoringArtifactPageType = new GraphQLObjectType({
+    name: "AuthoringArtifactPage",
+    fields: {
+      items: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringArtifactItemType))),
+      },
+      after: { type: GraphQLString },
+    },
+  });
+
+  const AuthoringArtifactDetailType = new GraphQLObjectType({
+    name: "AuthoringArtifactDetail",
+    fields: {
+      json: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringArtifactVersionType = new GraphQLObjectType({
+    name: "AuthoringArtifactVersion",
+    fields: {
+      id: { type: new GraphQLNonNull(GraphQLID) },
+      source: { type: new GraphQLNonNull(GraphQLString) },
+      title: { type: new GraphQLNonNull(GraphQLString) },
+      summary: { type: new GraphQLNonNull(GraphQLString) },
+      createdAt: { type: new GraphQLNonNull(GraphQLString) },
+      thumbnailUrl: { type: GraphQLString },
+      revisionNumber: { type: GraphQLInt },
+      isCurrent: { type: new GraphQLNonNull(GraphQLBoolean) },
+    },
+  });
+
+  const WorkshopSearchPageType = new GraphQLObjectType({
+    name: "WorkshopSearchPage",
+    fields: {
+      gzipBase64: { type: new GraphQLNonNull(GraphQLString) },
+      after: { type: GraphQLString },
+    },
+  });
+
+  const CommitAuthoringProjectPatchResultType = new GraphQLObjectType({
+    name: "CommitAuthoringProjectPatchResult",
+    fields: {
+      ok: { type: new GraphQLNonNull(GraphQLBoolean) },
+      revision: { type: AuthoringRevisionType },
+      project: { type: AuthoringProjectType },
+      conflictJson: { type: GraphQLString },
+    },
+  });
+
+  const AuthoringSwitchThreadResultType = new GraphQLObjectType({
+    name: "AuthoringSwitchThreadResult",
+    fields: {
+      thread: { type: new GraphQLNonNull(AuthoringThreadSummaryType) },
+      messagesJson: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringArtReviewMutationResultType = new GraphQLObjectType({
+    name: "AuthoringArtReviewMutationResult",
+    fields: {
+      state: { type: new GraphQLNonNull(AuthoringArtReviewStateType) },
+      revision: { type: AuthoringRevisionType },
+      project: { type: AuthoringProjectType },
+    },
+  });
+
+  const PublishAuthoringPendingChangesResultType = new GraphQLObjectType({
+    name: "PublishAuthoringPendingChangesResult",
+    fields: {
+      state: { type: new GraphQLNonNull(AuthoringPendingChangesStateType) },
+      project: { type: AuthoringProjectType },
+      revisionId: { type: GraphQLID },
+      publishedCardKeys: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(GraphQLString))),
+      },
+      errorsJson: { type: GraphQLString },
+    },
+  });
+
+  const RevertAuthoringArtifactVersionResultType = new GraphQLObjectType({
+    name: "RevertAuthoringArtifactVersionResult",
+    fields: {
+      revertedSource: { type: new GraphQLNonNull(GraphQLString) },
+      versionId: { type: GraphQLString },
+      thumbnailUrl: { type: GraphQLString },
+      revisionId: { type: GraphQLID },
+      revisionNumber: { type: GraphQLInt },
+      project: { type: AuthoringProjectType },
+    },
+  });
+
+  const AuthoringUploadedArtType = new GraphQLObjectType({
+    name: "AuthoringUploadedArt",
+    fields: {
+      sha256: { type: new GraphQLNonNull(GraphQLString) },
+      artUrl: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const SaveAuthoringBespritedWidgetResultType = new GraphQLObjectType({
+    name: "SaveAuthoringBespritedWidgetResult",
+    fields: {
+      resultJson: { type: new GraphQLNonNull(GraphQLString) },
+      project: { type: AuthoringProjectType },
+    },
+  });
+
+  const AuthoringBulkRecodeResultType = new GraphQLObjectType({
+    name: "AuthoringBulkRecodeResult",
+    fields: {
+      resultJson: { type: new GraphQLNonNull(GraphQLString) },
+      revision: { type: AuthoringRevisionType },
+      project: { type: AuthoringProjectType },
+    },
+  });
+
+  const AuthoringWorkspaceEventType = new GraphQLObjectType({
+    name: "AuthoringWorkspaceEvent",
+    fields: {
+      type: { type: new GraphQLNonNull(GraphQLString) },
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      threadId: { type: GraphQLID },
+      revisionId: { type: GraphQLID },
+      actorSub: { type: GraphQLID },
+      timestamp: { type: new GraphQLNonNull(GraphQLString) },
+      project: { type: AuthoringProjectType },
+      artReview: { type: AuthoringArtReviewStateType },
+      pendingChanges: { type: AuthoringPendingChangesStateType },
+    },
+  });
+
+  const AuthoringConversationsEventType = new GraphQLObjectType({
+    name: "AuthoringConversationsEvent",
+    fields: {
+      type: { type: new GraphQLNonNull(GraphQLString) },
+      thread: { type: AuthoringThreadSummaryType },
+      removedThreadId: { type: GraphQLID },
+      timestamp: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const CommitAuthoringProjectPatchInput = new GraphQLInputObjectType({
+    name: "CommitAuthoringProjectPatchInput",
+    fields: {
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      expectedBaseRevisionId: { type: new GraphQLNonNull(GraphQLID) },
+      restoreRevisionId: { type: GraphQLID },
+      patchesJson: { type: GraphQLString },
+      proposedCardsMapJson: { type: GraphQLString },
+      encounterSpecJson: { type: GraphQLString },
+      testsMapJson: { type: GraphQLString },
+      artAssignmentsJson: { type: GraphQLString },
+      summary: { type: GraphQLString },
+    },
+  });
+
+  const AuthoringArtReviewArtifactRefInput = new GraphQLInputObjectType({
+    name: "AuthoringArtReviewArtifactRefInput",
+    fields: {
+      messageId: { type: new GraphQLNonNull(GraphQLID) },
+      toolCallId: { type: new GraphQLNonNull(GraphQLString) },
+      artifactId: { type: new GraphQLNonNull(GraphQLString) },
+    },
+  });
+
+  const AuthoringArtReviewInput = new GraphQLInputObjectType({
+    name: "AuthoringArtReviewInput",
+    fields: {
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      threadId: { type: new GraphQLNonNull(GraphQLID) },
+      revision: { type: new GraphQLNonNull(GraphQLID) },
+      action: { type: new GraphQLNonNull(GraphQLString) },
+      id: { type: GraphQLID },
+      proposal: { type: GraphQLString },
+      cardKey: { type: GraphQLString },
+      artifact: { type: AuthoringArtReviewArtifactRefInput },
+    },
+  });
+
+  const PublishAuthoringPendingChangesInput = new GraphQLInputObjectType({
+    name: "PublishAuthoringPendingChangesInput",
+    fields: {
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      threadId: { type: GraphQLID },
+      action: { type: new GraphQLNonNull(GraphQLString) },
+      itemId: { type: GraphQLString },
+    },
+  });
+
+  const RevertAuthoringArtifactVersionInput = new GraphQLInputObjectType({
+    name: "RevertAuthoringArtifactVersionInput",
+    fields: {
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      versionId: { type: new GraphQLNonNull(GraphQLString) },
+      kind: { type: GraphQLString },
+      cardKey: { type: GraphQLString },
+      filePath: { type: GraphQLString },
+    },
+  });
+
+  const AuthoringBulkRecodeInput = new GraphQLInputObjectType({
+    name: "AuthoringBulkRecodeInput",
+    fields: {
+      projectId: { type: new GraphQLNonNull(GraphQLID) },
+      action: { type: GraphQLString },
+      baseRevisionId: { type: GraphQLID },
+      batchId: { type: GraphQLID },
+      rowsJson: { type: GraphQLString },
+      approvedCardKeys: { type: new GraphQLList(new GraphQLNonNull(GraphQLString)) },
+      batchCardKeys: { type: new GraphQLList(new GraphQLNonNull(GraphQLString)) },
+      modelId: { type: GraphQLString },
+    },
+  });
+
+  const ReportAuthoringClientErrorInput = new GraphQLInputObjectType({
+    name: "ReportAuthoringClientErrorInput",
+    fields: {
+      source: { type: new GraphQLNonNull(GraphQLString) },
+      name: { type: new GraphQLNonNull(GraphQLString) },
+      message: { type: new GraphQLNonNull(GraphQLString) },
+      stack: { type: GraphQLString },
+      buildId: { type: GraphQLString },
+      action: { type: GraphQLString },
+      width: { type: GraphQLInt },
+      height: { type: GraphQLInt },
+      dpr: { type: GraphQLFloat },
+      heapBytes: { type: GraphQLInt },
+    },
+  });
+
   const AuthoringChatChunkType = new GraphQLObjectType({
     name: "AuthoringChatChunk",
     fields: {
@@ -575,6 +996,176 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
             skillNames: listSpellsourceSkillsCatalog().map((s) => s.name),
             models: getAuthoringModelRegistry().listPublicModels(),
           };
+        },
+      },
+      authoringProjects: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringProjectType))),
+        resolve: async (_root, _args, ctx) => {
+          const auth = requireAuth(ctx);
+          return queryAuthoringProjects({ auth, gqlClient: asFullDataClient(auth) });
+        },
+      },
+      authoringProject: {
+        type: AuthoringProjectType,
+        args: { projectId: { type: new GraphQLNonNull(GraphQLID) } },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return queryAuthoringProject({
+            auth,
+            projectId: String(args.projectId),
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      authoringConversations: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringThreadSummaryType))),
+        resolve: async (_root, _args, ctx) => {
+          const auth = requireAuth(ctx);
+          return queryAuthoringConversations({ auth, gqlClient: asFullDataClient(auth) });
+        },
+      },
+      authoringArtReview: {
+        type: new GraphQLNonNull(AuthoringArtReviewStateType),
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+          threadId: { type: new GraphQLNonNull(GraphQLID) },
+          revisionId: { type: GraphQLID },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          const gqlClient = asFullDataClient(auth);
+          const rev =
+            args.revisionId != null && String(args.revisionId).trim()
+              ? String(args.revisionId)
+              : (await gqlClient.getProject(String(args.projectId)))?.headRevisionId ?? "";
+          if (!rev) {
+            return {
+              id: `${args.projectId}:${args.threadId}`,
+              projectId: String(args.projectId),
+              threadId: String(args.threadId),
+              revisionId: "",
+              activeReviewJson: null,
+              appliedProposalIds: [],
+            };
+          }
+          const res = await executeAuthoringArtReview({
+            auth,
+            input: {
+              projectId: String(args.projectId),
+              threadId: String(args.threadId),
+              revision: rev,
+              action: "read",
+            },
+            gqlClient,
+          });
+          return res.state;
+        },
+      },
+      authoringPendingChanges: {
+        type: new GraphQLNonNull(AuthoringPendingChangesStateType),
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+          threadId: { type: GraphQLID },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return getAuthoringPendingChangesState({
+            auth,
+            projectId: String(args.projectId),
+            threadId: args.threadId ? String(args.threadId) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      authoringArtifacts: {
+        type: new GraphQLNonNull(AuthoringArtifactPageType),
+        args: {
+          tab: { type: GraphQLString },
+          kinds: { type: new GraphQLList(new GraphQLNonNull(GraphQLString)) },
+          after: { type: GraphQLString },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return queryAuthoringArtifacts({
+            auth,
+            tab: args.tab ? String(args.tab) : undefined,
+            kinds: Array.isArray(args.kinds) ? args.kinds.map(String) : undefined,
+            after: args.after ? String(args.after) : undefined,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      authoringArtifactPreview: {
+        type: AuthoringArtifactDetailType,
+        args: {
+          projectId: { type: GraphQLID },
+          messageId: { type: new GraphQLNonNull(GraphQLID) },
+          toolCallId: { type: new GraphQLNonNull(GraphQLString) },
+          artifactId: { type: new GraphQLNonNull(GraphQLString) },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          const detail = await queryAuthoringArtifactPreview({
+            auth,
+            projectId: args.projectId ? String(args.projectId) : null,
+            messageId: String(args.messageId),
+            toolCallId: String(args.toolCallId),
+            artifactId: String(args.artifactId),
+            gqlClient: asFullDataClient(auth),
+          });
+          return detail ? { json: JSON.stringify(detail) } : null;
+        },
+      },
+      authoringArtifactHistory: {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLNonNull(AuthoringArtifactVersionType))),
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+          cardKey: { type: GraphQLString },
+          filePath: { type: GraphQLString },
+          kind: { type: GraphQLString },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return queryAuthoringArtifactHistory({
+            auth,
+            projectId: String(args.projectId),
+            cardKey: args.cardKey ? String(args.cardKey) : null,
+            filePath: args.filePath ? String(args.filePath) : null,
+            kind: args.kind ? String(args.kind) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      workshopSearch: {
+        type: new GraphQLNonNull(WorkshopSearchPageType),
+        args: { after: { type: GraphQLString } },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return queryWorkshopSearchPage({
+            auth,
+            after: args.after ? String(args.after) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      authoringSharedCardPreview: {
+        type: GraphQLString,
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+          cardKey: { type: GraphQLString },
+        },
+        resolve: async (_root, args, ctx) =>
+          queryAuthoringSharedCardPreview({
+            auth: ctx.auth,
+            projectId: String(args.projectId),
+            cardKey: args.cardKey ? String(args.cardKey) : null,
+          }),
+      },
+      authoringRogueRun: {
+        type: new GraphQLNonNull(GraphQLString),
+        resolve: async (_root, _args, ctx) => {
+          const auth = requireAuth(ctx);
+          return queryAuthoringRogueRun({ auth, gqlClient: asFullDataClient(auth) });
         },
       },
     },
@@ -897,6 +1488,19 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
             inviteId: String(args.inviteId),
             auth,
           });
+          if (accepted.link.threadId && !auth.isGuest) {
+            const gqlClient = asFullDataClient(auth);
+            const sharedThread = await gqlClient
+              .getChatThread(accepted.link.threadId)
+              .catch(() => null);
+            if (sharedThread) {
+              void broadcastConversationChange({
+                actorSub: auth.userSub,
+                type: "UPSERTED",
+                thread: normalizeThreadSummary(sharedThread, accepted.link.title),
+              }).catch(() => undefined);
+            }
+          }
           return accepted.link;
         },
       },
@@ -915,6 +1519,339 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           messageId: { type: new GraphQLNonNull(GraphQLID) },
         },
         resolve: (_root, args, ctx) => handleDeleteOrRewind(args.threadId, args.messageId, true, ctx),
+      },
+      createAuthoringProject: {
+        type: new GraphQLNonNull(AuthoringProjectType),
+        args: {
+          title: { type: new GraphQLNonNull(GraphQLString) },
+          scope: { type: GraphQLString },
+          initialCardsMapJson: { type: GraphQLString },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeCreateAuthoringProject({
+            auth,
+            title: String(args.title),
+            scope: args.scope ? String(args.scope) : null,
+            initialCardsMapJson: args.initialCardsMapJson ? String(args.initialCardsMapJson) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      commitAuthoringProjectPatch: {
+        type: new GraphQLNonNull(CommitAuthoringProjectPatchResultType),
+        args: {
+          input: { type: new GraphQLNonNull(CommitAuthoringProjectPatchInput) },
+        },
+        resolve: async (_root, { input }, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeCommitAuthoringProjectPatch({
+            auth,
+            projectId: String(input.projectId),
+            expectedBaseRevisionId: String(input.expectedBaseRevisionId),
+            restoreRevisionId: input.restoreRevisionId ? String(input.restoreRevisionId) : null,
+            patchesJson: input.patchesJson ? String(input.patchesJson) : null,
+            proposedCardsMapJson: input.proposedCardsMapJson
+              ? String(input.proposedCardsMapJson)
+              : null,
+            encounterSpecJson: input.encounterSpecJson ? String(input.encounterSpecJson) : null,
+            testsMapJson: input.testsMapJson ? String(input.testsMapJson) : null,
+            artAssignmentsJson: input.artAssignmentsJson ? String(input.artAssignmentsJson) : null,
+            summary: input.summary ? String(input.summary) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      createAuthoringThread: {
+        type: new GraphQLNonNull(AuthoringThreadSummaryType),
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+          title: { type: GraphQLString },
+          activeRevisionId: { type: GraphQLID },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeCreateAuthoringThread({
+            auth,
+            projectId: String(args.projectId),
+            title: args.title ? String(args.title) : null,
+            activeRevisionId: args.activeRevisionId ? String(args.activeRevisionId) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      renameAuthoringThread: {
+        type: new GraphQLNonNull(AuthoringThreadSummaryType),
+        args: {
+          threadId: { type: new GraphQLNonNull(GraphQLID) },
+          title: { type: new GraphQLNonNull(GraphQLString) },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeRenameAuthoringThread({
+            auth,
+            threadId: String(args.threadId),
+            title: String(args.title),
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      switchAuthoringThread: {
+        type: new GraphQLNonNull(AuthoringSwitchThreadResultType),
+        args: {
+          threadId: { type: new GraphQLNonNull(GraphQLID) },
+          activeRevisionId: { type: GraphQLID },
+          activeSessionId: { type: GraphQLID },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeSwitchAuthoringThread({
+            auth,
+            threadId: String(args.threadId),
+            activeRevisionId:
+              args.activeRevisionId !== undefined
+                ? args.activeRevisionId
+                  ? String(args.activeRevisionId)
+                  : null
+                : undefined,
+            activeSessionId:
+              args.activeSessionId !== undefined
+                ? args.activeSessionId
+                  ? String(args.activeSessionId)
+                  : null
+                : undefined,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      archiveAuthoringThread: {
+        type: new GraphQLNonNull(AuthoringThreadSummaryType),
+        args: {
+          threadId: { type: new GraphQLNonNull(GraphQLID) },
+          projectId: { type: GraphQLID },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeArchiveAuthoringThread({
+            auth,
+            threadId: String(args.threadId),
+            projectId: args.projectId ? String(args.projectId) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      mutateAuthoringArtReview: {
+        type: new GraphQLNonNull(AuthoringArtReviewMutationResultType),
+        args: {
+          input: { type: new GraphQLNonNull(AuthoringArtReviewInput) },
+        },
+        resolve: async (_root, { input }, ctx) => {
+          const auth = requireAuth(ctx);
+          const out = await executeAuthoringArtReview({
+            auth,
+            input: {
+              projectId: String(input.projectId),
+              threadId: String(input.threadId),
+              revision: String(input.revision),
+              action: String(input.action) as "read" | "stage" | "discard" | "finalize" | "apply",
+              ...(input.id ? { id: String(input.id) } : {}),
+              ...(input.proposal ? { proposal: String(input.proposal) } : {}),
+              ...(input.cardKey ? { cardKey: String(input.cardKey) } : {}),
+              ...(input.artifact
+                ? {
+                    artifact: {
+                      messageId: String(input.artifact.messageId),
+                      toolCallId: String(input.artifact.toolCallId),
+                      artifactId: String(input.artifact.artifactId),
+                    },
+                  }
+                : {}),
+            },
+            gqlClient: asFullDataClient(auth),
+          });
+          return {
+            state: out.state,
+            revision: out.revision,
+            project: out.project,
+          };
+        },
+      },
+      publishAuthoringPendingChanges: {
+        type: new GraphQLNonNull(PublishAuthoringPendingChangesResultType),
+        args: {
+          input: { type: new GraphQLNonNull(PublishAuthoringPendingChangesInput) },
+        },
+        resolve: async (_root, { input }, ctx) => {
+          const auth = requireAuth(ctx);
+          const action = input.action === "publish_one" ? "publish_one" : "publish_all";
+          return executePublishAuthoringPendingChanges({
+            auth,
+            projectId: String(input.projectId),
+            threadId: input.threadId ? String(input.threadId) : null,
+            action,
+            itemId: input.itemId ? String(input.itemId) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      revertAuthoringArtifactVersion: {
+        type: new GraphQLNonNull(RevertAuthoringArtifactVersionResultType),
+        args: {
+          input: { type: new GraphQLNonNull(RevertAuthoringArtifactVersionInput) },
+        },
+        resolve: async (_root, { input }, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeRevertAuthoringArtifactVersion({
+            auth,
+            projectId: String(input.projectId),
+            versionId: String(input.versionId),
+            kind: input.kind ? String(input.kind) : null,
+            cardKey: input.cardKey ? String(input.cardKey) : null,
+            filePath: input.filePath ? String(input.filePath) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      uploadAuthoringArt: {
+        type: new GraphQLNonNull(AuthoringUploadedArtType),
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+          cardKey: { type: GraphQLString },
+          pngBase64: { type: new GraphQLNonNull(GraphQLString) },
+          prompt: { type: GraphQLString },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeUploadAuthoringArt({
+            auth,
+            projectId: String(args.projectId),
+            cardKey: args.cardKey ? String(args.cardKey) : null,
+            pngBase64: String(args.pngBase64),
+            prompt: args.prompt ? String(args.prompt) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      saveAuthoringBespritedWidget: {
+        type: new GraphQLNonNull(SaveAuthoringBespritedWidgetResultType),
+        args: {
+          session: { type: new GraphQLNonNull(GraphQLString) },
+          action: { type: GraphQLString },
+          cardKey: { type: GraphQLString },
+          revision: { type: GraphQLInt },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeSaveAuthoringBespritedWidget({
+            auth,
+            session: String(args.session),
+            action: args.action ? String(args.action) : null,
+            cardKey: args.cardKey ? String(args.cardKey) : null,
+            revision: typeof args.revision === "number" ? args.revision : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      runAuthoringSandboxTests: {
+        type: new GraphQLNonNull(GraphQLString),
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+          cardsMapJson: { type: GraphQLString },
+          testsMapJson: { type: GraphQLString },
+          fuzzGames: { type: GraphQLInt },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeRunAuthoringSandboxTests({
+            auth,
+            projectId: String(args.projectId),
+            cardsMapJson: args.cardsMapJson ? String(args.cardsMapJson) : null,
+            testsMapJson: args.testsMapJson ? String(args.testsMapJson) : null,
+            fuzzGames: typeof args.fuzzGames === "number" ? args.fuzzGames : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      mutateAuthoringBulkRecode: {
+        type: new GraphQLNonNull(AuthoringBulkRecodeResultType),
+        args: {
+          input: { type: new GraphQLNonNull(AuthoringBulkRecodeInput) },
+        },
+        resolve: async (_root, { input }, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeMutateAuthoringBulkRecode({
+            auth,
+            projectId: String(input.projectId),
+            action: input.action ? String(input.action) : null,
+            baseRevisionId: input.baseRevisionId ? String(input.baseRevisionId) : null,
+            batchId: input.batchId ? String(input.batchId) : null,
+            rowsJson: input.rowsJson ? String(input.rowsJson) : null,
+            approvedCardKeys: Array.isArray(input.approvedCardKeys)
+              ? input.approvedCardKeys.map(String)
+              : null,
+            batchCardKeys: Array.isArray(input.batchCardKeys)
+              ? input.batchCardKeys.map(String)
+              : null,
+            modelId: input.modelId ? String(input.modelId) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      mutateAuthoringProjectAction: {
+        type: new GraphQLNonNull(GraphQLString),
+        args: {
+          operation: { type: new GraphQLNonNull(GraphQLString) },
+          payloadJson: { type: new GraphQLNonNull(GraphQLString) },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          const result = await executeAuthoringProjectAction({
+            auth,
+            operation: String(args.operation),
+            payloadJson: String(args.payloadJson),
+            gqlClient: asFullDataClient(auth),
+          });
+          return JSON.stringify(result);
+        },
+      },
+      mutateAuthoringSharePlay: {
+        type: new GraphQLNonNull(GraphQLString),
+        args: {
+          operation: { type: new GraphQLNonNull(GraphQLString) },
+          payloadJson: { type: new GraphQLNonNull(GraphQLString) },
+        },
+        resolve: async (_root, args, ctx) => {
+          const result = await executeMutateAuthoringSharePlay({
+            auth: ctx.auth,
+            operation: String(args.operation),
+            payloadJson: String(args.payloadJson),
+            gqlClient: ctx.auth ? asFullDataClient(ctx.auth) : undefined,
+          });
+          return JSON.stringify(result);
+        },
+      },
+      mutateAuthoringRogueRun: {
+        type: new GraphQLNonNull(GraphQLString),
+        args: {
+          action: { type: new GraphQLNonNull(GraphQLString) },
+          payloadJson: { type: GraphQLString },
+        },
+        resolve: async (_root, args, ctx) => {
+          const auth = requireAuth(ctx);
+          return executeMutateAuthoringRogueRun({
+            auth,
+            action: String(args.action),
+            payloadJson: args.payloadJson ? String(args.payloadJson) : null,
+            gqlClient: asFullDataClient(auth),
+          });
+        },
+      },
+      reportAuthoringClientError: {
+        type: new GraphQLNonNull(GraphQLBoolean),
+        args: {
+          input: { type: new GraphQLNonNull(ReportAuthoringClientErrorInput) },
+        },
+        resolve: (_root, { input }) => executeReportAuthoringClientError(input),
       },
     },
   });
@@ -978,6 +1915,54 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
                   removedMessageIds: evt.removedMessageIds ?? [],
                 },
               };
+            }
+          } finally {
+            abort.abort();
+          }
+        },
+      },
+      authoringWorkspaceUpdated: {
+        type: new GraphQLNonNull(AuthoringWorkspaceEventType),
+        args: {
+          projectId: { type: new GraphQLNonNull(GraphQLID) },
+        },
+        subscribe: async function* (_root, args, ctx) {
+          const auth = requireAuth(ctx);
+          const projectId = String(args.projectId);
+          const gqlClient = asFullDataClient(auth);
+          const project = await gqlClient.getProject(projectId).catch(() => null);
+          if (!project) {
+            const preview = await gqlClient
+              .getSharedCardPreview({ projectId })
+              .catch(() => null);
+            if (!preview) {
+              throw new Error("FORBIDDEN: Access denied to project workspace events.");
+            }
+          }
+          const abort = new AbortController();
+          try {
+            for await (const evt of getAuthoringRealtimeEventBus().subscribeWorkspace(
+              projectId,
+              abort.signal
+            )) {
+              yield { authoringWorkspaceUpdated: evt };
+            }
+          } finally {
+            abort.abort();
+          }
+        },
+      },
+      authoringConversationsUpdated: {
+        type: new GraphQLNonNull(AuthoringConversationsEventType),
+        subscribe: async function* (_root, _args, ctx) {
+          const auth = requireAuth(ctx);
+          const abort = new AbortController();
+          try {
+            for await (const evt of getAuthoringRealtimeEventBus().subscribeConversations(
+              auth.userSub,
+              abort.signal
+            )) {
+              yield { authoringConversationsUpdated: evt };
             }
           } finally {
             abort.abort();

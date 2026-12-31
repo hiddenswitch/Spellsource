@@ -1,3 +1,9 @@
+import { useAuthoringApolloClient } from "../../lib/apollo";
+import {
+  ensureBrowserKeycloakGuestToken,
+  executeProjectActionGql,
+  executeSharePlayActionGql,
+} from "../../lib/authoring-graphql-workspace";
 import {combatScenario, stageBattlefieldStudy, type BattlefieldStudy} from "../../lib/battlefield-study";
 import InviteOpponent from "./InviteOpponent";
 import {reportClientFailure} from "../../lib/workshop-client-error";
@@ -5,6 +11,8 @@ import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {useArtReview} from "./ArtReview";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { FiMaximize2 } from "@react-icons/all-files/fi/FiMaximize2";
+import { FiMinimize2 } from "@react-icons/all-files/fi/FiMinimize2";
 import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import { BattlefieldAuthoring, type BattlefieldAuthoringProps } from "../webgl/SpellsourceWebGLCanvas";
@@ -23,6 +31,7 @@ export type MatchSetup =
       cardKey?: string;
       cardName?: string;
       cardDescription?: string;
+      cardTargetSelection?: string;
       manaCost?: number;
       hierarchy: string;
       battlefieldStudy?: BattlefieldStudy;
@@ -58,7 +67,9 @@ function manualHint(setup: Extract<MatchSetup, {kind: "effect"}>) {
   const id = study?.targetIds[0];
   const target = id != null && study ? (id < 20 ? study.players[(id - 2) / 2]?.hero :
     study.players[Math.floor(id / 10) - 2]?.units[id % 10]) : undefined;
-  const aimed = study ? study.requiresTarget ?? id != null : !setup.untargeted;
+  const aimed = study
+    ? study.requiresTarget ?? id != null
+    : !setup.untargeted && setup.cardTargetSelection?.trim().toUpperCase() !== "NONE";
   return aimed ? `Select ${source}, then ${target?.name ?? "the highlighted target"}.` : `Select ${source} to play.`;
 }
 
@@ -124,6 +135,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
   projectId?: string;
   resolveReplay?: (setup: MatchSetup) => Record<string, unknown>;
 }) {
+  const apolloClient = useAuthoringApolloClient();
   const review = useArtReview();
   const currentCards = useContext(CurrentCards);
   const [seat, setSeat] = useState<Seat>();
@@ -220,13 +232,46 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
           serverGameMessage.localPlayerId = 1;
           serverGameMessage.gameState.isLocalPlayerTurn = false;
         }
+        if (!setup.battlefieldStudy && !setup.untargeted && setup.cardTargetSelection) {
+          const selection = setup.cardTargetSelection.trim().toUpperCase();
+          const spellAction = serverGameMessage.actions?.all?.find(
+            (a: { sourceId?: number; actionType?: string }) =>
+              a.sourceId === (source.id ?? sourceId) && a.actionType === "SPELL"
+          );
+          if (spellAction) {
+            const targetIdsBySelection: Record<string, number[]> = {
+              NONE: [],
+              FRIENDLY_MINIONS: [12],
+              FRIENDLY_CHARACTERS: [2, 12],
+              FRIENDLY_HERO: [2],
+              ENEMY_MINIONS: [17, 19, 21, 23, 25, 27],
+              ENEMY_HERO: [4],
+              ENEMY_CHARACTERS: [4, 17, 19, 21, 23, 25, 27],
+              MINIONS: [12, 17, 19, 21, 23, 25, 27],
+              HEROES: [2, 4],
+              ANY: [4, 2, 12, 17, 19, 21, 23, 25, 27],
+            };
+            const mappedTargets = targetIdsBySelection[selection];
+            if (mappedTargets) {
+              spellAction.targetKeyToActions = mappedTargets.map((targetId, idx) => ({
+                target: targetId,
+                action: 8 + idx,
+                friendlyBattlefieldIndex: 0,
+              }));
+            }
+          }
+        }
+        const spellIsUntargeted =
+          !setup.battlefieldStudy &&
+          (setup.untargeted ||
+            setup.cardTargetSelection?.trim().toUpperCase() === "NONE");
         const recordedCast = setup.battlefieldStudy
           ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy)
           : {
             sourceId: source.id ?? sourceId,
             targetId: setup.target,
             ...(setup.multiTarget ? { multiTarget: true } : {}),
-            ...(setup.untargeted ? { untargeted: true } : {}),
+            ...(spellIsUntargeted ? { untargeted: true } : {}),
             ...(inferredStatusKind ? { statusKind: inferredStatusKind } : {}),
             ...(typeof setup.stacks === "number" ? { stacks: setup.stacks } : {}),
           };
@@ -237,11 +282,14 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
           // Both views must use the same resolved attack, including random choices.
           let replay = combatReplay.current;
           if (replay?.position !== position) {
-            const response = await fetch("/api/authoring/projects", {
-              method: "POST", headers: {"Content-Type":"application/json"}, signal: operation.signal, body: position,
-            });
-            if (!response.ok) throw new Error("Combat preview unavailable");
-            replay = {position, result: await response.json()};
+            const combatResult = await executeProjectActionGql<Record<string, unknown>>(
+              apolloClient,
+              "preview_combat",
+              { projectId, scenario: combatScenario(study) },
+              { signal: operation.signal }
+            );
+            if (combatResult.status >= 400) throw new Error("Combat preview unavailable");
+            replay = {position, result: combatResult};
           }
           const {stageResolvedCombat} = await import("../../lib/combat-preview");
           if (operation.signal.aborted) return;
@@ -286,19 +334,48 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     } : {};
     let received = false;
     try {
-      const response = await fetch(shared ? "/api/authoring/share-play" : "/api/authoring/projects", {
-        method: "POST", headers: {"Content-Type":"application/json"}, signal: controller.signal,
-        body: JSON.stringify(kind === "resume" ? {operation:"resume_match", resumeToken:token,...origin}
-          : {...setup, operation, opponentLobby:reply.opponentLobby, webgl:true, previousResumeToken:token || undefined,
-            ...origin}),
-      });
+      const targetOperation = kind === "resume" ? "resume_match" : operation;
+      const payload =
+        kind === "resume"
+          ? { resumeToken: token, ...origin }
+          : {
+              ...setup,
+              opponentLobby: reply.opponentLobby,
+              webgl: true,
+              previousResumeToken: token || undefined,
+              ...origin,
+            };
+      type MatchActionResult = {
+        session?: { playerKey?: string; playerSecret?: string; serverGameId?: string; gameId?: string };
+        match?: { playerKey?: string; playerSecret?: string; serverGameId?: string; gameId?: string };
+        webglAccessToken?: string;
+        resumeToken?: string;
+      };
+      const guestToken = shared
+        ? await ensureBrowserKeycloakGuestToken({
+            allowCreate: kind === "start",
+            decks: false,
+          })
+        : undefined;
       if (controller.signal.aborted) return;
-      const data = await response.json();
+      const data = shared
+        ? await executeSharePlayActionGql<MatchActionResult>(
+            apolloClient,
+            targetOperation,
+            payload,
+            { signal: controller.signal, accessToken: guestToken }
+          )
+        : await executeProjectActionGql<MatchActionResult>(
+            apolloClient,
+            targetOperation,
+            payload,
+            { signal: controller.signal }
+          );
       if (controller.signal.aborted) return;
       received = true;
       const next = data.session ?? data.match;
-      if (!response.ok || !next || (!next.playerKey && !next.serverGameId) || !data.webglAccessToken) {
-        if (kind === "resume" && [401, 403, 410].includes(response.status)) {
+      if (data.status >= 400 || !next || (!next.playerKey && !next.serverGameId) || !data.webglAccessToken) {
+        if (kind === "resume" && [401, 403, 410].includes(data.status)) {
           receipts.current.delete(key);
           remember(key, "");
           if (activeSeat.current?.key === key) {
@@ -315,7 +392,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
       if (!shared && kind === "start") window.dispatchEvent(new Event("spellsource-artifacts-updated"));
       selected.current.set(selection, key);
       remember(selection, key);
-      showPlayer({traceparent:response.headers?.get?.("traceparent") ?? undefined, playerKey:next.playerKey, playerSecret:next.playerSecret,
+      showPlayer({playerKey:next.playerKey, playerSecret:next.playerSecret,
         matchId:String(next.serverGameId ?? next.gameId ?? next.playerKey), accessToken:data.webglAccessToken});
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -329,7 +406,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
         setPending(undefined);
       }
     }
-  }, [host, keyFor, receipt, resolveReplay, scope, projectId, scopeKey]);
+  }, [apolloClient, host, keyFor, receipt, resolveReplay, scope, projectId, scopeKey]);
 
   // Keep register stable across renders. A streamed reply may remount while its seat is already live.
   const latestRequest = useRef(request);
@@ -452,8 +529,10 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   const reply = {identity, setup, toolCallId, restored};
   const props = useRef(reply);
   props.current = reply;
+  const containerRef = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   useLayoutEffect(() => {
     setMounted(true);
     return register(props.current, slot.current!);
@@ -464,14 +543,76 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   const token = mounted && !effect && receipt(reply);
   const active = Boolean(key && seat?.key === key);
   const waiting = Boolean(key && pending === key);
+
+  useEffect(() => {
+    if (!active && fullscreen) {
+      setFullscreen(false);
+      if (typeof document !== "undefined" && document.fullscreenElement === containerRef.current) {
+        void document.exitFullscreen?.().catch(() => undefined);
+      }
+    }
+  }, [active, fullscreen]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raf = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!fullscreen || typeof document === "undefined") return;
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setFullscreen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setFullscreen(false);
+        if (document.fullscreenElement === containerRef.current) {
+          void document.exitFullscreen?.().catch(() => undefined);
+        }
+      }
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [fullscreen]);
+
+  const toggleFullscreen = useCallback(() => {
+    setFullscreen(prev => {
+      const next = !prev;
+      if (typeof document !== "undefined") {
+        if (next) {
+          const el = containerRef.current as (HTMLDivElement & {
+            requestFullscreen?: () => Promise<void>;
+          }) | null;
+          if (typeof el?.requestFullscreen === "function") {
+            void el.requestFullscreen().catch(() => undefined);
+          }
+        } else if (document.fullscreenElement === containerRef.current) {
+          void document.exitFullscreen?.().catch(() => undefined);
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const invitation = (!setup.kind || setup.kind === "draft") && setup.invitation
     ? <InviteOpponent key={setup.invitation} lobbyId={setup.invitation} projectId={setup.projectId}
         receipt={active && token || ""} pending={Boolean(pending)} label={label}
         start={() => request({...reply, opponentLobby:setup.invitation},"start")}/> : null;
-  return <div className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
-    {mounted && (!token || active) && invitation}
+  const isFullscreen = active && fullscreen;
+  return <div ref={containerRef} className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} data-fullscreen={isFullscreen ? "true" : undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
+    {mounted && (!token || active) && !isFullscreen && invitation}
     <div ref={slot} className={studio.matchFrame}>
-      {active && !effect && <MatchHeightGrip slot={slot} />}
+      {active && !effect && !isFullscreen && <MatchHeightGrip slot={slot} />}
     </div>
     {!active && (!invitation || token) && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
       title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match: ${label}` : undefined}
@@ -514,6 +655,18 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
           src={"data:image/png;base64," + setup.primaryTexture.base64Png}/>}
       {!invitation && (active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
         onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>}
+      {active && <button
+        type="button"
+        className={studio.matchFullscreenBtn}
+        data-testid="match-fullscreen-toggle-btn"
+        title={isFullscreen ? "Exit full screen" : "Full screen"}
+        aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
+        aria-pressed={isFullscreen}
+        onClick={toggleFullscreen}
+      >
+        {isFullscreen ? <FiMinimize2 aria-hidden /> : <FiMaximize2 aria-hidden />}
+        <span>{isFullscreen ? "Exit full screen" : "Full screen"}</span>
+      </button>}
     </div>}
     {showing?.autoPlay === false && <p className={studio.motionHint}>{manualHint(showing)}</p>}
   </div>;

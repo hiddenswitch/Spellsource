@@ -1,61 +1,57 @@
 /** @jest-environment node */
-import type { NextApiRequest, NextApiResponse } from "next";
-import searchHandler from "../../pages/api/authoring/search";
-import artifactsHandler from "../../pages/api/authoring/artifacts";
+import { graphql } from "graphql";
 import { decodeIndex, searchOperation } from "../../lib/workshop-search";
-import { requireAuthoringApiAuth } from "../../server/authoring/request-auth";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
+import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 
-jest.mock("../../server/authoring/request-auth", () => ({
-  requireAuthoringApiAuth: jest.fn(),
-}));
-
-const mockAuth = requireAuthoringApiAuth as jest.Mock;
 const execGqlSpy = jest.spyOn(AuthoringGraphQLDataClient.prototype, "executeGraphQL");
 
-function makeRes() {
-  const headers: Record<string, string> = {};
-  let statusCode = 200;
-  let body: unknown;
-  let ended = false;
-  const res = {
-    setHeader: jest.fn((k: string, v: string) => {
-      headers[k] = v;
-    }),
-    status: jest.fn((code: number) => {
-      statusCode = code;
-      return res;
-    }),
-    json: jest.fn((payload: unknown) => {
-      body = payload;
-      ended = true;
-      return res;
-    }),
-    end: jest.fn(() => {
-      ended = true;
-      return res;
-    }),
-  } as unknown as NextApiResponse;
-  return { res, get: () => ({ headers, statusCode, body, ended }) };
-}
+const ARTIFACTS_QUERY = `
+  query AuthoringArtifacts($tab: String, $kinds: [String!], $after: String) {
+    authoringArtifacts(tab: $tab, kinds: $kinds, after: $after) {
+      items {
+        id
+        kind
+        title
+        projectId
+        threadId
+        messageId
+        toolCallId
+        thumbnail
+        cardKey
+        filePath
+      }
+      after
+    }
+  }
+`;
+
+const AUTH_CTX = {
+  auth: { userSub: "user-1", accessToken: "tok", isGuest: false },
+};
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockAuth.mockResolvedValue({ userSub: "user-1", accessToken: "tok" });
 });
 
-describe("/api/authoring/search integration", () => {
-  test("rejects invalid query or oversized cursor with 400", async () => {
-    const r1 = makeRes();
-    await searchHandler({ method: "POST", body: { query: "query Bad { x }" } } as NextApiRequest, r1.res);
-    expect(r1.get().statusCode).toBe(400);
+describe("workshopSearch GraphQL integration", () => {
+  test("rejects unauthenticated requests and oversized cursor", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+    const unauth = await graphql({
+      schema,
+      source: searchOperation,
+      variableValues: { after: null },
+      contextValue: { auth: null },
+    });
+    expect(unauth.errors?.[0]?.message).toMatch(/UNAUTHENTICATED/i);
 
-    const r2 = makeRes();
-    await searchHandler(
-      { method: "POST", body: { query: searchOperation, variables: { after: "x".repeat(2049) } } } as NextApiRequest,
-      r2.res
-    );
-    expect(r2.get().statusCode).toBe(400);
+    const oversized = await graphql({
+      schema,
+      source: searchOperation,
+      variableValues: { after: "x".repeat(2049) },
+      contextValue: AUTH_CTX,
+    });
+    expect(oversized.errors?.[0]?.message).toMatch(/Invalid search cursor/i);
   });
 
   test("returns owner-scoped compressed search index and pagination cursor", async () => {
@@ -83,67 +79,88 @@ describe("/api/authoring/search integration", () => {
       },
     });
 
-    const r = makeRes();
-    await searchHandler(
-      { method: "POST", body: { query: searchOperation, variables: { after: null } } } as NextApiRequest,
-      r.res
-    );
-    const out = r.get();
-    expect(out.statusCode).toBe(200);
-    expect(out.headers["Cache-Control"]).toBe("private, no-store");
-    const page = (out.body as any).data.workshopSearch;
+    const schema = createAuthoringAgentGraphQLSchema();
+    const out = await graphql({
+      schema,
+      source: searchOperation,
+      variableValues: { after: null },
+      contextValue: AUTH_CTX,
+    });
+    expect(out.errors).toBeUndefined();
+    const page = (out.data as { workshopSearch: { gzipBase64: string; after: string | null } })
+      .workshopSearch;
     expect(page.after).toBe("cursor-2");
     const decoded = decodeIndex(Buffer.from(page.gzipBase64, "base64"));
     expect(JSON.stringify(decoded)).not.toContain("Secret other user text");
   });
 
-  test("returns 502 when upstream GraphQL fails", async () => {
+  test("surfaces sanitized error when upstream GraphQL fails", async () => {
     execGqlSpy.mockRejectedValueOnce(new Error("DB timeout"));
-    const r = makeRes();
-    await searchHandler(
-      { method: "POST", body: { query: searchOperation, variables: {} } } as NextApiRequest,
-      r.res
-    );
-    expect(r.get().statusCode).toBe(502);
+    const schema = createAuthoringAgentGraphQLSchema();
+    const out = await graphql({
+      schema,
+      source: searchOperation,
+      variableValues: {},
+      contextValue: AUTH_CTX,
+    });
+    expect(out.errors?.[0]?.message).toBe("Search is temporarily unavailable.");
   });
 });
 
-describe("/api/authoring/artifacts integration", () => {
+describe("authoringArtifacts GraphQL integration", () => {
   test("validates tab, artifact kind, and cursor length", async () => {
-    const r1 = makeRes();
-    await artifactsHandler({ method: "GET", query: { tab: "invalid" } } as unknown as NextApiRequest, r1.res);
-    expect(r1.get().statusCode).toBe(400);
+    const schema = createAuthoringAgentGraphQLSchema();
 
-    const r2 = makeRes();
-    await artifactsHandler(
-      { method: "GET", query: { tab: "artifacts", kind: "not_a_real_kind" } } as unknown as NextApiRequest,
-      r2.res
-    );
-    expect(r2.get().statusCode).toBe(400);
+    const r1 = await graphql({
+      schema,
+      source: ARTIFACTS_QUERY,
+      variableValues: { tab: "invalid" },
+      contextValue: AUTH_CTX,
+    });
+    expect(r1.errors?.[0]?.message).toMatch(/Invalid artifact/i);
 
-    const r3 = makeRes();
-    await artifactsHandler(
-      { method: "GET", query: { tab: "uploads", kind: "card" } } as unknown as NextApiRequest,
-      r3.res
-    );
-    expect(r3.get().statusCode).toBe(400);
+    const r2 = await graphql({
+      schema,
+      source: ARTIFACTS_QUERY,
+      variableValues: { tab: "artifacts", kinds: ["not_a_real_kind"] },
+      contextValue: AUTH_CTX,
+    });
+    expect(r2.errors?.[0]?.message).toMatch(/Invalid artifact|Unknown artifact type/i);
+
+    const r3 = await graphql({
+      schema,
+      source: ARTIFACTS_QUERY,
+      variableValues: { tab: "uploads", kinds: ["Card"] },
+      contextValue: AUTH_CTX,
+    });
+    expect(r3.errors?.[0]?.message).toMatch(/Invalid artifact|Uploads do not filter|Unknown artifact type/i);
   });
 
-  test("fetches assistant artifacts and handles upstream errors with 502", async () => {
+  test("fetches assistant artifacts and handles upstream errors cleanly", async () => {
+    const schema = createAuthoringAgentGraphQLSchema();
+
     execGqlSpy.mockResolvedValueOnce({
       allAuthoringChatMessages: {
         nodes: [],
         pageInfo: { hasNextPage: false, endCursor: null },
       },
     });
-    const r1 = makeRes();
-    await artifactsHandler({ method: "GET", query: { tab: "artifacts" } } as unknown as NextApiRequest, r1.res);
-    expect(r1.get().statusCode).toBe(200);
-    expect(r1.get().body).toEqual({ items: [], after: null });
+    const r1 = await graphql({
+      schema,
+      source: ARTIFACTS_QUERY,
+      variableValues: { tab: "artifacts" },
+      contextValue: AUTH_CTX,
+    });
+    expect(r1.errors).toBeUndefined();
+    expect(r1.data?.authoringArtifacts).toEqual({ items: [], after: null });
 
     execGqlSpy.mockRejectedValueOnce(new Error("upstream down"));
-    const r2 = makeRes();
-    await artifactsHandler({ method: "GET", query: { tab: "uploads" } } as unknown as NextApiRequest, r2.res);
-    expect(r2.get().statusCode).toBe(502);
+    const r2 = await graphql({
+      schema,
+      source: ARTIFACTS_QUERY,
+      variableValues: { tab: "uploads" },
+      contextValue: AUTH_CTX,
+    });
+    expect(r2.errors?.[0]?.message).toBe("Could not load artifacts.");
   });
 });

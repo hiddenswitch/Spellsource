@@ -7,6 +7,8 @@ export default defineConfig({
     "unity-nav-automation.spec.ts",
     "chat-scroll.spec.ts",
     "chat-scroll-streaming.spec.ts",
+    "streaming-steer-recovery.spec.ts",
+    "realtime-workspace-sync.spec.ts",
   ],
   timeout: 120_000,
   retries: 0,

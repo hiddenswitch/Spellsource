@@ -1,6 +1,8 @@
 /** @jest-environment node */
+import { graphql } from "graphql";
 import type { NextApiRequest, NextApiResponse } from "next";
 import bespritedWidgetHandler from "../../pages/api/authoring/besprited-widget";
+import { createAuthoringAgentGraphQLSchema } from "../../server/authoring/graphql-subgraph";
 import { getSessionDirect } from "../../pages/api/auth/[...nextauth]";
 import { ensureBespritedWsUpgradeAttached } from "../../server/authoring/besprited-ws-proxy";
 import {
@@ -91,9 +93,13 @@ jest.mock("../../lib/aseprite-codec", () => ({
   compositeFrameToRgba: jest.fn(),
 }));
 
-jest.mock("../../server/telemetry/tracing", () => ({
-  recordFailure: jest.fn(),
-}));
+jest.mock("../../server/telemetry/tracing", () => {
+  const actual = jest.requireActual("../../server/telemetry/tracing");
+  return {
+    ...actual,
+    recordFailure: jest.fn(),
+  };
+});
 
 jest.mock("sharp", () =>
   jest.fn(() => ({
@@ -211,9 +217,9 @@ describe("/api/authoring/besprited-widget auth, init, and method checks", () => 
     expect(r401.get().statusCode).toBe(401);
 
     const r405 = makeRes();
-    await bespritedWidgetHandler(makeReq({ method: "DELETE" }), r405.res);
+    await bespritedWidgetHandler(makeReq({ method: "POST" }), r405.res);
     expect(r405.get().statusCode).toBe(405);
-    expect(r405.get().headers["Allow"]).toBe("GET, POST");
+    expect(r405.get().headers["Allow"]).toBe("GET");
   });
 });
 
@@ -405,26 +411,41 @@ describe("/api/authoring/besprited-widget GET", () => {
   });
 });
 
-describe("/api/authoring/besprited-widget POST", () => {
-  test("validates body, widget session ID, and grant availability", async () => {
-    const rBadBody = makeRes();
-    await bespritedWidgetHandler(makeReq({ method: "POST", body: { action: "invalid" } }), rBadBody.res);
-    expect(rBadBody.get().statusCode).toBe(400);
+const SAVE_BESPRITED_MUTATION = `
+  mutation SaveAuthoringBespritedWidget($session: String!, $action: String, $cardKey: String, $revision: Int) {
+    saveAuthoringBespritedWidget(session: $session, action: $action, cardKey: $cardKey, revision: $revision) {
+      resultJson
+    }
+  }
+`;
 
-    const rBadSess = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: JSON.stringify({ session: "../bad" }) }),
-      rBadSess.res
+async function callSaveBespritedGql(
+  variables: { session: string; action?: string; cardKey?: string; revision?: number },
+  auth = { userSub: "user-1", accessToken: "tok-1", isGuest: false }
+) {
+  const schema = createAuthoringAgentGraphQLSchema();
+  return graphql({
+    schema,
+    source: SAVE_BESPRITED_MUTATION,
+    variableValues: variables,
+    contextValue: { auth },
+  });
+}
+
+describe("saveAuthoringBespritedWidget GraphQL mutation", () => {
+  test("validates widget session ID, guest rejection, and grant availability", async () => {
+    const rGuest = await callSaveBespritedGql(
+      { session: VALID_SESSION, action: "user_save" },
+      { userSub: "guest-1", accessToken: "guest-tok", isGuest: true }
     );
-    expect(rBadSess.get().statusCode).toBe(400);
+    expect(rGuest.errors?.[0]?.message).toMatch(/FORBIDDEN/i);
+
+    const rBadSess = await callSaveBespritedGql({ session: "../bad" });
+    expect(rBadSess.errors?.[0]?.message).toMatch(/Invalid widget session identifier/i);
 
     mockReadGrant.mockResolvedValueOnce(null);
-    const rNoGrant = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION, action: "user_save" } }),
-      rNoGrant.res
-    );
-    expect(rNoGrant.get().statusCode).toBe(404);
+    const rNoGrant = await callSaveBespritedGql({ session: VALID_SESSION, action: "user_save" });
+    expect(rNoGrant.errors?.[0]?.message).toMatch(/NOT_FOUND/i);
   });
 
   test("user_save saves sandbox sprite, records version, and stores private preview for writable grant", async () => {
@@ -436,18 +457,20 @@ describe("/api/authoring/besprited-widget POST", () => {
       artUrl: "/api/authoring/uploads?owner=user-1&name=edited.png",
       sha256: SHA64,
     });
+    getProjectSpy.mockResolvedValueOnce(null);
 
-    const r = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({
-        method: "POST",
-        body: { session: VALID_SESSION, action: "user_save", revision: 4 },
-      }),
-      r.res
-    );
-    expect(r.get().statusCode).toBe(200);
+    const r = await callSaveBespritedGql({
+      session: VALID_SESSION,
+      action: "user_save",
+      revision: 4,
+    });
+    expect(r.errors).toBeUndefined();
     expect(mockCallMcp).toHaveBeenCalled();
-    expect(r.get().body).toEqual({
+    const parsed = JSON.parse(
+      (r.data as { saveAuthoringBespritedWidget: { resultJson: string } })
+        .saveAuthoringBespritedWidget.resultJson
+    );
+    expect(parsed).toEqual({
       ok: true,
       artifactTitle: "Human:ember_fox",
       name: "ember_fox.aseprite",
@@ -461,74 +484,59 @@ describe("/api/authoring/besprited-widget POST", () => {
     });
   });
 
-  test("denies POST user_save and publish_to_card with 403 when widget grant is readOnly", async () => {
+  test("denies user_save and publish_to_card with FORBIDDEN when widget grant is readOnly", async () => {
     mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, readOnly: true });
-    const rSave = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({
-        method: "POST",
-        body: { session: VALID_SESSION, action: "user_save", revision: 4 },
-      }),
-      rSave.res
-    );
-    expect(rSave.get().statusCode).toBe(403);
-    expect(rSave.get().body).toEqual({
-      error: "Read-only Besprited sessions cannot save or assign artwork.",
+    const rSave = await callSaveBespritedGql({
+      session: VALID_SESSION,
+      action: "user_save",
+      revision: 4,
     });
+    expect(rSave.errors?.[0]?.message).toBe(
+      "FORBIDDEN: Read-only Besprited sessions cannot save or assign artwork."
+    );
     expect(mockCallMcp).not.toHaveBeenCalled();
     expect(mockRecordVersion).not.toHaveBeenCalled();
     expect(mockStorePrivateArt).not.toHaveBeenCalled();
 
     mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, readOnly: true });
-    const rPublish = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({
-        method: "POST",
-        body: { session: VALID_SESSION, action: "publish_to_card" },
-      }),
-      rPublish.res
-    );
-    expect(rPublish.get().statusCode).toBe(403);
+    const rPublish = await callSaveBespritedGql({
+      session: VALID_SESSION,
+      action: "publish_to_card",
+    });
+    expect(rPublish.errors?.[0]?.message).toMatch(/FORBIDDEN/i);
     expect(commitPatchSpy).not.toHaveBeenCalled();
   });
 
-  test("publish_to_card validates targetCardKey, project/card existence, and 409 revision conflict", async () => {
+  test("publish_to_card validates targetCardKey, project/card existence, and CONFLICT revision error", async () => {
     mockReadSandboxAse.mockResolvedValue(Buffer.from("ase-bytes"));
     mockRecordVersion.mockResolvedValue({ versionId: "ase_v1" });
     mockCallMcp.mockResolvedValue({});
     mockStoreArt.mockResolvedValue({ artUrl: `/art/${SHA64}.png`, sha256: SHA64 });
 
-    // Missing / "active" cardKey -> 400
     mockReadGrant.mockResolvedValueOnce({ ...BASE_GRANT, cardKey: "active" });
-    const rActive = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION, action: "publish_to_card" } }),
-      rActive.res
-    );
-    expect(rActive.get().statusCode).toBe(400);
+    const rActive = await callSaveBespritedGql({
+      session: VALID_SESSION,
+      action: "publish_to_card",
+    });
+    expect(rActive.errors?.[0]?.message).toMatch(/Choose a target cardKey/i);
 
-    // Project unavailable -> 404
     mockReadGrant.mockResolvedValueOnce(BASE_GRANT);
     getProjectSpy.mockResolvedValueOnce(null);
-    const rNoProj = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION } }),
-      rNoProj.res
-    );
-    expect(rNoProj.get().statusCode).toBe(404);
+    const rNoProj = await callSaveBespritedGql({ session: VALID_SESSION });
+    expect(rNoProj.errors?.[0]?.message).toMatch(/Project unavailable/i);
 
-    // Unknown cardKey -> 404
     mockReadGrant.mockResolvedValueOnce(BASE_GRANT);
-    getProjectSpy.mockResolvedValueOnce({ id: "proj-1", headRevisionId: "r1", headRevision: { cardsMap: {} } } as any);
-    const rNoCard = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION, cardKey: "unknown_card" } }),
-      rNoCard.res
-    );
-    expect(rNoCard.get().statusCode).toBe(404);
-    expect(rNoCard.get().body).toEqual({ error: "Unknown project card: unknown_card" });
+    getProjectSpy.mockResolvedValueOnce({
+      id: "proj-1",
+      headRevisionId: "r1",
+      headRevision: { cardsMap: {} },
+    } as any);
+    const rNoCard = await callSaveBespritedGql({
+      session: VALID_SESSION,
+      cardKey: "unknown_card",
+    });
+    expect(rNoCard.errors?.[0]?.message).toBe("Unknown project card: unknown_card");
 
-    // Revision conflict -> 409
     mockReadGrant.mockResolvedValueOnce(BASE_GRANT);
     getProjectSpy.mockResolvedValueOnce({
       id: "proj-1",
@@ -536,38 +544,42 @@ describe("/api/authoring/besprited-widget POST", () => {
       headRevision: { cardsMap: { ember_fox: { cardDesc: { name: "Ember Fox", art: {} } } } },
     } as any);
     commitPatchSpy.mockResolvedValueOnce({ ok: false } as any);
-    const r409 = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION } }),
-      r409.res
-    );
-    expect(r409.get().statusCode).toBe(409);
+    const r409 = await callSaveBespritedGql({ session: VALID_SESSION });
+    expect(r409.errors?.[0]?.message).toMatch(/CONFLICT/i);
   });
 
-  test("publish_to_card commits static PNG and animated Aseprite sprites and reports 500 on unexpected failure", async () => {
+  test("publish_to_card commits static PNG and animated Aseprite sprites and records failure on unexpected error", async () => {
     const aseBytes = Buffer.from("ase-multi");
     mockReadSandboxAse.mockResolvedValue(aseBytes);
     mockRecordVersion.mockResolvedValue({ versionId: "ase_v2" });
     mockCallMcp.mockResolvedValue({});
     mockStoreArt.mockResolvedValue({ artUrl: `/art/${SHA64}.png`, sha256: SHA64 });
-    mockStoreAse.mockResolvedValue({ artUrl: `/art/${"c".repeat(64)}.aseprite`, sha256: "c".repeat(64) });
+    mockStoreAse.mockResolvedValue({
+      artUrl: `/art/${"c".repeat(64)}.aseprite`,
+      sha256: "c".repeat(64),
+    });
 
-    // Static 1-frame publish
     mockReadGrant.mockResolvedValueOnce(BASE_GRANT);
-    getProjectSpy.mockResolvedValueOnce({
-      id: "proj-1",
-      headRevisionId: "r1",
-      headRevision: { cardsMap: { "fox~1/a": { cardDesc: { name: "Ember Fox", art: {} } } } },
-    } as any);
+    getProjectSpy
+      .mockResolvedValueOnce({
+        id: "proj-1",
+        headRevisionId: "r1",
+        headRevision: { cardsMap: { "fox~1/a": { cardDesc: { name: "Ember Fox", art: {} } } } },
+      } as any)
+      .mockResolvedValueOnce(null);
     commitPatchSpy.mockResolvedValueOnce({ ok: true, revision: { id: "r2" } } as any);
 
-    const rStatic = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION, cardKey: "fox~1/a" } }),
-      rStatic.res
-    );
-    expect(rStatic.get().statusCode).toBe(200);
-    expect(rStatic.get().body).toEqual({
+    const rStatic = await callSaveBespritedGql({
+      session: VALID_SESSION,
+      cardKey: "fox~1/a",
+    });
+    expect(rStatic.errors).toBeUndefined();
+    expect(
+      JSON.parse(
+        (rStatic.data as { saveAuthoringBespritedWidget: { resultJson: string } })
+          .saveAuthoringBespritedWidget.resultJson
+      )
+    ).toEqual({
       ok: true,
       cardKey: "fox~1/a",
       sha256: SHA64,
@@ -583,23 +595,29 @@ describe("/api/authoring/besprited-widget POST", () => {
       })
     );
 
-    // Animated 2-frame publish
     mockReadGrant.mockResolvedValueOnce(BASE_GRANT);
-    mockReadAseDoc.mockReturnValueOnce({ width: 16, height: 16, frames: [{ index: 0 }, { index: 1 }] });
-    getProjectSpy.mockResolvedValueOnce({
-      id: "proj-1",
-      headRevisionId: "r2",
-      headRevision: { cardsMap: { ember_fox: { cardDesc: { name: "Ember Fox", art: {} } } } },
-    } as any);
+    mockReadAseDoc.mockReturnValueOnce({
+      width: 16,
+      height: 16,
+      frames: [{ index: 0 }, { index: 1 }],
+    });
+    getProjectSpy
+      .mockResolvedValueOnce({
+        id: "proj-1",
+        headRevisionId: "r2",
+        headRevision: { cardsMap: { ember_fox: { cardDesc: { name: "Ember Fox", art: {} } } } },
+      } as any)
+      .mockResolvedValueOnce(null);
     commitPatchSpy.mockResolvedValueOnce({ ok: true, revision: { id: "r3" } } as any);
 
-    const rAnim = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION } }),
-      rAnim.res
-    );
-    expect(rAnim.get().statusCode).toBe(200);
-    expect(rAnim.get().body).toEqual({
+    const rAnim = await callSaveBespritedGql({ session: VALID_SESSION });
+    expect(rAnim.errors).toBeUndefined();
+    expect(
+      JSON.parse(
+        (rAnim.data as { saveAuthoringBespritedWidget: { resultJson: string } })
+          .saveAuthoringBespritedWidget.resultJson
+      )
+    ).toEqual({
       ok: true,
       cardKey: "ember_fox",
       sha256: "c".repeat(64),
@@ -610,17 +628,11 @@ describe("/api/authoring/besprited-widget POST", () => {
     });
     expect(mockStoreAse).toHaveBeenCalledWith(aseBytes);
 
-    // Unexpected error -> 500 + recordFailure
     mockReadGrant.mockResolvedValueOnce(BASE_GRANT);
     const boom = new Error("sandbox crash");
     mockReadSandboxAse.mockRejectedValueOnce(boom);
-    const r500 = makeRes();
-    await bespritedWidgetHandler(
-      makeReq({ method: "POST", body: { session: VALID_SESSION } }),
-      r500.res
-    );
-    expect(r500.get().statusCode).toBe(500);
-    expect(r500.get().body).toEqual({ error: "Could not process Besprited sprite." });
+    const r500 = await callSaveBespritedGql({ session: VALID_SESSION });
+    expect(r500.errors?.[0]?.message).toBe("sandbox crash");
     expect(mockRecordFailure).toHaveBeenCalledWith(boom);
   });
 });
