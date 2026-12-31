@@ -706,6 +706,15 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     action: "set_authoring_mode", mode: "vfx_preview", ...review,
     caster: vfxPreviewData?.metrics?.caster, target: vfxPreviewData?.metrics?.target,
   });
+  if (toolName === "build_spell_vfx" && !isRunning && !proposed?.error &&
+    isBattlefieldStudy(proposed?.battlefieldStudy) && proposed.battlefieldStudy.action === "attack") {
+    const study = proposed.battlefieldStudy;
+    return <div data-tool-call-id={toolCallId}>
+      <MatchReply replyId={toolCallId} label={`Play ${study.source.name} attacking`}
+        restored={Boolean(restoredToolIds?.has(toolCallId))}
+        setup={{kind: "effect", hierarchy: "", battlefieldStudy: study, cardKey: study.source.cardId}} />
+    </div>;
+  }
   if (toolName === "build_spell_vfx" && vfxSpec && !isRunning && !proposed?.error) {
     const primaryTexture =
       vfxSpec.inlineTextures && vfxSpec.inlineTextures.length > 0

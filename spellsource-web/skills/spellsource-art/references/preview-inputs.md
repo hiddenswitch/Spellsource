@@ -1,0 +1,71 @@
+# Direct a playable turn
+
+Decide what the player does before animating the result. Read the card, including secondary effects and target selection. Choose the board and write the input yourself. Show the finished turn with one `build_spell_vfx` call per study in the conversation. Leave Auto-play on. The user can uncheck it to restore the starting board, take the action manually and try again. **POV** changes the viewer. Player 0 always acts, even from the far side.
+
+## Choose the player action
+
+- Use `previewOnly:true` with a [battlefieldStudy](battlefield-casts.md#design-a-different-position). Both seats, the selected source, recipient order and hand composition belong to that study. Supply `player1.handCardIds` if the receiving hand matters. Choose an affordable play, a plausible turn and a visible consequence.
+- `action:"spell"` is the default. Set `cardKey` to the spell. Unity inserts it ahead of the other friendly hand cards. For `action:"hero_power"`, use the matching power ID and its actual hero. Use the checked `hierarchyPath` and `hierarchySha256` for these two actions.
+- For `action:"attack"`, put the attacker in `player0.boardMinions` and set its zero-based `attackerIndex`. Set `cardKey` to that unit. Choose one enemy unit or hero and omit the art fields. The real Unity attack handler controls the lunge and hit.
+- `requiresTarget:true` means the player chooses exactly the first actor in `targets`. Include all affected actors in order. A web that chooses one unit and then pulls a random neighbor has one selection and two recipients. `requiresTarget:false` means a single activation. A quake might still hit three units. A mana grant to self can use `targets:[]`. Use `index:-1` for a hero. Each affected actor appears once. Schedule multiple hits on a recipient in the motion plan.
+- This is a recorded visual turn. You specify the resolved actors and exits. It does not simulate a rules engine, consume a real turn or save a card. Use a playtest for actual game outcomes.
+
+## Write the gesture in Luau
+
+Set `battlefieldStudy.inputLuau` to source text returning a function. In a Python scene starter pass `aim=False` for a direct cast and `inputs=script` to `position(...)`, or edit the study object after generation. A plain action can omit the script. This example lets the far-side viewer find the source before it acts.
+
+```lua
+return function(ctx)
+    local hold = if ctx.pov == "opponent" then 440 else 180
+    local keys = {"source", hold, "submit"}
+    if ctx.targeted then
+        table.insert(keys, "target")
+        table.insert(keys, if ctx.action == "attack" then 240 else 130)
+        table.insert(keys, "submit")
+    end
+    return keys
+end
+```
+
+The API compiles and runs this short program for both seats. Read-only `ctx` contains `pov` ("friend" or "opponent"), `action`, `targeted` (boolean) and `recipients` (number of resolved targets). Return a dense list of at most 24 entries.
+
+| Entry | Unity EventSystem behavior |
+| --- | --- |
+| `"source"` | Focus the recorded hand card, power or attacker |
+| `"target"` | Focus the chosen recipient after submitting the aimed source |
+| `"submit"` | Activate the focused object. The last submit starts the animation |
+| `"cancel"` | Back out of aiming. Focus the source again to retry |
+| integer | Wait 1–3000 milliseconds, up to 5000 total |
+
+End on the final submit. Example feint for an aimed action only: `{"source",180,"submit","target",160,"cancel",120,"source",120,"submit","target",90,"submit"}`. The player owns the loop, the end-of-animation hold and the snapshot reset. Never poll, sleep, send coordinates, access another UI element or loop a script. Invalid sequences fail before presentation. Inspect `battlefieldStudy.inputs.friend`, `.opponent` and `.coverage` in the result.
+
+## Example tool call
+
+```json
+{
+  "cardKey": "minion_holdout_soldier",
+  "previewOnly": true,
+  "battlefieldStudy": {
+    "action": "attack",
+    "attackerIndex": 0,
+    "requiresTarget": true,
+    "turn": 15,
+    "player0": {
+      "heroCardId": "hero_zara", "hp": 23, "mana": 8, "maxMana": 8,
+      "handCardIds": ["minion_sky_high_surveyor"],
+      "boardMinions": [{"cardId": "minion_holdout_soldier", "hp": 4}]
+    },
+    "player1": {
+      "heroCardId": "hero_ascella_aeon", "hp": 21, "mana": 7, "maxMana": 8,
+      "handCount": 1, "handCardIds": ["minion_reckless_hero"],
+      "boardMinions": [{"cardId": "minion_darkshard_duelist", "hp": 5}]
+    },
+    "targets": [{"player": 1, "index": 0}],
+    "inputLuau": "return function(ctx) return {'source', if ctx.pov == 'friend' then 200 else 440, 'submit', 'target', 240, 'submit'} end"
+  }
+}
+```
+
+## Keep the timing understandable
+
+Use input pauses to make a choice legible. Give the projectile, recoil and follow-through to the saved `luauScript` motion plan. Choreograph moving destinations with Unity anchors so both views work. Draw changing silhouettes in cels at 12 FPS and tween motion at 60 FPS. Inspect the same moment from both sides, then stop Auto-play mid-action. Check that the starting hand and actors return, one manual action triggers one take, and the next take starts cleanly.

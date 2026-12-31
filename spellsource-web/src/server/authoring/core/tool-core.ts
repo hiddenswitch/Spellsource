@@ -534,7 +534,7 @@ const effectClip = z.object({
 });
 
 const buildSpellVfxDescription =
-  "Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python with vfxStudy for a layered cast or spellsource-vfx init for a base plan. Pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
+  "Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python with vfxStudy for a layered cast or spellsource-vfx init for a base plan. For an interactive Unity preview supply previewOnly and battlefieldStudy. Direct the EventSystem with battlefieldStudy.inputLuau (see preview-inputs.md). Physical attacks use action 'attack', attackerIndex and a defender without a hierarchy. For spells and hero powers pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
 
 export const buildSpellVfxInputSchema = z.object({
   battlefieldStudy: battlefieldStudyInput.optional(),
@@ -595,7 +595,7 @@ export const buildSpellVfxInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "When true, renders a real headless Unity 2x4 filmstrip, 60 FPS animated WebP, and quantitative pixel metrics WITHOUT committing a revision or requesting artwork confirmation — use this for autonomous visual critique iterations before final commit."
+      "Preview without committing a revision. With battlefieldStudy show the interactive Unity player. For a standalone VFX study render the Unity filmstrip, 60 FPS animated WebP and pixel metrics for critique."
     ),
 });
 
@@ -4240,6 +4240,17 @@ export class SpellsourceToolCore {
 
     const state = await this.ctx.getHeadState();
     const entry = state.cardsMap?.[cardKey];
+    if (battlefieldStudy?.action === "attack") {
+      if (!previewOnly || validateOnly || hierarchyPath || hierarchySha256 || hierarchySpecOverride || luauScript ||
+          luauPreset || hierarchyPatches || statusCompanion || clips || animationCardKey || referenceSheet) {
+        throw new Error("A physical attack uses previewOnly and a recorded turn, without a spell artifact.");
+      }
+      const position = await resolveBattlefieldStudy(battlefieldStudy, cardKey, state.cardsMap);
+      return {
+        summaryText: "Play the recorded attack with " + position.source.name + ". No match or card changed.",
+        structured: {kind:"data-vfxPreview" as const, cardKey, previewOnly:true, battlefieldStudy:position},
+      };
+    }
     if (battlefieldStudy && (!previewOnly || !hierarchyPath || !hierarchySha256 || validateOnly ||
         luauScript || luauPreset || hierarchyPatches || statusCompanion || effectCategory === "BUFF_AURA")) {
       throw new Error("Use an unchanged, checked spell artifact with previewOnly, hierarchyPath and hierarchySha256 for a battlefield study.");

@@ -30,7 +30,7 @@ scene("spell_earthshake","Earthshake",277,
             p:burst("Lights",t.feet,hit+2,3)
 """,origin="feet",layout=position("izzy_jameson", 8, [], [("holdout_soldier",4)],
                 [("sky_high_surveyor",2), ("darkshard_duelist",6), ("forest_magistrate",3)],
-                [(1,0,None), (1,1,None), (1,2,None)], hp=11), reaction="""
+                [(1,0,None), (1,1,None), (1,2,None)], aim=False, hp=11), reaction="""
         p:offset(t,{x=0,y=if step==1 then 1 else 4},1,3)
         p:offset(t,{x=-1,y=-1},4,2)
 """,gravity=.14,speed=24)

@@ -475,3 +475,25 @@ test("a catalogue battlefield preview checks the exact private artifact, without
     expect(commit).not.toHaveBeenCalled();
   } finally {store.mockRestore();cards.mockRestore();}
 });
+
+test("a physical attack offers one Unity turn without an art artifact or a commit", async () => {
+  const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
+  const catalogue = await import("../../server/public-catalogue-card");
+  const cards = jest.spyOn(catalogue,"getPublicCatalogue").mockResolvedValue(new Map([
+    ["hero",{id:"hero",type:"HERO"}],["guard",{id:"guard",type:"MINION",baseAttack:2,baseHp:3}],
+  ]));
+  const commit = jest.fn();
+  const core = new SpellsourceToolCore({userSub:"alice",accessToken:"seat",getHeadState:async()=>({cardsMap:{}}),
+    gqlClient:{commitProjectPatch:commit}} as any);
+  const team = {heroCardId:"hero",hp:20,mana:5,maxMana:6,boardMinions:[{cardId:"guard"}]};
+  const args = {cardKey:"guard",previewOnly:true,battlefieldStudy:{turn:11, action:"attack" as const,attackerIndex:0,
+    player0:{...team,handCardIds:[]},player1:{...team,handCount:2},targets:[{player:1 as const,index:0}]}};
+  try {
+    await expect(core.buildSpellVfx({...args,previewOnly:false})).rejects.toThrow(/previewOnly/);
+    const result = await core.buildSpellVfx(args);
+    expect(result.structured).toMatchObject({kind:"data-vfxPreview",previewOnly:true,
+      battlefieldStudy:{action:"attack",attackerIndex:0,source:{cardId:"guard"},targetIds:[30]}});
+    expect(result.structured).not.toHaveProperty("particleHierarchySpec");
+    expect(commit).not.toHaveBeenCalled();
+  } finally {cards.mockRestore();}
+});

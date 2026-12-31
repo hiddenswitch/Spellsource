@@ -10,7 +10,14 @@ export interface StudyCard {
   hp?: number;
 }
 
+// Only these semantic commands and integer milliseconds cross into the player.
+export type PreviewInput = "source" | "target" | "submit" | "cancel" | number;
+
 export interface BattlefieldStudy {
+  action?: "spell" | "hero_power" | "attack";
+  attackerIndex?: number;
+  requiresTarget?: boolean;
+  inputs?: {friend: PreviewInput[]; opponent: PreviewInput[]; coverage?: unknown};
   version: 1;
   turn: number;
   source: StudyCard;
@@ -63,14 +70,17 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
   message.localPlayerId = reversed ? 1 : 0;
   message.gameState.isLocalPlayerTurn = !reversed;
   state.turnNumber = study.turn;
-  state.entities = [{...source, ...face(study.source), art: source.art}];
+  const kind = study.action ?? "spell";
+  const sourceId = kind === "attack" ? 20 + study.attackerIndex! : kind === "hero_power" ? 3 : 9;
+  state.entities = kind === "spell" ? [{...source, ...face(study.source), art: source.art}] : [];
   for (const [owner, p] of study.players.entries()) {
     const mana = {mana: p.mana, maxMana: p.maxMana};
     const heroId = 2 + owner * 2;
     state.entities.push({...copy(owner), ...mana},
       {...copy(heroId), ...face(p.hero), ...mana, hp: p.hp, maxHp: p.maxHp, baseHp: p.maxHp});
     const power = copy(heroId + 1);
-    state.entities.push(p.power ? {...power, ...face(p.power)} : power);
+    if (owner === 0 && kind === "hero_power") state.entities.push({...power, ...face(study.source), art: source.art});
+    else state.entities.push(p.power ? {...power, ...face(p.power)} : power);
     p.units.forEach((card, index) => {
       state.entities.push({...unit, ...face(card), id: 20 + 10 * owner + index, owner, playable: owner === 0,
         hp: card.hp, maxHp: card.maxHp, baseHp: card.maxHp, attack: card.attack, baseAttack: card.attack,
@@ -98,10 +108,12 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
     }
   }
   study.hand.forEach((card, i) => state.entities.push({...source, ...face(card),
-    id: 40 + i, playable: card.manaCost <= study.players[0].mana, location: {zone: "HAND", player: 0, index: i + 1}}));
-  const action = message.actions.all.find(a => a.sourceId === 9 && a.actionType === "SPELL")!;
-  message.actions.all = [{...action, targetKeyToActions: study.targetIds.map((target, i) =>
+    id: 40 + i, playable: card.manaCost <= study.players[0].mana, location: {zone: "HAND", player: 0, index: i + Number(kind === "spell")}}));
+  const type = kind === "attack" ? "PHYSICAL_ATTACK" : kind === "hero_power" ? "HERO_POWER" : "SPELL";
+  const action = message.actions.all.find(a => a.actionType === type)!;
+  message.actions.all = [{...action, sourceId, targetKeyToActions: study.targetIds.map((target, i) =>
     ({target, action: 8 + i, friendlyBattlefieldIndex: 0}))}];
-  return {sourceId: 9, multiTarget: study.targetIds.length > 1, untargeted: study.targetIds.length === 0,
+  return {sourceId, requiresTarget: study.requiresTarget,
+    inputs: reversed ? study.inputs?.opponent : study.inputs?.friend, multiTarget: study.targetIds.length > 1, untargeted: study.targetIds.length === 0,
     graveyardTargetId: study.graveyardTargetId, departingIds: study.departingIds};
 }

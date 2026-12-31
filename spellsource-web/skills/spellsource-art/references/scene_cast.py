@@ -139,14 +139,15 @@ def pulse(p, i):
         x, y = point(5+i*2, 5+i*2, k*90+27+i*9)
         fleck(p, x, y, 1 if i < 2 else 0, "a")
 
-def position(hero, lun, hand, allies, enemies, targets, *, enemy_hand=3, hp=23, enemy_hp=21, spent=0):
+def position(hero, lun, hand, allies, enemies, targets, *, enemy_hand=3, hp=23, enemy_hp=21, spent=0, aim=None, inputs=None):
     """An editable turn. Index into each player's board, -1 means the hero."""
     def team(champion, health, mana, board):
         return dict(heroCardId="hero_"+champion, hp=health, mana=mana, maxMana=lun,
                     boardMinions=[dict(cardId="minion_"+unit, **({"hp":life} if life else {}))
                                   for unit,life in board], deckCount=27-lun, graveyardCount=max(0,lun-4))
     enemy = "ascella_aeon" if hero=="zara" else "zara"
-    return dict(turn=lun*2-1,
+    return dict(turn=lun*2-1, requiresTarget=bool(targets) if aim is None else aim,
+                **({"inputLuau":inputs} if inputs else {}),
                 player0=dict(**team(hero,hp,lun-spent,allies), handCardIds=hand),
                 player1=dict(**team(enemy,enemy_hp,lun-1,enemies), handCount=enemy_hand),
                 targets=[dict(player=owner,index=idx,**({"exit":exit} if exit else {}))

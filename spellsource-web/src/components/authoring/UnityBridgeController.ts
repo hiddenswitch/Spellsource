@@ -176,6 +176,9 @@ export interface UnityInternalGameState {
   recordedCastTarget?: number;
   recordedCastTargets?: number[];
   recordedCastPhase?: string;
+  recordedAutoPlay?: boolean;
+  recordedInput?: string | null;
+  recordedActionsIssued?: number;
   recordedTargetDisappeared?: boolean;
   recordedLaunch?: {
     seed?: number;

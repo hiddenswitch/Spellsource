@@ -1102,7 +1102,6 @@ export const SpellsourceWebGLCanvas = forwardRef<
             textAlign: "center",
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/static/assets/spellsource.png"
             alt="Spellsource"
@@ -1244,6 +1243,9 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 export interface BattlefieldAuthoringProps {
   recordedCast?: {
     sourceId: number;
+    autoPlay?: boolean;
+    inputs?: import("../../lib/battlefield-study").PreviewInput[];
+    requiresTarget?: boolean;
     graveyardTargetId?: number;
     departingIds?: number[];
     targetId?: number;
@@ -1526,7 +1528,7 @@ export const BattlefieldAuthoring = forwardRef<
       if (!onBoard && !recordedCast) return;
       if (onBoard && snapshotHandMounted(bridge, state.localPlayer.handCount)) {
         stableSince ||= Date.now();
-        if (Date.now() - stableSince > 2200) {
+        if (Date.now() - stableSince > (recordedCast?.autoPlay === false ? 350 : 2200)) {
           window.clearInterval(timer);
           if (recordedCast) bridge.dispatchCommand({action: "play_recorded_cast", ...recordedCast});
         }

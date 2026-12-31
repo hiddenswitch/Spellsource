@@ -83,3 +83,54 @@ test("a custom turn preserves wounded allies, ordered enemies, receipts and priv
   expect((await resolve({...input,targets:[{player:0,index:-1}]})).targetIds).toEqual([2]);
   expect(stageBattlefieldStudy(copy,await resolve({...input,targets:[]})).untargeted).toBe(true);
 });
+
+test("the acting unit, power and resolved recipients are independent of the viewer", async () => {
+  const {battlefieldStudyInput, resolveBattlefieldStudy} = await import("../../server/authoring/core/battlefield-study");
+  const {stageBattlefieldStudy} = await import("../../lib/battlefield-study");
+  const seat = {heroCardId:"hero", hp:20, mana:6, maxMana:6, boardMinions:[{cardId:"unit"}]};
+  const turn = battlefieldStudyInput.parse({
+    turn:11, action:"attack", attackerIndex:0, viewAs:"opponent",
+    player0:{...seat, handCardIds:[]}, player1:{...seat, handCount:0}, targets:[{player:1, index:0}],
+  });
+  const cards = new Map([["hero",{type:"HERO",heroPower:"power"}],["power",{type:"HERO_POWER"}],
+    ["unit",{type:"MINION",baseHp:6,baseAttack:3}]]);
+  const resolve = (s:typeof turn, source = "unit") => resolveBattlefieldStudy(s,source,{},cards);
+  const attack = await resolve(turn);
+  const board = structuredClone(castBoard);
+  expect(stageBattlefieldStudy(board, attack)).toMatchObject({sourceId:20, requiresTarget:true});
+  expect(board.localPlayerId).toBe(1);
+  expect(board.gameState.entities.some(e=>e.id===9)).toBe(false);
+  expect(board.actions.all).toHaveLength(1);
+  expect(board.actions.all[0]).toMatchObject({actionType:"PHYSICAL_ATTACK",sourceId:20,targetKeyToActions:[{target:30}]});
+  await expect(resolve({...turn,attackerIndex:1})).rejects.toThrow(/attacker/);
+  await expect(resolve({...turn,requiresTarget:false})).rejects.toThrow(/attacker/);
+  await expect(resolve({...turn,targets:[{player:0,index:0}]})).rejects.toThrow(/attacker/);
+  const power = await resolve({...turn,action:"hero_power",attackerIndex:undefined,requiresTarget:false},"power");
+  const other = structuredClone(castBoard);
+  expect(stageBattlefieldStudy(other,power)).toMatchObject({sourceId:3,requiresTarget:false});
+  expect(other.actions.all[0]).toMatchObject({actionType:"HERO_POWER",sourceId:3,targetKeyToActions:[{target:30}]});
+  expect(other.gameState.entities.find(e=>e.id===3)?.art?.particleHierarchyJson).toBeTruthy();
+});
+
+(process.env.SS_LUAU_CLI_PATH ? test : test.skip)("the native Luau compiler checks both seats and rejects malformed or unbounded gestures", async () => {
+  const {compilePreviewInputs} = await import("../../server/authoring/luau-vfx-compiler");
+  const script = `return function(ctx)
+    assert(ctx.action == "attack" and ctx.targeted and ctx.recipients == 1)
+    return {"source", if ctx.pov == "friend" then 180 else 360, "submit", "target", "submit"}
+  end`;
+  const inputs = await compilePreviewInputs(script, "attack", true, 1);
+  expect(inputs.friend[1]).toBe(180);
+  expect(inputs.opponent[1]).toBe(360);
+  expect(inputs.coverage?.missed).toEqual([]);
+  const cancel = ["source", "submit", "cancel", "source", "submit", "target", "submit"];
+  expect((await compilePreviewInputs('return function() return {"'+cancel.join('","')+'"} end',"spell",true,1)).friend).toEqual(cancel);
+  for (const program of [
+    'return {"target","submit"}', 'return {"source","submit"}', 'while true do end',
+    'return {"source",3000,2500,"submit","target","submit"}',
+    'return {"source","submit","target","submit", [30]="submit"}',
+    'return {"source","submit","target","submit","submit"}',
+    'if ctx.pov=="opponent" then error("bad seat") end return {"source","submit","target","submit"}',
+  ]) {
+    await expect(compilePreviewInputs("return function(ctx) "+program+" end","spell",true,1)).rejects.toThrow();
+  }
+});

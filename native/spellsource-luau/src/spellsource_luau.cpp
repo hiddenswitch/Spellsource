@@ -8,6 +8,7 @@
 #include "luacode.h"
 #ifdef SS_LUAU_CLI
 #include "cli_coverage.h"
+#include "cli_preview.h"
 #endif
 #endif
 
@@ -2279,3 +2280,99 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_anchored_plan(
     ctx.tracks=nullptr;
     return result;
 }
+
+#ifdef SS_LUAU_CLI
+namespace {
+struct PreviewProbe : ProtectedRunArgs {
+    PreviewInputs* inputs;
+    unsigned seat;
+};
+
+static int run_inputs(lua_State* L) {
+    auto* args = static_cast<PreviewProbe*>(static_cast<ProtectedRunArgs*>(lua_touserdata(L, 1)));
+    auto& inputs = *args->inputs;
+    auto* T = lua_newthread(L);
+    luaL_sandboxthread(T);
+    if (luau_load(T, "@preview", reinterpret_cast<const char*>(args->bytecode), args->bytecode_len, 0))
+        luaL_error(L, "Could not load preview program");
+    const int root = coverage::retain(T);
+    if (lua_pcall(T, 0, 1, 0) != LUA_OK) luaL_error(L, "%s", lua_isstring(T, -1) ? lua_tostring(T, -1) : "Preview program failed");
+    if (!lua_isfunction(T, -1)) luaL_error(L, "Return a function(ctx) for the preview");
+    lua_createtable(T, 0, 4);
+    lua_pushstring(T, args->seat ? "opponent" : "friend");
+    lua_setfield(T, -2, "pov");
+    lua_pushstring(T, inputs.kind);
+    lua_setfield(T, -2, "action");
+    lua_pushboolean(T, inputs.targeted);
+    lua_setfield(T, -2, "targeted");
+    lua_pushinteger(T, inputs.recipients);
+    lua_setfield(T, -2, "recipients");
+    lua_setreadonly(T, -1, 1);
+    if (lua_pcall(T, 1, 1, 0) != LUA_OK) luaL_error(L, "%s", lua_isstring(T, -1) ? lua_tostring(T, -1) : "Preview program failed");
+    coverage::finish(T, root);
+    if (!lua_istable(T, -1)) luaL_error(L, "Expected a list of preview inputs");
+    const int size = lua_objlen(T, -1);
+    if (!size || size > 24) luaL_error(L, "Expected 1 to 24 preview inputs");
+    // lua_objlen alone can truncate a sparse array before its last opcode.
+    int entries = 0;
+    lua_pushnil(T);
+    while (lua_next(T, -2)) {
+        if (lua_type(T, -2) != LUA_TNUMBER || ++entries > size)
+            luaL_error(L, "Expected a dense list of preview inputs");
+        lua_pop(T, 1);
+    }
+    auto& json = inputs.seats[args->seat];
+    json = "[";
+    bool selected = false, focused = false, done = false;
+    int wait = 0;
+    for (int i = 1; i <= size; ++i) {
+        if (done) luaL_error(L, "The final submit must end the preview inputs");
+        lua_rawgeti(T, -1, i);
+        if (i > 1) json += ',';
+        if (lua_type(T, -1) == LUA_TNUMBER) {
+            const double ms = lua_tonumber(T, -1);
+            if (!(ms >= 1 && ms <= 3000 && std::floor(ms) == ms) || (wait += int(ms)) > 5000)
+                luaL_error(L, "Use integer waits of 1 to 3000 ms, up to 5000 ms total");
+            json += std::to_string(int(ms));
+        } else {
+            size_t n = 0;
+            const char* op = lua_tolstring(T, -1, &n);
+            if (!op || !n || n > 6 || std::strlen(op) != n) luaL_error(L, "Invalid preview input");
+            if (!std::strcmp(op, selected ? "target" : "source")) focused = true;
+            else if (!std::strcmp(op, "submit") && focused) {
+                done = selected || !inputs.targeted;
+                selected = true;
+                focused = false;
+            } else if (!std::strcmp(op, "cancel") && selected) selected = focused = false;
+            else luaL_error(L, "Focus source then submit. For an aimed action also focus target then submit.");
+            json += '"';
+            json += op;
+            json += '"';
+        }
+        lua_pop(T, 1);
+    }
+    if (!done) luaL_error(L, "The preview did not submit its action");
+    json += ']';
+    lua_pushinteger(L, LUA_OK);
+    return 1;
+}
+} // namespace
+
+int preview_inputs(SsLuauVm* vm, const uint8_t* code, size_t length,
+                   PreviewInputs& inputs, char* err, size_t capacity) {
+    if (!vm) return SS_LUAU_ERR_MEMORY_LIMIT;
+    for (unsigned seat = 0; seat < 2; ++seat) {
+        vm->ctx = RunContext{};
+        vm->ctx.max_vm_insns = 50000;
+        PreviewProbe probe{};
+        probe.vm = vm;
+        probe.bytecode = code;
+        probe.bytecode_len = length;
+        probe.inputs = &inputs;
+        probe.seat = seat;
+        int rc = dispatch_protected_call(vm, run_inputs, "preview_inputs", &probe, err, capacity);
+        if (rc != SS_LUAU_OK) return rc;
+    }
+    return SS_LUAU_OK;
+}
+#endif

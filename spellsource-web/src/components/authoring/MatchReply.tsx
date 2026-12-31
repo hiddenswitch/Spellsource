@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from "react-dom";
 import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
-import { BattlefieldAuthoring } from "../webgl/SpellsourceWebGLCanvas";
+import { BattlefieldAuthoring, type BattlefieldAuthoringProps } from "../webgl/SpellsourceWebGLCanvas";
 import { humanizeArtifactTitle } from "../../lib/authoring-artifact-title";
 import type { AuthoringLiveSession } from "../../lib/authoring-types";
 import {CurrentCards} from "./DeckReply";
@@ -26,6 +26,8 @@ export type MatchSetup =
       manaCost?: number;
       hierarchy: string;
       battlefieldStudy?: BattlefieldStudy;
+      autoPlay?: boolean;
+      viewAs?: BattlefieldStudy["viewAs"];
       previous?: string;
       target?: number;
       compare?: boolean;
@@ -45,6 +47,19 @@ interface Connection {
   accessToken: string;
   traceparent?: string;
   matchId?: string;
+}
+
+function manualHint(setup: Extract<MatchSetup, {kind: "effect"}>) {
+  const study = setup.battlefieldStudy;
+  const reverse = (study?.viewAs ?? setup.viewAs) === "opponent";
+  const power = study ? study.action === "hero_power" : setup.untargeted;
+  const source = study?.action === "attack" ? study.source.name :
+    power ? "the hero power" : reverse ? "the leftmost opposing card back" : study?.source.name ?? "the spell in hand";
+  const id = study?.targetIds[0];
+  const target = id != null && study ? (id < 20 ? study.players[(id - 2) / 2]?.hero :
+    study.players[Math.floor(id / 10) - 2]?.units[id % 10]) : undefined;
+  const aimed = study ? study.requiresTarget ?? id != null : !setup.untargeted;
+  return aimed ? `Select ${source}, then ${target?.name ?? "the highlighted target"}.` : `Select ${source} to play.`;
 }
 
 function playLabel(setup: MatchSetup) {
@@ -75,16 +90,7 @@ type Seat = {
     | Connection
     | {
         serverGameMessage: Record<string, unknown>;
-        recordedCast?: {
-          sourceId: number;
-          graveyardTargetId?: number;
-          departingIds?: number[];
-          targetId?: number;
-          multiTarget?: boolean;
-          untargeted?: boolean;
-          statusKind?: string;
-          stacks?: number;
-        };
+        recordedCast?: BattlefieldAuthoringProps["recordedCast"];
       };
   reply: Reply;
   attempt: number;
@@ -208,17 +214,21 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
             // Leave undefined when hierarchy JSON is opaque
           }
         }
-        showPlayer({
-          serverGameMessage,
-          recordedCast: setup.battlefieldStudy ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy) : {
+        if (!setup.battlefieldStudy && setup.viewAs === "opponent") {
+          serverGameMessage.localPlayerId = 1;
+          serverGameMessage.gameState.isLocalPlayerTurn = false;
+        }
+        const recordedCast = setup.battlefieldStudy
+          ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy)
+          : {
             sourceId: source.id ?? sourceId,
             targetId: setup.target,
             ...(setup.multiTarget ? { multiTarget: true } : {}),
             ...(setup.untargeted ? { untargeted: true } : {}),
             ...(inferredStatusKind ? { statusKind: inferredStatusKind } : {}),
             ...(typeof setup.stacks === "number" ? { stacks: setup.stacks } : {}),
-          },
-        });
+          };
+        showPlayer({serverGameMessage, recordedCast: {...recordedCast, autoPlay: setup.autoPlay !== false}});
       } catch {
         setError({key, message:"Could not load the effect preview."});
       } finally {
@@ -449,19 +459,27 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       <button type="button" disabled={Boolean(pending)} onClick={() => void request(reply, "resume")}>Reconnect to match</button>}</p>}
     {(active || token || (effect && (setup.previous || (setup.cardKey && setup.primaryTexture)))) && <div className={studio.matchActions} role="group" aria-label={effect ? "Effect actions" : "Match actions"}>
       {showing && <>
+        <div className={studio.motionControls}>
+          <label><input type="checkbox" checked={showing.autoPlay !== false} disabled={Boolean(pending)}
+            onChange={e => void request({...reply, setup: {...showing, autoPlay: e.currentTarget.checked}}, "start")} />
+            Auto-play</label>
+          <label>POV
+            <select aria-label="POV" value={showing.battlefieldStudy?.viewAs ?? showing.viewAs ?? "caster"}
+              disabled={Boolean(pending)} onChange={e => {
+                const viewAs: BattlefieldStudy["viewAs"] = e.currentTarget.value === "opponent" ? "opponent" : "caster";
+                const battlefieldStudy = showing.battlefieldStudy && {...showing.battlefieldStudy, viewAs} satisfies BattlefieldStudy;
+                void request({...reply, setup: {...showing, viewAs, battlefieldStudy}}, "start");
+              }}>
+              <option value="caster">Friend</option>
+              <option value="opponent">Opponent</option>
+            </select>
+          </label>
+        </div>
         {seat && "recordedCast" in seat.connection && seat.connection.recordedCast &&
           <EffectReview key={seat.attempt} slot={slot} card={showing.cardKey ?? "the preview spell"}
             previous={!!showing.compare} sourceId={seat.connection.recordedCast.sourceId}
             statusKind={seat.connection.recordedCast.statusKind}/>}
       </>}
-      {showing?.battlefieldStudy && <button type="button" disabled={Boolean(pending)}
-        onClick={() => {
-          const study = showing.battlefieldStudy!;
-          const viewAs: BattlefieldStudy["viewAs"] = study.viewAs === "opponent" ? "caster" : "opponent";
-          void request({...reply, setup: {...showing, battlefieldStudy: {...study, viewAs}}}, "start");
-        }}>
-        {showing.battlefieldStudy.viewAs === "opponent" ? "View as caster" : "View as opponent"}
-      </button>}
       {effect && (showing ?? setup).previous && <button type="button" onClick={() => {
         const cur = showing ?? setup;
         void request({...reply, setup: {...cur, compare: !cur.compare}}, "start");
@@ -474,5 +492,6 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       {!invitation && (active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
         onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>}
     </div>}
+    {showing?.autoPlay === false && <p className={studio.motionHint}>{manualHint(showing)}</p>}
   </div>;
 }

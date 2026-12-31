@@ -1,6 +1,7 @@
 // ss_luau_cli.cpp — Authoring-time Luau bytecode compiler & sandboxed validator for build_spell_vfx
 #include "spellsource_luau.h"
 #include "cli_coverage.h"
+#include "cli_preview.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -78,6 +79,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
             "Usage:\n"
             "  ss_luau_cli compile <file|-> [--validate-vfx|--validate-plan|--validate-status] [seed] [extra-target-card-id] [spell-card-id]\n"
+            "  ss_luau_cli preview <file|-> <action> <aimed|direct> <recipient-count>\n"
             "  ss_luau_cli render-sprite <file|-> <width> <height> <frames> [seed]\n");
         return 1;
     }
@@ -99,6 +101,27 @@ int main(int argc, char** argv) {
         std::printf("{\"ok\":false,\"status\":%d,\"error\":\"%s\"}\n",
                     rc, json_escape(err[0] ? err : "Luau compilation failed").c_str());
         return 2;
+    }
+
+    if (mode == "preview" && argc == 6) {
+        PreviewInputs inputs{argv[3], !std::strcmp(argv[4], "aimed"), unsigned(std::atoi(argv[5])), {}};
+        auto probe = [&](const uint8_t* program, size_t length) {
+            auto* vm = ss_luau_vm_create(0);
+            int status = preview_inputs(vm, program, length, inputs, err, sizeof(err));
+            ss_luau_vm_destroy(vm);
+            return status;
+        };
+        rc = probe(bc, bc_len);
+        ss_luau_free_buffer(bc);
+        if (rc != SS_LUAU_OK) {
+            std::printf("{\"ok\":false,\"error\":\"%s\"}\n", json_escape(err).c_str());
+            return 2;
+        }
+        const auto validated = inputs;
+        const auto report = coverage::measure(src, probe);
+        std::printf("{\"ok\":true,\"friend\":%s,\"opponent\":%s,\"coverage\":%s}\n",
+                    validated.seats[0].c_str(), validated.seats[1].c_str(), report.c_str());
+        return 0;
     }
 
     if (mode == "compile") {

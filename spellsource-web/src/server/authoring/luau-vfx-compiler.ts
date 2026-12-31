@@ -75,6 +75,8 @@ export interface GeneratedInlineSheet {
 }
 
 interface CliCompileResponse {
+  friend?: import("../../lib/battlefield-study").PreviewInput[];
+  opponent?: import("../../lib/battlefield-study").PreviewInput[];
   ok: boolean;
   statusValidated?: boolean;
   abiVersion?: number;
@@ -127,6 +129,17 @@ function runLuauCli(binPath: string, args: string[], stdinSource: string): Promi
     );
     child.stdin?.end(stdinSource, "utf8");
   });
+}
+
+/** Execute the optional input planner once per seat. No script runs in the browser. */
+export async function compilePreviewInputs(source: string, action: string, targeted: boolean, recipients: number) {
+  const cli = resolveLuauCliBinary();
+  if (!cli) throw new Error("The preview input compiler is unavailable.");
+  const result = await runLuauCli(cli, ["preview", "-", action, targeted ? "aimed" : "direct", String(recipients)], source);
+  if (!result.ok || !result.friend?.length || !result.opponent?.length) {
+    throw new Error("Invalid preview inputs. " + (result.error ?? "Return a function(ctx) that supplies a list of inputs."));
+  }
+  return {friend:result.friend, opponent:result.opponent, coverage:result.coverage};
 }
 
 async function packSpriteCelsToHorizontalStripPngB64(

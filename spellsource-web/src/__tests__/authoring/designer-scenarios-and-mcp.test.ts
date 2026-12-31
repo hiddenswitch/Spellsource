@@ -388,7 +388,7 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
         durationSeconds: 0.8,
         colorStopsHex: ["#fff3b0", "#e09f3e", "#9e2a2b"],
         hierarchyPatches: [
-          { op: "add", path: "/description", value: "Stepped 10 FPS amber carapace impact" },
+          { op: "add", path: "/description", value: "12 FPS amber carapace impact" },
         ],
       });
       expect(vfxOut.media?.map(m => m.metadata?.capture)).toEqual(["diagram", "native-hand"]);
@@ -403,8 +403,8 @@ describe("10 Hearthstone / MTG Nuts & Bolts Designer Scenarios across Web Tool C
           hierarchyJson: expect.any(String),
         }),
         expect.objectContaining({
-          action: "load_hierarchy_json",
-          hierarchyJson: expect.any(String),
+          action: "control_particles",
+          playbackAction: "restart",
         }),
       ]);
 

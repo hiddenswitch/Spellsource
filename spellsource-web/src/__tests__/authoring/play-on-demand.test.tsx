@@ -3,8 +3,9 @@ import { createRoot } from "react-dom/client";
 import MatchReply, { MatchPlayerProvider, type MatchSetup } from "../../components/authoring/MatchReply";
 
 jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
-  BattlefieldAuthoring: (props: { liveCards?: unknown; playerKey?: string; accessToken?: string; serverGameMessage?: {id: string} }) =>
-    <canvas data-live-art={Boolean(props.liveCards)} aria-label={props.playerKey} data-authenticated={props.accessToken === "token"} data-replay={props.serverGameMessage?.id} />,
+  BattlefieldAuthoring: (props: { liveCards?: unknown; playerKey?: string; accessToken?: string; serverGameMessage?: {id: string; localPlayerId?: number}; recordedCast?: unknown }) =>
+    <canvas data-live-art={Boolean(props.liveCards)} aria-label={props.playerKey} data-authenticated={props.accessToken === "token"} data-replay={props.serverGameMessage?.id}
+      data-pov={props.serverGameMessage?.localPlayerId} data-recording={JSON.stringify(props.recordedCast)} />,
 }));
 
 const setups: Array<[MatchSetup, string, string]> = [
@@ -260,4 +261,42 @@ test("an explicit invitation shows the guest link before Play and starts only th
     localStorage.clear();
     global.fetch=original;
   }
+});
+
+test("a restored attack reuses one player and resets to the chosen seat in manual and automatic mode", async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const {default: MultimediaCard} = await import("../../components/authoring/AuthoringMultimediaCard");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const source = {name:"Sentinel", cardId:"guard", cardType:"MINION", attack:2, hp:4};
+  const other = {...source, cardId:"fighter", name:"Fighter"};
+  const seat = {hero:{...source, cardType:"HERO"}, mana:5, maxMana:6, hp:22, maxHp:30,
+    graveyardCount:0, deckCount:14};
+  const inputs = {friend:["source",150,"submit","target","submit"], opponent:["source",480,"submit","target","submit"]};
+  const study = {version:1, action:"attack", attackerIndex:0, source, turn:11, requiresTarget:true, inputs,
+    players:[{...seat,units:[source]},{...seat,units:[other]}], hand:[],handCount:0,targetIds:[30]};
+  const result = {kind:"data-vfxPreview",cardKey:"guard",previewOnly:true,battlefieldStudy:study};
+  const take = () => JSON.parse(container.querySelector("canvas")!.dataset.recording!);
+  try {
+    await act(async () => root.render(<MatchPlayerProvider scope="motion">
+      <MultimediaCard toolName="build_spell_vfx" toolCallId="strike" result={result} args={{previewOnly:true}}
+        restoredToolIds={new Set(["strike"])}/>
+    </MatchPlayerProvider>));
+    expect(container.textContent).toContain("Play Sentinel attacking");
+    await act(async () => container.querySelector("button")!.click());
+    const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const pov = container.querySelector<HTMLSelectElement>('select[aria-label="POV"]')!;
+    expect(toggle.checked).toBe(true);
+    expect(take()).toMatchObject({sourceId:20,autoPlay:true,inputs:inputs.friend});
+    await act(async () => toggle.click());
+    expect(take().autoPlay).toBe(false);
+    expect(container.textContent).toContain("Sentinel");
+    expect(container.textContent).toContain("Fighter");
+    await act(async () => {pov.value="opponent";pov.dispatchEvent(new Event("change",{bubbles:true}));});
+    expect(container.querySelectorAll("canvas")).toHaveLength(1);
+    expect(container.querySelector("canvas")!.dataset.pov).toBe("1");
+    expect(take()).toMatchObject({sourceId:20,autoPlay:false,inputs:inputs.opponent});
+    await act(async () => toggle.click());
+    expect(take()).toMatchObject({autoPlay:true,inputs:inputs.opponent});
+  } finally { await act(async () => root.unmount()); }
 });

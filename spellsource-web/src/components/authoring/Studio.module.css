@@ -172,6 +172,12 @@
 .matchActions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .matchActions select, .matchActions input { min-width: 0; max-width: 16rem; padding: 4px 6px; color: white; background: #242039; border: 1px solid #78728e; }
 .matchActions button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; padding: 6px; }
+.motionControls, .motionControls label { display: inline-flex; align-items: center; gap: 6px; }
+.motionControls { gap: 14px; margin-right: 6px; }
+.motionControls label { cursor: pointer; line-height: 1.3; }
+.motionControls input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--text-light); cursor: pointer; }
+.motionControls label select { font: inherit; padding: 4px 6px; background: #303030; border: 1px solid #757575; border-radius: 6px; cursor: pointer; }
+.motionHint { margin: 4px 0; color: var(--text-light); font-size: 13px; }
 .matchFrame { position: relative; }
 .matchFrame button.matchGrip {
   display: inline-flex;

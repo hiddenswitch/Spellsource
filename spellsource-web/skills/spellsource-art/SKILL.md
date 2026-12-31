@@ -3,7 +3,7 @@ name: spellsource-art
 description: >-
   Unified guide for Spellsource card pixel art, ComfyUI sprite & concept workflows, Besprited pixel
   editing, scripted Luau spell and status VFX with 12 FPS cels and 60 FPS motion, and card art slots. Activate ONCE per thread whenever generating,
-  editing, critiquing, or assigning card art, concept studies, or spell VFX.
+  editing, critiquing, or assigning card art, concept studies, spell VFX, or recorded battlefield action previews.
 ---
 
 # Spellsource Art, ComfyUI, Besprited & Spell VFX
@@ -41,6 +41,8 @@ Read [references/besprited-drawing.md](references/besprited-drawing.md) before c
 
 ## 4. Spell & Status VFX (`build_spell_vfx`)
 **Start from the card and choose the turn.** Read [the battlefield playbook](references/battlefield-casts.md) even for a name-only request. Infer the moving material, origin, momentum, contacts, secondary rewards or returns and final state from actual rules. Design a credible, readable example with the right class, Lun, hands, damaged units and legal recipients. A missile is one option. A full board is essential when the effect depends on geometry, zones, heroes or multiple actors. Use the printed `build_spell_vfx` inputs including `battlefieldStudy` for each scene. Edit the position to suit the card. This plays the Unity battlefield inline without creating a draft. Make these choices without asking the user to choreograph the spell.
+
+**Direct the action too.** Read [Preview input Luau](references/preview-inputs.md) for casts, hero powers and attacks. Give the user one playable turn with Auto-play and a POV switch. Write `battlefieldStudy.inputLuau` to pace a gesture or change its timing by seat. Set `requiresTarget` from the player's actual choice, independently of how many actors receive the result. A physical attack uses the two combatants and the game's attack animation, without a hierarchy. Keep rehearsal inputs out of saved card art.
 
 For hand transfers, specify the receiving hand, each departure and both viewpoints. Trace the hand border, pull the replacement sprites to the proper slots and check the actual arriving cards. Use the foreground Lun rim for resource grants. Test overhead effects on a crowded row so the projectile stays visible until impact. [The two-seat checklist](references/battlefield-casts.md#stage-the-two-views-of-a-transfer) covers these cases.
 

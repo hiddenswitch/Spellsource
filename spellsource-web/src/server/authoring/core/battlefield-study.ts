@@ -1,4 +1,5 @@
 import {z} from "zod";
+import {compilePreviewInputs} from "../luau-vfx-compiler";
 import type {AuthoringCardDesc, CardsMap} from "../../../lib/authoring-types";
 import type {BattlefieldStudy, StudyCard} from "../../../lib/battlefield-study";
 import {getPublicCatalogue} from "../../public-catalogue-card";
@@ -17,6 +18,10 @@ const seat = {
 };
 
 export const battlefieldStudyInput = z.object({
+  action: z.enum(["spell","hero_power","attack"]).optional().describe("The player's action. Spell is the default. Attack uses physical combat without a particle artifact."),
+  attackerIndex: z.number().int().min(0).max(6).optional().describe("For attack, the friendly board index matching cardKey."),
+  requiresTarget: z.boolean().optional().describe("Does the player aim? Use false for a self cast, random targets or all enemies. List the resolved recipients in targets."),
+  inputLuau: z.string().trim().min(1).max(4096).optional().describe("Preview-only Luau. Return function(ctx) returning a list of source, submit, target, cancel and integer delays in ms. ctx has pov, action, targeted and recipients. See preview-inputs.md."),
   turn: z.number().int().min(1).max(999),
   player0: z.object({...seat, handCardIds: z.array(id).max(9)
     .describe("Other cards in hand. The cast spell is inserted automatically.")}).strict(),
@@ -29,7 +34,7 @@ export const battlefieldStudyInput = z.object({
     index: z.number().int().min(-1).max(6).describe("Zero-based boardMinions index, or -1 for that player's hero."),
     exit: z.enum(["return", "discard"]).optional().describe("For a departing unit. A return beyond hand capacity goes to the graveyard."),
   }).strict()).max(14).describe("Ordered recipients after resolving choices and randomness. Use [] for a self cast."),
-}).strict().describe("A recorded turn for the Unity player. Supply fitting project or catalogue card IDs, HP and Lun. Requires previewOnly and checked hierarchyPath + hierarchySha256. Never saves or starts a match.");
+}).strict().describe("A recorded turn for the Unity player. Supply fitting project or catalogue card IDs, HP and Lun. Requires previewOnly. Supply checked hierarchyPath + hierarchySha256 for spell and hero_power. Never saves or starts a match.");
 
 export async function resolveBattlefieldStudy(
   input: z.infer<typeof battlefieldStudyInput>, source: string, project: CardsMap,
@@ -86,7 +91,27 @@ export async function resolveBattlefieldStudy(
     }
     return id;
   });
-  return {version: 1, turn: input.turn, source: face(source, "SPELL"), players, hand,
+  const action = input.action ?? "spell";
+  const requiresTarget = input.requiresTarget ?? targetIds.length > 0;
+  if (requiresTarget && !targetIds.length) throw new Error("An aimed action needs its chosen target first.");
+  let actor: StudyCard;
+  if (action === "attack") {
+    const attacker = input.attackerIndex == null ? undefined : players[0].units[input.attackerIndex];
+    if (!attacker || attacker.cardId !== source || attacker.attack < 1 || !requiresTarget ||
+        input.targets.length !== 1 || input.targets[0].player !== 1 || departingIds.length) {
+      throw new Error("Select a friendly attacker matching cardKey with positive attack and one opposing defender.");
+    }
+    actor = attacker;
+  } else {
+    if (input.attackerIndex != null) throw new Error("Only attacks have an attackerIndex.");
+    actor = face(source, action === "spell" ? "SPELL" : "HERO_POWER");
+    if (action === "hero_power" && players[0].power?.cardId !== source)
+      throw new Error("Choose a hero with that hero power.");
+  }
+  const inputs = input.inputLuau && await compilePreviewInputs(input.inputLuau, action, requiresTarget, targetIds.length);
+  return {version: 1, turn: input.turn, source: actor, players, hand,
+    action, requiresTarget, ...(input.attackerIndex != null ? {attackerIndex:input.attackerIndex} : {}),
+    ...(inputs ? {inputs} : {}),
     handCount: input.player1.handCount, targetIds, graveyardTargetId,
     ...(departingIds.length ? {departingIds} : {}),
     ...(input.viewAs ? {viewAs: input.viewAs} : {}),

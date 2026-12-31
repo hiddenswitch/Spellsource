@@ -29,7 +29,7 @@ scene("spell_grim_vortex","Grim Vortex",874,
             p:burst("Lights",t.center,hit+5,if small then 2 else 5)
 """,frames=8,layout=position("ophelia", 6, ["minion_holdout_soldier"], [("reckless_hero",3)],
                 [("sky_high_surveyor",2), ("holdout_soldier",5)],
-                [(0,0,None), (1,0,None), (1,1,None)], hp=16), reaction="""
+                [(0,0,None), (1,0,None), (1,1,None)], aim=False, hp=16), reaction="""
         local direction=if t.center.x>0 then -1 else 1
         p:offset(t,{x=direction*step,y=step},1,5)
         p:offset(t,{x=-direction,y=-1},6,2)
