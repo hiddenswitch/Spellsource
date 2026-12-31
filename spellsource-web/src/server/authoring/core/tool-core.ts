@@ -71,7 +71,7 @@ import {
 } from "../../../lib/aseprite-codec";
 import { pixelAdapter } from "../../../lib/comfy-graph";
 import { artModelUri } from "../../../lib/art-prompt";
-import type {ArtworkChange} from "../artwork-consent";
+import type {ArtworkChange, ArtworkDestination} from "../artwork-consent";
 import {
   parseWorkspaceArtPath,
   prepareAssignedArt,
@@ -129,7 +129,7 @@ import {
 
 export interface SpellsourceToolCoreContext {
   accessToken?: string;
-  authorizeArtwork?: (change: ArtworkChange) => Promise<boolean>;
+  authorizeArtwork?: (change: ArtworkChange, destinations?: ArtworkDestination[]) => Promise<boolean>;
   dimetricView?: boolean;
   attachedImageReference?: string;
   userSub: string;
@@ -140,6 +140,7 @@ export interface SpellsourceToolCoreContext {
   quotaManager: AuthoringQuotaManager;
   getHeadState: () => Promise<{
     headRevisionId: string;
+    ownerSub?: string;
     cardsMap: CardsMap;
     encounterSpec?: RogueEncounterSpec | null;
     testsMap: TestsMap;
@@ -148,6 +149,8 @@ export interface SpellsourceToolCoreContext {
   onGenerationContextUpdated: (ctx: GenerationContextJson) => Promise<void>;
   onRevisionProduced?: (revisionId: string) => void;
 }
+
+type ProjectHeadState = Awaited<ReturnType<SpellsourceToolCoreContext["getHeadState"]>>;
 
 export interface ToolRunOptions {
   abortSignal?: AbortSignal;
@@ -1082,13 +1085,41 @@ export class SpellsourceToolCore {
     this.ctx = ctx;
   }
 
-  private async confirmArtwork(change: ArtworkChange): Promise<SpellsourceToolOutput | undefined> {
-    if (!this.ctx.authorizeArtwork || await this.ctx.authorizeArtwork(change)) return;
+  private async confirmArtwork(change: ArtworkChange, destinations?: ArtworkDestination[]): Promise<SpellsourceToolOutput | undefined> {
+    if (!this.ctx.authorizeArtwork || await this.ctx.authorizeArtwork(change, destinations)) return;
     return {
       summaryText:
-        "STOP: No artwork was saved or assigned because the designer must approve it first. An approval prompt is already shown to the designer. Do NOT retry artwork assignment in this turn—reply now with one short confirmation question and wait for the designer's next message. Honor a refusal.",
+        "No artwork was saved or assigned. Honor a request for previews, alternatives or no assignment. If the designer wants this change but approval or a choice is missing, ask once about the proposed artwork and destination. Do not retry in this turn.",
       structured: { kind: "data-artworkConfirmation", change },
     };
+  }
+
+  private async artworkDestinations(
+    state: ProjectHeadState,
+    next: CardsMap, cardKeys: string[]
+  ): Promise<ArtworkDestination[]> {
+    const keys = [...new Set(cardKeys)];
+    let published: Set<string> | undefined;
+    if (keys.length && state.ownerSub && this.ctx.gqlClient.publishedProjectCardKeys) {
+      try {
+        published = await this.ctx.gqlClient.publishedProjectCardKeys({
+          projectId:this.ctx.projectId, ownerSub:state.ownerSub, headRevisionId:state.headRevisionId,
+          targets:keys.map(cardKey => ({
+            cardKey,
+            ids:[state.cardsMap[cardKey]?.cardDesc.id, next[cardKey]?.cardDesc.id]
+              .filter((id): id is string => typeof id === "string" && id.length > 0),
+          })),
+        });
+      } catch {
+        // Missing, partial or stale data keeps the explicit approval policy.
+      }
+    }
+    return keys.map(cardKey => {
+      const existing = state.cardsMap[cardKey]?.cardDesc;
+      const card = existing ?? next[cardKey].cardDesc;
+      return {cardKey, name:card.name || cardKey, type:card.type || "UNKNOWN", newCard:!existing,
+        publication:!published ? "unknown" : published.has(cardKey) ? "published" : "unpublished"};
+    });
   }
 
   private async resolveMergedProjectGenerationContext(
@@ -1135,21 +1166,24 @@ export class SpellsourceToolCore {
   }
 
   private async prepareArtChanges(
-    previous: CardsMap,
+    state: ProjectHeadState,
     next: CardsMap,
-    context: GenerationContextJson,
-    baseRevisionId: string,
     extraPendingUrls?: Map<string, string>
   ) {
+    const {cardsMap:previous, generationContext:context, headRevisionId:baseRevisionId} = state;
     const proposals = Object.values(context?.badges ?? {});
     const changes = Object.entries(next).flatMap(([cardKey, entry]) => {
       const prior = previous?.[cardKey];
-      const effect = entry.cardDesc?.art?.particleHierarchyJson;
-      const changedEffect = effect && prior?.cardDesc?.art?.particleHierarchyJson !== effect
-        ? [{cardKey, source: "particle effect " + createHash("sha256").update(effect).digest("hex").slice(0, 12), proposal: undefined}] : [];
+      const changedEffects = ([
+        ["particleHierarchyJson", "particle effect"], ["statusVisualJson", "status visual"],
+        ["vfxProgramJson", "effect program"], ["skinOverridesJson", "skin overrides"],
+      ] as const).flatMap(([field, label]) => {
+        const effect = entry.cardDesc?.art?.[field];
+        if (!effect || prior?.cardDesc?.art?.[field] === effect) return [];
+        return [{cardKey, source: label + " " + createHash("sha256").update(effect).digest("hex").slice(0, 12), proposal: undefined}];
+      });
       const spriteChanges: Array<{ cardKey: string; source: string; proposal: ArtVariationBadgeEntry | undefined }> = [];
-      const slots: Array<"sprite" | "cardSprite" | "battlefieldSprite"> = ["sprite", "cardSprite", "battlefieldSprite"];
-      for (const slot of slots) {
+      for (const slot of ["sprite", "cardSprite", "battlefieldSprite", "spriteShadow"] as const) {
         const named = entry.cardDesc?.art?.[slot]?.named;
         const priorNamed = prior?.cardDesc?.art?.[slot]?.named;
         const hashForSlot = slot === "sprite" ? entry.artHash : undefined;
@@ -1164,10 +1198,13 @@ export class SpellsourceToolCore {
         if (named && uploadedFile(named)) throw new Error("Assign the selected artwork using its conversation badge.");
         spriteChanges.push({cardKey, source: proposal?.badge || named || hashForSlot!, proposal});
       }
-      return [...changedEffect, ...spriteChanges];
+      return [...changedEffects, ...spriteChanges];
     });
     if (!changes.length) return;
-    const confirmation = await this.confirmArtwork({operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))});
+    const destinations = this.ctx.authorizeArtwork
+      ? await this.artworkDestinations(state, next, changes.map(c => c.cardKey)) : undefined;
+    const confirmation = await this.confirmArtwork(
+      {operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))}, destinations);
     if (confirmation) {
       if (confirmation.structured && typeof confirmation.structured === "object") {
         confirmation.structured = {
@@ -1284,10 +1321,14 @@ export class SpellsourceToolCore {
       spellClass: input.spellClass,
     };
 
-    const matchingProjectCards = Object.entries(state.cardsMap)
-      .filter(([cardKey, entry]) => matchesCardFilter(cardKey, entry.cardDesc, filter))
+    const matching = Object.entries(state.cardsMap)
+      .filter(([cardKey, entry]) => matchesCardFilter(cardKey, entry.cardDesc, filter));
+    const destinations = await this.artworkDestinations(state, state.cardsMap, matching.map(([key]) => key));
+    const publication = new Map(destinations.map(item => [item.cardKey, item.publication]));
+    const matchingProjectCards = matching
       .map(([cardKey, entry]) => ({
         cardKey,
+        publication: publication.get(cardKey),
         cardDesc: entry.cardDesc,
         hasArt: Boolean(entry.artHash || entry.cardDesc.art?.sprite?.named),
         hasAseprite: Boolean(entry.asepriteBase64 || entry.asepriteUri),
@@ -1510,13 +1551,7 @@ export class SpellsourceToolCore {
 
     const encounter = encounterSpec === undefined ? structuredClone(state.encounterSpec) : encounterSpec;
     assignClassIds(this.ctx.projectId, nextCardsMap, encounter, patches);
-    const confirmation = await this.prepareArtChanges(
-      state.cardsMap,
-      nextCardsMap,
-      state.generationContext,
-      state.headRevisionId,
-      importedArtUrls
-    );
+    const confirmation = await this.prepareArtChanges(state, nextCardsMap, importedArtUrls);
     if (confirmation) return confirmation;
     const result = await this.ctx.gqlClient.commitProjectPatch({
       projectId: this.ctx.projectId,
@@ -1669,7 +1704,7 @@ export class SpellsourceToolCore {
     }
 
     assignClassIds(this.ctx.projectId, workingState.cardsMap, workingState.encounterSpec, appliedPatches);
-    const confirmation = await this.prepareArtChanges(state.cardsMap, workingState.cardsMap, state.generationContext, state.headRevisionId);
+    const confirmation = await this.prepareArtChanges(state, workingState.cardsMap);
     if (confirmation) return confirmation;
     const result = await this.ctx.gqlClient.commitProjectPatch({
       projectId: this.ctx.projectId,
@@ -4514,7 +4549,7 @@ export class SpellsourceToolCore {
       };
     }
 
-    const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext, state.headRevisionId);
+    const confirmation = await this.prepareArtChanges(state, nextMap);
     if (confirmation) {
       const visuals = actorEdit ? undefined : await this.renderSpellVfxVisuals({
         caster, target,

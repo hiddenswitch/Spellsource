@@ -47,4 +47,4 @@ When declarative effects cannot express the rule, follow `author-card-code` to c
 
 ## Art and playback
 
-Follow `spellsource-art` for card art, statuses and animations. Use `run_comfy_workflow` for sprites and `upsert_cards` with `cards[].assignBadgeOrArtHash` for the reviewed selection. Use `build_spell_vfx` for spell and hero power effects or a minion’s `actorEvents`. Preserve existing art and bindings when editing mechanics. Verify the result in the appropriate card frame or battlefield view.
+Follow `spellsource-art` for card art, statuses and animations. For unpublished project cards and tokens, assign finished art by default. Choose the strongest suitable `run_comfy_workflow` sprite and pass its badge to `upsert_cards` with `cards[].assignBadgeOrArtHash`. Attach reviewed spell and hero power effects or a minion’s `actorEvents` using `build_spell_vfx`. Preserve existing art and bindings when editing mechanics. Verify the result in the appropriate card frame or battlefield view.

@@ -2612,9 +2612,9 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as ReturnType<typeof inspectUnityGameState>);
       jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as ReturnType<typeof inspectUnitySessionAuth>);
       const resume = jest.fn(async () => {});
-      const liveSeat = (hash: string, preview = false) => (
+      const liveSeat = (hash: string, preview = false, matchId = "match-1") => (
         <BattlefieldAuthoring
-          matchId="match-1" onResumeMatch={resume}
+          matchId={matchId} onResumeMatch={resume}
           reviewSprites={preview ? [{cardKey:"draft",hash:"c".repeat(64),base64ArtPng:"png"}] : undefined}
           liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION"}}} as CardsMap}
           controller={liveBridge}
@@ -2623,76 +2623,98 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
           accessToken="jwt-live-wrap"
         />
       );
+      jest.useFakeTimers();
+      const advanceSeat = (ms: number) => act(() => {jest.advanceTimersByTime(ms);});
       const liveMount = mountElement(liveSeat("a".repeat(64)));
-      await flushMicrotasks();
-      const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
-      const now = Date.now();
-      const clock = jest.spyOn(Date, "now").mockReturnValue(now + 90000);
       try {
-        Object.defineProperty(document,"hidden",{value:true,configurable:true});
-        document.dispatchEvent(new Event("visibilitychange"));
-        await new Promise(resolve=>setTimeout(resolve,550));
-        expect(liveMount.container.textContent).not.toContain("did not connect");
+        await flushMicrotasks();
+        const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+        const now = Date.now();
+        const clock = jest.spyOn(Date, "now").mockReturnValue(now + 90000);
+        try {
+          Object.defineProperty(document,"hidden",{value:true,configurable:true});
+          document.dispatchEvent(new Event("visibilitychange"));
+          advanceSeat(550);
+          expect(liveMount.container.textContent).not.toContain("did not connect");
+          expect(sent).not.toContain("connect_authoring_match");
+          Object.defineProperty(document,"hidden",{value:false,configurable:true});
+          document.dispatchEvent(new Event("visibilitychange"));
+          expect(window.__spellsourceUnityPerfState?.targetFps).toBe(60);
+        } finally {
+          clock.mockRestore();
+          if (originalHidden) Object.defineProperty(document,"hidden",originalHidden);
+          else Reflect.deleteProperty(document,"hidden");
+        }
+        advanceSeat(550);
+        expect(sent).toContain("configure_session");
         expect(sent).not.toContain("connect_authoring_match");
-        Object.defineProperty(document,"hidden",{value:false,configurable:true});
-        document.dispatchEvent(new Event("visibilitychange"));
-        expect(window.__spellsourceUnityPerfState?.targetFps).toBe(60);
+        state.authenticated = true;
+        state.isClientReady = true;
+        Object.assign(state, {sessionPhase:"Live", totalEntityCount:12});
+        advanceSeat(1200);
+        expect(commands.find(c => c.action === "connect_authoring_match")?.sessionId).toBe("match-1");
+        const update = (hash: string) => ({action:"update_match_art", sessionId:"match-1",
+          cards:[{cardId:"unit",spriteNamed:"/art/"+hash.repeat(64)+".png",
+            particleHierarchyJson:null, statusVisualJson:null, vfxProgramJson:null}]});
+        expect(commands.filter(c => c.action === "update_match_art")).toEqual([update("a")]);
+        act(() => liveMount.render(liveSeat("b".repeat(64))));
+        expect(commands.at(-1)).toEqual(update("b"));
+        expect(sent).not.toContain("upsert_draft_cards");
+        act(() => liveMount.render(liveSeat("b".repeat(64), true)));
+        expect(commands.slice(-2)).toEqual([{action:"upsert_draft_cards",cards:[{cardId:"c".repeat(64),base64ArtPng:"png"}]},update("c")]);
+        act(() => liveMount.render(liveSeat("b".repeat(64))));
+        expect(commands.at(-1)).toEqual(update("b"));
+        expect(sent.filter(action => action === "connect_authoring_match")).toHaveLength(1);
+
+        // Switching a running player can miss both session events. A polled
+        // live board must clear the switching and reconnect overlays together.
+        act(() => liveMount.render(liveSeat("b".repeat(64), false, "match-2")));
+        expect(liveMount.container.querySelector('[data-testid="switching-match"]')).toBeTruthy();
+        Object.assign(state, {sessionPhase:"Synchronizing", totalEntityCount:0});
+        advanceSeat(570);
+        expect(commands.filter(c => c.action === "connect_authoring_match").at(-1)?.sessionId).toBe("match-2");
+        expect(liveMount.container.querySelector('[data-testid="switching-match"]')).toBeTruthy();
+        act(() => {
+          window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"reconnecting"}}));
+        });
+        Object.assign(state, {sessionPhase:"Live", totalEntityCount:7});
+        advanceSeat(570);
+        expect(liveMount.container.querySelector('[data-testid="switching-match"]')).toBeNull();
+        expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeNull();
+        act(() => {
+          window.onUnityWebComponentBridgeEvent?.({event: "ready", fps: 60});
+          window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"reconnecting"}}));
+        });
+        const retry = liveMount.container.querySelector<HTMLButtonElement>("button");
+        expect(retry?.textContent).toBe("Reconnect to match");
+        act(() => { retry!.click(); retry!.click(); });
+        expect(resume).toHaveBeenCalledTimes(1);
+        expect(retry!.disabled).toBe(true);
+        act(() => window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"synchronizing"}})) && undefined);
+        expect(retry!.disabled).toBe(true);
+        act(() => window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"live"}})) && undefined);
+        expect(liveMount.container.textContent).not.toContain("Reconnecting");
+        // Replies share a player. Simulate both an in-flight retry and a late
+        // disconnect from its former seat while a recorded action is on screen.
+        const disconnect = () => act(() => {
+          window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"reconnecting"}}));
+        });
+        disconnect();
+        expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeTruthy();
+        act(() => liveMount.render(<BattlefieldAuthoring
+          controller={liveBridge} live={false} recordedCast={{sourceId:20,targetId:30}}
+          serverGameMessage={{localPlayerId:0,gameState:{turnNumber:2,entities:[]}}}
+        />));
+        disconnect();
+        expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeNull();
+        act(() => liveMount.render(liveSeat("b".repeat(64))));
+        expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeNull();
+        disconnect();
+        expect(liveMount.container.textContent).toContain("Reconnect to match");
       } finally {
-        clock.mockRestore();
-        if (originalHidden) Object.defineProperty(document,"hidden",originalHidden);
-        else Reflect.deleteProperty(document,"hidden");
+        liveMount.unmount();
+        jest.useRealTimers();
       }
-      await new Promise(resolve => setTimeout(resolve, 550));
-      expect(sent).toContain("configure_session");
-      expect(sent).not.toContain("connect_authoring_match");
-      state.authenticated = true;
-      state.isClientReady = true;
-      Object.assign(state, {sessionPhase:"Live", totalEntityCount:12});
-      await new Promise(resolve => setTimeout(resolve, 1200));
-      expect(commands.find(c => c.action === "connect_authoring_match")?.sessionId).toBe("match-1");
-      const update = (hash: string) => ({action:"update_match_art", sessionId:"match-1",
-        cards:[{cardId:"unit",spriteNamed:"/art/"+hash.repeat(64)+".png",
-          particleHierarchyJson:null, statusVisualJson:null, vfxProgramJson:null}]});
-      expect(commands.filter(c => c.action === "update_match_art")).toEqual([update("a")]);
-      act(() => liveMount.render(liveSeat("b".repeat(64))));
-      expect(commands.at(-1)).toEqual(update("b"));
-      expect(sent).not.toContain("upsert_draft_cards");
-      act(() => liveMount.render(liveSeat("b".repeat(64), true)));
-      expect(commands.slice(-2)).toEqual([{action:"upsert_draft_cards",cards:[{cardId:"c".repeat(64),base64ArtPng:"png"}]},update("c")]);
-      act(() => liveMount.render(liveSeat("b".repeat(64))));
-      expect(commands.at(-1)).toEqual(update("b"));
-      expect(sent.filter(action => action === "connect_authoring_match")).toHaveLength(1);
-      act(() => {
-        window.onUnityWebComponentBridgeEvent?.({event: "ready", fps: 60});
-        window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"reconnecting"}}));
-      });
-      const retry = liveMount.container.querySelector<HTMLButtonElement>("button");
-      expect(retry?.textContent).toBe("Reconnect to match");
-      act(() => { retry!.click(); retry!.click(); });
-      expect(resume).toHaveBeenCalledTimes(1);
-      expect(retry!.disabled).toBe(true);
-      act(() => window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"synchronizing"}})) && undefined);
-      expect(retry!.disabled).toBe(true);
-      act(() => window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"live"}})) && undefined);
-      expect(liveMount.container.textContent).not.toContain("Reconnecting");
-      // Replies share a player. Simulate both an in-flight retry and a late
-      // disconnect from its former seat while a recorded action is on screen.
-      const disconnect = () => act(() => {
-        window.dispatchEvent(new CustomEvent("spellsource-session", {detail:{phase:"reconnecting"}}));
-      });
-      disconnect();
-      expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeTruthy();
-      act(() => liveMount.render(<BattlefieldAuthoring
-        controller={liveBridge} live={false} recordedCast={{sourceId:20,targetId:30}}
-        serverGameMessage={{localPlayerId:0,gameState:{turnNumber:2,entities:[]}}}
-      />));
-      disconnect();
-      expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeNull();
-      act(() => liveMount.render(liveSeat("b".repeat(64))));
-      expect(liveMount.container.querySelector('[data-testid="game-recovery"]')).toBeNull();
-      disconnect();
-      expect(liveMount.container.textContent).toContain("Reconnect to match");
-      liveMount.unmount();
       global.fetch = previousFetch;
       window.createUnityInstance = undefined;
 

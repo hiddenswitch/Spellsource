@@ -39,6 +39,6 @@ Compare costs against the cards you found. Use [stat and complexity guidance](re
 Use `execute_sandbox_check` with a focused `groovyOrJavaTest` to exercise the power and at least one follow-up in the engine. Assert the intended result and the opponent’s counterplay or a boundary case. Run the smoke games. Check test results as well as compilation. Fix errors with `upsert_cards` or `patch_project_state` and retest.
 
 ## Present the first version
-Use `spellsource-art` to keep hero, token, card sprites and casts coherent. Show private artwork proposals for approval. Use `live-playtest-and-rebalance` to stage a requested board or playable test, with both sides and opening hands chosen to expose the decision. Use the recorded Unity player to demonstrate a specific action.
+Use `spellsource-art` to keep hero, token, card sprites and casts coherent. For unpublished project cards in the class or sample scene, assign the strongest suitable sprites and attach reviewed effects by default. Verify the revision before staging the turn. Respect narrower briefs and leave published art unchanged unless explicitly authorized. Use `live-playtest-and-rebalance` to stage a requested board or playable test, with both sides and opening hands chosen to expose the decision. Use the recorded Unity player to demonstrate a specific action.
 
 Explain how a short turn works, how an existing card changes the choice and which pieces were verified. Leave publishing, expansion and starter decks for explicit requests.

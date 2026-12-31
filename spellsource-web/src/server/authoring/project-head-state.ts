@@ -9,6 +9,7 @@ import type { AuthoringGraphQLDataClient } from "./graphql-data-client";
 
 export interface LoadedProjectHeadState {
   headRevisionId: string;
+  ownerSub: string;
   cardsMap: CardsMap;
   encounterSpec: RogueEncounterSpec | null;
   testsMap: TestsMap;
@@ -41,6 +42,7 @@ export function createProjectHeadStateLoader(options: {
       }
       return {
         headRevisionId: latest.headRevisionId,
+        ownerSub: latest.ownerSub,
         cardsMap: latest.headRevision?.cardsMap ?? {},
         encounterSpec: latest.headRevision?.encounterSpec ?? null,
         testsMap: latest.headRevision?.testsMap ?? {},

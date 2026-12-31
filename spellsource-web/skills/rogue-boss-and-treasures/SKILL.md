@@ -30,6 +30,6 @@ Supply `bossDeckCardIds` with one verified ID per copy. Use a full 30-card list 
 
 ## Verify and play
 
-Run `execute_sandbox_check` with a focused `runGym` test and smoke games. Check the boss’s opening stats, power targets and treasure behavior. Follow `spellsource-art` for the requested sprites and `build_spell_vfx` effects.
+Run `execute_sandbox_check` with a focused `runGym` test and smoke games. Check the boss’s opening stats, power targets and treasure behavior. Follow `spellsource-art` to assign finished sprites and attach reviewed `build_spell_vfx` effects to the unpublished project cards you create for the encounter.
 
 When the designer wants a playable encounter, use `manage_game_session` with `operation: "start_match"` and `mode: "ROGUE_ENCOUNTER"`. Omit `scenario` so the saved encounter loads. Play starts when the designer presses the button. After launch use `inspect_state` to check the actual boss, legal actions and passives. Use `submit_rogue_treasure` with `cardKey` only for an explicit submission for review. It does not select an in-game reward.

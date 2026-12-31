@@ -24,7 +24,7 @@ Treat these as diagnostics. A small package may be intentionally asymmetric. Che
 
 ## Fill only the gaps in scope
 
-Use slot codes such as `C-M1` or `R-S1` to track class, rarity, mana and purpose. Give every addition a distinct play pattern. Use short names without epithets for new characters. For a requested cycle, compare costs, rarity and strength across classes while keeping their play styles distinct. Save coherent, reviewable groups with `upsert_cards` (`summary` and `cards`) and reuse shared `MISC_CONTENT` tooltips from `custom-mechanic-and-card`.
+Use slot codes such as `C-M1` or `R-S1` to track class, rarity, mana and purpose. Give every addition a distinct play pattern. Use short names without epithets for new characters. For a requested cycle, compare costs, rarity and strength across classes while keeping their play styles distinct. Save coherent, reviewable groups with `upsert_cards` (`summary` and `cards`) and reuse shared `MISC_CONTENT` tooltips from `custom-mechanic-and-card`. For new unpublished project cards, follow `spellsource-art` to assign finished sprites and attach reviewed effects. Keep balance-only changes scoped to the rules.
 
 ## Apply scoped changes
 

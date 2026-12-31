@@ -9,7 +9,7 @@ description: >-
 
 # Live Playtest, Board Steering & 3-Tier Snapshot Rebalancing
 
-For a screenshot or sample position, first create or reuse the actual cards, sprites and effects. Stage the hand, board and resources in a focused opening scenario. Leave the turn ready for the designer. For an animated demonstration of an action use the recorded Unity player in `spellsource-art` with `battlefieldStudy`.
+For a screenshot or sample position, reuse existing cards and create only what the scene needs. Follow `spellsource-art` to assign sprites and attach reviewed effects to new unpublished project cards before staging the hand, board and resources. A preview of existing play leaves the cards unchanged. Leave the turn ready for the designer. For an animated demonstration of an action use the recorded Unity player in `spellsource-art` with `battlefieldStudy`.
 
 ## Choose how to start
 

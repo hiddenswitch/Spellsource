@@ -106,7 +106,7 @@ Choose a drawing for each recipient using both `width_px` and `height_px`. Inspe
 
 For a project or catalogue turn, call `build_spell_vfx` with `previewOnly: true` and [a battlefieldStudy](preview-inputs.md). A normal attack needs only the position and attacking card key. A spell or hero power also needs the checked `hierarchyPath` and `hierarchySha256`. Chat embeds the Unity player. Keep sandbox review files private.
 
-For a project spell, a preview without `battlefieldStudy` shows the close-up animation and filmstrip. After [approval and attachment](luau-playbook.md#validate-render-then-decide), the revision holds the playable `art.particleHierarchyJson` with inline textures and scripts. Never assign a preview image as spell art.
+For a project spell, a preview without `battlefieldStudy` shows the close-up animation and filmstrip. After [attaching the reviewed effect](luau-playbook.md#validate-render-then-decide), the revision holds the playable `art.particleHierarchyJson` with inline textures and scripts. Never assign a preview image as spell art.
 
 For standalone comparison tabs, give each copy a distinct filename such as `Chaos-bolts.webp`. Only use letters, numbers, periods, underscores and hyphens. A space or `%20` can cause a missing tab.
 

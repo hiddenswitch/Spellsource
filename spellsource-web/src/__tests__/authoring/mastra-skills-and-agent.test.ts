@@ -44,6 +44,35 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     resetSpellsourceMastraForTests();
   });
 
+  it("treats finished draft art as part of authoring while protecting previews and published cards", () => {
+    const catalog = listSpellsourceSkillsCatalog();
+    const guide = (name: string) => catalog.find(skill => skill.name === name)!.instructions;
+    for (const instructions of [AUTHORING_SYSTEM_PROMPT, guide("spellsource-art")]) {
+      expect(instructions).toMatch(/unpublished project cards, assign .*attach reviewed VFX by default/i);
+      expect(instructions).toMatch(/preview-only, rules-only and no-assignment/i);
+      expect(instructions).toMatch(/designer wants to choose/i);
+      expect(instructions).toContain("matchingProjectCards[].publication");
+      expect(instructions).toMatch(/treat .?unknown.? as published/i);
+      expect(instructions).toMatch(/\bpublished cards require an explicit assignment request or approval/i);
+      expect(instructions).toMatch(/standalone .*explicit request/i);
+      expect(instructions).toContain("assignBadgeOrArtHash");
+      expect(instructions).toMatch(/previewOnly:\s*false/);
+    }
+
+    for (const name of ["custom-mechanic-and-card", "new-hero-class", "live-playtest-and-rebalance",
+      "rogue-boss-and-treasures", "set-skeleton-and-bulk-balance"]) {
+      expect(guide(name)).toContain("spellsource-art");
+      expect(guide(name)).toMatch(/unpublished project cards/i);
+    }
+    for (const skill of catalog) {
+      const docs = [skill.instructions, ...skill.references.filter(file => file.endsWith(".md"))
+        .map(file => readSpellsourceSkillFile(skill.name, "references/" + file)!.content)];
+      for (const doc of docs) {
+        expect(doc).not.toMatch(/private artwork proposals for approval|follow the artwork (?:approval|confirmation)|normal art approval/i);
+      }
+    }
+  });
+
   it("discovers all authoring SKILL.md bundles and executes skill, skill_read, and skill_search tools via Mastra Workspace", async () => {
     const catalog = listSpellsourceSkillsCatalog();
     expect(catalog.map((s) => s.name)).toEqual([...SPELLSOURCE_SKILL_NAMES]);

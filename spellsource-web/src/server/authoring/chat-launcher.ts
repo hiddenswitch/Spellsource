@@ -219,7 +219,7 @@ export async function launchAuthoringChatTurn(
     const tools = createAuthoringAgentTools({
       assistantMessageId,
       isCrossUserSteered: () => taintedByCollaboratorSteer,
-      authorizeArtwork: (change) => authorizeArtwork(change),
+      authorizeArtwork: (change, destinations) => authorizeArtwork(change, destinations),
       accessToken,
       dimetricView: params.dimetricView === true,
       attachedImageReference: attachments.attachedImageReference,

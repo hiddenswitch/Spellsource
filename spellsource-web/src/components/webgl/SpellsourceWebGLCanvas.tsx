@@ -1446,16 +1446,18 @@ export const BattlefieldAuthoring = forwardRef<
     let lastLogin = 0;
     let lastConnect = 0;
     let synchronized = false;
+    const confirmLiveSeat = () => {
+      setDisplayedMatch(matchId);
+      setReadySeat(matchId);
+      setConnectionError("");
+      window.clearInterval(timer);
+      window.removeEventListener("spellsource-session", watchSeat);
+    };
     const watchSeat = (event: Event) => {
       const detail = (event as CustomEvent<{canvas?: HTMLCanvasElement; phase?: string}>).detail;
       if (!lastConnect || detail?.canvas !== playerCanvas.current) return;
       if (detail.phase === "synchronizing") synchronized = true;
-      if (synchronized && detail.phase === "live") {
-        setDisplayedMatch(matchId);
-        setReadySeat(matchId);
-        setConnectionError("");
-        window.clearInterval(timer);
-      }
+      if (synchronized && detail.phase === "live") confirmLiveSeat();
     };
     window.addEventListener("spellsource-session", watchSeat);
     let deadline = Date.now() + 60_000;
@@ -1496,8 +1498,12 @@ export const BattlefieldAuthoring = forwardRef<
         return;
       }
       if (lastConnect && state.sessionPhase === "Live" && state.totalEntityCount > 0) {
-        setReadySeat(matchId);
-        window.clearInterval(timer);
+        // The canvas can switch replies between Unity's synchronizing and live
+        // events. A live snapshot also acknowledges the seat and ends recovery.
+        confirmLiveSeat();
+        if (playerCanvas.current) window.dispatchEvent(new CustomEvent("spellsource-session", {
+          detail: {canvas: playerCanvas.current, phase: "live"}
+        }));
       } else if (Date.now() - lastConnect >= 12000) {
         // A cached, matching Unity login bypasses the authentication branch above.
         if (!lastLogin && !lastConnect) {

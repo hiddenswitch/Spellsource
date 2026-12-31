@@ -2981,6 +2981,48 @@ ${PLAYABLE_MATCH_FIELDS}
 
   // ─── Collection, Published Cards, Constructed Decks, Matchmaking & Invites ──
 
+  /** Exact, current publication identities. The collection listing is paginated,
+   * scoped to the viewer and may fall back to an empty offline listing. None
+   * of those are suitable evidence that a shared project's cards are drafts. */
+  async publishedProjectCardKeys(params: {
+    projectId: string;
+    ownerSub: string;
+    headRevisionId: string;
+    targets: {cardKey: string; ids: string[]}[];
+  }): Promise<Set<string>> {
+    const {projectId, ownerSub, headRevisionId, targets} = params;
+    if (!ownerSub || !projectId || !headRevisionId || targets.some(t => !t.cardKey)) {
+      throw new Error("Missing project identity for artwork review.");
+    }
+    // publish_authoring_revision writes owner_project_key for the card and
+    // every dependency. Also check explicit IDs on imported and legacy cards.
+    const entries = targets.map(({cardKey, ids}) => ({
+      cardKey, ids:[ownerSub + "_" + projectId + "_" + cardKey, cardKey, ...ids],
+    }));
+    const ids = [...new Set(entries.flatMap(item => item.ids))];
+    if (!ids.length) return new Set();
+    const data = await this.executeGraphQL<{
+      authoringProjectById?: {id:string; ownerSub:string; headRevisionId:string; isArchived:boolean} | null;
+      allPublishedCards?: {totalCount:number; nodes:Array<{id:string}>} | null;
+    }>(`query ArtworkPublicationState($project: UUID!, $ids: [String!]!, $limit: Int!) {
+      authoringProjectById(id:$project) { id ownerSub headRevisionId isArchived }
+      allPublishedCards(first:$limit, filter:{id:{in:$ids}}) { totalCount nodes { id } }
+    }`, {project:projectId, ids, limit:ids.length});
+    const project = data.authoringProjectById;
+    const rows = data.allPublishedCards;
+    if (project?.id !== projectId || project.ownerSub !== ownerSub ||
+        project.headRevisionId !== headRevisionId || project.isArchived !== false ||
+        !Array.isArray(rows?.nodes) || rows.totalCount !== rows.nodes.length) {
+      throw new Error("Cannot verify publication status for this revision.");
+    }
+    const published = new Set(rows.nodes.map(row => row.id));
+    const expected = new Set(ids);
+    if (published.size !== rows.totalCount || [...published].some(id => !expected.has(id))) {
+      throw new Error("Unexpected publication lookup result.");
+    }
+    return new Set(entries.filter(item => item.ids.some(id => published.has(id))).map(item => item.cardKey));
+  }
+
   async listSavedContent(): Promise<{
     projects: AuthoringProject[];
     editableCards: SavedCardRecord[];
