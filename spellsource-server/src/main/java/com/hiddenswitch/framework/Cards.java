@@ -24,7 +24,13 @@ public class Cards {
 					throw new UnsupportedOperationException();
 				}
 
-				var userId = grpcServerRequest.routingContext().user().subject();
+				var userId = request.getUserId().trim();
+				if (userId.isEmpty()) {
+					userId = grpcServerRequest.routingContext().user().subject();
+				} else if (userId.length() > 64 || !userId.matches("^[A-Za-z0-9_-]+$")) {
+					response.tryFail(new IllegalArgumentException("Invalid userId"));
+					return;
+				}
 				request = Hiddenswitch.GetCardsRequest.newBuilder(request).setUserId(userId).build();
 
 				try {
