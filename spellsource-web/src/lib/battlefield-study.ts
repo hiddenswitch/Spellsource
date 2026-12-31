@@ -5,6 +5,7 @@ export interface StudyCard {
   manaCost: number;
   cardType: string;
   sprite?: string;
+  particleHierarchyJson?: string;
   heroPower?: string;
   attack?: number;
   hp?: number;
@@ -21,6 +22,8 @@ export interface BattlefieldStudy {
   version: 1;
   turn: number;
   source: StudyCard;
+  /** Applied only when this printing actually enters play during the recording. */
+  summonedActor?: {cardId: string; particleHierarchyJson: string; sprite?: string};
   players: Array<{
     hero: StudyCard;
     power?: StudyCard;
@@ -91,7 +94,10 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
     manaCost: card.manaCost, baseManaCost: card.manaCost,
     ...(card.attack != null ? {attack: card.attack, baseAttack: card.attack} : {}),
     ...(card.hp != null ? {hp: card.hp, maxHp: card.hp, baseHp: card.hp} : {}),
-    art: card.sprite ? {sprite: {named: card.sprite}} : undefined,
+    art: card.sprite || card.particleHierarchyJson ? {
+      ...(card.sprite && {sprite: {named: card.sprite}}),
+      ...(card.particleHierarchyJson && {particleHierarchyJson: card.particleHierarchyJson}),
+    } : undefined,
   });
   const reversed = study.viewAs === "opponent";
   message.localPlayerId = reversed ? 1 : 0;

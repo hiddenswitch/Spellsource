@@ -3,7 +3,7 @@ name: spellsource-art
 description: >-
   Unified guide for Spellsource card pixel art, ComfyUI sprite & concept workflows, Besprited pixel
   editing, scripted Luau spell and status VFX with 12 FPS cels and 60 FPS motion, and card art slots. Activate ONCE per thread whenever generating,
-  editing, critiquing, or assigning card art, concept studies, spell VFX, or recorded battlefield action previews.
+  editing, critiquing, or assigning card art, concept studies, spell VFX, minion event animations, or recorded battlefield action previews.
 ---
 
 # Spellsource Art, ComfyUI, Besprited & Spell VFX
@@ -11,6 +11,7 @@ description: >-
 Combine **ComfyUI** (`run_comfy_workflow` / `inspect_comfy`) for fast sprite & concept generation with **Besprited** (`edit_aseprite_asset`) for surgical `1×1` pixel cleanup and animation cels, and **`build_spell_vfx`** for Unity Shuriken spell/status VFX with 12 FPS cels and 60 FPS motion.
 
 ## Reference Files (Read On Demand)
+- [Minion events](references/actor-events.md) covers custom attack, hit, heal, death, summon, afterAttack and trigger animations. Use the editable `moon-cut` starter and attach a validated event to the actor. For an ordinary combat demonstration, go directly to the [Unity turn](references/preview-inputs.md).
 - [references/caption-guide.md](references/caption-guide.md) — Canonical Krea 2 sprite caption grammar (`544×544` default, trained buckets, `t2i` vs `ref+t2i`, real eval examples).
 - [references/comfyui-recipes.md](references/comfyui-recipes.md) — Starter presets (`krea2-pixel`, `krea2-pixel-ref`, `flux3-pixel`, `ideogram-4.6`, `ideogram-4.6-edit`, `ideogram-4`, `moss_image-s16-c1024`, `fibo2-s16-c1024`), LoRA/checkpoint overrides, and custom graph rules.
 - [references/ideogram-4-prompting.md](references/ideogram-4-prompting.md) — Required minified JSON caption schema when using `ideogram-4.6` (T2I), `ideogram-4.6-edit` (Edit), or `ideogram-4` (write the JSON directly; no ComfyUI magic-prompt LLM node).

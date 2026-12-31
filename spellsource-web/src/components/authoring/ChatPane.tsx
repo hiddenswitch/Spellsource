@@ -4,6 +4,8 @@ import {ArtworkApproval} from "./ArtworkApproval";
 import {BespritedWorkspaceProvider} from "./BespritedArtwork";
 import {isFollowUp, type FollowUp} from "../../lib/authoring-follow-up";
 import {AttachCastFrame,CritiqueCast} from "./EffectReview";
+import {IoPlayCircleOutline} from "@react-icons/all-files/io5/IoPlayCircleOutline";
+import {combatScenario, isBattlefieldStudy} from "../../lib/battlefield-study";
 import {MatchPlayerProvider} from "./MatchReply";
 import navigation from "./AuthoringNavigation.module.css";
 import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
@@ -36,6 +38,7 @@ import {
   useAui,
   useAuiState,
   type PendingAttachment,
+  type ThreadMessage,
 } from "@assistant-ui/react";
 import { useApolloClient, useMutation, useQuery, useSubscription } from "@apollo/client/react";
 import {
@@ -56,7 +59,7 @@ import { useAISDKChat, useChatRuntime } from "@assistant-ui/react-ai-sdk";
 import type { UIMessage } from "ai";
 import {messageArtifacts} from "../../lib/authoring-artifacts";
 import {artifactReferenceMediaType, isArtifactReference, referenceAttachment} from "../../lib/authoring-artifact-reference";
-import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, uploadedFile, uploadUrl } from "../../lib/authoring-uploads";
+import { uploadChatFile, acceptedUploads, chatFileType, uploadMediaTypes, uploadedFile, uploadUrl, rewriteSandboxArtifactUrl, uploadApi } from "../../lib/authoring-uploads";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import { toolActivity } from "../../lib/authoring-activity";
 import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
@@ -1131,7 +1134,106 @@ function AutoScrollOnUserTurn({ scrollOnMount = false }: { scrollOnMount?: boole
   return null;
 }
 
-const AssistantMessageContent = React.memo(function AssistantMessageContent() {
+// Archive only whole lines of local preview links. A download must round-trip
+// through the authenticated artifact route, even in a restored conversation.
+function replayFiles(line: string) {
+  const links = /!?\[[^[\]\n]*\]\(([^()\s]+)\)/g;
+  if (!line.includes("](") || !/^[\s·•|,*–—-]*$/.test(line.replace(links, ""))) return;
+  const files = new Map<string, string>();
+  for (const [, url] of line.matchAll(links)) {
+    const src = rewriteSandboxArtifactUrl(url);
+    if (!src?.startsWith(uploadApi + "?artifact=")) return;
+    const file = new URLSearchParams(src.slice(src.indexOf("?") + 1)).get("artifact");
+    if (!file || !/\.(?:html?|webp|gif)$/i.test(file) ||
+        rewriteSandboxArtifactUrl("/workspace/artifacts/" + file) !== src) return;
+    files.set(src, file.split("/").pop()!);
+  }
+  return files;
+}
+
+function standaloneReplay(parts: {key: string; text: string}[]) {
+  if (!parts.some(p => /\.html?\)/i.test(p.text)) || parts.some(p => /```|~~~/.test(p.text))) return;
+  const files = new Map<string, string>();
+  let first = "", intro = "";
+  const remaining = parts.map(({key, text}) => {
+    const lines: string[] = [];
+    for (const line of text.split("\n")) {
+      const row = replayFiles(line);
+      if (!row?.size) {
+        lines.push(line);
+        continue;
+      }
+      if (!first) {
+        first = key;
+        intro = lines.splice(0).join("\n");
+      }
+      row.forEach((name, src) => files.set(src, name));
+    }
+    return {key, text: lines.join("\n")};
+  });
+  const names = [...files.values()];
+  if (files.size === 2 && names.some(name => /\.html?$/i.test(name)) && names.some(name => /\.(webp|gif)$/i.test(name))) {
+    return {first, files, intro, remaining};
+  }
+}
+
+function correctedAttack(messages: readonly ThreadMessage[], id: string) {
+  const index = messages.findIndex(message => message.id === id);
+  const original = messages[index - 1], correction = messages[index + 1], reply = messages[index + 2];
+  if (original?.role !== "user" || correction?.role !== "user" || reply?.role !== "assistant" ||
+      reply.status?.type === "running" || reply.status?.type === "incomplete") return;
+  const prose = (message: ThreadMessage) => message.content.map(part => part.type === "text" ? part.text : "").join(" ");
+  const request = prose(correction);
+  if (!/\bunity\b/i.test(request) || !/\b(same|that|this) attack\b/i.test(request) ||
+      /\b(?:do not|don['’]t|without|no)\b[^.!?\n]*\bunity\b/i.test(request)) return;
+
+  // Use the same draft grouping and structured result as the actual player.
+  const previews = groupAssistantRenderBlocks(reply.content).flatMap(block => {
+    if (block.type !== "part" || block.part.type !== "tool-call" ||
+        block.part.toolName !== "build_spell_vfx" || block.part.isError) return [];
+    const result = block.part.result as Record<string, unknown> | undefined;
+    const data = (result?.structured ?? result) as Record<string, unknown> | undefined;
+    if (!data || data.error || result?.error || !block.part.toolCallId) return [];
+    return [{id: block.part.toolCallId, study: data.battlefieldStudy}];
+  });
+  if (previews.length !== 1) return;
+  const {study, id: call} = previews[0];
+  if (!isBattlefieldStudy(study) || study.action !== "attack") return;
+  try {
+    const {attackerIndex, target} = combatScenario(study);
+    const attacker = study.players[0].units[attackerIndex];
+    const defender = target.index < 0 ? study.players[1].hero : study.players[1].units[target.index];
+    if (!attacker.name || !defender.name || attacker.cardId !== study.source.cardId) return;
+    const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const prompt = " " + words(prose(original)) + " ";
+    const source = words(attacker.name), opponent = words(defender.name);
+    for (const verb of ["attack", "attacks", "attacking", "against", "vs", "versus"]) {
+      if (["", "a ", "an ", "the "].some(article => prompt.includes(` ${source} ${verb} ${article}${opponent} `))) return call;
+    }
+  } catch {
+    // An older incomplete position cannot safely identify both combatants.
+  }
+}
+
+function ReplayLink({call, files}: {call: string; files: Map<string, string>}) {
+  function open() {
+    const target = document.querySelector<HTMLElement>(`[data-tool-call-id="${CSS.escape(call)}"]`);
+    target?.scrollIntoView({block: "center"});
+    target?.querySelector<HTMLElement>("button:enabled, input:enabled")?.focus({preventScroll: true});
+  }
+  return <div className={studio.artworkApprovalActions}>
+    <div className={studio.matchReply} data-ready>
+      <button type="button" className={studio.startMatch} onClick={open}>
+        <IoPlayCircleOutline size={17} aria-hidden /> Open Unity preview
+      </button>
+    </div>
+    <details className="conversation-markdown"><summary>Original preview files</summary>
+      {Array.from(files, ([src, name]) => <div key={src}><a download={name} href={src}>{name}</a></div>)}
+    </details>
+  </div>;
+}
+
+export const AssistantMessageContent = React.memo(function AssistantMessageContent() {
   const content = useAuiState(state => state.message.content);
   const blocks = useMemo(
     () =>
@@ -1144,6 +1246,8 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent() {
   const presentation = useMemo(() => blocks.flatMap(block =>
     block.type === "part" && block.part.type === "text" ? [{key: block.key, text: block.part.text}] : []
   ), [blocks]);
+  const legacy = useMemo(() => standaloneReplay(presentation), [presentation]);
+  const call = useAuiState(({thread, message}) => legacy && correctedAttack(thread.messages, message.id));
   return (
     <>
       {blocks.map((block) => {
@@ -1171,8 +1275,17 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent() {
               return <CompactionProgressView key={block.key} progress={part.data} />;
             }
             return null;
-          case "text":
-            return <AssistantText key={block.key} text={part.text} parts={presentation} partKey={block.key} />;
+          case "text": {
+            if (!legacy || !call) return <AssistantText key={block.key} text={part.text} parts={presentation} partKey={block.key} />;
+            const text = legacy.remaining.find(row => row.key === block.key)?.text;
+            return <React.Fragment key={block.key}>
+              {block.key === legacy.first && <>
+                {legacy.intro.trim() && <ConversationMarkdown text={legacy.intro} />}
+                <ReplayLink call={call} files={legacy.files} />
+              </>}
+              {text?.trim() && <AssistantText text={text} parts={legacy.remaining} partKey={block.key} />}
+            </React.Fragment>;
+          }
           case "tool-call": {
             const toolStatus = part.isError
               ? ({ type: "incomplete", reason: "error" } as const)

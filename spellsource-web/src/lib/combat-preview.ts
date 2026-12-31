@@ -6,7 +6,7 @@ type Fixture = typeof import("./approved-actor-cast-battlefield.json");
 // Protobuf JSON omits scalar defaults, including the first player and slot.
 const int = z.int32();
 const sprite = z.looseObject({named: z.string().optional()});
-const art = z.looseObject({sprite: sprite.optional(), battlefieldSprite: sprite.optional(), cardSprite: sprite.optional()});
+const art = z.looseObject({particleHierarchyJson: z.string().optional(), sprite: sprite.optional(), battlefieldSprite: sprite.optional(), cardSprite: sprite.optional()});
 const entity = z.looseObject({
   id: int.default(0), owner: int.default(0), entityType: z.string().default("ANY"),
   cardId: z.string().optional(), host: int.optional(), art: art.optional(),
@@ -41,9 +41,14 @@ const tape = z.object({initial: frame, frames: z.array(frame).nonempty()});
 // unavailable on the web host. Retain the study's local name for the same
 // printing while keeping the engine's animation, pivot and status metadata.
 function projectedArt(staged: Entity["art"], resolved: Entity["art"]) {
+  // The preview may supply only a binding map. Keep the server's art,
+  // including the character sprite, through every frame of this printing.
+  const base = staged && resolved ? {...staged, ...resolved,
+    ...(staged.particleHierarchyJson && {particleHierarchyJson: staged.particleHierarchyJson}),
+  } : resolved ?? staged;
   const named = staged?.sprite?.named;
-  if (!named || /^(?:\/|https?:|data:)/i.test(named)) return resolved ?? staged;
-  const result = {...resolved, sprite: {...resolved?.sprite, named}};
+  if (!named || /^(?:\/|https?:|data:)/i.test(named)) return base;
+  const result = {...base, sprite: {...base?.sprite, named}};
   for (const key of ["battlefieldSprite", "cardSprite"] as const) {
     if (resolved?.[key]?.named?.startsWith("/art/")) result[key] = {...resolved[key], named};
   }
@@ -71,6 +76,12 @@ export function stageResolvedCombat(message: Fixture, study: BattlefieldStudy, r
   }
 
   const staged: Entity[] = message.gameState.entities;
+  const actorPrograms = new Map(staged.filter(e => e.entityType === "MINION" && e.cardId && e.art?.particleHierarchyJson)
+    .map(e => [e.cardId!, e.art!]));
+  if (study.summonedActor) {
+    const {cardId, sprite, particleHierarchyJson} = study.summonedActor;
+    actorPrograms.set(cardId, {particleHierarchyJson, ...(sprite && {sprite:{named:sprite}})});
+  }
   const slots = new Map(staged.filter(e => !inventory(e)).map(e => [slot(e), e]));
   const mapped = new Map<number, Entity>();
   const ids = new Map<number, number>();
@@ -148,7 +159,12 @@ export function stageResolvedCombat(message: Fixture, study: BattlefieldStudy, r
         description: e.description ?? original.description, art: projectedArt(original.art, e.art)}),
       ...(e.host !== undefined && {host: mapId(e.host)}),
     };
-    if (e.cardId && location?.zone === "BATTLEFIELD") mapped.set(e.id, result);
+    if (e.cardId && location?.zone === "BATTLEFIELD") {
+      // Tokens created by the actual trigger can enter an occupied slot with a new ID.
+      const binding = actorPrograms.get(e.cardId);
+      if (!same && binding && e.entityType === "MINION") result.art = projectedArt(binding, result.art);
+      mapped.set(e.id, result);
+    }
     return result;
   }
   function projectEvent(entry: z.infer<typeof event>) {

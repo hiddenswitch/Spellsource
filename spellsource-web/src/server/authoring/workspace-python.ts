@@ -9,7 +9,7 @@ const catalogueStudies = [
   "chaos-bolts", "8th-heaven-formation", "soundwaves",
   "poison-dart", "healing-word", "winds-grace",
 ] as const;
-const vfxStudy = z.enum(["jade-benediction", "sunstone-cleave", "glacier-chisel", "briarheart", ...catalogueStudies, ...sceneStudies]);
+const vfxStudy = z.enum(["moon-cut", "jade-benediction", "sunstone-cleave", "glacier-chisel", "briarheart", ...catalogueStudies, ...sceneStudies]);
 
 export const workspacePythonInput = z.object({
   code: z.string().min(1).max(32768),
@@ -53,7 +53,7 @@ ${code}`;
   return script;
 }
 export const workspacePythonDescription =
-  "Run Python in the signed-in designer's isolated coding workspace (15 seconds, 16 KiB output). Read design files under /workspace/uploads and the public engine under /workspace/spellsource when mounted. Write reusable files under /workspace/artifacts. Print small results or paths for subsequent calls. For art, inspectPng returns images and spellsource-vfx builds and renders editable studies. Set vfxStudy for editable terrain, sky, hand, hero, multi-recipient and missile examples. Use sys.executable for Python subprocesses that need Pillow or spellsource_art_mcp.";
+  "Run Python in the signed-in designer's isolated coding workspace (15 seconds, 16 KiB output). Read design files under /workspace/uploads and the public engine under /workspace/spellsource when mounted. Write reusable files under /workspace/artifacts. Print small results or paths for subsequent calls. For art, inspectPng returns images and spellsource-vfx builds and renders editable studies. Set vfxStudy for editable minion attacks (moon-cut), terrain, sky, hand, hero, multi-recipient and missile examples. Use sys.executable for Python subprocesses that need Pillow or spellsource_art_mcp.";
 
 // The wrapper runs inside the tenant pod. Only the wrapper emits the JSON-line RPC response.
 export const workspacePythonRunner = `

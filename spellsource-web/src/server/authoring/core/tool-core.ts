@@ -1,4 +1,6 @@
 import {battlefieldStudyInput, resolveBattlefieldStudy} from "./battlefield-study";
+import {mergeActorEvents} from "../actor-events";
+import {validateVfxJson} from "../vfx-save";
 import { summarizeLuauValidation } from "../../../lib/luau-validation";
 import { celDurationMs } from "../../../lib/vfx-time";
 import {vfxCritique} from "../../../lib/vfx-critique";
@@ -534,7 +536,7 @@ const effectClip = z.object({
 });
 
 const buildSpellVfxDescription =
-  "Show a physical attack, spell cast or hero power in the playable Unity battlefield. Use this even for a simple request to see one unit attack another. Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python with vfxStudy for a layered cast or spellsource-vfx init for a base plan. For an interactive Unity preview supply previewOnly and battlefieldStudy. On either player, deckCount and graveyardCount include named copies. Supply deckCardIds for the owner, knownDeckCardIds for the subset the opponent can prove, and graveyardCardIds oldest first. Repeat IDs for copies. Direct the EventSystem with battlefieldStudy.inputLuau (see preview-inputs.md). For action 'attack' give attackerIndex, one legal defender and any cards its triggers need. The game resolves combat and Unity shows the hit, damage and deaths. Omit the hierarchy. For spells and hero powers pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
+  "Show a physical attack, spell cast or hero power in the playable Unity battlefield. Use this even for a simple request to see one unit attack another. Compose 50 PPU spell and status VFX with 12 FPS cels and 60 FPS motion. For custom work use run_workspace_python with vfxStudy for a layered cast or spellsource-vfx init for a base plan. For an interactive Unity preview supply previewOnly and battlefieldStudy. On either player, deckCount and graveyardCount include named copies. Supply deckCardIds for the owner, knownDeckCardIds for the subset the opponent can prove, and graveyardCardIds oldest first. Repeat IDs for copies. Direct the EventSystem with battlefieldStudy.inputLuau (see preview-inputs.md). For action 'attack' give attackerIndex, one legal defender and any cards its triggers need. The game resolves combat and Unity shows the hit, damage and deaths. Omit the hierarchy for a normal attack. For a custom minion, put actorEvents in the JSON artifact. Each attack, hit, summon, death, trigger, heal or afterAttack entry takes mode augment or replace and an Aseprite tag and/or SpellVfx hierarchy. Validate first, then preview the checked path with an attack and the affected unit as cardKey. Omit battlefieldStudy to attach reviewed bindings to that project card. For spells and hero powers pass hierarchyPath and hierarchySha256 from the study. Also accepts reference sheets, Aseprite clips, PNG grids and Luau presets or scripts. Use validateOnly for probe coverage, previewOnly for a Unity filmstrip, animation and critique, then attach the reviewed effect with previewOnly false.";
 
 export const buildSpellVfxInputSchema = z.object({
   battlefieldStudy: battlefieldStudyInput.optional(),
@@ -557,10 +559,10 @@ export const buildSpellVfxInputSchema = z.object({
   hierarchySpecOverride: z
     .record(z.string(), z.unknown())
     .optional()
-    .describe("Optional full ParticleHierarchySpec v1.0 JSON override"),
+    .describe("Optional ParticleHierarchySpec v1.0 or {actorEvents} JSON object"),
   hierarchyPath: z.string().regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]{0,180}\.json$/)
     .refine(value => !value.includes("..") && !value.includes("//"), "Use a workspace artifact path.")
-    .optional().describe("Load an entire ParticleHierarchySpec from your sandbox artifact, including edited cels and Luau source."),
+    .optional().describe("Load an entire ParticleHierarchySpec or {actorEvents} map from your sandbox artifact, including edited cels and Luau source."),
   hierarchySha256: z.string().regex(/^[a-f0-9]{64}$/).optional()
     .describe("Digest from study.py or the preview. Reject a changed hierarchyPath before rendering or saving."),
   hierarchyPatches: z
@@ -4240,8 +4242,8 @@ export class SpellsourceToolCore {
 
     const state = await this.ctx.getHeadState();
     const entry = state.cardsMap?.[cardKey];
-    if (battlefieldStudy?.action === "attack") {
-      if (!previewOnly || validateOnly || hierarchyPath || hierarchySha256 || hierarchySpecOverride || luauScript ||
+    if (battlefieldStudy?.action === "attack" && !hierarchyPath) {
+      if (!previewOnly || validateOnly || hierarchySha256 || hierarchySpecOverride || luauScript ||
           luauPreset || hierarchyPatches || statusCompanion || clips || animationCardKey || referenceSheet) {
         throw new Error("A physical attack uses previewOnly and a recorded turn, without a spell artifact.");
       }
@@ -4255,7 +4257,8 @@ export class SpellsourceToolCore {
         luauScript || luauPreset || hierarchyPatches || statusCompanion || effectCategory === "BUFF_AURA")) {
       throw new Error("Use an unchanged, checked spell artifact with previewOnly, hierarchyPath and hierarchySha256 for a battlefield study.");
     }
-    if (!entry && !battlefieldStudy) throw new Error(`Unknown project card: ${cardKey}`);
+    if (!entry && !battlefieldStudy && !(validateOnly && (hierarchyPath || hierarchySpecOverride)))
+      throw new Error(`Unknown project card: ${cardKey}`);
     if (hierarchySha256 && !hierarchyPath) throw new Error("hierarchySha256 requires hierarchyPath.");
     if (statusCompanion) {
       if (!validateOnly || luauScript || luauPreset || hierarchyPath) throw new Error("Check statusCompanion separately with validateOnly: true.");
@@ -4320,8 +4323,8 @@ export class SpellsourceToolCore {
       }
       artifact = { hierarchyPath, hierarchySha256: digest };
       const raw = JSON.parse(file.bytes.toString("utf8"));
-      if (raw?.schemaVersion !== "1.0" || !raw.root?.name || !Array.isArray(raw.inlineTextures)
-          || raw.effectCategory !== (effectCategory === "BUFF_AURA" ? "OngoingStatus" : "SpellVfx")) {
+      if (!raw?.actorEvents && (raw?.schemaVersion !== "1.0" || !raw.root?.name || !Array.isArray(raw.inlineTextures)
+          || raw.effectCategory !== (effectCategory === "BUFF_AURA" ? "OngoingStatus" : "SpellVfx"))) {
         throw new Error("Expected a ParticleHierarchySpec 1.0 artifact matching effectCategory. Use BUFF_AURA for OngoingStatus.");
       }
       particleHierarchySpec = raw;
@@ -4387,11 +4390,59 @@ export class SpellsourceToolCore {
       particleHierarchySpec = applyRfc6902Patches(particleHierarchySpec, hierarchyPatches);
     }
 
+    if (Object.keys(particleHierarchySpec).some(key => key.toLowerCase() === "actorevents" && key !== "actorEvents"))
+      throw new Error("Use the exact field name actorEvents.");
+    const actorEdit = Object.hasOwn(particleHierarchySpec, "actorEvents");
+    if (battlefieldStudy?.action === "attack" && !actorEdit)
+      throw new Error("A custom attack preview requires an actorEvents artifact.");
+    const previousHierarchy = entry?.cardDesc.art?.particleHierarchyJson;
     if (luauPreset && luauScript) throw new Error("Choose luauPreset or provide your own luauScript.");
     const preset = luauPreset ? await readPlanPreset(luauPreset) : undefined;
-    const prepared = await prepareVfxHierarchy(particleHierarchySpec, luauScript ?? preset, probeTargetCardId, cardKey);
-    particleHierarchySpec = prepared.spec;
-    const luauValidation = prepared.validation;
+    let luauValidation;
+    let actorEventValidation;
+    if (actorEdit) {
+      if (luauScript || preset || (battlefieldStudy && battlefieldStudy.action !== "attack"))
+        throw new Error("Place Luau inside each actorEvents hierarchy. Use an attack for a battlefield preview.");
+      if (previewOnly && !battlefieldStudy && !validateOnly)
+        throw new Error("Preview actorEvents on a battlefieldStudy attack that exercises the selected hook.");
+      if (entry && entry.cardDesc.type !== "MINION")
+        throw new Error("Select a minion for actorEvents.");
+      const attacker = battlefieldStudy?.player0.boardMinions[battlefieldStudy.attackerIndex ?? -1]?.cardId;
+      const position = battlefieldStudy && await resolveBattlefieldStudy(battlefieldStudy, attacker ?? "", state.cardsMap);
+      const actors = position?.players.flatMap(player => player.units).filter(unit => unit.cardId === cardKey);
+      if (position && !actors?.length && !(entry && particleHierarchySpec.actorEvents?.summon))
+        throw new Error("Place the minion named by cardKey on the recorded board, or use a project minion summoned by its triggers.");
+      const merged = mergeActorEvents(previousHierarchy ?? actors?.[0]?.particleHierarchyJson, particleHierarchySpec);
+      const checked = await validateVfxJson(JSON.stringify(merged), cardKey, probeTargetCardId);
+      particleHierarchySpec = JSON.parse(checked.hierarchyJson);
+      actorEventValidation = checked.actorEventValidation;
+      luauValidation = checked.validation;
+      const details = {cardKey, ...artifact, actorEventValidation, luauValidation};
+      if (validateOnly) {
+        const coverage = Object.entries(actorEventValidation ?? {}).map(([name, report]) =>
+          name + " " + summarizeLuauValidation(report)).join(" · ");
+        return {summaryText: `Checked actor events on ${cardKey} without saving. ${coverage}`.trim(),
+          structured: {kind:"data-vfxValidation", ...details}};
+      }
+      if (position && actors) {
+        for (const actor of actors) actor.particleHierarchyJson = checked.hierarchyJson;
+        if (!actors.length) {
+          const art = entry.cardDesc.art;
+          position.summonedActor = {cardId:cardKey, particleHierarchyJson:checked.hierarchyJson,
+            sprite:art?.battlefieldSprite?.named ?? art?.sprite?.named};
+        }
+        return {summaryText: `Play the recorded attack with custom animations on ${cardKey}. No card or match changed.`,
+          structured: {kind:"data-vfxPreview", ...details, previewOnly:true, battlefieldStudy:position}};
+      }
+    } else {
+      const prepared = await prepareVfxHierarchy(particleHierarchySpec, luauScript ?? preset, probeTargetCardId, cardKey);
+      particleHierarchySpec = prepared.spec;
+      luauValidation = prepared.validation;
+      if (!previewOnly && !validateOnly && previousHierarchy?.includes('"actorEvents"')) {
+        const existing = JSON.parse(previousHierarchy);
+        if (existing?.actorEvents) particleHierarchySpec = {...particleHierarchySpec, actorEvents: existing.actorEvents};
+      }
+    }
     if (validateOnly) {
       if (!luauValidation) throw new Error("Supply luauScript to check a VFX program.");
       return {
@@ -4424,8 +4475,6 @@ export class SpellsourceToolCore {
         particleHierarchyJson: hierarchyJson,
       },
     };
-
-    const previousHierarchy = entry.cardDesc.art?.particleHierarchyJson;
 
     if (previewOnly) {
       const visuals = await this.renderSpellVfxVisuals({
@@ -4467,7 +4516,7 @@ export class SpellsourceToolCore {
 
     const confirmation = await this.prepareArtChanges(state.cardsMap, nextMap, state.generationContext, state.headRevisionId);
     if (confirmation) {
-      const visuals = await this.renderSpellVfxVisuals({
+      const visuals = actorEdit ? undefined : await this.renderSpellVfxVisuals({
         caster, target,
         cardKey,
         effectCategory,
@@ -4484,6 +4533,7 @@ export class SpellsourceToolCore {
       return {
         summaryText: confirmation.summaryText + (artifact
           ? " After confirmation reuse the same inputs including hierarchyPath and hierarchySha256."
+          : actorEdit ? " After confirmation reuse the same actorEvents override."
           : " To apply the preview after confirmation, pass this exact particleHierarchySpec as hierarchySpecOverride."),
         structured: {
           ...confirmation.structured,
@@ -4492,7 +4542,7 @@ export class SpellsourceToolCore {
           cardKey,
           effectSource,
           previousHierarchy,
-          particleHierarchySpec,
+          ...(actorEdit ? {actorEventValidation} : {particleHierarchySpec}),
           cardDesc: nextMap[cardKey].cardDesc,
           ...(formatted ? { vfxPreview: { ...formatted.vfxPreview, luauValidation } } : { luauValidation }),
         },
@@ -4512,7 +4562,7 @@ export class SpellsourceToolCore {
       ],
       proposedCardsMap: nextMap,
       source: "CHAT_TOOL",
-      summary: `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
+      summary: actorEdit ? `Attached actor animations to ${cardKey}` : `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
     });
 
     if (!commitRes.ok) {
@@ -4527,6 +4577,11 @@ export class SpellsourceToolCore {
     }
 
     this.ctx.onRevisionProduced?.(commitRes.revision.id);
+    if (actorEdit) return {
+      summaryText: `Saved actor animations on ${cardKey}.`,
+      structured: {kind:"data-cardPatch", cardKey, ...artifact, actorEventValidation,
+        revisionId:commitRes.revision.id, updatedCardKeys:[cardKey], cardsMap:{[cardKey]: nextMap[cardKey]}},
+    };
 
     const [visuals, nativeFace] = await Promise.all([
       this.renderSpellVfxVisuals({

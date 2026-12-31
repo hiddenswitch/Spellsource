@@ -217,6 +217,48 @@ describe("pending-changes publish_all & flexible card art", () => {
     expect(res.body.items).toEqual([]);
   });
 
+  test("publishing an actor-only proposal respects the reviewed JSON, revision, and concurrent effect edits", async () => {
+    const cardKey = "minion_guard";
+    const art = {sprite: {named: "Guard"}, particleHierarchyJson: '{"actorEvents":{"hit":{"tag":"Flinch"}}}'};
+    const next = '{"actorEvents":{"hit":{"tag":"Flinch"},"summon":{"tag":"Rise"}}}';
+    const cardDesc = {id:cardKey, type:"MINION", name:"Guard", art};
+    const project = {id:"p", ownerSub:"user-1", headRevisionId:"r1",
+      headRevision:{id:"r1", cardsMap:{[cardKey]:{cardKey,cardDesc}}}};
+    const source = "particle effect " + createHash("sha256").update(next).digest("hex").slice(0,12);
+    const output = {cardKey, kind:"data-effectProposal", baseRevisionId:"r1",
+      change:{operation:"assign",assignments:[{cardKey,source}]},
+      cardDesc:{...cardDesc,art:{...art,particleHierarchyJson:next}}};
+    const gqlClient = {
+      getProject:jest.fn().mockResolvedValue(project),
+      listSavedContent:jest.fn().mockResolvedValue({publishedCards:[]}),
+      listChatThreads:jest.fn().mockResolvedValue([]),
+      getChatThread:jest.fn().mockResolvedValue(null),
+      getThreadMessages:jest.fn().mockResolvedValue([{id:"m",role:"assistant",
+        partsJson:[{type:"tool-result", toolName:"build_spell_vfx", toolCallId:"apply",output}]}]),
+      commitProjectPatch:jest.fn(),
+    };
+    mockRequireContext.mockResolvedValue({auth:{userSub:"user-1",accessToken:"tok"},gqlClient});
+    const query = {projectId:"p",threadId:"t"};
+    const get = async () => {
+      const res = makeRes();
+      await pendingChangesHandler({method:"GET",query} as unknown as NextApiRequest,res);
+      expect(res.statusCode).toBe(200);
+      return (res.body.items as Array<{category:string}>).filter(i => i.category === "effect");
+    };
+    expect(await get()).toMatchObject([{effectHierarchyJson:next}]);
+    output.baseRevisionId = "older";
+    expect(await get()).toHaveLength(0);
+    output.baseRevisionId = "r1";
+    const newer = JSON.parse(JSON.stringify(project)) as typeof project;
+    newer.headRevision.cardsMap[cardKey].cardDesc.art.particleHierarchyJson = '{"actorEvents":{"hit":{"tag":"Blink"}}}';
+    gqlClient.getProject.mockResolvedValueOnce(project).mockResolvedValueOnce(newer);
+    const res = makeRes();
+    const publish = {method:"POST",body:{...query,action:"publish_one",itemId:"effect:"+cardKey}};
+    await pendingChangesHandler(publish as unknown as NextApiRequest,res);
+    expect(res.statusCode).toBe(409);
+    expect(gqlClient.commitProjectPatch).not.toHaveBeenCalled();
+  });
+
   test("handEntity and assignCardArt preserve distinct cardSprite, battlefieldSprite, flip overrides, and cardLayoutJson", () => {
     const hashCard = "c".repeat(64);
     const hashBoard = "d".repeat(64);

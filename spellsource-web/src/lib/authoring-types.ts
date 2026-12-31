@@ -1,5 +1,3 @@
-import type { CardDef } from "../components/collection/card-display";
-
 export type ProjectScope = "SINGLE_CARD" | "HERO_CLASS_OR_SET" | "ROGUE_ENCOUNTER";
 
 export type RevisionSource =
@@ -489,7 +487,18 @@ export interface ParticleHierarchyInlineTextureSpec {
   framesPerSecond?: number;
 }
 
+export const actorEventNames = ["attack", "hit", "summon", "death", "trigger", "heal", "afterAttack"] as const;
+export type ActorEventName = typeof actorEventNames[number];
+export type ActorEvents = Partial<Record<ActorEventName, {
+  mode?: "augment" | "replace";
+  tag?: string;
+  hierarchy?: Omit<ParticleHierarchySpec, "actorEvents">;
+}>>;
+
+// A minion can carry just {actorEvents} in art.particleHierarchyJson.
+// With a regular cast or status hierarchy, bindings live beside its root.
 export interface ParticleHierarchySpec {
+  actorEvents?: ActorEvents;
   luauScript?: {
     apiVersion?: 2 | 3;
     seed?: number;

@@ -2,11 +2,13 @@
 
 Decide what the player does before animating the result. Read the card, including secondary effects and target selection. Choose the board and write the input yourself. Show the finished turn with one `build_spell_vfx` call per study in the conversation. Leave Auto-play on. The user can uncheck it to restore the starting board, take the action manually and try again. **POV** changes the viewer. Player 0 always acts, even from the far side.
 
+For a requested **custom** minion move, see [actor events](actor-events.md). Bind the named event to the affected minion. The input script still controls only the player's choices. In a custom attack preview, `cardKey` can be the reacting minion while `attackerIndex` always identifies the attacker. A plain demonstration needs no effect files.
+
 ## Choose the player action
 
 - Use `previewOnly:true` with a [battlefieldStudy](battlefield-casts.md#design-a-different-position). Both seats, the selected source, recipient order and hand composition belong to that study. Supply `player1.handCardIds` if the receiving hand matters. Choose an affordable play, a plausible turn and a visible consequence.
 - `action:"spell"` is the default. Set `cardKey` to the spell. Unity inserts it ahead of the other friendly hand cards. For `action:"hero_power"`, use the matching power ID and its actual hero. Use the checked `hierarchyPath` and `hierarchySha256` for these two actions.
-- For `action:"attack"`, put the attacker in `player0.boardMinions` and set its zero-based `attackerIndex`. Set `cardKey` to that unit. Choose one enemy unit or hero and omit the art fields. The server uses the project’s current card rules to resolve one legal attack in an isolated game. Unity plays its actual combat events in response to the gesture.
+- For `action:"attack"`, put the attacker in `player0.boardMinions` and set its zero-based `attackerIndex`. For a standard attack set `cardKey` to that unit. Choose one enemy unit or hero and omit the art fields. The server uses the project’s current card rules to resolve one legal attack in an isolated game. Unity plays its actual combat events in response to the gesture.
 - `requiresTarget:true` means the player chooses exactly the first actor in `targets`. Include all affected actors in order. A web that chooses one unit and then pulls a random neighbor has one selection and two recipients. `requiresTarget:false` means a single activation. A quake might still hit three units. A mana grant to self can use `targets:[]`. Use `index:-1` for a hero. Each affected actor appears once. Schedule multiple hits on a recipient in the motion plan.
 - Spell and hero power studies illustrate the specified recipients and exits. Use a playtest to verify their costs, legal choices and rules. Previewing any action leaves the user’s match and cards unchanged.
 

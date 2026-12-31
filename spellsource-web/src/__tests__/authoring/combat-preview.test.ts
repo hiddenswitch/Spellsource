@@ -109,6 +109,17 @@ test("hero targets use the staged hero ID in every event and state", () => {
   expect(messages[1].changes?.ids).toEqual([20, 4, 100]);
 });
 
+test.each([0,1])("seat %i attaches a summon override only to the matching visible token", viewer => {
+  const {study, message, raw} = position(viewer);
+  const particleHierarchyJson = JSON.stringify({actorEvents:{summon:{tag:"Rise"}}});
+  study.summonedActor = {cardId:"token", particleHierarchyJson};
+  const {messages} = stageResolvedCombat(message,study,raw);
+  expect(JSON.stringify(message)).not.toContain("Rise");
+  expect(messages[2].event?.targets[0].art).toMatchObject({particleHierarchyJson,sprite:{named:"Spawned token"}});
+  const end = messages.at(-1)?.gameState?.entities ?? [];
+  expect(end.filter(e=>e.art?.particleHierarchyJson)).toEqual([expect.objectContaining({cardId:"token"})]);
+});
+
 test("a mismatched seat, attack or incomplete recording fails before modifying the board", () => {
   const {message, study, raw, frames} = position();
   const initial = structuredClone(message);
@@ -157,4 +168,21 @@ test.each([0, 1])("seat %i retains local sprites across engine frames, event det
   expect(end.find(e => e.cardId === "token")?.art?.sprite?.named).toBe("Spawned token");
   expect(end.find(e => e.location?.zone === "HAND" && e.owner === viewer)?.art?.sprite?.named).toBe("private" + viewer + "_art");
   expect(JSON.stringify({message, messages})).not.toContain("/art/");
+});
+
+test.each([0, 1])("seat %i uses a custom actor program with the real art and never transfers it to the next occupant", viewer => {
+  const {study,raw} = position(viewer);
+  const particleHierarchyJson = JSON.stringify({actorEvents:{death:{mode:"replace",tag:"Fall"}}});
+  delete study.players[1].units[0].sprite;
+  study.players[1].units[0].particleHierarchyJson = particleHierarchyJson;
+  const message = structuredClone(fixture);
+  stageBattlefieldStudy(message, study);
+  const {messages} = stageResolvedCombat(message, study, raw);
+  const expected = {particleHierarchyJson, sprite: {named:expect.stringMatching(/^\/art\//),pivot:"BOTTOM"}};
+  expect(message.gameState.entities.find(e => e.id === 30)?.art).toMatchObject(expected);
+  expect(messages[0].event?.target?.art).toMatchObject(expected);
+  expect(messages[1].gameState?.entities.find(e => e.id === 30)?.art).toMatchObject(expected);
+  const summoned = messages.at(-1)?.gameState?.entities.find(e => e.cardId === "token");
+  expect(summoned?.art?.sprite?.named).toBe("Spawned token");
+  expect(summoned?.art?.particleHierarchyJson).toBeUndefined();
 });

@@ -39,6 +39,7 @@ test("ordinary workspace calls receive no VFX code or environment changes", () =
 });
 
 test.each([
+  ["moon-cut", "actorEvents"],
   ["jade-benediction", "Jade Benediction"],
   ["sunstone-cleave", "Sunstone Cleave"],
   ["glacier-chisel", "Glacier Chisel"],

@@ -2,6 +2,7 @@ import {recordFailure} from "../../../server/telemetry/tracing";
 import { createHash } from "node:crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { artworkProposal, proposedEffect } from "../../../lib/authoring-artwork-proposal";
 import type {
   ArtVariationBadgeEntry,
   AuthoringCardDesc,
@@ -227,9 +228,14 @@ async function computePendingChanges(params: {
           }
         }
       } else if (data.kind === "data-effectProposal" && typeof data.cardKey === "string") {
-        const spec = data.particleHierarchySpec;
-        if (spec && cardsMap[data.cardKey]) {
-          const hierarchyJson = JSON.stringify(spec);
+        // Actor-only proposals carry the exact reviewed JSON on the card, without
+        // an independent spell root. Preserve that string across JSONB key sorting.
+        const proposal = data.particleHierarchySpec ? undefined : artworkProposal(data);
+        const effect = proposal && proposedEffect(data, proposal.change);
+        if (effect && (proposal.baseRevisionId !== project.headRevision.id || part.toolName !== "build_spell_vfx" ||
+            effect.source !== "particle effect " + createHash("sha256").update(effect.hierarchy).digest("hex").slice(0, 12))) continue;
+        const hierarchyJson = effect?.hierarchy ?? (data.particleHierarchySpec && JSON.stringify(data.particleHierarchySpec));
+        if (typeof hierarchyJson === "string" && cardsMap[data.cardKey]) {
           const currentVfx = cardsMap[data.cardKey].cardDesc?.art?.particleHierarchyJson;
           if (currentVfx !== hierarchyJson && !(isOlderThanHead && currentVfx)) {
             pendingVfxByCard.set(data.cardKey, {
@@ -424,6 +430,7 @@ export default async function pendingChangesHandler(
         asepriteBase64?: string;
         spriteNamed?: string;
         particleHierarchyJson?: string;
+        previousHierarchyJson?: string;
       }
     >();
     const publishKeys = new Set<string>();
@@ -501,6 +508,7 @@ export default async function pendingChangesHandler(
         }
       } else if (item.effectHierarchyJson) {
         acc.particleHierarchyJson = item.effectHierarchyJson;
+        acc.previousHierarchyJson = item.cardDesc?.art?.particleHierarchyJson;
         preparedPatches.set(item.cardKey, acc);
       }
     }
@@ -522,6 +530,10 @@ export default async function pendingChangesHandler(
       for (const [cardKey, patch] of preparedPatches.entries()) {
         const current: AuthoringCardEntry | undefined = nextCardsMap[cardKey];
         if (!current) continue;
+        if (patch.particleHierarchyJson && current.cardDesc.art?.particleHierarchyJson !== patch.previousHierarchyJson &&
+            current.cardDesc.art?.particleHierarchyJson !== patch.particleHierarchyJson) {
+          return res.status(409).json({error: "The card's effects changed. Review the latest version before publishing."});
+        }
         nextCardsMap[cardKey] = {
           ...current,
           ...(patch.artHash ? { artHash: patch.artHash } : {}),

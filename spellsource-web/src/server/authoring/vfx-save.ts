@@ -1,5 +1,6 @@
 import type { CardsMap, ParticleHierarchySpec, Rfc6902PatchOp } from "../../lib/authoring-types";
 import { applyRfc6902Patches, getJsonPointerValue, type ProjectEditableState, unescapeJsonPointerSegment } from "./core/rfc6902-patch";
+import { checkActorEnvelope, prepareActorEvents } from "./actor-events";
 import { compileStatusCompanion, prepareVfxHierarchy } from "./luau-vfx-compiler";
 
 export class VfxValidationError extends Error {}
@@ -21,7 +22,7 @@ export async function validateStatusVisualJson(raw: unknown) {
   }
 }
 
-export async function validateVfxJson(raw: unknown, cardKey?: string) {
+export async function validateVfxJson(raw: unknown, cardKey?: string, probeTargetCardId?: string) {
   try {
     if (typeof raw !== "string") throw new Error("Expected particleHierarchyJson as a JSON string.");
     const hierarchy = JSON.parse(raw) as ParticleHierarchySpec;
@@ -31,8 +32,16 @@ export async function validateVfxJson(raw: unknown, cardKey?: string) {
     if (Object.keys(hierarchy).some(key => key.toLowerCase() === "luauscript" && key !== "luauScript")) {
       throw new Error("Use the exact field name luauScript.");
     }
-    const { spec, validation } = await prepareVfxHierarchy(hierarchy, hierarchy.luauScript, undefined, cardKey);
-    return { hierarchyJson: validation ? JSON.stringify(spec) : raw, validation };
+    if (Object.keys(hierarchy).some(key => key.toLowerCase() === "actorevents" && key !== "actorEvents")) {
+      throw new Error("Use the exact field name actorEvents.");
+    }
+    if (Object.hasOwn(hierarchy, "actorEvents")) checkActorEnvelope(hierarchy);
+    const {spec, validation} = await prepareVfxHierarchy(hierarchy, hierarchy.luauScript, probeTargetCardId, cardKey);
+    if (Object.hasOwn(spec, "actorEvents")) {
+      const {actorEvents, reports} = await prepareActorEvents(spec.actorEvents, cardKey, probeTargetCardId);
+      return {hierarchyJson: JSON.stringify({...spec, actorEvents}), validation, actorEventValidation: reports};
+    }
+    return {hierarchyJson: validation ? JSON.stringify(spec) : raw, validation};
   } catch (err) {
     throw new VfxValidationError(err instanceof SyntaxError ? "Invalid particle hierarchy JSON." :
       err instanceof Error ? err.message : "Unable to validate Luau.");

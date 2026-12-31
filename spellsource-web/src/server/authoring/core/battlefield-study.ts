@@ -21,8 +21,8 @@ const seat = {
 };
 
 export const battlefieldStudyInput = z.object({
-  action: z.enum(["spell","hero_power","attack"]).optional().describe("The player's action. Spell is the default. Attack uses physical combat without a particle artifact."),
-  attackerIndex: z.number().int().min(0).max(6).optional().describe("For attack, the friendly board index matching cardKey."),
+  action: z.enum(["spell","hero_power","attack"]).optional().describe("The player's action. Spell is the default. Attack uses physical combat, optionally with a checked actorEvents artifact."),
+  attackerIndex: z.number().int().min(0).max(6).optional().describe("For attack, the friendly board index. cardKey selects this attacker unless previewing another minion's actorEvents."),
   requiresTarget: z.boolean().optional().describe("Does the player aim? Use false for a self cast, random targets or all enemies. List the resolved recipients in targets."),
   inputLuau: z.string().trim().min(1).max(4096).optional().describe("Preview-only Luau. Return function(ctx) returning a list of source, submit, target, cancel and integer delays in ms. ctx has pov, action, targeted and recipients. See preview-inputs.md."),
   turn: z.number().int().min(1).max(999),
@@ -54,6 +54,8 @@ export async function resolveBattlefieldStudy(
       cardId, name: desc.name ?? cardId, cardType: desc.type ?? "SPELL",
       description: (desc.description ?? "").replace(/\$(?=\d)/g, ""), manaCost: desc.baseManaCost ?? 0,
       ...(named ? {sprite: named} : {}),
+      // Keep bound actor art on the board without copying scripts into hidden hands or deck summaries.
+      ...(type === "MINION" && desc.art?.particleHierarchyJson && {particleHierarchyJson: desc.art.particleHierarchyJson}),
       ...(desc.heroPower ? {heroPower: desc.heroPower} : {}),
       ...(desc.type === "MINION" ? {attack: desc.baseAttack ?? 0, hp: desc.baseHp ?? 1} : {}),
     };

@@ -51,6 +51,7 @@ import {
 } from "../../components/authoring/BespritedArtwork";
 import {
   UserMessageView,
+  AssistantMessageContent,
   PendingResumedResponse,
   WORKSHOP_COMPOSER_PLACEHOLDER,
   scrollWorkshopViewportToBottom,
@@ -1634,6 +1635,71 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     });
     const blocks = groupAssistantRenderBlocks(parts as any);
     expect(blocks.filter(b => b.type === "part").map(b => b.index)).toEqual([1, 2, 3, 4]);
+  });
+
+  test("an explicit same-attack Unity correction replaces only its preceding HTML study and jumps to the surviving player", async () => {
+    const text = (value: string) => ({type: "text", text: value});
+    const user = (value: string) => ({role: "user", content: [text(value)]});
+    const attacker = {name: "Oak Knight", cardId: "minion_oak_knight"};
+    const defender = {name: "Iron Guard", cardId: "minion_iron_guard"};
+    const study = {version: 1, action: "attack", attackerIndex: 0, targetIds: [31], source: attacker,
+      players: [{hero: {cardId: "hero_a"}, units: [attacker]}, {hero: {cardId: "hero_b"}, units: [attacker, defender]}]};
+    const preview = (id: string, board: unknown = study) => ({
+      type: "tool-call", toolCallId: id, toolName: "build_spell_vfx",
+      result: {structured: {kind: "data-vfxPreview", battlefieldStudy: board}},
+    });
+    const old = {role: "assistant", id: "prototype", content: [
+      text("**Oak Knight vs. Iron Guard**\n\n![Attack](sandbox:/workspace/artifacts/duel.webp)"),
+      text("[Play](/workspace/artifacts/duel.webp) · [Scrub](/workspace/artifacts/duel.html)\n\nKeep this description."),
+    ]};
+    const request = user("Show me an Oak Knight attacking an Iron Guard.");
+    const correction = user("Use the real Unity player with Auto-play and POV for that same attack.");
+    const answer = {role: "assistant", content: [preview("draft"), preview("survivor")]};
+    let revision = 0;
+    async function render(messages: unknown[], message = old) {
+      mockAuiStateOverride = {message, thread: {messages}};
+      await act(async () => root.render(<AssistantMessageContent key={revision++} />));
+      await flushMicrotasks();
+    }
+    const player = document.createElement("div");
+    player.dataset.toolCallId = "survivor";
+    player.scrollIntoView = jest.fn();
+    document.body.appendChild(player);
+    const css = window.CSS;
+    if (!css?.escape) Object.defineProperty(window, "CSS", {value: {escape: String}, configurable: true});
+    try {
+      const later = {role: "assistant", content: [preview("unrelated", {...study, targetIds: [30]})]};
+      await render([request, old, correction, answer, user("Reverse the attack."), later]);
+      const button = container.querySelector("button");
+      expect(button?.textContent).toContain("Open Unity preview");
+      expect(container.textContent).toMatch(/Oak Knight vs. Iron Guard.*Open Unity preview.*Keep this description/s);
+      expect(container.querySelector("iframe,video,canvas,img,[data-tool-call-id]")).toBeNull();
+      expect(container.querySelector("details")?.open).toBe(false);
+      expect([...container.querySelectorAll("details a")].map(a => [a.getAttribute("download"), a.getAttribute("href")]))
+        .toEqual([["duel.webp", "/api/authoring/uploads?artifact=duel.webp"], ["duel.html", "/api/authoring/uploads?artifact=duel.html"]]);
+      button!.click();
+      expect(player.scrollIntoView).toHaveBeenCalledWith({block: "center"});
+      for (const messages of [
+        [request, old, user("Render a different attack in Unity."), answer],
+        [request, old, user("Show that same attack without Unity."), answer],
+        [request, old, correction, {role: "assistant", content: [preview("other", {...study, targetIds: [30]})]}],
+        [request, old, correction, {role: "assistant", content: [{...preview("failed"), isError: true}]}],
+        [request, old, correction, {role: "assistant", content: [preview("A"), preview("B", {...study, turn: 12})]}],
+        [user("Show Iron Guard attacking Oak Knight."), old, correction, answer],
+        [request, old, user("An intervening question"), correction, answer],
+      ]) {
+        await render(messages);
+        expect(container.textContent).not.toContain("Open Unity preview");
+        expect(container.querySelector("details")).toBeNull();
+      }
+      const remote = {...old, content: [text("![Attack](/workspace/artifacts/duel.webp) · [Play](https://example.org/duel.html)")]};
+      await render([request, remote, correction, answer], remote);
+      expect(container.textContent).not.toContain("Open Unity preview");
+    } finally {
+      if (!css?.escape) Object.defineProperty(window, "CSS", {value: css, configurable: true});
+      player.remove();
+      mockAuiStateOverride = null;
+    }
   });
 
   test("groupAssistantRenderBlocks collapses superseded build_spell_vfx preview drafts for the same card into Thinking", () => {
