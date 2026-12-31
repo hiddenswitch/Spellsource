@@ -166,7 +166,7 @@ export const addGraphqlCorsHeaders: Handler = (req, res, next) => {
     res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
     res.setHeader(
       "access-control-allow-headers",
-      "Content-Type, Authorization, traceparent, tracestate, baggage"
+      "Content-Type, Authorization, Accept, uber-trace-id, traceparent, tracestate, baggage"
     );
   }
   if (req.method === "OPTIONS") {
