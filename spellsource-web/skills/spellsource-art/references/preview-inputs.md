@@ -10,6 +10,12 @@ Decide what the player does before animating the result. Read the card, includin
 - `requiresTarget:true` means the player chooses exactly the first actor in `targets`. Include all affected actors in order. A web that chooses one unit and then pulls a random neighbor has one selection and two recipients. `requiresTarget:false` means a single activation. A quake might still hit three units. A mana grant to self can use `targets:[]`. Use `index:-1` for a hero. Each affected actor appears once. Schedule multiple hits on a recipient in the motion plan.
 - Spell and hero power studies illustrate the specified recipients and exits. Use a playtest to verify their costs, legal choices and rules. Previewing any action leaves the user’s match and cards unchanged.
 
+## Separate aiming from the effect
+
+During target selection Unity draws the dashed line and action icon. A physical attack connects both actors at the chest and marks the defender with red crossed swords. A spell uses a blue comet and a hero power uses a gold sun. Give the eye time to follow the line. For a first demonstration hold the target for about 300–350 ms before the last submit. Check both seats at game size. The line should sit above the actors, then clear as soon as the action starts. Cancel and reselect once when testing custom input.
+
+Draw only the spell’s physical consequence in the motion plan. For example, the aim line ends before the first strand of silk appears. Web Wrap can then pull several targets from the hand border. A storm can fall from the sky. An untargeted row effect skips aiming entirely. Use the first explicit choice for targeting even if later effects hit other units. Unity maps its wider action vocabulary to the same icons in history. The study API currently accepts only `attack`, `spell` and `hero_power`.
+
 ## Stage a physical attack
 
 Read both units. Use printed stats by default. An Opener belongs to playing the unit from hand. A unit already on the board should be able to attack now. Pick a legal defender, honoring Guards and attack restrictions. When a trigger needs another unit, a card in hand, a draw or a graveyard, include those actual card IDs. A count by itself supplies display slots, which cannot draw a particular card or activate a card rule.
@@ -46,7 +52,7 @@ return function(ctx)
     local keys = {"source", hold, "submit"}
     if ctx.targeted then
         table.insert(keys, "target")
-        table.insert(keys, if ctx.action == "attack" then 240 else 130)
+        table.insert(keys, if ctx.action == "attack" then 350 else 300)
         table.insert(keys, "submit")
     end
     return keys
