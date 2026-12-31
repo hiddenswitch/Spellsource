@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBespritedRuntimeWebBundle } from "@hiddenswitch/besprited-mcp/install";
@@ -10,6 +11,14 @@ import {
 export const DEFAULT_BESPRITED_RUNTIME_REPO = "hiddenswitch/besprited-mcp";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const wasmOutDir = path.resolve(scriptDir, "../public/static/wasm");
+mkdirSync(wasmOutDir, { recursive: true });
+for (const wasmFile of ["webp_enc.wasm", "webp_enc_simd.wasm"]) {
+  const srcPath = require.resolve(`@jsquash/webp/codec/enc/${wasmFile}`);
+  copyFileSync(srcPath, path.join(wasmOutDir, wasmFile));
+}
+
 const directory = path.resolve(scriptDir, "../public/static/besprited");
 const configuredRepo =
   process.env.BESPRITED_RUNTIME_REPO?.trim() || DEFAULT_BESPRITED_RUNTIME_REPO;

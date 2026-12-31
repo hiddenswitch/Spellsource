@@ -38,12 +38,14 @@ export function EffectReview({
   previous,
   sourceId,
   statusKind,
+  onError,
 }: {
   slot: RefObject<HTMLDivElement | null>;
   card: string;
   previous: boolean;
   sourceId: number;
   statusKind?: string;
+  onError?: (message: string) => void;
 }) {
   const critique = useContext(CritiqueCast);
   const [sending,setSending] = useState(false);
@@ -54,7 +56,16 @@ export function EffectReview({
   const [index,setIndex] = useState(0);
   const [recording,setRecording] = useState(false);
   const [count,setCount] = useState(0);
-  const [error,setError] = useState("");
+  const [error,setErrorState] = useState("");
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const setError = (message: string) => {
+    setErrorState(message);
+    onErrorRef.current?.(message);
+  };
+  useEffect(() => () => {
+    onErrorRef.current?.("");
+  }, []);
   useLayoutEffect(() => {
     const image = display.current;
     const canvas = take?.host.querySelector("canvas");
@@ -131,6 +142,6 @@ export function EffectReview({
       onClick={()=>setRecording(false)}><FiVideo aria-hidden/> {count ? `Recording ${(count/MOTION_FPS).toFixed(1)} s` : "Waiting for action"} · Cancel</button>
       : <button type="button" title="Record a complete action at 60 fps" aria-label="Record battlefield"
         onClick={()=>{setError(""); setCount(0); setRecording(true);}}><FiVideo aria-hidden/></button>}
-    {error && <p role="alert" style={{ flexBasis: "100%", width: "100%", margin: "6px 0 0", color: "#ffbcc5" }}>{error}</p>}
+    {!onError && error && <p role="alert" className={studio.matchActionError}>{error}</p>}
   </>;
 }

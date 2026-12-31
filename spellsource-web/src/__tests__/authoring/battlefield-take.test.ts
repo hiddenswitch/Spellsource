@@ -93,3 +93,108 @@ test("cancel, stale callbacks, missing steps and stalled Unity all release the c
   expect(canvas.__spellsourceBattlefieldTake).toBeUndefined();
   expect(options.complete).not.toHaveBeenCalled();
 });
+
+test.each([
+  ["Safari PNG toDataURL fallback", async () => "data:image/png;base64,iVBORw0KGgo="],
+  [
+    "lossy VP8 WebP toDataURL fallback",
+    async () => {
+      const lossy = await sharp({
+        create: {width: 2, height: 1, channels: 3, background: "#334488"},
+      })
+        .webp({lossless: false, quality: 70})
+        .toBuffer();
+      return "data:image/webp;base64," + lossy.toString("base64");
+    },
+  ],
+])(
+  "encodes bit-exact lossless VP8L frames via WASM when browser has %s",
+  async (_label, buildFallbackUrl) => {
+    const canvas: Parameters<typeof recordBattlefield>[0] = document.createElement("canvas");
+    canvas.width = 2;
+    canvas.height = 1;
+    const fallbackUrl = await buildFallbackUrl();
+
+    const expectedPixels: Buffer[] = [];
+    let readStep = 0;
+    const drawImage = jest.fn();
+    const getImageData = jest.fn((_x: number, _y: number, w: number, h: number) => {
+      expect(w).toBe(2);
+      expect(h).toBe(1);
+      const step = readStep++;
+      // Alternate opaque and transparent pixels to verify exact RGBA preservation (`exact: 1`)
+      const data = new Uint8ClampedArray([
+        (step * 29) & 0xff,
+        180,
+        242,
+        255,
+        ...(step % 2 === 0 ? [0, 0, 0, 0] : [14, 52, 99, 255]),
+      ]);
+      expectedPixels.push(Buffer.from(data));
+      return {data, width: w, height: h};
+    });
+
+    jest
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue({drawImage, getImageData} as unknown as ReturnType<
+        HTMLCanvasElement["getContext"]
+      >);
+    jest.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(fallbackUrl);
+
+    const state = {recordedAutoPlay: false, recordedCastPhase: "ready", recordedActionsIssued: 0};
+    window.__spellsourceInspectUnityGameState = () => state as UnityInternalGameState;
+
+    let completedPayload: [any[], Blob] | null = null;
+    const completePromise = new Promise<[any[], Blob]>((resolve, reject) => {
+      const options = {
+        sourceId: 9,
+        progress: jest.fn(),
+        complete: (frames: any[], animation: Blob) => {
+          completedPayload = [frames, animation];
+          resolve([frames, animation]);
+        },
+        error: (msg: string) => reject(new Error(msg)),
+      };
+      recordBattlefield(canvas, options);
+    });
+
+    const take = canvas.__spellsourceBattlefieldTake!;
+    let index = 0;
+    const emit = (phase: string, count: number, issued: number) => {
+      state.recordedCastPhase = phase;
+      state.recordedActionsIssued = issued;
+      for (let i = 0; i < count; i++) take.frame(index++);
+    };
+
+    // Emit 65 manual pre-roll frames (5 discarded, 60 retained) + 4 cast frames + reset
+    emit("ready", 65, 0);
+    emit("cast", 4, 1);
+    emit("reset", 1, 1);
+
+    const [frames, animation] = await completePromise;
+    expect(completedPayload).not.toBeNull();
+    expect(frames).toHaveLength(64);
+    expect(animation.type).toBe("image/webp");
+    expect(canvas.__spellsourceBattlefieldTake).toBeUndefined();
+
+    // Decode the animated WebP with sharp and verify every retained frame is bit-exact!
+    const retainPixels = expectedPixels.slice(5);
+    expect(retainPixels).toHaveLength(64);
+    const animBytes = await new Promise<Buffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(Buffer.from(reader.result as ArrayBuffer));
+      reader.onerror = () => reject(reader.error ?? new Error("FileReader failed"));
+      reader.readAsArrayBuffer(animation);
+    });
+    const decoded = sharp(animBytes, {animated: true});
+    const meta = await decoded.metadata();
+    expect(meta).toMatchObject({
+      format: "webp",
+      width: 2,
+      pageHeight: 1,
+      pages: 64,
+      loop: 0,
+    });
+    expect(await decoded.raw().toBuffer()).toEqual(Buffer.concat(retainPixels));
+  }
+);

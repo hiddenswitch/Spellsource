@@ -130,6 +130,44 @@ test("the acting unit, power and resolved recipients are independent of the view
   expect(other.gameState.entities.find(e=>e.id===3)?.art?.particleHierarchyJson).toBeTruthy();
 });
 
+test("takeEpoch isolates returned unit IDs across consecutive POV switches without shifting attack or hero IDs", async () => {
+  const {battlefieldStudyInput, resolveBattlefieldStudy} = await import("../../server/authoring/core/battlefield-study");
+  const {stageBattlefieldStudy} = await import("../../lib/battlefield-study");
+  const seat = {heroCardId:"hero", hp:20, mana:6, maxMana:6, boardMinions:[{cardId:"unit"}, {cardId:"unit"}]};
+  const cards = new Map([["hero",{type:"HERO",heroPower:"power"}],["power",{type:"HERO_POWER"}],
+    ["unit",{type:"MINION",baseHp:6,baseAttack:3}],["spell_web_wrap",{type:"SPELL",name:"Web Wrap",baseManaCost:5}]]);
+  const spellStudy = await resolveBattlefieldStudy(battlefieldStudyInput.parse({
+    turn:13, viewAs:"caster",
+    player0:{...seat, handCardIds:["unit"]},
+    player1:{...seat, handCount:9},
+    targets:[{player:1, index:0, exit:"return"}, {player:1, index:1, exit:"return"}],
+  }), "spell_web_wrap", {}, cards);
+
+  const take1Board = structuredClone(castBoard);
+  const take1 = stageBattlefieldStudy(take1Board, spellStudy, { takeEpoch: 1 });
+  const take2Board = structuredClone(castBoard);
+  const take2 = stageBattlefieldStudy(take2Board, { ...spellStudy, viewAs: "opponent" }, { takeEpoch: 2 });
+
+  expect(take1.sourceId).toBe(9);
+  expect(take2.sourceId).toBe(9);
+  expect(take1.departingIds).toEqual([2030, 2031]);
+  expect(take1.graveyardTargetId).toBe(2031);
+  expect(take1Board.actions.all[0].targetKeyToActions.map((t: {target: number}) => t.target)).toEqual([2030, 2031]);
+  expect(take2.departingIds).toEqual([3030, 3031]);
+  expect(take2.graveyardTargetId).toBe(3031);
+  expect(take2Board.actions.all[0].targetKeyToActions.map((t: {target: number}) => t.target)).toEqual([3030, 3031]);
+
+  // Attack studies preserve canonical 20..39 IDs for stageResolvedCombat slot checks
+  const attackStudy = await resolveBattlefieldStudy(battlefieldStudyInput.parse({
+    turn:11, action:"attack", attackerIndex:0,
+    player0:{...seat, handCardIds:[]}, player1:{...seat, handCount:0}, targets:[{player:1, index:0}],
+  }), "unit", {}, cards);
+  const attackBoard = structuredClone(castBoard);
+  const stagedAttack = stageBattlefieldStudy(attackBoard, attackStudy, { takeEpoch: 5 });
+  expect(stagedAttack.sourceId).toBe(20);
+  expect(attackBoard.actions.all[0].targetKeyToActions[0].target).toBe(30);
+});
+
 (process.env.SS_LUAU_CLI_PATH ? test : test.skip)("the native Luau compiler checks both seats and rejects malformed or unbounded gestures", async () => {
   const {compilePreviewInputs} = await import("../../server/authoring/luau-vfx-compiler");
   const script = `return function(ctx)

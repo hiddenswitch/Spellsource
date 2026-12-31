@@ -445,6 +445,7 @@ export default function BespritedArtwork({
   openLabel = "Edit in Besprited",
   triggerRef,
   onOpenChange,
+  onError,
 }: {
   src: string;
   sha256?: string;
@@ -457,14 +458,19 @@ export default function BespritedArtwork({
   openLabel?: string;
   triggerRef?: React.Ref<HTMLButtonElement>;
   onOpenChange?: (open: boolean) => void;
+  onError?: (message: string) => void;
 }) {
   const [open, setOpen] = useState<{
     reference: ArtworkRef;
     initial: ArrayBuffer;
     converted: boolean;
   } | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessageState] = useState("");
   const [pending, setPending] = useState(false);
+  const setMessage = (next: string) => {
+    setMessageState(next);
+    onError?.(next);
+  };
 
   const closeEditor = useCallback(() => {
     setOpen(null);
@@ -535,7 +541,7 @@ export default function BespritedArtwork({
       >
         {iconOnly ? <FiEdit2 aria-hidden /> : pending ? "Opening…" : openLabel}
       </button>
-      {message && (
+      {!onError && message && (
         <small className={studio.artError} role="alert">
           {message}
         </small>

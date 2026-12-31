@@ -669,3 +669,98 @@ test("active preview matches expose Full screen toggle, preserve the mounted can
     await act(async () => root.unmount());
   }
 });
+
+test("effect preview renders resize grip, You/Opponent without POV label, single-row icon-only Record/Replay/Full screen buttons, and errors outside .matchActions", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <MatchPlayerProvider scope="effect-toolbar-test">
+          <MatchReply
+            replyId="fx-toolbar"
+            setup={{
+              kind: "effect",
+              cardKey: "spell_index_spark",
+              hierarchy: JSON.stringify({
+                schemaVersion: "1.0",
+                effectCategory: "SpellVfx",
+                root: { name: "index_spark" },
+              }),
+            }}
+          />
+        </MatchPlayerProvider>
+      )
+    );
+    // Flush microtask + async fixture import in MatchPlayerProvider.request
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    const reply = container.querySelector<HTMLElement>('[aria-label="Effect preview"]')!;
+    expect(reply).not.toBeNull();
+
+    // 1. Resize grip is restored on active effect previews and resizes --battlefield-aspect
+    const grip = reply.querySelector<HTMLButtonElement>('[aria-label="Resize match height"]')!;
+    expect(grip).not.toBeNull();
+    const slot = grip.parentElement as HTMLDivElement;
+    slot.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 640,
+      bottom: 420,
+      width: 640,
+      height: 420,
+      toJSON: () => ({}),
+    });
+    await act(async () => {
+      grip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(slot.style.getPropertyValue("--battlefield-aspect")).toBe("640 / 436");
+
+    // 2. POV select omits visible "POV" label and uses "You" and "Opponent"
+    const actionsGroup = reply.querySelector<HTMLElement>('[role="group"][aria-label="Effect actions"]')!;
+    expect(actionsGroup).not.toBeNull();
+    expect(actionsGroup.textContent).not.toContain("POV");
+    const pov = actionsGroup.querySelector<HTMLSelectElement>('select[aria-label="POV"]')!;
+    expect(pov).not.toBeNull();
+    expect([...pov.options].map((o) => o.textContent)).toEqual(["You", "Opponent"]);
+    expect([...pov.options].map((o) => o.value)).toEqual(["caster", "opponent"]);
+
+    // 3. Record, Replay, and Full screen are icon-only buttons inside the same .matchActions row
+    const recordBtn = actionsGroup.querySelector<HTMLButtonElement>('[aria-label="Record battlefield"]')!;
+    const replayBtn = actionsGroup.querySelector<HTMLButtonElement>('[aria-label="Replay effect"]')!;
+    const fsBtn = actionsGroup.querySelector<HTMLButtonElement>('[data-testid="match-fullscreen-toggle-btn"]')!;
+    expect(recordBtn).not.toBeNull();
+    expect(replayBtn).not.toBeNull();
+    expect(fsBtn).not.toBeNull();
+    expect(recordBtn.textContent).toBe("");
+    expect(replayBtn.textContent).toBe("");
+    expect(fsBtn.textContent).toBe("");
+
+    // 4. Triggering a recording error renders role="alert" OUTSIDE .matchActions (after it in DOM order)
+    const getContextSpy = jest
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(null);
+    try {
+      await act(async () => {
+        recordBtn.click();
+      });
+      expect(actionsGroup.querySelector('[role="alert"]')).toBeNull();
+      const alertEl = reply.querySelector<HTMLElement>('[role="alert"]')!;
+      expect(alertEl).not.toBeNull();
+      expect(alertEl.textContent).toContain("The battlefield is not ready to record.");
+      expect(
+        Boolean(
+          actionsGroup.compareDocumentPosition(alertEl) & Node.DOCUMENT_POSITION_FOLLOWING
+        )
+      ).toBe(true);
+    } finally {
+      getContextSpy.mockRestore();
+    }
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

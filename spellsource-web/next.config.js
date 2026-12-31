@@ -47,7 +47,7 @@ const nextConfig = {
 
     return config
   },
-  headers: async () => ["/authoring/:path*", "/artwork-editor", "/static/besprited/:path*"].map(source => ({
+  headers: async () => ["/authoring/:path*", "/artwork-editor", "/static/besprited/:path*", "/static/wasm/:path*"].map(source => ({
     source,
     headers: [
       { key: "Cross-Origin-Opener-Policy", value: "same-origin" },

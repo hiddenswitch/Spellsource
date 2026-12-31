@@ -5042,6 +5042,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@jsquash/webp@npm:^2.0.0":
+  version: 2.0.0
+  resolution: "@jsquash/webp@npm:2.0.0"
+  checksum: 10c0/bea51a3876d516d37d5f40fdf96b42857de58699062cfc77e97272a7f3ccc727929b6d00a3ac155187692e16235d99216c5e4ff2887c4e294f734253cd643951
+  languageName: node
+  linkType: hard
+
 "@kubernetes/client-node@npm:^1.4.0":
   version: 1.4.0
   resolution: "@kubernetes/client-node@npm:1.4.0"
@@ -26587,6 +26594,7 @@ __metadata:
     "@hey-api/openapi-ts": "npm:0.99.0"
     "@hiddenswitch/besprited-mcp": "file:./vendor/hiddenswitch-besprited-mcp-0.8.0.tgz"
     "@improbable-eng/grpc-web": "npm:^0.15.0"
+    "@jsquash/webp": "npm:^2.0.0"
     "@mastra/ai-sdk": "npm:1.12.3"
     "@mastra/core": "npm:1.88.0"
     "@mastra/memory": "npm:1.45.0"

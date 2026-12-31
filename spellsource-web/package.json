@@ -1,6 +1,6 @@
 {
   "name": "spellsource-web",
-  "version": "0.10.197",
+  "version": "0.10.198",
   "description": "Spellsource Internet presence, including documentation, wiki and editor",
   "main": "index.js",
   "private": true,
@@ -54,6 +54,7 @@
     "@hey-api/client-fetch": "^0.5.1",
     "@hiddenswitch/besprited-mcp": "file:./vendor/hiddenswitch-besprited-mcp-0.8.0.tgz",
     "@improbable-eng/grpc-web": "^0.15.0",
+    "@jsquash/webp": "^2.0.0",
     "@mastra/ai-sdk": "1.12.3",
     "@mastra/core": "1.88.0",
     "@mastra/memory": "1.45.0",

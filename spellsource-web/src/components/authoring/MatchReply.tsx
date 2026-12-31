@@ -265,8 +265,9 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
           !setup.battlefieldStudy &&
           (setup.untargeted ||
             setup.cardTargetSelection?.trim().toUpperCase() === "NONE");
+        const nextAttempt = (activeSeat.current?.attempt ?? 0) + 1;
         const recordedCast = setup.battlefieldStudy
-          ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy)
+          ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy, { takeEpoch: nextAttempt })
           : {
             sourceId: source.id ?? sourceId,
             targetId: setup.target,
@@ -533,6 +534,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   const slot = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [reviewError, setReviewError] = useState("");
   useLayoutEffect(() => {
     setMounted(true);
     return register(props.current, slot.current!);
@@ -543,6 +545,10 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   const token = mounted && !effect && receipt(reply);
   const active = Boolean(key && seat?.key === key);
   const waiting = Boolean(key && pending === key);
+
+  useEffect(() => {
+    setReviewError("");
+  }, [active, seat?.attempt]);
 
   useEffect(() => {
     if (!active && fullscreen) {
@@ -612,7 +618,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   return <div ref={containerRef} className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} data-fullscreen={isFullscreen ? "true" : undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
     {mounted && (!token || active) && !isFullscreen && invitation}
     <div ref={slot} className={studio.matchFrame}>
-      {active && !effect && !isFullscreen && <MatchHeightGrip slot={slot} />}
+      {active && !isFullscreen && <MatchHeightGrip slot={slot} />}
     </div>
     {!active && (!invitation || token) && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
       title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match: ${label}` : undefined}
@@ -627,22 +633,20 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
           <label><input type="checkbox" checked={showing.autoPlay !== false} disabled={Boolean(pending)}
             onChange={e => void request({...reply, setup: {...showing, autoPlay: e.currentTarget.checked}}, "start")} />
             Auto-play</label>
-          <label>POV
-            <select aria-label="POV" value={showing.battlefieldStudy?.viewAs ?? showing.viewAs ?? "caster"}
-              disabled={Boolean(pending)} onChange={e => {
-                const viewAs: BattlefieldStudy["viewAs"] = e.currentTarget.value === "opponent" ? "opponent" : "caster";
-                const battlefieldStudy = showing.battlefieldStudy && {...showing.battlefieldStudy, viewAs} satisfies BattlefieldStudy;
-                void request({...reply, setup: {...showing, viewAs, battlefieldStudy}}, "start");
-              }}>
-              <option value="caster">Friend</option>
-              <option value="opponent">Opponent</option>
-            </select>
-          </label>
+          <select aria-label="POV" value={showing.battlefieldStudy?.viewAs ?? showing.viewAs ?? "caster"}
+            disabled={Boolean(pending)} onChange={e => {
+              const viewAs: BattlefieldStudy["viewAs"] = e.currentTarget.value === "opponent" ? "opponent" : "caster";
+              const battlefieldStudy = showing.battlefieldStudy && {...showing.battlefieldStudy, viewAs} satisfies BattlefieldStudy;
+              void request({...reply, setup: {...showing, viewAs, battlefieldStudy}}, "start");
+            }}>
+            <option value="caster">You</option>
+            <option value="opponent">Opponent</option>
+          </select>
         </div>
         {seat && "recordedCast" in seat.connection && seat.connection.recordedCast &&
           <EffectReview key={seat.attempt} slot={slot} card={showing.cardKey ?? "the preview spell"}
             previous={!!showing.compare} sourceId={seat.connection.recordedCast.sourceId}
-            statusKind={seat.connection.recordedCast.statusKind}/>}
+            statusKind={seat.connection.recordedCast.statusKind} onError={setReviewError}/>}
       </>}
       {effect && (showing ?? setup).previous && <button type="button" onClick={() => {
         const cur = showing ?? setup;
@@ -652,12 +656,11 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
       </button>}
       {effect && setup.cardKey && setup.primaryTexture &&
         <BespritedArtwork card={setup.cardKey} texture={setup.primaryTexture.name}
-          src={"data:image/png;base64," + setup.primaryTexture.base64Png}/>}
+          src={"data:image/png;base64," + setup.primaryTexture.base64Png} onError={setReviewError}/>}
       {!invitation && (active || token) && <button type="button" title={effect ? "Replay effect" : "Restart match"} aria-label={effect ? "Replay effect" : "Restart match"} disabled={Boolean(pending)}
         onClick={() => void request(showing ? {...reply,setup:showing} : reply, "start")}><FiRefreshCw aria-hidden /></button>}
       {active && <button
         type="button"
-        className={studio.matchFullscreenBtn}
         data-testid="match-fullscreen-toggle-btn"
         title={isFullscreen ? "Exit full screen" : "Full screen"}
         aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
@@ -665,9 +668,9 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
         onClick={toggleFullscreen}
       >
         {isFullscreen ? <FiMinimize2 aria-hidden /> : <FiMaximize2 aria-hidden />}
-        <span>{isFullscreen ? "Exit full screen" : "Full screen"}</span>
       </button>}
     </div>}
+    {reviewError && <p role="alert" className={studio.matchActionError}>{reviewError}</p>}
     {showing?.autoPlay === false && <p className={studio.motionHint}>{manualHint(showing)}</p>}
   </div>;
 }
