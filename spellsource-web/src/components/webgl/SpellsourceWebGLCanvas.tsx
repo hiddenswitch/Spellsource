@@ -1,4 +1,5 @@
 import {readBuildDescriptor} from "../../lib/webgl-build-request";
+import {notifyWorkshopViewportWheel} from "../../lib/authoring-chat-scroll";
 import {reportClientFailure, unityFailureHandler, unityDiagnostics} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import React, {
@@ -194,8 +195,10 @@ export function routeEmbeddedGestures(canvas: HTMLCanvasElement) {
     __spellsourceHandLayout?: {top: number; height: number}};
   state.__unityPointerOverScrollView = false;
   const wheel = (event: WheelEvent) => {
-    if (event.target === canvas && (event.ctrlKey || event.metaKey || !state.__unityPointerOverScrollView))
+    if (event.target === canvas && (event.ctrlKey || event.metaKey || !state.__unityPointerOverScrollView)) {
+      notifyWorkshopViewportWheel(event);
       event.stopImmediatePropagation();
+    }
   };
   // Let Unity see taps and drags, but only allow it to cancel native touch motion
   // when the gesture began in the card tray or on a scroll consumer.

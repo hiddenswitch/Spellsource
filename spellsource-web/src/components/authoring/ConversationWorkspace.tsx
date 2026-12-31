@@ -1,4 +1,5 @@
 import {actionFailure} from "../../lib/workshop-client-error";
+import {getWorkshopViewportScrollController} from "../../lib/authoring-chat-scroll";
 import {WorkshopSearchProvider} from "./WorkshopSearch";
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from "react";
 import {useRouter} from "next/router";
@@ -78,10 +79,15 @@ function useAuthoringVisualViewport(workspaceRef: React.RefObject<HTMLDivElement
         }
       }
 
-      // When keyboard opens and the chat thread was near the bottom, keep the latest message visible.
+      // When keyboard opens and the chat thread was pinned to the bottom, keep the latest message visible.
       if (keyboardLikelyOpen && !wasKeyboardOpen) {
         const vp = el.querySelector<HTMLElement>("[data-workshop-viewport]");
-        if (vp && vp.scrollHeight - (vp.scrollTop + vp.clientHeight) < 160) {
+        const scrollController = getWorkshopViewportScrollController(vp);
+        if (scrollController) {
+          requestAnimationFrame(() => {
+            scrollController.scrollIfFollowing("instant");
+          });
+        } else if (vp && vp.scrollHeight - (vp.scrollTop + vp.clientHeight) < 160) {
           requestAnimationFrame(() => {
             vp.scrollTop = vp.scrollHeight;
           });

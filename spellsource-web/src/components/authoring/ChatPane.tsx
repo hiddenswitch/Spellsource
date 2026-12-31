@@ -42,8 +42,12 @@ import {
 } from "@assistant-ui/react";
 import { useApolloClient, useMutation, useQuery, useSubscription } from "@apollo/client/react";
 import {
+  createWorkshopViewportScrollController,
+  getWorkshopViewportScrollController,
   hasActiveTextSelection,
   shouldAutoScrollChat,
+  type ScrollToBottomOptions,
+  type WorkshopViewportScrollController,
 } from "../../lib/authoring-chat-scroll";
 import {
   AuthoringConversationDocument,
@@ -229,7 +233,7 @@ function BespritedChatWorkspaceBridge({
           role: "user",
           content: [{ type: "text", text }],
         });
-        scrollWorkshopViewportToBottom("smooth");
+        scrollWorkshopViewportToBottom("smooth", { ownSend: true });
       } catch {
         // Ignore if runtime is unmounted
       }
@@ -295,6 +299,7 @@ function FirstMessage({projectId}: {projectId: string}) {
       for (const ref of stored.filter(isArtifactReference)) await composer.addAttachment(referenceAttachment(ref));
       for (const image of images) await composer.addAttachment(image);
       composer.send();
+      scrollWorkshopViewportToBottom("auto", { ownSend: true });
     })();
   }, [aui, projectId]);
   return null;
@@ -667,6 +672,18 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   };
 
   const apolloClient = useApolloClient();
+  const scrollControllerRef = useRef<WorkshopViewportScrollController | null>(null);
+  const attachViewportRef = useCallback((el: HTMLDivElement | null) => {
+    scrollControllerRef.current?.detach();
+    scrollControllerRef.current = el ? createWorkshopViewportScrollController(el) : null;
+  }, []);
+  useEffect(
+    () => () => {
+      scrollControllerRef.current?.detach();
+      scrollControllerRef.current = null;
+    },
+    []
+  );
 
   const [activeResponse] = useState(() => activeResponseStorage(history.active?.messageId));
   const transport = useMemo(
@@ -806,8 +823,20 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
           activeResponse={activeResponse}
         >
           <ThreadPrimitive.Root className={studio.thread}>
-            <AutoScrollOnUserTurn scrollOnMount={Boolean(history.active)} />
-            <ThreadPrimitive.Viewport data-workshop-viewport className={studio.viewport}>
+            <WorkshopViewportScrollSync
+              threadId={threadId}
+              controllerRef={scrollControllerRef}
+            />
+            <ThreadPrimitive.Viewport
+              ref={attachViewportRef}
+              tabIndex={-1}
+              data-workshop-viewport
+              autoScroll={false}
+              scrollToBottomOnRunStart={false}
+              scrollToBottomOnInitialize={false}
+              scrollToBottomOnThreadSwitch={false}
+              className={studio.viewport}
+            >
               <ThreadPrimitive.Empty><h1 className={navigation.greeting}>What shall we make?</h1></ThreadPrimitive.Empty>
 
               <FrameComposerBridge><ThreadPrimitive.Messages components={conversationMessageComponents} /></FrameComposerBridge>
@@ -940,7 +969,7 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
       if (sending) {
         attempt.current = null;
         if (composer.getState().text === item.text) composer.setText("");
-        scrollWorkshopViewportToBottom("smooth");
+        scrollWorkshopViewportToBottom("smooth", { ownSend: true });
       } else if (mode === "restore") {
         composer.setText([composer.getState().text, item.text].filter(Boolean).join("\n"));
       }
@@ -958,7 +987,7 @@ function ConversationComposer({threadId, activeResponse, tools}: Pick<ChatPanePr
         e.stopPropagation();
         void update("steer");
       } else {
-        scrollWorkshopViewportToBottom("smooth");
+        scrollWorkshopViewportToBottom("smooth", { ownSend: true });
       }
     }}>
     {pending.length > 0 && <div className={studio.pendingMessages} aria-live="polite">
@@ -1080,57 +1109,71 @@ export const WORKSHOP_COMPOSER_PLACEHOLDER =
 
 export function scrollWorkshopViewportToBottom(
   behavior: ScrollBehavior = "smooth",
-  options?: { force?: boolean },
+  options?: ScrollToBottomOptions,
 ): void {
   if (typeof document === "undefined") return;
+  const el = document.querySelector<HTMLElement>("[data-workshop-viewport]");
+  if (!el) return;
+  const controller = getWorkshopViewportScrollController(el);
+  if (controller) {
+    controller.scrollToBottom(behavior, options);
+    return;
+  }
   const run = () => {
-    const el = document.querySelector<HTMLElement>("[data-workshop-viewport]");
-    if (!el) return;
+    const target = document.querySelector<HTMLElement>("[data-workshop-viewport]");
+    if (!target) return;
     if (
       !options?.force &&
+      !options?.ownSend &&
       !shouldAutoScrollChat({
-        scrollHeight: el.scrollHeight,
-        scrollTop: el.scrollTop,
-        clientHeight: el.clientHeight,
+        scrollHeight: target.scrollHeight,
+        scrollTop: target.scrollTop,
+        clientHeight: target.clientHeight,
         hasNonCollapsedSelection: hasActiveTextSelection(),
         isOwnSend: false,
       })
     ) {
       return;
     }
-    el.scrollTo({ top: el.scrollHeight, behavior });
+    target.scrollTo({ top: target.scrollHeight, behavior });
   };
   if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => {
-      run();
-      setTimeout(run, 90);
-    });
+    requestAnimationFrame(run);
   } else {
     run();
   }
 }
 
-function AutoScrollOnUserTurn({ scrollOnMount = false }: { scrollOnMount?: boolean }) {
-  const lastUserId = useAuiState((s) => {
-    const msgs = s.thread?.messages;
-    if (!msgs) return "";
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      if (msgs[i]?.role === "user") return msgs[i]?.id ?? String(i);
+function WorkshopViewportScrollSync({
+  threadId,
+  controllerRef,
+}: {
+  threadId: string;
+  controllerRef: React.RefObject<WorkshopViewportScrollController | null>;
+}) {
+  const messageCount = useAuiState((s) => s.thread?.messages?.length ?? 0);
+  const prevThreadIdRef = useRef(threadId);
+
+  React.useLayoutEffect(() => {
+    let controller = controllerRef.current;
+    if (!controller && typeof document !== "undefined") {
+      const fallbackEl = document.querySelector<HTMLElement>("[data-workshop-viewport]");
+      if (fallbackEl) {
+        controller =
+          getWorkshopViewportScrollController(fallbackEl) ??
+          createWorkshopViewportScrollController(fallbackEl);
+        controllerRef.current = controller;
+      }
     }
-    return "";
-  });
-  const initialRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (initialRef.current === null) {
-      initialRef.current = lastUserId;
-      if (scrollOnMount) scrollWorkshopViewportToBottom("auto", { force: true });
+    if (!controller) return;
+    if (prevThreadIdRef.current !== threadId) {
+      prevThreadIdRef.current = threadId;
+      controller.resetForThread();
       return;
     }
-    if (lastUserId && lastUserId !== initialRef.current) {
-      initialRef.current = lastUserId;
-      scrollWorkshopViewportToBottom("smooth");
-    }
-  }, [lastUserId, scrollOnMount]);
+    controller.syncLayout();
+  }, [controllerRef, messageCount, threadId]);
+
   return null;
 }
 
