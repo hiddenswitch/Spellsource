@@ -17,7 +17,15 @@ export default async function chatStreamHandler(req: NextApiRequest, res: NextAp
   const gqlClient = new AuthoringGraphQLDataClient({ userSub: auth.userSub, accessToken: auth.accessToken });
 
   if (req.method === "DELETE") {
+    if (auth.isGuest) {
+      res.status(403).json({ error: "Guest viewers cannot stop runs." });
+      return;
+    }
+    const { getAuthoringSharingService } = await import("../../../server/authoring/sharing-service");
+    const sharing = getAuthoringSharingService();
+    const fgaAccess = await sharing.getConversationAccess(auth.userSub, threadId, auth);
     const stopped = await stopActiveRun(threadId, async active => {
+      if (fgaAccess.canManageSharing) return true;
       const row = (await gqlClient.getThreadMessages(threadId)).find(message => message.id === active);
       return row?.authorSub === auth.userSub;
     });

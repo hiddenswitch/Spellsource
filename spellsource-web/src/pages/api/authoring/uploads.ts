@@ -7,11 +7,26 @@ import { userUploadStore, UserFilesError } from "../../../server/authoring/user-
 
 export const config = {api: {bodyParser: false}};
 
+const INLINE_SAFE_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+function isInlineSafeRasterMediaType(mediaType: string): boolean {
+  return INLINE_SAFE_IMAGE_TYPES.has(mediaType.split(";", 1)[0].trim().toLowerCase());
+}
+
 export default async function uploads(req: NextApiRequest, res: NextApiResponse) {
-  const auth = await requireAuthoringApiAuth(req, res, {allowedMethods: ["GET", "POST"]});
+  const auth = await requireAuthoringApiAuth(req, res, {
+    allowedMethods: ["GET", "POST"],
+    rejectGuest: req.method === "POST",
+  });
   if (!auth) return;
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
   let store: ReturnType<typeof userUploadStore> | undefined;
   try {
     store = userUploadStore(auth.userSub, auth.accessToken);
@@ -24,7 +39,7 @@ export default async function uploads(req: NextApiRequest, res: NextApiResponse)
     if (typeof req.query.artifact === "string" && req.query.artifact.trim().length > 0) {
       const artifactPath = req.query.artifact.trim();
       const { bytes, mediaType } = await store.getArtifact(artifactPath);
-      if (!mediaType.startsWith("image/")) {
+      if (!isInlineSafeRasterMediaType(mediaType)) {
         const baseName = artifactPath.split("/").pop()?.replace(/[^a-zA-Z0-9._-]/g, "_") || "artifact";
         res.setHeader("Content-Disposition", `attachment; filename="${baseName}"`);
       }
@@ -34,13 +49,16 @@ export default async function uploads(req: NextApiRequest, res: NextApiResponse)
     }
     if (typeof req.query.hash === "string" && /^[0-9a-f]{64}$/i.test(req.query.hash.trim())) {
       const { bytes, mediaType } = await store.getByHash(req.query.hash.trim());
+      if (!isInlineSafeRasterMediaType(mediaType)) {
+        res.setHeader("Content-Disposition", "attachment");
+      }
       res.setHeader("Content-Type", mediaType);
       res.status(200).send(bytes);
       return;
     }
     if (req.query.owner !== auth.userSub || typeof req.query.name !== "string") throw new UserFilesError(404, "Attachment unavailable.");
     const {bytes, mediaType} = await store.get(req.query.name);
-    if (!mediaType.startsWith("image/")) res.setHeader("Content-Disposition", "attachment");
+    if (!isInlineSafeRasterMediaType(mediaType)) res.setHeader("Content-Disposition", "attachment");
     res.setHeader("Content-Type", mediaType);
     res.status(200).send(bytes);
   } catch (err) {

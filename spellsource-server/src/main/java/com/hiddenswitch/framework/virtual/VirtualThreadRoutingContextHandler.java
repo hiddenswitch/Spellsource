@@ -6,8 +6,8 @@ import io.vertx.ext.auth.User;
 import io.vertx.ext.web.RoutingContext;
 
 public class VirtualThreadRoutingContextHandler {
-	private static final InheritableThreadLocal<RoutingContext> context = new InheritableThreadLocal<>();
-	private static final InheritableThreadLocal<User> userOverride = new InheritableThreadLocal<>();
+	private static final ThreadLocal<RoutingContext> context = new ThreadLocal<>();
+	private static final ThreadLocal<User> userOverride = new ThreadLocal<>();
 	private static final java.util.regex.Pattern GRAPHQL_OP_PATTERN =
 			java.util.regex.Pattern.compile("^\\s*(?:mutation|query|subscription)\\s+([A-Za-z0-9_]+)");
 
@@ -16,11 +16,26 @@ public class VirtualThreadRoutingContextHandler {
 			if (!Thread.currentThread().isVirtual()) {
 				throw new IllegalStateException();
 			}
+			userOverride.remove();
 			context.set(ctx);
+			if (ctx == null) {
+				try {
+					toDecorate.handle(null);
+				} finally {
+					context.remove();
+				}
+				return;
+			}
 			var parent = Tracing.extractFromHeaders(ctx.request().headers());
 			var operationName = extractOperationName(ctx);
 			var span = Tracing.tracing().buildSpan(operationName).asChildOf(parent).start();
-			ctx.addEndHandler(v -> span.finish());
+			ctx.addEndHandler(v -> {
+				if (context.get() == ctx) {
+					context.remove();
+				}
+				userOverride.remove();
+				span.finish();
+			});
 			try (var ignored = Tracing.tracing().activateSpan(span)) {
 				toDecorate.handle(ctx);
 			}
@@ -56,6 +71,10 @@ public class VirtualThreadRoutingContextHandler {
 
 	public static void clearUser() {
 		userOverride.remove();
+	}
+
+	public static void clearContext() {
+		context.remove();
 	}
 
 	/**

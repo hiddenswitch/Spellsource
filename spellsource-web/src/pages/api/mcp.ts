@@ -26,6 +26,17 @@ export default async function spellsourceMcpApiHandler(
     });
     return;
   }
+  if (auth.isGuest) {
+    res.status(403).json({
+      jsonrpc: "2.0",
+      id: null,
+      error: {
+        code: -32003,
+        message: "Sign in with a full Spellsource account to use the authoring MCP server",
+      },
+    });
+    return;
+  }
 
   if (req.method === "GET") {
     res.status(200).json({

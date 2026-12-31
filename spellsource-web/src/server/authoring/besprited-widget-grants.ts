@@ -63,9 +63,40 @@ export async function sealBespritedWidgetGrant(input: {
     throw new Error(`Invalid Besprited backend port in ${input.backendOrigin}`);
   }
 
-  const widgetSessionId = isValidWidgetSessionId(input.preferredWidgetSessionId)
-    ? input.preferredWidgetSessionId
-    : `bwg_${randomUUID().replace(/-/g, "")}`;
+  let widgetSessionId = `bwg_${randomUUID().replace(/-/g, "")}`;
+  if (isValidWidgetSessionId(input.preferredWidgetSessionId)) {
+    // Only reuse a caller-supplied preferredWidgetSessionId if it is unclaimed or already owned by this userSub,
+    // preventing cross-user overwrite of another designer's active Besprited Redis grant.
+    let foreignOwner = false;
+    const memEntry = fallbackGrants.get(input.preferredWidgetSessionId);
+    if (memEntry && memEntry.expiresAt > Date.now()) {
+      try {
+        const parsed = JSON.parse(memEntry.raw) as { userSub?: string };
+        if (parsed.userSub && parsed.userSub !== input.userSub) {
+          foreignOwner = true;
+        }
+      } catch {
+        // ignore corrupt cache entry
+      }
+    }
+    if (!foreignOwner && getServerConfig().redis.enabled) {
+      try {
+        const client = getRequiredRedisClient("chat");
+        const existingRaw = await client.get(grantRedisKey(input.preferredWidgetSessionId));
+        if (existingRaw) {
+          const parsed = JSON.parse(existingRaw) as { userSub?: string };
+          if (parsed.userSub && parsed.userSub !== input.userSub) {
+            foreignOwner = true;
+          }
+        }
+      } catch {
+        // Offline Jest fallback
+      }
+    }
+    if (!foreignOwner) {
+      widgetSessionId = input.preferredWidgetSessionId;
+    }
+  }
   const sealed: SealedBespritedWidgetGrant = {
     widgetSessionId,
     userSub: input.userSub,

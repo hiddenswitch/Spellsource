@@ -261,7 +261,13 @@ def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
 
     if method == "tools/call":
         tool_name = params.get("name")
-        arguments = params.get("arguments") or {}
+        arguments = dict(params.get("arguments") or {})
+        if "workspace_root" in arguments:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32602, "message": "Invalid argument: workspace_root cannot be overridden"},
+            }
         handler = TOOL_HANDLERS.get(str(tool_name))
         if handler is None:
             return {

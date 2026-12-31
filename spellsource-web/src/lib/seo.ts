@@ -83,7 +83,7 @@ export function canonicalUrlForPath(asPath: string): string {
 }
 
 export function noIndexRoute(route: string): boolean {
-  return /^\/(?:404|api|authoring\/\[projectId\]|card-editor-example|game-3js|rogue-test|searchresults)(?:\/|$)/.test(
+  return /^\/(?:404|api|authoring\/\[projectId\]|card-editor-example|game-3js|playtest|rogue-test|searchresults|share)(?:\/|$)/.test(
     route
   );
 }

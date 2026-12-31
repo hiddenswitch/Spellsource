@@ -11,5 +11,6 @@ RUN node /spellsource/.yarn/verify-trust.cjs /etc/ssl/certs/ca-certificates.crt 
  && yarn install --immutable \
  && yarn build \
  && yarn cache clean
+ENV NODE_ENV=production
 EXPOSE 5678
 ENTRYPOINT ["yarn", "start"]

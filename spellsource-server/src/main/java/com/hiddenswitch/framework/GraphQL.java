@@ -193,10 +193,14 @@ public class GraphQL extends AbstractVirtualThreadVerticle {
 				})
 				.beforeExecute(handler1 -> {
 					// Set up VirtualThreadRoutingContextHandler thread-local so
-					// Accounts.userId() works inside subscription resolvers.
+					// Accounts.userId() works inside subscription resolvers, and always
+					// clear stale HTTP RoutingContext / previous WS user overrides.
+					VirtualThreadRoutingContextHandler.clearContext();
 					var connParams = handler1.context().connectionParams();
 					if (connParams instanceof User user) {
 						VirtualThreadRoutingContextHandler.setUser(user);
+					} else {
+						VirtualThreadRoutingContextHandler.clearUser();
 					}
 				})
 				.build();

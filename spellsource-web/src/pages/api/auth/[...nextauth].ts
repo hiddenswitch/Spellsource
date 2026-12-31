@@ -179,7 +179,19 @@ export function buildNextAuthOptions(): NextAuthOptions {
     callbacks: {
       session: async ({ session, token }) => {
         if (token) {
-          session.token = token;
+          // Whitelist only client-necessary session fields; never expose long-lived
+          // `refreshToken`, `idToken`, or raw `account` credentials via `/api/auth/session`.
+          session.token = {
+            sub: token.sub,
+            name: token.name,
+            email: token.email,
+            picture: token.picture,
+            accessToken: token.accessToken,
+            accessTokenExpires: token.accessTokenExpires,
+            isGuest: token.isGuest,
+            ...(token.error ? { error: token.error } : {}),
+            ...(token.user ? { user: token.user } : {}),
+          };
         }
         return session;
       },

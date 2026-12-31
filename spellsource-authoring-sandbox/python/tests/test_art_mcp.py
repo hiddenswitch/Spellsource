@@ -428,3 +428,26 @@ def test_twelve_cels_span_one_second_without_rounding_drift(tmp_path):
     times = [f.duration_ms for f in read_aseprite(path).frames]
     assert times == [83, 84, 83] * 4 + [250]
     assert sum(times[:12]) == 1000
+
+
+def test_external_cli_and_jsonrpc_reject_workspace_root_confinement_override(tmp_path):
+    from spellsource_art_mcp.cli import _filter_kwargs
+    from spellsource_art_mcp.server import handle_jsonrpc_message
+
+    with pytest.raises(ValueError, match="workspace_root"):
+        _filter_kwargs(art_ase_apply_ops, {"path": "x.aseprite", "ops": [], "workspace_root": "/"})
+
+    resp = handle_jsonrpc_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "art_ase_inspect",
+                "arguments": {"path": "etc/passwd", "workspace_root": "/"},
+            },
+        }
+    )
+    assert "error" in resp
+    assert resp["error"]["code"] == -32602
+    assert "workspace_root" in resp["error"]["message"]

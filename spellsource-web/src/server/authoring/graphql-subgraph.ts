@@ -293,29 +293,53 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
       auth
     );
     if (fgaAccess.canView) {
-      if (fgaAccess.canManageSharing && projectIdHint && sharing.getThreadProjectId(threadId) !== projectIdHint) {
-        await sharing.registerThreadOwnership({
-          projectId: projectIdHint,
-          threadId,
-          ownerSub: auth!.userSub,
-        });
+      const knownProjectId = sharing.getThreadProjectId(threadId);
+      if (projectIdHint && knownProjectId && knownProjectId !== projectIdHint) {
+        throw new Error("FORBIDDEN: Thread does not belong to the specified project.");
       }
       return fgaAccess;
     }
     if (auth && !auth.isGuest && sharing.getThreadOwnerSub(threadId) === null) {
-      const client = createDataClient(auth);
+      const client = createDataClient(auth) as ReturnType<typeof createDataClient> & {
+        getThreadSharingMeta?: AuthoringGraphQLDataClient["getThreadSharingMeta"];
+      };
+      if (typeof client.getThreadSharingMeta === "function") {
+        const meta = await client.getThreadSharingMeta(threadId).catch(() => undefined);
+        if (meta !== undefined) {
+          if (!meta) {
+            return fgaAccess;
+          }
+          if (projectIdHint && meta.projectId !== projectIdHint) {
+            throw new Error("FORBIDDEN: Thread does not belong to the specified project.");
+          }
+          await sharing.registerThreadOwnership({
+            projectId: meta.projectId,
+            threadId: meta.threadId,
+            ownerSub: meta.ownerSub,
+            title: meta.title,
+          });
+          return sharing.getConversationAccess(auth.userSub, threadId, auth);
+        }
+      }
       if (await client.canReadThread(threadId)) {
-        await sharing.registerThreadOwnership({
-          projectId: projectIdHint || sharing.getThreadProjectId(threadId) || threadId,
-          threadId,
-          ownerSub: auth.userSub,
-        });
+        const rows = await client.getThreadMessages(threadId);
+        const isAuthorOrEmpty =
+          rows.length === 0 || rows.some((r) => !r.authorSub || r.authorSub === auth.userSub);
+        if (isAuthorOrEmpty) {
+          return {
+            role: "OWNER" as const,
+            canView: true,
+            canEdit: true,
+            canManageSharing: true,
+            canDeleteAnyMessage: true,
+          };
+        }
         return {
-          role: "OWNER" as const,
+          role: "VIEWER" as const,
           canView: true,
-          canEdit: true,
-          canManageSharing: true,
-          canDeleteAnyMessage: true,
+          canEdit: false,
+          canManageSharing: false,
+          canDeleteAnyMessage: false,
         };
       }
     }
@@ -569,8 +593,12 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           }
           if (input.threadId) {
             const access = await resolveThreadAccess(auth, String(input.threadId));
-            if (access.canView && !access.canEdit) {
-              throw new Error("FORBIDDEN: View-only conversants cannot send messages.");
+            if (!access.canEdit) {
+              throw new Error(
+                access.canView
+                  ? "FORBIDDEN: View-only conversants cannot send messages."
+                  : "NOT_FOUND: Thread not found."
+              );
             }
           }
           let messages: unknown;
@@ -646,9 +674,16 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         args: { input: { type: new GraphQLNonNull(EnqueueAuthoringFollowUpInput) } },
         resolve: async (_root, { input }, ctx) => {
           const auth = requireAuth(ctx);
+          if (auth.isGuest) {
+            throw new Error("FORBIDDEN: Guest viewers cannot steer or queue messages.");
+          }
           const access = await resolveThreadAccess(auth, String(input.threadId));
-          if (access.canView && !access.canEdit) {
-            throw new Error("FORBIDDEN: View-only conversants cannot steer or queue messages.");
+          if (!access.canEdit) {
+            throw new Error(
+              access.canView
+                ? "FORBIDDEN: View-only conversants cannot steer or queue messages."
+                : "NOT_FOUND: Thread not found."
+            );
           }
           const text = String(input.text ?? "").trim();
           if (!text || text.length > 16_000) {
@@ -711,10 +746,16 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         },
         resolve: async (_root, args, ctx) => {
           const auth = requireAuth(ctx);
+          if (auth.isGuest) {
+            throw new Error("FORBIDDEN: Guest viewers cannot modify queued follow-ups.");
+          }
           const access = await resolveThreadAccess(auth, String(args.threadId));
-          const client = createDataClient(auth);
-          if (!access.canEdit && !(await client.canReadThread(args.threadId))) {
-            throw new Error("NOT_FOUND: Thread not found.");
+          if (!access.canEdit) {
+            throw new Error(
+              access.canView
+                ? "FORBIDDEN: View-only conversants cannot modify queued follow-ups."
+                : "NOT_FOUND: Thread not found."
+            );
           }
           const queue = createQueue(args.threadId, auth.userSub);
           await queue.remove(args.id, {
@@ -732,9 +773,16 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
         args: { threadId: { type: new GraphQLNonNull(GraphQLID) } },
         resolve: async (_root, args, ctx) => {
           const auth = requireAuth(ctx);
+          if (auth.isGuest) {
+            throw new Error("FORBIDDEN: Guest viewers cannot stop runs.");
+          }
           const access = await resolveThreadAccess(auth, args.threadId);
-          if (access.canView && !access.canEdit) {
-            throw new Error("FORBIDDEN: View-only conversants cannot stop runs.");
+          if (!access.canEdit) {
+            throw new Error(
+              access.canView
+                ? "FORBIDDEN: View-only conversants cannot stop runs."
+                : "NOT_FOUND: Thread not found."
+            );
           }
           const activeOwner = await sharing.getActiveRunOwnerAsync(args.threadId);
           if (activeOwner && activeOwner !== auth.userSub && !access.canManageSharing) {

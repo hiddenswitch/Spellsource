@@ -158,6 +158,9 @@ export default async function authoringProjectsHandler(
         "create_thread",
         "rename_thread",
         "archive_thread",
+        "steer_match",
+        "validate_vfx",
+        "start_constructed_bot_match",
       ]);
       if (auth.isGuest && guestBlockedOps.has(op)) {
         res.status(403).json({

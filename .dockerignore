@@ -1,0 +1,16 @@
+.git
+.git/**
+.gradle
+.gradle/**
+**/build
+**/node_modules
+**/.next
+spellsource-private
+spellsource-private/**
+.env
+.env.*
+*.pem
+*.p8
+*.p12
+*.jks
+*.keystore

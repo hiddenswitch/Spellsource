@@ -3,7 +3,7 @@ import { privateArtBytes, storePrivateArt } from "../../../server/authoring/art-
 import { ENDUSER_ID_ATTR, runWithChildSpan } from "../../../server/telemetry/tracing";
 import { z } from "zod";
 import { NextApiRequest, NextApiResponse } from "next";
-import { getSessionDirect } from "../auth/[...nextauth]";
+import { getValidNextAuthSession } from "../../../server/authoring/request-auth";
 import { ComfyRejection, followComfy, pause, readComfyImage, readComfyOutputs, submitComfyGraph, withComfyPromptAbortCancel, type ComfyOutputs, type ComfyRequestOptions } from "../../../server/comfy-client";
 import { pixelReports } from "../../../lib/comfy-graph";
 import { prepareReference, prepareReferencePixels } from "../../../lib/art-reference";
@@ -227,12 +227,11 @@ export async function generateArt(args: Request, prop?: Buffer) {
 }
 
 export default async function generateArtHandler(req: NextApiRequest, res: NextApiResponse) {
-  const session = await getSessionDirect(req);
+  const session = await getValidNextAuthSession(req);
   const userId = session?.token?.sub;
-
-  if (!userId) {
-    res.status(401).json("Must be logged in");
-    return;
+  if (!userId) return res.status(401).json("Must be logged in");
+  if (session.token?.isGuest) {
+    return res.status(403).json({ error: "Sign in with a full Spellsource account to generate artwork." });
   }
 
   const accessToken = session.token?.accessToken as string | undefined;

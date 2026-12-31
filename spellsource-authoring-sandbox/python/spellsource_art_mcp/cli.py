@@ -15,10 +15,12 @@ from .server import TOOL_HANDLERS
 
 
 def _filter_kwargs(fn, kwargs: dict) -> dict:
+    if "workspace_root" in kwargs:
+        raise ValueError("External callers must not override workspace_root")
     sig = inspect.signature(fn)
     if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-        return kwargs
-    allowed = set(sig.parameters.keys())
+        return {k: v for k, v in kwargs.items() if k != "workspace_root"}
+    allowed = set(sig.parameters.keys()) - {"workspace_root"}
     return {k: v for k, v in kwargs.items() if k in allowed}
 
 

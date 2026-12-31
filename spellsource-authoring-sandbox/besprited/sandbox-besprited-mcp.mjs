@@ -28,9 +28,20 @@ function resolveSafeArtifactPath(rawPath) {
   if (!baseName || baseName === "." || baseName === ".." || baseName.includes("..")) {
     throw new Error(`Invalid sandbox artifact path: ${rawPath}`);
   }
-  const resolved = path.resolve(ARTIFACTS_ROOT, baseName);
-  if (!resolved.startsWith(ARTIFACTS_ROOT + path.sep)) {
-    throw new Error(`Refusing path outside ${ARTIFACTS_ROOT}: ${rawPath}`);
+  const realRoot = fs.existsSync(ARTIFACTS_ROOT) ? fs.realpathSync(ARTIFACTS_ROOT) : ARTIFACTS_ROOT;
+  const resolved = path.resolve(realRoot, baseName);
+  if (!resolved.startsWith(realRoot + path.sep)) {
+    throw new Error(`Refusing path outside ${realRoot}: ${rawPath}`);
+  }
+  try {
+    const st = fs.lstatSync(resolved);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing symbolic link in sandbox artifacts: ${rawPath}`);
+    }
+  } catch (err) {
+    if (err && err.code !== "ENOENT") {
+      throw err;
+    }
   }
   return resolved;
 }

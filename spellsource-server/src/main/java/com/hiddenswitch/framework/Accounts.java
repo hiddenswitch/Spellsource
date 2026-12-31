@@ -347,6 +347,10 @@ public class Accounts {
 								return Future.failedFuture("must log in");
 							}
 
+							if (request.getIdsCount() > 100) {
+								return Future.failedFuture("Too many account IDs requested (max 100)");
+							}
+
 							// TODO: Join with friends
 							return (new UserEntityDao(Environment.jooqAkaDaoConfiguration(), Environment.sqlClient()))
 									.findManyByIds(request.getIdsList())

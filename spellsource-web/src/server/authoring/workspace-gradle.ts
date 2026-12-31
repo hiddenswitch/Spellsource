@@ -58,7 +58,13 @@ project = str(workspace / "java-project")
 logs = workspace / "artifacts" / "gradle"
 logs.mkdir(parents=True, exist_ok=True)
 log = logs / (str(uuid.uuid4()) + ".log")
-env = dict(os.environ, GRADLE_USER_HOME=home, GRADLE_RO_DEP_CACHE=str(source / "gradle-ro"))
+env = {
+    k: os.environ[k]
+    for k in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "JAVA_HOME")
+    if k in os.environ
+}
+env["GRADLE_USER_HOME"] = home
+env["GRADLE_RO_DEP_CACHE"] = str(source / "gradle-ro")
 script = (
     "sh " + shlex.quote(str(prepare_script)) + " " + shlex.quote(project) + " " + shlex.quote(home)
     + " && cd " + shlex.quote(project)

@@ -2692,6 +2692,13 @@ public final class AuthoringMatchManager {
 		if (session == null || session.closed.get()) {
 			return Future.failedFuture("Saved match has ended.");
 		}
+		var fga = OPEN_FGA_CLIENT;
+		if (fga != null && !user.equals(session.ownerSub)) {
+			String requiredRelation = mode == SeatClientMode.DUAL_CONTROLLER ? "can_control_seat0" : "can_spectate";
+			if (!fga.check(new OpenFgaClient.TupleKey(OpenFgaClient.user(user), requiredRelation, OpenFgaClient.matchSession(sessionId)))) {
+				return Future.failedFuture("FORBIDDEN: OpenFGA denied " + requiredRelation + " on match_session:" + sessionId);
+			}
+		}
 		session.sharedClients.put(user, mode);
 		return Future.succeededFuture();
 	}
@@ -2705,6 +2712,9 @@ public final class AuthoringMatchManager {
 		var to = SESSIONS_BY_ID.get(toSessionId);
 		if (from == null || to == null || to.closed.get() || to.concessionRequested || to.gameLoopFinished.isDone()) {
 			return Future.failedFuture("Target match session is unavailable.");
+		}
+		if (!Objects.equals(from.ownerSub, to.ownerSub)) {
+			return Future.failedFuture("FORBIDDEN: Cannot transfer shared clients across match sessions with different owners.");
 		}
 		if (to.vertx == null) {
 			return Future.failedFuture("Workshop transport is unavailable.");
@@ -2815,6 +2825,10 @@ public final class AuthoringMatchManager {
 			lock.lock();
 			try {
 				if (actionFuture != null && !actionFuture.isDone()) {
+					if (!pendingActions.isEmpty() && (actionIndex < 0 || actionIndex >= pendingActions.size())) {
+						throw new IllegalArgumentException(
+								"Invalid actionIndex " + actionIndex + " (valid 0.." + (pendingActions.size() - 1) + ")");
+					}
 					target = actionFuture;
 					actionFuture = null;
 				}

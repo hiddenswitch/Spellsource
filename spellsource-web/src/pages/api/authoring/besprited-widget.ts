@@ -37,7 +37,7 @@ import {
   readSandboxAsepriteBytes,
   toSandboxWorkspaceAsepritePath,
 } from "../../../server/authoring/sandbox-besprited-client";
-import { getSessionDirect } from "../auth/[...nextauth]";
+import { getValidNextAuthSession } from "../../../server/authoring/request-auth";
 
 const postBodySchema = z.object({
   session: z.string().min(1),
@@ -240,11 +240,12 @@ export default async function bespritedWidgetHandler(
     return res.status(200).json({ ok: true, upgradeAttached: true });
   }
 
-  const session = await getSessionDirect(req);
+  const session = await getValidNextAuthSession(req);
   const userSub = session?.token?.sub;
   if (!userSub) {
     return res.status(401).json({ error: "Sign in to access the Besprited workspace." });
   }
+  const isGuest = Boolean(session.token?.isGuest);
   const accessToken = (session.token?.accessToken as string | undefined) ?? "";
 
   if (req.method === "GET") {
@@ -260,7 +261,7 @@ export default async function bespritedWidgetHandler(
 
     if (!grant) {
       const hintProjectId = queryText(req, "projectId");
-      if (hintProjectId) {
+      if (hintProjectId && !isGuest) {
         const readOnlyParam = queryText(req, "readOnly");
         const rehydrated = await rehydrateWidgetSession({
           widgetSessionId,
@@ -348,6 +349,9 @@ export default async function bespritedWidgetHandler(
   }
 
   if (req.method === "POST") {
+    if (isGuest) {
+      return res.status(403).json({ error: "Sign in with a full Spellsource account to edit sprites." });
+    }
     const parsed = postBodySchema.safeParse(
       typeof req.body === "string" ? JSON.parse(req.body) : req.body
     );
@@ -360,6 +364,9 @@ export default async function bespritedWidgetHandler(
     const grant = await readOwnedBespritedWidgetGrant(parsed.data.session, userSub);
     if (!grant) {
       return res.status(404).json({ error: "Besprited widget session expired or unavailable." });
+    }
+    if (grant.readOnly) {
+      return res.status(403).json({ error: "Read-only Besprited sessions cannot save or assign artwork." });
     }
 
     try {

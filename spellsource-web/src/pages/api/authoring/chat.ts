@@ -28,7 +28,10 @@ export default async function authoringChatHandler(
     return;
   }
 
-  const auth = await requireAuthoringApiAuth(req, res, { allowedMethods: ["POST"] });
+  const auth = await requireAuthoringApiAuth(req, res, {
+    allowedMethods: ["POST"],
+    rejectGuest: true,
+  });
   if (!auth) return;
 
   const body = parseNextApiJsonBody<{

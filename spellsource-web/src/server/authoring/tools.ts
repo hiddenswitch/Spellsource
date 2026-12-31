@@ -202,8 +202,18 @@ Before executing multi-step authoring scenarios, activate the matching workspace
 - spellsource-art covers ComfyUI, Besprited, card art and VFX. For distinctive 4–8 px particle motifs prefer run_comfy_workflow with krea2-pixel-ref, a 128×128 canvas and a 1× guide from the sandbox. Set particleSize to the longest allowed painted side. Pick one key pose. Hand-place 1–3 px accents and draw decay cels by hand on a fixed pivot. See vfx-runtime.md. For spell ideas and complete casts read layered-casts.md. Use run_workspace_python with vfxStudy for layered examples, or spellsource-vfx init for a base plan or status (luau-playbook.md). Edit Luau and cels, rerun study.py and inspectPng. Pass the printed hierarchyPath and hierarchySha256 to build_spell_vfx for a checked preview before attaching. Preserve 12 FPS cels and 60 FPS motion.
 - set-skeleton-and-bulk-balance: Planning multi-card set skeletons, auditing ASFAN density & NWO complexity, and applying batch RFC 6902 patch_project_state balance sweeps.`;
 
+const INITIATOR_PRIVATE_SANDBOX_OR_UPLOAD_TOOLS = new Set([
+  "edit_aseprite_asset",
+  "manage_collection_decks_and_invites",
+  "read_workshop_artifact",
+  "run_workspace_gradle",
+  "run_workspace_python",
+  "search_workshop_artifacts",
+]);
+
 export type AuthoringToolExecutionContext = SpellsourceToolCoreContext & {
   assistantMessageId?: string;
+  isCrossUserSteered?: () => boolean;
   onToolProgress?: (toolCallId: string, progress: ArtProgress) => void;
 };
 
@@ -661,6 +671,11 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           ...(toolCallId ? { "spellsource.tool_call_id": toolCallId } : {}),
         });
         try {
+          if (ctx.isCrossUserSteered?.() && INITIATOR_PRIVATE_SANDBOX_OR_UPLOAD_TOOLS.has(toolName)) {
+            throw new Error(
+              `FORBIDDEN: ${toolName} accesses the turn initiator's private sandbox or personal collection and cannot execute after a cross-user steer. Queue a separate turn to run in your own isolated workspace.`
+            );
+          }
           return await otelContext.with(toolContext, () => originalExecute(input, options));
         } catch (error) {
           const signal = (options as { abortSignal?: AbortSignal } | undefined)?.abortSignal;

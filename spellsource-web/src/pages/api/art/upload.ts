@@ -1,5 +1,5 @@
 import { NextApiRequest, NextApiResponse } from "next";
-import { getSessionDirect } from "../auth/[...nextauth]";
+import { requireAuthoringApiAuth } from "../../../server/authoring/request-auth";
 import { randomUUID } from "crypto";
 import getRawBody from "raw-body";
 import sharp from "sharp";
@@ -13,15 +13,12 @@ export const config = {
 };
 
 export default async function uploadArtHandler(req: NextApiRequest, res: NextApiResponse) {
-  const session = await getSessionDirect(req);
-  const userId = session?.token?.sub;
-
-  if (!userId) {
-    res.status(401).json("Must be logged in");
-    return;
-  }
-
-  if (req.method !== "POST") return res.status(405).end();
+  const auth = await requireAuthoringApiAuth(req, res, {
+    allowedMethods: ["POST"],
+    rejectGuest: true,
+  });
+  if (!auth) return;
+  const userId = auth.userSub;
   const uuid = randomUUID();
 
   try {
@@ -33,7 +30,7 @@ export default async function uploadArtHandler(req: NextApiRequest, res: NextApi
     }
     const png = await decoder.rotate().png().toBuffer();
     if (req.query.reference === "1") {
-      const owner = {userSub: userId, accessToken: session.token?.accessToken as string | undefined};
+      const owner = { userSub: userId, accessToken: auth.accessToken || undefined };
       return res.json(await storePrivateArt(owner, png, "reference.png"));
     }
     await putS3Object({key: `images/uploaded/${userId}/${uuid}`, body: png, contentType: "image/png"});

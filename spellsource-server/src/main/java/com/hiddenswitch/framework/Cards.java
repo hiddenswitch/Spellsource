@@ -24,12 +24,7 @@ public class Cards {
 					throw new UnsupportedOperationException();
 				}
 
-				var userId = request.getUserId();
-
-				if (request.getUserId().isBlank()) {
-					userId = grpcServerRequest.routingContext().user().subject();
-				}
-
+				var userId = grpcServerRequest.routingContext().user().subject();
 				request = Hiddenswitch.GetCardsRequest.newBuilder(request).setUserId(userId).build();
 
 				try {

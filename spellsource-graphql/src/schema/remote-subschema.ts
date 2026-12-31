@@ -6,14 +6,14 @@ import { GraphQLSchema, getOperationAST, print } from "graphql";
 import { createClient } from "graphql-ws";
 import WebSocket from "ws";
 import { schemaRetryAttempts, schemaRetryDelayMs } from "../config";
-import { AuthRequest } from "../auth";
+import { AuthRequest, sanitizeBaggageEnduserHeader } from "../auth";
 
 export const buildUpstreamHeaders = (request?: {
   context?: unknown;
 }): Record<string, string> => {
   const req = request?.context as AuthRequest | undefined;
   const out: Record<string, string> = {};
-  if (req?.token) {
+  if (req?.token && !req.admin) {
     out.Authorization = `Bearer ${req.token}`;
   }
   const rawHeaders = (
@@ -22,6 +22,11 @@ export const buildUpstreamHeaders = (request?: {
   if (rawHeaders) {
     for (const name of ["traceparent", "tracestate", "baggage"] as const) {
       const val = rawHeaders[name];
+      if (name === "baggage" && (req?.admin || req?.auth?.sub)) {
+        const sanitized = sanitizeBaggageEnduserHeader(val, req?.auth?.sub);
+        if (sanitized) out.baggage = sanitized;
+        continue;
+      }
       if (typeof val === "string" && val.trim()) {
         out[name] =
           name === "traceparent" && val.includes(",")
@@ -33,13 +38,21 @@ export const buildUpstreamHeaders = (request?: {
     }
   }
   propagation.inject(otelContext.active(), out);
+  if (out.baggage && (req?.admin || req?.auth?.sub)) {
+    const sanitized = sanitizeBaggageEnduserHeader(out.baggage, req?.auth?.sub);
+    if (sanitized) {
+      out.baggage = sanitized;
+    } else {
+      delete out.baggage;
+    }
+  }
   return out;
 };
 
 export function createRemoteWsExecutor(wsEndpoint: string): Executor {
   return (executionRequest) => {
     const req = executionRequest.context as AuthRequest | undefined;
-    const token = req?.token;
+    const token = req?.admin ? undefined : req?.token;
 
     const client = createClient({
       url: wsEndpoint,

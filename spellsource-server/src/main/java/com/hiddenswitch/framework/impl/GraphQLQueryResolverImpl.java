@@ -200,6 +200,12 @@ public class GraphQLQueryResolverImpl implements QueryResolver, GraphQLQueryReso
 		if (userId == null) {
 			return Future.failedFuture("must be authenticated");
 		}
+		if (userIds == null || userIds.isEmpty()) {
+			return Future.succeededFuture(List.of());
+		}
+		if (userIds.size() > 100) {
+			return Future.failedFuture("Too many account IDs requested (max 100)");
+		}
 		var dao = new UserEntityDao(Environment.jooqAkaDaoConfiguration(), Environment.sqlClient());
 		return dao.findManyByIds(userIds)
 			.map(users -> users.stream().map(ue -> {

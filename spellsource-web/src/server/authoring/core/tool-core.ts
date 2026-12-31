@@ -5299,6 +5299,22 @@ export class SpellsourceToolCore {
         if (/__schema|__type/i.test(q)) {
           throw new Error("GraphQL schema introspection queries are disallowed in tool queries.");
         }
+        const { parse } = await import("graphql");
+        let parsedDoc: import("graphql").DocumentNode;
+        try {
+          parsedDoc = parse(q);
+        } catch (err) {
+          throw new Error(
+            `Invalid GraphQL query syntax: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+        for (const def of parsedDoc.definitions) {
+          if (def.kind === "OperationDefinition" && def.operation !== "query") {
+            throw new Error(
+              `FORBIDDEN: query_graphql only permits read-only 'query' operations (got '${def.operation}'). Use dedicated typed authoring tools for mutations.`
+            );
+          }
+        }
         const data = await this.ctx.gqlClient.executeGraphQL<Record<string, unknown>>(
           q,
           args.graphqlVariables ?? {}

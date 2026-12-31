@@ -7,17 +7,28 @@ import {
 } from "@apollo/server/plugin/landingPage/default";
 import express, { Application, NextFunction, Request, Response } from "express";
 import { createFullSchema } from "./schema/stitching";
-import { AuthRequest } from "./auth";
+import { AuthRequest, matchesPgJwtSecret, verifyBearerToken } from "./auth";
 import { isMaintenanceMode, isProduction } from "./config";
 import { WebSocketServer } from "ws";
 import { Server } from "node:http";
 import { GRAPHQL_TRANSPORT_WS_PROTOCOL } from "graphql-ws";
 import { useServer } from "graphql-ws/use/ws";
-import { execute, subscribe } from "graphql";
+import { NoSchemaIntrospectionCustomRule, execute, subscribe, validate } from "graphql";
 import { GRAPHQL_WS, SubscriptionServer } from "subscriptions-transport-ws";
 import { ApolloServerPluginDrainHttpServer } from "@apollo/server/plugin/drainHttpServer";
 
 type Handler = (req: Request, res: Response, next: NextFunction) => void;
+
+async function resolveVerifiedSubscriptionContext(
+  rawToken: string | undefined
+): Promise<Partial<Pick<AuthRequest, "admin" | "auth" | "token">>> {
+  if (!rawToken) return {};
+  if (matchesPgJwtSecret(rawToken)) {
+    return { token: rawToken, admin: true };
+  }
+  const auth = await verifyBearerToken(rawToken);
+  return { token: rawToken, auth };
+}
 
 export const setupApolloServer = async (app: Application, httpServer: Server): Promise<ApolloServer> => {
   const schema = await createFullSchema();
@@ -27,10 +38,31 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
   const serverCleanup = useServer(
     {
       schema,
+      onConnect: async (ctx) => {
+        const token = subscriptionToken(ctx.connectionParams, ctx.extra.request.url);
+        if (token) {
+          await resolveVerifiedSubscriptionContext(token);
+        }
+        return true;
+      },
+      onSubscribe: (_ctx, _id, payload) => {
+        if (!isProduction) return;
+        // Let graphql-ws run standard parse/validate, plus block production introspection over WS.
+        return undefined;
+      },
+      validate: (targetSchema, documentAST, rules) =>
+        validate(
+          targetSchema,
+          documentAST,
+          isProduction ? [...(rules ?? []), NoSchemaIntrospectionCustomRule] : rules
+        ),
       // The context returned here is passed as `executionRequest.context` to
       // schema executors — including the wsExecutor in spellsource.ts which
       // reads `token` to forward auth to the Java backend's connection_init.
-      context: (ctx) => ({ token: subscriptionToken(ctx.connectionParams, ctx.extra.request.url) }),
+      context: async (ctx) => {
+        const token = subscriptionToken(ctx.connectionParams, ctx.extra.request.url);
+        return resolveVerifiedSubscriptionContext(token);
+      },
     },
     graphqlWsServer,
   );
@@ -42,11 +74,12 @@ export const setupApolloServer = async (app: Application, httpServer: Server): P
       schema,
       execute: execute as any,
       subscribe: subscribe as any,
-      onConnect: (_params: any, _ws: any, connectionContext: any) => {
+      validationRules: isProduction ? [NoSchemaIntrospectionCustomRule] : [],
+      onConnect: async (_params: any, _ws: any, connectionContext: any) => {
         // onConnect's return value becomes the operation context for execute/subscribe.
         const token = subscriptionToken(_params, connectionContext?.request?.url);
         console.log(`[legacy-ws] client connected, hasToken=${!!token}`);
-        return { token };
+        return resolveVerifiedSubscriptionContext(token);
       },
       onOperation: (_msg: any, params: any) => {
         return params;
@@ -122,7 +155,6 @@ const ALLOWED_GRAPHQL_ORIGINS = new Set([
   "https://spellsource.com",
   "https://www.spellsource.com",
   "https://playspellsource.com",
-  "https://studio.apollographql.com",
 ]);
 
 export const addGraphqlCorsHeaders: Handler = (req, res, next) => {
@@ -136,10 +168,6 @@ export const addGraphqlCorsHeaders: Handler = (req, res, next) => {
       "access-control-allow-headers",
       "Content-Type, Authorization, traceparent, tracestate, baggage"
     );
-  } else if (isProduction) {
-    res.setHeader("access-control-allow-origin", "https://studio.apollographql.com");
-    res.setHeader("access-control-allow-credentials", "true");
-    res.setHeader("access-control-allow-methods", "POST");
   }
   if (req.method === "OPTIONS") {
     res.status(204).end();

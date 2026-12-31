@@ -629,6 +629,15 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		if (userId == null) {
 			return Future.failedFuture("must be authenticated");
 		}
+		if (projectId == null || projectId.isBlank()) {
+			return Future.failedFuture("projectId is required");
+		}
+		java.util.UUID projectUuid;
+		try {
+			projectUuid = java.util.UUID.fromString(projectId.trim());
+		} catch (IllegalArgumentException e) {
+			return Future.failedFuture("projectId must be a valid UUID");
+		}
 		if (pngBase64 == null || pngBase64.isBlank()) {
 			return Future.failedFuture("pngBase64 is required");
 		}
@@ -653,7 +662,41 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 		if (pngBytes.length > 4 * 1024 * 1024) {
 			return Future.failedFuture("Uploaded PNG exceeds 4 MiB limit");
 		}
-		return Environment.registerArtDurable(cardKey, ComfyArtClient.withoutPngText(pngBytes))
-				.map(hash -> new AuthoringArtUploadPayload(hash, "/art/" + hash + ".png"));
+		byte[] sanitizedPng = ComfyArtClient.withoutPngText(pngBytes);
+		return Environment.sqlClient()
+				.preparedQuery("""
+						SELECT NOT spellsource.is_guest_subject($1)
+						   AND EXISTS (
+						     SELECT 1 FROM spellsource.authoring_projects p
+						      WHERE p.id = $2
+						        AND p.is_archived = false
+						        AND (
+						          p.owner_sub = $1
+						          OR EXISTS (
+						            SELECT 1 FROM spellsource.authoring_project_members pm
+						             WHERE pm.project_id = p.id
+						               AND pm.user_sub = $1
+						               AND pm.role IN ('OWNER', 'EDITOR')
+						          )
+						          OR EXISTS (
+						            SELECT 1 FROM spellsource.authoring_thread_members tm
+						             WHERE tm.project_id = p.id
+						               AND tm.user_sub = $1
+						               AND tm.role = 'EDITOR'
+						          )
+						        )
+						   ) AS allowed
+						""")
+				.execute(io.vertx.sqlclient.Tuple.of(userId, projectUuid))
+				.compose(rows -> {
+					var it = rows.iterator();
+					boolean allowed = it.hasNext() && Boolean.TRUE.equals(it.next().getBoolean("allowed"));
+					if (!allowed) {
+						return Future.failedFuture("FORBIDDEN: Write access to project required to register art.");
+					}
+					// Register strictly by content-addressed SHA-256 hash (`name = null`) so user art never overwrites global card sprites.
+					return Environment.registerArtDurable(null, sanitizedPng)
+							.map(hash -> new AuthoringArtUploadPayload(hash, "/art/" + hash + ".png"));
+				});
 	}
 }

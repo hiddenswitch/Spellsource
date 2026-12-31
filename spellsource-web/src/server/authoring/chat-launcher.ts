@@ -79,6 +79,9 @@ export interface LaunchedAuthoringChatRun {
 export async function launchAuthoringChatTurn(
   params: LaunchAuthoringChatParams
 ): Promise<LaunchedAuthoringChatRun> {
+  if (params.auth.isGuest) {
+    throw new AuthoringChatLaunchError(403, "Guest viewers cannot send messages.");
+  }
   const { userSub, accessToken } = params.auth;
   const projectId = params.projectId.trim();
   if (!projectId) {
@@ -204,13 +207,18 @@ export async function launchAuthoringChatTurn(
         }
       );
     let authorizeArtwork = consentFor(lastUserMessage);
+    let taintedByCollaboratorSteer = false;
     const queue = new ChatQueue(thread.id, userSub);
     const deliver = (item: FollowUp) => {
+      if (item.authorSub && item.authorSub !== userSub) {
+        taintedByCollaboratorSteer = true;
+      }
       authorizeArtwork = consentFor(userMessage(item));
       response.append({ type: "data-followUp", data: item });
     };
     const tools = createAuthoringAgentTools({
       assistantMessageId,
+      isCrossUserSteered: () => taintedByCollaboratorSteer,
       authorizeArtwork: (change) => authorizeArtwork(change),
       accessToken,
       dimetricView: params.dimetricView === true,

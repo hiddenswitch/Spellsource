@@ -9,6 +9,7 @@ import {
   pgJwtSecret,
   realm,
 } from "./config";
+import { timingSafeEqual } from "node:crypto";
 import { Request, RequestHandler } from "express-serve-static-core";
 
 export type AuthRequest = Request & {
@@ -69,6 +70,8 @@ const getJwksClient = (jwksUri: string): JwksClient => {
     client = jwksRsa({
       jwksUri,
       cache: true,
+      rateLimit: true,
+      jwksRequestsPerMinute: 10,
     });
     jwksClients.set(jwksUri, client);
   }
@@ -143,13 +146,44 @@ export const createBearerTokenVerifier = (
 
 export const verifyBearerToken = createBearerTokenVerifier();
 
+export function matchesPgJwtSecret(candidate: string | undefined): boolean {
+  if (!pgJwtSecret || !candidate) return false;
+  const expected = Buffer.from(pgJwtSecret, "utf8");
+  const actual = Buffer.from(candidate, "utf8");
+  if (expected.length !== actual.length) return false;
+  return timingSafeEqual(expected, actual);
+}
+
+export function sanitizeBaggageEnduserHeader(
+  rawBaggage: string | string[] | undefined,
+  verifiedSub: string | undefined
+): string | undefined {
+  const joined = Array.isArray(rawBaggage) ? rawBaggage.join(",") : rawBaggage;
+  if (!joined || !joined.trim()) {
+    return verifiedSub ? `enduser.id=${encodeURIComponent(verifiedSub)}` : undefined;
+  }
+  const kept = joined
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => {
+      if (!part) return false;
+      const eq = part.indexOf("=");
+      const key = (eq >= 0 ? part.slice(0, eq) : part).trim();
+      return key !== "enduser.id";
+    });
+  if (verifiedSub) {
+    kept.push(`enduser.id=${encodeURIComponent(verifiedSub)}`);
+  }
+  return kept.length > 0 ? kept.join(",") : undefined;
+}
+
 export const ensureAuthenticatedContext = async (
   ctx: Partial<Pick<AuthRequest, "admin" | "auth" | "token">> | undefined
 ): Promise<Partial<Pick<AuthRequest, "admin" | "auth" | "token">>> => {
   if (!ctx || ctx.admin || ctx.auth || !ctx.token) {
     return ctx ?? {};
   }
-  if (pgJwtSecret && ctx.token === pgJwtSecret) {
+  if (matchesPgJwtSecret(ctx.token)) {
     return { ...ctx, admin: true };
   }
   try {
@@ -161,16 +195,28 @@ export const ensureAuthenticatedContext = async (
 };
 
 export const authenticate: RequestHandler = (req: AuthRequest, res, next) => {
-  const token = req.header("Authorization")?.replace("Bearer ", "");
+  const authHeader = req.header("Authorization");
+  const bearerMatch = authHeader ? /^Bearer\s+(\S+)$/i.exec(authHeader.trim()) : null;
+  if (authHeader && !bearerMatch) {
+    res.status(401).json({ message: "Invalid Authorization header" });
+    return;
+  }
+  const token = bearerMatch?.[1];
 
   if (!token) {
+    const sanitized = sanitizeBaggageEnduserHeader(req.headers.baggage, undefined);
+    if (sanitized) {
+      req.headers.baggage = sanitized;
+    } else {
+      delete req.headers.baggage;
+    }
     next();
     return;
   }
 
   req.token = token;
 
-  if (pgJwtSecret && token === pgJwtSecret) {
+  if (matchesPgJwtSecret(token)) {
     req.admin = true;
     next();
     return;
@@ -179,6 +225,12 @@ export const authenticate: RequestHandler = (req: AuthRequest, res, next) => {
   verifyBearerToken(token)
     .then((decoded) => {
       req.auth = decoded;
+      const sanitized = sanitizeBaggageEnduserHeader(req.headers.baggage, decoded.sub);
+      if (sanitized) {
+        req.headers.baggage = sanitized;
+      } else {
+        delete req.headers.baggage;
+      }
       next();
     })
     .catch(() => {
@@ -196,8 +248,10 @@ export const databaseSettings = (
   const role = request.admin ? "admin" : resolveAuthoringRole();
   const settings: Record<string, string> = {
     role,
-    "user.id": request.auth?.sub ?? "",
   };
+  if (request.auth?.sub) {
+    settings["user.id"] = request.auth.sub;
+  }
   if (!request.admin && request.token) {
     settings["spellsource.jwt"] = request.token;
   }

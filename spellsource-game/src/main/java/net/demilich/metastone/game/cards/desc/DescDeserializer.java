@@ -113,45 +113,62 @@ public abstract class DescDeserializer<T extends Desc<K, V>, K extends Enum<K>, 
 
 	@SuppressWarnings("unchecked")
 	protected Class<? extends V> resolveComponentClass(String suppliedClassName) {
+		if (suppliedClassName == null || suppliedClassName.isBlank()) {
+			return null;
+		}
 		Class<? extends V> cached = classCache.get(suppliedClassName);
 		if (cached != null) {
 			return cached;
 		}
-		String basePkg = getAbstractComponentClass().getPackage().getName();
+		Class<V> abstractComponentClass = getAbstractComponentClass();
+		String basePkg = abstractComponentClass.getPackage().getName();
 		String simpleName = suppliedClassName.contains(".")
 				? suppliedClassName.substring(suppliedClassName.lastIndexOf('.') + 1)
 				: suppliedClassName;
 
+		List<String> allowedPrefixes = new ArrayList<>(8);
+		allowedPrefixes.add(basePkg + ".");
 		List<String> candidates = new ArrayList<>(8);
 		candidates.add(basePkg + "." + suppliedClassName);
 		candidates.add(basePkg + ".custom." + simpleName);
 		candidates.add(basePkg + ".rogue." + simpleName);
 		candidates.add(basePkg + ".hearthstone." + simpleName);
 		for (ComponentPackageProvider provider : PACKAGE_PROVIDERS) {
-			for (String pkg : provider.getPackages(getAbstractComponentClass())) {
+			for (String pkg : provider.getPackages(abstractComponentClass)) {
+				allowedPrefixes.add(pkg + ".");
 				candidates.add(pkg + "." + simpleName);
 				if (!simpleName.equals(suppliedClassName)) {
 					candidates.add(pkg + "." + suppliedClassName);
 				}
 			}
 		}
-		if (suppliedClassName.contains(".")) {
+		if (suppliedClassName.contains(".")
+				&& allowedPrefixes.stream().anyMatch(suppliedClassName::startsWith)) {
 			candidates.add(suppliedClassName);
 		}
 
+		ClassLoader ownLoader = DescDeserializer.class.getClassLoader();
 		for (String candidate : candidates) {
 			try {
-				Class<? extends V> found = (Class<? extends V>) Class.forName(candidate);
+				Class<?> raw = Class.forName(candidate, false, ownLoader);
+				if (!abstractComponentClass.isAssignableFrom(raw)) {
+					continue;
+				}
+				Class<? extends V> found = Class.forName(candidate, true, ownLoader).asSubclass(abstractComponentClass);
 				classCache.put(suppliedClassName, found);
 				return found;
 			} catch (ClassNotFoundException ignored) {
 			}
 		}
 		ClassLoader ctxLoader = Thread.currentThread().getContextClassLoader();
-		if (ctxLoader != null && ctxLoader != DescDeserializer.class.getClassLoader()) {
+		if (ctxLoader != null && ctxLoader != ownLoader) {
 			for (String candidate : candidates) {
 				try {
-					return (Class<? extends V>) Class.forName(candidate, true, ctxLoader);
+					Class<?> raw = Class.forName(candidate, false, ctxLoader);
+					if (!abstractComponentClass.isAssignableFrom(raw)) {
+						continue;
+					}
+					return Class.forName(candidate, true, ctxLoader).asSubclass(abstractComponentClass);
 				} catch (ClassNotFoundException ignored) {
 				}
 			}

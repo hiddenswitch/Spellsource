@@ -2045,7 +2045,115 @@ public class AuthoringWorkspaceTests {
 						assertFalse(participantsJson.contains("guest-v-uuid-0009"));
 					}
 				}
+
+				// ── V58 Zero-Trust Hardening Assertions ─────────────────────────────────────
+				// 1. Thread EDITOR (User B) cannot steal project ownership (`owner_sub`) or archive owner's project
+				var beforeOwnerTheft = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement(
+						"UPDATE spellsource.authoring_projects SET owner_sub = 'user-b-uuid-0002' WHERE id = ?")) {
+					ps.setObject(1, projectAId);
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeUpdate).getSQLState(),
+							"Thread EDITOR must be blocked from mutating project owner_sub");
+				}
+				conn.rollback(beforeOwnerTheft);
+
+				var beforeEditorArchive = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement(
+						"UPDATE spellsource.authoring_projects SET is_archived = true WHERE id = ?")) {
+					ps.setObject(1, projectAId);
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeUpdate).getSQLState(),
+							"Thread EDITOR must be blocked from archiving owner's project");
+				}
+				conn.rollback(beforeEditorArchive);
+
+				// 2. Non-owner (User B) cannot forge a THREAD/PROJECT share link on Owner A's project
+				var beforeForgedLink = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_share_links (scope, project_id, thread_id, role, requires_auth, created_by_sub)
+						VALUES ('THREAD', ?, ?, 'EDITOR', true, 'user-b-uuid-0002')
+						""")) {
+					ps.setObject(1, projectAId);
+					ps.setObject(2, threadId);
+					assertThrows(SQLException.class, ps::executeUpdate,
+							"Non-owner must be blocked by FORCE RLS from creating share links on another user's project");
+				}
+				conn.rollback(beforeForgedLink);
+
+				// 3. Thread EDITOR (User B) cannot spoof `author_sub` as Owner A on `authoring_chat_messages`
+				var beforeSpoofAuthor = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_chat_messages (id, thread_id, project_id, author_sub, role, parts_json, status)
+						VALUES (?, ?, ?, 'user-a-uuid-0001', 'user', '[{"type":"text","text":"spoofed"}]'::jsonb, 'COMPLETE')
+						""")) {
+					ps.setObject(1, UUID.randomUUID());
+					ps.setObject(2, threadId);
+					ps.setObject(3, projectAId);
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeUpdate).getSQLState(),
+							"Collaborator must not be able to spoof another user's author_sub");
+				}
+				conn.rollback(beforeSpoofAuthor);
+
+				// 4. Cross-project `(thread_id, project_id)` binding on `authoring_thread_members` is blocked by composite FK
+				UUID projectBId = UUID.randomUUID();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_projects (id, owner_sub, slug, title, scope)
+						VALUES (?, 'user-b-uuid-0002', ?, 'Attacker Project', 'SINGLE_CARD')
+						""")) {
+					ps.setObject(1, projectBId);
+					ps.setString(2, "attacker-proj-" + projectBId);
+					assertEquals(1, ps.executeUpdate());
+				}
+				var beforeCrossProjectBind = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement("""
+						INSERT INTO spellsource.authoring_thread_members (thread_id, project_id, user_sub, project_owner_sub, role)
+						VALUES (?, ?, 'user-b-uuid-0002', 'user-b-uuid-0002', 'EDITOR')
+						""")) {
+					ps.setObject(1, threadId);
+					ps.setObject(2, projectBId);
+					assertThrows(SQLException.class, ps::executeUpdate,
+							"Composite FK must reject binding victim threadId to attacker projectId");
+				}
+				conn.rollback(beforeCrossProjectBind);
 				conn.commit();
+
+				// 5. Anonymous caller cannot delete rows from `spellsource.published_cards` (`starts_with(id, '')` closed)
+				enterAuthoringAppTx(conn, "");
+				var beforeAnonLookup = conn.setSavepoint();
+				try (PreparedStatement ps = conn.prepareStatement(
+						"SELECT user_sub FROM spellsource.lookup_authoring_collaborator('user-a-uuid-0001')")) {
+					assertEquals("42501", assertThrows(SQLException.class, ps::executeQuery).getSQLState(),
+							"Anonymous caller must be blocked from enumerating collaborators");
+				}
+				conn.rollback(beforeAnonLookup);
+				try (Statement st = conn.createStatement()) {
+					assertEquals(0, st.executeUpdate("DELETE FROM spellsource.published_cards WHERE id = '__nonexistent_or_any__'"));
+				}
+				conn.rollback();
+
+				// 6. DescDeserializer blocks arbitrary non-component JVM class loading / constructor invocation
+				assertThrows(Exception.class, () ->
+						io.vertx.core.json.Json.decodeValue("""
+								{"name":"Gadget Probe","type":"SPELL","heroClass":"ANY","rarity":"COMMON","baseManaCost":1,"description":"x","targetSelection":"NONE","spell":{"class":"DamageSpell","value":{"class":"java.util.ArrayList"}},"collectible":true,"set":"CUSTOM","fileFormatVersion":1}
+								""", CardDesc.class),
+						"DescDeserializer must reject arbitrary JVM classes outside game component hierarchy");
+
+				// 7. VirtualThreadRoutingContextHandler never leaks WebSocket userOverride into subsequent HTTP/anonymous tasks
+				var vtFuture = new java.util.concurrent.CompletableFuture<Void>();
+				Thread.ofVirtual().start(() -> {
+					try {
+						com.hiddenswitch.framework.virtual.VirtualThreadRoutingContextHandler.setUser(
+								io.vertx.ext.auth.User.fromName("ws-user-1"));
+						assertNotNull(com.hiddenswitch.framework.virtual.VirtualThreadRoutingContextHandler.user());
+						com.hiddenswitch.framework.virtual.VirtualThreadRoutingContextHandler.create(rc -> {
+							assertNull(com.hiddenswitch.framework.virtual.VirtualThreadRoutingContextHandler.user(),
+									"HTTP entry must clear any prior WebSocket userOverride on the virtual thread");
+						}).handle(null);
+						vtFuture.complete(null);
+					} catch (Throwable err) {
+						vtFuture.completeExceptionally(err);
+					}
+				});
+				vtFuture.get(5, TimeUnit.SECONDS);
 			}
 		}
 	}

@@ -218,7 +218,7 @@ export function getServerConfig(
   const issuer = `${keycloakUrl}/realms/${realm}`;
   const requireGraphql = env.AUTHORING_REQUIRE_GRAPHQL === "true" || inKubernetesCluster;
   const allowInsecureDevAuth =
-    env.AUTHORING_ALLOW_INSECURE_DEV_AUTH === "true" && !requireGraphql;
+    env.AUTHORING_ALLOW_INSECURE_DEV_AUTH === "true" && !requireGraphql && !isProduction;
 
   const testRedisUrl = env.TEST_REDIS_URL?.trim() || "";
   const configuredRedisUri = (testRedisUrl || env.REDIS_URI || env.REDIS_URL || "").trim();

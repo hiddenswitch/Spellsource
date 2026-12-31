@@ -40,6 +40,19 @@ export function decodeJwtClaimsUnverified(bearerToken: string): {
   }
 }
 
+export async function getValidNextAuthSession(req: NextApiRequest) {
+  const session = await getSessionDirect(req).catch(() => null);
+  if (!session?.token?.sub) return null;
+  if (session.token.error) return null;
+  if (
+    typeof session.token.accessTokenExpires === "number" &&
+    Date.now() >= session.token.accessTokenExpires
+  ) {
+    return null;
+  }
+  return session;
+}
+
 export async function resolveAuthoringCallerAuth(
   req: NextApiRequest,
   options?: { allowDevAnonymous?: boolean; allowBearerHeader?: boolean }
@@ -93,7 +106,7 @@ export async function resolveAuthoringCallerAuth(
     }
   }
 
-  const session = await getSessionDirect(req).catch(() => null);
+  const session = await getValidNextAuthSession(req);
   if (session?.token?.sub) {
     const accessToken = (session.token.accessToken as string | undefined) ?? "";
     const claims = accessToken ? decodeJwtClaimsUnverified(accessToken) : {};

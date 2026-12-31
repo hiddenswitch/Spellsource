@@ -67,15 +67,8 @@ const RESOLVE_SHARED_LANDING_QUERY = `
 
 export const getServerSideProps: GetServerSideProps<SharedLandingPageProps> = async (ctx) => {
   const inviteId = typeof ctx.params?.token === "string" ? ctx.params.token.trim() : "";
-  const host = ctx.req?.headers?.host || "spellsource.com";
-  const forwardedProto = ctx.req?.headers?.["x-forwarded-proto"];
-  const proto =
-    typeof forwardedProto === "string" && forwardedProto.trim()
-      ? forwardedProto.split(",")[0].trim()
-      : host.startsWith("localhost") || host.startsWith("127.0.0.1")
-      ? "http"
-      : "https";
-  const origin = `${proto}://${host}`;
+  const { getServerConfig } = await import("../../server/config");
+  const origin = getServerConfig().publicBaseUrl.replace(/\/+$/, "");
   const canonicalUrl = `${origin}/share/${encodeURIComponent(inviteId)}`;
 
   let link: AuthoringShareLinkRecord | null = null;
@@ -312,6 +305,7 @@ const SharedLandingPage: NextPage<SharedLandingPageProps> = ({
         canonicalUrl={canonicalUrl}
         image={ogImage}
         imageAlt={link.title}
+        noindex
       />
 
       <div style={{ maxWidth: 880, margin: "0 auto", display: "grid", gap: 24 }}>

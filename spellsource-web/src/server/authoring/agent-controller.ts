@@ -284,9 +284,16 @@ export class AuthoringAgentController {
                 }
                 for (const item of steers) {
                   deliver(item);
+                  const isCollaboratorSteer =
+                    Boolean(initiatorSub) &&
+                    Boolean(item.authorSub) &&
+                    item.authorSub !== initiatorSub;
+                  const formattedText = isCollaboratorSteer
+                    ? `[Steer from ${item.authorDisplayName?.trim() || item.authorSub}]: ${item.text}`
+                    : item.text;
                   currentMessages = [
                     ...currentMessages,
-                    { role: "user", content: [{ type: "text", text: item.text }] },
+                    { role: "user", content: [{ type: "text", text: formattedText }] },
                   ];
                 }
                 continue;

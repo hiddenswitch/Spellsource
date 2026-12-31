@@ -37,9 +37,10 @@ $$;
 do
 $$
     declare
-        r           record;
-        omit_parts  text := '';
-        object_type text;
+        r                record;
+        omit_parts       text := '';
+        object_type      text;
+        existing_comment text;
     begin
         for r in
             select n.nspname as schema,
@@ -51,6 +52,12 @@ $$
             where c.relkind in ('r', 'v', 'm') -- tables, views, matviews
               and n.nspname = 'spellsource'
             loop
+                existing_comment := obj_description(r.oid, 'pg_class');
+                -- Preserve explicit full @omit comments set by migrations (e.g. layered_art_revisions).
+                if existing_comment is not null and existing_comment ~ '^\s*@omit(\s*$|\n)' then
+                    continue;
+                end if;
+
                 omit_parts := null;
 
                 -- Full @omit if SELECT is missing

@@ -1,10 +1,16 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 delete process.env.PG_JWT_SECRET;
-const { authenticate, databaseSettings } = require('../src/auth');
+const {
+  authenticate,
+  databaseSettings,
+  sanitizeBaggageEnduserHeader,
+} = require('../src/auth');
+const { buildUpstreamHeaders } = require('../src/schema/remote-subschema');
+const { addGraphqlCorsHeaders } = require('../src/apollo-server');
 
-test('anonymous database requests use the restricted website role', () => {
-  assert.deepEqual(databaseSettings({}), { role: 'website', 'user.id': '' });
+test('anonymous database requests use the restricted website role without setting empty user.id', () => {
+  assert.deepEqual(databaseSettings({}), { role: 'website' });
 });
 
 test('authenticated database requests preserve the verified subject', () => {
@@ -25,7 +31,7 @@ test('authenticated database requests forward spellsource.jwt and honor PG_AUTHO
     );
     assert.deepEqual(
       databaseSettings({}),
-      { role: 'spellsource_authoring_app', 'user.id': '' }
+      { role: 'spellsource_authoring_app' }
     );
   } finally {
     if (prev === undefined) delete process.env.PG_AUTHORING_ROLE;
@@ -34,10 +40,48 @@ test('authenticated database requests forward spellsource.jwt and honor PG_AUTHO
 });
 
 test('the former fallback admin token is rejected', async () => {
-  const request = { header: () => 'Bearer Ice Block' };
+  const request = { header: () => 'Bearer Ice Block', headers: {} };
   await new Promise((resolve, reject) => {
     const response = { status(code) { assert.equal(code, 401); return this; }, json() { resolve(); } };
     authenticate(request, response, () => reject(new Error('Fallback token bypassed verification')));
   });
   assert.equal(request.admin, undefined);
+});
+
+test('spoofed enduser.id in W3C baggage is stripped for anonymous callers and pinned for verified users', () => {
+  assert.equal(
+    sanitizeBaggageEnduserHeader('enduser.id=victim-sub,spellsource.project_id=proj-1', undefined),
+    'spellsource.project_id=proj-1'
+  );
+  assert.equal(
+    sanitizeBaggageEnduserHeader('enduser.id=victim-sub,spellsource.project_id=proj-1', 'real-user-1'),
+    'spellsource.project_id=proj-1,enduser.id=real-user-1'
+  );
+  const adminHeaders = buildUpstreamHeaders({
+    context: {
+      admin: true,
+      token: 'super-secret-pg-jwt-token',
+      headers: { baggage: 'enduser.id=spoofed' },
+    },
+  });
+  assert.equal(adminHeaders.Authorization, undefined);
+  assert.equal(adminHeaders.baggage, undefined);
+});
+
+test('addGraphqlCorsHeaders rejects third-party studio.apollographql.com and allows spellsource.com', () => {
+  const studioHeaders = {};
+  addGraphqlCorsHeaders(
+    { method: 'POST', headers: { origin: 'https://studio.apollographql.com' } },
+    { setHeader(k, v) { studioHeaders[k] = v; } },
+    () => {}
+  );
+  assert.equal(studioHeaders['access-control-allow-origin'], undefined);
+
+  const allowedHeaders = {};
+  addGraphqlCorsHeaders(
+    { method: 'POST', headers: { origin: 'https://spellsource.com' } },
+    { setHeader(k, v) { allowedHeaders[k] = v; } },
+    () => {}
+  );
+  assert.equal(allowedHeaders['access-control-allow-origin'], 'https://spellsource.com');
 });
