@@ -2312,12 +2312,7 @@ public final class AuthoringMatchManager {
 				}
 			}
 			if (!sharedClients.isEmpty()) {
-				Spellsource.ServerToClientMessage bothHandsFrame = null;
-				if (spectatorHandVisibility == SpectatorHandVisibility.BOTH_HANDS
-						&& frame.hasGameState()
-						&& sharedClients.containsValue(SeatClientMode.SPECTATOR)) {
-					bothHandsFrame = buildBothHandsSpectatorFrame(frame);
-				}
+				Spellsource.ServerToClientMessage spectatorFrame = null;
 				for (var entry : sharedClients.entrySet()) {
 					var subUser = entry.getKey();
 					var clientMode = entry.getValue();
@@ -2327,7 +2322,16 @@ public final class AuthoringMatchManager {
 					}
 					var subSeat = WEBGL_SEATS.get(subUser);
 					if (subSeat == null) continue;
-					var outgoing = (clientMode == SeatClientMode.SPECTATOR && bothHandsFrame != null) ? bothHandsFrame : frame;
+					var outgoing = frame;
+					if (clientMode == SeatClientMode.SPECTATOR && frame.hasGameState()) {
+						if (spectatorFrame == null) {
+							var visible = spectatorHandVisibility == SpectatorHandVisibility.BOTH_HANDS
+									? buildBothHandsSpectatorFrame(frame) : frame;
+							spectatorFrame = visible.toBuilder().setGameState(
+									DeckInventory.withoutFaces(visible.getGameState().toBuilder())).build();
+						}
+						outgoing = spectatorFrame;
+					}
 					synchronized (subSeat) {
 						if (!closed.get() && subSeat.active == this) {
 							subSeat.writer.write(outgoing);

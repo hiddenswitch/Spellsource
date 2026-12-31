@@ -57,6 +57,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -164,6 +165,9 @@ public final class GameStateArena implements Serializable {
 	public Entity[][] zoneArrays;
 	public int[] zoneSizes;
 	public long sharedZoneMask;
+	// Immutable lower bounds are safe to share across snapshots. Never track a particular copy by ID.
+	private Map<String, Integer> publicDeck0 = Map.of();
+	private Map<String, Integer> publicDeck1 = Map.of();
 
 	// 3. Packed Environment Stacks
 	public int[] stackData;
@@ -216,6 +220,8 @@ public final class GameStateArena implements Serializable {
 
 		this.zoneArrays = parent.zoneArrays.clone();
 		this.zoneSizes = parent.zoneSizes.clone();
+		this.publicDeck0 = parent.publicDeck0;
+		this.publicDeck1 = parent.publicDeck1;
 		this.sharedZoneMask = -1L;
 
 		this.stackTops = parent.stackTops;
@@ -546,10 +552,46 @@ public final class GameStateArena implements Serializable {
 		return zoneArrays[slot][index];
 	}
 
+	public Map<String, Integer> publicDeckCopies(int player) {
+		return player == 1 ? publicDeck1 : publicDeck0;
+	}
+
+	private void setPublicDeckCopies(int player, Map<String, Integer> copies) {
+		if (player == 1) publicDeck1 = copies;
+		else publicDeck0 = copies;
+	}
+
+	/** A reveal can show the same copy twice. Only a public insertion proves another copy. */
+	public void observeDeckCard(Card card, boolean inserted) {
+		if (card == null || card.getZone() != Zones.DECK || card.isSecret() || card.hasAttribute(Attribute.HIDDEN)) return;
+		int player = card.getEntityLocation().getPlayer();
+		var known = publicDeckCopies(player);
+		if (!inserted && known.containsKey(card.getCardId())) return;
+		var next = new HashMap<>(known);
+		next.merge(card.getCardId(), 1, Integer::sum);
+		setPublicDeckCopies(player, Map.copyOf(next));
+	}
+
+	// Losing one unknown card can reduce *every* lower bound by one. Consulting the
+	// actual removed card would reveal whether a publicly shuffled card was drawn.
+	public void forgetDeckCopy(int player) {
+		var known = publicDeckCopies(player);
+		if (known.isEmpty()) return;
+		var next = new HashMap<String, Integer>();
+		known.forEach((id, count) -> {
+			if (count > 1) next.put(id, count - 1);
+		});
+		setPublicDeckCopies(player, Map.copyOf(next));
+	}
+
 	public void zoneSetUnchecked(int slot, int player, Zones zone, int index, Entity element, boolean hasLookup) {
 		int size = zoneSizes[slot];
 		if (index < 0 || index >= size) {
 			throw new IndexOutOfBoundsException("Index: " + index + ", Size: " + size);
+		}
+		// Sorting also uses this method, but it keeps all the original deck entries.
+		if (zone == Zones.DECK && (element.getZone() != Zones.DECK || element.getEntityLocation().getPlayer() != player)) {
+			forgetDeckCopy(player);
 		}
 		unshareZone(slot);
 		zoneArrays[slot][index] = element;
@@ -617,6 +659,7 @@ public final class GameStateArena implements Serializable {
 		int newSize = size - 1;
 		arr[newSize] = null;
 		zoneSizes[slot] = newSize;
+		if (zone == Zones.DECK) forgetDeckCopy(player);
 		result.setEntityLocation(EntityLocation.UNASSIGNED);
 		if (rId >= 0 && rId < entities.length && entities[rId] != null) {
 			entities[rId] = result;
@@ -632,6 +675,7 @@ public final class GameStateArena implements Serializable {
 	}
 
 	public void zoneClear(int slot, int player, boolean removeFromLookup) {
+		if (slot == slot(player, Zones.DECK)) setPublicDeckCopies(player, Map.of());
 		int size = zoneSizes[slot];
 		if (size == 0) {
 			return;
@@ -726,6 +770,7 @@ public final class GameStateArena implements Serializable {
 		int newSrcSize = srcSize - 1;
 		srcArr[newSrcSize] = null;
 		zoneSizes[srcSlot] = newSrcSize;
+		if (srcZone == Zones.DECK && srcSlot != dstSlot) forgetDeckCopy(srcPlayer);
 		for (int i = index; i < newSrcSize; i++) {
 			Entity shifted = srcArr[i];
 			int sId = shifted.getId();
@@ -838,6 +883,7 @@ public final class GameStateArena implements Serializable {
 		}
 
 		// Migrate all zones for this player from srcArena into targetArena
+		targetArena.setPublicDeckCopies(index, srcArena.publicDeckCopies(index));
 		for (Zones z : ALL_PLAYER_ZONES) {
 			int s = slot(index, z);
 			int size = srcArena.zoneSizes[s];

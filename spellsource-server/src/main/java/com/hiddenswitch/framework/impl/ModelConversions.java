@@ -31,7 +31,9 @@ import net.demilich.metastone.game.entities.HasCard;
 import net.demilich.metastone.game.entities.heroes.Hero;
 import net.demilich.metastone.game.entities.heroes.HeroClass;
 import net.demilich.metastone.game.entities.minions.Minion;
+import net.demilich.metastone.game.events.CardRevealedEvent;
 import net.demilich.metastone.game.events.DamageEvent;
+import net.demilich.metastone.game.events.DrawCardEvent;
 import com.hiddenswitch.spellsource.rpc.Spellsource.GameEventTypeMessage.GameEventType;
 import net.demilich.metastone.game.events.TriggerFired;
 import net.demilich.metastone.game.events.HasValue;
@@ -102,6 +104,7 @@ public class ModelConversions {
 		if (heroClasses != null) {
 			builder.addAllHeroClasses(Arrays.asList(heroClasses));
 		}
+		if (location.getZone() == Zones.DECK) builder.setId(-1).clearLocation();
 		return builder;
 	}
 
@@ -254,9 +257,6 @@ public class ModelConversions {
 
 	/**
 	 * Gets a client view of a game event.
-	 * <p>
-	 * This method does not correctly consider security issues accurately. It leaks which cards the opponent draws and 
-	 * which secrets the opponent plays. In the future, it will respect these limitations.
 	 *
 	 * @param event    A game engine event.
 	 * @param playerId The player requesting the view.
@@ -272,16 +272,17 @@ public class ModelConversions {
 				.setEventType(GameEventType.TRIGGER_FIRED)
 				.setTriggerFired(triggerFired);
 		var source = triggerEvent.getSource();
+		if (source != null && source.getZone() == Zones.DECK) {
+			messageEvent.getTriggerFiredBuilder().clearTriggerSourceId();
+		}
 		messageEvent.setIsSourcePlayerLocal(source != null && source.getOwner() == playerId);
 		if (source != null && (source.isInPlay() || source.getOwner() == playerId)) {
 			messageEvent.setSource(ModelConversions.getEntity(workingContext, source, playerId));
-		} else if (source instanceof Card card && !card.isSecret()
+		} else if (source instanceof Card card && !card.isSecret() && !card.hasAttribute(Attribute.HIDDEN)
 				&& triggerEvent.isHostRevealed()) {
 			// The public reveal identifies the printed card. Keep its deck position and instance state private.
 			messageEvent.getTriggerFiredBuilder().clearTriggerSourceId();
-			var printedCard = card.getDesc().create();
-			messageEvent.setSource(getEntity(workingContext, printedCard, playerId)
-					.setOwner(card.getOwner()).clearLocation());
+			messageEvent.setSource(DeckInventory.printedFace(workingContext, card, playerId));
 		}
 		return messageEvent;
 	}
@@ -294,6 +295,18 @@ public class ModelConversions {
 		var clientEvent = GameEvent.newBuilder();
 
 		clientEvent.setEventType(event.getEventType());
+
+		// Unity's draw cue needs only the target seat. Sending the card as either a
+		// target or a CardEvent would identify a draw behind the anonymous deck view.
+		if (event instanceof DrawCardEvent && event.getTargetPlayerId() != playerId) {
+			return clientEvent.setIsTargetPlayerLocal(false).setIsSourcePlayerLocal(event.getSourcePlayerId() == playerId);
+		}
+		java.util.function.Function<net.demilich.metastone.game.entities.Entity, Entity.Builder> eventEntity =
+				entity -> entity instanceof Card deckCard && deckCard.getZone() == Zones.DECK
+						&& (event instanceof CardRevealedEvent || event instanceof JoustEvent)
+						&& !deckCard.isSecret() && !deckCard.hasAttribute(Attribute.HIDDEN)
+						? DeckInventory.printedFace(workingContext, deckCard, playerId)
+						: getEntity(workingContext, entity, playerId);
 
 		var source = event.getSource(workingContext);
 		var target = event.getTarget();
@@ -310,11 +323,11 @@ public class ModelConversions {
 
 
 		if (source != null) {
-			clientEvent.setSource(getEntity(workingContext, source, playerId));
+			clientEvent.setSource(eventEntity.apply(source));
 		}
 
 		if (target != null && (targets == null || targets.isEmpty())) {
-			clientEvent.setTarget(getEntity(workingContext, target, playerId));
+			clientEvent.setTarget(eventEntity.apply(target));
 		}
 
 		// Deal with censoring the card for secrets
@@ -335,7 +348,7 @@ public class ModelConversions {
 				}
 				cardEvent.setCard(censoredCard);
 			} else {
-				cardEvent.setCard(getEntity(workingContext, card, playerId));
+				cardEvent.setCard(eventEntity.apply(card));
 			}
 			clientEvent.setCardEvent(cardEvent);
 		}
@@ -343,9 +356,9 @@ public class ModelConversions {
 		// Support plural targets
 		if (targets != null) {
 			if (targets.size() == 1) {
-				clientEvent.setTarget(getEntity(workingContext, targets.get(0), playerId));
+				clientEvent.setTarget(eventEntity.apply(targets.get(0)));
 			} else {
-				clientEvent.addAllTargets(targets.stream().map(e -> getEntity(workingContext, e, playerId).build()).collect(toList()));
+				clientEvent.addAllTargets(targets.stream().map(e -> eventEntity.apply(e).build()).collect(toList()));
 			}
 		}
 
@@ -370,9 +383,8 @@ public class ModelConversions {
 		if (event instanceof JoustEvent) {
 			var joustEvent = (JoustEvent) event;
 			clientEvent
-				.setJoust(GameEvent.JoustMessage.newBuilder().setOpponentCard(getEntity(workingContext,
-						joustEvent.getOpponentCard(), playerId))
-					.setOwnCard(getEntity(workingContext, joustEvent.getOwnCard(), playerId)));
+				.setJoust(GameEvent.JoustMessage.newBuilder().setOpponentCard(eventEntity.apply(joustEvent.getOpponentCard()))
+					.setOwnCard(eventEntity.apply(joustEvent.getOwnCard())));
 		}
 
 		return clientEvent;
@@ -398,7 +410,7 @@ public class ModelConversions {
 			boolean revealOpponentHand
 	) {
 		List<Entity> entities = new ArrayList<>();
-		// Censor the opponent hand and deck entities unless revealOpponentHand is enabled (e.g. BOTH_HANDS spectator mode).
+		// BOTH_HANDS is a spectator option. It never grants access to either deck.
 		// All minions are visible
 		// Heroes and players are visible
 		var localPlayerId = local.getId();
@@ -579,8 +591,9 @@ public class ModelConversions {
 			}
 		}
 
-		// Any missing entities will get a stand-in entry
-		entities.addAll(workingContext.getEntities().filter(e -> !visibleEntityIds.contains(e.getId()))
+		// Anonymous deck count tokens must not connect a known shuffle to its later draw.
+		// Even an empty card with the original ID or location would expose that link.
+		entities.addAll(workingContext.getEntities().filter(e -> e.getZone() != Zones.DECK && !visibleEntityIds.contains(e.getId()))
 			.map(e -> Entity.newBuilder()
 				.setId(e.getId())
 				.setOwner(e.getOwner())
@@ -588,8 +601,12 @@ public class ModelConversions {
 				.setEntityType(e.getEntityType()).build())
 			.collect(toList()));
 
-		// Sort the entities by ID
+		// Keep gameplay entities first. Older clients find a hero by card type and
+		// must not select an unplayed hero card from the inventory instead.
 		entities.sort(Comparator.comparingInt(Entity::getId));
+		for (var player : List.of(local, opponent)) {
+			DeckInventory.append(entities, workingContext, player, revealOpponentHand ? -1 : localPlayerId);
+		}
 
 		var gameStateBuilder = GameState.newBuilder()
 			.setIsLocalPlayerTurn(localPlayerId == workingContext.getActivePlayerId())
@@ -959,6 +976,12 @@ public class ModelConversions {
 			return Entity.newBuilder()
 				.setId(-1);
 		}
+		if (card.getZone() == Zones.DECK) {
+			if (card.getOwner() != localPlayerId || card.hasAttribute(Attribute.HIDDEN)) {
+				return Entity.newBuilder().setId(-1).setOwner(card.getOwner()).setEntityType(EntityType.CARD);
+			}
+			return DeckInventory.printedFace(workingContext, card, localPlayerId);
+		}
 
 		var entity = Entity.newBuilder()
 			.setEntityType(EntityType.CARD)
@@ -966,7 +989,6 @@ public class ModelConversions {
 			.setId(card.getId())
 			.setCardId(card.getCardId());
 		var owner = card.getOwner();
-		Player owningPlayer;
 		var description = card.getDescription();
 		if (owner != -1) {
 			if (card.getZone() == com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones.HAND
@@ -982,14 +1004,12 @@ public class ModelConversions {
 				entity.setPlayable(false);
 				entity.setManaCost(card.getBaseManaCost());
 			}
-			owningPlayer = workingContext.getPlayer(card.getOwner());
-			description = card.getDescription(workingContext, owningPlayer);
+			description = card.getDescription(workingContext, workingContext.getPlayer(owner));
 			entity.setOwner(card.getOwner());
 		} else {
 			entity.setPlayable(false);
 			entity.setManaCost(card.getBaseManaCost());
 			entity.setOwner(localPlayerId);
-			owningPlayer = Player.empty();
 		}
 
 		if (description == null) {
@@ -1052,8 +1072,12 @@ public class ModelConversions {
 					|| card.getBonusAttack() > 0
 					|| hostsTrigger);
 				entity.addAllTribes(Arrays.asList(card.getRaces()));
-				// Include handbuffs from WhereverTheyAre enchantments. Also use this for other effects!
-				visualizeEffectsInHand(workingContext, owningPlayer.getId(), card, entity);
+				// Printed faces have no owner and cannot carry hand buffs.
+				if (owner != -1) {
+					visualizeEffectsInHand(workingContext, owner, card, entity);
+				} else if (card.hasAttribute(Attribute.CARD_TAUNT)) {
+					entity.setTaunt(true);
+				}
 				break;
 			case WEAPON:
 				entity.setDurability(card.getDurability());
@@ -1283,12 +1307,15 @@ public class ModelConversions {
 	 */
 	static EntityChangeSet visibleEntities(
 		com.hiddenswitch.spellsource.common.GameState gameState) {
-		// TODO: Return array of indices
-		return EntityChangeSet.newBuilder().addAllIds(Stream.concat(gameState.getPlayer1().getLookup().stream(),
+		var changes = EntityChangeSet.newBuilder().addAllIds(Stream.concat(gameState.getPlayer1().getLookup().stream(),
 				gameState.getPlayer2().getLookup().stream())
+			.filter(entity -> entity.getZone() != Zones.DECK)
 			.sorted(Games.ENTITY_NATURAL_ORDER)
 			.map(net.demilich.metastone.game.entities.Entity::getId)
-			.collect(toList())).build();
+			.collect(toList()));
+		DeckInventory.countIds(gameState.getPlayer1()).forEach(changes::addIds);
+		DeckInventory.countIds(gameState.getPlayer2()).forEach(changes::addIds);
+		return changes.build();
 	}
 
 	/**
@@ -1306,8 +1333,9 @@ public class ModelConversions {
 			var gameStates = ReplayGameStates.newBuilder();
 			var gameStateFirst = getGameState(ctx, ctx.getPlayer1(), ctx.getPlayer2());
 			var gameStateSecond = getGameState(ctx, ctx.getPlayer2(), ctx.getPlayer1());
-			gameStates.setFirst(gameStateFirst);
-			gameStates.setSecond(gameStateSecond);
+			// Replays are shared and contain both POVs. They must not carry private deck lists.
+			gameStates.setFirst(DeckInventory.withoutFaces(gameStateFirst));
+			gameStates.setSecond(DeckInventory.withoutFaces(gameStateSecond));
 			replay.addGameStates(gameStates);
 
 			var gameStateNew = ctx.getGameState();

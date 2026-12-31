@@ -4186,6 +4186,12 @@ card.getZone());
 		}
 
 		switch (attribute) {
+			case CARD_ID:
+			case AURA_CARD_ID:
+				if (target.getZone() == Zones.DECK) {
+					GameStateArena.getContextArena(context).forgetDeckCopy(target.getEntityLocation().getPlayer());
+				}
+				break;
 			case STEALTH:
 				fireGameEvent(new BasicGameEvent(GameEventType.LOSE_STEALTH, context, player, source, target));
 				break;
@@ -4819,6 +4825,12 @@ card.getZone());
 	 */
 	public boolean shuffleToDeck(Player player, @Nullable Entity relatedEntity, @NotNull Card card, boolean extraCopy,
 	 boolean keepCardCostModifiers, int sourcePlayerId) {
+		return shuffleToDeck(player, relatedEntity, card, extraCopy, keepCardCostModifiers, sourcePlayerId, false);
+	}
+
+	/** Only set publicInsertion for a shuffle whose exact printed identity is public before it happens. */
+	public boolean shuffleToDeck(Player player, @Nullable Entity relatedEntity, @NotNull Card card, boolean extraCopy,
+			boolean keepCardCostModifiers, int sourcePlayerId, boolean publicInsertion) {
 		if (card.isReadOnly()) {
 			card = card.getCopy();
 		}
@@ -4836,12 +4848,16 @@ card.getZone());
 				removeEnchantments(card, true, keepCardCostModifiers, false);
 			}
 
+			boolean alreadyInDeck = card.getZone() == Zones.DECK;
 			if (count == 0) {
 				card.moveOrAddTo(context, Zones.DECK);
 			} else {
 				card.moveOrAddTo(context, Zones.DECK, random(count));
 			}
 
+			if (publicInsertion && !alreadyInDeck && !context.getIgnoreEvents()) {
+				GameStateArena.getContextArena(context).observeDeckCard(card, true);
+			}
 			addEnchantments(player, card, card, card);
 
 			if (relatedEntity != null) {
@@ -5750,6 +5766,15 @@ card.getZone());
 			throw new IllegalStateException("infinite recursion");
 		}
 
+		// Record knowledge before listeners snapshot the board. Quiet shuffles and random
+		// generation do not reveal a face merely because the engine knows its identity.
+		if (event instanceof CardRevealedEvent reveal) {
+			GameStateArena.getContextArena(context).observeDeckCard(reveal.getSourceCard(), false);
+		} else if (event instanceof JoustEvent joust) {
+			var arena = GameStateArena.getContextArena(context);
+			arena.observeDeckCard(joust.getOwnCard(), false);
+			arena.observeDeckCard(joust.getOpponentCard(), false);
+		}
 		context.onNotificationWillFire(event);
 
 		var eventType = event.getEventType();

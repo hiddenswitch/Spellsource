@@ -11,8 +11,9 @@ import net.demilich.metastone.game.entities.Entity;
 public final class ShuffleOriginalToDeckSpell extends ShuffleToDeckSpell {
 
 	@Override
-	protected Card shuffle(GameContext context, Player player, Entity source, Entity targetEntity, Card targetCard, boolean extraCopy, int sourcePlayerId) {
-		context.getLogic().shuffleToDeck(player, targetCard, extraCopy, sourcePlayerId);
+	protected Card shuffle(GameContext context, Player player, Entity source, Entity targetEntity, Card targetCard,
+			boolean extraCopy, int sourcePlayerId, boolean publicInsertion) {
+		context.getLogic().shuffleToDeck(player, null, targetCard, extraCopy, false, sourcePlayerId, publicInsertion);
 		return targetCard;
 	}
 }

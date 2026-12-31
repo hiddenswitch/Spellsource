@@ -11,6 +11,7 @@ import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.cards.AttributeMap;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.cards.CardCatalogue;
+import net.demilich.metastone.game.cards.desc.compiler.GameStateArena;
 import net.demilich.metastone.game.decks.DeckFormat;
 import net.demilich.metastone.game.entities.Actor;
 import net.demilich.metastone.game.entities.Entity;
@@ -149,6 +150,9 @@ public final class AuthoringGameStateSerializer {
 			deckArr.add(card.getCardId());
 		}
 		p.put("deck", deckArr);
+		var publicDeck = new JsonObject();
+		GameStateArena.getContextArena(context).publicDeckCopies(player.getId()).forEach(publicDeck::put);
+		if (!publicDeck.isEmpty()) p.put("publicDeckCopies", publicDeck);
 
 		var boardArr = new JsonArray();
 		for (var minion : player.getMinions()) {
@@ -390,6 +394,7 @@ public final class AuthoringGameStateSerializer {
 		// Deck (preserve exact order)
 		player.getDeck().clear();
 		var deckArr = pJson.getJsonArray("deck", new JsonArray());
+		var publicDeck = pJson.getJsonObject("publicDeckCopies", new JsonObject()).copy();
 		for (int i = 0; i < deckArr.size(); i++) {
 			var cardId = deckArr.getString(i);
 			if (cardId != null && hasCard(catalogue, cardId)) {
@@ -397,6 +402,11 @@ public final class AuthoringGameStateSerializer {
 				card.setId(logic.generateId());
 				card.setOwner(pid);
 				card.moveOrAddTo(context, Zones.DECK);
+				int remaining = publicDeck.getInteger(cardId, 0);
+				if (remaining > 0) {
+					GameStateArena.getContextArena(context).observeDeckCard(card, true);
+					publicDeck.put(cardId, remaining - 1);
+				}
 			}
 		}
 

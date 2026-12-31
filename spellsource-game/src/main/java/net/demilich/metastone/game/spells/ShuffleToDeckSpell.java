@@ -2,8 +2,10 @@ package net.demilich.metastone.game.spells;
 
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
+import net.demilich.metastone.game.cards.Attribute;
 import net.demilich.metastone.game.cards.Card;
 import net.demilich.metastone.game.cards.CardList;
+import net.demilich.metastone.game.entities.Actor;
 import net.demilich.metastone.game.entities.Entity;
 import net.demilich.metastone.game.spells.desc.SpellArg;
 import net.demilich.metastone.game.spells.desc.SpellDesc;
@@ -72,7 +74,8 @@ public class ShuffleToDeckSpell extends Spell {
 					? context.getCardById(target.getSourceCard().getCardId())
 					: target.getSourceCard();
 			for (int i = 0; i < howMany; i++) {
-				Card copy = shuffle(context, player, source, null, baseTargetCard, exclusive, source.getOwner());
+				Card copy = shuffle(context, player, source, null, baseTargetCard, exclusive, source.getOwner(),
+						isPublicFace(source) && isPublicFace(target));
 				if (copy == null) {
 					LOGGER.warn("onCast {} {}: Failed to shuffle {}, deck size was {}", context.getGameId(), source, target, player.getDeck().size());
 					continue;
@@ -89,10 +92,15 @@ public class ShuffleToDeckSpell extends Spell {
 		CardList cards = SpellUtils.getCards(context, player, target, source, desc,
 				desc.getValue(SpellArg.VALUE, context, player, target, source, 1));
 
+		// A printed, fixed insertion is knowable. A choice from a pool, a private
+		// target, OUTPUT_CARD, and other dynamically resolved IDs are not.
+		boolean fixedCard = isPublicFace(source) && !desc.containsKey(SpellArg.CARDS)
+				&& !desc.containsKey(SpellArg.CARD_SOURCE) && !desc.containsKey(SpellArg.CARD_FILTER);
 		Map<Card, Boolean> didShuffle = new LinkedHashMap<>();
 		for (int i = 0; i < howMany; i++) {
 			for (Card original : cards) {
-				Card copy = shuffle(context, player, source, null, original, exclusive, source.getOwner());
+				Card copy = shuffle(context, player, source, null, original, exclusive, source.getOwner(),
+						fixedCard && original.getCardId().equals(desc.get(SpellArg.CARD)));
 				if (copy != null) {
 					didShuffle.put(copy, copy.getZone() == Zones.DECK);
 				}
@@ -106,8 +114,22 @@ public class ShuffleToDeckSpell extends Spell {
 		}
 	}
 
-	protected Card shuffle(GameContext context, Player player, Entity source, Entity targetEntity, Card targetCard, boolean extraCopy, int sourcePlayerId) {
-		return CopyCardSpell.copyCard(context, player, source, targetCard, (playerId, card) -> context.getLogic().shuffleToDeck(player, card, extraCopy, sourcePlayerId));
+	protected static boolean isPublicFace(Entity entity) {
+		if (entity == null || entity.hasAttribute(Attribute.HIDDEN) || entity instanceof Card card && card.isSecret()) {
+			return false;
+		}
+		return switch (entity.getZone()) {
+			case BATTLEFIELD, HERO, HERO_POWER, WEAPON, QUEST -> true;
+			case SET_ASIDE_ZONE, GRAVEYARD -> entity instanceof Actor actor && actor.isDestroyed()
+					|| entity.hasAttribute(Attribute.PLAYED_FROM_HAND_OR_DECK);
+			default -> false;
+		};
+	}
+
+	protected Card shuffle(GameContext context, Player player, Entity source, Entity targetEntity, Card targetCard,
+			boolean extraCopy, int sourcePlayerId, boolean publicInsertion) {
+		return CopyCardSpell.copyCard(context, player, source, targetCard, (playerId, card) ->
+				context.getLogic().shuffleToDeck(player, null, card, extraCopy, false, sourcePlayerId, publicInsertion));
 	}
 }
 

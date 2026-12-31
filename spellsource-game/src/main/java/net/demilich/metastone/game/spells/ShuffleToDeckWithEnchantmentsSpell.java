@@ -66,7 +66,7 @@ public class ShuffleToDeckWithEnchantmentsSpell extends ShuffleMinionToDeckSpell
 		if (!copiedCard.hasAttribute(Attribute.KEEPS_ENCHANTMENTS)) {
 			copiedCard.setAttribute(Attribute.KEEPS_ENCHANTMENTS);
 		}
-		context.getLogic().shuffleToDeck(player, copiedCard, false);
+		context.getLogic().shuffleToDeck(player, null, copiedCard, false, false, player.getId(), isPublicFace(target));
 		SpellUtils.processKeptEnchantments(target, copiedCard);
 	}
 }

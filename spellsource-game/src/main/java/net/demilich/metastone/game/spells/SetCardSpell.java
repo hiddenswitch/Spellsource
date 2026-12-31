@@ -3,6 +3,8 @@ package net.demilich.metastone.game.spells;
 import net.demilich.metastone.game.GameContext;
 import net.demilich.metastone.game.Player;
 import net.demilich.metastone.game.cards.Card;
+import net.demilich.metastone.game.cards.desc.compiler.GameStateArena;
+import com.hiddenswitch.spellsource.rpc.Spellsource.ZonesMessage.Zones;
 import net.demilich.metastone.game.entities.Entity;
 import net.demilich.metastone.game.spells.desc.SpellArg;
 import net.demilich.metastone.game.spells.desc.SpellDesc;
@@ -77,6 +79,9 @@ public final class SetCardSpell extends Spell {
 
 		if (target instanceof Card) {
 			logger.debug("onCast {} {}: Setting {}'s card ID to {}", context.getGameId(), source, target, cardId);
+			if (target.getZone() == Zones.DECK) {
+				GameStateArena.getContextArena(context).forgetDeckCopy(target.getEntityLocation().getPlayer());
+			}
 			target.getAttributes().put(attr, cardId);
 		} else {
 			logger.error("onCast {} {}: Trying to set {}'s {} attribute to {}. It is not a card, which is not supported.",

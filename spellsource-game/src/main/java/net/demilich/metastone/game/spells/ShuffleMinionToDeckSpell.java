@@ -32,7 +32,9 @@ public class ShuffleMinionToDeckSpell extends ShuffleToDeckSpell {
 	}
 
 	@Override
-	protected Card shuffle(GameContext context, Player player, Entity source, Entity targetEntity, Card targetCard, boolean extraCopy, int sourcePlayerId) {
-		return CopyCardSpell.copyCard(context, player, source, targetCard, (playerId, card) -> context.getLogic().shuffleToDeck(player, targetEntity, card, extraCopy, false, sourcePlayerId));
+	protected Card shuffle(GameContext context, Player player, Entity source, Entity targetEntity, Card targetCard,
+			boolean extraCopy, int sourcePlayerId, boolean publicInsertion) {
+		return CopyCardSpell.copyCard(context, player, source, targetCard, (playerId, card) ->
+				context.getLogic().shuffleToDeck(player, targetEntity, card, extraCopy, false, sourcePlayerId, publicInsertion));
 	}
 }
