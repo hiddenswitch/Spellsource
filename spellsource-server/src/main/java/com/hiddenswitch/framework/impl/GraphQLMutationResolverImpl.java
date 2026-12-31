@@ -580,6 +580,11 @@ public class GraphQLMutationResolverImpl implements MutationResolver, GraphQLMut
 	}
 
 	@Override
+	public Future<String> previewAuthoringCombat(String projectId, String scenario) {
+		return AuthoringMatchManager.previewCombat(Accounts.userId(), projectId, scenario, cardCatalogue);
+	}
+
+	@Override
 	public Future<Boolean> retireAuthoringMatch(String sessionId, String playerSecret) {
 		var user = Accounts.userId();
 		return user == null ? Future.failedFuture("must be authenticated") : AuthoringMatchManager.retireSeat(user, sessionId, playerSecret);

@@ -1092,6 +1092,8 @@ type Mutation {
 
     # authoring workspace gameplay, snapshots & art generation
     startAuthoringMatch(input: StartAuthoringMatchInput!): AuthoringMatchConnection!
+    """Resolve one legal attack on a private scenario and return both players' game messages."""
+    previewAuthoringCombat(projectId: String!, scenario: String!): String!
     inviteAuthoringOpponent(sessionId: String!): String!
     joinAuthoringOpponent(ticket: String!): AuthoringMatchConnection!
     startSharedSnapshotMatch(token: String!): AuthoringMatchConnection!

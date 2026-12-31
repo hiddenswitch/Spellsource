@@ -210,6 +210,24 @@ public final class AuthoringMatchManager {
 		}
 	}
 
+	/** Run a private turn against the project's cards. Never claim a transport or save a playable revision. */
+	static Future<String> previewCombat(String userId, String projectId, String scenario, CardCatalogue baseCatalogue) {
+		if (userId == null || userId.isBlank()) return Future.failedFuture("Sign in to preview combat.");
+		if (projectId == null || projectId.isBlank() || scenario == null || scenario.length() > 49152)
+			return Future.failedFuture("Invalid preview position.");
+		return loadProjectRevision(userId, projectId, null, null).compose(revision -> runMatchSetup(() -> {
+			CardCatalogue catalogue;
+			if (revision.entries() != null) {
+				catalogue = loadPlayable(SqlCachedCardCatalogue.currentContentVersion(), revision.entries(), null);
+			} else {
+				if (baseCatalogue == null) ClasspathCardCatalogue.INSTANCE.loadCardsFromPackage();
+				catalogue = buildOverlayCatalogue(revision.draftCards(),
+						baseCatalogue == null ? ClasspathCardCatalogue.INSTANCE : baseCatalogue);
+			}
+			return AuthoringCombatPreview.resolve(new JsonObject(scenario), catalogue).encode();
+		}));
+	}
+
 	public static Future<AuthoringMatchConnection> startAuthoringMatch(
 			@NotNull String userId,
 			@NotNull StartAuthoringMatchInput input,

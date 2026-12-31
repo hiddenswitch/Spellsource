@@ -131,6 +131,11 @@ public interface MutationResolver {
      */
     io.vertx.core.Future<AuthoringMatchConnection> startAuthoringMatch(StartAuthoringMatchInput input) throws Exception;
 
+    /**
+     * Resolve one legal attack on a private scenario and return both players' game messages.
+     */
+    io.vertx.core.Future<String> previewAuthoringCombat(String projectId, String scenario) throws Exception;
+
     io.vertx.core.Future<String> inviteAuthoringOpponent(String sessionId) throws Exception;
 
     io.vertx.core.Future<AuthoringMatchConnection> joinAuthoringOpponent(String ticket) throws Exception;
