@@ -216,7 +216,10 @@ test.describe("Full-Stack Real Codepaths: Chromium Profile A -> Firefox Profile 
                     toolCallId: "call_upsert_lantern",
                     toolName: "upsert_cards",
                     output: {
+                      kind: "data-cardPatch",
+                      status: "COMMITTED",
                       revisionId: created.headRevisionId,
+                      updatedCardKeys: ["minion_clockwork_lantern"],
                       cardsMap: {
                         minion_clockwork_lantern: {
                           cardKey: "minion_clockwork_lantern",
