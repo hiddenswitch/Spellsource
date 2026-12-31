@@ -59,6 +59,9 @@ test("a custom turn preserves wounded allies, ordered enemies, receipts and priv
   expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:20,hp:2,maxHp:6}));
   expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:31,attack:5}));
   expect(copy.gameState.entities).toContainEqual(expect.objectContaining({id:9,name:"Tug",manaCost:5}));
+  expect(copy.gameState.entities).toContainEqual(expect.objectContaining({
+    id:40, cardId:"unit", attack:2, baseAttack:2, hp:6, maxHp:6, baseHp:6,
+  }));
   const backs = copy.gameState.entities.filter((e:{owner:number;location:{zone:string}})=>e.owner===1 && e.location.zone==="HAND");
   expect(backs).toHaveLength(9);
   expect(backs[0].cardId).toBe("");

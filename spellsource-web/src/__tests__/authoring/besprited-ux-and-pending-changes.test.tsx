@@ -1621,6 +1621,21 @@ describe("Workshop UX, Besprited Diff & Relocating Workspace, and Pending Change
     }
   });
 
+  test("each recorded position of one spell stays playable while drafts of that position collapse", () => {
+    const board = {version: 1, turn: 15, players: [{hp: 23}, {hp: 21}], handCount: 3, targetIds: [30, 31]};
+    const positions = [
+      board, {...board}, {...board, handCount: 9, graveyardTargetId: 31},
+      {...board, targetIds: [31, 30]}, {...board, players: [{hp: 12}, {hp: 21}]},
+    ];
+    const parts = positions.map((battlefieldStudy, i) => {
+      const preview = {kind: "data-vfxPreview", cardKey: "spell_web_wrap", battlefieldStudy};
+      return {type: "tool-call", toolCallId: "take-" + i, toolName: "build_spell_vfx",
+        result: i % 2 ? {structured: preview} : preview};
+    });
+    const blocks = groupAssistantRenderBlocks(parts as any);
+    expect(blocks.filter(b => b.type === "part").map(b => b.index)).toEqual([1, 2, 3, 4]);
+  });
+
   test("groupAssistantRenderBlocks collapses superseded build_spell_vfx preview drafts for the same card into Thinking", () => {
     const blocks = groupAssistantRenderBlocks([
       {

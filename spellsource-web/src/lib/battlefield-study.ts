@@ -52,6 +52,8 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
   const face = (card: StudyCard) => ({
     name: card.name, cardId: card.cardId, cardType: card.cardType, description: card.description,
     manaCost: card.manaCost, baseManaCost: card.manaCost,
+    ...(card.attack != null ? {attack: card.attack, baseAttack: card.attack} : {}),
+    ...(card.hp != null ? {hp: card.hp, maxHp: card.hp, baseHp: card.hp} : {}),
     art: card.sprite ? {sprite: {named: card.sprite}} : undefined,
   });
   state.turnNumber = study.turn;

@@ -1,5 +1,6 @@
 import type { ThreadAssistantMessagePart } from "@assistant-ui/react";
 import { toolActivity } from "./authoring-activity";
+import { isBattlefieldStudy } from "./battlefield-study";
 import type { ArtworkReplyItem } from "../components/authoring/ArtworkReply";
 import { extractBatchableArtReplyItems } from "../components/authoring/AuthoringMultimediaCard";
 
@@ -8,7 +9,7 @@ export type AssistantRenderBlock =
   | { type: "art-batch"; items: ArtworkReplyItem[]; toolCallIds: string[]; key: string }
   | { type: "part"; index: number; part: ThreadAssistantMessagePart; key: string };
 
-function vfxPreviewCardKey(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): string | null {
+function vfxPreviewKey(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): string | null {
   if (part.toolName !== "build_spell_vfx" || part.isError) return null;
   const res = part.result as Record<string, unknown> | undefined;
   const structured = (res?.structured as Record<string, unknown> | undefined) ?? res;
@@ -23,13 +24,16 @@ function vfxPreviewCardKey(part: Extract<ThreadAssistantMessagePart, { type: "to
     (typeof structured.cardKey === "string" && structured.cardKey.trim()) ||
     (typeof args?.cardKey === "string" && args.cardKey.trim()) ||
     "";
-  return key || "__default__";
+  // The server resolves a turn into a canonical position. Keep deliberate alternate
+  // casts (e.g. hand space vs overflow), even when they share the same artwork.
+  const study = structured.battlefieldStudy;
+  return JSON.stringify([key, isBattlefieldStudy(study) ? study : null]);
 }
 
 function isNonVisualToolResult(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): boolean {
   const res = part.result as Record<string, unknown> | undefined;
   const kind = (res?.structured as Record<string, unknown> | undefined)?.kind ?? res?.kind;
-  return kind === "data-artworkConfirmation" || (kind === "data-effectProposal" && !vfxPreviewCardKey(part));
+  return kind === "data-artworkConfirmation" || (kind === "data-effectProposal" && !vfxPreviewKey(part));
 }
 
 function isBespritedToolPart(part: Extract<ThreadAssistantMessagePart, { type: "tool-call" }>): boolean {
@@ -178,12 +182,12 @@ export function groupAssistantRenderBlocks(
     runningArtParts = [];
   };
 
-  const lastVfxPreviewIndexByCard = new Map<string, number>();
+  const lastVfxPreview = new Map<string, number>();
   for (let i = 0; i < content.length; i++) {
     const part = content[i];
     if (part && part.type === "tool-call") {
-      const cardKey = vfxPreviewCardKey(part);
-      if (cardKey) lastVfxPreviewIndexByCard.set(cardKey, i);
+      const key = vfxPreviewKey(part);
+      if (key) lastVfxPreview.set(key, i);
     }
   }
 
@@ -203,10 +207,9 @@ export function groupAssistantRenderBlocks(
         continue;
       }
 
-      // Collapse superseded build_spell_vfx renders for the same cardKey into Thinking
-      // so iterative VFX tweaking shows only the latest preview instead of stacking 3+ filmstrips.
-      const vfxCardKey = vfxPreviewCardKey(part);
-      if (vfxCardKey && lastVfxPreviewIndexByCard.get(vfxCardKey) !== i) {
+      // Hide superseded iterations of the same card in the same position.
+      const previewKey = vfxPreviewKey(part);
+      if (previewKey && lastVfxPreview.get(previewKey) !== i) {
         thinkingIndices.push(i);
         continue;
       }
