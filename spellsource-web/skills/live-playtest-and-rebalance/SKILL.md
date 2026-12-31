@@ -12,6 +12,8 @@ description: >-
 
 Follow this workflow to set up exact gameplay board states, verify live Unity WebGL interactions, rebalance cards mid-match without replaying early turns, or share a scannable PvP invite.
 
+For a screenshot or sample position, stage the requested board and hand directly in the opening scenario. Use real cards with their assigned art and effects. Leave the turn ready for the designer.
+
 ## Choose how to start
 
 Use `manage_game_session`. In Workshop chat the result contains a Play button pinned to the current revision. Wait for the designer to press it. A direct MCP call can return a live session immediately.

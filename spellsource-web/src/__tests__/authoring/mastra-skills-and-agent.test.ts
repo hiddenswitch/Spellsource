@@ -83,6 +83,9 @@ describe("Headless Spellsource Mastra backend, KubernetesSandbox, and authoring 
     });
     expect(JSON.stringify(activated)).toContain("New Hero Class End-to-End Authoring");
     expect(JSON.stringify(activated)).toContain("class-triad-template.json");
+    expect(JSON.stringify(activated)).toContain("just the cards needed for the scene");
+    expect(AUTHORING_SYSTEM_PROMPT).toContain("Default to authoring game content");
+    expect(AUTHORING_SYSTEM_PROMPT).toContain("ask one focused clarifying question");
 
     const skillName = "spellsource-art";
     const art = await (skillTools.skill as any).execute({ name: skillName });

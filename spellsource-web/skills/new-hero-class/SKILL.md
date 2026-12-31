@@ -9,7 +9,9 @@ description: >-
 
 # New Hero Class End-to-End Authoring
 
-Follow this exact 7-stage tool-call sequence whenever designing or building a custom Spellsource Hero Class. Never stop after writing only a `CLASS` or `HERO` card—a playable Spellsource class requires the full 4-artifact triad, a Core card skeleton, validated tokens, art, and a playable 30-card starter deck.
+Match the scope to the request. For a sample matchup, reuse or create the class foundations and just the cards needed for the scene. Give them art and effects, validate them, then stage the position in Unity with `live-playtest-and-rebalance`. If the intended content is unclear, ask one focused question.
+
+For a full class, follow all seven stages below.
 
 ## Required Reference Files
 Read these bundled references via `skill_read` (or `resources/read` over MCP) before drafting cards:
