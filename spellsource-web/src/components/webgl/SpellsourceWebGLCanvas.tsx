@@ -1276,10 +1276,22 @@ export interface BattlefieldAuthoringProps {
 /**
  * Simple, non-configured board/match wrapper around `<SpellsourceWebGLCanvas />`.
  */
-function snapshotHandMounted(bridge: UnityBridgeController, expectedCount: number) {
+function snapshotHandCount(message: Record<string, unknown>): number | undefined {
+  const state = message.gameState as {entities?: Array<{owner?: number; location?: {zone?: string; player?: number}}>} | undefined;
+  if (!Array.isArray(state?.entities)) return undefined;
+  return state.entities.filter(e => e.location?.zone === "HAND" &&
+    (e.owner ?? e.location.player) === (message.localPlayerId ?? 0)).length;
+}
+
+function snapshotHandMounted(bridge: UnityBridgeController, expectedCount: number, canvas: HTMLCanvasElement | null) {
   if (!expectedCount) return true;
-  const hand = (window as Window & {__spellsourceHandLayout?: {count: number; right: number; width: number}}).__spellsourceHandLayout;
-  if (hand?.count === expectedCount && hand.right > hand.width / 2) return true;
+  const hand = (window as Window & {__spellsourceHandLayout?: {
+    count: number; left: number; right: number; width: number; height: number; top: number; bottom: number;
+  }}).__spellsourceHandLayout;
+  if (hand && hand.count === expectedCount && hand.width === canvas?.width && hand.height === canvas?.height &&
+    hand.right > hand.left && hand.top > hand.bottom && hand.top > 0 && hand.bottom < hand.height &&
+    hand.left < hand.width && hand.right > 0 && hand.left < hand.width * .75 && hand.right > hand.width * .25)
+    return true;
   // The tucked touch hand has hit regions even when it has no desktop layout report.
   bridge.dispatchCommand({action: "get_ui_targets"});
   const raw = window.__lastUnityWebComponentBridgeEvent;
@@ -1510,6 +1522,9 @@ export const BattlefieldAuthoring = forwardRef<
     // The native game hydrates a visual snapshot before its route change registers the local hand
     // zone. Replay the frozen message once on the active battlefield, after its first layout.
     const battlefieldRoute = 12; // GameUIRoutes.battlefield
+    // The first native report may still describe the menu, the previous POV
+    // or an empty tray. Only an empty *fixture* can skip the hand check.
+    const expected = snapshotHandCount(serverGameMessage);
     let lastRefresh = Date.now();
     let stableSince = 0;
     let attempts = 0;
@@ -1526,7 +1541,8 @@ export const BattlefieldAuthoring = forwardRef<
       // snapshot. Replay the local fixture while the recorded cast is pending.
       const onBoard = state.currentRoute === battlefieldRoute;
       if (!onBoard && !recordedCast) return;
-      if (onBoard && snapshotHandMounted(bridge, state.localPlayer.handCount)) {
+      const count = expected ?? state.localPlayer.handCount;
+      if (onBoard && state.localPlayer.handCount === count && snapshotHandMounted(bridge, count, playerCanvas.current)) {
         stableSince ||= Date.now();
         if (Date.now() - stableSince > (recordedCast?.autoPlay === false ? 350 : 2200)) {
           window.clearInterval(timer);
@@ -1535,10 +1551,7 @@ export const BattlefieldAuthoring = forwardRef<
         return;
       }
       stableSince = 0;
-      if ((onBoard && !state.localPlayer.handCount) || attempts === 3) {
-        window.clearInterval(timer);
-        return;
-      }
+      if (attempts >= 3) return; // A slow device can still finish mounting before the deadline.
       if (Date.now() - lastRefresh < 1500) return;
       lastRefresh = Date.now();
       attempts++;

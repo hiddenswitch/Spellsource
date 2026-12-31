@@ -10,6 +10,16 @@ Decide what the player does before animating the result. Read the card, includin
 - `requiresTarget:true` means the player chooses exactly the first actor in `targets`. Include all affected actors in order. A web that chooses one unit and then pulls a random neighbor has one selection and two recipients. `requiresTarget:false` means a single activation. A quake might still hit three units. A mana grant to self can use `targets:[]`. Use `index:-1` for a hero. Each affected actor appears once. Schedule multiple hits on a recipient in the motion plan.
 - This is a recorded visual turn. You specify the resolved actors and exits. It does not simulate a rules engine, consume a real turn or save a card. Use a playtest for actual game outcomes.
 
+## Prepare the visible evidence
+
+Use a position that explains the action. A bounce needs room in the receiving hand, a burn from overflow needs a full hand and a legible graveyard, and a deck effect needs cards to inspect. Each player accepts `deckCount`, `deckCardIds` (the owner's unordered contents, repeat IDs for copies), `knownDeckCardIds` (only copies the other side can prove are still present), `graveyardCount` and `graveyardCardIds` (public, oldest first). Counts include the named cards. Other slots are unknown. Supplying a hidden card in that seat's inventory does not reveal it to the other seat.
+
+For example, if a unit was visibly shuffled into an 18-card deck and there have been no draws, include its ID in both lists. An unseen draw can remove that guarantee. Keep only the minimum number of copies that must remain. Never claim a draw order. Use these fields only for synthetic demonstrations.
+
+Check the near and far hands on first load and again after reset. Check the leading edge of a cast against the hero, the landing against the recipient, and returned cards over the graveyard. Keep rear ground shadows separate from foreground cels and particles. Size contact to the recipient's visible silhouette.
+
+Deliver each demonstration through the Unity widget. It offers Auto-play, manual control, POV and Record. Recording advances at 60 simulation frames per second, even on a slower device. The user can download the animated WebP or select a frame for a PNG. A preview recording is a review aid. Saving the reviewed hierarchy to a card is a separate operation.
+
 ## Write the gesture in Luau
 
 Set `battlefieldStudy.inputLuau` to source text returning a function. In a Python scene starter pass `aim=False` for a direct cast and `inputs=script` to `position(...)`, or edit the study object after generation. A plain action can omit the script. This example lets the far-side viewer find the source before it acts.

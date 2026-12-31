@@ -11,6 +11,9 @@ const lun = z.number().int().min(0).max(20);
 const seat = {
   heroCardId: id, hp: life, maxHp: life.default(30), mana: lun, maxMana: lun,
   deckCount: z.number().int().min(0).max(60).default(20),
+  deckCardIds: z.array(id).max(60).optional().describe("Unordered printed cards visible from this seat. Repeat IDs for copies. Unspecified slots stay unknown."),
+  knownDeckCardIds: z.array(id).max(60).optional().describe("Subset of deckCardIds whose presence the other viewer can prove from history."),
+  graveyardCardIds: z.array(id).max(30).optional().describe("Public graveyard faces, oldest first. Include the total in graveyardCount."),
   graveyardCount: z.number().int().min(0).max(30).default(0),
   boardMinions: z.array(z.object({
     cardId: id, attack: z.number().int().min(0).max(999).optional(), hp: life.optional(), maxHp: life.optional(),
@@ -58,6 +61,14 @@ export async function resolveBattlefieldStudy(
   const players = [input.player0, input.player1].map(p => {
     if (p.hp > p.maxHp) throw new Error("A hero cannot have more HP than maxHp.");
     const hero = face(p.heroCardId, "HERO");
+    if ((p.deckCardIds?.length ?? 0) > p.deckCount || (p.graveyardCardIds?.length ?? 0) > p.graveyardCount)
+      throw new Error("Set deckCount and graveyardCount to include all supplied cards.");
+    const remaining = [...(p.deckCardIds ?? [])];
+    for (const key of p.knownDeckCardIds ?? []) {
+      const index = remaining.indexOf(key);
+      if (index < 0) throw new Error("Each knownDeckCardIds copy must occur in deckCardIds.");
+      remaining.splice(index, 1);
+    }
     const units = p.boardMinions.map(unit => {
       const card = face(unit.cardId, "MINION");
       const maxHp = unit.maxHp ?? card.hp ?? 1;
@@ -69,6 +80,9 @@ export async function resolveBattlefieldStudy(
       hero, power: hero.heroPower ? face(hero.heroPower, "HERO_POWER") : undefined,
       units, hp: p.hp, maxHp: p.maxHp, mana: p.mana, maxMana: p.maxMana,
       deckCount: p.deckCount, graveyardCount: p.graveyardCount,
+      ...(p.deckCardIds && {deck: [...p.deckCardIds].sort().map(id => face(id))}),
+      ...(p.knownDeckCardIds && {knownDeck: [...p.knownDeckCardIds].sort().map(id => face(id))}),
+      ...(p.graveyardCardIds && {graveyard: p.graveyardCardIds.map(id => face(id))}),
     };
   });
   const hand = input.player0.handCardIds.map(key => face(key));

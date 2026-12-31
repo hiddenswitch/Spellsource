@@ -50,6 +50,23 @@ test("a custom turn preserves wounded allies, ordered enemies, receipts and priv
   const catalogue = new Map([["test_hero",{type:"HERO"}],["unit",{type:"MINION",baseHp:6,baseAttack:2}],
     ["spell",{type:"SPELL",name:"Tug",baseManaCost:5}]]);
   const resolve = (args:typeof input) => resolveBattlefieldStudy(args,"spell",{},catalogue);
+  const full = {...input.player0, deckCount: 3, deckCardIds:["unit","spell","unit"], knownDeckCardIds:["unit"],
+    graveyardCardIds:["spell"],graveyardCount:1};
+  const fixture = await resolve({...input,player0:full});
+  for (const viewAs of ["caster","opponent"] as const) {
+    const board = structuredClone(castBoard);
+    stageBattlefieldStudy(board,{...fixture,viewAs});
+    const rows = board.gameState.entities.filter(e => e.owner===0);
+    const cards = rows.filter(e => e.location.zone==="DECK");
+    expect(cards).toHaveLength(3);
+    expect(cards.every(e => !e.cardId && !e.name && !e.art)).toBe(true);
+    const faces = rows.filter(e => e.location.zone==="NONE" && e.id<=-1000000);
+    expect(faces.map(e=>e.cardId)).toEqual(viewAs==="caster"?["spell","unit","unit"]:["unit"]);
+    expect(faces.every(e=>e.location.index===-1 && !e.playable)).toBe(true);
+    expect(rows.filter(e=>e.location.zone==="GRAVEYARD").map(e=>e.cardId)).toEqual(["spell"]);
+  }
+  await expect(resolve({...input,player0:{...full,deckCount:1}})).rejects.toThrow(/deckCount/);
+  await expect(resolve({...input,player0:{...full,knownDeckCardIds:["spell","spell"]}})).rejects.toThrow(/each knownDeckCardIds/i);
   const setup = await resolve(input);
   const copy = JSON.parse(JSON.stringify(castBoard));
   const replay = stageBattlefieldStudy(copy,setup);

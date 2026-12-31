@@ -319,7 +319,14 @@
 .matchReply[data-effect] { position: relative; }
 .matchReply[data-effect] .matchActions { align-items: center; flex-wrap: wrap; font-size: 13px; }
 .matchReply[data-effect] .matchActions a { color: inherit; padding: 6px; }
-.castFrame { position: absolute; top: 0; left: 0; width: 100%; height: auto; image-rendering: pixelated; z-index: 1; }
+.castScrubber, .castDownloads, .castDownloads a { display: inline-flex; align-items: center; gap: 4px; }
+.castScrubber { flex: 1 1 170px; max-width: 300px; }
+.castScrubber input[type="range"] { flex: 1; min-width: 68px; width: 0; margin: 0; padding: 0; accent-color: #eee; cursor: pointer; }
+.castScrubber output { min-width: 8ch; font-variant-numeric: tabular-nums; text-align: right; }
+.castDownloads a { border-radius: 6px; text-decoration: none; }
+.castDownloads a:hover { background: #414141; }
+.castDownloads a:focus-visible { outline: 2px solid var(--text-light); outline-offset: 2px; }
+.castFrame { position: absolute; top: 0; left: 0; max-width: none; max-height: none; transform-origin: top left; image-rendering: pixelated; z-index: 1; }
 
 .sendModes,.pendingMessages > div { display:flex; align-items:center; gap:6px; }
 .sendModes { margin-left:auto; }

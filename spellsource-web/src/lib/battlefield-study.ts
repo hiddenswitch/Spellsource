@@ -31,6 +31,9 @@ export interface BattlefieldStudy {
     maxMana: number;
     deckCount: number;
     graveyardCount: number;
+    deck?: StudyCard[];
+    knownDeck?: StudyCard[];
+    graveyard?: StudyCard[];
   }>;
   hand: StudyCard[];
   handCount: number;
@@ -88,10 +91,16 @@ export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy)
     });
     const backs = (zone: string, start: number, count: number) => {
       for (let index = 0; index < count; index++) {
-        state.entities.push({...back, id: start + index, owner, location: {zone, player: owner, index}});
+        const card = zone === "GRAVEYARD" && p.graveyard?.[index];
+        state.entities.push({...back, ...(card ? face(card) : {}), id: start + index, owner, location: {zone, player: owner, index}});
       }
     };
+    // Mirror the server's viewer-specific inventory. No face, art, or
+    // identity ever belongs on a position-bearing DECK entity.
     backs("DECK", 100 + 100 * owner, p.deckCount);
+    const visible = owner === message.localPlayerId ? p.deck : p.knownDeck;
+    visible?.forEach((card, i) => state.entities.push({...back, ...face(card),
+      id: -1000000 - 100 * owner - i, owner, location: {zone: "NONE", player: owner, index: -1}}));
     backs("GRAVEYARD", 300 + 100 * owner, p.graveyardCount);
     if (owner === 1) {
       if (!reversed) backs("HAND", 60, study.handCount);

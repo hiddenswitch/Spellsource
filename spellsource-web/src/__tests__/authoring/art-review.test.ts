@@ -3,7 +3,7 @@ import {createHash} from "node:crypto";
 import artReview from "../../pages/api/authoring/art-review";
 import preview from "../../pages/api/authoring/artifact-preview";
 import { uploadUrl } from "../../lib/authoring-uploads";
-import { reviewItems } from "../../lib/authoring-art-review";
+import { type ArtReview, reviewItems } from "../../lib/authoring-art-review";
 import { prepareAssignedArt } from "../../server/authoring/art-proposals";
 import { AuthoringGraphQLDataClient } from "../../server/authoring/graphql-data-client";
 import { requireAuthoringApiAuth } from "../../server/authoring/request-auth";
@@ -30,7 +30,9 @@ const revision = "44444444-4444-4444-8444-444444444444";
 const messageId = "55555555-5555-4555-8555-555555555555";
 const hash = "a".repeat(64);
 const artUrl = uploadUrl(owner, hash + "-owl.png");
-const badge = { badge: "A1", sha256: hash, artUrl };
+const badge = {
+  badge: "A1", sha256: hash, artUrl, prompt: "Moonlit owl", seed: 0, modelUri: "fixture", createdAt: "2026-01-01",
+};
 const change = { operation: "assign" as const, assignments: [{ source: "A1", cardKey: "owl" }] };
 const cardsMap = { owl: { cardKey: "owl", cardDesc: { name: "Owl" } } };
 const project = { canEditProject: true, headRevisionId: revision, cardsMap };
@@ -57,7 +59,10 @@ const client = {
     generationContextJson: { badges: { A1: badge } },
   })),
   getSharedCardPreview: jest.fn(async () => project),
-  executeGraphQL: jest.fn(async () => ({
+  executeGraphQL: jest.fn(async (): Promise<{
+    allAuthoringChatMessages: {nodes: Array<Omit<typeof row, "partsJson"> & {partsJson: unknown[]}>};
+    authoringProjectById?: unknown;
+  }> => ({
     allAuthoringChatMessages: { nodes: [row] },
     authoringProjectById: {
       title: "Forest",
@@ -78,8 +83,8 @@ beforeEach(() => {
   (requireAuthoringApiAuth as jest.Mock).mockResolvedValue({ userSub: owner });
 });
 async function call(body: object, handler = artReview) {
-  let status = 200,
-    data: any;
+  let status = 200;
+  let data: {review: ArtReview; assigned: unknown; revision: {id: string}};
   const res = {
     setHeader() {},
     status(v: number) {
@@ -87,7 +92,7 @@ async function call(body: object, handler = artReview) {
       return this;
     },
     json(v: unknown) {
-      data = v;
+      data = v as typeof data;
     },
     end() {},
   };
@@ -95,10 +100,10 @@ async function call(body: object, handler = artReview) {
     {
       body: { projectId, threadId, revision, ...body },
       headers: { "content-type": "application/json" },
-    } as any,
-    res as any
+    } as Parameters<typeof handler>[0],
+    res as unknown as Parameters<typeof handler>[1]
   );
-  return { status, ...data };
+  return { status, ...data! };
 }
 test("preview looks up actual assignments for private artwork, never the generation target", async () => {
   const args = { messageId, toolCallId: "art", artifactId: JSON.stringify([projectId, "Artwork", artUrl]) };
@@ -107,7 +112,15 @@ test("preview looks up actual assignments for private artwork, never the generat
     { key: "egg", name: "Egg" },
   ]);
   expect((await call({ ...args, toolCallId: "other" }, preview)).status).toBe(404);
+  // Assistant previews can be read by a collaborator who can read the
+  // underlying message. An outsider's authenticated query returns no row.
   (requireAuthoringApiAuth as jest.Mock).mockResolvedValue({ userSub: threadId });
+  expect((await call(args, preview)).assigned).toEqual([
+    { key: "bird", name: "Bird" },
+    { key: "egg", name: "Egg" },
+  ]);
+  (requireAuthoringApiAuth as jest.Mock).mockResolvedValue({ userSub: messageId });
+  client.executeGraphQL.mockResolvedValueOnce({allAuthoringChatMessages: {nodes: []}});
   expect((await call(args, preview)).status).toBe(404);
 });
 test("review is isolated by owner and thread, discard is reversible and only the exact preview can save", async () => {
@@ -135,12 +148,12 @@ test("review is isolated by owner and thread, discard is reversible and only the
 });
 test("reject stale revisions, forged proposals, cross-owner badges and partial batches", async () => {
   expect((await call({ action: "stage", proposal: "fake" })).status).toBe(409);
-  expect(reviewItems(change, cardsMap, { A1: badge as any }, messageId)).toBeUndefined();
+  expect(reviewItems(change, cardsMap, { A1: badge }, messageId)).toBeUndefined();
   expect(
     reviewItems(
       { ...change, assignments: [...change.assignments, { source: "A1", cardKey: "missing" }] },
       cardsMap,
-      { A1: badge as any },
+      { A1: badge },
       owner
     )
   ).toBeUndefined();
@@ -174,7 +187,7 @@ test("apply uses saved proposal arguments once and rejects a changed head, missi
   client.executeGraphQL.mockResolvedValueOnce({allAuthoringChatMessages: {nodes: [{
     ...row, partsJson: [{type: "tool-result", toolCallId: "batch",
       output: {kind: "data-artworkConfirmation", change, baseRevisionId: messageId}}]
-  }]}} as any);
+  }]}});
   expect((await call(apply)).status).toBe(409);
   expect(client.commitProjectPatch).not.toHaveBeenCalled();
   expect((await call({...apply, assignments: [{cardKey: "other", source: "fake"}]})).revision.id).toBe("new");
@@ -195,7 +208,7 @@ test("applying a spell uses only the approved serialized effect and the pinned p
   const saved = (data: object, toolName = "build_spell_vfx") =>
     client.executeGraphQL.mockResolvedValueOnce({allAuthoringChatMessages: {nodes: [{
       ...row, partsJson: [{type: "tool-result", toolCallId: "cast", toolName, output: data}]
-    }]}} as any);
+    }]}});
   const apply = {action: "apply", proposal: "cast", cardKey: "other", particleHierarchyJson: "browser override"};
   saved({...output, cardKey: "other"});
   expect((await call(apply)).status).not.toBe(200);

@@ -1,6 +1,8 @@
-import {CEL_FPS, MOTION_FPS} from "../../lib/vfx-time";
+import {recordBattlefield} from "../../lib/battlefield-recording";
+import {MOTION_FPS} from "../../lib/vfx-time";
 import {actionFailure} from "../../lib/workshop-client-error";
-import {createContext, useContext, useEffect, useState, type RefObject} from "react";
+import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject} from "react";
+import {createPortal} from "react-dom";
 import {FiDownload} from "@react-icons/all-files/fi/FiDownload";
 import {FiPlay} from "@react-icons/all-files/fi/FiPlay";
 import {FiPaperclip} from "@react-icons/all-files/fi/FiPaperclip";
@@ -12,8 +14,21 @@ export const AttachCastFrame = createContext<((file:File)=>Promise<void>) | null
 
 export const CritiqueCast = createContext<((files:File[], prompt:string)=>Promise<void>) | null>(null);
 
+function stillPng(image: HTMLImageElement) {
+  const buffer = document.createElement("canvas");
+  buffer.width = image.naturalWidth;
+  buffer.height = image.naturalHeight;
+  const context = buffer.getContext("2d");
+  if (!context) throw new Error("Could not prepare the selected frame.");
+  context.drawImage(image, 0, 0);
+  return buffer.toDataURL("image/png");
+}
+
 async function frameFile(frame:CastFrame) {
-  const blob = await (await fetch(frame.url)).blob();
+  const image = new Image();
+  image.src = frame.url;
+  await image.decode();
+  const blob = await (await fetch(stillPng(image))).blob();
   return new File([blob], "battlefield-"+frame.ms+"ms.png", {type:"image/png"});
 }
 
@@ -33,107 +48,62 @@ export function EffectReview({
   const critique = useContext(CritiqueCast);
   const [sending,setSending] = useState(false);
   const attach = useContext(AttachCastFrame);
-  const [frames,setFrames] = useState<CastFrame[]>([]);
+  const [take,setTake] = useState<{frames: CastFrame[]; url: string; host: HTMLElement}>();
+  const [png,setPng] = useState<{src: string; url: string}>();
+  const display = useRef<HTMLImageElement>(null);
   const [index,setIndex] = useState(0);
   const [recording,setRecording] = useState(false);
+  const [count,setCount] = useState(0);
   const [error,setError] = useState("");
+  useLayoutEffect(() => {
+    const image = display.current;
+    const canvas = take?.host.querySelector("canvas");
+    if (!image || !canvas) return;
+    // A 645px source in a 322.3125 CSS pixel box loses a row if the browser
+    // rounds the image height before applying DPR. Transform its native grid.
+    const {width, height} = canvas;
+    const fit = () => {
+      const box = canvas.getBoundingClientRect();
+      image.style.transform = `scale(${box.width / width},${box.height / height})`;
+    };
+    fit();
+    const resize = new ResizeObserver(fit);
+    resize.observe(canvas);
+    return () => resize.disconnect();
+  }, [take]);
+  useEffect(() => () => {
+    if (take) URL.revokeObjectURL(take.url);
+  }, [take]);
   useEffect(() => {
     if (!recording) return;
     const canvas = slot.current?.querySelector("canvas");
-    if (!canvas?.captureStream) {
-      setError("The battlefield cannot be recorded in this browser.");
+    const fail = (message: string) => {
       setRecording(false);
-      return;
-    }
-    const video = document.createElement("video");
-    const buffer = document.createElement("canvas");
-    const context = buffer.getContext("2d")!;
-    const samples:CastFrame[] = [];
-    let stopped = false;
-    let stream:MediaStream | undefined;
-    let start = 0;
-    let timer = 0;
-    let lastCel = -1;
-    const videoClock = typeof video.requestVideoFrameCallback === "function";
-    const schedule = () => {
-      timer = videoClock ? video.requestVideoFrameCallback(sample) : requestAnimationFrame(sample);
+      setError(message);
     };
-    const fail = () => {
-      if (stopped) return;
-      setRecording(false);
-      setError("No battlefield frames were captured. Wait for the cast and try again.");
-    };
-    const sample = () => {
-      if (stopped) return;
-      try {
-        if (video.readyState >= 2) {
-          if (!start) {
-            start = performance.now();
-            buffer.width = video.videoWidth;
-            buffer.height = video.videoHeight;
-          }
-          // Capture motion at display rate. Keep one PNG per authored cel,
-          // sampled against elapsed time so slow frames cannot stretch a cast.
-          const elapsed = performance.now() - start;
-          const cel = Math.floor(elapsed * CEL_FPS / 1000);
-          if (cel === lastCel) return schedule();
-          lastCel = cel;
-          context.drawImage(video,0,0);
-          const ms = Math.round(elapsed);
-          const state = window.__spellsourceInspectUnityGameState?.();
-          const status = state?.recordedStatusLifecycle;
-          samples.push({
-            ms,
-            url: buffer.toDataURL("image/png"),
-            sourceId: state?.recordedCastSource ?? state?.recordedLaunch?.sourceId ?? sourceId,
-            target: status?.hostEntityId ?? state?.recordedCastTarget,
-            targetIds: state?.recordedCastTargets ?? state?.recordedLaunch?.targetIds,
-            visible: status ? status.activeLoop !== false : state?.recordedCastVisible,
-            completed: state?.completedRecordedCasts,
-            phase: status?.stage ?? state?.recordedCastPhase,
-            targetDisappeared: state?.recordedTargetDisappeared,
-            statusKind: status?.statusKind ?? statusKind,
-            stacks: status?.stacks,
-            providers: status?.providers,
-            hostSlot: status?.hostSlotIndex,
-            hostSilhouette: status?.hostSpriteName,
-            rendered: state?.recordedRenderSample ?? undefined,
-          });
-          if (samples.length === 2 * CEL_FPS || ms >= 2000) {
-            setFrames(samples);
-            setIndex(0);
-            setRecording(false);
-            return;
-          }
-        }
-        schedule();
-      } catch { fail(); }
-    };
-    const deadline = window.setTimeout(fail,6000);
-    try {
-      stream = canvas.captureStream(MOTION_FPS);
-      video.muted = true;
-      video.playsInline = true;
-      video.srcObject = stream;
-      void video.play().then(() => { if (!stopped) schedule(); },fail);
-    } catch { fail(); }
-    return () => {
-      stopped = true;
-      if (videoClock) video.cancelVideoFrameCallback(timer);
-      else cancelAnimationFrame(timer);
-      clearTimeout(deadline);
-      stream?.getTracks().forEach(track=>track.stop());
-      video.srcObject = null;
-    };
-  }, [recording,slot]);
+    const host = canvas?.parentElement;
+    if (!canvas || !host) return fail("Wait for the battlefield to load before recording.");
+    return recordBattlefield(canvas, {
+      sourceId, statusKind, progress: setCount, error: fail,
+      complete: (frames, animation) => {
+        setTake({frames, host, url:URL.createObjectURL(animation)});
+        setIndex(0);
+        setRecording(false);
+      },
+    });
+  }, [recording,slot,sourceId,statusKind]);
+  const frames = take?.frames ?? [];
   const frame = frames[index];
   return <>
-    {frame && <img className={studio.castFrame} src={frame.url} alt={`Battlefield at ${frame.ms} ms into recording`}/>}
+    {frame && take && createPortal(<img ref={display} className={studio.castFrame} src={frame.url}
+      onLoad={e=>setPng({src:frame.url,url:stillPng(e.currentTarget)})} alt={`Battlefield at ${frame.ms} ms into recording`}/>, take.host)}
     {frame ? <>
-      <button type="button" title="Return to live cast" aria-label="Return to live cast" onClick={()=>setFrames([])}><FiPlay/></button>
-      <input type="range" aria-label="Recorded battlefield frame" min={0} max={frames.length-1} value={index}
-        onChange={e=>setIndex(e.target.valueAsNumber)}/>
-      <output>{frame.ms} ms</output>
+      <button type="button" title="Return to live cast" aria-label="Return to live cast" onClick={()=>{setTake(undefined); setPng(undefined);}}><FiPlay/></button>
+      <div className={studio.castScrubber}>
+        <input type="range" aria-label="Recorded battlefield frame" min={0} max={frames.length-1} value={index}
+          aria-valuetext={`${frame.ms} ms`} onChange={e=>setIndex(e.target.valueAsNumber)}/>
+        <output>{frame.ms} ms</output>
+      </div>
       {attach && <button type="button" title="Attach frame to chat" aria-label="Attach frame to chat" onClick={async ()=>{
         try {
           await attach(await frameFile(frame));
@@ -151,9 +121,16 @@ export function EffectReview({
             setError(actionFailure(error, "Could not send this recording."));
           } finally { setSending(false); }
         }}>{sending ? "Sending…" : "Ask for critique"}</button>}
-      <a download={`cast-${frame.ms}ms.png`} href={frame.url} aria-label="Download frame"><FiDownload/></a>
-    </> : <button type="button" title="Record two seconds of the battlefield" aria-label="Record battlefield"
-      disabled={recording} onClick={()=>{setError(""); setRecording(true);}}><FiVideo aria-hidden/>{recording && "Recording…"}</button>}
+      <div className={studio.castDownloads}>
+        <a download={`cast-${frame.ms}ms.png`} href={png?.src === frame.url ? png.url : undefined}
+          title="Download selected PNG" aria-label="Download frame"><FiDownload aria-hidden/> PNG</a>
+        <a download="battlefield-60fps.webp" href={take?.url} title="Download the full action at 60 fps"
+          aria-label="Download WebP"><FiDownload aria-hidden/> WebP</a>
+      </div>
+    </> : recording ? <button type="button" title="Cancel recording" aria-label="Cancel recording"
+      onClick={()=>setRecording(false)}><FiVideo aria-hidden/> {count ? `Recording ${(count/MOTION_FPS).toFixed(1)} s` : "Waiting for action"} · Cancel</button>
+      : <button type="button" title="Record a complete action at 60 fps" aria-label="Record battlefield"
+        onClick={()=>{setError(""); setCount(0); setRecording(true);}}><FiVideo aria-hidden/></button>}
     {error && <p role="alert" style={{ flexBasis: "100%", width: "100%", margin: "6px 0 0", color: "#ffbcc5" }}>{error}</p>}
   </>;
 }

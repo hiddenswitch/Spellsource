@@ -30,6 +30,7 @@ export interface CastFrame {
   target?: number;
   targetIds?: number[];
   visible?: boolean;
+  issued?: number;
   completed?: number;
   phase?: EffectLifecycleStage | (string & {});
   targetDisappeared?: boolean;
@@ -89,6 +90,19 @@ export function reviewFrames(frames: CastFrame[], selected: number): CastFrame[]
       }
     }
     return unique.sort((a, b) => a.ms - b.ms);
+  }
+
+  // Completing a punch or cast increments the completion counter before
+  // Unity holds the result on screen. Scrubbing that hold should still send
+  // the wind-up, contact and follow-through, alongside the chosen frame.
+  if (anchor.issued != null) {
+    const issued = anchor.issued + Number(anchor.phase === "ready");
+    const motion = frames.filter(frame => frame.issued === issued &&
+      frame.phase !== "ready" && (frame.completed ?? 0) < issued);
+    if (motion.length >= 3) {
+      const at = (fraction: number) => motion[Math.floor(fraction * motion.length)];
+      return [...new Set([at(0.1), at(0.5), at(0.85), anchor])].sort((a, b) => a.ms - b.ms);
+    }
   }
 
   const sameTargets = (a: CastFrame, b: CastFrame) => {
