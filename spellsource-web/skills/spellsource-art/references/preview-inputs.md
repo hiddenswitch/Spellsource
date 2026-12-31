@@ -6,9 +6,17 @@ Decide what the player does before animating the result. Read the card, includin
 
 - Use `previewOnly:true` with a [battlefieldStudy](battlefield-casts.md#design-a-different-position). Both seats, the selected source, recipient order and hand composition belong to that study. Supply `player1.handCardIds` if the receiving hand matters. Choose an affordable play, a plausible turn and a visible consequence.
 - `action:"spell"` is the default. Set `cardKey` to the spell. Unity inserts it ahead of the other friendly hand cards. For `action:"hero_power"`, use the matching power ID and its actual hero. Use the checked `hierarchyPath` and `hierarchySha256` for these two actions.
-- For `action:"attack"`, put the attacker in `player0.boardMinions` and set its zero-based `attackerIndex`. Set `cardKey` to that unit. Choose one enemy unit or hero and omit the art fields. The real Unity attack handler controls the lunge and hit.
+- For `action:"attack"`, put the attacker in `player0.boardMinions` and set its zero-based `attackerIndex`. Set `cardKey` to that unit. Choose one enemy unit or hero and omit the art fields. The server uses the project’s current card rules to resolve one legal attack in an isolated game. Unity plays its actual combat events in response to the gesture.
 - `requiresTarget:true` means the player chooses exactly the first actor in `targets`. Include all affected actors in order. A web that chooses one unit and then pulls a random neighbor has one selection and two recipients. `requiresTarget:false` means a single activation. A quake might still hit three units. A mana grant to self can use `targets:[]`. Use `index:-1` for a hero. Each affected actor appears once. Schedule multiple hits on a recipient in the motion plan.
-- This is a recorded visual turn. You specify the resolved actors and exits. It does not simulate a rules engine, consume a real turn or save a card. Use a playtest for actual game outcomes.
+- Spell and hero power studies illustrate the specified recipients and exits. Use a playtest to verify their costs, legal choices and rules. Previewing any action leaves the user’s match and cards unchanged.
+
+## Stage a physical attack
+
+Read both units. Use printed stats by default. An Opener belongs to playing the unit from hand. A unit already on the board should be able to attack now. Pick a legal defender, honoring Guards and attack restrictions. When a trigger needs another unit, a card in hand, a draw or a graveyard, include those actual card IDs. A count by itself supplies display slots, which cannot draw a particular card or activate a card rule.
+
+For example, put Darkshard Duelist (7/7) opposite Forest Magistrate (6/3). Neither Opener fires just because the units are in the opening position. Check the attack pose, the hit particles where the two silhouettes meet, the 7 and 6 damage indicators, the Magistrate leaving the board and the Duelist holding at 1 health. Check that the next loop restores both units. Switch POV to inspect the same event sequence. To study a shield, Aftermath or extra summon, change the board and let the engine determine the result.
+
+Keep `inputLuau` responsible for selecting and aiming. Leave attack damage, triggers, impact particles, smoke and death effects to the game. Adding a second scripted hit double-counts contact. If the move is illegal, stage a legal equivalent and disclose the change. For a player choosing among many turns, use a playable match.
 
 ## Prepare the visible evidence
 

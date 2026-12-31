@@ -52,6 +52,30 @@ export function isBattlefieldStudy(value: unknown): value is BattlefieldStudy {
 type Fixture = typeof import("./approved-actor-cast-battlefield.json");
 
 // Materialize only the recorded turn. No editor actors, hidden deck identities or unrelated legal actions.
+/** Only send position data. The engine loads card rules from the authorized project. */
+export function combatScenario(study: BattlefieldStudy) {
+  const index = study.targetIds[0] === 4 ? -1 : study.targetIds[0] - 30;
+  if (study.action !== "attack" || study.attackerIndex == null || study.targetIds.length !== 1 ||
+    !study.players[0].units[study.attackerIndex] || (study.targetIds[0] !== 4 && !study.players[1].units[index])) {
+    throw new Error("Choose one attacker and one opposing character.");
+  }
+  const ids = (cards?: StudyCard[]) => cards?.map(card => card.cardId) ?? [];
+  const player = (seat: number) => {
+    const p = study.players[seat];
+    return {
+      heroCardId: p.hero.cardId, heroPowerCardId: p.power?.cardId, hp: p.hp, maxHp: p.maxHp,
+      mana: p.mana, maxMana: p.maxMana,
+      boardMinions: p.units.map(({cardId, attack, hp, maxHp}) => ({cardId, attack, hp, maxHp})),
+      handCardIds: ids(seat === 0 ? study.hand : study.opponentHand),
+      deckCardIds: ids(p.deck), graveyardCardIds: ids(p.graveyard),
+    };
+  };
+  return {
+    turn: study.turn, attackerIndex: study.attackerIndex, target: {player: 1, index},
+    player0: player(0), player1: player(1),
+  };
+}
+
 export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy) {
   type Entity = Omit<Fixture["gameState"]["entities"][number], "art"> & {
     art?: {sprite?: {named: string}; particleHierarchyJson?: string};

@@ -1,4 +1,4 @@
-import {stageBattlefieldStudy, type BattlefieldStudy} from "../../lib/battlefield-study";
+import {combatScenario, stageBattlefieldStudy, type BattlefieldStudy} from "../../lib/battlefield-study";
 import InviteOpponent from "./InviteOpponent";
 import {reportClientFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
@@ -136,9 +136,11 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
   const selected = useRef(new Map<string, string>());
   const activeSeat = useRef<Seat | undefined>(undefined);
   const busy = useRef<AbortController | undefined>(undefined);
+  const combatReplay = useRef<{position: string; result: unknown} | undefined>(undefined);
   const previousScope = useRef(scope);
   useEffect(() => {
     if (previousScope.current === scope) return;
+    combatReplay.current = undefined;
     previousScope.current = scope;
     busy.current?.abort();
     busy.current = undefined;
@@ -228,9 +230,30 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
             ...(inferredStatusKind ? { statusKind: inferredStatusKind } : {}),
             ...(typeof setup.stacks === "number" ? { stacks: setup.stacks } : {}),
           };
-        showPlayer({serverGameMessage, recordedCast: {...recordedCast, autoPlay: setup.autoPlay !== false}});
+        let combat;
+        if (projectId && setup.battlefieldStudy?.action === "attack") {
+          const study = setup.battlefieldStudy;
+          const position = JSON.stringify({operation: "preview_combat", projectId, scenario: combatScenario(study)});
+          // Both views must use the same resolved attack, including random choices.
+          let replay = combatReplay.current;
+          if (replay?.position !== position) {
+            const response = await fetch("/api/authoring/projects", {
+              method: "POST", headers: {"Content-Type":"application/json"}, signal: operation.signal, body: position,
+            });
+            if (!response.ok) throw new Error("Combat preview unavailable");
+            replay = {position, result: await response.json()};
+          }
+          const {stageResolvedCombat} = await import("../../lib/combat-preview");
+          if (operation.signal.aborted) return;
+          combat = stageResolvedCombat(serverGameMessage, study, replay.result);
+          combatReplay.current = replay;
+        }
+        showPlayer({serverGameMessage, recordedCast: {...recordedCast, combat, autoPlay: setup.autoPlay !== false}});
       } catch {
-        setError({key, message:"Could not load the effect preview."});
+        if (operation.signal.aborted) return;
+        setError({key, message:setup.battlefieldStudy?.action === "attack"
+          ? "Could not resolve this attack. Check the combatants and try again."
+          : "Could not load the effect preview."});
       } finally {
         if (busy.current === operation) {
           busy.current = undefined;

@@ -1244,6 +1244,7 @@ export interface BattlefieldAuthoringProps {
   recordedCast?: {
     sourceId: number;
     autoPlay?: boolean;
+    combat?: {sourceId: number; targetId: number; messages: unknown[]};
     inputs?: import("../../lib/battlefield-study").PreviewInput[];
     requiresTarget?: boolean;
     graveyardTargetId?: number;

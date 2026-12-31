@@ -8,6 +8,8 @@ jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
       data-pov={props.serverGameMessage?.localPlayerId} data-recording={JSON.stringify(props.recordedCast)} />,
 }));
 
+beforeAll(() => { Object.assign(globalThis, {IS_REACT_ACT_ENVIRONMENT: true}); });
+
 const setups: Array<[MatchSetup, string, string]> = [
   [{ projectId: "project", expectedBaseRevisionId: "revision", mode: "BOT" }, "/api/authoring/projects", "start_match"],
   [{ kind: "shared-snapshot", token: "link" }, "/api/authoring/share-play", "play_snapshot"],
@@ -16,7 +18,6 @@ const setups: Array<[MatchSetup, string, string]> = [
 ];
 
 test.each(setups)("visiting a saved %j reply starts one authenticated battlefield only on Play", async (setup, api, operation) => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const previousFetch = global.fetch;
   const success = { ok: true, json: async () => ({ resumeToken:"solo-seat", webglAccessToken: "token", session: { playerKey: "seat" } }) };
   const fetcher = jest.fn().mockResolvedValue(success);
@@ -43,7 +44,6 @@ test.each(setups)("visiting a saved %j reply starts one authenticated battlefiel
 
 test("restored match inspection renders one turn summary and each distinct setup retains a Play button", async () => {
   const { default: MultimediaCard } = await import("../../components/authoring/AuthoringMultimediaCard");
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
   const start = {
@@ -70,7 +70,6 @@ test("restored match inspection renders one turn summary and each distinct setup
 });
 
 test("refresh resumes only the existing reply and Restart explicitly replaces its seat", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const previousFetch = global.fetch;
   const fetcher = jest.fn(async (_url: string, options: RequestInit) => {
     const body = JSON.parse(String(options.body));
@@ -102,7 +101,6 @@ test("refresh resumes only the existing reply and Restart explicitly replaces it
 });
 
 test("two saved match replies move the same canvas and reload only the selected game", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
   const previous = global.fetch;
   const calls: {operation: string; resumeToken?: string; projectId?: string}[] = [];
@@ -148,7 +146,6 @@ test("two saved match replies move the same canvas and reload only the selected 
 
 
 test("recorded setups switch the same player without creating remote seats", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const previous = global.fetch;
   const fetcher = jest.fn();
   global.fetch = fetcher;
@@ -175,7 +172,6 @@ test("recorded setups switch the same player without creating remote seats", asy
 });
 
 test("match height grip stretches a 700px Workshop chat match to 776px and 920px and resets cleanly", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
@@ -228,9 +224,8 @@ test("match height grip stretches a 700px Workshop chat match to 776px and 920px
 
 
 test("an explicit invitation shows the guest link before Play and starts only the selected game",async()=>{
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
   const original=global.fetch;
-  const calls:any[]=[];
+  const calls: unknown[] = [];
   global.fetch=jest.fn(async(_url:string,options:RequestInit)=>{
     const body=JSON.parse(String(options.body));
     calls.push(body);
@@ -264,7 +259,6 @@ test("an explicit invitation shows the guest link before Play and starts only th
 });
 
 test("a restored attack reuses one player and resets to the chosen seat in manual and automatic mode", async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const {default: MultimediaCard} = await import("../../components/authoring/AuthoringMultimediaCard");
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -276,9 +270,22 @@ test("a restored attack reuses one player and resets to the chosen seat in manua
   const study = {version:1, action:"attack", attackerIndex:0, source, turn:11, requiresTarget:true, inputs,
     players:[{...seat,units:[source]},{...seat,units:[other]}], hand:[],handCount:0,targetIds:[30]};
   const result = {kind:"data-vfxPreview",cardKey:"guard",previewOnly:true,battlefieldStudy:study};
+  const previousFetch = global.fetch;
+  const seatEvents = (localPlayerId: number) => {
+    const actors = [source,other].map((unit, owner) => ({
+      ...unit, id: 11 + owner, owner, location: {zone:"BATTLEFIELD", index:0}, entityType:"MINION",
+    }));
+    const update = {messageType:"ON_UPDATE", localPlayerId, gameState:{entities:actors}};
+    const event = {eventType:"PHYSICAL_ATTACK",source:actors[0],target:actors[1],value:2};
+    return {initial:update,frames:[{messageType:"ON_GAME_EVENT", localPlayerId, event}, update]};
+  };
+  const fetcher = jest.fn().mockResolvedValue({ok:true,json:async () => ({
+    version:1,sourceId:11,targetId:12,friend:seatEvents(0),opponent:seatEvents(1),
+  })});
+  global.fetch = fetcher;
   const take = () => JSON.parse(container.querySelector("canvas")!.dataset.recording!);
   try {
-    await act(async () => root.render(<MatchPlayerProvider scope="motion">
+    await act(async () => root.render(<MatchPlayerProvider scope="motion" projectId="workshop">
       <MultimediaCard toolName="build_spell_vfx" toolCallId="strike" result={result} args={{previewOnly:true}}
         restoredToolIds={new Set(["strike"])}/>
     </MatchPlayerProvider>));
@@ -287,7 +294,14 @@ test("a restored attack reuses one player and resets to the chosen seat in manua
     const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     const pov = container.querySelector<HTMLSelectElement>('select[aria-label="POV"]')!;
     expect(toggle.checked).toBe(true);
-    expect(take()).toMatchObject({sourceId:20,autoPlay:true,inputs:inputs.friend});
+    expect(take()).toMatchObject({sourceId:20,autoPlay:true,inputs:inputs.friend,
+      combat:{sourceId:20,targetId:30}});
+    expect(take().combat.messages[0].event).toMatchObject({eventType:"PHYSICAL_ATTACK",source:{id:20},target:{id:30}});
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
+      operation:"preview_combat",projectId:"workshop",scenario:{
+        attackerIndex:0, target:{player:1,index:0}, player0:{boardMinions:[{cardId:"guard"}]},
+      },
+    });
     await act(async () => toggle.click());
     expect(take().autoPlay).toBe(false);
     expect(container.textContent).toContain("Sentinel");
@@ -298,5 +312,7 @@ test("a restored attack reuses one player and resets to the chosen seat in manua
     expect(take()).toMatchObject({sourceId:20,autoPlay:false,inputs:inputs.opponent});
     await act(async () => toggle.click());
     expect(take()).toMatchObject({autoPlay:true,inputs:inputs.opponent});
-  } finally { await act(async () => root.unmount()); }
+    expect(take().combat.messages[0].localPlayerId).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally { global.fetch = previousFetch; await act(async () => root.unmount()); }
 });

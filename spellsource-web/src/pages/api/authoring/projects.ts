@@ -76,6 +76,7 @@ export default async function authoringProjectsHandler(
           | "match_action"
           | "resume_match"
           | "start_constructed_bot_match"
+          | "preview_combat"
           | "start_match"
           | "steer_match"
           | "save_snapshot"
@@ -167,6 +168,22 @@ export default async function authoringProjectsHandler(
           error: "Sign in with a full Spellsource account to edit or save changes.",
         });
         return;
+      }
+
+      if (op === "preview_combat") {
+        if (!body.projectId || !body.scenario || typeof body.scenario !== "object") {
+          return res.status(400).json({error: "Choose a project and a combat position."});
+        }
+        const scenario = JSON.stringify(body.scenario);
+        if (scenario.length > 49152) return res.status(413).end();
+        res.setHeader("Cache-Control", "private, no-store");
+        const {previewAuthoringCombat} = await gqlClient.executeGraphQL<{previewAuthoringCombat: string}>(
+          `mutation PreviewAuthoringCombat($projectId: String!, $scenario: String!) {
+            previewAuthoringCombat(projectId: $projectId, scenario: $scenario)
+          }`,
+          {projectId: body.projectId, scenario},
+        );
+        return res.status(200).json(JSON.parse(previewAuthoringCombat));
       }
 
       if (op === "match_state" || op === "match_action") {
