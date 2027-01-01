@@ -1,0 +1,81 @@
+#!/opt/battlefield/venv/bin/python -I
+"""One stdio session owns one headless Blender in the caller's sandbox."""
+import argparse
+import ctypes
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+import blmcp
+from blmcp.tools_helpers.connection import send_code
+
+
+def stop_with_parent():
+    # The MCP SDK starts stdio servers in a new session. A timed-out Python
+    # job must still reap its loopback server and the child Blender it owns.
+    parent = os.getppid()
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(1, signal.SIGKILL, 0, 0, 0):  # PR_SET_PDEATHSIG on the Linux worker
+        raise OSError(ctypes.get_errno(), "Could not bind Blender to its parent")
+    if os.getppid() != parent:
+        os._exit(1)
+
+
+def main():
+    stop_with_parent()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--blend", type=Path)
+    args = parser.parse_args()
+    host = "127.0.0.1"
+    # Never attach to an existing artist session. Every process gets a fresh port.
+    with socket.socket() as sock:
+        sock.bind((host, 0))
+        port = sock.getsockname()[1]
+    os.environ.update(BLENDER_MCP_HOST=host, BLENDER_MCP_PORT=str(port),
+                      PULSE_CLIENTCONFIG="/opt/spellsource-vfx/pulse-client.conf",
+                      QT_QPA_PLATFORM="offscreen", EGL_PLATFORM="surfaceless", LIBGL_ALWAYS_SOFTWARE="1",
+                      BLENDER_PATH="/usr/local/bin/blender")
+    cmd = [os.environ["BLENDER_PATH"], "--background", "-noaudio", "--factory-startup",
+           "--disable-autoexec", "--threads", "2", "--online-mode"]
+    if args.blend:
+        scene = args.blend.resolve(strict=True)
+        if (scene.suffix != ".blend" or not scene.is_relative_to("/workspace/artifacts")
+                or not scene.is_file()):
+            parser.error("Open a .blend in /workspace/artifacts")
+        cmd.append(str(scene))
+    # The add-on requires Blender's network flag for loopback. Pod egress stays blocked.
+    cmd.extend(["--python-exit-code", "1", "--python-expr",
+                "import sys; sys.path.insert(0, '/opt/battlefield'); import mcp; mcp.register()",
+                "--command", "blender_mcp", "--host", host, "--port", str(port)])
+    def stop(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=sys.stderr, preexec_fn=stop_with_parent) as child:
+        try:
+            deadline = time.monotonic() + 12
+            while child.poll() is None and time.monotonic() < deadline:
+                try:
+                    check = send_code("import os\nresult = {'pid': os.getpid()}", strict_json=True)
+                except ConnectionError:
+                    time.sleep(.1)
+                    continue
+                if check.get("result") != {"pid": child.pid}:
+                    raise RuntimeError("Unexpected Blender process on the workspace port")
+                sys.argv = ["blender-mcp"]
+                return blmcp.main()
+            raise RuntimeError(f"Headless Blender did not start (exit {child.poll()})")
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

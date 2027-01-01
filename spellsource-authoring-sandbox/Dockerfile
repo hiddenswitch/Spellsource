@@ -3,6 +3,26 @@
 ARG UNITY_RENDERER_IMAGE=ghcr.io/hiddenswitch/spellsource/hand-renderer:latest
 # Pin the save API's compiler, native VM and editable studies together. No web server runs in the sandbox.
 ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:44a2f48-1798673685@sha256:115ea89da8efdbcdd1fd733e5f6b8f8d0b6456246e5546f5d824f32a70504d23
+# Keep the regular Python, Besprited, VFX and Gradle environments independent.
+# Build with --build-arg WORKSPACE_BASE=<current sandbox digest> for a Blender-only refresh.
+ARG WORKSPACE_BASE=workspace
+FROM ubuntu:26.04 AS blender_kit
+ARG BLENDER_MCP_REV=5181fa06d5c601e910eb680a0012d20d1203b8d5
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates curl git xz-utils python3-pip
+RUN mkdir -p /opt/battlefield/blender && curl --retry 3 -fsSL \
+      https://download.blender.org/release/Blender5.2/blender-5.2.1-linux-x64.tar.xz -o /tmp/blender.tar.xz \
+    && echo 'a31f524fa99a527d3d52b7f5aaa68c34e1a19d5a1c9473f79c5cc610fd5b10e9  /tmp/blender.tar.xz' | sha256sum -c - \
+    && tar -xJf /tmp/blender.tar.xz --strip-components=1 -C /opt/battlefield/blender
+RUN git clone https://projects.blender.org/lab/blender_mcp.git /tmp/blender-mcp \
+    && git -C /tmp/blender-mcp checkout --detach "${BLENDER_MCP_REV}" \
+    && cp -r /tmp/blender-mcp/addon/blender_mcp_addon /opt/battlefield/mcp \
+    && pip install --break-system-packages uv==0.12.2
+ENV UV_PYTHON_INSTALL_DIR=/opt/battlefield/python
+RUN uv venv --python 3.13 /opt/battlefield/venv \
+    && uv pip install --python /opt/battlefield/venv/bin/python \
+       bpy==5.2.1 OpenEXR==3.5.5 numpy==2.5.3 pillow==12.3.0 mcp==1.30.0 /tmp/blender-mcp/mcp
+
 FROM eclipse-temurin:25-jdk-noble AS jdk
 FROM ${UNITY_RENDERER_IMAGE} AS unity_renderer
 
@@ -25,7 +45,7 @@ RUN set -eux; \
     npm install --omit=dev --no-audit --no-fund; \
     rm /tmp/besprited-mcp.tgz
 
-FROM ubuntu:26.04
+FROM ubuntu:26.04 AS workspace
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ca-certificates curl python3 python3-venv python3-pip python3-websockets \
@@ -118,3 +138,18 @@ USER 1000:1000
 WORKDIR /workspace
 
 ENTRYPOINT ["java", "--enable-preview", "--add-opens=java.base/java.lang=ALL-UNNAMED", "-Xms256m", "-Xmx1536m", "-XX:+UseZGC", "-jar", "/opt/spellsource-sandbox/spellsource-authoring-sandbox.jar"]
+
+FROM ${WORKSPACE_BASE}
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    libegl1 libegl-mesa0 libsm6 libxkbcommon0 libxrender1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=blender_kit /opt/battlefield /opt/battlefield
+COPY battlefield/ /opt/battlefield/tools/
+RUN echo /opt/battlefield/tools > /opt/battlefield/venv/lib/python3.13/site-packages/battlefield.pth
+RUN ln -s /opt/battlefield/blender/blender /usr/local/bin/blender \
+    && ln -s /opt/battlefield/tools/blender-mcp-bridge /usr/local/bin/blender-mcp-bridge \
+    && ln -s /opt/battlefield/venv/bin/blender-mcp /usr/local/bin/blender-mcp \
+    && /opt/battlefield/venv/bin/python -I -c 'import bpy, blmcp; assert bpy.app.version == (5, 2, 1)' \
+    && blender --background --factory-startup --version
+USER 1000:1000

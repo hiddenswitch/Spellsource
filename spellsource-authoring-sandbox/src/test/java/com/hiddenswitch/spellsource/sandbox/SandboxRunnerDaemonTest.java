@@ -198,8 +198,9 @@ public class SandboxRunnerDaemonTest {
 
 	@Test
 	void testCompileCustomSpellExperimentInDisposableClassLoader() {
+		// Exercise the disposable loader within the spell namespace allowed by DescDeserializer.
 		String customSpellJava = """
-				package com.example.experiment;
+				package net.demilich.metastone.game.spells.custom;
 
 				import net.demilich.metastone.game.GameContext;
 				import net.demilich.metastone.game.Player;
@@ -230,7 +231,7 @@ public class SandboxRunnerDaemonTest {
 				.put("description", "Gain 5 Armor and deal $5 damage.")
 				.put("targetSelection", "ANY")
 				.put("spell", new JsonObject()
-						.put("class", "com.example.experiment.DrainShieldCustomSpell")
+						.put("class", "net.demilich.metastone.game.spells.custom.DrainShieldCustomSpell")
 						.put("value", 5))
 				.put("attributes", new JsonObject())
 				.put("collectible", true)
@@ -249,15 +250,15 @@ public class SandboxRunnerDaemonTest {
 		var resp = daemon.handleRequest(new JsonObject()
 				.put("command", "compile_custom_spell_experiment")
 				.put("language", "java")
-				.put("spellClassName", "com.example.experiment.DrainShieldCustomSpell")
+				.put("spellClassName", "net.demilich.metastone.game.spells.custom.DrainShieldCustomSpell")
 				.put("spellSource", customSpellJava)
 				.put("testLanguage", "groovy")
 				.put("testSource", customTestGroovy)
 				.put("cards", new JsonObject().put("spell_siphon_bastion_exp", customCard)));
 
 		assertTrue(resp.getBoolean("ok"), () -> "Expected custom Spell experiment to compile and pass: " + resp.encodePrettily());
-		assertEquals("com.example.experiment.DrainShieldCustomSpell", resp.getString("spellClassName"));
-		assertEquals("spellsource-game/src/main/java/com/example/experiment/DrainShieldCustomSpell.java",
+		assertEquals("net.demilich.metastone.game.spells.custom.DrainShieldCustomSpell", resp.getString("spellClassName"));
+		assertEquals("spellsource-game/src/main/java/net/demilich/metastone/game/spells/custom/DrainShieldCustomSpell.java",
 				resp.getString("suggestedRepoPath"));
 	}
 
