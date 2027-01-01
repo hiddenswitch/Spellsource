@@ -295,7 +295,25 @@ export default function ArtifactPreview({
                     {Object.entries(detail).map(([key, value]) => (
                       <div key={key}>
                         <dt>{key.replace(/[A-Z]/g, (c) => " " + c.toLowerCase())}</dt>
-                        <dd>{typeof value === "object" ? JSON.stringify(value, null, 2) : String(value)}</dd>
+                        <dd>
+                          {Array.isArray(value)
+                            ? value
+                                .map((entry) =>
+                                  entry && typeof entry === "object"
+                                    ? [
+                                        (entry as Record<string, unknown>).name,
+                                        (entry as Record<string, unknown>).role,
+                                        (entry as Record<string, unknown>).anchor,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ") || JSON.stringify(entry)
+                                    : String(entry)
+                                )
+                                .join(", ")
+                            : typeof value === "object" && value !== null
+                              ? JSON.stringify(value, null, 2)
+                              : String(value)}
+                        </dd>
                       </div>
                     ))}
                   </dl>

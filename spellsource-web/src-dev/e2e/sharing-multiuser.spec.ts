@@ -570,7 +570,10 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
     }
   });
 
-  test("Public /share/[token] unavailable state, compaction/revision stability, and multi-user playtest match card rendering (Scenarios 8, 9, 10, 12, 13b, 14-17, 19, 20)", async ({
+  // Unity Spectator read-only input/hand-visibility and Dual-Controller mid-drag unwinds are verified directly
+  // in Unity PlayMode (`EventSystemNavigationAutomationTests.cs`); this browser E2E verifies `/share/[token]`
+  // 404 UI and multi-user thread visibility across Owner, Editor, and Viewer sessions.
+  test("Public /share/[token] unavailable state, compaction/revision stability, and multi-user playtest thread visibility (Scenarios 8, 9, 10, 12, 13b, 19, 20)", async ({
     browser,
   }) => {
     const projectId = "proj-e2e-match-share";

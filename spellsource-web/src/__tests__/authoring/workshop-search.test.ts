@@ -39,3 +39,53 @@ test("a failed snapshot replay offers a way to restore the board without exposin
     expect(message).not.toMatch(/Exception|index|choice|GraphQL/);
   }
 });
+
+test("particle effect search matches underscore-prefixed card keys, workspace paths, descriptions, and Asteroid/Meteor study aliases", () => {
+  const entries = searchEntries({
+    role: "assistant",
+    projectId: "proj-vfx",
+    threadId: "thread-vfx",
+    id: "msg-vfx",
+    partsJson: [
+      {
+        type: "tool-result",
+        toolCallId: "tc-asteroid",
+        toolName: "build_spell_vfx",
+        output: {
+          kind: "data-vfxPreview",
+          cardKey: "spell_asteroid_impact",
+          effectCategory: "IMPACT",
+          hierarchyPath: "/workspace/artifacts/vfx/asteroid-impact-study-01/effect.json",
+          particleHierarchySpec: {
+            description: "Asteroid Impact",
+            root: { name: "spell_asteroid_impact", children: [{ name: "EjectaRing" }] },
+          },
+          battlefieldStudy: {
+            source: { name: "Asteroid Impact", description: "Deal 10 damage to an enemy unit." },
+          },
+        },
+      },
+      {
+        type: "tool-result",
+        toolCallId: "tc-meteor",
+        toolName: "build_spell_vfx",
+        output: {
+          kind: "data-vfxPreview",
+          cardKey: "spell_meteor_shower",
+          hierarchyPath: "/workspace/artifacts/vfx/meteor-study/effect.json",
+          particleHierarchySpec: { description: "Blazing bombardment" },
+        },
+      },
+    ],
+  });
+
+  const roundTripped = decodeIndex(encodeIndex(entries));
+  const meteorHits = findEntries(roundTripped, "meteor")
+    .map((hit) => hit.artifact?.cardKey)
+    .filter(Boolean);
+  expect(meteorHits).toEqual(expect.arrayContaining(["spell_meteor_shower", "spell_asteroid_impact"]));
+  expect(findEntries(roundTripped, "asteroid")[0]?.artifact?.title).toBe("Asteroid Impact");
+  expect(findEntries(roundTripped, "spell_meteor")[0]?.artifact?.cardKey).toBe("spell_meteor_shower");
+  expect(findEntries(roundTripped, "ejectaring")[0]?.artifact?.cardKey).toBe("spell_asteroid_impact");
+  expect(findEntries(roundTripped, "effect.json").length).toBe(2);
+});

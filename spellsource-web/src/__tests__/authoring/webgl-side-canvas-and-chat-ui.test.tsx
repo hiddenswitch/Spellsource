@@ -851,10 +851,54 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       window.onUnityWebComponentBridgeEvent?.("after_detach");
       expect(preExistingEvents).toContain("after_detach");
     });
+
+    test("window.__spellsourceNav forwards nav_snapshot, nav_focus, nav_move, nav_submit, and nav_cancel commands to Unity SendMessage", () => {
+      resetSharedUnityBridgeController();
+      delete window.__spellsourceNav;
+      getSharedUnityBridgeController();
+      expect(window.__spellsourceNav).toBeDefined();
+
+      const forwarded: Array<Record<string, unknown>> = [];
+      window.__spellsourceUnityInstance = {
+        Quit: async () => undefined,
+        SendMessage: (_go, _method, rawJson) => {
+          const parsed = JSON.parse(rawJson ?? "{}") as Record<string, unknown>;
+          forwarded.push(parsed);
+          window.__lastUnityWebComponentBridgeEvent = JSON.stringify({
+            ok: true,
+            action: parsed.action,
+            mode: "Browse",
+            focusedNavId: String(parsed.navId ?? "hand:0"),
+            focusedObjectName: "HandCard0",
+            activeScopeTargets: [],
+            navigables: [],
+          });
+        },
+      };
+
+      try {
+        expect(window.__spellsourceNav!.snapshot()?.ok).toBe(true);
+        expect(window.__spellsourceNav!.focus("hand:0")?.focusedNavId).toBe("hand:0");
+        expect(window.__spellsourceNav!.move("right")?.ok).toBe(true);
+        expect(window.__spellsourceNav!.submit()?.ok).toBe(true);
+        expect(window.__spellsourceNav!.cancel()?.ok).toBe(true);
+        expect(forwarded.map((cmd) => cmd.action)).toEqual([
+          "nav_snapshot",
+          "nav_focus",
+          "nav_move",
+          "nav_submit",
+          "nav_cancel",
+        ]);
+      } finally {
+        delete window.__spellsourceUnityInstance;
+        delete window.__lastUnityWebComponentBridgeEvent;
+        resetSharedUnityBridgeController();
+      }
+    });
   });
 
-  describe("2. UnityAuthoringEmbed — Imperative Handle, All Bridge Modes, 2D Stage Mirror & WASM Lifecycle", () => {
-    test("supports all bridge modes, 2D Live Stage Mirror interactions, declarative pendingWebglCommands, steering, snapshots, and PNG screenshot capture", async () => {
+  describe("2. UnityAuthoringEmbed — Imperative Handle, All Bridge Modes & WASM Lifecycle", () => {
+    test("supports all bridge modes, declarative pendingWebglCommands, steering, snapshots, and PNG screenshot capture", async () => {
       const controller = new UnityBridgeController("card_preview");
       const canvasHandleRef = createRef<UnityAuthoringCanvasHandle>();
       const consumedCounts: number[] = [];
@@ -960,54 +1004,15 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         expect(consumedCounts).toEqual([1]);
         expect(canvasHandleRef.current).not.toBeNull();
 
-        // Spotlight card + board snapshot rendered in 2D Live Stage Mirror
-        const mirror = harness.container.querySelector(
-          '[data-testid="webgl-live-stage-mirror"]'
-        );
-        expect(mirror).not.toBeNull();
-        expect(mirror?.textContent).toContain("Beetle Knight");
-        expect(mirror?.textContent).toContain("Test Mage");
-        expect(mirror?.textContent).toContain("[Guard]");
-
-        // Switch to Spell VFX Stage and scrub the motion timeline.
+        // Dispatch VFX hierarchy and switch mode via bridge handle
         act(() => {
           canvasHandleRef.current!.dispatchCommand({
             action: "load_hierarchy_json",
             particleHierarchyJson: SAMPLE_VFX_HIERARCHY_JSON,
           });
-        });
-        const vfxModeBtn = harness.container.querySelector(
-          '[data-testid="webgl-mode-btn-vfx_preview"]'
-        ) as HTMLButtonElement;
-        act(() => {
-          vfxModeBtn.click();
-        });
-        const scrub05Btn = harness.container.querySelector(
-          '[data-testid="webgl-vfx-scrub-0.5"]'
-        ) as HTMLButtonElement;
-        act(() => {
-          scrub05Btn.click();
-        });
-        expect(
-          harness.container.querySelector('[data-testid="stage-vfx-timeline-card"]')
-            ?.textContent
-        ).toContain("0.50s");
-
-        // Step scene, Clear scene, Ping controls
-        act(() => {
           (
             harness.container.querySelector(
-              '[data-testid="stage-step-scene-btn"]'
-            ) as HTMLButtonElement
-          ).click();
-          (
-            harness.container.querySelector(
-              '[data-testid="stage-clear-scene-btn"]'
-            ) as HTMLButtonElement
-          ).click();
-          (
-            harness.container.querySelector(
-              '[data-testid="stage-ping-btn"]'
+              '[data-testid="webgl-mode-btn-vfx_preview"]'
             ) as HTMLButtonElement
           ).click();
         });

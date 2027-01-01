@@ -20,6 +20,7 @@ export interface WorkshopArtifact {
   fileUrl?: string;
   cardKey?: string;
   filePath?: string;
+  searchText?: string;
 }
 
 type RecordValue = Record<string, unknown>;
@@ -28,6 +29,13 @@ function record(value: unknown): RecordValue {
 }
 function array(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
 function label(value: unknown): string { return typeof value === "string" ? value.trim().slice(0, 120) : ""; }
+function humanizeCardKey(key: string): string {
+  if (!key.includes("_")) return key;
+  const stripped = key.replace(/^(?:spell|minion|hero_power|weapon|token|class|hero|permanent|location)_/i, "");
+  const words = (stripped || key).split(/[_\s]+/).filter(Boolean);
+  if (!words.length) return key;
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
 function thumbnail(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 2048) return;
   if (/^\/art\/[a-f0-9]{64}\.(?:png|webp)$/i.test(value) || value.startsWith("/api/authoring/uploads?")) return value;
@@ -70,7 +78,8 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
       title: string,
       src?: unknown,
       cardKey?: string,
-      filePath?: string
+      filePath?: string,
+      searchText?: string
     ) => {
       const id = JSON.stringify([message.projectId, kind, key]);
       if (!results.has(id))
@@ -85,6 +94,7 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
           thumbnail: thumbnail(src),
           cardKey,
           ...(filePath ? { filePath } : {}),
+          ...(searchText ? { searchText } : {}),
         });
     };
     if (data.kind === "data-savedArtwork" && typeof data.url === "string" && thumbnail(data.url)) {
@@ -112,10 +122,68 @@ export function messageArtifacts(message: WorkshopSourceMessage): WorkshopArtifa
     if (data.kind === "data-effectConcept" || data.kind === "data-comfyArt" || data.kind === "data-effectStudy") {
       for (const [index, src] of array(data.urls).entries()) if (typeof src === "string") add("Artwork", thumbnail(src) || toolCallId + "/" + index, label(data.prompt) || (data.kind === "data-comfyArt" ? "Concept art" : "Effect study"), src);
     }
-    if (data.particleHierarchySpec) {
+    const isEffect =
+      data.kind !== "data-vfxValidation" &&
+      Boolean(
+        data.particleHierarchySpec ||
+          data.actorEventValidation ||
+          data.kind === "data-vfxPreview" ||
+          data.kind === "data-effectProposal"
+      );
+    if (isEffect) {
       const key = label(data.cardKey) || label(record(part.input).cardKey);
+      const spec = record(data.particleHierarchySpec);
+      const root = record(spec.root);
+      const study = record(data.battlefieldStudy);
+      const studySource = record(study.source);
+      const patchCardDesc = key ? record(record(record(data.cardsMap)[key]).cardDesc) : {};
+      const cardDesc = Object.keys(record(data.cardDesc)).length ? record(data.cardDesc) : patchCardDesc;
+      const studyActorName = key
+        ? array(study.players)
+            .flatMap((player) => array(record(player).units))
+            .map((unit) => record(unit))
+            .find((unit) => unit.cardId === key)?.name
+        : undefined;
+      const specDesc = label(spec.description);
+      const shortSpecTitle = specDesc && specDesc.length <= 64 && specDesc !== key ? specDesc : "";
+      const effectTitle =
+        label(cardDesc.name) ||
+        label(studySource.name) ||
+        label(studyActorName) ||
+        (key ? humanizeCardKey(key) : "") ||
+        shortSpecTitle ||
+        "Particle effect";
+      const hierarchyPath = label(data.hierarchyPath) || label(record(part.input).hierarchyPath);
+      const emitterNames = array(root.children)
+        .slice(0, 16)
+        .map((node) => label(record(node).name))
+        .filter(Boolean);
+      const actorHooks = Object.keys(record(data.actorEventValidation)).slice(0, 12);
+      const aliasTerms =
+        key === "spell_asteroid_impact" || /\basteroid\b/i.test(effectTitle) ? "meteor" : "";
+      const effectSearch = [
+        key ? humanizeCardKey(key) : "",
+        specDesc,
+        label(spec.effectCategory ?? data.effectCategory),
+        label(root.name),
+        ...emitterNames,
+        ...actorHooks,
+        label(cardDesc.description) || label(studySource.description),
+        aliasTerms,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .slice(0, 320);
       const preview = record(data.vfxPreview);
-      add("Effect", toolCallId, key || "Particle effect", thumbnail(preview.animatedUrl) || preview.filmstripUrl, key);
+      add(
+        "Effect",
+        toolCallId,
+        effectTitle,
+        thumbnail(preview.animatedUrl) || preview.filmstripUrl,
+        key || undefined,
+        hierarchyPath || undefined,
+        effectSearch || undefined
+      );
     }
     for (const key of array(data.updatedCardKeys)) {
       if (typeof key !== "string") continue;

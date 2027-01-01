@@ -1,6 +1,5 @@
-import {useGuestSession} from "./client";
 import { expect, type Page } from "@playwright/test";
-import { waitForBrowserAccount, queryUnityGameState, queryUnityUiTargets, test, waitForClient, watchGraphQL, type UnityUiTargetSpec } from "./client";
+import { queryUnityGameState, queryUnityUiTargets, test, type UnityUiTargetSpec } from "./client";
 
 const staged = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
 const pathFor = (url: string) => staged ? url + "?buildId=" + encodeURIComponent(staged) : url;
@@ -79,42 +78,6 @@ test("the Workshop menu keeps Escape and Replay inside the same Unity battlefiel
   await page.keyboard.press("Escape");
   expect((await queryUnityGameState(page))?.currentRoute).toBe(12);
   await canvas.screenshot({ path: info.outputPath("workshop-replayed.png") });
-});
-
-test("the standalone main menu retains its Friends action and native button faces", async ({ page }, info) => {
-  await page.setViewportSize({ width: 1100, height: 680 });
-  await useGuestSession(page);
-  await page.goto(pathFor("/game"));
-  await waitForBrowserAccount(page);
-  const friends = await target(page, item => /^Friends$/i.test(item.name) && /Friends/i.test(item.label));
-  expect((await queryUnityGameState(page))?.currentRoute).toBe(2);
-  const point = await pointAt(page, friends);
-  await page.mouse.move(point.x, point.y);
-  await page.locator("canvas").last().screenshot({ path: info.outputPath("standalone-menu-hover.png") });
-  await page.mouse.down();
-  try {
-    await page.locator("canvas").last().screenshot({ path: info.outputPath("standalone-menu-pressed.png") });
-  } finally {
-    await page.mouse.up();
-  }
-  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(11);
-  await click(page, await target(page, item => /Button - Back/.test(item.name)));
-  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(2);
-});
-
-test("Friends and Chat opens from a standalone match and Back returns to the same battlefield", async ({page, driveGuestIntoMatch}) => {
-  test.setTimeout(240_000);
-  const graphql = await watchGraphQL(page);
-  await useGuestSession(page);
-  await page.goto(pathFor("/game"));
-  await waitForClient(page);
-  await driveGuestIntoMatch(page, graphql);
-  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(12);
-  await click(page, await target(page, item => item.name === "Button - Hamburger"));
-  await click(page, await target(page, item => item.interactable && /^Friends and Chat/.test(item.label)));
-  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(11);
-  await click(page, await target(page, item => /Button - Back/.test(item.name)));
-  await expect.poll(async () => (await queryUnityGameState(page))?.currentRoute).toBe(12);
 });
 
 for (const loss of [

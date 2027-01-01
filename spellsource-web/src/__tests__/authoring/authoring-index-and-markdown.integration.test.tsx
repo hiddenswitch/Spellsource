@@ -375,17 +375,31 @@ describe("AuthoringHubPage (pages/authoring/index.tsx)", () => {
     }
   });
 
-  test("loading session hides file picker and disables Start chat when empty", () => {
+  test("loading session hides file picker until authenticated, and authenticated empty composer disables Start chat", () => {
     mockUseSession.mockReturnValue({ status: "loading" });
     const { container, unmount } = mount(<AuthoringHubPage />);
     try {
       expect(container.querySelector('button[aria-label="Attach file"]')).toBeNull();
-      const sendBtn = container.querySelector<HTMLButtonElement>(
+      expect(container.querySelector('button[aria-label="Start chat"]')).toBeNull();
+      expect(
+        Array.from(container.querySelectorAll("button")).some((b) => b.textContent === "Sign in")
+      ).toBe(true);
+    } finally {
+      unmount();
+    }
+
+    mockUseSession.mockReturnValue({
+      status: "authenticated",
+      data: { token: { accessToken: "tok-1", isGuest: false } },
+    });
+    const authed = mount(<AuthoringHubPage />);
+    try {
+      const sendBtn = authed.container.querySelector<HTMLButtonElement>(
         'button[aria-label="Start chat"]'
       )!;
       expect(sendBtn.disabled).toBe(true);
     } finally {
-      unmount();
+      authed.unmount();
     }
   });
 

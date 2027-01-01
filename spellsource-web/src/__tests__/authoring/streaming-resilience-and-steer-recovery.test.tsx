@@ -26,6 +26,14 @@ const mockSetText = jest.fn();
 let mockComposerText = "";
 let mockThreadIsRunning = false;
 
+jest.mock("next-auth/react", () => ({
+  useSession: () => ({
+    data: { token: { sub: "owner-a", accessToken: "tok-a" } },
+    status: "authenticated",
+    update: jest.fn(async () => null),
+  }),
+}));
+
 jest.mock("@assistant-ui/react", () => ({
   useAui: () => ({
     composer: () => ({

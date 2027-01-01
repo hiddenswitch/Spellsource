@@ -47,3 +47,91 @@ test("uploads come from user file parts and carry their original message and own
   expect(messageUploads({...row,role:"assistant"})).toEqual([]);
   expect(messageUploads({...row,authorSub:"someone-else"})).toEqual([]);
 });
+
+test("extracts human-readable Effect artifacts across spell previews, proposals, WebGL commits, and actorEvents without indexing dry-run validations", () => {
+  const webpThumb = "/art/" + "c".repeat(64) + ".webp";
+  const items = messageArtifacts({
+    id: "m-vfx",
+    projectId: "p",
+    threadId: "t",
+    role: "assistant",
+    partsJson: [
+      parts(
+        "study",
+        {
+          kind: "data-vfxPreview",
+          cardKey: "spell_asteroid_impact",
+          effectCategory: "IMPACT",
+          hierarchyPath: "/workspace/artifacts/vfx/asteroid-impact-study-01/effect.json",
+          particleHierarchySpec: {
+            description: "Asteroid Impact",
+            root: { name: "spell_asteroid_impact", children: [{ name: "CraterBurst" }] },
+          },
+          battlefieldStudy: {
+            source: {
+              name: "Asteroid Impact",
+              description: "Deal 10 damage to an enemy unit.",
+            },
+          },
+        },
+        "build_spell_vfx"
+      ),
+      parts(
+        "meteor-slug",
+        {
+          kind: "data-webglCommand",
+          cardKey: "spell_meteor_shower",
+          hierarchyPath: "/workspace/artifacts/vfx/meteor-shower/effect.json",
+          particleHierarchySpec: {
+            effectCategory: "AOE",
+            description: "Falling burning stones across enemy board",
+          },
+          vfxPreview: { animatedUrl: webpThumb },
+        },
+        "build_spell_vfx"
+      ),
+      parts(
+        "actor-preview",
+        {
+          kind: "data-vfxPreview",
+          cardKey: "minion_darkshard_duelist",
+          actorEventValidation: { attack: { ok: true }, hit: { ok: true } },
+          battlefieldStudy: {
+            players: [{ units: [{ cardId: "minion_darkshard_duelist", name: "Darkshard Duelist" }] }],
+          },
+        },
+        "build_spell_vfx"
+      ),
+      parts(
+        "dry-run",
+        {
+          kind: "data-vfxValidation",
+          cardKey: "spell_meteor_shower",
+          actorEventValidation: { attack: { ok: true } },
+        },
+        "build_spell_vfx"
+      ),
+    ],
+  });
+
+  expect(items.map((x) => [x.kind, x.title, x.cardKey, x.filePath, x.thumbnail])).toEqual([
+    [
+      "Effect",
+      "Asteroid Impact",
+      "spell_asteroid_impact",
+      "/workspace/artifacts/vfx/asteroid-impact-study-01/effect.json",
+      undefined,
+    ],
+    [
+      "Effect",
+      "Meteor Shower",
+      "spell_meteor_shower",
+      "/workspace/artifacts/vfx/meteor-shower/effect.json",
+      webpThumb,
+    ],
+    ["Effect", "Darkshard Duelist", "minion_darkshard_duelist", undefined, undefined],
+  ]);
+  expect(items[0].searchText).toContain("meteor");
+  expect(items[0].searchText).toContain("CraterBurst");
+  expect(items[2].searchText).toContain("attack");
+});

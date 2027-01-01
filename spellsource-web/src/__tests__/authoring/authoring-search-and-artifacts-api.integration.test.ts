@@ -163,4 +163,124 @@ describe("authoringArtifacts GraphQL integration", () => {
     });
     expect(r2.errors?.[0]?.message).toBe("Could not load artifacts.");
   });
+
+  test("lists and previews particle Effect artifacts with WebP thumbnails and matches meteor in searchWorkshopArtifacts", async () => {
+    const { searchWorkshopArtifacts } = await import("../../server/authoring/workshop-artifact-tools");
+    const webpThumb = "/art/" + "d".repeat(64) + ".webp";
+    const messageRow = {
+      id: "11111111-1111-4111-8111-111111111111",
+      authorSub: "user-1",
+      role: "assistant",
+      projectId: "proj-1",
+      threadId: "thread-1",
+      partsJson: [
+        {
+          type: "tool-result",
+          toolCallId: "tc-vfx-1",
+          toolName: "build_spell_vfx",
+          output: {
+            kind: "data-vfxPreview",
+            cardKey: "spell_meteor_strike",
+            effectCategory: "IMPACT",
+            hierarchyPath: "/workspace/artifacts/vfx/meteor-strike/effect.json",
+            particleHierarchySpec: {
+              version: 1,
+              effectCategory: "IMPACT",
+              description: "Falling meteor ember strike",
+              root: {
+                name: "MeteorRoot",
+                children: [{ name: "CraterSparks", role: "burst", anchor: "target" }],
+              },
+            },
+            vfxPreview: { animatedUrl: webpThumb },
+          },
+        },
+      ],
+    };
+
+    const schema = createAuthoringAgentGraphQLSchema();
+    execGqlSpy.mockResolvedValueOnce({
+      allAuthoringChatMessages: {
+        nodes: [messageRow],
+        pageInfo: { hasNextPage: false, endCursor: null },
+      },
+    });
+    const listRes = await graphql({
+      schema,
+      source: ARTIFACTS_QUERY,
+      variableValues: { tab: "artifacts", kinds: ["Effect"] },
+      contextValue: AUTH_CTX,
+    });
+    expect(listRes.errors).toBeUndefined();
+    const items = (listRes.data as { authoringArtifacts: { items: Array<Record<string, unknown>> } })
+      .authoringArtifacts.items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "Effect",
+      title: "Meteor Strike",
+      cardKey: "spell_meteor_strike",
+      filePath: "/workspace/artifacts/vfx/meteor-strike/effect.json",
+      thumbnail: webpThumb,
+    });
+
+    execGqlSpy.mockResolvedValueOnce({
+      allAuthoringChatMessages: { nodes: [messageRow] },
+    });
+    execGqlSpy.mockResolvedValueOnce({
+      authoringProjectById: null,
+    });
+    const previewRes = await graphql({
+      schema,
+      source: `
+        query Preview($projectId: ID, $messageId: ID!, $toolCallId: String!, $artifactId: String!) {
+          authoringArtifactPreview(
+            projectId: $projectId
+            messageId: $messageId
+            toolCallId: $toolCallId
+            artifactId: $artifactId
+          ) {
+            json
+          }
+        }
+      `,
+      variableValues: {
+        projectId: "proj-1",
+        messageId: messageRow.id,
+        toolCallId: "tc-vfx-1",
+        artifactId: String(items[0].id),
+      },
+      contextValue: AUTH_CTX,
+    });
+    expect(previewRes.errors).toBeUndefined();
+    const detail = JSON.parse(
+      (previewRes.data as { authoringArtifactPreview: { json: string } }).authoringArtifactPreview.json
+    );
+    expect(detail).toMatchObject({
+      effectCategory: "IMPACT",
+      description: "Falling meteor ember strike",
+      cardKey: "spell_meteor_strike",
+      hierarchyPath: "/workspace/artifacts/vfx/meteor-strike/effect.json",
+      rootName: "MeteorRoot",
+    });
+
+    const mockClient = {
+      executeGraphQL: jest.fn().mockResolvedValue({
+        allAuthoringChatMessages: {
+          edges: [{ cursor: "c1", node: messageRow }],
+          pageInfo: { hasNextPage: false },
+        },
+      }),
+    };
+    const searchRes = await searchWorkshopArtifacts(mockClient, "user-1", "proj-1", {
+      query: "meteor",
+      kind: "Effect",
+    });
+    expect(searchRes.items).toHaveLength(1);
+    expect(searchRes.items[0]).toMatchObject({
+      kind: "Effect",
+      title: "Meteor Strike",
+      cardKey: "spell_meteor_strike",
+      filePath: "/workspace/artifacts/vfx/meteor-strike/effect.json",
+    });
+  });
 });

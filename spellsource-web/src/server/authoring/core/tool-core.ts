@@ -4725,6 +4725,7 @@ export class SpellsourceToolCore {
 
     const structured = {
       kind: "data-webglCommand" as const,
+      ...artifact,
       cardKey,
       cardDesc: nextMap[cardKey].cardDesc,
       revisionId: commitRes.revision.id,

@@ -56,7 +56,7 @@ function ownItems(row: Row, owner: string) {
   return items.filter(item => {
     const url = item.kind === "Upload" ? item.fileUrl : item.thumbnail;
     if (!url) return item.kind !== "Upload";
-    if (/^\/art\/[a-f0-9]{64}\.png$/i.test(url)) return item.kind !== "Upload";
+    if (/^\/art\/[a-f0-9]{64}\.(?:png|webp)$/i.test(url)) return item.kind !== "Upload";
     const stored = uploadedFile(url);
     if (!stored || stored.owner !== owner || url !== uploadUrl(stored.owner, stored.name)) return false;
     return true; // messageUploads has already checked the original file URL and actor.
@@ -64,7 +64,9 @@ function ownItems(row: Row, owner: string) {
 }
 function metadata(item: WorkshopArtifact, messageId: string) {
   return { artifactId: item.id, messageId, toolCallId: item.toolCallId, projectId: item.projectId,
-    threadId: item.threadId, kind: item.kind, title: item.title, ...(item.cardKey ? { cardKey: item.cardKey } : {}) };
+    threadId: item.threadId, kind: item.kind, title: item.title,
+    ...(item.cardKey ? { cardKey: item.cardKey } : {}),
+    ...(item.filePath ? { filePath: item.filePath } : {}) };
 }
 
 const cursorSchema = z.object({ after: z.string().max(2500).nullable(), skip: z.number().int().min(0).max(100000) });
@@ -90,7 +92,7 @@ export async function searchWorkshopArtifacts(client: Client, owner: string, pro
       const items = input.scope === "project" && node.projectId !== projectId ? [] : ownItems(node, owner);
       for (let i = cursor.skip; i < items.length; i++) {
         const item = items[i];
-        if (input.kind && item.kind !== input.kind || ![item.title, item.kind, item.cardKey ?? ""]
+        if (input.kind && item.kind !== input.kind || ![item.title, item.kind, item.cardKey ?? "", item.filePath ?? "", item.searchText ?? ""]
           .some(value => value.toLowerCase().includes(query))) continue;
         if (hits.length === input.limit) return { items: hits, after: nextCursor(cursor.after, i) };
         hits.push(metadata(item, node.id));
@@ -166,9 +168,20 @@ function selectedDetail(item: WorkshopArtifact, row: Row, preview: boolean): Dic
   if (item.kind === "Effect") {
     const spec = dict(data.particleHierarchySpec);
     const root = dict(spec.root);
-    return { ...primitives(spec, ["version", "effectCategory", "description", "stepperFps"]),
-      ...primitives(data, ["revisionId", "cardKey"]), rootName: primitives(root, ["name"]).name,
-      emitters: array(root.children).slice(0, 32).map(node => primitives(dict(node), ["name", "role", "anchor"])) };
+    const study = dict(data.battlefieldStudy);
+    const studySource = dict(study.source);
+    const actorHooks = Object.keys(dict(data.actorEventValidation)).slice(0, 16);
+    const emitters = array(root.children).slice(0, 32).map(node => primitives(dict(node), ["name", "role", "anchor"]));
+    const hierarchyPath = primitives(data, ["hierarchyPath"]).hierarchyPath ?? primitives(dict(part.input), ["hierarchyPath"]).hierarchyPath;
+    return {
+      ...primitives(spec, ["version", "effectCategory", "description", "stepperFps"]),
+      ...primitives(data, ["effectCategory", "revisionId", "cardKey"]),
+      ...(studySource.name && !spec.description ? { description: String(studySource.name).slice(0, 240) } : {}),
+      ...(hierarchyPath ? { hierarchyPath } : {}),
+      ...(primitives(root, ["name"]).name ? { rootName: primitives(root, ["name"]).name } : {}),
+      ...(actorHooks.length ? { actorEvents: actorHooks } : {}),
+      ...(emitters.length ? { emitters } : {}),
+    };
   }
   return {};
 }
