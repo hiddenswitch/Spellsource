@@ -1,0 +1,47 @@
+# Battlefield layout v1
+
+The Workshop stores a frozen `matchSetup.battlefield` on the Play reply. It sends
+`battlefieldJson` as a **string** on `connect_authoring_match` or
+`load_visual_snapshot`, including reconnect. Absence means reset to the normal
+board. Keep this presentation separate from gameplay, card frames and actor VFX.
+
+The wire object has `version: 1`, `width`, `height` (native pixel dimensions),
+`base64Png` (opaque native PNG without prefix), `regions` (ordered array) and
+optional `bytecodeB64` (server compiled Luau only). No paths, URLs or source in
+the Unity command. Use a point-filtered, centered, full-bleed cover under the
+actors. For a viewport of W by H physical pixels draw art at
+`s = max(W / width, H / height)`, offset by half the excess on each axis.
+Use the same safe viewport for drawing, hit targets, projection and VFX.
+Round final positions once on the display grid.
+
+Each region is `{name,x,y,width,height,scale}`. The center and full extents are
+fractions of the source image with **bottom-left origin**, positive Y up. Scale
+is a multiplier on normal gameplay size. Region order is fixed, viewer-relative.
+
+1. `friendly_hero`, `friendly_minion_lane`, `friendly_hero_power`, `friendly_weapon`,
+   `friendly_graveyard`, `friendly_deck`, `friendly_hand`, `friendly_mana`
+2. The same eight with `enemy_` instead of `friendly_`
+3. `end_turn`
+
+## Native interface
+
+Call on board load, physical viewport or seat changes and either board count
+changing. Use the existing sandboxed VM. Give it no private card data.
+`ss_luau_run_board_layout(vm, code, code_len, input, input_len, output, output_len, err, err_cap)`
+takes the same VM, bytecode, size_t lengths, status code and error convention as
+the other Luau functions. Null code and length 0 select the default resolver.
+Lengths for float arrays count floats.
+
+* Input is 91 floats. First W, H, native width, native height, friendly count,
+  enemy count. Then the 17 regions as x, y, width, height, scale.
+* Output is 205 floats. First 17 resolved viewport regions in the same format.
+  Next 12 friendly then 12 enemy minion slots in board order, five floats each.
+  Unused slots are zero. The slots already include the lane scale. Apply all
+  resolved transforms together. On failure or unsupported counts use stock
+  layout, remove the custom backdrop and report the error. Never break play.
+
+The resolver tracks the cover projection while every region fits. On an axis
+that would crop controls it reflows that axis to the original normalized layout.
+Luau may refine regions before slot distribution and reshape individual slots.
+Both callbacks use normalized viewport coordinates. See the art skill's
+`references/battlefield-layout.md` for the author API.

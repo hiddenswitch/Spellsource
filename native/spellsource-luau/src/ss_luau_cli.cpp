@@ -74,11 +74,14 @@ static bool read_source(const std::string& path_or_dash, std::string* out) {
 
 } // namespace
 
+#include "cli_board.h"
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr,
             "Usage:\n"
             "  ss_luau_cli compile <file|-> [--validate-vfx|--validate-plan|--validate-status] [seed] [extra-target-card-id] [spell-card-id]\n"
+            "  ss_luau_cli board <file|-> <art-width-height> <rectangles> <viewport-counts>...\n"
             "  ss_luau_cli preview <file|-> <action> <aimed|direct> <recipient-count>\n"
             "  ss_luau_cli render-sprite <file|-> <width> <height> <frames> [seed]\n");
         return 1;
@@ -92,6 +95,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (mode == "board" && src.empty()) return check_board(argc, argv, src, nullptr, 0);
     uint8_t* bc = nullptr;
     size_t bc_len = 0;
     char err[512] = {};
@@ -101,6 +105,12 @@ int main(int argc, char** argv) {
         std::printf("{\"ok\":false,\"status\":%d,\"error\":\"%s\"}\n",
                     rc, json_escape(err[0] ? err : "Luau compilation failed").c_str());
         return 2;
+    }
+
+    if (mode == "board") {
+        const auto result = check_board(argc, argv, src, bc, bc_len);
+        ss_luau_free_buffer(bc);
+        return result;
     }
 
     if (mode == "preview" && argc == 6) {

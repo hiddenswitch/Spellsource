@@ -186,6 +186,17 @@ SS_LUAU_API int32_t ss_luau_compile(
     char* err_buf,
     size_t err_cap);
 
+// Layout v1. Lengths count floats. See spellsource-authoring-sandbox/battlefield/CONTRACT.md.
+// Input: physical viewport dimensions, native art dimensions, two board counts,
+// then 17 source-image rects [center x, center y, width, height, scale].
+// Output: viewport rects then two banks of 12 slots. Pass null code for defaults.
+#define SS_BOARD_INPUT_FLOATS 91u
+#define SS_BOARD_OUTPUT_FLOATS 205u
+SS_LUAU_API int32_t ss_luau_run_board_layout(
+    SsLuauVm* vm, const uint8_t* code, size_t code_len,
+    const float* input, size_t input_len, float* output, size_t output_len,
+    char* err, size_t err_cap);
+
 // Frees a buffer allocated by ss_luau_compile. Safe to pass NULL.
 SS_LUAU_API void ss_luau_free_buffer(void* ptr);
 

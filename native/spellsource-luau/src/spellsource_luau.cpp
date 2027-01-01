@@ -2376,3 +2376,5 @@ int preview_inputs(SsLuauVm* vm, const uint8_t* code, size_t length,
     return SS_LUAU_OK;
 }
 #endif
+
+#include "board_layout.inl"

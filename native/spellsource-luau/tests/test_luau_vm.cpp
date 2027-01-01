@@ -419,7 +419,62 @@ end}
     return 0;
 }
 
+static int test_board_layout() {
+    auto* vm = ss_luau_vm_create(0);
+    CHECK(vm, "board VM");
+    char err[512]{};
+    float in[SS_BOARD_INPUT_FLOATS] = {1024, 768, 512, 288, 1, 7};
+    float out[SS_BOARD_OUTPUT_FLOATS]{};
+    for (unsigned i = 6; i < SS_BOARD_INPUT_FLOATS; i += 5) {
+        in[i] = .5f;
+        in[i+1] = .25f;
+        in[i+2] = .5f;
+        in[i+3] = .125f;
+        in[i+4] = 1;
+    }
+    auto run = [&](const char* src) {
+        uint8_t* code = nullptr;
+        size_t length = 0;
+        int status = src ? ss_luau_compile(src, std::strlen(src), &code, &length, err, sizeof(err)) : SS_LUAU_OK;
+        if (status == SS_LUAU_OK)
+            status = ss_luau_run_board_layout(vm, code, length, in, SS_BOARD_INPUT_FLOATS,
+                                               out, SS_BOARD_OUTPUT_FLOATS, err, sizeof(err));
+        ss_luau_free_buffer(code);
+        return status;
+    };
+    constexpr int friendly = 17*5, enemy = friendly + 12*5;
+    CHECK(run(nullptr) == SS_LUAU_OK, err);
+    CHECK(out[2] > .66f && out[2] < .67f && out[3] == .125f, "project centered cover");
+    CHECK(out[friendly] == .5f && !out[friendly+5] && out[enemy] < out[enemy+30], "order and empty slots");
+    in[0] = 390; in[1] = 844; in[4] = 12; in[5] = 0;
+    CHECK(run(nullptr) == SS_LUAU_OK && out[2] == .5f && out[enemy-5] > .5f && !out[enemy], "reflow cropped axis");
+    CHECK(run(R"(
+      return {
+        layout = function(c)
+          assert(c.width == 390 and c.aspect < 1 and c.friendlyCount == 12 and c.enemyCount == 0)
+          return {friendly_minion_lane={y=.625}, end_turn={scale=1.5}}
+        end,
+        slot = function(c, side, i, count, r)
+          assert(side == 'friendly' and count == 12 and c.regions.friendly_minion_lane.y == r.y)
+          return {y=r.y-i/64}
+        end,
+      })") == SS_LUAU_OK, err);
+    CHECK(out[84] == 1.5f && out[friendly+1] == .609375f && out[enemy-4] == .4375f, "patch order");
+    CHECK(run("return {layout=function(c) c.regions.end_turn.x=0 end}") != SS_LUAU_OK, "immutable context");
+    CHECK(run("return {slot=function() return {width=0/0} end}") != SS_LUAU_OK, "nonfinite rectangle");
+    CHECK(run("return {layout=function() return {friedly_hero={x=.2}} end}") != SS_LUAU_OK, "unknown key");
+    CHECK(run("return {slot=function() while true do end end}") == SS_LUAU_ERR_INSN_LIMIT, "bounded callback");
+    CHECK(out[84] == 1.5f, "failed resolution must leave caller output intact");
+    in[4] = 13;
+    CHECK(run(nullptr) == SS_LUAU_ERR_INVALID_ARG, "unsupported count");
+    in[4] = 0;
+    CHECK(run(nullptr) == SS_LUAU_OK && !out[friendly] && out[84] == 1, "fresh board after error");
+    ss_luau_vm_destroy(vm);
+    return 0;
+}
+
 int main() {
+    if (test_board_layout() != 0) return 1;
     if (test_plan()!=0) return 1;
     if (test_status_web_and_protection() != 0) return 1;
     if (test_procedural_sprite_strip() != 0) return 1;
