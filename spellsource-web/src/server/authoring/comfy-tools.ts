@@ -28,9 +28,16 @@ import { sanitizeWorkshopToolError } from "../../lib/authoring-error-display";
 import { followComfy, readComfyImage, submitComfyGraph, waitForComfy, WORKSHOP_ART_TIMEOUT_MS, type ComfyRequestOptions } from "../comfy-client";
 import { resolveSpellsourceSkillsDir } from "../mastra/skills-catalog";
 
+import {boardPrompt, layoutPath, type BoardLayout} from "./battlefield-layout";
+
 const GRAPH_BYTES = 256 * 1024;
 
 const WORKFLOWS = {
+  "krea2-battlefield": {
+    about: "Full-bleed Krea 2 s4 battlefield. Provide layoutPath from Blender beside colored_sketch.png and a scene description. Size, camera, guide and opaque 4× lattice are automatic.",
+    outputs: [{kind: "pixel_art", node: "native", slot: 0}],
+    requiredImages: ["ref0"] as string[],
+  },
   "krea2-pixel": {
     about: "Krea 2 Turbo sprites at 544×544 by default. For one VFX mark set particleSize 1–8 for the final LoRA on a 128×128 canvas. Prefer a tiny guide via krea2-pixel-ref.",
     outputs: [{ kind: "pixel_art", node: "native", slot: 0 }],
@@ -97,8 +104,9 @@ export const inspectComfyInputSchema = z.object({
 });
 
 export const runComfyDescription =
-  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. Supports Krea 2 LoRA training-step selection via loraStep / loraRun (query available steps with inspect_comfy). For distinctive 4–8 px VFX motifs prefer krea2-pixel-ref with particleSize and a small PNG guide in images.ref0. Hand-place 1–3 px accents and decay cels. Returns private particle cells, ink measurements and drafts. Activate spellsource-art first.";
+  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. Supports Krea 2 LoRA training-step selection via loraStep / loraRun (query available steps with inspect_comfy). For distinctive 4–8 px VFX motifs prefer krea2-pixel-ref with particleSize and a small PNG guide in images.ref0. Hand-place 1–3 px accents and decay cels. Returns private particle cells, ink measurements and drafts. For a custom playable environment use krea2-battlefield with layoutPath. Activate spellsource-art first.";
 export const runComfyInputSchema = z.object({
+  layoutPath: layoutPath.optional().describe("Only for krea2-battlefield. Give the exported layout.json beside colored_sketch.png. Write just the scene in prompt and omit images and dimensions."),
   preset: z.enum(workflowNames).optional().describe("Starter preset to run without supplying a full workflow graph (e.g. 'krea2-pixel', 'krea2-pixel-ref', 'ideogram-4.6', 'ideogram-4.6-edit', 'ideogram-4', 'flux3-pixel')."),
   prompt: z.string().trim().min(1).max(4000).optional().describe("Direct prompt text for preset mode: write per spellsource-art/references/caption-guide.md for sprites, or a bare minified JSON caption per spellsource-art/references/ideogram-4-prompting.md for ideogram-4.6 / ideogram-4.6-edit / ideogram-4."),
   brief: z.string().trim().min(1).max(400).optional().describe("Short label for what the picture shows (defaults to prompt or preset)."),
@@ -141,6 +149,15 @@ export const runComfyInputSchema = z.object({
 });
 
 function starterWorkflow(name: WorkflowName): ComfyGraph {
+  if (name === "krea2-battlefield") {
+    const graph = starterWorkflow("krea2-pixel-ref");
+    graph.adapter.inputs.lora_name = "krea2-illustrations-s4-sota-latest.safetensors";
+    Object.assign(graph.native.inputs, {scale:4, upscale_factor:4, background_source:"none", background_hex:"",
+      alpha_mode:"rgb", grid_method:"measured-ppa", reject_degenerate:false});
+    Object.assign(graph.latent.inputs, {width:2048, height:1152, batch_size:1});
+    graph.positive.inputs.prompt = "Use the top-down orthographic colored blockout sketch reference for spatial layout, camera geometry, and basic local colors. Clean indie pixel art, drawn 2048x1152 px at 4x scale, of a 512x288-pixel full-bleed scene of a quiet courtyard.";
+    return graph;
+  }
   if (name !== "flux3-pixel") {
     const file = path.join(resolveSpellsourceSkillsDir(), "spellsource-art", "references", "workflows", name + ".json");
     return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -252,7 +269,7 @@ function applyPresetOverrides(
   input: z.output<typeof runComfyInputSchema>,
   catalogue: ComfyCatalogue
 ): ComfyGraph {
-  const isKreaPreset = input.preset === "krea2-pixel" || input.preset === "krea2-pixel-ref";
+  const isKreaPreset = input.preset === "krea2-battlefield" || input.preset === "krea2-pixel" || input.preset === "krea2-pixel-ref";
   if ((input.loraStep !== undefined || input.loraRun !== undefined) && !isKreaPreset) {
     throw new Error("Use loraStep and loraRun with a Krea 2 preset ('krea2-pixel' or 'krea2-pixel-ref').");
   }
@@ -262,7 +279,7 @@ function applyPresetOverrides(
           lora: input.lora,
           loraRun: input.loraRun,
           loraStep: input.loraStep,
-          defaultRun: "krea2-sprites-s8-vl-mix",
+          defaultRun: input.preset === "krea2-battlefield" ? "krea2-illustrations-s4-sota" : "krea2-sprites-s8-vl-mix",
         })
       : undefined;
   const effectiveLora = resolvedKrea?.lora ?? input.lora;
@@ -339,8 +356,20 @@ function applyPresetOverrides(
   return graph;
 }
 
-export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalogue: ComfyCatalogue) {
+export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalogue: ComfyCatalogue, layout?: BoardLayout) {
   const input = runComfyInputSchema.parse(raw);
+  if (input.preset === "krea2-battlefield") {
+    if (!layout || !input.layoutPath || !input.prompt || input.workflow || input.cardKey || input.particleSize ||
+        input.width || input.height || input.images || input.outputs || input.lora || input.loraRun || input.backgroundSource ||
+        input.backgroundHex || input.projection || (input.batchSize ?? 1) !== 1)
+      throw new Error("Use krea2-battlefield with layoutPath, scene prompt, optional seed and loraStep only. The exported camera determines the canvas.");
+    input.brief ??= input.prompt.slice(0,400);
+    input.prompt = boardPrompt(layout, input.prompt);
+    input.width = layout.width*4;
+    input.height = layout.height*4;
+    input.projection = layout.camera === "dimetric" ? "iso_2to1" : "orthogonal";
+    input.images = {ref0:input.layoutPath};
+  } else if (input.layoutPath || layout) throw new Error("layoutPath requires krea2-battlefield.");
   if (
     input.workflow &&
     (input.particleSize !== undefined || input.loraStep !== undefined || input.loraRun !== undefined)
@@ -363,7 +392,7 @@ export function prepareComfyRun(raw: z.input<typeof runComfyInputSchema>, catalo
   }
   const brief = (input.brief ?? input.prompt ?? input.preset ?? "Generated artwork").slice(0, 400);
   const problems = JSON.stringify(graph).length > GRAPH_BYTES ? ["The workflow is larger than 256 KB."]
-    : checkGraph(graph, catalogue, Object.keys(input.images ?? {}), outputs);
+    : checkGraph(graph, catalogue, Object.keys(input.images ?? {}), outputs, layout ? "krea2-battlefield" : undefined);
   if (problems.length) throw new Error("The workflow did not run.\n" + problems.slice(0, 20).join("\n"));
   return { ...input, brief, graph, outputs };
 }

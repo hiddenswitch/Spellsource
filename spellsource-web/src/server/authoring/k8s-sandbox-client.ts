@@ -4,7 +4,7 @@ import {
   workspaceGradleRunner,
 } from "./workspace-gradle";
 import sandboxRuntime from "./sandbox-runtime.json";
-import {workspacePythonRunner, workspacePythonInput} from "./workspace-python";
+import {workspaceBlenderRunner, workspacePythonRunner, workspacePythonInput} from "./workspace-python";
 import fs from "fs";
 import { userSubjectPattern } from "../../lib/authoring-uploads";
 import { createHash } from "node:crypto";
@@ -1176,8 +1176,10 @@ export class KubernetesAuthoringSandboxClient {
     return JSON.parse(line);
   }
 
-  async runWorkspacePython(input: {code: string}) {
-    return this.runWorkspaceCommand(workspacePythonRunner, workspacePythonInput.parse(input)) as Promise<{
+  async runWorkspacePython(input: {code: string; runtime?: "blender"}) {
+    const job = workspacePythonInput.parse(input);
+    const blender = job.runtime === "blender";
+    return this.runWorkspaceCommand(blender ? workspaceBlenderRunner : workspacePythonRunner, job, blender ? 85000 : undefined) as Promise<{
       exitCode: number; timedOut: boolean; output: string; truncated: boolean;
     }>;
   }

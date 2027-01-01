@@ -1,6 +1,6 @@
 ---
 name: spellsource-art
-description: Draw, repair or assign card art and status effects. Choreograph a spell or minion event, demonstrate a turn in Unity or make a requested concept study.
+description: Draw, repair or assign card art and status effects. Build a custom playable arena with Blender and responsive Luau layout. Choreograph a spell or minion event, demonstrate a turn in Unity or make a requested concept study.
 ---
 
 # Spellsource art and animation
@@ -16,7 +16,8 @@ Read the card, its rules and existing assets. For a battlefield, hand or matchup
 | Show a persistent condition | [Draw on the actor mask](references/luau-playbook.md#draw-a-status-on-the-actor-mask) or [attach an aura](references/vfx-runtime.md#status-contours-and-attachment). Check removal. |
 | Give a minion a new move or reaction | [Bind the relevant actor event](references/actor-events.md). Keep the other events intact. |
 | Repair a sprite or refine its animation | [Open the existing art in Besprited](references/besprited-drawing.md). |
-| Draw a play surface or prop | [Battlefield backgrounds](references/backgrounds.md) and [2:1 dimetric pixels](references/besprited-dimetric.md). |
+| Design a playable arena or move game pieces around scenery | [Blender blockout, Krea 2 painting and responsive layout](references/battlefield-layout.md). Stage a match on it. |
+| Edit a fixed skin or prop | [Backgrounds and tiles](references/backgrounds.md) and [2:1 dimetric pixels](references/besprited-dimetric.md). |
 | Make a concept or edit a reference image | [ComfyUI presets](references/comfyui-recipes.md) and [Ideogram captions](references/ideogram-4-prompting.md). |
 
 ## The first spell preview

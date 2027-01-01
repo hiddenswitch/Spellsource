@@ -1,4 +1,4 @@
 {
-  "image": "harbor.appmana.com/appmana/spellsource-authoring-sandbox:8f699a5f-stage@sha256:11aebcd03d9f3e6da4b68d0d9a11b364b70f860302865e798433b6a021aa0b37",
+  "image": "harbor.appmana.com/appmana/spellsource-authoring-sandbox:fa3785c39-board@sha256:90375ee8e6e47313573f54bbbb4a3959b599db9847b742eed3c42b62c2c2540b",
   "sourceRevision": "a513df92af028128c11f08e15e8a87e51ad565d8"
 }

@@ -24,7 +24,7 @@ import {EffectReview} from "./EffectReview";
 import studio from "./Studio.module.css";
 
 export type MatchSetup =
-  | { kind?: "draft"; sourceMessageId?: string; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
+  | { kind?: "draft"; battlefield?: BattlefieldAuthoringProps["battlefield"]; sourceMessageId?: string; projectId: string; expectedBaseRevisionId: string; mode: AuthoringLiveSession["mode"];
       scenario?: unknown; invitation?:string; fromSnapshotId?: string; compatibilityMode?: string }
   | {
       kind: "effect";
@@ -335,11 +335,14 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     let received = false;
     try {
       const targetOperation = kind === "resume" ? "resume_match" : operation;
+      // Art is pinned to this reply. The rules server only receives the match setup.
+      const gameplay = {...setup};
+      if ("battlefield" in gameplay) delete gameplay.battlefield;
       const payload =
         kind === "resume"
           ? { resumeToken: token, ...origin }
           : {
-              ...setup,
+              ...gameplay,
               opponentLobby: reply.opponentLobby,
               webgl: true,
               previousResumeToken: token || undefined,
@@ -458,7 +461,8 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
   return <MatchPlayerContext.Provider value={{keyFor, seat, pending, error, receipt, request, register}}>
     {children}
     <div hidden ref={parking} />
-    {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection} liveCards={liveCards} reviewSprites={liveCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
+    {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection}
+      battlefield={setup && "battlefield" in setup ? setup.battlefield : undefined} liveCards={liveCards} reviewSprites={liveCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
       onResumeMatch={receipt(seat.reply) ? () => { if (activeSeat.current?.key === seat.key) return request(seat.reply, "resume"); } : undefined}
       onReplayMatch={() => {
         if (activeSeat.current?.key !== seat.key) return;

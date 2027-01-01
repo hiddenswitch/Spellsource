@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import {execFileSync} from "node:child_process";
 import os from "node:os";
-import {workspacePythonCode, workspacePythonInput, workspacePythonRunner} from "../../server/authoring/workspace-python";
+import {workspacePythonCode, workspacePythonInput, workspacePythonRunner, workspaceBlenderRunner} from "../../server/authoring/workspace-python";
 
 function run(code: string) {
   const runner = workspacePythonRunner.replace('cwd="/workspace"', "cwd=" + JSON.stringify(os.tmpdir()));
@@ -134,3 +134,33 @@ assert result()["issues"]==["wrong pitch"]
 `});
   expect(run(code)).toEqual({exitCode: 0, output: "", truncated: false, timedOut: false});
 });
+
+const image = process.env.SPELLSOURCE_BLENDER_IMAGE;
+(image ? test : test.skip)("the offline image renders and reopens a deterministic battlefield with Blender MCP", () => {
+  const code = `
+import json, sys, subprocess, shutil, resource
+import bpy, battlefield as board
+assert sys.version_info[:2] == (3,13) and bpy.app.version == (5,2,1)
+assert all(shutil.which(name) for name in ("blender", "blender-mcp", "blender-mcp-bridge", "spellsource-vfx"))
+assert resource.getrlimit(resource.RLIMIT_FSIZE) == (32 << 20, 32 << 20)
+folder = board.init("/workspace/artifacts/court")
+subprocess.run([sys.executable, "-I", str(folder/"courtyard.py")], check=True)
+scene = folder/"courtyard.blend"
+first = json.loads((folder/"layout.json").read_text())
+assert first == board.render(scene)
+assert len(first["regions"]) == 17 and first["width"] == 512
+from PIL import Image
+img = Image.open(folder/"colored_sketch.png")
+assert img.mode == "RGB" and img.size == (2048,1152)
+assert len(set(img.getdata())) > 15 and any(r > g + 20 for r,g,b in img.getdata())
+obj, check = board.mcp(scene, ("get_object_detail_summary", {"name":"friendly_hero"}),
+    ("execute_blender_code", {"code":"import bpy\\nresult = {'count':len(bpy.data.collections['GameplayAnchors'].objects)}"}))
+assert obj["result"]["name"] == "friendly_hero" and check["result"]["count"] == 17
+print("passed")
+`;
+  const response = JSON.parse(execFileSync("docker", ["run","--rm","-i","--network","none","--read-only",
+    "--cap-drop","ALL","--cpus","2","--memory","3g","--tmpfs","/tmp:rw,exec,size=128m,mode=1777",
+    "--tmpfs","/workspace:rw,size=128m,uid=1000,gid=1000","--entrypoint","python3",
+    image!, "-I","-c",workspaceBlenderRunner], {input: JSON.stringify({code})+"\n",encoding:"utf8",timeout:90000}));
+  expect(response).toMatchObject({exitCode:0, timedOut:false, output:expect.stringContaining("passed")});
+}, 95000);

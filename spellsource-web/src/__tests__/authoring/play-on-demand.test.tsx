@@ -12,6 +12,7 @@ jest.mock("next-auth/react", () => ({
 jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
   BattlefieldAuthoring: (props: {
     liveCards?: unknown;
+    battlefield?: {base64Png: string};
     playerKey?: string;
     accessToken?: string;
     serverGameMessage?: { id: string; localPlayerId?: number };
@@ -19,6 +20,7 @@ jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
   }) => (
     <canvas
       data-live-art={Boolean(props.liveCards)}
+      data-board={props.battlefield?.base64Png}
       aria-label={props.playerKey}
       data-authenticated={props.accessToken === "token"}
       data-replay={props.serverGameMessage?.id}
@@ -70,6 +72,12 @@ function makeGraphQLActionResponse(
 }
 
 const setups: Array<[MatchSetup, string, string]> = [
+  [
+    {projectId:"project",expectedBaseRevisionId:"revision",mode:"BOT",
+      battlefield:{version:1, width:512,height:288,base64Png:"custom-board",regions:[]}},
+    "MutateAuthoringProjectAction",
+    "start_match",
+  ],
   [
     { projectId: "project", expectedBaseRevisionId: "revision", mode: "BOT" },
     "MutateAuthoringProjectAction",
@@ -127,7 +135,12 @@ test.each(setups)(
       const sent = parseGraphQLActionCall(fetcher.mock.calls[0][1]);
       expect(sent.operationName).toBe(gqlOpName);
       expect(sent.operation).toBe(operation);
-      expect(sent.payload).toMatchObject({ ...setup, webgl: true });
+      const expected = {...setup};
+      if ("battlefield" in expected) delete expected.battlefield;
+      expect(sent.payload).toMatchObject({ ...expected, webgl: true });
+      expect(sent.payload).not.toHaveProperty("battlefield");
+      expect(container.querySelector("canvas")?.dataset.board).toBe(
+        "battlefield" in setup ? setup.battlefield?.base64Png : undefined);
       expect(
         container.querySelector('canvas[aria-label="seat"][data-authenticated="true"]')
       ).not.toBeNull();

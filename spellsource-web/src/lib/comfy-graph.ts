@@ -357,7 +357,7 @@ function carriesRawPixelArt(graph: ComfyGraph, id: string, seen = new Set<string
 }
 
 /** Problems that stop an authored graph from running. `images` are node IDs the server supplies. */
-export function checkGraph(graph: ComfyGraph, catalogue: ComfyCatalogue, images: string[], outputs: ComfyOutput[]): string[] {
+export function checkGraph(graph: ComfyGraph, catalogue: ComfyCatalogue, images: string[], outputs: ComfyOutput[], preset?: "krea2-battlefield"): string[] {
   const problems: string[] = [];
   const ids = Object.keys(graph);
   if (!ids.length) problems.push("The workflow has no nodes.");
@@ -408,7 +408,10 @@ export function checkGraph(graph: ComfyGraph, catalogue: ComfyCatalogue, images:
       if (choices && !choices.includes(value)) {
         problems.push(`${id}.${name}: ${JSON.stringify(value)} is not one of ${JSON.stringify(choices.slice(0, 40))}.`);
       }
-      const limit = LIMITS[name.split(".").at(-1)!];
+      // Only the server-built, single-image battlefield graph uses a larger latent.
+      const boardSize = preset === "krea2-battlefield" && id === "latent" && node.class_type === "EmptyLatentImage"
+        && node.inputs.batch_size === 1 && (name === "width" || name === "height");
+      const limit = boardSize ? 2560 : LIMITS[name.split(".").at(-1)!];
       if (limit && typeof value === "number" && value > limit) problems.push(`${id}.${name}: the limit is ${limit}.`);
     }
   }

@@ -8,6 +8,7 @@ Use `run_comfy_workflow` in **preset mode** for standard generation, or pass a f
 | --- | --- | --- | --- |
 | `krea2-pixel` | Krea 2 Turbo + `krea2-sprites-s8-vl-mix-latest.safetensors` | Default Spellsource `t2i` sprites (`544×544`, `8` Euler steps, CFG `1`, `PixelArtFixSprite`) | none |
 | `krea2-pixel-ref` | Krea 2 Turbo + `TextEncodeQwenImageEditPlus` | Reference-conditioned `ref+t2i` sprites (no VAE) | `ref0` (optional `ref1`, `ref2`) |
+| `krea2-battlefield` | Krea 2 Turbo + `krea2-illustrations-s4-sota` | [Playable venue](battlefield-layout.md), full-bleed opaque 4× | `layoutPath` beside `colored_sketch.png` |
 | `flux3-pixel` | FLUX.3 Klein + pixel LoRA | Alternative sprites (`16` Euler steps, CFG `1`; end prompt with `Draw each art pixel as a square 8x8 block.`) | none |
 | `moss_image-s16-c1024` | MOSS Image Base + 16× LoRA | `1024×1024` 16× sprites | none |
 | `fibo2-s16-c1024` | Fibo 2 Dev + 16× LoRA | `1024×1024` 16× sprites | none |

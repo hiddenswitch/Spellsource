@@ -75,6 +75,7 @@ export interface GeneratedInlineSheet {
 }
 
 interface CliCompileResponse {
+  layouts?: number[][];
   friend?: import("../../lib/battlefield-study").PreviewInput[];
   opponent?: import("../../lib/battlefield-study").PreviewInput[];
   ok: boolean;
@@ -129,6 +130,40 @@ function runLuauCli(binPath: string, args: string[], stdinSource: string): Promi
     );
     child.stdin?.end(stdinSource, "utf8");
   });
+}
+
+/** Exercise both rows across the supported seat counts using the shipping VM. */
+export async function compileBoardLayout(source: string, width: number, height: number,
+  regions: import("./battlefield-layout").BoardLayout["regions"]) {
+  const bin = resolveLuauCliBinary();
+  if (!bin) throw new Error("The native battlefield layout compiler is unavailable.");
+  const probes = [[1920,1080], [1024,768], [390,844], [844,390]].flatMap(([w,h]) =>
+    Array.from({length:13}, (_,n) => [w,h,n,12-n]).concat([[w,h,7,7],[w,h,0,0],[w,h,12,12]]));
+  const rects = regions.flatMap(r => [r.x, r.y, r.width, r.height, r.scale]);
+  const result = await runLuauCli(bin, ["board", "-", [width,height].join(" "), rects.join(" "),
+    ...probes.map(p => p.join(" "))], source);
+  if (!result.ok || result.layouts?.length !== probes.length || (source && !result.bytecodeB64))
+    throw new Error("Invalid battlefield layout. " + (result.error ?? "Check the native layout compiler."));
+  const warnings = new Set<string>();
+  result.layouts.forEach((row, index) => {
+    const [w,h,friend,enemy] = probes[index];
+    for (const [side, count] of [friend,enemy].entries()) {
+      const first = (17 + side*12)*5;
+      for (let i = 0; i < count; i++) {
+        const slot = first + i*5;
+        for (let j = first; j < slot; j += 5) {
+          if (Math.abs(row[slot]-row[j])*w < 1 && Math.abs(row[slot+1]-row[j+1])*h < 1)
+            throw new Error(`Overlapping minion centers at ${w}×${h}, ${count} minions, slots ${(j-first)/5+1} and ${i+1}.`);
+        }
+        if (row[slot+2]*w < 24) warnings.add(`Check narrow slots at ${w}×${h} with ${count} minions.`);
+      }
+    }
+  });
+  const views = result.layouts.flatMap((row, i) => {
+    const [w,h,friend,enemy] = probes[i];
+    return friend === 7 && enemy === 7 ? [{aspect:w/h, row}] : [];
+  });
+  return {bytecodeB64: result.bytecodeB64, coverage: result.coverage, probes: probes.length, warnings:[...warnings], views};
 }
 
 /** Execute the optional input planner once per seat. No script runs in the browser. */

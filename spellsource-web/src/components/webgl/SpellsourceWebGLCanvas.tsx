@@ -1179,6 +1179,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
 );
 
 export interface BattlefieldAuthoringProps {
+  battlefield?: import("../../server/authoring/battlefield-layout").MatchBattlefield;
   recordedCast?: {
     sourceId: number;
     autoPlay?: boolean;
@@ -1263,11 +1264,12 @@ export const BattlefieldAuthoring = forwardRef<
   SpellsourceWebGLCanvasHandle,
   BattlefieldAuthoringProps
 >(function BattlefieldAuthoringInner(
-  { live, recordedCast, liveCards, reviewSprites, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, onReplayMatch, resumeAttempt = 0, matchId, traceparent, previewPointerMode },
+  { live, battlefield, recordedCast, liveCards, reviewSprites, cardsMap, serverGameMessage, playerKey, playerSecret, accessToken, controller, height, onResumeMatch, onReplayMatch, resumeAttempt = 0, matchId, traceparent, previewPointerMode },
   ref
 ) {
   const isLive = live ?? Boolean(playerKey);
   const initialModeRef = useRef<UnityAuthoringMode>(isLive ? "live_match" : "board_preview");
+  const battlefieldJson = useMemo(() => battlefield && JSON.stringify(battlefield), [battlefield]);
   const bridge = useMemo(
     () => controller ?? new UnityBridgeController(initialModeRef.current),
     [controller]
@@ -1434,7 +1436,7 @@ export const BattlefieldAuthoring = forwardRef<
         }
         synchronized = state.sessionPhase === "Synchronizing";
         lastConnect = Date.now();
-        send({ action: "connect_authoring_match", sessionId: matchId, playerKey, playerSecret, hideMenuNavigation: false });
+        send({ action: "connect_authoring_match", battlefieldJson, sessionId: matchId, playerKey, playerSecret, hideMenuNavigation: false });
       }
     }, 500);
     return () => {
@@ -1443,7 +1445,7 @@ export const BattlefieldAuthoring = forwardRef<
       document.removeEventListener("visibilitychange", resetDeadline);
       window.removeEventListener("online", resetDeadline);
     };
-  }, [accessToken, bridge, matchId, connectAttempt, resumeAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
+  }, [accessToken, battlefieldJson, bridge, matchId, connectAttempt, resumeAttempt, instance, isLive, playerKey, playerSecret, sessionConfig]);
 
   useEffect(() => {
     if (cardsMap && Object.keys(cardsMap).length > 0) {
@@ -1459,13 +1461,13 @@ export const BattlefieldAuthoring = forwardRef<
     if (isLive) {
       bridge.dispatchCommand({
         action: "connect_authoring_match",
-        playerKey,
+        battlefieldJson, playerKey,
         playerSecret: playerSecret ?? "",
       });
     } else if (serverGameMessage) {
       bridge.dispatchCommand({
         action: "load_visual_snapshot",
-        serverGameMessage,
+        battlefieldJson, serverGameMessage,
       });
     } else {
       bridge.dispatchCommand({
@@ -1473,7 +1475,7 @@ export const BattlefieldAuthoring = forwardRef<
         mode: "board_preview",
       });
     }
-  }, [accessToken, bridge, cardsMap, isLive, playerKey, playerSecret, serverGameMessage]);
+  }, [accessToken, battlefieldJson, bridge, cardsMap, isLive, playerKey, playerSecret, serverGameMessage]);
 
   useEffect(() => {
     if (isLive || !instance || !serverGameMessage) return;
@@ -1527,10 +1529,10 @@ export const BattlefieldAuthoring = forwardRef<
       lastRefresh = Date.now();
       attempts++;
       starting = false;
-      bridge.dispatchCommand({action: "load_visual_snapshot", serverGameMessage});
+      bridge.dispatchCommand({action: "load_visual_snapshot", battlefieldJson, serverGameMessage});
     }, 250);
     return () => window.clearInterval(timer);
-  }, [bridge, instance, isLive, serverGameMessage, recordedCast]);
+  }, [battlefieldJson, bridge, instance, isLive, serverGameMessage, recordedCast]);
 
   return (
     <div style={{position:"relative"}}>

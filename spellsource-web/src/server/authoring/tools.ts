@@ -1,3 +1,4 @@
+import {boardProof, prepareBattlefield} from "./battlefield-layout";
 import {offerDecks, preparedSession} from "./opponent-decks";
 import { context as otelContext, trace as otelTrace } from "@opentelemetry/api";
 import sharp from "sharp";
@@ -207,6 +208,7 @@ export function computePromptPrefixSha256(core?: SpellsourceToolCore): string {
 
 const NON_VISION_JSON_BINARY_KEYS = new Set([
   "asepriteBase64",
+  "battlefieldJson",
   "base64Png",
   "bytecodeB64",
   "bytesBase64",
@@ -459,14 +461,17 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       execute: async (input) => {
         if (input.operation === "start_match") {
           const {headRevisionId} = await ctx.getHeadState();
+          const board = input.battlefield && await prepareBattlefield(ctx, input.battlefield);
+          const proof = board && await boardProof(board);
           // Only an explicit invitation creates a lobby. A Play result must never allocate a game.
           const invitation = input.opponentDecks
             ? await offerDecks(ctx.gqlClient, ctx.userSub, preparedSession(ctx.projectId), input.opponentDecks)
             : undefined;
-          return {playLabel:input.playLabel, summaryText:invitation
+          return {playLabel:input.playLabel, ...(board && proof && {layoutValidation:{...board.validation, legend:proof.label}, media:[proof]}), summaryText:invitation
             ? "Opponent link ready in chat. The host presses Play and the guest joins using this link."
             : "Playtest ready. Press Play to begin.", matchSetup:{
             sourceMessageId:ctx.assistantMessageId, projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode,
+            ...(board && {battlefield:board.battlefield}),
             scenario:input.scenario, ...(invitation ? {invitation} : {}), fromSnapshotId:input.fromSnapshotId, compatibilityMode:input.compatibilityMode,
           }};
         }

@@ -1,6 +1,6 @@
 # Spellsource Battlefield Background & Tile Guide
 
-Use this guide whenever designing, generating, or pixel-editing a Spellsource battlefield background (`board.background`) or seamless base ground tile (`board.tile`).
+For a new playable venue, follow [Blender and responsive layouts](battlefield-layout.md). These dimensions and override slots apply to an existing fixed skin or seamless ground tile.
 
 ## 1. Dimensions & Cover Resolutions
 Spellsource renders actors and UI on a crisp `50 PPU` pixel grid (`FilterMode.Point`). Match one of two canonical formats:

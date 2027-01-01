@@ -8,6 +8,7 @@ description: Stage a board and hand, launch or inspect a Unity match, test a rev
 ## Stage what the designer needs to see
 
 - **A scene or screenshot.** Build a real position with the requested sides, units and hand. Reuse existing cards. For missing pieces save the playable draft with `new-hero-class` or `custom-mechanic-and-card`, then finish unpublished project cards with `spellsource-art`. Verify the saved revision before preparing Play. A one-turn scene can use short decks.
+- **A custom arena.** When the venue or placement itself is requested, use `spellsource-art/references/battlefield-layout.md` to build the surface and guides. Supply `battlefield` beside `scenario` on `start_match`. A normal matchup uses the existing board.
 - **An interaction.** Give the player enough Lun, legal targets and a reason to choose between plays. A frost spell in hand makes sense beside an enemy about to attack and a friendly unit that benefits from Frozen enemies. For a demonstration of just one cast or attack, use the recorded Unity action in `spellsource-art`. To test the rules or let the designer keep playing, use a match.
 - **A revision.** For “start with a wounded guard”, change the scenario. For “make the guard survive this attack in future games”, check the existing stats and rule, edit the intended card, then replay the same position. Steering a running match leaves the saved card unchanged.
 

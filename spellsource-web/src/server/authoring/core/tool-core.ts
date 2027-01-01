@@ -43,6 +43,7 @@ import {
 } from "../besprited-diff-webp";
 import { queryEngineSource } from "../engine-source";
 import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gradle";
+import {battlefieldInput, prepareBattlefield, readBoardGuide, saveBoard} from "../battlefield-layout";
 import {workspacePythonCode, workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
   compileStatusCompanion,
@@ -662,6 +663,7 @@ export const manageGameSessionInputSchema = z.object({
   fromSnapshotId: z.string().optional(),
   compatibilityMode: z.enum(["PINNED", "FAST_FORWARD", "TRANSPLANT"]).optional(),
   scenario: matchScenario.optional(),
+  battlefield: battlefieldInput.optional(),
   opponentDecks: opponentDecks.optional(),
   sessionId: z.string().optional(),
   gameId: z.string().optional(),
@@ -699,7 +701,10 @@ export const manageGameSessionInputSchema = z.object({
   cardKey: z.string().optional(),
   includeBoardDiagram: z.boolean().default(true),
 }).superRefine((input, ctx) => {
-  if (input.operation !== "start_match") return;
+  if (input.operation !== "start_match") {
+    if (input.battlefield) ctx.addIssue({code:"custom", path:["battlefield"], message:"Use a custom battlefield with start_match."});
+    return;
+  }
   const result = matchStart.safeParse(input);
   if (!result.success) for (const issue of result.error.issues) {
     ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
@@ -2279,25 +2284,27 @@ export class SpellsourceToolCore {
 
   async runComfyWorkflow(raw: z.input<typeof runComfyInputSchema>, options?: ToolRunOptions): Promise<SpellsourceToolOutput> {
     let catalogue = await comfyCatalogue({ accessToken: this.ctx.accessToken });
+    const board = raw.preset === "krea2-battlefield" && raw.layoutPath ?
+      await readBoardGuide(this.ctx, raw.layoutPath) : undefined;
     let prepared: ReturnType<typeof prepareComfyRun>;
     try {
-      prepared = prepareComfyRun(raw, catalogue);
+      prepared = prepareComfyRun(raw, catalogue, board?.layout);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       const mayNeedFreshCatalogue =
-        Boolean(raw.lora || raw.loraRun || raw.loraStep !== undefined || raw.workflow) &&
+        Boolean(board || raw.lora || raw.loraRun || raw.loraStep !== undefined || raw.workflow) &&
         /not installed|not one of.*\.safetensors/i.test(msg);
       if (!mayNeedFreshCatalogue) throw err;
       catalogue = await comfyCatalogue({
         accessToken: this.ctx.accessToken,
         forceRefresh: true,
       });
-      prepared = prepareComfyRun(raw, catalogue);
+      prepared = prepareComfyRun(raw, catalogue, board?.layout);
     }
     const { graph, images = {}, outputs, brief, batchSize, cardKey, particleSize } = prepared;
-    const { generationContext } = await this.ctx.getHeadState();
-    const mergedComfyContext = await this.resolveMergedProjectGenerationContext(generationContext);
-    const references = Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
+    const mergedComfyContext = board ? undefined
+      : await this.resolveMergedProjectGenerationContext((await this.ctx.getHeadState()).generationContext);
+    const references = board ? {ref0:board.ref0} : Object.fromEntries(await Promise.all(Object.entries(images).map(async ([id, reference]) => {
       const encode = (bytes: Buffer, sprite = false) => particleSize
         ? particleGuide(bytes, particleSize, String(graph.native.inputs.background_hex))
         : comfyReference(bytes, sprite);
@@ -2307,7 +2314,7 @@ export class SpellsourceToolCore {
       }
       const guide = particleSize ? await readWorkspaceArtBytes(this.ctx, reference) : undefined;
       if (guide) return [id, await encode(guide.bytes)] as const;
-      const proposal = mergedComfyContext.badges?.[reference.toUpperCase()];
+      const proposal = mergedComfyContext?.badges?.[reference.toUpperCase()];
       const bytes = await privateArtBytes(this.ctx, proposal?.artUrl ?? reference)
         ?? (proposal ? Buffer.from(await generatedArtBytes(proposal.sha256), "base64") : undefined);
       if (!bytes?.length) throw new Error(`Image ${id}: choose a variation badge or a picture from this chat.`);
@@ -2326,6 +2333,20 @@ export class SpellsourceToolCore {
       const particles: ParticleCandidate[] = [];
       const urls: string[] = [];
       const warnings: string[] = [];
+      if (board) {
+        const [picture] = run.pictures;
+        if (run.pictures.length !== 1 || typeof seed !== "number") throw new Error("Expected one seeded battlefield.");
+        await this.ctx.quotaManager.recordUsage(this.ctx.gqlClient, {userSub:this.ctx.userSub, projectId:this.ctx.projectId,
+          kind:"ART_GEN", modelOrQueue:models.join(", ").slice(0, 200), gpuImages:1, idempotencyKey:run.id});
+        const lora = String(graph.adapter.inputs.lora_name);
+        const saved = await saveBoard(this.ctx, board.layout, picture.bytes, {seed, lora, prompt:String(graph.positive.inputs.prompt)});
+        return {
+          summaryText: "Battlefield ready for inspection. Use its manifestPath and optional luauPath in manage_game_session start_match with a fitting scenario.",
+          structured: {kind:"data-comfyArt", prompt:brief, ...saved, seed, lora, items:[], urls:[]},
+          media: [{kind:"pixel_art", label:brief, mimeType:"image/png", width:saved.width, height:saved.height,
+            base64Data:picture.bytes.toString("base64")}],
+        };
+      }
       for (const picture of run.pictures) {
         if (particleSize) {
           const particle = await finishParticle(picture.bytes, particleSize, (bytes, name) => storePrivateArt(this.ctx, bytes, name));
@@ -4795,6 +4816,7 @@ export class SpellsourceToolCore {
     }
 
     if (args.operation === "start_match") {
+      const customBoard = args.battlefield && await prepareBattlefield(this.ctx, args.battlefield);
       const session = await this.ctx.gqlClient.startAuthoringMatch({
         projectId: this.ctx.projectId,
         revisionId: state.headRevisionId,
@@ -4819,6 +4841,7 @@ export class SpellsourceToolCore {
           playerKey: session.playerKey,
           playerSecret: session.playerSecret,
           mode: session.mode,
+          ...(customBoard && {battlefieldJson: JSON.stringify(customBoard.battlefield)}),
         },
       ];
 
@@ -4853,6 +4876,7 @@ export class SpellsourceToolCore {
             playerKey: session.playerKey,
             playerSecret: session.playerSecret,
             mode: session.mode,
+            ...(customBoard && {battlefieldJson: JSON.stringify(customBoard.battlefield)}),
           },
           webglCommands,
         },
@@ -5527,8 +5551,9 @@ export class SpellsourceToolCore {
 
   async runWorkspacePython(input: z.input<typeof workspacePythonInput>) {
     const request = workspacePythonInput.parse(input);
+    if (request.runtime && request.vfxStudy) throw new Error("Use the default Python environment for vfxStudy.");
     const {inspectPng} = request;
-    const result = await this.ctx.sandboxClient.runWorkspacePython({code: workspacePythonCode(request)});
+    const result = await this.ctx.sandboxClient.runWorkspacePython({code: workspacePythonCode(request), ...(request.runtime && {runtime: request.runtime})});
     const media: SpellsourceMediaAttachment[] = [];
     const warnings: string[] = [];
     if (result.exitCode === 0 && !result.timedOut) {
@@ -5537,7 +5562,7 @@ export class SpellsourceToolCore {
           // Only resolve the signed-in user's artifact keys, never paths on the API host.
           const file = await readWorkspaceArtBytes(this.ctx, filename);
           if (!file || file.bytes.length > 2 * 1024 * 1024) throw new Error();
-          const meta = await sharp(file.bytes, {limitInputPixels: 4_194_304}).metadata();
+          const meta = await sharp(file.bytes, {limitInputPixels: request.runtime ? 2560*2560 : 4_194_304}).metadata();
           if (meta.format !== "png") throw new Error();
           media.push({kind: "pixel_art", label: filename, mimeType: "image/png",
             base64Data: file.bytes.toString("base64"), width: meta.width, height: meta.height});
