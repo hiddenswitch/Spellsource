@@ -1165,6 +1165,12 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       .spyOn(s3Storage, "storeContentAddressedArt")
       .mockResolvedValue({ key: "sha256/mock.png", sha256: "mock" } as any);
 
+    const animationStore = jest.spyOn(s3Storage,"storeContentAddressedAseprite")
+      .mockImplementation(async bytes => {
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        return {sha256: hash, artUrl: `/art/${hash}.aseprite`, s3Key: `sha256/${hash}.aseprite`};
+      });
+
     try {
       const mcpCalls: any[] = [];
       const core = new SpellsourceToolCore({
@@ -1173,6 +1179,7 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
         projectId: "proj-spider",
         threadId: "thread-spider",
         gqlClient: {
+          publishedProjectCardKeys: async () => new Set(),
           listChatThreads: async () => [],
           commitProjectPatch: jest.fn(async (input: any) => ({
             ok: true,
@@ -1196,6 +1203,7 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
         } as any,
         quotaManager: {} as any,
         getHeadState: async () => ({
+          ownerSub: "artist",
           headRevisionId: "rev-1",
           cardsMap: {
             spell_spider_sense: {
@@ -1234,14 +1242,36 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       expect((opened.structured as any).artHash).toMatch(/^[0-9a-f]{64}$/);
       expect((opened.structured as any).artUrl).toContain("/api/authoring/uploads?");
 
-      // 2. besprited_save returns native 1x artHash + artUrl ready for upsert_cards
+      // 2. Only the final save applies the native 1x PNG to this draft.
+      expect(core.ctx.gqlClient.commitProjectPatch).not.toHaveBeenCalled();
       const saved = await core.editAsepriteAsset({
         cardKey: "spell_spider_sense",
         operation: "besprited_save",
         opArguments: { filePath: "/workspace/artifacts/spell_spider_sense.aseprite" },
       });
       expect((saved.structured as any).artHash).toMatch(/^[0-9a-f]{64}$/);
-      expect(saved.summaryText).toContain("upsert_cards.assignBadgeOrArtHash");
+      expect(saved.structured).toMatchObject({revisionId:"rev-2", applied:[{cardKey:"spell_spider_sense", artSlot:"sprite"}]});
+      expect(core.ctx.gqlClient.commitProjectPatch).toHaveBeenCalledWith(expect.objectContaining({
+        proposedCardsMap:{spell_spider_sense:expect.objectContaining({artHash:saved.structured.artHash})},
+      }));
+
+      // An animation keeps the editable document and uses the animated asset at play time.
+      const bytes = (await import("node:fs")).readFileSync("skills/spellsource-art/assets/spell_arcane_missile.aseprite");
+      const animationHash = createHash("sha256").update(bytes).digest("hex");
+      artifacts.set("spell_spider_sense.aseprite", {bytes, mediaType:"application/octet-stream"});
+      const animated = await core.editAsepriteAsset({
+        cardKey:"spell_spider_sense", operation:"besprited_save",
+        opArguments:{filePath:"/workspace/artifacts/spell_spider_sense.aseprite"},
+      });
+      expect(animationStore).toHaveBeenCalledWith(bytes);
+      const path = `/art/${animationHash}.aseprite`;
+      expect(animated.structured.applied).toMatchObject([{source:path}]);
+      expect(core.ctx.gqlClient.commitProjectPatch).toHaveBeenLastCalledWith(expect.objectContaining({
+        proposedCardsMap:{spell_spider_sense:expect.objectContaining({
+          artHash: animationHash, asepriteBase64:bytes.toString("base64"),
+          cardDesc: expect.objectContaining({art: {sprite:{named:path}}}),
+        })},
+      }));
 
       // 3. upsert_cards directly assigns /workspace/artifacts/...png without "Artwork unavailable"
       const assigned = await core.upsertCards({
@@ -1256,6 +1286,7 @@ describe("Automatic Reference Art Grounding & Zero-Token Sandbox Besprited v0.4.
       expect((assigned.structured as any).status).toBe("COMMITTED");
       expect(s3Spy).toHaveBeenCalled();
     } finally {
+      animationStore.mockRestore();
       storeSpy.mockRestore();
       s3Spy.mockRestore();
     }

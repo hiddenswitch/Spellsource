@@ -405,7 +405,7 @@ describe("Issue #2166 — Native Particle & Status Review Loop, Reference-Only V
   });
 
   describe("2. Reference-Only VFX Concept Action in generate_card_art_variations", () => {
-    test("spell portrait guard blocks portrait generation on a SPELL card, while purpose='vfx_concept' or 'reference_only' stores private reference art without touching assigned card art", async () => {
+    test("purpose='vfx_concept' or 'reference_only' stores private reference art without touching assigned spell art", async () => {
       const owner = "11111111-1111-4111-8111-111111111111";
       const assignedHash = "f".repeat(64);
       const cardsMap = {
@@ -447,20 +447,6 @@ describe("Issue #2166 — Native Particle & Status Review Loop, Reference-Only V
         onGenerationContextUpdated: jest.fn(),
       });
 
-      // 1. Default / card_sprite on a SPELL card is blocked by the spell portrait guard
-      await expect(
-        core.generateCardArtVariations({
-          cardKey: "spell_frost_bolt",
-          purpose: "card_sprite",
-          brief: "Frost bolt projectile head",
-          batchSize: 1,
-          view: "front-facing",
-          backgroundSource: "border",
-        })
-      ).rejects.toThrow(/spell|vfx_concept|reference_only|build_spell_vfx/i);
-      expect(appendArtSeries).not.toHaveBeenCalled();
-
-      // 2. vfx_concept / reference_only on a SPELL card succeeds, stores private reference frames, and leaves card art untouched
       const privateUrl = uploadUrl(owner, `${"e".repeat(64)}-effect-concept.png`);
       submitArtPrompt.mockResolvedValue({
         jobId: "job-vfx-1",

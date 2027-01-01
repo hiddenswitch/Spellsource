@@ -10,7 +10,7 @@ import { assignClassIds } from "./class-ids";
 import {generatedArtBytes, resolveProjectArt} from "../project-art";
 import { comfyCatalogue, WORKSHOP_ART_TIMEOUT_MS } from "../../comfy-client";
 import { finishParticle, particleGuide, particleProof, type ParticleCandidate } from "../../particle-art";
-import { comfyReference, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
+import { comfyReference, generatedArtTarget, inspectComfy, inspectComfyDescription, inspectComfyInputSchema, prepareComfyRun, runComfyDescription, runComfyGraph, runComfyInputSchema } from "../comfy-tools";
 import { parseEditorAction } from "../../../lib/besprited-operations";
 import {
   type GroundedReferenceItem,
@@ -82,7 +82,7 @@ import {
   readWorkspaceImagePngBytes,
   storePrivateArt,
 } from "../art-proposals";
-import { assignCardArt, contentAddressedArtHash, latestCardArtProposals } from "../../../lib/assigned-card-art";
+import { assignCardArt, cardSpriteSlots, type CardSpriteSlot, contentAddressedArtHash, latestCardArtProposals, playableCardArt } from "../../../lib/assigned-card-art";
 import type {
   ArtVariationBadgeEntry,
   AuthoringCardDesc,
@@ -151,6 +151,18 @@ export interface SpellsourceToolCoreContext {
   onGenerationContextUpdated: (ctx: GenerationContextJson) => Promise<void>;
   onRevisionProduced?: (revisionId: string) => void;
 }
+
+type GeneratedSprite = Pick<ArtVariationBadgeEntry, "cardKey" | "sha256" | "artUrl"> & {
+  badge?: string;
+  layered?: {bytes: Buffer; animated: boolean};
+};
+type SpriteTarget = {artSlot?: CardSpriteSlot; previewOnly?: boolean};
+type SpriteAssignment = {cardKey: string; source: string; artSlot: CardSpriteSlot};
+type SpriteApplication = {
+  applied: SpriteAssignment[];
+  notApplied: (SpriteAssignment & {reason: string})[];
+  revisionId?: string;
+};
 
 type ProjectHeadState = Awaited<ReturnType<SpellsourceToolCoreContext["getHeadState"]>>;
 
@@ -257,7 +269,7 @@ export const upsertCardsInputSchema = z.object({
           .optional()
           .describe("Variation badge like 'A2', 64-char SHA256 art hash (including from besprited_save), or a /workspace/artifacts/...png path to assign"),
         artSlot: z
-          .enum(["sprite", "cardSprite", "battlefieldSprite", "battlefieldCardSprite", "statusIcon"])
+          .enum(cardSpriteSlots)
           .optional()
           .describe("Target art slot: default 'sprite' (both card & battlefield), 'cardSprite' (card face only), 'battlefieldSprite' (battlefield creature only), 'battlefieldCardSprite' (the 3D base card/pedestal underneath battlefield minions), or 'statusIcon' (custom 50-PPU effect icon for the card/battlefield effect Icon Tray)"),
         flipOverride: z
@@ -418,11 +430,12 @@ export const validateAndTestCardsInputSchema = z.object({
 });
 
 export const artVariationsInputSchema = z.object({
+  ...generatedArtTarget,
   purpose: z
     .enum(["card_sprite", "effect_concept", "vfx_concept", "reference_only"])
     .optional()
     .describe(
-      "card_sprite generates badged unit portraits; effect_concept, vfx_concept, or reference_only generates private reference frames (e.g. source glint, flight silhouette, or target burst on a SPELL) without hitting the spell portrait guard, creating assignment badges, or modifying card artwork."
+      "card_sprite applies a single finished illustration to a target draft, including spells and hero powers. Use effect_concept, vfx_concept, or reference_only for private reference frames without changing the card."
     ),
   conceptPhase: z
     .enum(["source_glint", "flight_silhouette", "target_burst", "status_aura"])
@@ -439,7 +452,7 @@ export const artVariationsInputSchema = z.object({
       "Subject visual description (or `backticked verbatim -cv3 prompt`). Avoid body hex codes in non-palette text."
     ),
   paletteName: z.string().trim().max(80).optional().describe("Name of a saved palette to apply to the artwork"),
-  batchSize: z.number().int().min(1).max(8).default(4),
+  batchSize: z.number().int().min(1).max(8).optional().describe("Defaults to one for a target card, four for standalone variations. Multiple results are choices."),
   view: z.enum(["front-facing", "2:1 dimetric"]).default("front-facing"),
   backgroundSource: z.enum(["border", "rect", "none"]).default("border"),
   referenceBadge: z
@@ -475,6 +488,7 @@ export const artVariationsInputSchema = z.object({
 });
 
 export const cardSetArtInputSchema = z.object({
+  previewOnly: generatedArtTarget.previewOnly,
   cards: z
     .array(
       z.object({
@@ -488,6 +502,7 @@ export const cardSetArtInputSchema = z.object({
 });
 
 export const editAsepriteInputSchema = z.object({
+  ...generatedArtTarget,
   referenceImage: z.string().optional().describe("Private uploaded image URL for the pixel fixer, palette or lint operation."),
   cardKey: z.string().describe("Card key, or active for the open Besprited editor."),
   operation: z.enum([
@@ -597,7 +612,7 @@ export const buildSpellVfxInputSchema = z.object({
   ),
   statusCompanion: z.object({
     source: z.string().min(1).max(65536), seed: z.number().int().nonnegative().max(0xffffffff).optional(),
-  }).optional().describe("Validate-only v1 statusVisualJson.luauCompanion. Checks drawing on small and large synthetic masks at tick zero."),
+  }).optional().describe("Compile and apply statusVisualJson.luauCompanion to the card. Use validateOnly to check the drawing without saving."),
   previewOnly: z
     .boolean()
     .optional()
@@ -866,7 +881,7 @@ const STATIC_TOOL_SCHEMA_ENTRIES: StaticToolSchemaEntry[] = [
   {
     name: "generate_card_set_art",
     description:
-      "Create one gallery sprite per saved card using a separate visual brief for each. Reuses existing set proposals on retries unless regenerate is true.",
+      "Generate and apply one sprite per draft card. Return protected cards in notApplied. Reuse finished set images on retry unless regenerate is true.",
     zodSchema: cardSetArtInputSchema,
     jsonSchema: buildJsonSchema(cardSetArtInputSchema),
   },
@@ -1114,7 +1129,12 @@ export class SpellsourceToolCore {
     return {
       summaryText:
         "No artwork was saved or assigned. Honor a request for previews, alternatives or no assignment. If the designer wants this change but approval or a choice is missing, ask once about the proposed artwork and destination. Do not retry in this turn.",
-      structured: { kind: "data-artworkConfirmation", change },
+      structured: {kind: "data-artworkConfirmation", change, ...(change.operation === "assign" && {
+        applied: [], notApplied: change.assignments.map(item => {
+          const publication = destinations?.find(d => d.cardKey === item.cardKey)?.publication;
+          return {...item, reason: publication === "unpublished" ? "held" : publication ?? "unknown"};
+        }),
+      })},
     };
   }
 
@@ -1138,12 +1158,9 @@ export class SpellsourceToolCore {
         // Missing, partial or stale data keeps the explicit approval policy.
       }
     }
-    return keys.map(cardKey => {
-      const existing = state.cardsMap[cardKey]?.cardDesc;
-      const card = existing ?? next[cardKey].cardDesc;
-      return {cardKey, name:card.name || cardKey, type:card.type || "UNKNOWN", newCard:!existing,
-        publication:!published ? "unknown" : published.has(cardKey) ? "published" : "unpublished"};
-    });
+    return keys.map(cardKey => ({
+      cardKey, publication: !published ? "unknown" : published.has(cardKey) ? "published" : "unpublished",
+    }));
   }
 
   private async resolveMergedProjectGenerationContext(
@@ -1192,64 +1209,57 @@ export class SpellsourceToolCore {
   private async prepareArtChanges(
     state: ProjectHeadState,
     next: CardsMap,
-    extraPendingUrls?: Map<string, string>
+    extraPendingUrls?: Map<string, string>,
+    verifiedDestinations?: ArtworkDestination[],
   ) {
     const {cardsMap:previous, generationContext:context, headRevisionId:baseRevisionId} = state;
     const proposals = Object.values(context?.badges ?? {});
-    const changes = Object.entries(next).flatMap(([cardKey, entry]) => {
+    const assignments: Array<{cardKey: string; source: string}> = [];
+    const hashes = new Set<string>();
+    const labels: Record<string, string> = {
+      particleHierarchyJson: "particle effect", statusVisualJson: "status visual",
+      vfxProgramJson: "effect program", skinOverridesJson: "skin overrides", cardLayoutJson: "card layout",
+    };
+    // The whole art descriptor goes into play. A layout, tint or actor edit
+    // counts even if it references no new PNG.
+    for (const [cardKey, entry] of Object.entries(next)) {
       const prior = previous?.[cardKey];
-      const changedEffects = ([
-        ["particleHierarchyJson", "particle effect"], ["statusVisualJson", "status visual"],
-        ["vfxProgramJson", "effect program"], ["skinOverridesJson", "skin overrides"],
-      ] as const).flatMap(([field, label]) => {
-        const effect = entry.cardDesc?.art?.[field];
-        if (!effect || prior?.cardDesc?.art?.[field] === effect) return [];
-        return [{cardKey, source: label + " " + createHash("sha256").update(effect).digest("hex").slice(0, 12), proposal: undefined}];
-      });
-      const spriteChanges: Array<{ cardKey: string; source: string; proposal: ArtVariationBadgeEntry | undefined }> = [];
-      for (const slot of ["sprite", "cardSprite", "battlefieldSprite", "battlefieldCardSprite", "spriteShadow"] as const) {
-        const named = entry.cardDesc?.art?.[slot]?.named;
-        const priorNamed = prior?.cardDesc?.art?.[slot]?.named;
-        const hashForSlot = slot === "sprite" ? entry.artHash : undefined;
-        const priorHashForSlot = slot === "sprite" ? prior?.artHash : undefined;
-        if (!(named || hashForSlot) || (priorNamed === named && priorHashForSlot === hashForSlot)) continue;
-        const namedHash = contentAddressedArtHash(named);
-        if (slot === "sprite" && namedHash && entry.artHash && entry.artHash !== namedHash) {
-          throw new Error("Assign a single consistent sprite reference using its badge.");
-        }
-        const hash = namedHash || hashForSlot;
-        const proposal = proposals.find(p => p.sha256 === hash || p.artUrl === named);
+      const before = prior?.cardDesc?.art ?? {};
+      const art = entry.cardDesc?.art ?? {};
+      const fields = new Set([...Object.keys(before), ...Object.keys(art)]);
+      if (entry.artHash !== prior?.artHash) fields.add("sprite");
+      for (const field of fields) {
+        const value = art[field];
+        const serialized = canonicalJsonStringify(value ?? null);
+        if (serialized === canonicalJsonStringify(before[field] ?? null) &&
+            (field !== "sprite" || entry.artHash === prior?.artHash)) continue;
+        const named = typeof value === "object" && value && "named" in value && typeof value.named === "string"
+          ? value.named : field === "statusIcon" ? art.statusIcon : undefined;
         if (named && uploadedFile(named)) throw new Error("Assign the selected artwork using its conversation badge.");
-        spriteChanges.push({cardKey, source: proposal?.badge || named || hashForSlot!, proposal});
-      }
-      const statusIconNamed = entry.cardDesc?.art?.statusIcon;
-      if (statusIconNamed && prior?.cardDesc?.art?.statusIcon !== statusIconNamed) {
-        const statusHash = contentAddressedArtHash(statusIconNamed);
-        if (statusHash) {
-          const proposal = proposals.find(p => p.sha256 === statusHash || p.artUrl === statusIconNamed);
-          spriteChanges.push({cardKey, source: proposal?.badge || statusIconNamed, proposal});
+        for (const match of serialized.matchAll(/\/art\/([0-9a-f]{64})\.png/gi)) hashes.add(match[1].toLowerCase());
+        if (field === "sprite" && (before.sprite?.named !== named || prior?.artHash !== entry.artHash)) {
+          const namedHash = contentAddressedArtHash(named);
+          if (namedHash && entry.artHash && entry.artHash !== namedHash) {
+            throw new Error("Assign a single consistent sprite reference using its badge.");
+          }
+          const hash = namedHash || entry.artHash;
+          if (hash && named !== `/art/${hash}.aseprite`) hashes.add(hash);
+          const badge = proposals.find(p => p.sha256 === hash || p.artUrl === named);
+          const source = badge?.badge || named || hash;
+          if (source) {
+            assignments.push({cardKey, source});
+            continue;
+          }
         }
+        // Non-portrait operations must never be replayed as a badge assignment.
+        const digest = createHash("sha256").update(typeof value === "string" ? value : serialized).digest("hex").slice(0, 12);
+        assignments.push({cardKey, source: (labels[field] ?? field) + " " + digest});
       }
-      const layoutJson = entry.cardDesc?.art?.cardLayoutJson;
-      if (layoutJson && prior?.cardDesc?.art?.cardLayoutJson !== layoutJson) {
-        const matches = layoutJson.matchAll(/\/art\/([0-9a-f]{64})\.png/gi);
-        const seenLayoutHashes = new Set<string>();
-        for (const m of matches) {
-          const h = m[1].toLowerCase();
-          if (seenLayoutHashes.has(h)) continue;
-          seenLayoutHashes.add(h);
-          const artPath = `/art/${h}.png`;
-          const proposal = proposals.find(p => p.sha256 === h || p.artUrl === artPath);
-          spriteChanges.push({cardKey, source: proposal?.badge || artPath, proposal});
-        }
-      }
-      return [...changedEffects, ...spriteChanges];
-    });
-    if (!changes.length) return;
-    const destinations = this.ctx.authorizeArtwork
-      ? await this.artworkDestinations(state, next, changes.map(c => c.cardKey)) : undefined;
-    const confirmation = await this.confirmArtwork(
-      {operation:"assign", assignments:changes.map(({source,cardKey})=>({source,cardKey}))}, destinations);
+    }
+    if (!assignments.length) return;
+    const destinations = verifiedDestinations ?? (this.ctx.authorizeArtwork
+      ? await this.artworkDestinations(state, next, assignments.map(c => c.cardKey)) : undefined);
+    const confirmation = await this.confirmArtwork({operation:"assign", assignments}, destinations);
     if (confirmation) {
       if (confirmation.structured && typeof confirmation.structured === "object") {
         confirmation.structured = {
@@ -1264,16 +1274,10 @@ export class SpellsourceToolCore {
     // Resolve the complete set after consent, before writing any revision.
     const pending = new Map<string, string>();
     const missing = new Set<string>();
-    for (const {proposal, source} of changes) {
-      if (proposal?.artUrl) pending.set(proposal.sha256, proposal.artUrl);
-      else {
-        const hash = contentAddressedArtHash(source);
-        if (hash) {
-          const preloaded = extraPendingUrls?.get(hash);
-          if (preloaded) pending.set(hash, preloaded);
-          else missing.add(hash);
-        }
-      }
+    for (const hash of hashes) {
+      const url = extraPendingUrls?.get(hash) ?? proposals.find(p => p.sha256 === hash)?.artUrl;
+      if (url) pending.set(hash, url);
+      else missing.add(hash);
     }
     const resolved = await resolveProjectArt(
       this.ctx.gqlClient,
@@ -1506,11 +1510,11 @@ export class SpellsourceToolCore {
   ): Promise<SpellsourceToolOutput> {
     const { summary, cards, encounterSpec, testsMap } = upsertCardsInputSchema.parse(rawInput);
     const state = await this.ctx.getHeadState();
+    const importedArtUrls = new Map<string, string>();
     const nextCardsMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap ?? {}));
     const patches: Rfc6902PatchOp[] = [];
     const consistencyNotes: Record<string, { warnings: string[]; errors: string[] }> = {};
 
-    const importedArtUrls = new Map<string, string>();
     for (const item of cards) {
       const existing = nextCardsMap[item.cardKey];
       const mergedRawDesc = (item.cardDesc ??
@@ -1575,6 +1579,7 @@ export class SpellsourceToolCore {
           );
         }
       } else if (normalizedFlip && targetSlot !== "statusIcon") {
+        if (targetSlot === "battlefieldCardSprite") throw new Error("The pedestal layout does not support flipOverride.");
         const curArt = updatedEntry.cardDesc.art ?? {};
         updatedEntry = {
           ...updatedEntry,
@@ -1590,6 +1595,7 @@ export class SpellsourceToolCore {
           },
         };
       }
+      if (updatedEntry.cardDesc.art) updatedEntry.cardDesc.art = playableCardArt(updatedEntry.cardDesc.art);
       if (typeof updatedEntry.cardDesc.art?.cardLayoutJson === "string" && updatedEntry.cardDesc.art.cardLayoutJson.trim()) {
         const compiledLayout = await compileCardLayoutJson(updatedEntry.cardDesc.art.cardLayoutJson);
         updatedEntry = {
@@ -1758,6 +1764,7 @@ export class SpellsourceToolCore {
       if (!workingState.cardsMap[key]) continue;
       const check = validateAndNormalizeCardDesc(key, workingState.cardsMap[key].cardDesc);
       let nextCardDesc = check.normalizedCardDesc;
+      if (nextCardDesc.art) nextCardDesc.art = playableCardArt(nextCardDesc.art);
       if (typeof nextCardDesc.art?.cardLayoutJson === "string" && nextCardDesc.art.cardLayoutJson.trim()) {
         const compiledLayout = await compileCardLayoutJson(nextCardDesc.art.cardLayoutJson);
         nextCardDesc = {
@@ -1767,6 +1774,12 @@ export class SpellsourceToolCore {
             cardLayoutJson: compiledLayout.compiledJson,
           },
         };
+      }
+      // GraphQL applies patches in preference to the preview map. Persist the
+      // compiled layout and remove legacy pedestal aliases on the wire too.
+      const rawArt = workingState.cardsMap[key].cardDesc.art;
+      if (nextCardDesc.art && (nextCardDesc.art.cardLayoutJson !== rawArt?.cardLayoutJson || rawArt?.battlefieldCardSprite)) {
+        appliedPatches.push({op: "add", path: `/cards_map/${escapeJsonPointerSegment(key)}/cardDesc/art`, value: nextCardDesc.art});
       }
       workingState.cardsMap[key] = {
         ...workingState.cardsMap[key],
@@ -2015,15 +2028,118 @@ export class SpellsourceToolCore {
     };
   }
 
-  private badgeAllocChain: Promise<unknown> = Promise.resolve();
+  private artWriteChain: Promise<unknown> = Promise.resolve();
 
-  private serializeBadgeAllocation<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.badgeAllocChain.then(fn, fn);
-    this.badgeAllocChain = next.then(
+  private serializeArtWrite<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.artWriteChain.then(fn, fn);
+    this.artWriteChain = next.then(
       () => undefined,
       () => undefined
     );
     return next;
+  }
+
+  // Art edits preserve the rest of the card exactly, including its scripts,
+  // rules, and visuals in other slots. Never create a placeholder card.
+  private async commitCardArt(
+    state: ProjectHeadState,
+    edits: CardsMap,
+    summary: string,
+    urls?: Map<string, string>,
+    destinations?: ArtworkDestination[],
+    animations: Buffer[] = [],
+  ) {
+    const next = {...state.cardsMap, ...edits};
+    const confirmation = await this.prepareArtChanges(state, edits, urls, destinations);
+    if (confirmation) return {confirmation} as const;
+    if (animations.length) {
+      const {storeContentAddressedAseprite} = await import("../../../lib/s3-storage");
+      for (const bytes of animations) await storeContentAddressedAseprite(bytes);
+    }
+    const result = await this.ctx.gqlClient.commitProjectPatch({
+      projectId: this.ctx.projectId, expectedBaseRevisionId: state.headRevisionId,
+      patches: Object.entries(edits).map(([key, value]) => ({
+        op: "replace" as const, path: `/cards_map/${escapeJsonPointerSegment(key)}`, value,
+      })),
+      proposedCardsMap: next, source: "CHAT_TOOL", summary,
+    });
+    if (result.ok) this.ctx.onRevisionProduced?.(result.revision.id);
+    return {result} as const;
+  }
+
+  // Keep image jobs parallel. Serialize only the read/check/write of the
+  // project head so all the cards generated in one turn reach the next match.
+  private async applyGeneratedSprites<T extends object>(
+    output: SpellsourceToolOutput<T>,
+    items: GeneratedSprite[],
+    {artSlot = "sprite", previewOnly}: SpriteTarget,
+  ): Promise<SpellsourceToolOutput<T & Partial<SpriteApplication>>> {
+    const targets = items.flatMap(item => item.cardKey ? [{
+      item, assignment: {cardKey: item.cardKey, source: item.badge || item.sha256, artSlot},
+    }] : []);
+    if (!targets.length) return output;
+    const receipt: SpriteApplication = {applied: [], notApplied: []};
+    const counts = new Map<string, number>();
+    for (const {assignment: {cardKey}} of targets) counts.set(cardKey, (counts.get(cardKey) ?? 0) + 1);
+    const candidates = targets.filter(({assignment}) => {
+      if (!previewOnly && counts.get(assignment.cardKey) === 1) return true;
+      receipt.notApplied.push({...assignment, reason: previewOnly ? "preview" : "alternatives"});
+      return false;
+    });
+    if (candidates.length) await this.serializeArtWrite(async () => {
+      const state = await this.ctx.getHeadState();
+      const keys = candidates.map(c => c.assignment.cardKey).filter(key => Object.hasOwn(state.cardsMap, key));
+      const destinations = await this.artworkDestinations(state, state.cardsMap, keys);
+      const drafts = candidates.filter(({assignment}) => {
+        const destination = destinations.find(d => d.cardKey === assignment.cardKey);
+        if (destination?.publication === "unpublished") return true;
+        receipt.notApplied.push({...assignment, reason: destination?.publication ?? "missing_card"});
+        return false;
+      });
+      if (!drafts.length) return;
+      const animations: Buffer[] = [];
+      const edits: CardsMap = Object.create(null);
+      for (const {item, assignment} of drafts) {
+        const {cardKey} = assignment;
+        const source = item.layered;
+        if (source?.animated) {
+          animations.push(source.bytes);
+          assignment.source = `/art/${createHash("sha256").update(source.bytes).digest("hex")}.aseprite`;
+        }
+        const edited = assignCardArt(state.cardsMap[cardKey], source?.animated ? assignment.source : item.sha256, artSlot);
+        if (artSlot === "sprite" && source) {
+          edited.asepriteBase64 = source.bytes.toString("base64");
+          edited.asepriteUri = null;
+        }
+        if (canonicalJsonStringify(edited) === canonicalJsonStringify(state.cardsMap[cardKey])) {
+          receipt.applied.push(assignment);
+          receipt.revisionId = state.headRevisionId;
+        } else {
+          edits[cardKey] = edited;
+        }
+      }
+      const keysToWrite = Object.keys(edits);
+      if (!keysToWrite.length) return;
+      const {result} = await this.commitCardArt(state, edits,
+        `Applied ${artSlot} artwork to ${keysToWrite.join(", ")}`,
+        new Map(drafts.map(({item}) => [item.sha256, item.artUrl])), destinations, animations);
+      if (result?.ok) {
+        receipt.revisionId = result.revision.id;
+        receipt.applied = drafts.map(d => d.assignment);
+        output.webglCommands = (await this.buildCardArtifacts(edits, keysToWrite, result.revision.id)).webglCommands;
+      } else {
+        const reason = result ? "conflict" : "preview";
+        receipt.notApplied.push(...drafts.filter(d => Object.hasOwn(edits, d.assignment.cardKey)).map(({assignment}) => ({...assignment, reason})));
+      }
+    });
+    const applied = receipt.applied.map(a => a.cardKey).join(", ");
+    const skipped = receipt.notApplied.map(a => `${a.source} → ${a.cardKey} (${a.reason})`).join(", ");
+    return {
+      ...output,
+      summaryText: [output.summaryText, applied && `Applied ${artSlot} to ${applied} on revision ${receipt.revisionId}.`,
+        skipped && `Left ${skipped} unassigned.`].filter(Boolean).join(" "),
+      structured: {...output.structured, ...receipt},
+    };
   }
 
   private async submitArtBatchInParallel(
@@ -2116,12 +2232,13 @@ export class SpellsourceToolCore {
   }
 
   private async runArtSeriesInternal(
-    input: z.infer<typeof artVariationsInputSchema>,
+    input: z.infer<typeof artVariationsInputSchema> & {batchSize: number},
     generationContext: GenerationContextJson,
-    cardKey?: string,
+    setCardKey?: string,
     reusePending = false,
     { abortSignal, onProgress }: ToolRunOptions = {}
   ) {
+    const cardKey = setCardKey ?? input.cardKey;
     const view = this.ctx.dimetricView ? "2:1 dimetric" : input.view;
     const lease = await this.ctx.quotaManager.acquireLease(
       this.ctx.userSub,
@@ -2188,6 +2305,7 @@ export class SpellsourceToolCore {
       const rawItems: Omit<ArtVariationBadgeEntry, "badge">[] = (job.items ?? []).map(
         (item, idx) => ({
           ...(cardKey ? { cardKey, renderJobId: primaryJobId } : {}),
+          ...(setCardKey && !input.previewOnly ? {setPortrait:true} : {}),
           sha256: item.sha256,
           artUrl: item.url || `/art/${item.sha256}.png`,
           preview8xUrl: item.preview8xUrl,
@@ -2205,7 +2323,7 @@ export class SpellsourceToolCore {
       );
       if (!rawItems.length) throw new Error("Art worker returned no image assets");
 
-      const { nextContext, allocated, seriesPrefix } = await this.serializeBadgeAllocation(() =>
+      const { nextContext, allocated, seriesPrefix } = await this.serializeArtWrite(() =>
         this.ctx.gqlClient.appendArtSeries(this.ctx.threadId, rawItems)
       );
       await this.ctx.onGenerationContextUpdated(nextContext);
@@ -2412,7 +2530,7 @@ export class SpellsourceToolCore {
       }
       let items: ArtVariationBadgeEntry[] = [];
       if (sprites.length) {
-        const series = await this.ctx.gqlClient.appendArtSeries(this.ctx.threadId, sprites);
+        const series = await this.serializeArtWrite(() => this.ctx.gqlClient.appendArtSeries(this.ctx.threadId, sprites));
         await this.ctx.onGenerationContextUpdated(series.nextContext);
         items = series.allocated;
       }
@@ -2431,7 +2549,7 @@ export class SpellsourceToolCore {
         typeof graph.adapter?.inputs?.lora_name === "string"
           ? graph.adapter.inputs.lora_name
           : undefined;
-      return {
+      return await this.applyGeneratedSprites({
         summaryText: [items.length && `Made pixel art ${items.map(item => item.badge).join(", ")}.`,
           urls.length && `Made ${urls.length} concept ${urls.length === 1 ? "picture" : "pictures"}.`, ...new Set(warnings)].filter(Boolean).join(" "),
         structured: {
@@ -2442,7 +2560,7 @@ export class SpellsourceToolCore {
           ...(activeLora ? { lora: activeLora } : {}),
           ...(run.texts.length ? { texts: run.texts } : {}),
         },
-      };
+      }, items, prepared);
     } finally {
       await lease.release();
     }
@@ -2452,7 +2570,8 @@ export class SpellsourceToolCore {
     rawInput: z.input<typeof artVariationsInputSchema>,
     options?: ToolRunOptions
   ): Promise<SpellsourceToolOutput> {
-    const input = artVariationsInputSchema.parse(rawInput);
+    const parsed = artVariationsInputSchema.parse(rawInput);
+    const input = {...parsed, batchSize: parsed.batchSize ?? (parsed.cardKey ? 1 : 4)};
     const { cardsMap, generationContext } = await this.ctx.getHeadState();
     const isConceptReference =
       input.referenceOnly === true ||
@@ -2539,31 +2658,22 @@ export class SpellsourceToolCore {
         await lease.release();
       }
     }
-    if (input.cardKey) {
-      const card = cardsMap?.[input.cardKey];
-      if (!card) throw new Error(`Unknown project card: ${input.cardKey}`);
-      const cardType = (card.cardDesc.type || "").toUpperCase();
-      if (cardType === "SPELL" || cardType === "HERO_POWER") {
-        throw new Error(
-          `Card "${input.cardKey}" is a ${cardType}. Use build_spell_vfx for particle artwork, or pass purpose: "vfx_concept" (or "reference_only") to generate private reference frames without proposing or assigning a card portrait.`
-        );
-      }
-    }
+    if (input.cardKey && !Object.hasOwn(cardsMap, input.cardKey)) throw new Error(`Unknown project card: ${input.cardKey}`);
     const { structured, media } = await this.runArtSeriesInternal(input, generationContext, undefined, false, options);
-    return {
+    return this.applyGeneratedSprites({
       summaryText: `Generated ${structured.items.length} pixel-art variation(s): ${structured.items
         .map((i) => i.badge)
         .join(", ")}.`,
       structured,
       media,
-    };
+    }, structured.items, input);
   }
 
   async generateCardSetArt(
     rawInput: z.input<typeof cardSetArtInputSchema>,
     options?: ToolRunOptions
-  ): Promise<SpellsourceToolOutput<{ items: ArtVariationBadgeEntry[]; remainingCardKeys: string[]; error?: string }>> {
-    const { cards, view, regenerate } = cardSetArtInputSchema.parse(rawInput);
+  ): Promise<SpellsourceToolOutput<{ items: ArtVariationBadgeEntry[]; remainingCardKeys: string[]; error?: string } & Partial<SpriteApplication>>> {
+    const { cards, view, regenerate, previewOnly } = cardSetArtInputSchema.parse(rawInput);
     const { cardsMap, generationContext } = await this.ctx.getHeadState();
     const keys = new Set<string>();
     for (const { cardKey } of cards) {
@@ -2576,7 +2686,7 @@ export class SpellsourceToolCore {
       keys.add(cardKey);
     }
 
-    const existing = latestCardArtProposals(Object.values(generationContext?.badges ?? {}));
+    const existing = latestCardArtProposals(Object.values(generationContext?.badges ?? {}).filter(b => b.setPortrait));
     const slotResults: Array<{
       items: ArtVariationBadgeEntry[];
       media: SpellsourceMediaAttachment[];
@@ -2621,7 +2731,7 @@ export class SpellsourceToolCore {
             {
               brief: brief ?? (cardsMap[cardKey].cardDesc.name || cardKey),
               batchSize: 1,
-              view,
+              view, previewOnly,
               backgroundSource: "border",
             },
             generationContext,
@@ -2666,19 +2776,13 @@ export class SpellsourceToolCore {
       .filter((k): k is string => Boolean(k));
     const firstErr = slotResults.find((r) => r.error);
 
-    if (remainingCardKeys.length > 0 && firstErr) {
-      return {
-        summaryText: `Generated ${items.length} set sprite(s); ${remainingCardKeys.length} remaining (${firstErr.failedKey}: ${firstErr.error}).`,
-        structured: { items, remainingCardKeys, error: firstErr.error },
-        media,
-      };
-    }
-
-    return {
-      summaryText: `Generated set pixel art for ${items.length} card(s).`,
-      structured: { items, remainingCardKeys: [] },
+    return this.applyGeneratedSprites({
+      summaryText: firstErr
+        ? `Generated ${items.length} set sprite(s). ${remainingCardKeys.length} remaining (${firstErr.failedKey}: ${firstErr.error}).`
+        : `Generated set pixel art for ${items.length} card(s).`,
+      structured: { items, remainingCardKeys, ...(firstErr && {error: firstErr.error}) },
       media,
-    };
+    }, items, {previewOnly});
   }
 
   private async resolveSourceArtworkBytesForAseprite(
@@ -2804,7 +2908,8 @@ export class SpellsourceToolCore {
   private async executeSandboxBespritedAssetOp(
     cardKey: string,
     operation: BespritedSandboxMcpToolName,
-    opArguments: Record<string, unknown>
+    opArguments: Record<string, unknown>,
+    target: SpriteTarget,
   ): Promise<SpellsourceToolOutput> {
     const sessionSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, cardKey);
     const activeSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, "active");
@@ -3596,7 +3701,7 @@ export class SpellsourceToolCore {
     }
 
     let exportedNativeArt:
-      | { artHash: string; artUrl: string; width: number; height: number }
+      | { artHash: string; artUrl: string; width: number; height: number; animated: boolean }
       | undefined;
     if (
       ensure8xBytes &&
@@ -3622,6 +3727,7 @@ export class SpellsourceToolCore {
           `${exportStem}-1x.png`
         );
         exportedNativeArt = {
+          animated: docForExport.frames.length > 1,
           artHash: storedNative.sha256,
           artUrl: storedNative.artUrl,
           width: docForExport.width,
@@ -3641,10 +3747,10 @@ export class SpellsourceToolCore {
       operation === "besprited_open" && typeof opArguments.source === "string" && opArguments.source.trim()
         ? `${baseSummaryText} Imported pixels live on layer "Generated base": edit pixels directly on "Generated base" (using rgba [0,0,0,0] to erase unwanted edges) instead of redrawing from scratch, or use besprited_import_layer to copy another image into a layer of this same file.`
         : exportedNativeArt
-        ? `${baseSummaryText} Exported native ${exportedNativeArt.width}×${exportedNativeArt.height} PNG (artHash: ${exportedNativeArt.artHash}) ready for upsert_cards.assignBadgeOrArtHash.`
+        ? `${baseSummaryText} Exported native ${exportedNativeArt.width}×${exportedNativeArt.height} PNG (artHash: ${exportedNativeArt.artHash}).`
         : baseSummaryText;
 
-    return {
+    const output = {
       summaryText,
       structured: {
         kind: explicitConnectWidget ? ("data-bespritedWidget" as const) : ("data-bespritedMcp" as const),
@@ -3670,12 +3776,17 @@ export class SpellsourceToolCore {
       },
       ...(media.length > 0 ? { media } : {}),
     };
+    if (!exportedNativeArt || !ensure8xBytes || operation !== "besprited_save" || cardKey === "active" || opArguments.texture) return output;
+    return this.applyGeneratedSprites(output, [{
+      cardKey, sha256: exportedNativeArt.artHash, artUrl: exportedNativeArt.artUrl,
+      layered: {bytes:ensure8xBytes, animated:exportedNativeArt.animated},
+    }], target);
   }
 
   async editAsepriteAsset(
     rawInput: z.input<typeof editAsepriteInputSchema>
   ): Promise<SpellsourceToolOutput> {
-    const { cardKey, operation, opArguments, referenceImage } = editAsepriteInputSchema.parse(rawInput);
+    const { cardKey, operation, opArguments, referenceImage, artSlot, previewOnly } = editAsepriteInputSchema.parse(rawInput);
     const sessionSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, cardKey);
     const activeSlotKey = sandboxAsepriteSessionKey(this.ctx.userSub, this.ctx.projectId, "active");
     const hasActiveSandboxSession =
@@ -3705,7 +3816,7 @@ export class SpellsourceToolCore {
           typeof opArguments.layerPath === "string" ||
           Array.isArray(opArguments.batches))
       ) {
-        return this.executeSandboxBespritedAssetOp(cardKey, operation, opArguments);
+        return this.executeSandboxBespritedAssetOp(cardKey, operation, opArguments, {artSlot, previewOnly});
       }
     }
 
@@ -4390,6 +4501,30 @@ export class SpellsourceToolCore {
     return { vfxPreview, previewMedia };
   }
 
+  private async applyEffect(
+    cardKey: string,
+    field: "particleHierarchyJson" | "statusVisualJson",
+    value: string,
+    original: AuthoringCardEntry,
+    summary: string,
+  ) {
+    // Compiling an effect can take longer than generating the card's sprite.
+    // Merge into the latest card while refusing to overwrite a concurrent edit
+    // of the very same effect.
+    return this.serializeArtWrite(async () => {
+      const state = await this.ctx.getHeadState();
+      const current = state.cardsMap[cardKey];
+      if (!current || original.cardDesc.id !== current.cardDesc.id ||
+          original.cardDesc.art?.[field] !== current.cardDesc.art?.[field]) {
+        throw new Error(`The effect on ${cardKey} changed. Read the current revision before editing it.`);
+      }
+      const art = playableCardArt({...current.cardDesc.art, [field]: value});
+      const edited = {...current, cardDesc: {...current.cardDesc, art}};
+      const saved = await this.commitCardArt(state, {[cardKey]: edited}, summary);
+      return {...saved, edited};
+    });
+  }
+
   async buildSpellVfx(
     rawInput: z.input<typeof buildSpellVfxInputSchema>
   ): Promise<SpellsourceToolOutput> {
@@ -4438,12 +4573,23 @@ export class SpellsourceToolCore {
       throw new Error(`Unknown project card: ${cardKey}`);
     if (hierarchySha256 && !hierarchyPath) throw new Error("hierarchySha256 requires hierarchyPath.");
     if (statusCompanion) {
-      if (!validateOnly || luauScript || luauPreset || hierarchyPath) throw new Error("Check statusCompanion separately with validateOnly: true.");
-      const { validation } = await compileStatusCompanion(statusCompanion);
-      return {
+      if (luauScript || luauPreset || hierarchyPath || hierarchySpecOverride || hierarchyPatches || clips || animationCardKey || referenceSheet)
+        throw new Error("Provide statusCompanion separately from a particle hierarchy.");
+      const {compiled, validation} = await compileStatusCompanion(statusCompanion);
+      if (validateOnly || previewOnly) return {
         summaryText: `Checked status drawing without saving. ${summarizeLuauValidation(validation)}.`,
-        structured: { kind: "data-vfxValidation", cardKey, luauValidation: validation },
+        structured: {kind:"data-vfxValidation", cardKey, luauValidation: validation},
       };
+      const existing = JSON.parse(entry.cardDesc.art?.statusVisualJson || "{}");
+      if (!existing || typeof existing !== "object" || Array.isArray(existing)) throw new Error("Expected a status visual object.");
+      const status = JSON.stringify({...existing, luauCompanion: compiled});
+      const summary = `Applied status drawing to ${cardKey}`;
+      const {confirmation, result, edited} = await this.applyEffect(cardKey, "statusVisualJson", status, entry, summary);
+      if (confirmation) return confirmation;
+      if (!result.ok) return {summaryText: `Revision conflict while applying a status to ${cardKey}.`,
+        structured: {kind:"data-cardPatch", status:"CONFLICT", conflict:result.conflict}};
+      return {summaryText: summary, structured: {kind:"data-cardPatch", status:"COMMITTED", revisionId:result.revision.id,
+        updatedCardKeys:[cardKey], cardsMap:{[cardKey]:edited}, luauValidation:validation}};
     }
     if ([referenceSheet, animationCardKey, clips, hierarchySpecOverride, hierarchyPath].filter(Boolean).length > 1) {
       throw new Error("Choose one animation source, a list of clips, or a complete hierarchy.");
@@ -4644,15 +4790,6 @@ export class SpellsourceToolCore {
     }
 
     const hierarchyJson = JSON.stringify(particleHierarchySpec);
-    const nextMap: CardsMap = JSON.parse(JSON.stringify(state.cardsMap));
-    nextMap[cardKey].cardDesc = {
-      ...nextMap[cardKey].cardDesc,
-      art: {
-        ...nextMap[cardKey].cardDesc?.art,
-        particleHierarchyJson: hierarchyJson,
-      },
-    };
-
     if (previewOnly) {
       const visuals = await this.renderSpellVfxVisuals({
         caster, target,
@@ -4681,7 +4818,7 @@ export class SpellsourceToolCore {
           previewOnly: true,
           ...artifact,
           cardKey,
-          cardDesc: nextMap[cardKey].cardDesc,
+          cardDesc: {...entry.cardDesc, art: {...entry.cardDesc.art, particleHierarchyJson: hierarchyJson}},
           effectCategory,
           effectSource,
           durationSeconds,
@@ -4692,7 +4829,10 @@ export class SpellsourceToolCore {
       };
     }
 
-    const confirmation = await this.prepareArtChanges(state, nextMap);
+    const {confirmation, result: commitRes, edited} = await this.applyEffect(
+      cardKey, "particleHierarchyJson", hierarchyJson, entry,
+      actorEdit ? `Attached actor animations to ${cardKey}` : `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
+    );
     if (confirmation) {
       const visuals = actorEdit ? undefined : await this.renderSpellVfxVisuals({
         caster, target,
@@ -4721,27 +4861,12 @@ export class SpellsourceToolCore {
           effectSource,
           previousHierarchy,
           ...(actorEdit ? {actorEventValidation} : {particleHierarchySpec}),
-          cardDesc: nextMap[cardKey].cardDesc,
+          cardDesc: edited.cardDesc,
           ...(formatted ? { vfxPreview: { ...formatted.vfxPreview, luauValidation } } : { luauValidation }),
         },
         ...(formatted ? { media: [formatted.previewMedia] } : {}),
       };
     }
-
-    const commitRes = await this.ctx.gqlClient.commitProjectPatch({
-      projectId: this.ctx.projectId,
-      expectedBaseRevisionId: state.headRevisionId,
-      patches: [
-        {
-          op: "replace",
-          path: `/cards_map/${escapeJsonPointerSegment(cardKey)}`,
-          value: nextMap[cardKey],
-        },
-      ],
-      proposedCardsMap: nextMap,
-      source: "CHAT_TOOL",
-      summary: actorEdit ? `Attached actor animations to ${cardKey}` : `Attached ${effectCategory} ParticleHierarchySpec VFX to ${cardKey}`,
-    });
 
     if (!commitRes.ok) {
       return {
@@ -4754,11 +4879,10 @@ export class SpellsourceToolCore {
       };
     }
 
-    this.ctx.onRevisionProduced?.(commitRes.revision.id);
     if (actorEdit) return {
       summaryText: `Saved actor animations on ${cardKey}.`,
-      structured: {kind:"data-cardPatch", cardKey, ...artifact, actorEventValidation,
-        revisionId:commitRes.revision.id, updatedCardKeys:[cardKey], cardsMap:{[cardKey]: nextMap[cardKey]}},
+      structured: {kind:"data-cardPatch", status:"COMMITTED", cardKey, ...artifact, actorEventValidation,
+        revisionId:commitRes.revision.id, updatedCardKeys:[cardKey], cardsMap:{[cardKey]: edited}},
     };
 
     const [visuals, nativeFace] = await Promise.all([
@@ -4771,7 +4895,7 @@ export class SpellsourceToolCore {
         particleHierarchySpec,
         colorStopsHex,
       }),
-      renderCardFramePng(cardKey, nextMap[cardKey]).catch(() => undefined),
+      renderCardFramePng(cardKey, edited).catch(() => undefined),
     ]);
     const { vfxPreview, previewMedia } = this.formatVfxPreviewOutputs(
       cardKey,
@@ -4792,9 +4916,10 @@ export class SpellsourceToolCore {
 
     const structured = {
       kind: "data-webglCommand" as const,
+      status: "COMMITTED",
       ...artifact,
       cardKey,
-      cardDesc: nextMap[cardKey].cardDesc,
+      cardDesc: edited.cardDesc,
       revisionId: commitRes.revision.id,
       webglCommand: {
         action: "set_authoring_mode",
@@ -6057,7 +6182,7 @@ export class SpellsourceToolCore {
       defineToolDescriptor({
         name: "generate_card_set_art",
         description:
-          "Create one gallery sprite per saved card using a separate visual brief for each. Reuses existing set proposals on retries unless regenerate is true.",
+          "Generate and apply one sprite per draft card. Return protected cards in notApplied. Reuse finished set images on retry unless regenerate is true.",
         zodSchema: cardSetArtInputSchema,
         jsonSchema: buildJsonSchema(cardSetArtInputSchema),
         execute: (input, opts) => this.generateCardSetArt(input, opts),

@@ -240,7 +240,7 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 			if (classIds != null) classIds.resolve(json);
 			var localIds = row.getJsonObject("local_ids");
 			if (localIds != null) catalogue.bind(id, json, row.getJsonObject("module"), localIds, row.getJsonObject("module_ids"));
-			var desc = json.mapTo(CardDesc.class);
+			var desc = AuthoringCardArt.normalize(json).mapTo(CardDesc.class);
 			if (desc.getAttributes() == null) desc.setAttributes(new AttributeMap());
 			desc.getAttributes().put(Attribute.CREATED_BY_USER_ID, row.getString("created_by"));
 			desc.getAttributes().put(Attribute.PUBLISHED, true);
@@ -332,7 +332,7 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 							lastModifiedByCard.put(card.getId(), card.getLastModified().toString());
 						}
 						var cardJson = card.getCardScript().put("id", card.getId());
-						var cardDesc = cardJson.mapTo(CardDesc.class);
+						var cardDesc = AuthoringCardArt.normalize(cardJson).mapTo(CardDesc.class);
 						// todo: should there be a dedicated metadata field for this? it could be mutated by buggy code
 						var attributes = cardDesc.getAttributes();
 						if (attributes == null) {
@@ -373,7 +373,7 @@ public class SqlCachedCardCatalogue extends ListCardCatalogue {
 			return;
 		}
 		var cardJson = cardScript.copy().put("id", cardId);
-		var cardDesc = cardJson.mapTo(CardDesc.class);
+		var cardDesc = AuthoringCardArt.normalize(cardJson).mapTo(CardDesc.class);
 		var attributes = cardDesc.getAttributes();
 		if (attributes == null) {
 			attributes = new AttributeMap();

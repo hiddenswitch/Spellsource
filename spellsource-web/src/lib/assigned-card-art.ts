@@ -5,30 +5,31 @@ export function contentAddressedArtHash(value?: string | null): string | undefin
   return match ? (match[1] ?? match[2]).toLowerCase() : undefined;
 }
 
-export type CardSpriteSlot =
-  | "sprite"
-  | "cardSprite"
-  | "battlefieldSprite"
-  | "battlefieldCardSprite"
-  | "statusIcon";
+export const cardSpriteSlots = ["sprite", "cardSprite", "battlefieldSprite", "battlefieldCardSprite", "statusIcon"] as const;
+export type CardSpriteSlot = typeof cardSpriteSlots[number];
 
-function mergeBaseCardSpriteIntoLayoutJson(
-  existingJson: string | undefined,
-  spriteNamed: string
-): string {
-  let parsed: Record<string, unknown> = {};
-  if (existingJson && existingJson.trim()) {
-    try {
-      const candidate = JSON.parse(existingJson);
-      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
-        parsed = { ...(candidate as Record<string, unknown>) };
-      }
-    } catch {
-      // Keep clean object fallback if prior JSON was malformed
-    }
+type CardArt = NonNullable<AuthoringCardEntry["cardDesc"]["art"]>;
+
+// The pedestal is a layout element. It has no corresponding field in spellsource.Art.
+function withPedestal(art: CardArt, named: string, replace: boolean): CardArt {
+  const {battlefieldCardSprite, cardLayoutJson, ...rest} = art;
+  const layout = cardLayoutJson?.trim() ? JSON.parse(cardLayoutJson) : {};
+  if (!layout || typeof layout !== "object" || Array.isArray(layout)) {
+    throw new Error("cardLayoutJson must be a JSON object.");
   }
-  parsed.baseCardSprite = spriteNamed;
-  return JSON.stringify(parsed);
+  if (!replace && layout.baseCardSprite && layout.baseCardSprite !== named) {
+    throw new Error("Conflicting pedestal sprites. Use cardLayoutJson.baseCardSprite.");
+  }
+  return {...rest, cardLayoutJson: JSON.stringify({...layout, baseCardSprite: named})};
+}
+
+export function playableCardArt(art: CardArt): CardArt {
+  const pedestal = art.battlefieldCardSprite;
+  if (!pedestal) return art;
+  if (!pedestal.named || Object.keys(pedestal).some(key => key !== "named")) {
+    throw new Error("Use cardLayoutJson.baseCardSprite for a pedestal with a named sprite.");
+  }
+  return withPedestal(art, pedestal.named, false);
 }
 
 export function assignCardArt(
@@ -37,10 +38,15 @@ export function assignCardArt(
   slot: CardSpriteSlot = "sprite",
   flip?: { flipX?: boolean; flipY?: boolean; overrideFlip?: boolean }
 ): AuthoringCardEntry {
-  const hash = contentAddressedArtHash(reference);
+  const animation = /^\/art\/([a-f0-9]{64})\.aseprite$/.exec(reference);
+  const hash = animation?.[1] ?? contentAddressedArtHash(reference);
   if (!hash) throw new Error(`Unknown art reference: ${reference}`);
-  const art = entry.cardDesc.art;
-  const artPath = `/art/${hash}.png`;
+  const artPath = animation ? reference : `/art/${hash}.png`;
+  if (slot === "battlefieldCardSprite") {
+    if (flip) throw new Error("The pedestal layout does not support flipOverride.");
+    return {...entry, cardDesc: {...entry.cardDesc, art: withPedestal(entry.cardDesc.art ?? {}, artPath, true)}};
+  }
+  const art = playableCardArt(entry.cardDesc.art ?? {});
   if (slot === "statusIcon") {
     return {
       ...entry,
@@ -59,10 +65,6 @@ export function assignCardArt(
     named: artPath,
     ...(flip ? flip : {}),
   };
-  const nextLayoutJson =
-    slot === "battlefieldCardSprite"
-      ? mergeBaseCardSpriteIntoLayoutJson(art?.cardLayoutJson, artPath)
-      : art?.cardLayoutJson;
   return {
     ...entry,
     ...(slot === "sprite" ? { artHash: hash } : {}),
@@ -72,7 +74,6 @@ export function assignCardArt(
       art: {
         ...art,
         [slot]: nextSprite,
-        ...(nextLayoutJson !== undefined ? { cardLayoutJson: nextLayoutJson } : {}),
       },
     },
   };

@@ -423,6 +423,8 @@ export interface AuthoringLiveSession {
 
 export interface ArtVariationBadgeEntry {
   renderJobId?: string;
+  /** Reusable on set retries. Studies, alternatives and other slots are never set portraits. */
+  setPortrait?: boolean;
   cardKey?: string;
   badge: string;
   sha256: string;

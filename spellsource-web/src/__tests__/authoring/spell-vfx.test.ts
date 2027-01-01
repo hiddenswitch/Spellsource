@@ -348,11 +348,23 @@ test("Ember Recall checks the active branch, emitter and clip names before savin
 
 test("agent can check a static mask companion separately from an animated aura", async () => {
   const {SpellsourceToolCore} = await import("../../server/authoring/core/tool-core");
-  const core = new SpellsourceToolCore({getHeadState: async () => ({cardsMap: {web: {cardDesc: {}}}})} as any);
+  const commit = jest.fn().mockResolvedValue({ok:true, revision:{id:"with-status"}});
+  const core = new SpellsourceToolCore({
+    getHeadState: async () => ({cardsMap: {web: {cardDesc: {art:{statusVisualJson:'{"outline":"blue"}',sprite:{named:"Spider"}}}}}}),
+    gqlClient: {commitProjectPatch:commit},
+  } as any);
   const input = {cardKey:"web", statusCompanion:{source:'assert(canvas.is_ink(3, 3))'}};
   const out = await core.buildSpellVfx({...input, validateOnly: true});
   expect(out.structured).toMatchObject({luauValidation:{programs:[{name:"Status", coverage:{hits:{"1":2}}}]}});
-  await expect(core.buildSpellVfx(input)).rejects.toThrow(/validateOnly/);
+  await core.buildSpellVfx({...input,previewOnly:true});
+  expect(commit).not.toHaveBeenCalled();
+  const result = await core.buildSpellVfx(input);
+  expect(result.structured).toMatchObject({status:"COMMITTED", revisionId:"with-status"});
+  const art = commit.mock.calls[0][0].patches[0].value.cardDesc.art;
+  expect(art.sprite.named).toBe("Spider");
+  expect(JSON.parse(art.statusVisualJson)).toMatchObject({
+    outline:"blue", luauCompanion:{source: input.statusCompanion.source, bytecodeB64:expect.any(String)},
+  });
 });
 
 test.each(["classic-arc", "ember-recall", "rim-light"] as const)("agent can lint %s and edit its sources without rendering or saving", async luauPreset => {

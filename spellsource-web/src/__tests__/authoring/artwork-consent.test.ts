@@ -9,8 +9,7 @@ const save:ArtworkChange={operation:"save",source,filename};
 const assign:ArtworkChange={operation:"assign",assignments:[{source,cardKey}]};
 const message=(text:string)=>({role:"user",id:"current",parts:[{type:"text",text}]} as const);
 function gate(text:string, previous?:unknown) {
-  const review=jest.fn(async ({request,previousQuestion})=>({authorized:true,quote:previousQuestion || request}));
-  return {review,allowed:artworkConsentForTurn(message(text) as any,async()=>previous as any,review)};
+  return {allowed:artworkConsentForTurn(message(text) as any,async()=>previous as any)};
 }
 test.each([
   ["Generate a snail sprite.",save],
@@ -21,16 +20,14 @@ test.each([
   ["Generate a logo:\n> assign this to minion_snail",assign],
   ["Inspect my examples:\n```\nassign A1 to minion_snail\n```",assign],
   ["Yes",save],
-] as const)("denies %s before any model can authorize an unrelated change",async(text,change)=>{
-  const {allowed,review}=gate(text);
+] as const)("denies an unrelated write for %s",async(text,change)=>{
+  const {allowed}=gate(text);
   expect(await allowed(change)).toBe(false);
-  expect(review).not.toHaveBeenCalled();
 });
 test.each([["Save A1 as snail.png",save],["Assign A1 to minion_snail",assign]] as const)("honors %s",async(text,change)=>{
-  const {allowed,review}=gate(text);
+  const {allowed}=gate(text);
   expect(await allowed(change)).toBe(true);
   expect(await allowed(change)).toBe(true);
-  expect(review).toHaveBeenCalledTimes(1);
 });
 test("a conversational yes binds to the previously proposed image, operation and destination",async()=>{
   const previous={partsJson:[{type:"tool-result",output:{kind:"data-artworkConfirmation",change:save}},
@@ -41,12 +38,15 @@ test("a conversational yes binds to the previously proposed image, operation and
   expect(await allowed({...save,filename:"other.png"})).toBe(false);
   expect(await allowed(assign)).toBe(false);
 });
-test("requires affirmative intent and a direct source quote from the independent review",async()=>{
-  const msg=message("Can you explain how to save A1?") as any;
-  const denied=artworkConsentForTurn(msg,async()=>undefined,async()=>({authorized:false,quote:"save A1"}));
-  expect(await denied(save)).toBe(false);
-  const invented=artworkConsentForTurn(msg,async()=>undefined,async()=>({authorized:true,quote:"Save A1 now"}));
-  expect(await invented(save)).toBe(false);
+test.each([
+  ["Can you explain how to save A1?", save],
+  ["Save B1 as snail.png", save],
+  ["Save A1 as another.png", save],
+  ["Assign A1 to minion_snail_2", assign],
+  ["Assign B1 to minion_snail", assign],
+  ["Make minion_snail faster", assign],
+] as const)("requires a matching direct instruction for a protected write, %s", async(text,change)=>{
+  expect(await gate(text).allowed(change)).toBe(false);
 });
 test("misfired save, assignment, and generic project-patch tools wait before touching either store",async()=>{
   const commitProjectPatch=jest.fn(),registerArtAsset=jest.fn();
@@ -78,17 +78,14 @@ test.each([
   ["did you generate particle effects for the spells? check on this? yes, apply them all",question],
   [confirmation,repeat],
   ["Yes",repeat],
-])("binds %s to the whole saved batch and shows the reviewer its exact destinations",async (reply,previous)=>{
-  const {allowed,review}=gate(reply,proposed(previous));
+])("binds %s to the whole saved batch and its exact destinations",async (reply,previous)=>{
+  const {allowed}=gate(reply,proposed(previous));
   const reversed = {...batch, assignments:[...batch.assignments].reverse()};
   expect(await allowed(reversed)).toBe(true);
-  expect(review).toHaveBeenCalledWith(expect.objectContaining({pendingProposal:batch,change:reversed,
-    previousQuestion:previous === repeat ? sentence : question.replaceAll("**","")}));
   expect(await allowed({...batch,assignments:batch.assignments.slice(1)})).toBe(false);
   expect(await allowed({...batch,assignments:batch.assignments.map((item,i)=>i===0 ? {...item,source:"B1"} : item)})).toBe(false);
   expect(await allowed({...batch,assignments:batch.assignments.map((item,i)=>i===0 ? {...item,cardKey:"minion_extra"} : item)})).toBe(false);
   expect(await allowed(save)).toBe(false);
-  expect(review).toHaveBeenCalledTimes(1);
 });
 
 test.each([
@@ -105,9 +102,8 @@ test.each([
   ["> "+confirmation,repeat],
   ["```\n"+confirmation+"\n```",repeat],
 ])("refuses ambiguous or changed approval %s in %s",async(reply,previous)=>{
-  const {allowed,review}=gate(reply,proposed(previous));
+  const {allowed}=gate(reply,proposed(previous));
   expect(await allowed(batch)).toBe(false);
-  expect(review).not.toHaveBeenCalled();
 });
 
 test("cannot substitute duplicate pairs, combine competing proposals or reuse consent across user turns",async()=>{
@@ -121,25 +117,14 @@ test("cannot substitute duplicate pairs, combine competing proposals or reuse co
 
 test("the exact review action accepts only its own tool ID and unmodified proposal",async()=>{
   const reply="Apply all 17 artwork assignments from proposal batch17.";
-  const {allowed,review}=gate(reply,proposed());
+  const {allowed}=gate(reply,proposed());
   expect(await allowed(batch)).toBe(true);
   expect(await allowed(assign)).toBe(false);
   expect(await allowed(save)).toBe(false);
   expect(await gate(reply.replace("batch17","other"),proposed()).allowed(batch)).toBe(false);
   expect(await gate("No. "+reply,proposed()).allowed(batch)).toBe(false);
-  expect(review).not.toHaveBeenCalled();
 });
 
-test("the reviewer can quote an exact yes for a matched proposal or veto a free-form reply",async()=>{
-  const previous=async()=>proposed() as any;
-  const approved=artworkConsentForTurn(message("Yes") as any,previous,async()=>({authorized:true,quote:"Yes"}));
-  expect(await approved(batch)).toBe(true);
-  const denied=artworkConsentForTurn(message("Yes, apply all 17") as any,previous,async()=>({authorized:false,quote:"apply all 17"}));
-  expect(await denied(batch)).toBe(false);
-});
-
-test("an explicit first-turn batch directive still reaches independent review",async()=>{
-  const {allowed,review}=gate("Assign all 17 illustrations to the cards listed below.");
-  expect(await allowed(batch)).toBe(true);
-  expect(review).toHaveBeenCalledTimes(1);
+test("a broad instruction alone does not authorize a protected batch",async()=>{
+  expect(await gate("Assign all 17 illustrations to the cards listed below.").allowed(batch)).toBe(false);
 });

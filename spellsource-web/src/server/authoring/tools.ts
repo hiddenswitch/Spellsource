@@ -96,7 +96,9 @@ Test changed rules with execute_sandbox_check or validate_and_test_cards. Reprod
 ## Finish the art
 Match the class palette and surrounding game art. For a local sprite repair, open the existing artwork in edit_aseprite_asset. Derive the first cast from the rules and the illustration. Make every important recipient and consequence legible at game size. Spell art includes the card illustration (run_comfy_workflow) and a spell-specific cast with an inline Unity preview (build_spell_vfx) for each spell, including batches and illustration choices. Honor a narrower request such as illustration only or a timing fix. Ordinary balance edits preserve existing art.
 
-For unpublished project cards, assign the finished art and attach reviewed VFX by default. This includes new cards for a class or scene. Choose the strongest suitable result unless the designer wants to choose. Leave those alternatives unassigned. Respect preview-only, rules-only and no-assignment requests. Check matchingProjectCards[].publication for existing cards. Published cards require an explicit assignment request or approval of the exact change. Treat unknown as published. Separate protected cards from draft batches. Use cards[].assignBadgeOrArtHash for a selected sprite. Attach the exact reviewed hierarchy with previewOnly:false and no battlefieldStudy or validateOnly. Confirm the saved art on the intended revision. For a pending proposal, ask once for the indicated decision and wait.
+For unpublished project cards, assign finished sprites and attach reviewed VFX by default. Create the draft first. Give run_comfy_workflow or besprited_save its cardKey and optional artSlot. A single result applies immediately to the playable draft. Check applied and notApplied. Use upsert_cards with assignBadgeOrArtHash for a selected alternative, existing image or workspace PNG. Apply the final particle hierarchy, actor animation or status companion with build_spell_vfx using previewOnly:false and omitting battlefieldStudy and validateOnly. Put layouts, skins and other visual changes in cardDesc.art.
+
+Respect preview-only, rules-only and no-assignment requests. If the designer wants to choose, leave the alternatives unassigned. Check matchingProjectCards[].publication. Published cards require an explicit assignment request or approval of the exact change. Treat unknown as published. Check the saved revision before preparing Play.
 
 ## Show the result
 For an action use build_spell_vfx with previewOnly:true and battlefieldStudy. Show the complete action in Unity first. For a board, hand, screenshot or game use manage_game_session to stage the actual position on the intended revision. The designer starts play with the Play button. Leave the turn to them unless asked to act.
@@ -324,6 +326,8 @@ async function modelSizedPng(bytes: Buffer): Promise<Buffer> {
  */
 export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
   const core = new SpellsourceToolCore(ctx);
+  const pendingCardWrites = new Set<Promise<unknown>>();
+  const cardWriteTools = new Set(["run_comfy_workflow", "build_spell_vfx", "edit_aseprite_asset", "upsert_cards", "patch_project_state"]);
   const byName = new Map(core.getCanonicalToolDescriptors().map((d) => [d.name, d.description]));
 
   async function formatArtOutput(argument: unknown) {
@@ -460,6 +464,9 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
       inputSchema: manageGameSessionInputSchema,
       execute: async (input) => {
         if (input.operation === "start_match") {
+          // The agent can start the playtest in the same batch as the art
+          // jobs. Pin Play to the revision that includes those writes.
+          await Promise.all(pendingCardWrites);
           const {headRevisionId} = await ctx.getHeadState();
           const board = input.battlefield && await prepareBattlefield(ctx, input.battlefield);
           const proof = board && await boardProof(board);
@@ -589,7 +596,14 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
               `FORBIDDEN: ${toolName} accesses the turn initiator's private sandbox or personal collection and cannot execute after a cross-user steer. Queue a separate turn to run in your own isolated workspace.`
             );
           }
-          return await otelContext.with(toolContext, () => originalExecute(input, options));
+          const result = Promise.resolve(otelContext.with(toolContext, () => originalExecute(input, options)));
+          if (!cardWriteTools.has(toolName)) return await result;
+          pendingCardWrites.add(result);
+          try {
+            return await result;
+          } finally {
+            pendingCardWrites.delete(result);
+          }
         } catch (error) {
           const signal = (options as { abortSignal?: AbortSignal } | undefined)?.abortSignal;
           signal?.throwIfAborted();

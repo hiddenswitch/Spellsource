@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
+import { cardSpriteSlots } from "../../lib/assigned-card-art";
 import { runWithChildSpan } from "../telemetry/tracing";
 import {
   checkGraph,
@@ -104,8 +105,14 @@ export const inspectComfyInputSchema = z.object({
 });
 
 export const runComfyDescription =
-  "Run ComfyUI with preset + prompt or workflow + outputs. Card sprites receive badges and concepts receive private URLs. Supports Krea 2 LoRA training-step selection via loraStep / loraRun (query available steps with inspect_comfy). For distinctive 4–8 px VFX motifs prefer krea2-pixel-ref with particleSize and a small PNG guide in images.ref0. Hand-place 1–3 px accents and decay cels. Returns private particle cells, ink measurements and drafts. For a custom playable environment use krea2-battlefield with layoutPath. Activate spellsource-art first.";
+  "Run ComfyUI with preset + prompt or workflow + outputs. With a cardKey, one finished sprite applies directly to the draft. Check applied and notApplied. Use previewOnly for studies. Concepts receive private URLs. Supports Krea 2 LoRA training-step selection via loraStep / loraRun (query available steps with inspect_comfy). For distinctive 4–8 px VFX motifs prefer krea2-pixel-ref with particleSize and a small PNG guide in images.ref0. Hand-place 1–3 px accents and decay cels. Returns private particle cells, ink measurements and drafts. For a custom playable environment use krea2-battlefield with layoutPath. Activate spellsource-art first.";
+export const generatedArtTarget = {
+  artSlot: z.enum(cardSpriteSlots).optional().describe("Draft destination. Defaults to sprite. Use battlefieldCardSprite for the pedestal, battlefieldSprite for the creature."),
+  previewOnly: z.boolean().optional().describe("Keep the result unassigned for a study or choice."),
+};
+
 export const runComfyInputSchema = z.object({
+  ...generatedArtTarget,
   layoutPath: layoutPath.optional().describe("Only for krea2-battlefield. Give the exported layout.json beside colored_sketch.png. Write just the scene in prompt and omit images and dimensions."),
   preset: z.enum(workflowNames).optional().describe("Starter preset to run without supplying a full workflow graph (e.g. 'krea2-pixel', 'krea2-pixel-ref', 'ideogram-4.6', 'ideogram-4.6-edit', 'ideogram-4', 'flux3-pixel')."),
   prompt: z.string().trim().min(1).max(4000).optional().describe("Direct prompt text for preset mode: write per spellsource-art/references/caption-guide.md for sprites, or a bare minified JSON caption per spellsource-art/references/ideogram-4-prompting.md for ideogram-4.6 / ideogram-4.6-edit / ideogram-4."),
@@ -134,7 +141,7 @@ export const runComfyInputSchema = z.object({
   backgroundSource: z.enum(["border", "none"]).optional().describe("PixelArtFixSprite background removal in preset mode ('border' for transparent sprites, 'none' for full scenes)."),
   backgroundHex: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Flat background hex named in the prompt ('#ff00ff' fuchsia or '#aaff00' highlighter green)."),
   projection: z.enum(["orthogonal", "iso_2to1"]).optional().describe("PixelArtFixSprite projection in preset mode ('orthogonal' or 'iso_2to1' for 2:1 dimetric)."),
-  cardKey: z.string().trim().min(1).max(120).optional().describe("Optional project card key to associate with the generated variation badges."),
+  cardKey: z.string().trim().min(1).max(120).optional().describe("Apply a single finished sprite to this draft card immediately. Omit for standalone art. Multiple variations stay unassigned."),
   workflow: z.record(z.string().min(1).max(60), z.object({
     class_type: z.string().min(1).max(100),
     inputs: z.record(z.string(), z.unknown()).default({}),

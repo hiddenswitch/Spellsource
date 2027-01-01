@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canonicalJsonStringify } from "./core/types";
 import sharp from "sharp";
 import { compositeFrameToRgba, readAsepriteDocument } from "../../lib/aseprite-codec";
 import { artworkProposal, proposedEffect } from "../../lib/authoring-artwork-proposal";
@@ -95,17 +96,10 @@ function extractArtHash(named: string | undefined): string | undefined {
 }
 
 function normalizeArtFields(desc: AuthoringCardDesc | undefined): string {
-  const art = desc?.art;
-  if (!art) return "";
-  return JSON.stringify({
-    sprite: art.sprite ?? null,
-    cardSprite: art.cardSprite ?? null,
-    battlefieldSprite: art.battlefieldSprite ?? null,
-    battlefieldCardSprite: art.battlefieldCardSprite ?? null,
-    spriteShadow: art.spriteShadow ?? null,
-    cardLayoutJson: art.cardLayoutJson ?? null,
-    statusIcon: art.statusIcon ?? null,
-  });
+  // Particle hierarchies have their own category below. Every other visual
+  // field, including status drawings, programs and skins, belongs to artwork.
+  const {particleHierarchyJson: _, ...art} = desc?.art ?? {};
+  return canonicalJsonStringify(art);
 }
 
 function spriteThumbnail(named: string | undefined): string | undefined {
@@ -244,7 +238,7 @@ export async function computePendingChanges(params: {
             const currentHash =
               currentEntry?.artHash?.toLowerCase() ??
               extractArtHash(currentEntry?.cardDesc?.art?.sprite?.named);
-            if (sourceHash && currentHash === sourceHash) continue;
+            if (!sourceHash || currentHash === sourceHash) continue;
             if (isOlderThanHead && currentHash) continue;
             pendingArtByCard.set(a.cardKey, {
               source: a.source,

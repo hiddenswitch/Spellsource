@@ -16,7 +16,7 @@ import {
 import { AuthoringAgentController } from "./agent-controller";
 import { ChatQueue } from "./chat-queue";
 import { getAuthoringSharingService } from "./sharing-service";
-import { artworkConsentForTurn, reviewArtworkRequest } from "./artwork-consent";
+import { artworkConsentForTurn } from "./artwork-consent";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema } from "./workshop-artifact-tools";
 import { prepareChatAttachments } from "./chat-attachments";
 import { UserFilesError } from "./user-files";
@@ -205,19 +205,6 @@ export async function launchAuthoringChatTurn(
           const current = history.findIndex((m) => m.id === authoringMessageId(thread.id, lastUserMessage!.id));
           const prior = current > 0 ? history[current - 1] : undefined;
           return prior?.role === "assistant" && prior.status === "COMPLETE" ? prior : undefined;
-        },
-        async (input) => {
-          const { object, usage } = await reviewArtworkRequest(model, input);
-          await quotaManager.recordUsage(gqlClient, {
-            userSub,
-            projectId,
-            kind: "LLM_TURN",
-            modelOrQueue: choice.modelId,
-            promptTokens: usage.inputTokens ?? 0,
-            completionTokens: usage.outputTokens ?? 0,
-            cachedTokens: extractCacheReadTokens(usage),
-          });
-          return object;
         }
       );
     let authorizeArtwork = consentFor(lastUserMessage);

@@ -56,7 +56,7 @@ describe("Flexible card & battlefield minion graphics, computable Luau layout, a
 
     expect(entry.artHash).toBe(portraitHash);
     expect(entry.cardDesc.art?.sprite?.named).toBe(`/art/${portraitHash}.png`);
-    expect(entry.cardDesc.art?.battlefieldCardSprite?.named).toBe(`/art/${pedestalHash}.png`);
+    expect(entry.cardDesc.art).not.toHaveProperty("battlefieldCardSprite");
     expect(entry.cardDesc.art?.statusIcon).toBe(`/art/${statusHash}.png`);
 
     const layoutObj = JSON.parse(entry.cardDesc.art?.cardLayoutJson ?? "{}");

@@ -780,12 +780,16 @@ public final class AuthoringMatchManager {
 				descObj.put("id", cardKey);
 			}
 			var artHash = entryObj.getString("artHash");
-			var desc = Json.decodeValue(descObj.encode(), CardDesc.class);
+			var desc = AuthoringCardArt.decode(descObj);
 			if (artHash != null && !artHash.isBlank()) {
-				// Trigger S3 read-through into Environment memory cache if available and attach /art/<sha256>.png
-				Environment.getArtBytesByHash(artHash);
 				var existingArt = desc.getArt() != null ? desc.getArt().toBuilder() : Spellsource.Art.newBuilder();
-				existingArt.setSprite(Spellsource.Sprite.newBuilder().setNamed("/art/" + artHash.toLowerCase(Locale.ROOT) + ".png"));
+				var path = "/art/" + artHash.toLowerCase(Locale.ROOT);
+				// A hash can also identify a layered animation. Keep its format
+				// and preserve sprite metadata such as pivot and flip overrides.
+				if (!existingArt.getSprite().getNamed().equals(path + ".aseprite")) {
+					Environment.getArtBytesByHash(artHash);
+					existingArt.setSprite(existingArt.getSprite().toBuilder().setNamed(path + ".png"));
+				}
 				desc.setArt(existingArt.build());
 			}
 			result.put(desc.getId(), desc);
@@ -2021,7 +2025,7 @@ public final class AuthoringMatchManager {
 						var logic = context.getLogic();
 						Card card;
 						if (input.getCardDescJson() != null && !input.getCardDescJson().isBlank()) {
-							var desc = Json.decodeValue(input.getCardDescJson(), CardDesc.class);
+							var desc = AuthoringCardArt.decode(new JsonObject(input.getCardDescJson()));
 							if (desc.getId() == null || desc.getId().isBlank()) {
 								desc.setId(input.getCardId() != null && !input.getCardId().isBlank()
 										? input.getCardId()

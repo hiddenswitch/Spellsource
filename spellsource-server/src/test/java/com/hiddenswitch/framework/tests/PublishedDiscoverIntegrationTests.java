@@ -1,6 +1,7 @@
 package com.hiddenswitch.framework.tests;
 
 import com.hiddenswitch.framework.Environment;
+import com.hiddenswitch.framework.graphql.AuthoringBoardMinionInput;
 import com.hiddenswitch.framework.graphql.AuthoringMatchConnection;
 import com.hiddenswitch.framework.graphql.AuthoringMatchMode;
 import com.hiddenswitch.framework.graphql.AuthoringPlayerScenarioInput;
@@ -8,6 +9,7 @@ import com.hiddenswitch.framework.graphql.SaveAuthoringSnapshotInput;
 import com.hiddenswitch.framework.graphql.ScenarioInput;
 import com.hiddenswitch.framework.graphql.StartAuthoringMatchInput;
 import com.hiddenswitch.framework.impl.AuthoringMatchManager;
+import com.hiddenswitch.framework.impl.ModelConversions;
 import com.hiddenswitch.framework.tests.impl.FrameworkTestBase;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonArray;
@@ -53,6 +55,67 @@ class PublishedDiscoverIntegrationTests extends FrameworkTestBase {
 	@AfterEach
 	void closeTestMatches() {
 		AuthoringMatchManager.clearInMemoryStateForTesting();
+	}
+
+	@Test
+	void pinnedNestingBoxStartsFromSavedDraftAndAfterPublicationAndNewHead(Vertx vertx, VertxTestContext testContext) {
+		testVirtual(vertx, testContext, () -> {
+			var owner = Environment.getSpellsourceUserId();
+			var project = UUID.randomUUID();
+			var pinned = UUID.randomUUID();
+			var newer = UUID.randomUUID();
+			var box = "/art/" + "b".repeat(64) + ".png";
+			var layout = new JsonObject().put("baseCardSprite", box).encode();
+			var cards = new JsonObject();
+			for (var id : List.of("minion_farm_hen", "token_farm_egg", "minion_farm_goose", "minion_farm_goat", "minion_opponent")) {
+				var minion = new JsonObject().put("id", id).put("type", "MINION").put("name", id)
+						.put("baseManaCost", 1).put("baseAttack", 1).put("baseHp", 2)
+						.put("heroClass", "ANY").put("rarity", "COMMON").put("set", "CUSTOM").put("collectible", true);
+				if (id.equals("minion_farm_hen")) {
+					minion.put("art", new JsonObject().put("cardLayoutJson", layout)
+							.put("battlefieldCardSprite", new JsonObject().put("named", box)));
+				}
+				cards.put(id, new JsonObject().put("cardKey", id).put("cardDesc", minion));
+			}
+			query("insert into spellsource.authoring_projects(id, owner_sub, title, slug) values ($1,$2,'Nesting box',$3)",
+					project, owner, project.toString());
+			query("insert into spellsource.authoring_revisions(id, project_id, revision_number, author_sub, cards_map) values ($1,$2,29,$3,$4)",
+					pinned, project, owner, cards);
+			query("update spellsource.authoring_projects set head_revision_id=$2 where id=$1", project, pinned);
+			var player = AuthoringPlayerScenarioInput.builder().setHeroClass(HeroClass.RED)
+					.setHp(26).setMaxHp(30).setMana(4).setMaxMana(4)
+					.setDeckCardIds(List.of("minion_farm_goose", "minion_farm_goat", "minion_farm_hen", "minion_farm_goose"))
+					.setHandCardIds(List.of("minion_farm_hen", "minion_farm_goat"))
+					.setBoardMinions(List.of("minion_farm_hen", "token_farm_egg", "minion_farm_goose").stream()
+							.map(id -> AuthoringBoardMinionInput.builder().setCardId(id).build()).toList()).build();
+			var opponent = AuthoringPlayerScenarioInput.builder().setHeroClass(HeroClass.BLUE)
+					.setHp(27).setMaxHp(30).setMana(3).setMaxMana(3)
+					.setBoardMinions(List.of(AuthoringBoardMinionInput.builder().setCardId("minion_opponent").build())).build();
+			var input = StartAuthoringMatchInput.builder().setProjectId(project.toString()).setRevisionId(pinned.toString())
+					.setMode(AuthoringMatchMode.BOT).setScenario(ScenarioInput.builder()
+							.setPlayer0(player).setPlayer1(opponent).setSeed(170131L).build()).build();
+			// A Workshop Play button supplies a revision ID, with no draft override.
+			Runnable verify = () -> {
+				var match = await(AuthoringMatchManager.startAuthoringMatch(owner, input, null));
+				assertEquals(pinned.toString(), match.getActiveRevisionId());
+				var context = AuthoringMatchManager.inspectLiveContextForTesting(match.getSessionId());
+				assertEquals(3, context.getPlayer1().getMinions().size());
+				assertEquals(1, context.getPlayer2().getMinions().size());
+				var hen = context.getPlayer1().getMinions().get(0);
+				assertEquals("minion_farm_hen", hen.getSourceCard().getCardId());
+				assertEquals(layout, ModelConversions.toArt(hen.getSourceCard()).getCardLayoutJson());
+			};
+			verify.run();
+			await(Environment.transactionPool().withTransaction(conn ->
+					conn.preparedQuery("select set_config('user.id',$1,true)").execute(Tuple.of(owner))
+							.compose(ignored -> conn.preparedQuery("""
+									select spellsource.publish_authoring_revision($1,$2,array['minion_farm_hen'],$3)
+									""").execute(Tuple.of(project, pinned, UUID.randomUUID())))));
+			query("insert into spellsource.authoring_revisions(id,project_id,revision_number,author_sub,cards_map) values ($1,$2,30,$3,'{}')",
+					newer, project, owner);
+			query("update spellsource.authoring_projects set head_revision_id=$2 where id=$1", project, newer);
+			verify.run();
+		});
 	}
 
 	@Test
