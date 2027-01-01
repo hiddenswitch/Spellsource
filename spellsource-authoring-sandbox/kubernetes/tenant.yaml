@@ -100,7 +100,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: worker
-          image: harbor.appmana.com/appmana/spellsource-authoring-sandbox:fa3785c39-board@sha256:90375ee8e6e47313573f54bbbb4a3959b599db9847b742eed3c42b62c2c2540b
+          image: harbor.appmana.com/appmana/spellsource-authoring-sandbox:2d7426565-court@sha256:b5ecd234effe7da61daa233a7076a739d46000d7efc4e5cec55b84d6343659c1
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false

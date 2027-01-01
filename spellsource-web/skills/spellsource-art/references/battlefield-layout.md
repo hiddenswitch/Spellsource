@@ -29,6 +29,10 @@ For a new scene use `board.camera(width=2048, height=1152, span=20, tilt=28)` on
 - Use every name in `board.REGIONS`. Each side, `friendly_` and `enemy_`, has `hero`, `minion_lane`, `hero_power`, `weapon`, `graveyard`, `deck`, `hand` and `mana`. There is also one `end_turn`. Friendly means the local viewer.
 - Coordinates run 0–1 from the bottom left, Y up. Each region has a center `x,y`, full `width,height` and a multiplier `scale` on normal game size. Move the guides in Blender and inspect the projected bounds. Check the hand, both hero powers, deck counters and the end-turn target against nearby scenery.
 
+Plan around how the pieces move. The lane and hero anchors locate the bases. Leave room above them for tall silhouettes and floating damage. The friendly tray opens upward from the lower edge of its rectangle. On a wide court, give the champion a position beside the hand so raising the middle card keeps the hero visible. On a tall screen the same two elements can stack. Keep a clear path from each hand into the lane and leave the outer slots free of the end-turn and pile hit targets. Try a full row and a raised card before deciding the margins are generous enough.
+
+The deck guide centers the visible count token. Its animation needs clear space toward the hand. On portrait screens try moving the graves away from the outer fighters and widening the ranks first. On short screens check tall weapons against the opposite row. The starter reserves vertical space by stepping down a whole display pixel per source pixel when needed. Measure the result at the actual device pixel ratio.
+
 ### Inspect or refine the saved scene
 
 The headless CLI is `blender --background --factory-startup --disable-autoexec`. For several operations on one scene, use `board.mcp`. It starts its own loopback Blender, exposes the official tools over stdio, and closes after the batch. `board.mcp(scene)` lists tool names. Save intentional edits explicitly. Inspect scene data in headless mode and use the camera render for visual review.

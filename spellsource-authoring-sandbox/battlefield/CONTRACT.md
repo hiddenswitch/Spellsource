@@ -23,6 +23,14 @@ is a multiplier on normal gameplay size. Region order is fixed, viewer-relative.
 2. The same eight with `enemy_` instead of `friendly_`
 3. `end_turn`
 
+For actors, place the base on the horizontal gameplay plane at the projected
+anchor. Leave space above it for the visible sprite. The local hand keeps its
+bottom pivot and safe-area compensation. Its center X, lower edge and width
+set the resting tray, and the usual hand interaction raises it from there.
+Keep the opposing hand, decks and graves attached to their actual game objects
+so native hit tests and spell origins follow placement. On clear, release
+the custom anchors and restore the stock floor and controller behaviour.
+
 ## Native interface
 
 Call on board load, physical viewport or seat changes and either board count

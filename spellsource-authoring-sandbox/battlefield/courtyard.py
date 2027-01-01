@@ -68,16 +68,20 @@ for sign in (-1, 1):
 # Viewer-relative anchors live in Blender. Move or resize the hidden rectangles
 # on the slab, save the scene and render again to reproject all four corners.
 for side in ("friendly", "enemy"):
-    def anchor(role, x, y, w, h, scale=1):
-        marker(side+"_"+role, x, y if side == "friendly" else 1-y, w, h, scale)
-    anchor("hero", .5, .22, .11, .145)
-    anchor("minion_lane", .5, .401, .696, .155)
-    anchor("hero_power", .625, .205, .08, .096)
-    anchor("weapon", .375, .205, .08, .096)
-    anchor("graveyard", .91, .337, .074, .119)
-    anchor("deck", .91, .175, .074, .125)
-    anchor("hand", .5, .066, .624, .126)
-    anchor("mana", .753, .195, .112, .078)
+    # Offset each champion from its hand so even the middle card can rise.
+    # Mirror both axes. Keep the two ranks on the quiet stone, inside the quays.
+    def anchor(role, x, y, w, h):
+        if side == "enemy":
+            x, y = 1-x, 1-y
+        marker(side+"_"+role, x, y, w, h)
+    anchor("hero", .244, .150, .092, .15)
+    anchor("minion_lane", .5, .393, .704, .18)
+    anchor("hero_power", .364, .151, .088, .096)
+    anchor("weapon", .145, .151, .08, .096)
+    anchor("graveyard", .908, .342, .074, .119)
+    anchor("deck", .908, .222, .074, .116)
+    anchor("hand", .617, .127, .417, .25)
+    anchor("mana", .301, .201, .04, .062)
 marker("end_turn", .93, .5, .096, .088)
 path = folder / "courtyard.blend"
 bpy.context.preferences.filepaths.file_preview_type = "NONE"
