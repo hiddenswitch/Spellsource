@@ -13,6 +13,7 @@ Examples:
   spellsource-vfx inspect /workspace/artifacts/vfx/frost.json
   spellsource-vfx lint /workspace/artifacts/vfx/frost.json --max-ink pixel_cinder=5x5
   spellsource-vfx validate /workspace/artifacts/vfx/frost.json
+  spellsource-vfx validate --card-layout /workspace/artifacts/layout.json --proof /workspace/artifacts/icons.png
   spellsource-vfx hand /workspace/artifacts/card.json --out /workspace/artifacts/card.png
   spellsource-vfx status
 """
@@ -670,27 +671,41 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
-def prepare_luau(spec, args, status=None):
-    """Run the save API's preflight offline. Keep regenerated pixels in memory only."""
-    if status is None and spec.get("luauScript") is None:
-        return None
+def run_preflight(request):
+    """Use the save API's compiler in both the checkout and the offline sandbox."""
     env = os.environ.copy()
     if IN_CHECKOUT:
         runtime = str(checkout.parents[1] / "node_modules/.bin/tsx")
     else:
         runtime = "/usr/local/bin/node"
         env["SS_LUAU_CLI_PATH"] = str(KIT / "ss_luau_cli")
-    request = dict(spec=spec, status=status, spellCardId=args.spell_card_id, probeTargetCardId=args.probe_target_card_id)
     result = subprocess.run([runtime, KIT / "validate-luau.cjs"], env=env,
+                            cwd=checkout.parents[1] if IN_CHECKOUT else None,
                             input=json.dumps(request), capture_output=True, text=True)
     if not result.stdout:
         raise RuntimeError(result.stderr[:1200] or "Luau preflight unavailable")
     info = json.loads(result.stdout)
     if result.returncode or "error" in info:
         raise ValueError(info.get("error", "Luau preflight failed"))
+    return info
+
+
+def prepare_luau(spec, args, status=None):
+    if status is None and spec.get("luauScript") is None:
+        return None
+    info = run_preflight(dict(spec=spec, status=status, spellCardId=args.spell_card_id,
+                              probeTargetCardId=args.probe_target_card_id))
     if "sheets" in info:
         spec["inlineTextures"] = info["sheets"]
     return info["luauValidation"]
+
+
+def prepare_card_layout(layout):
+    if isinstance(layout, str):
+        layout = json.loads(layout)
+    if not isinstance(layout, dict) or "root" in layout or "cardDesc" in layout or "art" in layout:
+        raise ValueError("Pass the cardLayoutJson object itself, without its enclosing card or hierarchy.")
+    return run_preflight({"cardLayoutJson": json.dumps(layout)})
 
 
 def cmd_lint(args: argparse.Namespace) -> int:
@@ -763,7 +778,14 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
     report = {"ok": True, "valid": True}
     try:
-        if args.status:
+        if args.card_layout:
+            source = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
+            compiled = prepare_card_layout(source)
+            validation = compiled.get("luauValidation")
+            if args.proof:
+                write_cel_proof(json.loads(compiled["compiledJson"]), args.proof)
+                report["proof"] = str(args.proof)
+        elif args.status:
             if args.proof:
                 raise ValueError("A status companion has no inline sheets.")
             source = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
@@ -792,7 +814,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     status = args.preset == "rim-light"
     category = "BUFF_AURA" if status else "PROJECTILE"
     plan = args.preset + ".luau"
-    shutil.copyfile(REFERENCES / plan, directory / plan)
+    shutil.copyfile((KIT if args.preset == "badge-relay" else REFERENCES) / plan, directory / plan)
     extra = []
     if status:
         sheet = "status_enchanted_aura.aseprite"
@@ -800,9 +822,13 @@ def cmd_init(args: argparse.Namespace) -> int:
         extra = ["--sheet", sheet, "--fit-actor", "Dryad"]
     procedural = []
     if args.preset != "classic-arc":
-        cel = "glint-cels.luau" if status else "ember-cels.luau"
+        glint = status or args.preset == "badge-relay"
+        cel = "glint-cels.luau" if glint else "ember-cels.luau"
         shutil.copyfile(REFERENCES / cel, directory / cel)
-        procedural = ["--procedural", ("Glint:7x7x5=" if status else "Ember:9x9x4=") + cel]
+        procedural = ["--procedural", ("Glint:7x7x5=" if glint else "Ember:9x9x4=") + cel]
+        if args.preset == "badge-relay":
+            shutil.copyfile(KIT / "ward-cels.luau", directory / "ward-cels.luau")
+            procedural.extend(["--procedural", "Ward:13x13x4=ward-cels.luau"])
     settings = dict(cardKey=args.spell_card_id, effectCategory=category, target="Dryad" if status else "Dreadnaught",
                     build=extra, script=["--plan", plan, *procedural])
     (directory / "study.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
@@ -816,8 +842,11 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 def cmd_hand(args: argparse.Namespace) -> int:
     base_url = renderer_base_url()
-    ensure_daemon(base_url)
     payload = json.loads(Path(args.entity).read_text(encoding="utf-8"))
+    art = (payload.get("entity") or {}).get("art") or {}
+    if art.get("cardLayoutJson"):
+        art["cardLayoutJson"] = prepare_card_layout(art["cardLayoutJson"])["compiledJson"]
+    ensure_daemon(base_url)
     if args.width:
         payload["width"] = args.width
     if args.height:
@@ -861,7 +890,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init", help="Make a fresh editable Python, Luau and Aseprite study with an unscripted control.")
-    p_init.add_argument("preset", choices=["classic-arc", "ember-recall", "rim-light"])
+    p_init.add_argument("preset", choices=["classic-arc", "ember-recall", "rim-light", "badge-relay"])
     p_init.add_argument("--out-dir", type=Path, required=True)
     p_init.add_argument("--spell-card-id", default="spell_preview")
     p_init.set_defaults(func=cmd_init)
@@ -924,7 +953,9 @@ def main() -> int:
 
     p_val = sub.add_parser("validate", help="Check hierarchy, 50 PPU, Luau hooks, bindings, procedural cels and line coverage offline.")
     p_val.add_argument("spec", help="Path to ParticleHierarchySpec or CardDesc JSON, or '-'.")
-    p_val.add_argument("--status", action="store_true", help="Check raw v1 status companion Luau source instead.")
+    inputs = p_val.add_mutually_exclusive_group()
+    inputs.add_argument("--status", action="store_true", help="Check raw v1 status companion Luau source instead.")
+    inputs.add_argument("--card-layout", action="store_true", help="Check a cardLayoutJson object, including Luau layout and procedural icon programs.")
     p_val.add_argument("--proof", type=Path, help="Write a PNG of hand-painted and freshly compiled procedural cels.")
     for command in (p_val, p_lint):
         command.add_argument("--spell-card-id", default="spell_preview", help="Project card key passed to Luau.")

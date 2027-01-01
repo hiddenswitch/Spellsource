@@ -2,7 +2,7 @@
 
 Usage: python3 check_pixel_pitch.py http://localhost:8096 /tmp/hand-pixel-audit
 Requires Pillow. The CSV records actual framebuffer measurements. The contact sheets
-show illustrations growing above the rules and the separate spell effect mask.
+show the 10% rules matte on illustrations and on live spell portraits.
 """
 import base64
 import csv
@@ -30,7 +30,8 @@ system["main"].update(
 )
 for module in ("shape", "noise", "velocityOverLifetime", "sizeOverLifetime", "colorOverLifetime"):
     system[module]["enabled"] = False
-system["emission"]["rateOverTime"] = {"mode": "Constant", "constant": 1}
+# Exactly one opaque burst. Two overlapping particles at 10% would composite to 19%.
+system["emission"]["rateOverTime"] = {"mode": "Constant", "constant": 0}
 system["emission"]["bursts"] = [{"time": 0, "minCount": 1, "maxCount": 1, "cycleCount": 1, "probability": 1}]
 
 
@@ -55,16 +56,25 @@ def render(source, kind):
         return Image.open(io.BytesIO(response.read())).convert("RGBA")
 
 
-def validate(card, control, kind):
-    # Illustrations have a capped title allowance and overflow under the rules. Effect
-    # portraits keep the stricter mask above the rules. Both stay inside the frame.
-    bands = [(0, 744, 496, 760), (0, 0, 496, 16), (0, 0, 16, 760), (480, 0, 496, 760)]
+def validate(card, control, kind, size):
+    # The 124x190 hand face is captured at 4x. Both portraits can extend behind
+    # the rules. A live effect is confined to the inner Glass rect.
+    bands = [(0, 660, 496, 760), (0, 0, 496, 16), (0, 0, 16, 760), (480, 0, 496, 760)]
     if kind == "effect":
-        bands.extend([(0, 0, 496, 140), (0, 568, 496, 760)])
+        bands.extend([(0, 0, 496, 140), (0, 140, 48, 660), (448, 140, 496, 660)])
     for band in bands:
         delta = ImageChops.difference(card.crop(band), control.crop(band))
         if any(channel.getbbox() for channel in delta.split()):
             raise AssertionError(f"Artwork escaped the portrait into {band}")
+    # A solid source at 10% over the glass (alpha 210) adds 4.5 alpha levels.
+    # Verify the whole rules band and a clear point under the glyphs. A hard
+    # clip would also keep the lettering clean, but would fail the second check.
+    rules = (48, 568, 464, 660)
+    alpha = ImageChops.difference(card.crop(rules).getchannel("A"), control.crop(rules).getchannel("A"))
+    if alpha.getextrema()[1] > 6:
+        raise AssertionError("Portrait exceeds the 10% matte behind the rules")
+    if size >= 64 and not 4 <= alpha.getpixel((156 - rules[0], 620 - rules[1])) <= 5:
+        raise AssertionError("Expected visible 10% portrait ink below the text")
     channels = card.split()
     for color in swatches:
         parts = [channel.point(lambda v, want=want: 255 if v == want else 0) for channel, want in zip(channels, color)]
@@ -94,7 +104,7 @@ for kind in ("assigned", "effect"):
             source.putpixel((center + i % 2, probe_y + i // 2), color)
         card = render(source, kind)
         try:
-            pitch = validate(card, control, kind)
+            pitch = validate(card, control, kind, size)
         except AssertionError as error:
             card.save(output / f"failed-{kind}-{size}.png")
             raise AssertionError(f"{kind} {size}px: {error}") from error

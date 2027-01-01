@@ -52,6 +52,54 @@ Call `build_spell_vfx` with that input. It returns editable `luauScript` source 
 
 The same files are readable under `spellsource://skills/spellsource-art/references/`. The sandbox command `spellsource-vfx init` copies the selected sources into your working directory.
 
+## Animate a card or stat
+
+Use `spellsource-vfx init badge-relay --out-dir /workspace/artifacts/vfx/relay` for an editable **local study**. Run its `study.py` and pass the resulting hierarchy path and digest to `build_spell_vfx`. The three `luauPreset` names above are the direct API shortcuts.
+
+The cost buys a ward. A small glint peaks on `ctx.source.mana_badge` before a blue diamond flies to `ally.base_card`. One contact sets off three glints two cels apart on `ally.attack_badge`, `ally.health_badge` and `ally.icon_tray`. Each point follows its holder after layout. Keep only the beats that explain this card. For a heal, light Health alone. For mana delivered to the player's pool, use the [board's Lun point](battlefield-casts.md). The five actor sockets are available on both the source and each target.
+
+Put persistent icons and conditional pulses in `cardDesc.art.cardLayoutJson`. Keep one-shot motion in the spell plan. For a warded card, try this in `run_workspace_python` and inspect `mark.png` at 1× and 8×.
+
+```python
+from pathlib import Path
+from subprocess import run
+import json
+
+d = Path("/workspace/artifacts/vfx/ward")
+d.mkdir(parents=True, exist_ok=True)
+layout = {
+    "luauScript": {"source": """
+return function(ctx)
+    local dock = ctx.is_battlefield and "above_stats" or "middle_band"
+    return {
+        elements = {iconTray = {dock = dock}},
+        trayIcons = {{id = "ward", sprite = "TideMark", order = 1}}
+    }
+end"""},
+    "proceduralSprites": [{
+        "name": "TideMark", "width": 9, "height": 9, "frameCount": 1,
+        "source": """
+return function(frame)
+    for y = 0, 8 do
+        local half = math.min(y, 8 - y)
+        canvas.line("front", 4-half, y, 4+half, y, 42, 43, 98, 255)
+        if half >= 1 then
+            canvas.line("front", 5-half, y, 3+half, y, 74, 222, 232, 255)
+        end
+    end
+    canvas.line("front", 4, 3, 4, 5, 255, 255, 234, 255)
+end"""
+    }]
+}
+raw = json.dumps(layout)
+run(["spellsource-vfx", "validate", "--card-layout", "-", "--proof", d / "mark.png"],
+    input=raw, text=True, check=True)
+```
+
+Check each program's line coverage. Omit `--proof` for layouts without procedural sheets. Use the source string `raw` once as `entity.art.cardLayoutJson` in a hand render payload. Run `spellsource-vfx hand payload.json --out hand.png`. The CLI compiles in memory. Save the same source in `cardDesc.art.cardLayoutJson` through `upsert_cards`. Preserve unrelated art and layout fields on edits.
+
+Check the occupied portrait area and the numbers at game scale. Move the tray to the footer if it cuts across the illustration. The filmstrip uses stand-in actors. Verify the custom socket positions in [a Unity turn](battlefield-casts.md) with the actual card, two-digit values and the opposing viewpoint.
+
 ## Choose the owner of each movement
 
 * Paint expression, energy silhouettes, glints and breakup in Aseprite or Besprited. Use 12 FPS cels. The repeating millisecond durations are 83, 84, 83. Keep a stable pivot, one deliberate brightest cluster and a darker leading outline where the background is bright. Draw 3×3 and 5×5 chips at their final size. Check transparent corners and silhouettes at 1×.

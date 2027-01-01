@@ -10,6 +10,7 @@ One non-root, offline worker serves a designer's coding workspace. Keep the sign
 | Live sprite documents | `edit_aseprite_asset` | Besprited resolves filenames at the artifact root and maintains its own open document and journal. Save before switching documents. |
 | 3D venue and responsive layout | `run_workspace_python` with `runtime: "blender"` | [Blockout to Play](../spellsource-web/skills/spellsource-art/references/battlefield-layout.md) covers Blender, the Krea 2 s4 preset and Luau. [Layout v1](battlefield/CONTRACT.md) defines the Unity handoff. |
 | Spell and status effects | `spellsource-vfx`, then `build_spell_vfx` | The [agent playbook](../spellsource-web/skills/spellsource-art/references/luau-playbook.md) covers source edits, inspection, validation and attachment. |
+| Card layouts, badge effects and tray icons | `spellsource-vfx validate --card-layout`, then `hand` | [Badge Relay](../spellsource-web/skills/spellsource-art/references/luau-playbook.md#animate-a-card-or-stat) shows the five actor sockets. The offline compiler and `upsert_cards` share the same Luau checks. |
 
 ## File and process boundaries
 
@@ -27,4 +28,4 @@ For a Blender-only image refresh, build the module Dockerfile with `--build-arg 
 
 From the repository root, run `./gradlew :spellsource-authoring-sandbox:test :spellsource-authoring-sandbox:shadowJar` and `bash scripts/lint-release`. Build the worker with the module as its context and one current shadow jar in `build/libs/`. Run the Python suite with a built native CLI, web dependencies and `SPELLSOURCE_UNITY_RENDERER_BIN` configured. The web tests in `src/__tests__/authoring/workspace-python.test.ts` and `workspace-gradle.test.ts` exercise the bounded runners.
 
-Before changing the image pin, compare the old and new entrypoint, user, environment and non-VFX binaries. In a disposable worker, check a Java and Groovy match, an existing Besprited document, Python imports and normal command resolution, then run and rerun all three VFX studies. Check that the original document and unrelated files survive. Update the tenant example, hosted template and web runtime image together. Existing claims retain their worker until normal expiry.
+Before changing the image pin, compare the old and new entrypoint, user, environment and non-VFX binaries. In a disposable worker, check a Java and Groovy match, an existing Besprited document, Python imports and normal command resolution, then run and rerun all four VFX studies including `badge-relay`. Check that the original document and unrelated files survive. Update the tenant example, hosted template and web runtime image together. Existing claims retain their worker until normal expiry.

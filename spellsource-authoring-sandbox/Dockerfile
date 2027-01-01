@@ -1,8 +1,8 @@
 # Purpose-built warm JDK 25 + Groovy 4 + Python 3 + Besprited Document Server + Lua 5.4 + @hiddenswitch/besprited-mcp v0.7.0 + single-entrypoint headless Unity CLI sandbox image
 # Runs non-root (uid 1000) under zero-egress SandboxTemplate/spellsource-authoring-sandbox-workspace.
-ARG UNITY_RENDERER_IMAGE=ghcr.io/hiddenswitch/spellsource/hand-renderer:latest
+ARG UNITY_RENDERER_IMAGE=ghcr.io/hiddenswitch/spellsource/hand-renderer:414a14aa@sha256:bbe2baa394729783e09b7ca3a043810c48f26e6942a6763f24f6b6299bd6420a
 # Pin the save API's compiler, native VM and editable studies together. No web server runs in the sandbox.
-ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:44a2f48-1798673685@sha256:115ea89da8efdbcdd1fd733e5f6b8f8d0b6456246e5546f5d824f32a70504d23
+ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:5891b26-1798783110@sha256:37effc5c2c5989f74db5a4a7e6c5c75eb45d6bf5a59faa480d17867e51e888a3
 # Keep the regular Python, Besprited, VFX and Gradle environments independent.
 # Build with --build-arg WORKSPACE_BASE=<current sandbox digest> for a Blender-only refresh.
 ARG WORKSPACE_BASE=workspace
@@ -119,7 +119,7 @@ COPY besprited/sandbox-besprited-mcp.mjs /usr/local/bin/sandbox-besprited-mcp
 COPY besprited/sandbox-besprited-ws-tunnel.py /usr/local/bin/sandbox-besprited-ws-tunnel
 COPY --from=luau_tools /kit/ /opt/spellsource-vfx/
 COPY --from=luau_tools /usr/local/bin/ss_luau_cli /opt/spellsource-vfx/
-COPY vfx/study.py vfx/pulse-client.conf /opt/spellsource-vfx/
+COPY vfx/study.py vfx/pulse-client.conf vfx/badge-relay.luau vfx/ward-cels.luau /opt/spellsource-vfx/
 COPY vfx/spellsource-vfx /opt/spellsource-vfx/bin/spellsource-vfx
 # Bind only the VFX executable to the art interpreter. Keep the direct renderer
 # entrypoint for existing callers and leave the daemon's PATH and environment intact.

@@ -397,7 +397,7 @@ compiler = pytest.mark.skipif(
 
 
 @compiler
-@pytest.mark.parametrize("name", ["classic-arc", "ember-recall", "rim-light"])
+@pytest.mark.parametrize("name", ["classic-arc", "ember-recall", "rim-light", "badge-relay"])
 def test_offline_study_round_trip_and_preview_handoff(tmp_path, name):
     import hashlib
 
@@ -420,6 +420,62 @@ def test_offline_study_round_trip_and_preview_handoff(tmp_path, name):
     assert Image.open(dest / "cels.png").width > 512
     assert json.loads((dest / "lint.json").read_text())["ok"]
     assert all(p["coverage"]["covered"] for p in json.loads((dest / "coverage.json").read_text())["programs"])
+
+
+@compiler
+def test_layout_uses_save_compiler_and_keeps_source_editable(tmp_path):
+    layout = tmp_path / "layout.json"
+    proof = tmp_path / "proof.png"
+    raw = json.dumps({
+        "luauScript": {"source": """return function(ctx)
+            local dock = ctx.is_battlefield and "above_stats" or "middle_band"
+            return {elements = {iconTray = {dock = dock}}, trayIcons = {{id="ward",sprite="spark"}}}
+        end"""},
+        "proceduralSprites": [{"name": "spark", "width": 7, "height": 7, "frameCount": 5,
+                               "source": (REFERENCES / "glint-cels.luau").read_text()}],
+    })
+    layout.write_text(raw)
+    args = [sys.executable, CLI, "validate", "--card-layout", layout, "--proof", proof]
+    report = subprocess.run(args, text=True, capture_output=True, check=True)
+    validation = json.loads(report.stdout)["luauValidation"]
+    assert validation["hooks"] == ["plan_card_layout"]
+    assert [p["name"] for p in validation["programs"]] == ["CardLayout", "spark"]
+    assert Image.open(proof).width == 1056
+    assert layout.read_text() == raw and "bytecodeB64" not in report.stdout
+    wrong_input = subprocess.run([sys.executable, CLI, "validate", "--card-layout", "-"],
+                                 input='{"art": {}}', text=True, capture_output=True)
+    assert wrong_input.returncode == 1 and "itself" in json.loads(wrong_input.stdout)["error"]
+    layout.write_text(json.dumps({"luauScript": "return function(ctx) error('bad dock') end"}))
+    failed = subprocess.run(args[:-2], text=True, capture_output=True)
+    assert failed.returncode == 1 and "bad dock" in json.loads(failed.stdout)["error"]
+
+
+@native
+@compiler
+def test_hand_renders_source_layout_and_keeps_the_original_card(tmp_path):
+    # A unique colour on a custom tray icon distinguishes the actual Luau result
+    # from a fallback stock hand face rendered successfully with no layout.
+    ink = (116, 233, 143, 255)
+    layout = {
+        "luauScript": {"source": """return function(ctx)
+            return {trayIcons = {{id="ward", sprite="TideMark", order=1}}}
+        end"""},
+        "proceduralSprites": [{"name": "TideMark", "width": 9, "height": 9, "frameCount": 1,
+                               "source": """return function(i)
+                                   canvas.line("front", 4, 2, 4, 6, 116, 233, 143, 255)
+                               end"""}],
+    }
+    payload = tmp_path / "request.json"
+    out = tmp_path / "hand.png"
+    request = json.dumps({"entity": {"id": 19, "cardId": "minion_ward_keeper", "name": "Ward Keeper",
+                                     "cardType": "MINION", "entityType": "CARD", "manaCost": 4,
+                                     "attack": 3, "hp": 6, "art": {"cardLayoutJson": json.dumps(layout)}}})
+    payload.write_text(request)
+    subprocess.run([sys.executable, CLI, "hand", payload, "--out", out], check=True)
+    assert payload.read_text() == request
+    with Image.open(out) as card:
+        # Five 50-PPU texels, each 8x8 pixels at the 4x hand render scale.
+        assert (5 * 8 * 8, ink) in card.convert("RGBA").getcolors(65536)
 
 
 @compiler

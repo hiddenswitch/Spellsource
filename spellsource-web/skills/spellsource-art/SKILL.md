@@ -66,6 +66,7 @@ For unpublished project cards, assign the finished art and attach reviewed VFX b
 - **Assignment.** Use the actual variation badge, saved Besprited art hash or workspace PNG path. For example, call `upsert_cards({summary: "Assign the lookout sprite", cards: [{cardKey: "minion_alley_lookout", assignBadgeOrArtHash: "A2"}]})`. Include the full `cardDesc` when creating a card in the same call. For an art-only edit, omit `cardDesc` to preserve the rules. Check the returned card frame. Keep raw concepts and particle cells out of sprite slots.
 
 ## Card art slots and layout overrides (`cardDesc.art`)
+- For [custom tray icons, computed layouts and spells that touch a stat](references/luau-playbook.md#animate-a-card-or-stat), test the source with `spellsource-vfx validate --card-layout`. Review the hand card and check the actual holders in a Unity turn.
 - `art.sprite` (default), `art.cardSprite` (`artSlot: "cardSprite"`), `art.battlefieldSprite` (`artSlot: "battlefieldSprite"`), `art.battlefieldCardSprite` (`artSlot: "battlefieldCardSprite"`, custom `42×25` @ `50 PPU` dimetric card beneath a battlefield minion), and `art.statusIcon` (`artSlot: "statusIcon"`, custom `50 PPU` status tray icon on enchanted minions).
 - Flip overrides: `{ named, pivot, flipX, flipY, overrideFlip: true }` (or `flipOverride` in `upsert_cards`).
 - `art.cardLayoutJson`:
