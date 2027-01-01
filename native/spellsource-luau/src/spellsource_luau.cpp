@@ -77,6 +77,7 @@ struct RunContext {
     const SsPlanInput* plan = nullptr;
     const SsPlanActor* targets = nullptr;
     const SsPlanAnchors* anchors = nullptr;
+    const SsPlanCardAnchors* card_anchors = nullptr;
     SsPlanTrack* tracks = nullptr;
     uint32_t hooks = 0;
     bool overflow = false;
@@ -1112,8 +1113,8 @@ static int l_canvas_remap_palette(lua_State* L) {
 static int32_t parse_slot_arg(lua_State* L, int idx) {
     if (lua_isnumber(L, idx)) {
         int s = luaL_checkinteger(L, idx);
-        if (s < SS_LUAU_SLOT_SOURCE || s > SS_LUAU_SLOT_MISSILE) {
-            luaL_argerror(L, idx, "slot index out of range (0..3)");
+        if (s < SS_LUAU_SLOT_SOURCE || s > SS_LUAU_SLOT_TARGET_ICON_TRAY) {
+            luaL_argerror(L, idx, "slot index out of range (0..11)");
         }
         return s;
     }
@@ -1122,7 +1123,15 @@ static int32_t parse_slot_arg(lua_State* L, int idx) {
     if (ascii_ieq(name, "target") || ascii_ieq(name, "victim")) return SS_LUAU_SLOT_TARGET;
     if (ascii_ieq(name, "board") || ascii_ieq(name, "stage") || ascii_ieq(name, "camera")) return SS_LUAU_SLOT_BOARD;
     if (ascii_ieq(name, "missile") || ascii_ieq(name, "bolt") || ascii_ieq(name, "projectile")) return SS_LUAU_SLOT_MISSILE;
-    luaL_argerror(L, idx, "slot must be 'source', 'target', 'board', or 'missile'");
+    if (ascii_ieq(name, "source_base_card") || ascii_ieq(name, "caster_base_card")) return SS_LUAU_SLOT_SOURCE_BASE_CARD;
+    if (ascii_ieq(name, "target_base_card") || ascii_ieq(name, "base_card") || ascii_ieq(name, "pedestal")) return SS_LUAU_SLOT_TARGET_BASE_CARD;
+    if (ascii_ieq(name, "source_attack") || ascii_ieq(name, "source_attack_badge") || ascii_ieq(name, "source_attack_icon")) return SS_LUAU_SLOT_SOURCE_ATTACK;
+    if (ascii_ieq(name, "target_attack") || ascii_ieq(name, "attack_badge") || ascii_ieq(name, "attack_icon")) return SS_LUAU_SLOT_TARGET_ATTACK;
+    if (ascii_ieq(name, "source_health") || ascii_ieq(name, "source_health_badge") || ascii_ieq(name, "source_health_icon")) return SS_LUAU_SLOT_SOURCE_HEALTH;
+    if (ascii_ieq(name, "target_health") || ascii_ieq(name, "health_badge") || ascii_ieq(name, "health_icon")) return SS_LUAU_SLOT_TARGET_HEALTH;
+    if (ascii_ieq(name, "source_icon_tray") || ascii_ieq(name, "source_status_icons")) return SS_LUAU_SLOT_SOURCE_ICON_TRAY;
+    if (ascii_ieq(name, "target_icon_tray") || ascii_ieq(name, "icon_tray") || ascii_ieq(name, "status_icons")) return SS_LUAU_SLOT_TARGET_ICON_TRAY;
+    luaL_argerror(L, idx, "slot must be 'source', 'target', 'board', 'missile', or a '[source_|target_]{base_card|attack|health|icon_tray}' socket");
     return SS_LUAU_SLOT_TARGET;
 }
 
@@ -2277,6 +2286,53 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_anchored_plan(
     ctx.plan=nullptr;
     ctx.targets=nullptr;
     ctx.anchors=nullptr;
+    ctx.card_anchors=nullptr;
+    ctx.tracks=nullptr;
+    return result;
+}
+
+extern "C" SS_LUAU_API int32_t ss_luau_run_card_anchored_plan(
+    SsLuauVm* vm,const uint8_t* code,size_t len,const SsPlanInput* input,
+    const SsPlanActor* targets,const SsPlanCardAnchors* card_anchors,uint32_t anchor_count,
+    SsPlanTrack* tracks,uint32_t capacity,uint32_t* count,uint32_t* hooks,uint32_t budget,
+    char* err,size_t err_cap) {
+    write_err(err,err_cap,"");
+    if (count) *count=0;
+    if (hooks) *hooks=0;
+    if (!vm || !vm->L || !code || !len || !input || !tracks || !count || !hooks ||
+        !capacity || capacity>128 || input->target_count<0 || input->target_count>32 ||
+        (card_anchors ? anchor_count!=static_cast<uint32_t>(input->target_count+1) : anchor_count!=0) ||
+        (input->target_count && !targets) || input->hook<0 || input->hook>=4) {
+        write_err(err,err_cap,"Invalid plan input");
+        return SS_LUAU_ERR_INVALID_ARG;
+    }
+    vm->ctx=RunContext{};
+    auto& ctx=vm->ctx;
+    ctx.plan=input;
+    ctx.targets=targets;
+    ctx.card_anchors=card_anchors;
+    ctx.tracks=tracks;
+    ctx.seed=input->seed;
+    ctx.rng.seed(input->seed ^ (input->hook * 0x517CC1B727220A95ULL));
+    ctx.max_cmds=capacity;
+    ctx.max_vm_insns=budget;
+    ProtectedRunArgs args{};
+    args.vm=vm;
+    args.bytecode=code;
+    args.bytecode_len=len;
+    int result=dispatch_protected_call(vm,l_run_vfx_event_protected,"run_vfx_card_plan",&args,err,err_cap);
+    if (ctx.overflow) {
+        write_err(err,err_cap,"Plan track budget exceeded");
+        result=SS_LUAU_ERR_RUNTIME;
+    }
+    if (result==SS_LUAU_OK) {
+        *count=ctx.cmd_count;
+        *hooks=ctx.hooks;
+    } else std::memset(tracks,0,capacity*sizeof(SsPlanTrack));
+    ctx.plan=nullptr;
+    ctx.targets=nullptr;
+    ctx.anchors=nullptr;
+    ctx.card_anchors=nullptr;
     ctx.tracks=nullptr;
     return result;
 }
@@ -2378,3 +2434,4 @@ int preview_inputs(SsLuauVm* vm, const uint8_t* code, size_t length,
 #endif
 
 #include "board_layout.inl"
+#include "card_layout.inl"

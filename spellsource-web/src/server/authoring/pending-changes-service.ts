@@ -101,6 +101,7 @@ function normalizeArtFields(desc: AuthoringCardDesc | undefined): string {
     sprite: art.sprite ?? null,
     cardSprite: art.cardSprite ?? null,
     battlefieldSprite: art.battlefieldSprite ?? null,
+    battlefieldCardSprite: art.battlefieldCardSprite ?? null,
     spriteShadow: art.spriteShadow ?? null,
     cardLayoutJson: art.cardLayoutJson ?? null,
     statusIcon: art.statusIcon ?? null,

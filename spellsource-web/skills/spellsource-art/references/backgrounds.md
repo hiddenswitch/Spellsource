@@ -58,7 +58,7 @@ A Spellsource battleground is strictly divided into two zones so characters, sta
 
 For a requested board skin, store a JSON string in `art.skinOverridesJson` on a `MISC_CONTENT`, `FORMAT` or game-rules setup card with `upsert_cards`. Preserve unrelated slots. Verify the override in a WebGL match and check that the original art returns on exit.
 
-Use `slots` for `board.background`, `board.tile`, `board.podium`, `mana.available`, `mana.used`, `mana.locked`, `card.frame`, `card.banner`, `icon.attack`, `icon.health`, `icon.armor`, `icon.end_turn`, `icon.deck`, `icon.gold` and `status.<name>`. Values can be sprite paths or objects with `sprite`, `color`, `imageType`, `pixelsPerUnitMultiplier` and `active`. Use `sprites` for built-in sprite names or `paths` for objects such as `Background/Layer 1`. The following object shows two slots before serialization.
+Use `slots` for `board.background`, `board.tile`, `board.podium`, `board.minion_card` (`42 × 25` px @ `50 PPU` dimetric pedestal card underneath battlefield minions), `mana.available`, `mana.used`, `mana.locked`, `card.frame`, `card.banner`, `icon.attack`, `icon.health`, `icon.armor`, `icon.end_turn`, `icon.deck`, `icon.gold` and `status.<name>`. Values can be sprite paths or objects with `sprite`, `color`, `imageType`, `pixelsPerUnitMultiplier` and `active`. Use `sprites` for built-in sprite names or `paths` for objects such as `Background/Layer 1`. The following object shows two slots before serialization.
 
 ```json
 {

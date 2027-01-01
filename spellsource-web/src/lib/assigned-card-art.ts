@@ -5,7 +5,31 @@ export function contentAddressedArtHash(value?: string | null): string | undefin
   return match ? (match[1] ?? match[2]).toLowerCase() : undefined;
 }
 
-export type CardSpriteSlot = "sprite" | "cardSprite" | "battlefieldSprite";
+export type CardSpriteSlot =
+  | "sprite"
+  | "cardSprite"
+  | "battlefieldSprite"
+  | "battlefieldCardSprite"
+  | "statusIcon";
+
+function mergeBaseCardSpriteIntoLayoutJson(
+  existingJson: string | undefined,
+  spriteNamed: string
+): string {
+  let parsed: Record<string, unknown> = {};
+  if (existingJson && existingJson.trim()) {
+    try {
+      const candidate = JSON.parse(existingJson);
+      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+        parsed = { ...(candidate as Record<string, unknown>) };
+      }
+    } catch {
+      // Keep clean object fallback if prior JSON was malformed
+    }
+  }
+  parsed.baseCardSprite = spriteNamed;
+  return JSON.stringify(parsed);
+}
 
 export function assignCardArt(
   entry: AuthoringCardEntry,
@@ -16,17 +40,41 @@ export function assignCardArt(
   const hash = contentAddressedArtHash(reference);
   if (!hash) throw new Error(`Unknown art reference: ${reference}`);
   const art = entry.cardDesc.art;
+  const artPath = `/art/${hash}.png`;
+  if (slot === "statusIcon") {
+    return {
+      ...entry,
+      cardDesc: {
+        ...entry.cardDesc,
+        art: {
+          ...art,
+          statusIcon: artPath,
+        },
+      },
+    };
+  }
   const previous = contentAddressedArtHash(art?.[slot]?.named) ?? entry.artHash;
   const nextSprite = {
     ...art?.[slot],
-    named: `/art/${hash}.png`,
+    named: artPath,
     ...(flip ? flip : {}),
   };
+  const nextLayoutJson =
+    slot === "battlefieldCardSprite"
+      ? mergeBaseCardSpriteIntoLayoutJson(art?.cardLayoutJson, artPath)
+      : art?.cardLayoutJson;
   return {
     ...entry,
     ...(slot === "sprite" ? { artHash: hash } : {}),
     ...(slot === "sprite" && hash !== previous ? { asepriteBase64: null, asepriteUri: null } : {}),
-    cardDesc: { ...entry.cardDesc, art: { ...art, [slot]: nextSprite } },
+    cardDesc: {
+      ...entry.cardDesc,
+      art: {
+        ...art,
+        [slot]: nextSprite,
+        ...(nextLayoutJson !== undefined ? { cardLayoutJson: nextLayoutJson } : {}),
+      },
+    },
   };
 }
 

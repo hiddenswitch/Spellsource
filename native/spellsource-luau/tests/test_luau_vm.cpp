@@ -414,6 +414,39 @@ end}
     CHECK(buf[3].kind==SS_CONCEAL && buf[4].y==67,"conceal and handoff");
     CHECK(buf[5].y==55,"opposing hero receives the second reward");
     CHECK(run(8)==0 && count==6 && buf[0].x==0,"legacy caller does not retain anchor pointers");
+    ss_luau_free_buffer(bc);
+
+    // Verify new card/badge plan sockets: base_card, attack_badge, health_badge, icon_tray, mana_badge
+    const char* badge_plan=R"(
+return {plan_launch=function(ctx,p)
+    local t=ctx.targets[1]
+    local f=p:flight("Bolt",ctx.source.mana_badge,ctx.source.attack_badge,t.health_badge,t.attack_badge,0,6)
+    p:contact(t,f)
+    p:clip("TraySpark",t.icon_tray,f.arrival)
+    p:clip("PedestalGlow",t.base_card,f.arrival+1)
+end}
+)";
+    CHECK(ss_luau_compile(badge_plan,std::strlen(badge_plan),&bc,&len,err,sizeof(err))==0,"compile badge plan");
+    in.hook=1;
+    in.target_count=1;
+    SsPlanCardAnchors cmarks[2]{};
+    cmarks[0].mana_badge_x=-18;
+    cmarks[0].mana_badge_y=28;
+    cmarks[0].attack_badge_x=-14;
+    cmarks[0].attack_badge_y=-22;
+    cmarks[1].attack_badge_x=-11;
+    cmarks[1].attack_badge_y=-19;
+    cmarks[1].health_badge_x=13;
+    cmarks[1].health_badge_y=-20;
+    cmarks[1].icon_tray_x=2;
+    cmarks[1].icon_tray_y=-31;
+    cmarks[1].base_card_x=-1;
+    cmarks[1].base_card_y=-12;
+    CHECK(ss_luau_run_card_anchored_plan(vm,bc,len,&in,actors,cmarks,2,buf,8,&count,&mask,50000,err,sizeof(err))==0,"card anchored plan");
+    CHECK(count==4 && buf[0].x==-18 && buf[0].y==28,"source mana_badge origin");
+    CHECK(buf[0].end_x==139 && buf[0].end_y==-19,"target attack_badge endpoint (150 + -11, 0 + -19)");
+    CHECK(buf[2].x==152 && buf[2].y==-31,"target icon_tray clip");
+    CHECK(buf[3].x==149 && buf[3].y==-12,"target base_card clip");
     ss_luau_vm_destroy(vm);
     ss_luau_free_buffer(bc);
     return 0;
@@ -473,9 +506,102 @@ static int test_board_layout() {
     return 0;
 }
 
+static int test_card_layout_and_badge_slots() {
+    SsLuauVm* vm = ss_luau_vm_create(0);
+    CHECK(vm != nullptr, "vm create for card layout");
+    char err[512]{};
+    uint8_t* bc = nullptr;
+    size_t len = 0;
+
+    const char* layout_src = R"(
+return function(ctx)
+    local tray_dock = ctx.icon_count >= 3 and "middle_band" or "footer"
+    local dy = ctx.snap_px(ctx.is_buffed_attack and 4.2 or 0)
+    return {
+        preset = ctx.is_hand and "middle_tray" or "default",
+        elements = {
+            iconTray = { dock = tray_dock, offsetPx = { 0, dy } },
+            attackIcon = { sprite = ctx.is_buffed_attack and "custom_fiery_sword" or "stat_sword_w1" },
+            baseCard = { visible = not ctx.is_opposing, color = "#FFD84DFF" }
+        },
+        trayIcons = {
+            { id = "ember_brand", sprite = "icon_ember_brand", order = 1 }
+        }
+    }
+end
+)";
+    CHECK(ss_luau_compile(layout_src, std::strlen(layout_src), &bc, &len, err, sizeof(err)) == SS_LUAU_OK, "compile card layout");
+
+    SsCardLayoutInput in{};
+    in.surface = 0;
+    in.card_width = 124;
+    in.card_height = 190;
+    in.attack = 6;
+    in.base_attack = 4;
+    in.hp = 5;
+    in.base_hp = 5;
+    in.max_hp = 5;
+    in.active_icon_count = 4;
+    in.seed = 2166;
+    std::snprintf(in.card_id, sizeof(in.card_id), "minion_ember_guard");
+    std::snprintf(in.card_type, sizeof(in.card_type), "MINION");
+    std::snprintf(in.rarity, sizeof(in.rarity), "EPIC");
+
+    char out_json[4096]{};
+    size_t out_len = 0;
+    CHECK(ss_luau_run_card_layout(vm, bc, len, &in, out_json, sizeof(out_json), &out_len, 50000u, err, sizeof(err)) == SS_LUAU_OK, "run card layout");
+    CHECK(out_len > 20 && std::strstr(out_json, "\"middle_band\"") != nullptr, "computed middle_band dock");
+    CHECK(std::strstr(out_json, "\"custom_fiery_sword\"") != nullptr, "computed attackIcon sprite");
+    CHECK(std::strstr(out_json, "\"ember_brand\"") != nullptr, "computed custom trayIcons");
+    ss_luau_free_buffer(bc);
+
+    // Also test ABI v2 fx.* badge/card target slots
+    const char* fx_src = R"(
+return {
+    impact = function(evt, fx)
+        fx.punch_scale("target_attack", 0.35, 0.35, 0.25)
+        fx.flash_color("target_health", "#88FF98", 0.30)
+        fx.play_clip("target_icon_tray", "tray_glint", 12)
+        fx.flash_color("target_base_card", "#FFD84D", 0.25)
+    end
+}
+)";
+    CHECK(ss_luau_compile(fx_src, std::strlen(fx_src), &bc, &len, err, sizeof(err)) == SS_LUAU_OK, "compile badge fx");
+    SsLuauEventContext evt{};
+    evt.phase = SS_LUAU_PHASE_IMPACT;
+    evt.target_count = 1;
+    SsLuauVfxCmd cmds[16]{};
+    uint32_t cmd_count = 0;
+    CHECK(ss_luau_run_vfx_event(vm, bc, len, &evt, cmds, 16, &cmd_count, 50000u, err, sizeof(err)) == SS_LUAU_OK, "run badge fx");
+    CHECK(cmd_count == 4, "4 badge fx commands");
+    CHECK(cmds[0].target_slot == SS_LUAU_SLOT_TARGET_ATTACK, "target_attack slot");
+    CHECK(cmds[1].target_slot == SS_LUAU_SLOT_TARGET_HEALTH, "target_health slot");
+    CHECK(cmds[2].target_slot == SS_LUAU_SLOT_TARGET_ICON_TRAY, "target_icon_tray slot");
+    CHECK(cmds[3].target_slot == SS_LUAU_SLOT_TARGET_BASE_CARD, "target_base_card slot");
+    ss_luau_free_buffer(bc);
+
+    // Test board_layout v1 (91-in / 205-out) default resolver
+    float bin[SS_BOARD_INPUT_FLOATS]{};
+    float bout[SS_BOARD_OUTPUT_FLOATS]{};
+    bin[0] = 1920; bin[1] = 1080; bin[2] = 1920; bin[3] = 1088; bin[4] = 3; bin[5] = 2;
+    for (int i = 0; i < 17; ++i) {
+        bin[6 + i*5 + 0] = 0.5f;
+        bin[6 + i*5 + 1] = 0.5f;
+        bin[6 + i*5 + 2] = 0.4f;
+        bin[6 + i*5 + 3] = 0.15f;
+        bin[6 + i*5 + 4] = 1.0f;
+    }
+    CHECK(ss_luau_run_board_layout(vm, nullptr, 0, bin, SS_BOARD_INPUT_FLOATS, bout, SS_BOARD_OUTPUT_FLOATS, err, sizeof(err)) == SS_LUAU_OK, "run board layout default");
+    CHECK(bout[17*5 + 4] == 1.0f && bout[(17+3)*5 + 4] == 0.0f, "3 friendly slots populated");
+
+    ss_luau_vm_destroy(vm);
+    return 0;
+}
+
 int main() {
     if (test_board_layout() != 0) return 1;
     if (test_plan()!=0) return 1;
+    if (test_card_layout_and_badge_slots()!=0) return 1;
     if (test_status_web_and_protection() != 0) return 1;
     if (test_procedural_sprite_strip() != 0) return 1;
     if (test_vfx_event_choreography() != 0) return 1;

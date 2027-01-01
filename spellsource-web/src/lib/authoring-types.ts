@@ -105,6 +105,7 @@ export interface AuthoringCardDesc {
     sprite?: AuthoringCardSprite;
     cardSprite?: AuthoringCardSprite;
     battlefieldSprite?: AuthoringCardSprite;
+    battlefieldCardSprite?: AuthoringCardSprite;
     spriteShadow?: AuthoringCardSprite;
     cardLayoutJson?: string;
     statusIcon?: string;

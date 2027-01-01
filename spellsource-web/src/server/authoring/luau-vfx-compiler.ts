@@ -270,6 +270,48 @@ function checkPlanBindings(
   }
 }
 
+async function compileProceduralSpriteSheet(
+  binPath: string,
+  sp: z.infer<typeof luauProceduralSpriteInputSchema>,
+  errorPrefix: string
+): Promise<{
+  compiledSprite: CompiledLuauProceduralSprite;
+  sheet: GeneratedInlineSheet;
+  coverage: LuauLineCoverage | null;
+}> {
+  const res = await runLuauCli(
+    binPath,
+    ["render-sprite", "-", String(sp.width), String(sp.height), String(sp.frameCount), String(sp.seed)],
+    sp.source
+  );
+  if (!res.ok || !res.bytecodeB64 || !res.rgbaB64) {
+    throw new Error(`${errorPrefix} '${sp.name}' failed validation: ${res.error ?? "runtime error"}`);
+  }
+  const rgbaBuf = Buffer.from(res.rgbaB64, "base64");
+  const base64Png = await packSpriteCelsToHorizontalStripPngB64(rgbaBuf, sp.width, sp.height, sp.frameCount);
+  return {
+    compiledSprite: {
+      name: sp.name,
+      width: sp.width,
+      height: sp.height,
+      frameCount: sp.frameCount,
+      seed: sp.seed,
+      source: sp.source,
+      bytecodeB64: res.bytecodeB64,
+    },
+    sheet: {
+      name: sp.name,
+      textureId: sp.name,
+      base64Png,
+      gridCols: sp.frameCount,
+      gridRows: 1,
+      pixelsPerUnit: 50,
+      framesPerSecond: 12,
+    },
+    coverage: res.coverage ?? null,
+  };
+}
+
 export async function compileLuauVfxScript(
   rawScript: LuauVfxScriptInput,
   hierarchy?: ParticleHierarchySpec,
@@ -327,45 +369,14 @@ export async function compileLuauVfxScript(
       const compiledSprites: CompiledLuauProceduralSprite[] = [];
 
       for (const sp of parsed.proceduralSprites ?? []) {
-        const res = await runLuauCli(
+        const { compiledSprite, sheet, coverage } = await compileProceduralSpriteSheet(
           binPath,
-          ["render-sprite", "-", String(sp.width), String(sp.height), String(sp.frameCount), String(sp.seed)],
-          sp.source
+          sp,
+          "Luau procedural sprite"
         );
-        if (!res.ok || !res.bytecodeB64 || !res.rgbaB64) {
-          throw new Error(
-            `Luau procedural sprite '${sp.name}' failed validation: ${res.error ?? "runtime error"}`
-          );
-        }
-
-        validation.programs.push({ name: sp.name, coverage: res.coverage ?? null });
-        const rgbaBuf = Buffer.from(res.rgbaB64, "base64");
-        const base64Png = await packSpriteCelsToHorizontalStripPngB64(
-          rgbaBuf,
-          sp.width,
-          sp.height,
-          sp.frameCount
-        );
-
-        compiledSprites.push({
-          name: sp.name,
-          width: sp.width,
-          height: sp.height,
-          frameCount: sp.frameCount,
-          seed: sp.seed,
-          source: sp.source,
-          bytecodeB64: res.bytecodeB64,
-        });
-
-        generatedInlineTextures.push({
-          name: sp.name,
-          textureId: sp.name,
-          base64Png,
-          gridCols: sp.frameCount,
-          gridRows: 1,
-          pixelsPerUnit: 50,
-          framesPerSecond: 12,
-        });
+        validation.programs.push({ name: sp.name, coverage });
+        compiledSprites.push(compiledSprite);
+        generatedInlineTextures.push(sheet);
       }
 
       span.setAttribute("luau.has_event_script", Boolean(bytecodeB64));
@@ -417,4 +428,106 @@ export async function prepareVfxHierarchy(
     else textures[index] = sheet;
   }
   return { spec: { ...spec, luauScript: compiled, inlineTextures: textures }, validation };
+}
+
+export const cardLayoutLuauInputSchema = z.object({
+  seed: z.number().int().nonnegative().max(0xffffffff).default(2166),
+  source: z.string().min(1).max(65536),
+  bytecodeB64: z.string().optional(),
+  proceduralSprites: z.array(luauProceduralSpriteInputSchema).max(8).optional(),
+});
+
+/**
+ * Validates and pre-compiles optional `luauScript` / `layoutLuau` (`plan_card_layout(ctx)`) and
+ * `proceduralSprites` (`draw_sprite`) inside `cardDesc.art.cardLayoutJson`, stamping portable
+ * `bytecodeB64` (for WebGL VM execution) and `inlineTextures` (`50 PPU` PNG strips).
+ */
+export async function compileCardLayoutJson(
+  rawLayoutJson: string
+): Promise<{ compiledJson: string; validation?: LuauValidation }> {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(rawLayoutJson) as Record<string, unknown>;
+  } catch {
+    throw new Error("Invalid cardLayoutJson: expected a valid JSON object.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("cardLayoutJson must be a JSON object.");
+  }
+
+  const rawLuau = parsed.luauScript ?? parsed.layoutLuau;
+  const topProcedural = Array.isArray(parsed.proceduralSprites) ? parsed.proceduralSprites : [];
+  if (!rawLuau && topProcedural.length === 0) {
+    return { compiledJson: rawLayoutJson };
+  }
+
+  const binPath = resolveLuauCliBinary();
+  if (!binPath) {
+    throw new Error("Sandboxed Luau compiler binary (ss_luau_cli) is not available on this host.");
+  }
+
+  const validation: LuauValidation = { hooks: [], bindings: [], programs: [] };
+  const nextObj: Record<string, unknown> = { ...parsed };
+  const allProceduralRaw: unknown[] = [...topProcedural];
+
+  if (rawLuau !== undefined && rawLuau !== null) {
+    const normalizedLuau =
+      typeof rawLuau === "string"
+        ? { seed: 2166, source: rawLuau }
+        : cardLayoutLuauInputSchema.parse(rawLuau);
+    if (!normalizedLuau.source.trim()) {
+      throw new Error("Supply Luau source for cardLayoutJson.luauScript.");
+    }
+    if (Array.isArray((normalizedLuau as { proceduralSprites?: unknown[] }).proceduralSprites)) {
+      allProceduralRaw.push(...((normalizedLuau as { proceduralSprites?: unknown[] }).proceduralSprites ?? []));
+    }
+
+    const res = await runLuauCli(
+      binPath,
+      ["card-layout", "-", String(normalizedLuau.seed)],
+      normalizedLuau.source
+    );
+    if (!res.ok || !res.bytecodeB64) {
+      throw new Error(`Card layout Luau script failed validation: ${res.error ?? "compile error"}`);
+    }
+    validation.hooks.push("plan_card_layout");
+    validation.programs.push({ name: "CardLayout", coverage: res.coverage ?? null });
+    nextObj.luauScript = {
+      seed: normalizedLuau.seed,
+      source: normalizedLuau.source,
+      bytecodeB64: res.bytecodeB64,
+    };
+    delete nextObj.layoutLuau;
+  }
+
+  if (allProceduralRaw.length > 0) {
+    const parsedSprites = z.array(luauProceduralSpriteInputSchema).max(8).parse(allProceduralRaw);
+    const names = parsedSprites.map((s) => s.name);
+    if (new Set(names).size !== names.length) {
+      throw new Error("Duplicate procedural sprite name in cardLayoutJson.");
+    }
+
+    const compiledSprites: CompiledLuauProceduralSprite[] = [];
+    const inlineTextures: GeneratedInlineSheet[] = Array.isArray(nextObj.inlineTextures)
+      ? [...(nextObj.inlineTextures as GeneratedInlineSheet[])]
+      : [];
+
+    for (const sp of parsedSprites) {
+      const { compiledSprite, sheet, coverage } = await compileProceduralSpriteSheet(
+        binPath,
+        sp,
+        "Card layout procedural sprite"
+      );
+      validation.programs.push({ name: sp.name, coverage });
+      compiledSprites.push(compiledSprite);
+      const existingIdx = inlineTextures.findIndex((t) => t.name === sp.name);
+      if (existingIdx < 0) inlineTextures.push(sheet);
+      else inlineTextures[existingIdx] = sheet;
+    }
+
+    nextObj.proceduralSprites = compiledSprites;
+    nextObj.inlineTextures = inlineTextures;
+  }
+
+  return { compiledJson: JSON.stringify(nextObj), validation };
 }

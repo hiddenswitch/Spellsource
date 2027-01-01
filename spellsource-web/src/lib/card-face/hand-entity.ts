@@ -47,10 +47,25 @@ export function handEntity(card: AuthoringCardDesc) {
   const sprite = serializeSprite(card.art?.sprite);
   const cardSprite = serializeSprite(card.art?.cardSprite);
   const battlefieldSprite = serializeSprite(card.art?.battlefieldSprite);
-  const cardLayoutJson =
+  const battlefieldCardSprite = serializeSprite(card.art?.battlefieldCardSprite);
+  const statusIcon =
+    typeof card.art?.statusIcon === "string" && card.art.statusIcon.trim()
+      ? card.art.statusIcon.trim()
+      : undefined;
+  let cardLayoutJson =
     typeof card.art?.cardLayoutJson === "string" && card.art.cardLayoutJson.trim()
       ? card.art.cardLayoutJson
       : undefined;
+  if (battlefieldCardSprite?.named) {
+    try {
+      const parsed = cardLayoutJson ? JSON.parse(cardLayoutJson) : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && !parsed.baseCardSprite) {
+        cardLayoutJson = JSON.stringify({ ...parsed, baseCardSprite: battlefieldCardSprite.named });
+      }
+    } catch {
+      // Preserve raw cardLayoutJson so downstream validator reports any syntax error cleanly
+    }
+  }
   return {
     cardId: card.id || "authoring_preview",
     name: card.name || card.id || "",
@@ -82,6 +97,7 @@ export function handEntity(card: AuthoringCardDesc) {
       ...(cardSprite ? { cardSprite } : {}),
       ...(battlefieldSprite ? { battlefieldSprite } : {}),
       ...(cardLayoutJson ? { cardLayoutJson } : {}),
+      ...(statusIcon ? { statusIcon } : {}),
       ...(spell && card.art?.spell ? { spell: card.art.spell } : {}),
       ...(spell && card.art?.particleHierarchyJson ? { particleHierarchyJson: card.art.particleHierarchyJson } : {}),
     },

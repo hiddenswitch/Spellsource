@@ -8,6 +8,7 @@ static void number_field(lua_State* L, const char* name, double value) {
 }
 
 static_assert(sizeof(SsPlanAnchors)==96);
+static_assert(sizeof(SsPlanCardAnchors)==136);
 static void plan_actor(lua_State* L,const SsLuauActorInfo& actor,int slot,float x,float y) {
     push_actor_table(L, actor, false);
     number_field(L, "slot", slot);
@@ -19,13 +20,25 @@ static void plan_actor(lua_State* L,const SsLuauActorInfo& actor,int slot,float 
         lua_setreadonly(L,-1,1);
         lua_setfield(L,-2,name);
     };
+    const auto* card_offsets=get_vm(L)->ctx.card_anchors;
     const auto* offsets=get_vm(L)->ctx.anchors;
     // Offline probes have no scene. The game always provides the measured points.
     const float h=actor.height_px*0.5f;
-    const SsPlanAnchors a=offsets ? offsets[slot] :
+    const SsPlanAnchors a=card_offsets ? card_offsets[slot].base : offsets ? offsets[slot] :
         SsPlanAnchors{0,0,0,-h,0,h,actor.width_px*(slot ? -0.35f : 0.35f),0,
                       0,slot ? 68.f : -64.f,0,slot ? -64.f : 68.f,38,32,
                       0,0,-22,-32,18,24,0,slot ? 68.f : -64.f,80,45};
+    const float base_card_x = card_offsets ? card_offsets[slot].base_card_x : 0.f;
+    const float base_card_y = card_offsets ? card_offsets[slot].base_card_y : -h;
+    const float attack_x = card_offsets ? card_offsets[slot].attack_badge_x : -12.f;
+    const float attack_y = card_offsets ? card_offsets[slot].attack_badge_y : (-h - 6.f);
+    const float health_x = card_offsets ? card_offsets[slot].health_badge_x : 12.f;
+    const float health_y = card_offsets ? card_offsets[slot].health_badge_y : (-h - 6.f);
+    const float tray_x = card_offsets ? card_offsets[slot].icon_tray_x : 0.f;
+    const float tray_y = card_offsets ? card_offsets[slot].icon_tray_y : (-h - 17.f);
+    const float mana_x = card_offsets ? card_offsets[slot].mana_badge_x : -16.f;
+    const float mana_y = card_offsets ? card_offsets[slot].mana_badge_y : (h + 4.f);
+
     attach(slot ? "torso" : "cast",0,0);
     attach("center",a.center_x,a.center_y);
     attach("feet",a.feet_x,a.feet_y);
@@ -39,6 +52,16 @@ static void plan_actor(lua_State* L,const SsLuauActorInfo& actor,int slot,float 
     attach("drop",a.drop_x,a.drop_y);
     attach("destination",a.destination_x,a.destination_y);
     attach("opposing_hero",a.opposing_hero_x,a.opposing_hero_y);
+    attach("base_card",base_card_x,base_card_y);
+    attach("pedestal",base_card_x,base_card_y);
+    attach("attack_badge",attack_x,attack_y);
+    attach("attack_icon",attack_x,attack_y);
+    attach("health_badge",health_x,health_y);
+    attach("health_icon",health_x,health_y);
+    attach("icon_tray",tray_x,tray_y);
+    attach("status_icons",tray_x,tray_y);
+    attach("mana_badge",mana_x,mana_y);
+    attach("mana_icon",mana_x,mana_y);
     lua_setreadonly(L,-1,1);
 }
 

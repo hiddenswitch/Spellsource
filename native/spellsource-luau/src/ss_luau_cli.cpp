@@ -75,6 +75,7 @@ static bool read_source(const std::string& path_or_dash, std::string* out) {
 } // namespace
 
 #include "cli_board.h"
+#include "cli_card_layout.h"
 
 int main(int argc, char** argv) {
     if (argc < 3) {
@@ -82,6 +83,7 @@ int main(int argc, char** argv) {
             "Usage:\n"
             "  ss_luau_cli compile <file|-> [--validate-vfx|--validate-plan|--validate-status] [seed] [extra-target-card-id] [spell-card-id]\n"
             "  ss_luau_cli board <file|-> <art-width-height> <rectangles> <viewport-counts>...\n"
+            "  ss_luau_cli card-layout <file|-> [seed]\n"
             "  ss_luau_cli preview <file|-> <action> <aimed|direct> <recipient-count>\n"
             "  ss_luau_cli render-sprite <file|-> <width> <height> <frames> [seed]\n");
         return 1;
@@ -113,6 +115,11 @@ int main(int argc, char** argv) {
         return result;
     }
 
+    if (mode == "card-layout") {
+        const auto result = check_card_layout(argc, argv, src, bc, bc_len);
+        ss_luau_free_buffer(bc);
+        return result;
+    }
     if (mode == "preview" && argc == 6) {
         PreviewInputs inputs{argv[3], !std::strcmp(argv[4], "aimed"), unsigned(std::atoi(argv[5])), {}};
         auto probe = [&](const uint8_t* program, size_t length) {

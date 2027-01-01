@@ -45,10 +45,18 @@ typedef enum SsLuauVfxPhase {
 } SsLuauVfxPhase;
 
 typedef enum SsLuauTargetSlot {
-    SS_LUAU_SLOT_SOURCE  = 0,
-    SS_LUAU_SLOT_TARGET  = 1,
-    SS_LUAU_SLOT_BOARD   = 2,
-    SS_LUAU_SLOT_MISSILE = 3
+    SS_LUAU_SLOT_SOURCE            = 0,
+    SS_LUAU_SLOT_TARGET            = 1,
+    SS_LUAU_SLOT_BOARD             = 2,
+    SS_LUAU_SLOT_MISSILE           = 3,
+    SS_LUAU_SLOT_SOURCE_BASE_CARD  = 4,
+    SS_LUAU_SLOT_TARGET_BASE_CARD  = 5,
+    SS_LUAU_SLOT_SOURCE_ATTACK     = 6,
+    SS_LUAU_SLOT_TARGET_ATTACK     = 7,
+    SS_LUAU_SLOT_SOURCE_HEALTH     = 8,
+    SS_LUAU_SLOT_TARGET_HEALTH     = 9,
+    SS_LUAU_SLOT_SOURCE_ICON_TRAY  = 10,
+    SS_LUAU_SLOT_TARGET_ICON_TRAY  = 11
 } SsLuauTargetSlot;
 
 typedef enum SsLuauEase {
@@ -137,6 +145,22 @@ SS_LUAU_API int32_t ss_luau_run_anchored_plan(
     SsPlanTrack* tracks, uint32_t capacity, uint32_t* count, uint32_t* out_hooks,
     uint32_t budget, char* err, size_t err_cap);
 
+// Extended actor + card/badge attachment offsets (136 bytes) adding minion base_card,
+// attack_badge, health_badge, icon_tray, and mana_badge sockets to API 3 plans.
+typedef struct SsPlanCardAnchors {
+    SsPlanAnchors base;
+    float base_card_x, base_card_y;
+    float attack_badge_x, attack_badge_y;
+    float health_badge_x, health_badge_y;
+    float icon_tray_x, icon_tray_y;
+    float mana_badge_x, mana_badge_y;
+} SsPlanCardAnchors;
+SS_LUAU_API int32_t ss_luau_run_card_anchored_plan(
+    SsLuauVm* vm, const uint8_t* bytecode, size_t len, const SsPlanInput* input,
+    const SsPlanActor* targets, const SsPlanCardAnchors* card_anchors, uint32_t anchor_count,
+    SsPlanTrack* tracks, uint32_t capacity, uint32_t* count, uint32_t* out_hooks,
+    uint32_t budget, char* err, size_t err_cap);
+
 // Fixed-size 32/64-bit invariant blittable event descriptor (416 bytes).
 typedef struct SsLuauEventContext {
     int32_t  phase;
@@ -197,6 +221,49 @@ SS_LUAU_API int32_t ss_luau_run_board_layout(
     const float* input, size_t input_len, float* output, size_t output_len,
     char* err, size_t err_cap);
 
+// Sandboxed computable card & battlefield-minion layout input (244 bytes across 32/64-bit targets).
+// Surface: 0 = hand (Small Card), 1 = large (Inspector), 2 = battlefield (Minion/Champion).
+typedef struct SsCardLayoutInput {
+    int32_t  surface;
+    int32_t  card_width;
+    int32_t  card_height;
+    int32_t  art_width_px;
+    int32_t  art_height_px;
+    int32_t  mana_cost;
+    int32_t  base_mana_cost;
+    int32_t  attack;
+    int32_t  base_attack;
+    int32_t  hp;
+    int32_t  base_hp;
+    int32_t  max_hp;
+    int32_t  armor;
+    int32_t  has_art;
+    int32_t  has_description;
+    int32_t  description_len;
+    int32_t  active_icon_count;
+    int32_t  is_opposing;
+    int32_t  wide_desktop;
+    int32_t  is_damaged;
+    uint32_t seed;
+    char     card_id[64];
+    char     card_type[24];
+    char     rarity[24];
+    char     hero_class[48];
+} SsCardLayoutInput;
+
+// Evaluates a compiled card layout Luau program (`return function(ctx) ... end` or `{ plan_card_layout = ... }`)
+// and writes a bounded CardLayoutSpec JSON overlay into `out_json` (`*out_json_len` excludes NUL terminator).
+SS_LUAU_API int32_t ss_luau_run_card_layout(
+    SsLuauVm* vm,
+    const uint8_t* bytecode,
+    size_t bytecode_len,
+    const SsCardLayoutInput* input,
+    char* out_json,
+    size_t out_cap,
+    size_t* out_json_len,
+    uint32_t max_vm_insns,
+    char* err_buf,
+    size_t err_cap);
 // Frees a buffer allocated by ss_luau_compile. Safe to pass NULL.
 SS_LUAU_API void ss_luau_free_buffer(void* ptr);
 

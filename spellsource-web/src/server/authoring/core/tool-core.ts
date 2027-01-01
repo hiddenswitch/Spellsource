@@ -46,6 +46,7 @@ import {workspaceGradleDescription, workspaceGradleInput} from "../workspace-gra
 import {battlefieldInput, prepareBattlefield, readBoardGuide, saveBoard} from "../battlefield-layout";
 import {workspacePythonCode, workspacePythonDescription, workspacePythonInput} from "../workspace-python";
 import {
+  compileCardLayoutJson,
   compileStatusCompanion,
   prepareVfxHierarchy,
   luauVfxScriptInputSchema,
@@ -256,9 +257,9 @@ export const upsertCardsInputSchema = z.object({
           .optional()
           .describe("Variation badge like 'A2', 64-char SHA256 art hash (including from besprited_save), or a /workspace/artifacts/...png path to assign"),
         artSlot: z
-          .enum(["sprite", "cardSprite", "battlefieldSprite"])
+          .enum(["sprite", "cardSprite", "battlefieldSprite", "battlefieldCardSprite", "statusIcon"])
           .optional()
-          .describe("Target art slot: default 'sprite' (both card & battlefield), 'cardSprite' (card face only, e.g. spell illustration separate from cast VFX), or 'battlefieldSprite' (battlefield only)"),
+          .describe("Target art slot: default 'sprite' (both card & battlefield), 'cardSprite' (card face only), 'battlefieldSprite' (battlefield creature only), 'battlefieldCardSprite' (the 3D base card/pedestal underneath battlefield minions), or 'statusIcon' (custom 50-PPU effect icon for the card/battlefield effect Icon Tray)"),
         flipOverride: z
           .object({
             flipX: z.boolean().optional(),
@@ -1206,7 +1207,7 @@ export class SpellsourceToolCore {
         return [{cardKey, source: label + " " + createHash("sha256").update(effect).digest("hex").slice(0, 12), proposal: undefined}];
       });
       const spriteChanges: Array<{ cardKey: string; source: string; proposal: ArtVariationBadgeEntry | undefined }> = [];
-      for (const slot of ["sprite", "cardSprite", "battlefieldSprite", "spriteShadow"] as const) {
+      for (const slot of ["sprite", "cardSprite", "battlefieldSprite", "battlefieldCardSprite", "spriteShadow"] as const) {
         const named = entry.cardDesc?.art?.[slot]?.named;
         const priorNamed = prior?.cardDesc?.art?.[slot]?.named;
         const hashForSlot = slot === "sprite" ? entry.artHash : undefined;
@@ -1220,6 +1221,27 @@ export class SpellsourceToolCore {
         const proposal = proposals.find(p => p.sha256 === hash || p.artUrl === named);
         if (named && uploadedFile(named)) throw new Error("Assign the selected artwork using its conversation badge.");
         spriteChanges.push({cardKey, source: proposal?.badge || named || hashForSlot!, proposal});
+      }
+      const statusIconNamed = entry.cardDesc?.art?.statusIcon;
+      if (statusIconNamed && prior?.cardDesc?.art?.statusIcon !== statusIconNamed) {
+        const statusHash = contentAddressedArtHash(statusIconNamed);
+        if (statusHash) {
+          const proposal = proposals.find(p => p.sha256 === statusHash || p.artUrl === statusIconNamed);
+          spriteChanges.push({cardKey, source: proposal?.badge || statusIconNamed, proposal});
+        }
+      }
+      const layoutJson = entry.cardDesc?.art?.cardLayoutJson;
+      if (layoutJson && prior?.cardDesc?.art?.cardLayoutJson !== layoutJson) {
+        const matches = layoutJson.matchAll(/\/art\/([0-9a-f]{64})\.png/gi);
+        const seenLayoutHashes = new Set<string>();
+        for (const m of matches) {
+          const h = m[1].toLowerCase();
+          if (seenLayoutHashes.has(h)) continue;
+          seenLayoutHashes.add(h);
+          const artPath = `/art/${h}.png`;
+          const proposal = proposals.find(p => p.sha256 === h || p.artUrl === artPath);
+          spriteChanges.push({cardKey, source: proposal?.badge || artPath, proposal});
+        }
       }
       return [...changedEffects, ...spriteChanges];
     });
@@ -1552,7 +1574,7 @@ export class SpellsourceToolCore {
             normalizedFlip
           );
         }
-      } else if (normalizedFlip) {
+      } else if (normalizedFlip && targetSlot !== "statusIcon") {
         const curArt = updatedEntry.cardDesc.art ?? {};
         updatedEntry = {
           ...updatedEntry,
@@ -1564,6 +1586,19 @@ export class SpellsourceToolCore {
                 ...curArt[targetSlot],
                 ...normalizedFlip,
               },
+            },
+          },
+        };
+      }
+      if (typeof updatedEntry.cardDesc.art?.cardLayoutJson === "string" && updatedEntry.cardDesc.art.cardLayoutJson.trim()) {
+        const compiledLayout = await compileCardLayoutJson(updatedEntry.cardDesc.art.cardLayoutJson);
+        updatedEntry = {
+          ...updatedEntry,
+          cardDesc: {
+            ...updatedEntry.cardDesc,
+            art: {
+              ...updatedEntry.cardDesc.art,
+              cardLayoutJson: compiledLayout.compiledJson,
             },
           },
         };
@@ -1722,10 +1757,21 @@ export class SpellsourceToolCore {
     for (const key of affectedKeys) {
       if (!workingState.cardsMap[key]) continue;
       const check = validateAndNormalizeCardDesc(key, workingState.cardsMap[key].cardDesc);
+      let nextCardDesc = check.normalizedCardDesc;
+      if (typeof nextCardDesc.art?.cardLayoutJson === "string" && nextCardDesc.art.cardLayoutJson.trim()) {
+        const compiledLayout = await compileCardLayoutJson(nextCardDesc.art.cardLayoutJson);
+        nextCardDesc = {
+          ...nextCardDesc,
+          art: {
+            ...nextCardDesc.art,
+            cardLayoutJson: compiledLayout.compiledJson,
+          },
+        };
+      }
       workingState.cardsMap[key] = {
         ...workingState.cardsMap[key],
         cardKey: key,
-        cardDesc: check.normalizedCardDesc,
+        cardDesc: nextCardDesc,
       };
       consistencyNotes[key] = { warnings: check.warnings, errors: check.errors };
     }

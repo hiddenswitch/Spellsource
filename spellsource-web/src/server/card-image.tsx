@@ -123,8 +123,8 @@ function checkParticleHierarchy(json: string) {
   checkSheets(spec, 0);
 }
 
-function checkCardLayoutJson(json: string) {
-  if (typeof json !== "string" || json.length > 65_536) {
+function checkCardLayoutJson(json: string): Record<string, unknown> {
+  if (typeof json !== "string" || json.length > 524_288) {
     throw new PreviewInputError("Card layout JSON is too large.");
   }
   let parsed: Record<string, unknown>;
@@ -144,6 +144,69 @@ function checkCardLayoutJson(json: string) {
       throw new PreviewInputError("Card layout cardSize must be between 32 and 512.");
     }
   }
+  if (parsed.trayIcons !== undefined) {
+    if (!Array.isArray(parsed.trayIcons) || parsed.trayIcons.length > 24) {
+      throw new PreviewInputError("Card layout trayIcons must be an array of at most 24 items.");
+    }
+  }
+  if (parsed.proceduralSprites !== undefined) {
+    if (!Array.isArray(parsed.proceduralSprites) || parsed.proceduralSprites.length > 8) {
+      throw new PreviewInputError("Card layout proceduralSprites must be an array of at most 8 items.");
+    }
+  }
+  if (parsed.inlineTextures !== undefined) {
+    if (!Array.isArray(parsed.inlineTextures) || parsed.inlineTextures.length > 8) {
+      throw new PreviewInputError("Card layout inlineTextures must be an array of at most 8 items.");
+    }
+  }
+  return parsed;
+}
+
+function collectLayoutContentAddressedSprites(parsed: Record<string, unknown>): string[] {
+  const refs = new Set<string>();
+  const maybeAdd = (val: unknown) => {
+    if (typeof val !== "string") return;
+    const trimmed = val.trim();
+    if (/^(?:\/art\/[0-9a-f]{64}\.png|\/api\/art\/generated\/[0-9a-f]{64}(?:\.png)?|[0-9a-f]{64})$/i.test(trimmed)) {
+      refs.add(trimmed);
+    }
+  };
+
+  maybeAdd(parsed.baseCardSprite);
+  maybeAdd(parsed.battlefieldCardSprite);
+  if (parsed.baseCard && typeof parsed.baseCard === "object") {
+    maybeAdd((parsed.baseCard as Record<string, unknown>).sprite);
+  }
+  if (parsed.elements && typeof parsed.elements === "object") {
+    for (const el of Object.values(parsed.elements as Record<string, unknown>)) {
+      if (el && typeof el === "object") {
+        maybeAdd((el as Record<string, unknown>).sprite);
+        const eff = (el as Record<string, unknown>).effect;
+        if (eff && typeof eff === "object") {
+          maybeAdd((eff as Record<string, unknown>).clip);
+          maybeAdd((eff as Record<string, unknown>).sprite);
+        }
+      }
+    }
+  }
+  if (Array.isArray(parsed.trayIcons)) {
+    for (const item of parsed.trayIcons) {
+      if (typeof item === "string") maybeAdd(item);
+      else if (item && typeof item === "object") {
+        maybeAdd((item as Record<string, unknown>).sprite);
+        maybeAdd((item as Record<string, unknown>).icon);
+      }
+    }
+  }
+  if (parsed.badgeEffects && typeof parsed.badgeEffects === "object") {
+    for (const eff of Object.values(parsed.badgeEffects as Record<string, unknown>)) {
+      if (eff && typeof eff === "object") {
+        maybeAdd((eff as Record<string, unknown>).clip);
+        maybeAdd((eff as Record<string, unknown>).sprite);
+      }
+    }
+  }
+  return [...refs].slice(0, 16);
 }
 
 async function resolveAndNormalizePng(source: string): Promise<{ base64: string; named: string }> {
@@ -164,8 +227,16 @@ async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOn
   const cardNamed = entity.art.cardSprite?.named;
   let spritePng: string | undefined;
   let cardSpritePng: string | undefined;
+  const extraSprites: Record<string, string> = {};
   if (entity.art.particleHierarchyJson) checkParticleHierarchy(entity.art.particleHierarchyJson);
-  if (entity.art.cardLayoutJson) checkCardLayoutJson(entity.art.cardLayoutJson);
+  if (entity.art.cardLayoutJson) {
+    const parsedLayout = checkCardLayoutJson(entity.art.cardLayoutJson);
+    for (const spriteRef of collectLayoutContentAddressedSprites(parsedLayout)) {
+      const resolved = await resolveAndNormalizePng(spriteRef);
+      extraSprites[spriteRef] = resolved.base64;
+      extraSprites[resolved.named] = resolved.base64;
+    }
+  }
   // Resolve only supported content-addressed assets. Built-ins resolve through
   // Unity's own CardAssetsProfile. Never pass an external URL to the worker.
   if (entity.art.cardSprite && /^(?:data:|https?:|\/|[a-f0-9]{64}$)/i.test(cardNamed ?? "")) {
@@ -191,7 +262,13 @@ async function produce(card: AuthoringCardDesc, embeddedArt?: string, portraitOn
     entity.art.sprite = { named: "/art/" + createHash("sha256").update(png).digest("hex") + ".png" };
   }
   const bytes = await requestHandPng(
-    JSON.stringify({ entity, spritePng, ...(cardSpritePng ? { cardSpritePng } : {}), portraitOnly })
+    JSON.stringify({
+      entity,
+      spritePng,
+      ...(cardSpritePng ? { cardSpritePng } : {}),
+      ...(Object.keys(extraSprites).length > 0 ? { extraSprites } : {}),
+      portraitOnly,
+    })
   );
   if (portraitOnly) return sharp(bytes, { limitInputPixels: 4_000_000 }).resize(96, 96, { fit: "contain", kernel: "nearest", background: "transparent" }).png().toBuffer();
   // Keep the framebuffer grid intact. The browser performs the single nearest-neighbor

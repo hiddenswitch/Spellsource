@@ -6,7 +6,14 @@ type Fixture = typeof import("./approved-actor-cast-battlefield.json");
 // Protobuf JSON omits scalar defaults, including the first player and slot.
 const int = z.int32();
 const sprite = z.looseObject({named: z.string().optional()});
-const art = z.looseObject({particleHierarchyJson: z.string().optional(), sprite: sprite.optional(), battlefieldSprite: sprite.optional(), cardSprite: sprite.optional()});
+const art = z.looseObject({
+  particleHierarchyJson: z.string().optional(),
+  cardLayoutJson: z.string().optional(),
+  statusIcon: z.string().optional(),
+  sprite: sprite.optional(),
+  battlefieldSprite: sprite.optional(),
+  cardSprite: sprite.optional(),
+});
 const entity = z.looseObject({
   id: int.default(0), owner: int.default(0), entityType: z.string().default("ANY"),
   cardId: z.string().optional(), host: int.optional(), art: art.optional(),
@@ -45,6 +52,8 @@ function projectedArt(staged: Entity["art"], resolved: Entity["art"]) {
   // including the character sprite, through every frame of this printing.
   const base = staged && resolved ? {...staged, ...resolved,
     ...(staged.particleHierarchyJson && {particleHierarchyJson: staged.particleHierarchyJson}),
+    ...(staged.cardLayoutJson && {cardLayoutJson: staged.cardLayoutJson}),
+    ...(staged.statusIcon && {statusIcon: staged.statusIcon}),
   } : resolved ?? staged;
   const named = staged?.sprite?.named;
   if (!named || /^(?:\/|https?:|data:)/i.test(named)) return base;
