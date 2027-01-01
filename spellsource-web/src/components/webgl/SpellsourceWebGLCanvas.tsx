@@ -34,11 +34,7 @@ import {
   type UnitySessionConfiguration,
   type UnityStageMirrorState,
 } from "../authoring/UnityBridgeController";
-
-const recoveryButtonStyle = {
-  padding: "6px 12px", border: "2px solid #201b40", background: "#fab982",
-  color: "#201b40", font: "bold 15px/20px sans-serif", boxShadow: "0 3px 0 #a25373",
-};
+import { WebGLLoading, WebGLScreen } from "./WebGLScreen";
 
 export interface UnityBrowserPerfState {
   mode: "unmounted" | "embedded" | "fullscreen";
@@ -583,7 +579,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
   onTelemetryChangeRef.current = onTelemetryChange;
 
   const [progress, setProgress] = useState(0);
-  const [status, setStatus] = useState("Finding the latest build");
+  const [status, setStatus] = useState("Loading");
   const [version, setVersion] = useState<string>();
   const [error, setError] = useState<string>();
   const [ready, setReady] = useState(false);
@@ -766,7 +762,7 @@ export const SpellsourceWebGLCanvas = forwardRef<
         resumeRequested.current = undefined;
         setResumePhase("idle");
       } else if (state.phase === "reconnecting") {
-        recoveryReason.current = state.message ?? recoveryReason.current ?? "Reconnecting…";
+        recoveryReason.current = state.message ?? recoveryReason.current ?? "Reconnecting...";
       }
       // A resumed socket can stall during synchronization. Keep the signed
       // seat retry armed until Unity acknowledges a live snapshot.
@@ -1094,91 +1090,24 @@ export const SpellsourceWebGLCanvas = forwardRef<
 
       {children}
 
-      {resolvedShowLoading && (!ready || error) && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 24,
-            background: "linear-gradient(180deg, #1d1e5b 0%, #341f42 100%)",
-            color: "#fff",
-            fontFamily: "sans-serif",
-            textAlign: "center",
-          }}
-        >
-          <img
-            src="/static/assets/spellsource.png"
-            alt="Spellsource"
-            style={{ width: "min(70vw, 480px)" }}
-          />
-          {error ? (
-            <div style={{ maxWidth: 480, padding: "0 24px" }}>
-              <div role="alert" style={{ color: "#fff", fontSize: 16, lineHeight: 1.5, marginBottom: 16 }}>
-                {sanitizeWorkshopErrorText(error)}
-              </div>
-              <button type="button" style={recoveryButtonStyle} onClick={() => location.reload()}>Reload and restore session</button>
-            </div>
-          ) : (
-            <>
-              <div
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(progress * 100)}
-                style={{
-                  width: "min(60vw, 400px)",
-                  height: 12,
-                  border: "2px solid #fab982",
-                  borderRadius: 6,
-                  overflow: "hidden",
-                  background: "rgba(0,0,0,0.4)",
-                }}
-              >
-                <div
-                  style={{
-                    width: `${Math.round(progress * 100)}%`,
-                    height: "100%",
-                    background: "#fab982",
-                    transition: "width 200ms linear",
-                  }}
-                />
-              </div>
-              <div style={{ fontSize: 14, opacity: 0.85 }}>
-                {status}
-                {status === "Downloading" ? ` ${Math.round(progress * 100)}%` : ""}
-                {version ? ` · v${version}` : ""}
-              </div>
-            </>
-          )}
-        </div>
+      {resolvedShowLoading && error && (
+        <WebGLScreen>
+          <div role="alert">{sanitizeWorkshopErrorText(error)}</div>
+          <button type="button" onClick={() => location.reload()}>Reload and restore session</button>
+        </WebGLScreen>
       )}
-
+      {resolvedShowLoading && !ready && !error && (
+        <WebGLLoading progress={progress} status={status} version={version} />
+      )}
       {resolvedShowRecovery && ready && !error && sessionStatus && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="game-recovery"
-          style={{
-            position: "absolute",
-            inset: 0,
-            background: "#211d32",
-            color: "white",
-            display: "grid",
-            placeItems: "center",
-            padding: "max(24px, env(safe-area-inset-top))",
-            touchAction: "none",
-          }}
-        >
-          <div style={{ textAlign: "center" }}>
-            <div style={{ color: "#fff", fontSize: 16, marginBottom: 16 }}>{sanitizeWorkshopErrorText(sessionStatus, "match")}</div>
-            {canReconnect && onResumeMatch && <button type="button" style={recoveryButtonStyle} disabled={resuming} aria-busy={resuming}
-              onClick={resumeWhenOnline}>{resuming ? "Reconnecting…" : "Reconnect to match"}</button>}
-          </div>
-        </div>
+        <WebGLScreen role="status" aria-live="polite" data-testid="game-recovery">
+          <div>{sanitizeWorkshopErrorText(sessionStatus, "match")}</div>
+          {canReconnect && onResumeMatch && (
+            <button type="button" disabled={resuming} aria-busy={resuming} onClick={resumeWhenOnline}>
+              {resuming ? "Reconnecting..." : "Reconnect to match"}
+            </button>
+          )}
+        </WebGLScreen>
       )}
     </div>
   );
@@ -1242,6 +1171,7 @@ export const CardAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, CardAuthor
         controller={bridge}
         sessionConfig={sessionConfig}
         initialMode="card_preview"
+        showDefaultLoadingOverlay
         containerStyle={{ minHeight: height }}
       />
     );
@@ -1622,10 +1552,13 @@ export const BattlefieldAuthoring = forwardRef<
       canvasStyle={{ position: "absolute", inset: 0 }}
     />
     {matchId && (displayedMatch ?? firstMatch.current) !== matchId && !connectionError &&
-      <div role="status" data-testid="switching-match" style={{position:"absolute",inset:0,display:"grid",placeItems:"center",background:"#211d32",color:"white"}}>
-        Connecting to match…
-      </div>}
-    {connectionError && !receiptRecovery && <p role="alert">{connectionError} <button onClick={onResumeMatch ?? (() => setConnectAttempt(n => n + 1))}>Reconnect</button></p>}
+      <WebGLScreen role="status" data-testid="switching-match">Connecting to match...</WebGLScreen>}
+    {connectionError && !receiptRecovery && (
+      <WebGLScreen role="alert">
+        <div>{connectionError}</div>
+        <button type="button" onClick={onResumeMatch ?? (() => setConnectAttempt(n => n + 1))}>Reconnect</button>
+      </WebGLScreen>
+    )}
     </div>
   );
 });
@@ -1676,6 +1609,7 @@ export const VfxAuthoring = forwardRef<SpellsourceWebGLCanvasHandle, VfxAuthorin
         layout="embedded"
         controller={bridge}
         initialMode="vfx_preview"
+        showDefaultLoadingOverlay
         onReady={(_, unity) => setInstance(unity)}
         containerStyle={{ height, minHeight: 0, border: 0, borderRadius: 0 }}
       />

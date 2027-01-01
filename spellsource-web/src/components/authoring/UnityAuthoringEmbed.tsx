@@ -489,6 +489,7 @@ export const UnityAuthoringEmbed = forwardRef<
 
   const isCollapsed = dockMode === "collapsed";
   const showLiveStageMirror = !telemetry.ready || show2dMirrorToggle;
+  const loadingPlayer = !telemetry.ready && !show2dMirrorToggle && !bootError;
 
   return (
     <div
@@ -545,7 +546,9 @@ export const UnityAuthoringEmbed = forwardRef<
             >
               {telemetry.ready
                 ? `WASM Ready${telemetry.fps !== null ? ` (${Math.round(telemetry.fps)} FPS)` : ""}`
-                : `2D Stage (${telemetry.queuedCommandCount} queued)`}
+                : loadingPlayer
+                  ? "Loading..."
+                  : `2D Stage (${telemetry.queuedCommandCount} queued)`}
             </span>
             {(telemetry.matchConnected || stageState.match.connecting) && (
               <span
@@ -814,7 +817,7 @@ export const UnityAuthoringEmbed = forwardRef<
           canvasRefOut={canvasRef}
           paintFallback2dCanvas={paintFallbackStageTo2dCanvas}
           onTelemetryChange={handleCanvasTelemetryChange}
-          showDefaultLoadingOverlay={false}
+          showDefaultLoadingOverlay={loadingPlayer}
           showSessionRecoveryOverlay={false}
           unavailableErrorMessage="Unity WebGL build endpoint (/api/webgl/build) is currently offline."
           containerStyle={{ flex: "1 1 300px", minHeight: 280 }}
@@ -824,6 +827,7 @@ export const UnityAuthoringEmbed = forwardRef<
           {showLiveStageMirror && (
             <div
               data-testid="webgl-live-stage-mirror"
+              inert={loadingPlayer}
               style={{
                 position: "absolute",
                 inset: 0,

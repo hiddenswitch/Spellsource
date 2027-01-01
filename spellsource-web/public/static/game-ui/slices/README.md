@@ -34,3 +34,16 @@ The CSS slice order is `top right bottom left`; it is converted from Unity's
 
 The source PSD remains private. This directory contains only the web-ready
 exports needed by the public site.
+
+## WebGL loading screen
+
+The tiles in `../loading` come from the Unity source `Assets/Textures/Pixel2/header.psd`. Export the **Spellsource Full Color Logo** layer at its native 354 × 148 pixels, with transparency. The **Sky Background** layer is 472 × 291 before clipping. These rectangles use that layer's top-left origin and include the four-pixel inset visible in `Pixel/Background.prefab`.
+
+| File | x | y | Width | Height | Repeat |
+| --- | ---: | ---: | ---: | ---: | --- |
+| sky-left.png | 10 | 35 | 68 | 71 | vertically |
+| sky.png | 78 | 35 | 360 | 71 | both axes |
+| horizon-left.png | 10 | 106 | 68 | 135 | fixed |
+| horizon.png | 78 | 106 | 360 | 135 | horizontally |
+
+At 1280 × 720 and DPR 1, each source pixel occupies 3 × 3 screen pixels. Compare the final web frame with Unity's first `Loading...` frame. The horizon and cloud silhouettes should stay in place.

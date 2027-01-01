@@ -7,6 +7,8 @@ import type { DeckOption } from "../lib/opponent-decks";
 import { useEffect, useRef, useState } from "react";
 import { signIn, useSession } from "next-auth/react";
 import Seo from "../components/seo";
+import { WebGLScreen } from "../components/webgl/WebGLScreen";
+import gameUI from "../components/webgl/WebGLScreen.module.scss";
 import { reportClientFailure } from "../lib/workshop-client-error";
 import SpellsourceWebGLCanvas, { BattlefieldAuthoring } from "../components/webgl/SpellsourceWebGLCanvas";
 
@@ -143,31 +145,24 @@ function WorkshopOpponent({ token }: { token: string }) {
           onReplayMatch={() => join(true)}
         />
       ) : (
-        <div style={{ padding: "20vh 16px 16px" }}>
-          <img
-            alt="Spellsource"
-            src="/static/assets/spellsource.png"
-            style={{ width: "min(80vw, 400px)", imageRendering: "pixelated" }}
-          />
-          <div style={{ margin: "16px auto", maxWidth: 420 }} role="status">
-            {waiting
-              ? "Waiting for the host to open the match…"
-              : !choices
-                ? "Opening invitation…"
-                : assigned
-                  ? "Play with " + (choices[0]?.name ?? "the opponent’s deck") + ". No sign-in needed."
-                  : choices.length
-                    ? "Choose your deck for this playtest."
-                    : "No playable decks are available."}
-          </div>
+        <WebGLScreen emblem>
+          {error ? (
+            <div role="alert">{error}</div>
+          ) : (
+            <div role="status">
+              {waiting
+                ? "Waiting for the host to open the match..."
+                : !choices
+                  ? "Opening invitation..."
+                  : assigned
+                    ? "Play with " + (choices[0]?.name ?? "the opponent's deck") + ". No sign-in needed."
+                    : choices.length
+                      ? "Choose your deck for this playtest."
+                      : "No playable decks are available."}
+            </div>
+          )}
           {choices && !assigned && !waiting && choices.length > 0 && (
-            <select
-              aria-label="Choose deck"
-              className="form-select form-select-sm mx-auto mb-3"
-              style={{ width: "min(320px,90vw)" }}
-              value={deckId}
-              onChange={(e) => setDeckId(e.target.value)}
-            >
+            <select aria-label="Choose deck" value={deckId} onChange={(e) => setDeckId(e.target.value)}>
               <option value="">Choose deck</option>
               {choices.map((deck) => (
                 <option value={deck.id} key={deck.id}>
@@ -177,27 +172,19 @@ function WorkshopOpponent({ token }: { token: string }) {
             </select>
           )}
           {!waiting && choices && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={busy || (!assigned && !deckId)}
-              onClick={() => void join()}
-            >
-              {busy ? "Joining…" : "Join match"}
+            <button type="button" disabled={busy || (!assigned && !deckId)} onClick={() => void join()}>
+              {busy ? "Joining..." : "Join match"}
             </button>
           )}
           {!choices && error && (
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => void join(true)}>
+            <button type="button" onClick={() => void join(true)}>
               Try again
             </button>
           )}
-        </div>
+        </WebGLScreen>
       )}
-      {error && (
-        <div
-          role="alert"
-          style={{ position: "fixed", bottom: 12, left: 12, right: 12, padding: 8, background: "#441d36" }}
-        >
+      {connection && error && (
+        <div role="alert" className={gameUI.notice}>
           {error}
         </div>
       )}
@@ -227,16 +214,18 @@ export default function GamePage() {
     window.addEventListener("spellsource-session", checkSession);
     return () => window.removeEventListener("spellsource-session", checkSession);
   }, []);
-  if (ticket === null) return <main role="status">Opening game…</main>;
+  if (ticket === null) return <WebGLScreen role="status">Opening game...</WebGLScreen>;
   if (ticket) return <WorkshopOpponent token={ticket} />;
   if (expired)
     return (
-      <main>
-        <p>Your game session ended.</p>
-        <button onClick={() => signIn("keycloak", { callbackUrl: window.location.href })}>Sign in again</button>
-      </main>
+      <WebGLScreen>
+        <div role="alert">Your game session ended.</div>
+        <button onClick={() => signIn("keycloak", { callbackUrl: window.location.href })}>
+          Sign in again
+        </button>
+      </WebGLScreen>
     );
-  if (!accessToken) return <main role="status">Signing in…</main>;
+  if (!accessToken) return <WebGLScreen role="status">Signing in...</WebGLScreen>;
   return (
     <>
       <Seo viewport="width=device-width, height=device-height, initial-scale=1, user-scalable=no, viewport-fit=cover" />

@@ -1,0 +1,151 @@
+// Game.unity uses Pixel/Background, the white Compass Pro material and
+// a one-pixel down-left underlay. One em on .screen is one sprite pixel.
+.screen {
+  // Size the server-rendered /game message before the player can be measured.
+  --pixel: clamp(1px, round(down, min(100vw / 378, 100vh / 220), 1px), 4px);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8em;
+  color: white;
+  text-align: center;
+  font: 400 var(--pixel)/1.25 compasspromedium, monospace;
+  text-shadow: -1em 1em 0 #060836;
+  image-rendering: pixelated;
+  -webkit-font-smoothing: none;
+  background:
+    url("/static/game-ui/loading/horizon-left.png") left bottom / 68em 135em no-repeat,
+    url("/static/game-ui/loading/horizon.png") left 68em bottom 0 / 360em 135em repeat-x,
+    url("/static/game-ui/loading/sky-left.png") left 0 bottom 135em / 68em 71em repeat-y,
+    url("/static/game-ui/loading/sky.png") left 68em bottom 135em / 360em 71em repeat,
+    #341f42;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: auto;
+  gap: calc(8 * var(--pixel));
+  font-size: 16em;
+  max-width: min(100%, 20em);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+// Composite the text on its own so half-pixel centering doesn't add
+// colored fringes to the edges of the bitmap glyphs.
+.stack > :not(.mark, .track) {
+  transform: translateZ(0);
+}
+
+.mark {
+  display: none;
+}
+
+.screen[data-mark="title"] .mark {
+  display: block;
+  width: calc(354 * var(--pixel));
+  height: calc(148 * var(--pixel));
+  background: url("/static/game-ui/loading/logo.png") center / 100% 100% no-repeat;
+}
+
+.emblem, .screen[data-mark="emblem"] .mark {
+  width: calc(53 * var(--pixel));
+  height: calc(53 * var(--pixel));
+}
+
+.screen[data-mark="emblem"] .mark {
+  display: block;
+  background: url("/static/game-ui/gold-emblem.png") center / 100% 100% no-repeat;
+}
+
+// Nest the short startup label and the meter in the arch of the title.
+.screen[data-mark="title"] .caption {
+  margin-top: calc(-59 * var(--pixel));
+}
+
+.screen[data-mark="title"] .track {
+  margin-bottom: 8em;
+}
+
+.track {
+  box-sizing: content-box;
+  font-size: var(--pixel);
+  width: 140em;
+  max-width: calc(100% - 10em);
+  height: 5em;
+  // Borders snap to CSS pixels in some engines. Use padding so the
+  // four slice widths stay on the device grid at fractional browser zoom.
+  padding: 6em 6em 4em 4em;
+  border-image: url("/static/game-ui/slices/panel-dark-opaque.png") 6 6 4 4 fill / 6em 6em 4em 4em stretch;
+}
+
+.fill {
+  height: 100%;
+  width: var(--progress);
+  width: round(nearest, var(--progress), 1em);
+  background: #ffb776;
+  box-shadow: inset 0 1em #f7f3ae, inset 0 -1em #d85b65;
+}
+
+.version {
+  position: absolute;
+  top: max(env(safe-area-inset-top), 5 * var(--pixel));
+  right: max(env(safe-area-inset-right), 8 * var(--pixel));
+  color: #b8a5bc;
+}
+
+// Leave room for wrapped errors and the retry action in small filmstrip players.
+.screen[data-mark="none"] {
+  padding: 3em;
+
+  .stack {
+    line-height: 1;
+    gap: calc(3 * var(--pixel));
+  }
+
+  .emblem, .version {
+    display: none;
+  }
+}
+
+.screen button, .screen select {
+  font: inherit;
+  text-shadow: inherit;
+  color: inherit;
+  padding: 0 0.375em;
+  max-width: 100%;
+  background: transparent;
+  border-style: solid;
+  border-width: calc(5 * var(--pixel)) calc(5 * var(--pixel)) calc(6 * var(--pixel)) calc(6 * var(--pixel));
+  border-image: url("/static/game-ui/slices/button-medium-raised.png") 5 5 6 6 fill / 1 / 0 stretch;
+  border-radius: 0;
+}
+
+.screen select option {
+  background: #51446a;
+}
+
+.screen button:focus-visible, .screen select:focus-visible {
+  outline: calc(2 * var(--pixel)) solid #f7f3ae;
+}
+
+.screen button:hover {
+  color: #f7f3ae;
+}
+
+.notice {
+  position: fixed;
+  inset: auto 12px 12px;
+  padding: 8px;
+  background: #441d36;
+  font: 400 16px/20px compasspromedium, monospace;
+  text-shadow: -1px 1px 0 #060836;
+}
+
+.screen button:active, .screen button:disabled {
+  border-image-source: url("/static/game-ui/slices/button-medium-pressed.png");
+}
