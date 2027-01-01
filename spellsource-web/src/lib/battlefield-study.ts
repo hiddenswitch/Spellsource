@@ -80,11 +80,7 @@ export function combatScenario(study: BattlefieldStudy) {
   };
 }
 
-export function stageBattlefieldStudy(
-  message: Fixture,
-  study: BattlefieldStudy,
-  options?: { takeEpoch?: number }
-) {
+export function stageBattlefieldStudy(message: Fixture, study: BattlefieldStudy) {
   type Entity = Omit<Fixture["gameState"]["entities"][number], "art"> & {
     art?: {sprite?: {named: string}; particleHierarchyJson?: string};
   };
@@ -109,12 +105,6 @@ export function stageBattlefieldStudy(
   message.gameState.isLocalPlayerTurn = !reversed;
   state.turnNumber = study.turn;
   const kind = study.action ?? "spell";
-  const unitEpoch =
-    kind !== "attack" && options?.takeEpoch && options.takeEpoch > 0
-      ? ((options.takeEpoch % 500) + 1) * 1000
-      : 0;
-  const remapUnitId = (id: number) =>
-    unitEpoch && id >= 20 && id < 40 ? id + unitEpoch : id;
   const sourceId = kind === "attack" ? 20 + study.attackerIndex! : kind === "hero_power" ? 3 : 9;
   state.entities = kind === "spell" ? [{...source, ...face(study.source), art: source.art}] : [];
   for (const [owner, p] of study.players.entries()) {
@@ -126,7 +116,7 @@ export function stageBattlefieldStudy(
     if (owner === 0 && kind === "hero_power") state.entities.push({...power, ...face(study.source), art: source.art});
     else state.entities.push(p.power ? {...power, ...face(p.power)} : power);
     p.units.forEach((card, index) => {
-      state.entities.push({...unit, ...face(card), id: remapUnitId(20 + 10 * owner + index), owner, playable: owner === 0,
+      state.entities.push({...unit, ...face(card), id: 20 + 10 * owner + index, owner, playable: owner === 0,
         hp: card.hp, maxHp: card.maxHp, baseHp: card.maxHp, attack: card.attack, baseAttack: card.attack,
         location: {zone: "BATTLEFIELD", index, player: owner}});
     });
@@ -162,9 +152,8 @@ export function stageBattlefieldStudy(
   const type = kind === "attack" ? "PHYSICAL_ATTACK" : kind === "hero_power" ? "HERO_POWER" : "SPELL";
   const action = message.actions.all.find(a => a.actionType === type)!;
   message.actions.all = [{...action, sourceId, targetKeyToActions: study.targetIds.map((target, i) =>
-    ({target: remapUnitId(target), action: 8 + i, friendlyBattlefieldIndex: 0}))}];
+    ({target, action: 8 + i, friendlyBattlefieldIndex: 0}))}];
   return {sourceId, requiresTarget: study.requiresTarget,
     inputs: reversed ? study.inputs?.opponent : study.inputs?.friend, multiTarget: study.targetIds.length > 1, untargeted: study.targetIds.length === 0,
-    graveyardTargetId: study.graveyardTargetId != null ? remapUnitId(study.graveyardTargetId) : undefined,
-    departingIds: study.departingIds?.map(remapUnitId)};
+    graveyardTargetId: study.graveyardTargetId, departingIds: study.departingIds};
 }

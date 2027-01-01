@@ -265,9 +265,8 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
           !setup.battlefieldStudy &&
           (setup.untargeted ||
             setup.cardTargetSelection?.trim().toUpperCase() === "NONE");
-        const nextAttempt = (activeSeat.current?.attempt ?? 0) + 1;
         const recordedCast = setup.battlefieldStudy
-          ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy, { takeEpoch: nextAttempt })
+          ? stageBattlefieldStudy(serverGameMessage, setup.battlefieldStudy)
           : {
             sourceId: source.id ?? sourceId,
             targetId: setup.target,

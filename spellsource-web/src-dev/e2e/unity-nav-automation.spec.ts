@@ -667,50 +667,6 @@ test.describe("Unity EventSystem Semantic Navigation Bridge (Playwright E2E)", (
       expect(optionLabels).toEqual(["You", "Opponent"]);
       await expect(povSelect).toHaveValue("opponent");
 
-      const readSnapshotTargetSets = () =>
-        desktopPage.evaluate(() => {
-          const cmds = ((window as any).__mockBridgeCommands || []).filter(
-            (c: any) => c.action === "load_visual_snapshot"
-          );
-          const byAttempt = new Map<string, { localPlayerId: number; targets: number[] }>();
-          for (const c of cmds) {
-            const targets =
-              c.serverGameMessage?.actions?.all?.[0]?.targetKeyToActions?.map(
-                (t: any) => t.target
-              ) ?? [];
-            const key = `${c.serverGameMessage?.localPlayerId}:${targets.join(",")}`;
-            byAttempt.set(key, {
-              localPlayerId: c.serverGameMessage?.localPlayerId,
-              targets,
-            });
-          }
-          return Array.from(byAttempt.values());
-        });
-
-      await expect
-        .poll(readSnapshotTargetSets, { timeout: 5_000 })
-        .toEqual([{ localPlayerId: 1, targets: [2030, 2031] }]);
-
-      // Switch POV Opponent -> You -> Opponent and verify per-take unit ID isolation across switches
-      await povSelect.selectOption("caster");
-      await expect(povSelect).toHaveValue("caster");
-      await expect
-        .poll(readSnapshotTargetSets, { timeout: 5_000 })
-        .toEqual([
-          { localPlayerId: 1, targets: [2030, 2031] },
-          { localPlayerId: 0, targets: [3030, 3031] },
-        ]);
-
-      await povSelect.selectOption("opponent");
-      await expect(povSelect).toHaveValue("opponent");
-      await expect
-        .poll(readSnapshotTargetSets, { timeout: 5_000 })
-        .toEqual([
-          { localPlayerId: 1, targets: [2030, 2031] },
-          { localPlayerId: 0, targets: [3030, 3031] },
-          { localPlayerId: 1, targets: [4030, 4031] },
-        ]);
-
       // Verify Record, Replay, and Full screen are icon-only and aligned on the exact same row
       const recordBtn = actionsRow.locator('[aria-label="Record battlefield"]');
       const replayBtn = actionsRow.locator('[aria-label="Replay effect"]');
