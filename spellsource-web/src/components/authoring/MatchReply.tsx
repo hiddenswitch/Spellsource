@@ -17,7 +17,7 @@ import { FiRefreshCw } from "@react-icons/all-files/fi/FiRefreshCw";
 import { IoPlayCircleOutline } from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import { BattlefieldAuthoring, type BattlefieldAuthoringProps } from "../webgl/SpellsourceWebGLCanvas";
 import { humanizeArtifactTitle } from "../../lib/authoring-artifact-title";
-import type { AuthoringLiveSession } from "../../lib/authoring-types";
+import type { AuthoringLiveSession, CardsMap } from "../../lib/authoring-types";
 import {CurrentCards} from "./DeckReply";
 import BespritedArtwork from "./BespritedArtwork";
 import {EffectReview} from "./EffectReview";
@@ -97,6 +97,7 @@ interface MatchReplyProps {
 type Reply = { opponentLobby?:string; identity: string; setup: MatchSetup; toolCallId?: string; restored?: boolean };
 type Seat = {
   key: string;
+  historicalCards?: CardsMap;
   connection:
     | Connection
     | {
@@ -129,10 +130,11 @@ function remember(key: string, value: string) {
   } catch { /* A private window can still play using its in-memory seat. */ }
 }
 
-export function MatchPlayerProvider({children, scope = "", projectId, resolveReplay}: {
+export function MatchPlayerProvider({children, scope = "", projectId, historicalCards, resolveReplay}: {
   children: ReactNode;
   scope?: string;
   projectId?: string;
+  historicalCards?: (revisionId: string) => CardsMap | undefined;
   resolveReplay?: (setup: MatchSetup) => Record<string, unknown>;
 }) {
   const apolloClient = useAuthoringApolloClient();
@@ -169,7 +171,12 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
     if (busy.current) return;
     const key = keyFor(reply);
     const showPlayer = (connection: Seat["connection"]) => {
-      const nextSeat = {key, reply, connection, attempt:(activeSeat.current?.attempt ?? 0) + 1};
+      // Only matches opened on the current draft follow edits while playing.
+      // A saved Play button from an earlier revision keeps that revision's art.
+      const setup = reply.setup;
+      const pinned = (!setup.kind || setup.kind === "draft") && setup.projectId === projectId && !setup.fromSnapshotId
+        ? historicalCards?.(setup.expectedBaseRevisionId) : undefined;
+      const nextSeat = {key, reply, connection, historicalCards: pinned, attempt:(activeSeat.current?.attempt ?? 0) + 1};
       activeSeat.current = nextSeat;
       if (!host) setHost(document.createElement("div"));
       setSeat(nextSeat);
@@ -409,7 +416,7 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
         setPending(undefined);
       }
     }
-  }, [apolloClient, host, keyFor, receipt, resolveReplay, scope, projectId, scopeKey]);
+  }, [apolloClient, host, keyFor, receipt, resolveReplay, scope, projectId, scopeKey, historicalCards]);
 
   // Keep register stable across renders. A streamed reply may remount while its seat is already live.
   const latestRequest = useRef(request);
@@ -457,12 +464,12 @@ export function MatchPlayerProvider({children, scope = "", projectId, resolveRep
 
   const setup = seat?.reply.setup;
   const liveCards = projectId && setup && (!setup.kind || setup.kind === "draft") && setup.projectId === projectId
-    && !setup.fromSnapshotId && !resolveReplay ? currentCards : undefined;
+    && !setup.fromSnapshotId && !resolveReplay ? seat?.historicalCards ?? currentCards : undefined;
   return <MatchPlayerContext.Provider value={{keyFor, seat, pending, error, receipt, request, register}}>
     {children}
     <div hidden ref={parking} />
     {host && seat && createPortal(<BattlefieldAuthoring live={!("serverGameMessage" in seat.connection)} {...seat.connection}
-      battlefield={setup && "battlefield" in setup ? setup.battlefield : undefined} liveCards={liveCards} reviewSprites={liveCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
+      battlefield={setup && "battlefield" in setup ? setup.battlefield : undefined} liveCards={liveCards} reviewSprites={liveCards && !seat.historicalCards ? review?.sprites : undefined} resumeAttempt={seat.attempt}
       onResumeMatch={receipt(seat.reply) ? () => { if (activeSeat.current?.key === seat.key) return request(seat.reply, "resume"); } : undefined}
       onReplayMatch={() => {
         if (activeSeat.current?.key !== seat.key) return;

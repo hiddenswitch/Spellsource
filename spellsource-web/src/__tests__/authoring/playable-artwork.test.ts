@@ -2,6 +2,7 @@
 import {createHash} from "node:crypto";
 import {submitArtPrompt} from "../../pages/api/art/generate";
 import {uploadUrl} from "../../lib/authoring-uploads";
+import {liveMatchCardArt} from "../../lib/assigned-card-art";
 import type {ArtVariationBadgeEntry, CardsMap, GenerationContextJson} from "../../lib/authoring-types";
 import {artworkConsentForTurn} from "../../server/authoring/artwork-consent";
 import {prepareAssignedArt} from "../../server/authoring/art-proposals";
@@ -118,6 +119,19 @@ test("targeted pedestal, face, body, icon and actor event edits coexist on the p
   expect(pedestal).toMatch(/^\/art\/[a-f0-9]{64}\.png$/);
   expect(new Set([art.sprite!.named,art.cardSprite!.named,art.battlefieldSprite!.named,art.statusIcon,pedestal]).size).toBe(5);
   expect(JSON.parse(art.particleHierarchyJson!)).toMatchObject({actorEvents:{death:{tag:"Fall"}}});
+  expect(liveMatchCardArt(head()[hen])).toMatchObject({
+    spriteNamed:art.sprite!.named,cardSpriteNamed:art.cardSprite!.named,battlefieldSpriteNamed:art.battlefieldSprite!.named,
+    cardLayoutJson:art.cardLayoutJson,particleHierarchyJson:art.particleHierarchyJson,
+  });
+});
+
+test("invalid layout or private URL cannot break the other artwork in a live match",()=>{
+  const animation = "/art/" + "b".repeat(64) + ".aseprite";
+  const art = {sprite:{named:animation},cardSprite:{named:"https://private.invalid/draft"},cardLayoutJson:"{broken"};
+  const entry = {cardKey:hen,cardDesc:{id:hen,type:"MINION",name:"Hen",art}} as CardsMap[string];
+  expect(liveMatchCardArt(entry)).toMatchObject({
+    spriteNamed:animation,cardSpriteNamed:animation,battlefieldSpriteNamed:animation,cardLayoutJson:null,
+  });
 });
 
 test.each([

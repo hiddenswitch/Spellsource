@@ -7,6 +7,7 @@ import {AttachCastFrame,CritiqueCast} from "./EffectReview";
 import {IoPlayCircleOutline} from "@react-icons/all-files/io5/IoPlayCircleOutline";
 import {combatScenario, isBattlefieldStudy} from "../../lib/battlefield-study";
 import {MatchPlayerProvider} from "./MatchReply";
+import type { CardsMap } from "../../lib/authoring-types";
 import navigation from "./AuthoringNavigation.module.css";
 import {FiFileText} from "@react-icons/all-files/fi/FiFileText";
 import {FiX} from "@react-icons/all-files/fi/FiX";
@@ -333,6 +334,7 @@ const ExternalPrefillInjector: React.FC<{
 
 export interface ChatPaneProps extends ChatToolCallbacks {
   projectId: string;
+  historicalCards?: (revisionId: string) => CardsMap | undefined;
   threadId: string;
   threads?: AuthoringChatThreadSummary[];
   activeThreadId?: string;
@@ -486,7 +488,7 @@ export const ChatPane: React.FC<ChatPaneProps> = (props) => {
 
       <div className={navigation.column}>
         {header}
-        <MatchPlayerProvider scope={effectiveThreadId} projectId={props.projectId}><SavedConversation
+        <MatchPlayerProvider scope={effectiveThreadId} projectId={props.projectId} historicalCards={props.historicalCards}><SavedConversation
           key={effectiveThreadId}
           {...props}
           threadId={effectiveThreadId}

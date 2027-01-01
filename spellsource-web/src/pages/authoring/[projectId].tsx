@@ -1281,6 +1281,8 @@ const AuthoringWorkspacePage: React.FC = () => {
       >
         <CurrentCards.Provider value={cardsMap}>
           <ChatPane
+            historicalCards={id => id === project.headRevisionId ? undefined
+              : revisionCards(project.revisions?.find(revision => revision.id === id)?.cardsMap, true)}
             header={
               <>
                 <header className={navigation.header}>

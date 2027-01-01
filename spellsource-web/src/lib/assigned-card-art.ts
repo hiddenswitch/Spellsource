@@ -32,6 +32,40 @@ export function playableCardArt(art: CardArt): CardArt {
   return withPedestal(art, pedestal.named, false);
 }
 
+function matchSpriteName(value?: string | null) {
+  const hash = contentAddressedArtHash(value);
+  if (hash) return `/art/${hash}.png`;
+  if (value && (/^\/art\/[a-f0-9]{64}\.(?:aseprite|ase)$/.test(value) || !/[:/\\]/.test(value))) return value;
+  return null;
+}
+
+/** The live player receives artwork separately from the immutable game rules. */
+export function liveMatchCardArt({cardDesc, artHash}: AuthoringCardEntry, previewHash?: string) {
+  const art = cardDesc.art ?? {};
+  const spriteNamed = matchSpriteName(previewHash ?? art.sprite?.named ?? artHash);
+  let cardLayoutJson: string | null = null;
+  try {
+    const layout = playableCardArt(art).cardLayoutJson;
+    if (layout) {
+      const parsed = JSON.parse(layout);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) cardLayoutJson = layout;
+    }
+  } catch {
+    // Unity validates the whole batch. A malformed layout must not hide the other cards.
+  }
+  // Unity retains omitted overrides across edits and treats null as an explicit
+  // removal. Send the fallback portrait when a face or creature override is removed.
+  return {
+    spriteNamed,
+    cardSpriteNamed: matchSpriteName(art.cardSprite?.named) ?? spriteNamed,
+    battlefieldSpriteNamed: matchSpriteName(art.battlefieldSprite?.named) ?? spriteNamed,
+    cardLayoutJson,
+    particleHierarchyJson: art.particleHierarchyJson || null,
+    statusVisualJson: art.statusVisualJson || null,
+    vfxProgramJson: art.vfxProgramJson || null,
+  };
+}
+
 export function assignCardArt(
   entry: AuthoringCardEntry,
   reference: string,

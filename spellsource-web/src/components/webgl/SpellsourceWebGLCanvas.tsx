@@ -14,7 +14,7 @@ import React, {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import {contentAddressedArtHash} from "../../lib/assigned-card-art";
+import {liveMatchCardArt} from "../../lib/assigned-card-art";
 import type { AuthoringCardDesc, CardsMap, InlineSpriteSheetSpec } from "../../lib/authoring-types";
 import { graphqlHost } from "../../lib/config";
 import { resolveLegacyBuild, type UnityBuild } from "../../lib/webgl-build";
@@ -1312,7 +1312,8 @@ export const BattlefieldAuthoring = forwardRef<
       primed.add(hash);
     }
     const skinLayers: Array<{ priority: number; id: string; json: string }> = [];
-    const cards = Object.entries(liveCards).flatMap(([key, {cardDesc, artHash}]) => {
+    const cards = Object.entries(liveCards).flatMap(([key, entry]) => {
+      const {cardDesc} = entry;
       const cardId = cardDesc.id || key;
       if (!cardId || cardId === "hidden") return [];
       if (cardDesc.art?.skinOverridesJson) {
@@ -1320,17 +1321,7 @@ export const BattlefieldAuthoring = forwardRef<
         const priority = type === "FORMAT" ? 2 : type === "MISC_CONTENT" ? 1 : 3;
         skinLayers.push({ priority, id: cardId, json: cardDesc.art.skinOverridesJson });
       }
-      const named = cardDesc.art?.sprite?.named;
-      const hash = previews.get(key)?.hash ?? contentAddressedArtHash(named ?? artHash);
-      const spriteNamed = hash ? "/art/" + hash + ".png" : named || null;
-      if (spriteNamed && !hash && /[:/\\]/.test(spriteNamed)) return [];
-      return [{
-        cardId,
-        spriteNamed,
-        particleHierarchyJson: cardDesc.art?.particleHierarchyJson || null,
-        statusVisualJson: cardDesc.art?.statusVisualJson || null,
-        vfxProgramJson: cardDesc.art?.vfxProgramJson || null,
-      }];
+      return [{cardId, ...liveMatchCardArt(entry, previews.get(key)?.hash)}];
     });
     let mergedSkinOverridesJson: string | null = null;
     if (skinLayers.length > 0) {

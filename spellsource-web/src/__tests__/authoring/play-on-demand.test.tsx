@@ -1,6 +1,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import MatchReply, { MatchPlayerProvider, type MatchSetup } from "../../components/authoring/MatchReply";
+import {CurrentCards} from "../../components/authoring/DeckReply";
+import type {CardsMap} from "../../lib/authoring-types";
 
 jest.mock("next-auth/react", () => ({
   getSession: jest.fn(async () => ({
@@ -11,7 +13,7 @@ jest.mock("next-auth/react", () => ({
 
 jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
   BattlefieldAuthoring: (props: {
-    liveCards?: unknown;
+    liveCards?: CardsMap;
     battlefield?: {base64Png: string};
     playerKey?: string;
     accessToken?: string;
@@ -20,6 +22,7 @@ jest.mock("../../components/webgl/SpellsourceWebGLCanvas", () => ({
   }) => (
     <canvas
       data-live-art={Boolean(props.liveCards)}
+      data-hen={props.liveCards?.minion_farm_hen?.cardDesc.art?.cardLayoutJson}
       data-board={props.battlefield?.base64Png}
       aria-label={props.playerKey}
       data-authenticated={props.accessToken === "token"}
@@ -150,6 +153,37 @@ test.each(setups)(
     }
   }
 );
+
+test.each(["r29", "r30"])("opening %s uses that revision's art and only live drafts follow edits", async revision => {
+  const original = global.fetch;
+  global.fetch = jest.fn(async () => makeGraphQLActionResponse("MutateAuthoringProjectAction", {
+    webglAccessToken:"token", session:{playerKey:"seat"},
+  })) as unknown as typeof fetch;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const cards = (baseCardSprite: string) => ({
+    minion_farm_hen: {cardKey:"minion_farm_hen", cardDesc:{
+      id:"minion_farm_hen",type:"MINION",name:"Hen",art:{cardLayoutJson:JSON.stringify({baseCardSprite})},
+    }},
+  }) as CardsMap;
+  const view = (head: string) => <CurrentCards.Provider value={cards(head)}>
+    <MatchPlayerProvider projectId="farm" historicalCards={id => id === head ? undefined : cards(id)}>
+      <MatchReply replyId={"nest-"+revision} setup={{projectId:"farm",expectedBaseRevisionId:revision,mode:"BOT"}}/>
+    </MatchPlayerProvider>
+  </CurrentCards.Provider>;
+  const sprite = () => JSON.parse(container.querySelector("canvas")!.dataset.hen!).baseCardSprite;
+  try {
+    await act(async () => root.render(view("r30")));
+    await act(async () => container.querySelector("button")!.click());
+    expect(sprite()).toBe(revision);
+    await act(async () => root.render(view("r31")));
+    expect(sprite()).toBe(revision === "r29" ? "r29" : "r31");
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    global.fetch = original;
+  }
+});
 
 test("restored match inspection renders one turn summary and each distinct setup retains a Play button", async () => {
   const { default: MultimediaCard } = await import(

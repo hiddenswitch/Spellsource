@@ -2627,11 +2627,11 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       jest.spyOn(liveBridge, "inspectUnityGameState").mockImplementation(() => state as ReturnType<typeof inspectUnityGameState>);
       jest.spyOn(liveBridge, "inspectUnitySessionAuth").mockReturnValue({ token: "jwt-live-wrap" } as ReturnType<typeof inspectUnitySessionAuth>);
       const resume = jest.fn(async () => {});
-      const liveSeat = (hash: string, preview = false, matchId = "match-1") => (
+      const liveSeat = (hash: string, preview = false, matchId = "match-1", art = {}) => (
         <BattlefieldAuthoring
           matchId={matchId} onResumeMatch={resume}
           reviewSprites={preview ? [{cardKey:"draft",hash:"c".repeat(64),base64ArtPng:"png"}] : undefined}
-          liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION"}}} as CardsMap}
+          liveCards={{draft:{cardKey:"draft", artHash:hash, cardDesc:{id:"unit",name:"Private",type:"MINION",art}}} as CardsMap}
           controller={liveBridge}
           playerKey="pk-wrap"
           playerSecret="ps-wrap"
@@ -2640,7 +2640,11 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
       );
       jest.useFakeTimers();
       const advanceSeat = (ms: number) => act(() => {jest.advanceTimersByTime(ms);});
-      const liveMount = mountElement(liveSeat("a".repeat(64)));
+      // Hen's saved revision has both the old tool slot and the canonical layout.
+      const box = "/art/" + "e".repeat(64) + ".png";
+      const cardLayoutJson = JSON.stringify({baseCardSprite:box});
+      const hen = {cardLayoutJson,battlefieldCardSprite:{named:box},particleHierarchyJson:'{"events":[]}'};
+      const liveMount = mountElement(liveSeat("a".repeat(64), false, "match-1", hen));
       try {
         await flushMicrotasks();
         const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
@@ -2668,10 +2672,22 @@ describe("WebGL Battlefield Side-Canvas, Multi-Conversation Switcher & Multimedi
         Object.assign(state, {sessionPhase:"Live", totalEntityCount:12});
         advanceSeat(1200);
         expect(commands.find(c => c.action === "connect_authoring_match")?.sessionId).toBe("match-1");
-        const update = (hash: string) => ({action:"update_match_art", sessionId:"match-1",
-          cards:[{cardId:"unit",spriteNamed:"/art/"+hash.repeat(64)+".png",
-            particleHierarchyJson:null, statusVisualJson:null, vfxProgramJson:null}]});
-        expect(commands.filter(c => c.action === "update_match_art")).toEqual([update("a")]);
+        const update = (hash: string, overrides = {}) => {
+          const spriteNamed = "/art/" + hash.repeat(64) + ".png";
+          return {action:"update_match_art", sessionId:"match-1",
+            cards:[{cardId:"unit",spriteNamed,cardSpriteNamed:spriteNamed,battlefieldSpriteNamed:spriteNamed,
+              cardLayoutJson:null,particleHierarchyJson:null,statusVisualJson:null,vfxProgramJson:null,...overrides}]};
+        };
+        expect(commands.filter(c => c.action === "update_match_art")).toEqual([
+          update("a",{cardLayoutJson,particleHierarchyJson:hen.particleHierarchyJson}),
+        ]);
+        const face = "/art/" + "d".repeat(64) + ".png";
+        const body = "/art/" + "f".repeat(64) + ".aseprite";
+        act(() => liveMount.render(liveSeat("b".repeat(64),false,"match-1",{
+          cardLayoutJson, cardSprite:{named:face}, battlefieldSprite:{named:body},
+        })));
+        expect(commands.at(-1)).toEqual(update("b",{cardLayoutJson,cardSpriteNamed:face,battlefieldSpriteNamed:body}));
+        // Removing the overrides must restore the default portrait and pedestal.
         act(() => liveMount.render(liveSeat("b".repeat(64))));
         expect(commands.at(-1)).toEqual(update("b"));
         expect(sent).not.toContain("upsert_draft_cards");
