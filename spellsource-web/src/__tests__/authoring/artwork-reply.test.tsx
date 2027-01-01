@@ -109,6 +109,68 @@ test("generation retains private pixels, the submitted prompt and one unassigned
   }
 });
 
+test("all pages use the same physical pixel scale for sprites, excluding paintings and individual view", async () => {
+  const items = extractBatchableArtReplyItems("generate_card_art_variations", {}, {
+    items: [24, 44, 68].map(width => ({badge: "A" + width, artUrl: "/" + width + ".png", width, height: width})),
+  })!;
+  items.push({src:"/painting.jpg", alt:"Painting", painted:true, width:1024, height:1024});
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const ratio = window.devicePixelRatio;
+  let cellWidth = 175.5;
+  const rect = jest.spyOn(HTMLButtonElement.prototype,"getBoundingClientRect")
+    .mockImplementation(() => ({width:cellWidth} as DOMRect));
+  const scale = () => Number(container.querySelector<HTMLElement>("figure")!.parentElement!.style.getPropertyValue("--sprite-scale"));
+  const click = (label: string) => act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+  try {
+    window.devicePixelRatio = 2;
+    await act(async () => root.render(<ArtworkResults items={items} pageSize={2}/>));
+    // The largest sprite is on the next page. It must constrain the first two as well.
+    expect(scale() * window.devicePixelRatio).toBe(5);
+    await click("Next page");
+    expect(scale() * window.devicePixelRatio).toBe(5);
+    expect(container.querySelectorAll("img[data-grid-sprite]")).toHaveLength(1);
+    cellWidth = 160;
+    window.devicePixelRatio = 1.25;
+    window.dispatchEvent(new Event("resize"));
+    expect(scale() * window.devicePixelRatio).toBe(2);
+    await click("Individual view");
+    expect(container.querySelectorAll("figure")).toHaveLength(4);
+    expect(container.querySelector("figure")!.parentElement!.style.getPropertyValue("--sprite-scale")).toBe("");
+    await click("Grid view");
+    expect(scale() * window.devicePixelRatio).toBe(2);
+  } finally {
+    window.devicePixelRatio = ratio;
+    rect.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
+
+test("late sprite dimensions constrain both axes and replacing an image releases its old limit", async () => {
+  const rootNode = document.createElement("div");
+  const root = createRoot(rootNode);
+  const render = (src: string) => act(async () => root.render(<ArtworkResults
+    items={[{src:"/small",width:24,height:24,alt:"Small"},{src,alt:"Tall"}]}/>));
+  const rect = jest.spyOn(HTMLButtonElement.prototype,"getBoundingClientRect")
+    .mockReturnValue({width:176} as DOMRect);
+  try {
+    await render("/tall");
+    const img = rootNode.querySelector<HTMLImageElement>('img[alt="Tall"]')!;
+    const grid = img.closest("figure")!.parentElement!;
+    const scale = () => Number(grid.style.getPropertyValue("--sprite-scale"));
+    expect(scale()).toBe(4);
+    grid.querySelector("img")!.style.maxHeight = "240px";
+    Object.defineProperties(img, {naturalWidth:{value:26},naturalHeight:{value:100}});
+    await act(async () => img.dispatchEvent(new Event("load")));
+    expect(scale()).toBe(2);
+    await render("/replacement");
+    expect(scale()).toBe(4);
+  } finally {
+    rect.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
+
 test("paged artwork grid keeps stable height on partial last page and uses icon buttons for paging", async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const items = Array.from({ length: 12 }, (_, i) => ({

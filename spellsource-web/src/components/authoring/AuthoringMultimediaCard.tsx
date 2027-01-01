@@ -79,7 +79,7 @@ export interface MultimediaImageItem {
   base64?: string;
   title?: string;
   alt?: string;
-  metadata?: {joinUrl?: string};
+  metadata?: {joinUrl?: string; isPixelSprite?: boolean};
   cardKey?: string;
   badge?: string;
   seed?: number;
@@ -306,6 +306,8 @@ export function extractBatchableArtReplyItems(
     return artItems.map((item, idx) => ({
       key: `${item.badge || "art"}-${item.sha256 || idx}`,
       src: item.artUrl,
+      width: item.width,
+      height: item.height,
       card: item.cardKey,
       sha256: item.sha256,
       title: formatArtBadgeTitle(item.badge, item.cardKey, distinctCards > 1),
@@ -857,6 +859,8 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
   const artReplyItems: ArtworkReplyItem[] = artItems.map(item => ({
     key: item.badge,
     src: item.artUrl,
+    width: item.width,
+    height: item.height,
     card: item.cardKey,
     sha256: item.sha256,
     title: formatArtBadgeTitle(item.badge, item.cardKey, distinctArtCards > 1),
@@ -946,22 +950,24 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
     const urls = Array.isArray(content?.urls) ? content.urls.filter((url): url is string => typeof url === "string") : [];
     const media = nonQrMediaItems.flatMap(item => {
       const src = resolveMultimediaImageSrc(item);
-      return src ? [{src, alt: item.title || item.cardKey || "Generated artwork", title: item.title, painted: item.kind === "reference_art" && !(item as unknown as {metadata?: {isPixelSprite?: boolean}}).metadata?.isPixelSprite}] : [];
+      return src ? [{
+        src, width: item.width, height: item.height,
+        alt: item.title || item.cardKey || "Generated artwork", title: item.title,
+        painted: item.kind === "reference_art" && !item.metadata?.isPixelSprite,
+      }] : [];
     });
     const extraReplyItems: ArtworkReplyItem[] = artReplyItems.length > 0
       ? []
       : content?.kind === "data-comfyArt"
       ? privateComfyArtItems(content)
-      : (media.length ? media : urls.map(src => ({src, alt: "Generated artwork", title: undefined, painted: false}))).map(({src, alt, title, painted}, i) => ({
-          key: src + i,
-          src,
-          alt,
-          title: (media.length > 1 || urls.length > 1) ? title : undefined,
+      : (media.length ? media : urls.map(src => ({src, alt: "Generated artwork", title: undefined, painted: false}))).map((item, i) => ({
+          ...item,
+          key: item.src + i,
+          title: (media.length > 1 || urls.length > 1) ? item.title : undefined,
           prompt,
           nativeSource: source?.asepriteBase64,
           nativeCard: content?.kind === "data-asepriteOp",
           card: typeof content?.cardKey === "string" ? content.cardKey : undefined,
-          painted,
         }));
     const combinedReplyItems = [...artReplyItems, ...extraReplyItems];
     if (combinedReplyItems.length > 0 || typeof content?.error === "string") return <div data-tool-call-id={toolCallId}>

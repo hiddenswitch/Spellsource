@@ -21,6 +21,7 @@
 .artworkGrid .figure { display: flex; flex-direction: column; height: 100%; margin: 0; }
 .artworkGrid .actions { margin-top: auto; }
 .artworkGrid .image, .artworkGrid .painting { max-width: 100%; max-height: 16rem; }
+.artworkGrid .image { flex: none; width: calc(var(--pixel-width) * var(--sprite-scale, 1)); }
 .artworkGrid > figure:has(iframe) { grid-column: 1 / -1; }
 .badgeLabel { margin: 0 4px 0 0; padding: 0 2px; color: #cfcfd6; font-size: 12px; font-weight: 600; line-height: 32px; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .figure > p[role="alert"] { display: block; width: 100%; margin: 6px 0 0; color: #ffbcc5; font-size: 12.5px; line-height: 1.4; }

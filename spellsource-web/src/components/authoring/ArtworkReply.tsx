@@ -15,6 +15,8 @@ import styles from "./ArtworkReply.module.css";
 export interface ArtworkReplyItem {
   key?: string;
   src: string;
+  width?: number;
+  height?: number;
   prompt?: string;
   alt: string;
   title?: string;
@@ -76,6 +78,7 @@ export const ArtworkReply = React.memo(function ArtworkReply({
         alt={alt}
         loading="lazy"
         decoding="async"
+        data-grid-sprite={painted ? undefined : ""}
         className={painted ? styles.painting : styles.image}
         style={
           !painted && intrinsic?.src === src
@@ -201,6 +204,40 @@ export const ArtworkReply = React.memo(function ArtworkReply({
 const ARTWORK_GRID_THRESHOLD = 1;
 const ARTWORK_PAGE_SIZE = 8;
 
+// Share one physical pixel pitch across rows and pages. Older replies may only
+// have dimensions after the browser loads a sprite, so keep those by source.
+function fitGridSprites(
+  grid: HTMLDivElement,
+  items: ArtworkReplyItem[],
+  measured: Map<string, {width: number; height: number}>
+) {
+  const images = grid.querySelectorAll<HTMLImageElement>("img[data-grid-sprite]");
+  if (!images.length) return;
+  let cellWidth = Infinity;
+  for (const image of images) {
+    const src = image.getAttribute("src");
+    if (src && image.naturalWidth && image.naturalHeight) {
+      measured.set(src, {width: image.naturalWidth, height: image.naturalHeight});
+    }
+    const width = image.parentElement!.getBoundingClientRect().width;
+    if (width > 0) cellWidth = Math.min(cellWidth, width);
+  }
+  let widest = 0, tallest = 0;
+  for (const item of items) {
+    if (item.painted) continue;
+    const {width, height} = measured.get(item.src) ?? item;
+    if (width && width > widest) widest = width;
+    if (height && height > tallest) tallest = height;
+  }
+  if (!widest || !tallest || !Number.isFinite(cellWidth)) return;
+  const cellHeight = parseFloat(getComputedStyle(images[0]).maxHeight) || Infinity;
+  const dpr = window.devicePixelRatio || 1;
+  const fit = Math.min(4, cellWidth / widest, cellHeight / tallest) * dpr;
+  // Only downsample when even one physical pixel per source pixel won't fit.
+  const scale = (Math.floor(fit) || fit) / dpr;
+  grid.style.setProperty("--sprite-scale", String(scale));
+}
+
 export const ArtworkResults = React.memo(function ArtworkResults({
   items,
   pageSize = ARTWORK_PAGE_SIZE,
@@ -211,6 +248,7 @@ export const ArtworkResults = React.memo(function ArtworkResults({
   const [selectedLayout, setSelectedLayout] = useState<"grid" | "individual">();
   const [page, setPage] = useState(0);
   const gridRef = useRef<HTMLDivElement>(null);
+  const measured = useRef(new Map<string, {width: number; height: number}>());
   const [lockedGridHeight, setLockedGridHeight] = useState<number | undefined>();
   const lastGridWidthRef = useRef<number>(0);
 
@@ -232,11 +270,11 @@ export const ArtworkResults = React.memo(function ArtworkResults({
 
   useLayoutEffect(() => {
     const el = gridRef.current;
-    if (!isPagedGrid || !el) {
-      setLockedGridHeight(undefined);
-      return;
-    }
+    if (!isPagedGrid) setLockedGridHeight(undefined);
+    if (layout !== "grid" || !el) return;
     const measure = () => {
+      fitGridSprites(el, items, measured.current);
+      if (!isPagedGrid) return;
       const width = Math.round(el.getBoundingClientRect().width);
       if (lastGridWidthRef.current && Math.abs(width - lastGridWidthRef.current) > 2) {
         lastGridWidthRef.current = width;
@@ -252,11 +290,17 @@ export const ArtworkResults = React.memo(function ArtworkResults({
       }
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [isPagedGrid, isFullPage, clampedPage]);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(el);
+    el.addEventListener("load", measure, true);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      el.removeEventListener("load", measure, true);
+      window.removeEventListener("resize", measure);
+      el.style.removeProperty("--sprite-scale");
+    };
+  }, [layout, items, isPagedGrid, isFullPage, clampedPage, pageSize]);
 
   if (total === 0) return null;
   if (total === 1) {
