@@ -1,4 +1,4 @@
-import {useGuestSession} from "./client";
+import {useFullAccountSession} from "./client";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import { expect } from "@playwright/test";
@@ -25,7 +25,7 @@ test.describe("authoring WebGL internal C# game state and server-token mutations
 
     try {
       const graphql = await watchGraphQL(page);
-      const seat = await useGuestSession(page);
+      const seat = await useFullAccountSession(page);
       const candidate = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
       await page.goto(candidate ? "/game?buildId=" + encodeURIComponent(candidate) : "/game");
       await waitForClient(page);
