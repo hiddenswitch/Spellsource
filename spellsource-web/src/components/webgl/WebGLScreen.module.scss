@@ -125,6 +125,15 @@
   border-radius: 0;
 }
 
+// The filled Unity frame covers the platform's native dropdown arrow.
+.screen select {
+  appearance: none;
+  padding-right: 1.25em;
+  border-image-slice: 5 5 6 6;
+  background: #846f7f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 4' shape-rendering='crispEdges'%3E%3Cpath fill='white' d='M0 0h7v1H6v1H5v1H4v1H3V3H2V2H1V1H0Z'/%3E%3C/svg%3E")
+    no-repeat right 0.375em center / 0.4375em 0.25em padding-box;
+}
+
 .screen select option {
   background: #51446a;
 }
