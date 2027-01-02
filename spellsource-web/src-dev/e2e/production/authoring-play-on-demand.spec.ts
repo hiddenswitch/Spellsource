@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { queryUnityGameState } from "./client";
+import { queryUnityGameState, queryUnityUiTargets } from "./client";
 import { countLaunches, waitForSeat } from "./share-play";
 
 test("a guest opens a shared card, then plays the inline Unity match", async ({ page }, testInfo) => {
@@ -69,9 +69,12 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   if (candidate) expect(exposedToken).toBe(false);
   const firstTurn = (await queryUnityGameState(page))!.turnNumber;
   await expect(async () => {
-    // The stock right-rail target is centered 7% in from the edge.
+    // The website and player roll out independently. Click the rendered button
+    // on this canvas, including the safe-area offset of the running player.
+    const endTurn = (await queryUnityUiTargets(page)).find(target => target.name === "End Turn");
+    if (!endTurn) throw new Error("Unity has no interactable End Turn button");
     const bounds = (await canvas.boundingBox())!;
-    await canvas.click({ position: { x: bounds.width * 0.93, y: bounds.height * 0.5 } });
+    await canvas.click({ position: { x: bounds.width * endTurn.fx, y: bounds.height * endTurn.fy } });
     await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber,
       { timeout: 3500, intervals: [300] }).toBeGreaterThan(firstTurn);
   }).toPass({ timeout: 15_000 });
