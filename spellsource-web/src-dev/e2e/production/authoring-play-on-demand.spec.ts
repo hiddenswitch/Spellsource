@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { queryUnityGameState, queryUnityUiTargets } from "./client";
+import { handLayout, queryUnityGameState, queryUnityUiTargets } from "./client";
 import { countLaunches, waitForSeat } from "./share-play";
 
 test("a guest opens a shared card, then plays the inline Unity match", async ({ page }, testInfo) => {
@@ -42,6 +42,24 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   if (candidate) {
     const loaders = await page.evaluate(() => Array.from(document.scripts, script => new URL(script.src || location.href).pathname));
     expect(loaders.some(path => path.includes("/" + candidate + "/") && path.endsWith(".loader.js"))).toBe(true);
+    // Change the simulated display on the same live hand. Its CSS box stays
+    // inside the page even when Unity renders a full desktop framebuffer.
+    const size = page.getByRole("combobox", { name: "Preview size" });
+    for (const profile of ["desktop", "portrait", ""]) {
+      await size.selectOption(profile);
+      await expect.poll(async () => {
+        const hand = await handLayout(page);
+        if (!hand?.count || hand.rows !== 1) return false;
+        if (profile === "desktop") {
+          return Math.abs(hand.width - 1920) <= 1 && Math.abs(hand.height - 1080) <= 1 &&
+            hand.largeFaces === hand.count && hand.bottom >= 0;
+        }
+        return hand.largeFaces === 0 && (profile === "portrait"
+          ? Math.abs(hand.width - 1170) <= 1 && hand.height > hand.width
+          : hand.width <= 1100 && hand.width > hand.height);
+      }, { timeout: 20_000, message: `Hand layout in ${profile || "fit"} preview` }).toBe(true);
+    }
+    expect(launches()).toBe(1);
   }
   // Provide scroll room even on the short standalone share page.
   const spacer = await canvas.evaluateHandle(node => {
