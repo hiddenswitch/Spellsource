@@ -9,6 +9,9 @@ end
 
 local function layout(c)
     local w,h = view(c)
+    -- A resize can briefly pair a narrow canvas with the previous zoom.
+    -- Let the saved regions carry that frame until the camera settles.
+    if w < 240 or h < 185 then return {} end
     local cx,cy = w/2,h/2
     local r = {}
     local function put(name,x,y,dx,dy)
@@ -102,6 +105,7 @@ end
 local function slot(c,side,i,count)
     local base = c.regions[side.."_minion_lane"]
     local w,h = view(c)
+    if w < 240 or h < 185 then return nil end
     local k = i - (count+1)*.5
     local tall = w < 390 and h > 440
     local step = math.min(tall and 48 or 46, (base.width*w-40)/math.max(1,count-1))

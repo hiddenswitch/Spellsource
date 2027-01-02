@@ -240,6 +240,22 @@ test("the shipped room script keeps seven distinct feet per rank and native scal
   expect(views[2].row[33]*views[2].viewHeight).toBeCloseTo(92);
 });
 
+test("the room keeps its saved guides while the canvas changes ahead of the camera", async()=>{
+  const source = readFileSync("skills/spellsource-art/references/responsive-room.luau","utf8");
+  await compileBoardLayout(`
+    local room = (function() ${source} end)()
+    return {layout=function(c)
+      for _,size in ipairs({{1170/7,2532/7},{2532/7,1170/7}}) do
+        local resizing = {viewWidth=size[1],viewHeight=size[2],regions=c.regions}
+        assert(next(room.layout(resizing)) == nil)
+        assert(room.slot(resizing, "friendly", 1, 7) == nil)
+      end
+      assert(room.layout(c).friendly_hero ~= nil)
+      return {}
+    end}
+  `,1024,576,regions);
+});
+
 test("board layers freeze uploaded pixels and preserve per-region and per-slot visibility",async()=>{
   const {manifestPath} = await saveBoard(owner, layout, await png(512,288),{seed:1,lora,prompt:"workroom"});
   const artPath = "/workspace/artifacts/back.png", luauPath="/workspace/artifacts/seats.luau";
