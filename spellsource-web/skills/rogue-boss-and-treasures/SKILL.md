@@ -11,6 +11,8 @@ Start from the encounter the player faces. Inspect its saved `encounterSpec`, ca
 
 A boss needs a recognizable threat, a warning and a response. A treasure needs one memorable rule. For a new encounter adapt the [complete example with a short test deck](references/rogue-encounter-template.json). For a revision preserve unrelated fields. Keep supplied names and use short names for new bosses.
 
+Use the files under `/opt/spellsource-examples/rogue-boss-and-treasures/references/` directly in workspace Python. The linked examples remain available on earlier workers.
+
 ## Author the cards
 
 Keep boss and treasure cards noncollectible. Use `custom-mechanic-and-card` for rules and shared tooltips.

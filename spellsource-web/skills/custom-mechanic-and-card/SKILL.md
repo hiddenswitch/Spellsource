@@ -7,6 +7,8 @@ description: Create, repair or test a card and its supporting rules. Covers Card
 
 ## Find the smallest change that solves the problem
 
+Use `run_workspace_python` to load a complete minion, spell or weapon from `/opt/spellsource-examples/catalogue/`. The paired Cinderplate card and tests live in `/opt/spellsource-examples/custom-mechanic-and-card/references/`. Inspect the relevant fields and reuse the files directly.
+
 Read the selected card, its callers, tokens and existing tests with `inspect_project_and_catalogue`. Search `includeCatalogue: true` with a focused `query`, `spellClass` or `keywords` for a working precedent. Translate the request into one turn the player can take and the result they should see.
 
 If “this keeps buffing the wrong unit” describes an existing card, reproduce the event with a bystander. Check who caused the event, who received it and where the spell applies. Patch the incorrect field, keep the key and replay the same turn. If the rule works but its state is invisible, improve the text, tooltip or status art.

@@ -60,43 +60,14 @@ The cost buys a ward. A small glint peaks on `ctx.source.mana_badge` before a bl
 
 Put persistent icons and conditional pulses in `cardDesc.art.cardLayoutJson`. Keep one-shot motion in the spell plan. For a warded card, try this in `run_workspace_python` and inspect `mark.png` at 1× and 8×.
 
-```python
-from pathlib import Path
-from subprocess import run
-import json
+Run the [ward layout](ward-layout.py) in the art sandbox. Copy the file under `/workspace/artifacts` first to change the tray dock or the 9×9 TideMark. It writes the source JSON and a proof together.
 
-d = Path("/workspace/artifacts/vfx/ward")
-d.mkdir(parents=True, exist_ok=True)
-layout = {
-    "luauScript": {"source": """
-return function(ctx)
-    local dock = ctx.is_battlefield and "above_stats" or "middle_band"
-    return {
-        elements = {iconTray = {dock = dock}},
-        trayIcons = {{id = "ward", sprite = "TideMark", order = 1}}
-    }
-end"""},
-    "proceduralSprites": [{
-        "name": "TideMark", "width": 9, "height": 9, "frameCount": 1,
-        "source": """
-return function(frame)
-    for y = 0, 8 do
-        local half = math.min(y, 8 - y)
-        canvas.line("front", 4-half, y, 4+half, y, 42, 43, 98, 255)
-        if half >= 1 then
-            canvas.line("front", 5-half, y, 3+half, y, 74, 222, 232, 255)
-        end
-    end
-    canvas.line("front", 4, 3, 4, 5, 255, 255, 234, 255)
-end"""
-    }]
-}
-raw = json.dumps(layout)
-run(["spellsource-vfx", "validate", "--card-layout", "-", "--proof", d / "mark.png"],
-    input=raw, text=True, check=True)
+```python
+import subprocess, sys
+subprocess.run([sys.executable, "/opt/spellsource-examples/spellsource-art/references/ward-layout.py"], check=True)
 ```
 
-Check each program's line coverage. Omit `--proof` for layouts without procedural sheets. Use the source string `raw` once as `entity.art.cardLayoutJson` in a hand render payload. Run `spellsource-vfx hand payload.json --out hand.png`. The CLI compiles in memory. Save the same source in `cardDesc.art.cardLayoutJson` through `upsert_cards`. Preserve unrelated art and layout fields on edits.
+Check each program's line coverage. Omit `--proof` for layouts without procedural sheets. Use the contents of `/workspace/artifacts/vfx/ward/layout.json` once as `entity.art.cardLayoutJson` in a hand render payload. Run `spellsource-vfx hand payload.json --out hand.png`. The CLI compiles in memory. Save the same source in `cardDesc.art.cardLayoutJson` through `upsert_cards`. Preserve unrelated art and layout fields on edits.
 
 Check the occupied portrait area and the numbers at game scale. Move the tray to the footer if it cuts across the illustration. The filmstrip uses stand-in actors. Verify the custom socket positions in [a Unity turn](battlefield-casts.md) with the actual card, two-digit values and the opposing viewpoint.
 
@@ -154,20 +125,7 @@ For an animated halo use `plan_status`. For a mark that follows irregular edges 
 
 Start with a pale, two-tone fastening just outside the left edge at the lower third. Test the row for real ink, skip protected areas, and reserve two pixels of left padding.
 
-```lua
-return function()
-    local y = math.floor(height / 3)
-    for x = 2, width - 1 do
-        if canvas.is_ink(x, y) then
-            if not canvas.is_protected(x, y) then
-                canvas.pset("back", x - 2, y, 98, 86, 131, 255)
-                canvas.pset("back", x - 1, y, 225, 231, 248, 255)
-            end
-            break
-        end
-    end
-end
-```
+Use [fastening.luau](fastening.luau) from `/opt/spellsource-examples/spellsource-art/references/`. It tests `canvas.is_ink` and `canvas.is_protected` at the edge before placing two pixels on the back layer.
 
 1. Call `build_spell_vfx({cardKey, validateOnly: true, statusCompanion: {source, seed: 1963}})`. Read `luauValidation.programs[0]`. These two probes use synthetic 15×15 and 54×75 masks. They cannot judge an actual eye, weapon or silhouette.
 2. Set `luauCompanion: {apiVersion: 1, source, seed: 1963}` inside the status visual object. Serialize it once as `cardDesc.art.statusVisualJson` using the card-editing tool. The revision API recompiles the source. Do not paste bytecode into a patch.

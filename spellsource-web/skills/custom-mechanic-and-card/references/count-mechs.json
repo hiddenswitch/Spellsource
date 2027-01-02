@@ -1,0 +1,16 @@
+{
+  "class": "DamageSpell",
+  "value": {
+    "class": "AlgebraicValueProvider",
+    "operation": "ADD",
+    "value1": 1,
+    "value2": {
+      "class": "EntityCountValueProvider",
+      "target": "FRIENDLY_MINIONS",
+      "filter": {
+        "class": "RaceFilter",
+        "race": "MECH"
+      }
+    }
+  }
+}

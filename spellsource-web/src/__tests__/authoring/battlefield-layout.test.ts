@@ -136,6 +136,29 @@ test("Play pins the actual pixels and the server-compiled program and only creat
   await expect(prepareBattlefield(owner,battlefield)).rejects.toThrow(/artwork has changed/);
 });
 
+test("second-seat art, anchors and program are independently validated and frozen", async () => {
+  const primary = await png(512,288);
+  const other = await png(320,256);
+  const recipe = {seed:1, lora, prompt:"opposite terrace"};
+  await saveBoard(owner,layout,primary,recipe);
+  const first = JSON.parse(mockFiles.get("artist/battlefield.json")!.toString());
+  mockFiles.set("artist/first.png",primary);
+  mockFiles.set("artist/first.json",Buffer.from(JSON.stringify({...first,artPath:"/workspace/artifacts/first.png"})));
+  const second = await saveBoard(owner,{...layout,width:320,height:256},other,recipe);
+  mockFiles.set("artist/reverse.luau",Buffer.from("return {layout=function(c) return {friendly_deck={x=.48}} end}"));
+  const request = {manifestPath:"/workspace/artifacts/first.json",opposingView:{
+    manifestPath:second.manifestPath,luauPath:"/workspace/artifacts/reverse.luau"}};
+  const {battlefield,alternate} = await prepareBattlefield(owner,request);
+  expect(battlefield.base64Png).toEqual(primary.toString("base64"));
+  expect(battlefield.bytecodeB64).toBeUndefined();
+  expect(battlefield.opposingView?.base64Png).toEqual(other.toString("base64"));
+  expect(battlefield.opposingView?.bytecodeB64).toBeTruthy();
+  expect(alternate?.validation.probes).toBe(64);
+  expect(JSON.stringify(battlefield)).not.toContain("/workspace/");
+  mockFiles.set("artist/battlefield.png",primary);
+  await expect(prepareBattlefield(owner,request)).rejects.toThrow(/artwork has changed/);
+});
+
 test.each([
   ["return {layout=function(c) if c.width == 390 then return {friendly_deck={x=2}} end return {} end}", /390 844.*friendly_deck/],
   ["return {slot=function() return {x=.5} end}", /Overlapping minion/],

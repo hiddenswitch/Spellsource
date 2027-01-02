@@ -470,11 +470,16 @@ export function createAuthoringAgentTools(ctx: AuthoringToolExecutionContext) {
           const {headRevisionId} = await ctx.getHeadState();
           const board = input.battlefield && await prepareBattlefield(ctx, input.battlefield);
           const proof = board && await boardProof(board);
+          const second = board?.alternate && await boardProof(board.alternate);
           // Only an explicit invitation creates a lobby. A Play result must never allocate a game.
           const invitation = input.opponentDecks
             ? await offerDecks(ctx.gqlClient, ctx.userSub, preparedSession(ctx.projectId), input.opponentDecks)
             : undefined;
-          return {playLabel:input.playLabel, ...(board && proof && {layoutValidation:{...board.validation, legend:proof.label}, media:[proof]}), summaryText:invitation
+          return {playLabel:input.playLabel, ...(board && proof && {
+            layoutValidation:{...board.validation, legend:proof.label,
+              ...(board.alternate && {opposingView:board.alternate.validation})},
+            media:second ? [proof, {...second, label:"Player 1 view. " + second.label}] : [proof],
+          }), summaryText:invitation
             ? "Opponent link ready in chat. The host presses Play and the guest joins using this link."
             : "Playtest ready. Press Play to begin.", matchSetup:{
             sourceMessageId:ctx.assistantMessageId, projectId:ctx.projectId, expectedBaseRevisionId:headRevisionId, mode:input.mode,

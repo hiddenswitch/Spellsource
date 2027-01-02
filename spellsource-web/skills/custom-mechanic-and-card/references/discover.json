@@ -1,0 +1,12 @@
+{
+  "class": "DiscoverSpell",
+  "spell": {
+    "class": "ReceiveCardSpell"
+  },
+  "cardFilter": {
+    "class": "CardFilter",
+    "cardType": "SPELL",
+    "heroClass": "BLUE"
+  },
+  "excludeSource": true
+}

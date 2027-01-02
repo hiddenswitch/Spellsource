@@ -7,6 +7,8 @@ description: Stage a board and hand, launch or inspect a Unity match, test a rev
 
 ## Stage what the designer needs to see
 
+For planning scenery, use the packed Unity views and hit boxes in `spellsource-art/references/battlefield-layout.md`. For a playable scenario, read the premade decks directly from `/opt/spellsource-examples/live-playtest-and-rebalance/references/full-game.json` with workspace Python.
+
 - **A scene or screenshot.** Build a real position with the requested sides, units and hand. Reuse existing cards. For missing pieces save the playable draft with `new-hero-class` or `custom-mechanic-and-card`, then finish unpublished project cards with `spellsource-art`. Verify the saved revision before preparing Play. A one-turn scene can use short decks.
 - **A custom arena.** When the venue or placement itself is requested, use `spellsource-art/references/battlefield-layout.md` to build the surface and guides. Supply `battlefield` beside `scenario` on `start_match`. A normal matchup uses the existing board.
 - **An interaction.** Give the player enough Lun, legal targets and a reason to choose between plays. A frost spell in hand makes sense beside an enemy about to attack and a friendly unit that benefits from Frozen enemies. For a demonstration of just one cast or attack, use the recorded Unity action in `spellsource-art`. To test the rules or let the designer keep playing, use a match.

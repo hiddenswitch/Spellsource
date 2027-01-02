@@ -1,74 +1,12 @@
-# Triggers, Auras, Filters, and ValueProviders
+# Triggers, auras and dynamic values
 
-## 1. Self-Scoped vs Board-Scoped Triggers (`hostTargetType`)
-- **Self-Targeted Event (`"Whenever this minion takes damage..."`)**:
-```json
-{
-  "trigger": {
-    "eventTrigger": {
-      "class": "DamageReceivedTrigger",
-      "hostTargetType": "IGNORE_OTHER_TARGETS"
-    },
-    "spell": {
-      "class": "BuffSpell",
-      "target": "SELF",
-      "attackBonus": 2
-    }
-  }
-}
-```
-- **Self-Sourced Event (`"After this minion attacks..."`)**:
-```json
-{
-  "trigger": {
-    "eventTrigger": {
-      "class": "AfterPhysicalAttackTrigger",
-      "hostTargetType": "IGNORE_OTHER_SOURCES"
-    },
-    "spell": {
-      "class": "DrawCardSpell",
-      "value": 1
-    }
-  }
-}
-```
-- **Friendly Player Event (`"After you cast a spell..."`)**:
-```json
-{
-  "trigger": {
-    "eventTrigger": {
-      "class": "AfterSpellCastedTrigger",
-      "sourcePlayer": "SELF"
-    },
-    "spell": {
-      "class": "MissilesSpell",
-      "target": "ENEMY_CHARACTERS",
-      "value": 1,
-      "howMany": 2
-    }
-  }
-}
-```
+Copy the matching JSON fragment from `/opt/spellsource-examples/custom-mechanic-and-card/references/`. Test with a second copy in play to catch accidental cross-triggers.
 
-## 2. Dynamic Scaling (`EntityCountValueProvider` + `AlgebraicValueProvider`)
-```json
-{
-  "class": "DamageSpell",
-  "value": {
-    "class": "AlgebraicValueProvider",
-    "operation": "ADD",
-    "value1": 1,
-    "value2": {
-      "class": "EntityCountValueProvider",
-      "target": "FRIENDLY_MINIONS",
-      "filter": {
-        "class": "RaceFilter",
-        "race": "MECH"
-      }
-    }
-  }
-}
-```
+| Situation | Condition | File |
+| --- | --- | --- |
+| This minion receives damage | `IGNORE_OTHER_TARGETS` | [damage-received.json](damage-received.json) |
+| This minion attacks | `IGNORE_OTHER_SOURCES` | [after-attacking.json](after-attacking.json) |
+| You cast a spell | `sourcePlayer` set to `SELF` | [after-spell.json](after-spell.json) |
+| Damage grows with friendly Mechs | Count with a race filter and add one | [count-mechs.json](count-mechs.json) |
 
-## 3. Continuous Board & Hand Auras (`BuffAura` & `CardCostModifierAura`)
-- Use `AURA_RUSH`, `AURA_TAUNT`, `AURA_LIFESTEAL` inside `AttributeAura` (never raw `RUSH` / `TAUNT` on an aura, so removing the aura bearer cleanly removes the granted keyword).
+Use `AURA_RUSH`, `AURA_TAUNT` or `AURA_LIFESTEAL` inside `AttributeAura` so removing the bearer also removes the keyword it granted.

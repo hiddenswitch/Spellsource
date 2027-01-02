@@ -5,6 +5,8 @@ description: Implement or repair a scripted SpellHost handler and verify the sav
 
 # Scripted card rules
 
+Use the files under `/opt/spellsource-examples/author-card-code/references/` directly in workspace Python. The linked examples remain available on earlier workers.
+
 ## Locate the failure
 
 Reproduce the turn with the current revision. Check the targeting prompt, rule descriptor, bound module, entry point and test fixture. Fix the layer that fails. Use `custom-mechanic-and-card` when an existing effect can express the rule. A working hit with a missing animation belongs in `spellsource-art`.

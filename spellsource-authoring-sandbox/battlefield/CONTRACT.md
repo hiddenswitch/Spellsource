@@ -53,3 +53,36 @@ that would crop controls it reflows that axis to the original normalized layout.
 Luau may refine regions before slot distribution and reshape individual slots.
 Both callbacks use normalized viewport coordinates. See the art skill's
 `references/battlefield-layout.md` for the author API.
+
+## Two seats and side-specific art
+
+A board can also carry one optional `opposingView` with the same fields as
+the main view. Both views are validated independently and frozen together.
+Seat 1 uses the second view when present. A seat change selects the complete
+image, anchors and compiled layout program again. In either view the near
+side is `friendly`. An omitted alternate keeps the shared board.
+
+In a match skin, optional `friendly` and `enemy` objects each accept the same
+`slots`, `paths` and `sprites` sections as the shared skin. A side match wins
+for that element. Common targets and unmatched elements retain their shared
+mapping. The player uses current entity ownership and viewer-relative mounts.
+
+## Unity scene captures
+
+Use the Unity Editor menu **Spellsource → Battlefield → Export current board
+for Blender** in Play Mode with a board mounted. The exported JSON contains
+the camera basis, physical viewport, projected anchors and slots, packed
+sprite PNGs with transformed plane corners, and transformed box corners.
+This is a visual snapshot. It omits game rules, hidden card identities, hand
+faces, text meshes, particle systems and shader postprocessing.
+
+To refresh the shipped examples, run the Unity EditMode filter
+`UnityBoardGuideTests;HandLayoutRecoveryTests.WorkshopBoard` and copy
+`Logs/UnityBoard/<width>x<height>.json` to `boards/` and
+`Logs/WorkshopBoard/1468x824-sparse.json` to `boards/sparse.json`.
+Run `make_starter.py` with bpy 5.2 and the Aseprite CLI. This rebuilds
+the packed scene and layered guide. The outlines are convex envelopes of
+the default 42×25 minion bases and 45×22 hero trays, enlarged by two art
+pixels in each direction. They map all full-rank captures back into a
+640×360 painting using centered cover. They do not predict every possible
+custom layout, animation pose or screen aspect.

@@ -7,6 +7,8 @@ description: Draw, repair or assign card art and status effects. Build a custom 
 
 ## Choose what the player should see
 
+For a layout or clearance question, inspect [Unity captures in Blender](references/battlefield-layout.md#inspect-unity-geometry-in-blender). Start from the packed scene or the Besprited safe regions. Reusable scripts, cels and workflows live under `/opt/spellsource-examples/spellsource-art/` in the worker. Copy the required file and print only relevant fields.
+
 Read the card, its rules and existing assets. For a battlefield, hand or matchup, use the saved project cards and stage them with `live-playtest-and-rebalance`. Only design a new background or standalone image when that is the requested object.
 
 | Request | Start here |

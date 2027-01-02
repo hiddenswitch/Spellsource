@@ -71,3 +71,22 @@ test {
     showStackTraces true
   }
 }
+
+// Keep executable examples available to the offline Python and Blender interpreters.
+// The same sources are still readable through Workshop skill links on older workers.
+def authoringExamples = tasks.register('authoringExamples', Sync) {
+  into layout.buildDirectory.dir('authoring-examples')
+  from('../spellsource-web/skills') {
+    include '*/references/**/*.json', '*/references/*.groovy', '*/references/*.java',
+        '*/references/*.luau', '*/references/*.py', '*/assets/*.aseprite'
+    exclude '**/__pycache__/**'
+  }
+  from('../spellsource-cards-git/src/main/resources/cards/collectible') {
+    include '**/spell_lightning_strike.json', '**/minion_spiritblade_dancer.json',
+        '**/weapon_silvershot_pistol.json', '**/minion_seeker_ashi.json'
+    into 'catalogue'
+    includeEmptyDirs = false
+    eachFile { path = 'catalogue/' + name }
+  }
+}
+tasks.named('shadowJar') { dependsOn authoringExamples }

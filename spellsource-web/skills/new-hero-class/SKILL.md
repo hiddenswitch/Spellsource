@@ -5,6 +5,8 @@ description: Create or revise a class, its hero, power and first playable cards.
 
 # New Hero Class End-to-End Authoring
 
+Use the files under `/opt/spellsource-examples/new-hero-class/references/` directly in workspace Python. The linked examples remain available on earlier workers.
+
 ## Find the decision the player makes
 
 Start with the theme and the active revision. Use `inspect_project_and_catalogue` with `includeCatalogue: true` and a focused `query`, `keywords` or `spellClass`. Find the closest existing mechanic, a possible partner and an answer. What choice will make this class feel different? What can the opponent see and do about it?

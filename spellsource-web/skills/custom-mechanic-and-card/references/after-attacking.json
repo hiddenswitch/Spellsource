@@ -1,0 +1,12 @@
+{
+  "trigger": {
+    "eventTrigger": {
+      "class": "AfterPhysicalAttackTrigger",
+      "hostTargetType": "IGNORE_OTHER_SOURCES"
+    },
+    "spell": {
+      "class": "DrawCardSpell",
+      "value": 1
+    }
+  }
+}

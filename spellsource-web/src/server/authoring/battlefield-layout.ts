@@ -10,11 +10,14 @@ const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const artifact = (suffix: string) => z.string().max(200).regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]+$/)
   .refine(path => !path.includes("..") && !path.includes("//") && path.endsWith(suffix), "Use a workspace artifact ending in " + suffix);
 export const layoutPath = artifact(".json");
-export const battlefieldInput = z.object({
+const viewInput = z.object({
   manifestPath: layoutPath,
   luauPath: artifact(".luau").optional(),
   layoutPath: layoutPath.optional().describe("Optional revised projection for the same sketch, e.g. after moving only the markers."),
-}).strict().describe("Custom board returned by krea2-battlefield. Include luauPath for responsive placement. Omit for the normal game board.");
+}).strict();
+export const battlefieldInput = viewInput.extend({
+  opposingView: viewInput.optional().describe("Optional complete second camera view for player 1. Keep friendly regions nearest that viewer."),
+}).describe("Custom board returned by krea2-battlefield. Include luauPath for responsive placement. Omit for the normal game board.");
 
 const dimension = z.number().int().min(64).max(640).multipleOf(4);
 const fraction = z.number().min(0).max(1);
@@ -33,8 +36,9 @@ export const boardLayout = z.object({
     ctx.addIssue({code:"custom", path:["regions"], message:"Expected exactly one guide named " + name});
 }).transform(layout => ({...layout, regions:regionNames.map(name => layout.regions.find(r => r.name === name)!)}));
 export type BoardLayout = z.output<typeof boardLayout>;
-export type MatchBattlefield = Pick<BoardLayout, "version" | "width" | "height" | "regions"> &
+type BattlefieldView = Pick<BoardLayout, "version" | "width" | "height" | "regions"> &
   {base64Png: string; bytecodeB64?: string};
+export type MatchBattlefield = BattlefieldView & {opposingView?: BattlefieldView};
 
 const manifest = z.object({
   layout: boardLayout, artPath: artifact(".png"), artSha256: hash,
@@ -87,7 +91,14 @@ export async function saveBoard(owner: Owner, layout: BoardLayout, png: Buffer, 
 // A Play reply pins the validated pixels and program. Replays never resolve a
 // mutable workspace path or accept agent-supplied bytecode.
 export async function prepareBattlefield(owner: Owner, input: z.input<typeof battlefieldInput>) {
-  const request = battlefieldInput.parse(input);
+  const {opposingView, ...main} = battlefieldInput.parse(input);
+  const primary = await prepareView(owner, main);
+  const alternate = opposingView && await prepareView(owner, opposingView);
+  if (alternate) primary.battlefield.opposingView = alternate.battlefield;
+  return {...primary, alternate};
+}
+
+async function prepareView(owner: Owner, request: z.output<typeof viewInput>) {
   const saved = manifest.parse(JSON.parse((await bytes(owner, request.manifestPath, 32768)).toString()));
   const layout = request.layoutPath ?
     boardLayout.parse(JSON.parse((await bytes(owner, request.layoutPath, 16384)).toString())) : saved.layout;
@@ -107,7 +118,7 @@ export async function prepareBattlefield(owner: Owner, input: z.input<typeof bat
 
 // A private registration proof for the model, drawn from resolved VM output.
 // Unity is the only player. No annotations enter the gameplay image or the match.
-export async function boardProof(board: Awaited<ReturnType<typeof prepareBattlefield>>) {
+export async function boardProof(board: Awaited<ReturnType<typeof prepareView>>) {
   const png = Buffer.from(board.battlefield.base64Png,"base64");
   const height = 288;
   const tiles = await Promise.all(board.views.map(async ({aspect,row}) => {

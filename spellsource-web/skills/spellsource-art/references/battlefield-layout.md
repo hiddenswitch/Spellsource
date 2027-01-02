@@ -2,6 +2,26 @@
 
 Use this when the arena or the arrangement of game pieces is part of the requested design. For a matchup, hand or example screenshot, start with the cards and the position in `live-playtest-and-rebalance`. A new venue still needs a playable position. Keep the blockout, guide and diagnostic views private during iteration. Present the finished board through the usual **Play** action.
 
+## Inspect Unity geometry in Blender
+
+For planning, use `run_workspace_python` with `runtime: "blender"`. These are snapshots of the mounted Unity game, with the visible 3D sprite cels packed into the file. No WebGL session is needed. Pick a fresh output directory.
+
+```python
+import battlefield as board
+print(board.unity_views())  # physical pixels, DPR, side counts and 50 PPU rank span
+scene = board.from_unity("/workspace/artifacts/court", snapshot="widest")
+board.shot(scene)
+board.shot(scene, overview=True, collision=True)
+```
+
+Request `inspectPng` for `/workspace/artifacts/court/board.png` and `/workspace/artifacts/court/overview.png`. Use `snapshot="sparse"` for two friendly units and one enemy, a listed size for a full board, or the path of an exported Unity scene JSON. Add `background="/workspace/artifacts/my-board.png"` to try any painting with centered cover. Use `guides=False` for an unobstructed shot. Save edits before calling `shot`, which reopens the saved file. Each new scene replaces the working Blender scene.
+
+- Start with the widest measured rank. The 1280×720 fixture fits seven per side. The center-to-center span along the longer rank is about 321 game pixels. The camera is orthographic. One Blender unit is one Unity unit, or 50 source pixels. In Blender, X and Y follow Unity X and Z, and Z is height. Keep the slab at Z = 0.
+- The mint and coral outlines reserve the friendly and enemy bases across the seven measured screens. Keep these areas flat. They include a two-texel allowance. Allow extra headroom above bases for actor silhouettes. Yellow wires in the overview are real Unity box colliders. The separate `GameplayAnchors` collection has 17 editable placement guides. The original anchors are available in each object's `unity_anchor_px` property.
+- The sprite and hit-box objects have `unity_path` properties. Use the Blender MCP to inspect world positions or move scenery. Text, hand faces, shader effects and moving particles are omitted. The snapshot is a spatial reference. Test play in Unity after moving anchors or changing the layout program.
+- Ready-made files live at `/opt/battlefield/tools/starter/board.blend` and `/opt/battlefield/tools/starter/safe-regions.aseprite`. The source captures live under `/opt/battlefield/tools/boards/`. Copy files into a fresh artifact path before editing. For Besprited, copy the guide to a unique basename directly in `/workspace/artifacts/` and open it using `besprited_open` with that file path. Paint on the empty layer. The gold guides mark the hands, controls and piles of the widest view. Hide the guides for export.
+- Use `board.render(scene)` to export a clean sketch from the saved geometry. It excludes reference images, actors and colliders. Use a full-rank fixture for the 16-aligned export sizes. Keep the default in-game placement by leaving out `battlefield` on Play. For a custom layout verify the slot program against the guides. The default distributor uses horizontal lanes.
+
 ## Block out the venue
 
 Decide where the action happens before modeling the edges. In a tidal court, stairs explain the entrances and low walls hold the water back. A dim compass in the floor marks the middle without competing with a target ring. Keep the slab at Z = 0, quiet behind both ranks. Reserve raised silhouettes and strong contrast for the perimeter. A narrow bridge needs space for seven opponents at once. If the space is too tight, widen its deck or curve the ranks before shrinking the pieces.
@@ -11,8 +31,7 @@ Use `run_workspace_python` with `runtime: "blender"` for a 75-second offline Pyt
 ```python
 import battlefield as board
 folder = board.init("/workspace/artifacts/tides")
-print((folder / "courtyard.py").read_text())
-print((folder / "layout.luau").read_text())
+print(folder)  # edit courtyard.py and layout.luau in place
 ```
 
 Edit the copied Python to design this venue. Run it with the same interpreter. Request `inspectPng: ["/workspace/artifacts/tides/colored_sketch.png"]` on the call. The starter saves the scene, then renders a new guide and `layout.json`.
@@ -95,3 +114,7 @@ Build a fitting `manage_game_session` `start_match` scenario using verified proj
 Omit `luauPath` for defaults. For guide-only edits, set `battlefield.layoutPath` to a revised export with the same sketch digest. Fix validation errors before presenting Play.
 
 Inspect coverage, warnings and the private strip of desktop, tablet, portrait and landscape views. Gold marks controls, mint marks friendly slots and coral marks enemy slots. Check that both ranks stay on the floor and leave space for targeting. Include a sparse position and a crowded one when the geometry is unusual. Only a real Unity playtest verifies actor sizes, targeting and occlusion. The reply keeps the checked board intact. To revise it, edit the sources and stage a new Play reply.
+
+## Two viewpoints
+
+The default painting, regions and compiled Luau work for both seats. To look back across an asymmetric venue, pass a second complete view in `battlefield.opposingView` with its own `manifestPath` and optional `layoutPath` and `luauPath`. Player 1 sees that view. Keep `friendly_*` nearest the viewer in both views. Check both registration strips. For a sprite that changes with ownership, use the [side-specific skin](backgrounds.md#match-wide-art-overrides).

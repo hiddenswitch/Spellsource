@@ -103,3 +103,31 @@ def mcp(blend=None, *calls):
                 results.append(result.structuredContent or [part.text for part in result.content if part.type == "text"])
             return results
     return asyncio.run(session())
+
+
+def unity_views():
+    """Available Unity fixture JSON files, starting with the greatest measured rank span."""
+    from unity_board import profiles
+    return profiles()
+
+
+def from_unity(directory, *, snapshot="widest", background=None):
+    """Create an editable Unity board with packed sprite art, wire hit boxes and hidden anchors.
+    Pass an installed view name or your own JSON export, plus an optional PNG board.
+    """
+    import unity_board
+    folder = Path(directory).resolve()
+    if not folder.is_relative_to("/workspace/artifacts"):
+        raise ValueError("Choose an artifact directory")
+    folder.mkdir(parents=True, exist_ok=False)
+    return unity_board.build(folder / "board.blend", snapshot, background)
+
+
+def shot(blend, *, overview=False, collision=False, guides=True):
+    """Render a private Blender proof. The saved file and its hidden guide settings stay unchanged."""
+    import unity_board
+    path = Path(blend).resolve(strict=True)
+    if path.suffix != ".blend" or not path.is_relative_to("/workspace/artifacts"):
+        raise ValueError("Choose a .blend under /workspace/artifacts")
+    return unity_board.shot(path, path.with_name("overview.png" if overview else "board.png"),
+                            overview=overview, collision=collision, guides=guides)

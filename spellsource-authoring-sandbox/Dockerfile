@@ -6,6 +6,7 @@ ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:5891b26-1798783110@sha
 # Keep the regular Python, Besprited, VFX and Gradle environments independent.
 # Build with --build-arg WORKSPACE_BASE=<current sandbox digest> for a Blender-only refresh.
 ARG WORKSPACE_BASE=workspace
+ARG EXAMPLES_BASE=with_blender
 FROM ubuntu:26.04 AS blender_kit
 ARG BLENDER_MCP_REV=5181fa06d5c601e910eb680a0012d20d1203b8d5
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -139,17 +140,23 @@ WORKDIR /workspace
 
 ENTRYPOINT ["java", "--enable-preview", "--add-opens=java.base/java.lang=ALL-UNNAMED", "-Xms256m", "-Xmx1536m", "-XX:+UseZGC", "-jar", "/opt/spellsource-sandbox/spellsource-authoring-sandbox.jar"]
 
-FROM ${WORKSPACE_BASE}
+FROM ${WORKSPACE_BASE} AS with_blender
 USER root
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     libegl1 libegl-mesa0 libsm6 libxkbcommon0 libxrender1 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=blender_kit /opt/battlefield /opt/battlefield
-COPY battlefield/ /opt/battlefield/tools/
 RUN echo /opt/battlefield/tools > /opt/battlefield/venv/lib/python3.13/site-packages/battlefield.pth
 RUN ln -s /opt/battlefield/blender/blender /usr/local/bin/blender \
-    && ln -s /opt/battlefield/tools/blender-mcp-bridge /usr/local/bin/blender-mcp-bridge \
     && ln -s /opt/battlefield/venv/bin/blender-mcp /usr/local/bin/blender-mcp \
     && /opt/battlefield/venv/bin/python -I -c 'import bpy, blmcp; assert bpy.app.version == (5, 2, 1)' \
     && blender --background --factory-startup --version
+USER 1000:1000
+
+# Updating examples against a pinned Blender worker keeps its other runtimes intact.
+FROM ${EXAMPLES_BASE}
+COPY battlefield/ /opt/battlefield/tools/
+COPY build/authoring-examples/ /opt/spellsource-examples/
+USER root
+RUN ln -sfn /opt/battlefield/tools/blender-mcp-bridge /usr/local/bin/blender-mcp-bridge
 USER 1000:1000

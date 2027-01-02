@@ -133,6 +133,12 @@ def shade(data, camera):
 def main(path):
     bpy.ops.wm.open_mainfile(filepath=str(path), load_ui=False, use_scripts=False)
     scene = bpy.context.scene
+    # Never bake a snapshot's actors, reference art or guides into a new board.
+    if "source_viewport" in scene:
+        for obj in scene.objects:
+            if "unity_path" in obj or obj.name == "Reference · Board art":
+                obj.hide_render = True
+        scene.objects["Board · Z = 0"].hide_render = False
     camera = scene.camera
     if not camera or camera.data.type != "ORTHO":
         raise ValueError("Choose an active orthographic camera")

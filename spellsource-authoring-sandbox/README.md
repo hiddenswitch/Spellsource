@@ -29,3 +29,20 @@ For a Blender-only image refresh, build the module Dockerfile with `--build-arg 
 From the repository root, run `./gradlew :spellsource-authoring-sandbox:test :spellsource-authoring-sandbox:shadowJar` and `bash scripts/lint-release`. Build the worker with the module as its context and one current shadow jar in `build/libs/`. Run the Python suite with a built native CLI, web dependencies and `SPELLSOURCE_UNITY_RENDERER_BIN` configured. The web tests in `src/__tests__/authoring/workspace-python.test.ts` and `workspace-gradle.test.ts` exercise the bounded runners.
 
 Before changing the image pin, compare the old and new entrypoint, user, environment and non-VFX binaries. In a disposable worker, check a Java and Groovy match, an existing Besprited document, Python imports and normal command resolution, then run and rerun all four VFX studies including `badge-relay`. Check that the original document and unrelated files survive. Update the tenant example, hosted template and web runtime image together. Existing claims retain their worker until normal expiry.
+
+## Board and example refresh
+
+The [Unity export procedure](battlefield/CONTRACT.md#unity-scene-captures)
+produces the eight board captures and the two editable starters under
+`/opt/battlefield/tools`. `run_workspace_python` can copy the starter files
+directly, and its Blender runtime exposes `battlefield.unity_views()`,
+`battlefield.from_unity(...)` and `battlefield.shot(...)`.
+
+Run `./gradlew :spellsource-authoring-sandbox:authoringExamples` from the
+repository root before building an examples-only image. The task also runs
+with `shadowJar`. Use `--build-arg EXAMPLES_BASE=<pinned Blender worker>`
+to reuse the installed interpreters. Keep runnable files under
+`spellsource-web/skills/<skill>/references`. The build makes these available
+at `/opt/spellsource-examples/<skill>/references`, along with sample cels
+under `assets` and complete game cards under `/opt/spellsource-examples/catalogue`.
+The web skill links remain a fallback for workspaces using earlier images.

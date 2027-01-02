@@ -156,6 +156,41 @@ assert len(set(img.getdata())) > 15 and any(r > g + 20 for r,g,b in img.getdata(
 obj, check = board.mcp(scene, ("get_object_detail_summary", {"name":"friendly_hero"}),
     ("execute_blender_code", {"code":"import bpy\\nresult = {'count':len(bpy.data.collections['GameplayAnchors'].objects)}"}))
 assert obj["result"]["name"] == "friendly_hero" and check["result"]["count"] == 17
+
+# Reopen packed art, reproject all the actual collider centers, then substitute a painting.
+from pathlib import Path
+from math import dist
+from mathutils import Vector
+from bpy_extras.object_utils import world_to_camera_view
+assets = Path("/opt/battlefield/tools")
+examples = Path("/opt/spellsource-examples")
+assert json.loads((examples/"custom-mechanic-and-card/references/minion_cinderplate_sentinel.json").read_text())["type"] == "MINION"
+assert (examples/"spellsource-art/references/ember-recall.luau").is_file()
+assert (examples/"catalogue/weapon_silvershot_pistol.json").is_file()
+views = board.unity_views()
+assert len(views) >= 8 and views[0]["name"] == "1280x720" and views[0]["span"] > 320
+assert (assets/"starter/safe-regions.aseprite").stat().st_size > 1000
+bpy.ops.wm.open_mainfile(filepath=str(assets/"starter/board.blend"), load_ui=False, use_scripts=False)
+assert all(img.packed_file for img in bpy.data.images if img.type == "IMAGE")
+assert len(bpy.data.collections["GameplayAnchors"].objects) == 17
+for view in views:
+    snap = json.loads((assets / "boards" / (view["name"]+".json")).read_text())
+    path = board.from_unity("/workspace/artifacts/"+view["name"],snapshot=view["name"])
+    scene = bpy.context.scene
+    hits = bpy.data.collections["Unity · Collision boxes"].objects
+    assert len(hits) == len(snap["geometry"]["boxes"])
+    assert len(bpy.data.collections["Unity · Visible sprites"].objects) == len(snap["geometry"]["billboards"])
+    for side, label in (("friendly","Local"),("enemy","Opposing")):
+        for index, slot in enumerate(snap["slots"][side],1):
+            name = label+" Battlefield/Minion "+str(index)+" "
+            box = next(o for o in hits if o["unity_path"].startswith(name))
+            p = world_to_camera_view(scene,scene.camera,box.location)
+            assert dist((p.x*view["width"],p.y*view["height"]),slot)<.2, (name,view,p,slot)
+    if view["name"]=="1280x720":
+        assert board.shot(path,collision=True,overview=True).stat().st_size > 1000
+        assert len(board.render(path)["regions"]) == 17
+replacement = board.from_unity("/workspace/artifacts/replacement",snapshot="sparse",background=folder/"colored_sketch.png")
+assert board.shot(replacement).stat().st_size > 1000
 print("passed")
 `;
   const response = JSON.parse(execFileSync("docker", ["run","--rm","-i","--network","none","--read-only",
