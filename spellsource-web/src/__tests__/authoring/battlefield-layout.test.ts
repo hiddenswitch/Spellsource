@@ -136,7 +136,7 @@ test("Play pins the actual pixels and the server-compiled program and only creat
   expect(startAuthoringMatch).not.toHaveBeenCalled();
   expect(reply.matchSetup.battlefield.base64Png).toBe(image.toString("base64"));
   expect(reply.matchSetup.battlefield.bytecodeB64.length).toBeGreaterThan(40);
-  expect(reply.layoutValidation.probes).toBe(64);
+  expect(reply.layoutValidation.probes).toBe(87);
   expect(reply.media[0]).toMatchObject({kind:"board_diagram", height:288});
   expect(reply.matchSetup.battlefield.views).toBeUndefined();
   expect(reply.layoutValidation.coverage.missed).toEqual([]);
@@ -167,20 +167,60 @@ test("second-seat art, anchors and program are independently validated and froze
   expect(battlefield.bytecodeB64).toBeUndefined();
   expect(battlefield.opposingView?.base64Png).toEqual(other.toString("base64"));
   expect(battlefield.opposingView?.bytecodeB64).toBeTruthy();
-  expect(alternate?.validation.probes).toBe(64);
+  expect(alternate?.validation.probes).toBe(87);
   expect(JSON.stringify(battlefield)).not.toContain("/workspace/");
   mockFiles.set("artist/battlefield.png",primary);
   await expect(prepareBattlefield(owner,request)).rejects.toThrow(/artwork has changed/);
 });
 
 test.each([
-  ["return {layout=function(c) if c.width == 390 then return {friendly_deck={x=2}} end return {} end}", /390 844.*friendly_deck/],
+  ["return {layout=function(c) if c.width == 1170 then return {friendly_deck={x=2}} end return {} end}", /1170 2532.*friendly_deck/],
   ["return {slot=function() return {x=.5} end}", /Overlapping minion/],
   ["return {layout=function() while true do end end}", /budget/],
   ["return {slot=function() return {scale=0\/0} end}", /slot must fit/],
   ["return {slot=function(c) c.regions.end_turn.x=1 end}", /readonly/],
 ])("invalid Luau fails before the Play reply, %s",async (source, error)=>{
   await expect(compileBoardLayout(source as string,512,288,regions)).rejects.toThrow(error as RegExp);
+});
+
+test("the layout VM and registration strip use the Unity camera, including a dense portrait", async()=>{
+  const {views} = await compileBoardLayout(`return {layout=function(c)
+    assert(math.abs(c.viewWidth*c.pixelScale-c.width)<.001 and math.abs(c.viewHeight*c.pixelScale-c.height)<.001)
+    return {end_turn={x=.5 + 24/c.viewWidth,width=12/c.viewWidth}}
+  end}`,960,600,regions);
+  expect(views.map(v=>v.viewHeight)).toEqual([540,384,633,292.5]);
+  expect(views[0].row[80]).toBeCloseTo(.5+24/960);
+  expect(views[2].row[80]).toBeCloseTo(.5+24/292.5);
+  // The desktop sees the middle 960 x 540 texels of a larger painting.
+  const artPath="/workspace/artifacts/wide.png";
+  const left=await sharp({create:{width:480,height:540,channels:3,background:"#23abf1"}}).png().toBuffer();
+  const image=await sharp({create:{width:1920,height:540,channels:3,background:"#3f2b6d"}})
+    .composite([{input:left,left:480,top:0}]).png().toBuffer();
+  mockFiles.set("artist/wide.png",image);
+  const board=await prepareBattlefield(owner,{artPath});
+  const proof=await boardProof(board);
+  const rgb=await sharp(Buffer.from(proof.base64Data,"base64")).removeAlpha().raw().toBuffer();
+  expect(rgb.readUIntBE(3*(4*proof.width+12),3)).toBe(0x23abf1);
+  expect(rgb.readUIntBE(3*(4*proof.width+500),3)).toBe(0x3f2b6d);
+});
+
+test("the shipped room script keeps seven distinct feet per rank and native scale across crops", async()=>{
+  const source = readFileSync("skills/spellsource-art/references/responsive-room.luau","utf8");
+  const {views,probes} = await compileBoardLayout(source,1024,576,regions);
+  expect(probes).toBe(87);
+  for (const {row,aspect,viewHeight} of views) {
+    for (const first of [17,29]) {
+      for (let i=0;i<7;i++) {
+        const offset=5*(first+i);
+        expect(row[offset+4]).toBe(1);
+        if (i>0) expect((row[offset]-row[offset-5])*viewHeight*aspect).toBeGreaterThan(30);
+      }
+    }
+    expect(row[4]).toBe(1);
+    expect(row[44]).toBe(1);
+  }
+  expect(views[0].row[33]*views[0].viewHeight).toBeCloseTo(174);
+  expect(views[2].row[33]*views[2].viewHeight).toBeCloseTo(92);
 });
 
 test("board layers freeze uploaded pixels and preserve per-region and per-slot visibility",async()=>{

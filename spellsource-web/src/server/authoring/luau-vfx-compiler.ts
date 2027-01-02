@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 import sharp from "sharp";
+import stock from "./stock-board.json";
 import { z } from "zod";
 
 const tracer = trace.getTracer("spellsource.authoring.luau_vfx");
@@ -137,8 +138,16 @@ export async function compileBoardLayout(source: string, width: number, height: 
   regions: import("./battlefield-layout").BoardLayout["regions"]) {
   const bin = resolveLuauCliBinary();
   if (!bin) throw new Error("The native battlefield layout compiler is unavailable.");
-  const probes = [[1920,1080], [1024,768], [390,844], [844,390]].flatMap(([w,h]) =>
-    Array.from({length:13}, (_,n) => [w,h,n,12-n]).concat([[w,h,7,7],[w,h,0,0],[w,h,12,12]]));
+  // Use actual render buffers and measured camera pitch. CSS sizes produce a
+  // different crop and can cause Luau to choose the wrong layout.
+  const probes = stock.profiles.flatMap(({width:w,height:h,orthoSize}) => {
+    const pitch = Math.round(h / (100 * orthoSize));
+    return Array.from({length:13}, (_,n) => [n,12-n]).concat([[2,1],[2,2],[7,7],[0,0],[12,12]])
+      .map(([left,right]) => [w,h,left,right,pitch]);
+  });
+  const gallery = probes.length;
+  for (const [w,h,pitch] of [[1536,864,2],[1921,1080,3],[2048,1152,3],[2560,1440,3],[3840,2160,4]])
+    for (const [a,b] of [[2,1],[2,2],[7,7]]) probes.push([w,h,a,b,pitch]);
   const rects = regions.flatMap(r => [r.x, r.y, r.width, r.height, r.scale]);
   const result = await runLuauCli(bin, ["board", "-", [width,height].join(" "), rects.join(" "),
     ...probes.map(p => p.join(" "))], source);
@@ -160,8 +169,8 @@ export async function compileBoardLayout(source: string, width: number, height: 
     }
   });
   const views = result.layouts.flatMap((row, i) => {
-    const [w,h,friend,enemy] = probes[i];
-    return friend === 7 && enemy === 7 ? [{aspect:w/h, row}] : [];
+    const [w,h,friend,enemy,pitch] = probes[i];
+    return i < gallery && friend === 7 && enemy === 7 ? [{aspect:w/h, viewHeight:h/pitch, row}] : [];
   });
   return {bytecodeB64: result.bytecodeB64, coverage: result.coverage, probes: probes.length, warnings:[...warnings], views};
 }

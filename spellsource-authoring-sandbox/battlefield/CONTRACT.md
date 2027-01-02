@@ -13,9 +13,15 @@ through 8192 pixels per dimension, up to 32 MiB.
 The wire object has `version: 1`, `width`, `height` (native pixel dimensions),
 `base64Png` (opaque native PNG without prefix), `regions` (ordered array) and
 optional `bytecodeB64` (server compiled Luau only). No paths, URLs or source in
-the Unity command. Use a point-filtered, centered, full-bleed cover under the
-actors. For a viewport of W by H physical pixels draw art at
-`s = max(W / width, H / height)`, offset by half the excess on each axis.
+the Unity command. Use one centered point-filtered grid for the board, its actors and the
+hand. At a physical viewport W × H, Unity measures the integer pitch
+`p = round(H / (100 * camera.orthographicSize))`. Draw the image at
+`width*p` by `height*p`, with lower left
+`(round((W-width*p)/2), round((H-height*p)/2))`. Crop excess, mirror uncovered
+margins, and repeat very small textures when either axis needs over three copies.
+At 1920×1080 the stock camera shows 960×540 source pixels at 2×. At
+2048×1152 with a mouse it shows about 683×384 at 3×. A different canvas
+changes the painted area, never the relative size of a character or prop.
 Use the same safe viewport for drawing, hit targets, projection and VFX.
 Round final positions once on the display grid.
 
@@ -45,8 +51,11 @@ takes the same VM, bytecode, size_t lengths, status code and error convention as
 the other Luau functions. Null code and length 0 select the default resolver.
 Lengths for float arrays count floats.
 
-* Input is 91 floats. First W, H, native width, native height, friendly count,
-  enemy count. Then the 17 regions as x, y, width, height, scale.
+* Input is 92 floats. First W, H, native width, native height, friendly count,
+  enemy count. Then the 17 regions as x, y, width, height, scale. Last is the
+  camera pitch. Legacy 91-float callers retain their original cover projection.
+  In Luau, `ctx.pixelScale` is the pitch, `ctx.viewWidth` and `ctx.viewHeight`
+  are W and H divided by that pitch.
 * Output is 235 floats. The first 205 retain the original ABI. First 17 resolved viewport regions in the same format.
   Next 12 friendly then 12 enemy minion slots in board order, five floats each.
   Six visibility flags follow in friendly hero, friendly power, enemy hero,
@@ -57,7 +66,7 @@ Lengths for float arrays count floats.
   resolved transforms together. On failure or unsupported counts use stock
   layout, remove the custom backdrop and report the error. Never break play.
 
-The resolver tracks the cover projection while every region fits. On an axis
+The resolver tracks the centered painting while every region fits. On an axis
 that would crop controls it reflows that axis to the original normalized layout.
 Luau may refine regions before slot distribution and reshape individual slots.
 Both callbacks use normalized viewport coordinates. See the art skill's
@@ -112,5 +121,5 @@ Run `make_starter.py` with bpy 5.2 and the Aseprite CLI. This rebuilds
 the packed scene and layered guide. The outlines are convex envelopes of
 the default 42×25 minion bases and 45×22 hero trays, enlarged by two art
 pixels in each direction. They map all full-rank captures back into a
-painting at the widest capture's native pitch using centered cover. They do not predict every possible
+painting on the common source grid. They do not predict every possible
 custom layout, animation pose or screen aspect.

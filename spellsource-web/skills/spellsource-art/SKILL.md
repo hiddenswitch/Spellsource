@@ -9,7 +9,7 @@ description: Draw, repair or assign card art and status effects. Build a custom 
 
 For a layout or clearance question, inspect [Unity captures in Blender](references/battlefield-layout.md#inspect-unity-geometry-in-blender). Start from the packed scene or the Besprited safe regions. Reusable scripts, cels and workflows live under `/opt/spellsource-examples/spellsource-art/` in the worker. Copy the required file and print only relevant fields.
 
-For a new or revised venue, [measure, generate and repair it](references/battlefield-layout.md#finish-the-painting) before offering Play. Use the stock 960×600 board and 170 cm figure as scale references. Stage the exact finished PNG with `battlefield.artPath`. Keep the original paint on intact props when moving them.
+For a new or revised venue, [measure, generate and repair it](references/battlefield-layout.md#finish-the-painting) before offering Play. Measure visible actors and props on the shared grid. Preserve the original paint when moving a prop. Test sparse and full ranks across the [responsive layouts](references/battlefield-layout.md#check-the-playable-layout), fix collisions, then stage the exact finished PNG with `battlefield.artPath`.
 
 For minions, [choose the action](references/actor-events.md) from the rules. Bind the same SpellVfx hierarchy to `actorEvents.cast` for triggered damage or `attack` for a physical strike. Use `trigger` for an accent on the source.
 

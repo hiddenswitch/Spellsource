@@ -215,6 +215,9 @@ SS_LUAU_API int32_t ss_luau_compile(
 // then 17 source-image rects [center x, center y, width, height, scale].
 // Output: viewport rects then two banks of 12 slots. Pass null code for defaults.
 #define SS_BOARD_INPUT_FLOATS 91u
+// Grid-aware clients append the actual physical pixels per source texel.
+// The original 91-float form keeps its centered cover projection.
+#define SS_BOARD_GRID_INPUT_FLOATS (SS_BOARD_INPUT_FLOATS + 1u)
 // After the original 41 rectangles: hero and power (friendly, then enemy),
 // friendly and enemy lane, then two banks of 12 per-slot overrides.
 // -1 hides a backing, 0 inherits, 1 shows.

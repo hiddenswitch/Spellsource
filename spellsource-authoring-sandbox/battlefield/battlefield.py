@@ -127,7 +127,7 @@ def retouch(manifest, art, destination):
     return str(out)
 
 
-def scale_guide(snapshot="widest", canvas=(512,288), *, person_px=60, height_cm=170):
+def scale_guide(snapshot="widest", canvas=(960,600), *, person_px=60, height_cm=170):
     """A standing figure in source pixels, physical display pixels and native background pixels.
 
     Use for vertical billboard extents. Ground distances need floor projection.
@@ -138,12 +138,13 @@ def scale_guide(snapshot="widest", canvas=(512,288), *, person_px=60, height_cm=
     w,h = board["width"], board["height"]
     if min(person_px, height_cm, *canvas) <= 0:
         raise ValueError("Expected positive figure and canvas dimensions")
-    pitch = h / (100 * board["camera"]["orthoSize"])
-    cover = max(w/canvas[0], h/canvas[1])
-    unit = pitch/cover
-    return dict(person_cm=height_cm, source_px=person_px, physical_px=round(person_px*pitch,2),
-                native_px=round(person_px*unit,2), native_px_per_cm=person_px*unit/height_cm,
-                native_seat_width=round(40*unit,2), sprite_pitch=pitch, background_pitch=cover)
+    pitch = round(h / (100 * board["camera"]["orthoSize"]))
+    left = -round((w - canvas[0]*pitch)/2) / pitch
+    top = canvas[1] + (round((h - canvas[1]*pitch)/2) - h) / pitch
+    return dict(person_cm=height_cm, source_px=person_px, physical_px=person_px*pitch,
+                native_px=person_px, native_px_per_cm=person_px/height_cm,
+                native_seat_width=40, sprite_pitch=pitch, background_pitch=pitch,
+                visible_native=(left, top, left+w/pitch, top+h/pitch))
 
 
 def unity_views():

@@ -56,13 +56,13 @@ def hull(points):
 
 def footprints(board, width, height):
     """Flat reservations under the real minion and hero bases, including a 2 texel margin.
-    Invert Unity's centered cover fit into the shared painting, top-left origin.
+    Invert Unity's centered physical pixel grid into the shared painting, top-left origin.
     """
     w, h = board["width"], board["height"]
-    scale = max(w/width, h/height)
-    pitch = h / (100 * board["camera"]["orthoSize"])
+    pitch = round(h / (100 * board["camera"]["orthoSize"]))
+    left, bottom = round((w-width*pitch)/2), round((h-height*pitch)/2)
     def point(x, y):
-        return (round((x-w/2)/scale+width/2), round((h/2-y)/scale+height/2))
+        return (round((x-left)/pitch), round(height-(y-bottom)/pitch))
     for side in SIDES:
         for role, centers, size in (("minions", board["slots"][side], (42,25)),
                                     ("hero", [board["anchors"][side + "_hero"]], (45,22))):
@@ -73,7 +73,7 @@ def footprints(board, width, height):
                 for x,y in centers for i,j in ((1,0),(0,1),(-1,0),(0,-1)))
 
 
-def safe_areas(width=640, height=360):
+def safe_areas(width=960, height=600):
     paths = {}
     for profile in profiles():
         if profile["counts"] != [7,7]:
@@ -95,13 +95,13 @@ def _mesh(group, name, points, faces):
     return obj
 
 
-def _paint(obj, image, color, cache):
+def _paint(obj, image, color, cache, *, extension="CLIP"):
     import bpy
     data = obj.data
     uv = data.uv_layers.new()
     for loop in data.loops:
         uv.data[loop.index].uv = ((0,0),(1,0),(1,1),(0,1))[loop.vertex_index]
-    key = (image.name, color)
+    key = (image.name, color, extension)
     if key not in cache:
         mat = bpy.data.materials.new(image.name + " " + color)
         nodes = mat.node_tree.nodes
@@ -110,6 +110,7 @@ def _paint(obj, image, color, cache):
         tex = nodes.new("ShaderNodeTexImage")
         tex.image = image
         tex.interpolation = "Closest"
+        tex.extension = extension
         mul = nodes.new("ShaderNodeMixRGB")
         mul.blend_type = "MULTIPLY"
         mul.inputs[0].default_value = 1
@@ -240,8 +241,10 @@ def build(output, snapshot="widest", background=None):
         measure["height_cm"] = 170
         measure["sprite_px"] = [40,60]
         measure.color = (.2,.7,1,1)
-    for name, points in safe_areas(w,h).items():
-        obj = _mesh(reserve, "Reserve · " + name, [api.on_floor(x/w,1-y/h) for x,y in points],
+    pitch = round(h / (100 * camera["orthoSize"]))
+    view_w, view_h = w/pitch, h/pitch
+    for name, points in safe_areas(view_w, view_h).items():
+        obj = _mesh(reserve, "Reserve · " + name, [api.on_floor(x/view_w,1-y/view_h) for x,y in points],
                     [tuple(range(len(points)))])
         obj.display_type = "WIRE"
         obj.show_in_front = True
@@ -259,11 +262,13 @@ def build(output, snapshot="widest", background=None):
         # the artwork along the orthographic view ray to preserve its framing.
         slab = _mesh(floor,"Reference · Board art",[api.on_floor(x,y) for x,y in ((0,0),(1,0),(1,1),(0,1))],[(0,1,2,3)])
         slab.location += xyz(camera["forward"])*1.8
-        _paint(slab, image, "FFFFFFFF", cache)
-        scale = max(w/image.size[0], h/image.size[1])
+        drawn_w, drawn_h = image.size[0]*pitch, image.size[1]*pitch
+        left, bottom = round((w-drawn_w)/2), round((h-drawn_h)/2)
+        mode = "REPEAT" if w > 3*drawn_w or h > 3*drawn_h else "MIRROR"
+        _paint(slab, image, "FFFFFFFF", cache, extension=mode)
         for item in slab.data.uv_layers.active.data:
             u,v = item.uv
-            item.uv = (.5 + (u-.5)*w/(scale*image.size[0]), .5 + (v-.5)*h/(scale*image.size[1]))
+            item.uv = ((u*w-left)/drawn_w, (v*h-bottom)/drawn_h)
     # An orthographic overview is useful for seeing the billboard angle and collider depth.
     overview = cam.copy()
     overview.data = cam.data.copy()

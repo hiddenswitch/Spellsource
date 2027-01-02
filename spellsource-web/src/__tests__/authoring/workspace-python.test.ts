@@ -173,13 +173,17 @@ assert json.loads((examples/"custom-mechanic-and-card/references/minion_cinderpl
 assert (examples/"spellsource-art/references/ember-recall.luau").is_file()
 assert (examples/"catalogue/weapon_silvershot_pistol.json").is_file()
 views = board.unity_views()
-assert len(views) >= 12 and views[0]["name"] == "1920x1080" and views[0]["span"] > 367
+assert len(views) >= 15 and views[0]["name"] == "1920x1080" and views[0]["span"] > 367
 assert (assets/"starter/safe-regions.aseprite").stat().st_size > 1000
 import jaggies
 guide = board.scale_guide()
-assert guide["person_cm"] == 170 and guide["physical_px"] == 120 and guide["native_px"] == 32
-assert guide["native_seat_width"] == 21.33
-assert board.scale_guide(canvas=(960,600))["native_px"] == 60
+assert guide["person_cm"] == 170 and guide["physical_px"] == 120 and guide["native_px"] == 60
+assert guide["native_seat_width"] == 40 and guide["visible_native"] == (0,30,960,570)
+for size in [(512,288), (960,600), (1024,576)]:
+    zoom = board.scale_guide("2048x1152", canvas=size)
+    assert zoom["native_px"] == 60 and zoom["physical_px"] == 180
+    assert zoom["sprite_pitch"] == zoom["background_pitch"] == 3
+assert board.scale_guide(canvas=(1024,576))["visible_native"] == (32,18,992,558)
 assert jaggies.scan(assets/"starter/safe-regions.png")["width"] == 960
 assert not __import__("os").access(assets,__import__("os").W_OK)
 plain = folder/"plain.png"

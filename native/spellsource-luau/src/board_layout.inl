@@ -16,6 +16,7 @@ static_assert((regions + 2 * slots) * 5 == SS_BOARD_RECTS_FLOATS);
 
 struct Call : ProtectedRunArgs {
     const float* input;
+    float pitch;
     float result[SS_BOARD_OUTPUT_FLOATS];
 };
 
@@ -30,10 +31,13 @@ static bool valid(const float* r) {
 
 static void project(Call& c) {
     const float* in = c.input;
-    const float cover = std::max(in[0] / in[2], in[1] / in[3]);
+    const float cover = c.pitch;
     std::memcpy(c.result, in + 6, regions * 5 * sizeof(float));
     for (int axis = 0; axis < 2; ++axis) {
         const float zoom = cover * in[axis + 2] / in[axis];
+        // An undersized painting has margin copies. Keep controls distributed
+        // over the viewport instead of squeezing them into its center tile.
+        if (zoom <= 1.f) continue;
         bool visible = true;
         for (int i = 0; i < regions; ++i) {
             const float* r = c.result + 5*i + axis;
@@ -63,6 +67,9 @@ static void context(lua_State* L, const Call& c) {
     const char* keys[] = {"width", "height", "artWidth", "artHeight", "friendlyCount", "enemyCount"};
     for (int i = 0; i < 6; ++i) number(L, keys[i], c.input[i]);
     number(L, "aspect", c.input[0]/c.input[1]);
+    number(L, "pixelScale", c.pitch);
+    number(L, "viewWidth", c.input[0]/c.pitch);
+    number(L, "viewHeight", c.input[1]/c.pitch);
     lua_createtable(L, 0, regions);
     for (int i = 0; i < regions; ++i) {
         rect(L, c.result + 5*i);
@@ -188,7 +195,7 @@ static int run(lua_State* L) {
 extern "C" SS_LUAU_API int32_t ss_luau_run_board_layout(
     SsLuauVm* vm, const uint8_t* code, size_t code_len, const float* input, size_t input_len,
     float* output, size_t output_len, char* err, size_t err_cap) {
-    if (!vm || !input || !output || input_len != SS_BOARD_INPUT_FLOATS ||
+    if (!vm || !input || !output || (input_len != SS_BOARD_INPUT_FLOATS && input_len != SS_BOARD_GRID_INPUT_FLOATS) ||
         (output_len != SS_BOARD_OUTPUT_FLOATS && output_len != SS_BOARD_RECTS_FLOATS) || bool(code) != bool(code_len)) {
         write_err(err, err_cap, "Invalid board layout buffers");
         return SS_LUAU_ERR_INVALID_ARG;
@@ -206,6 +213,12 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_board_layout(
     }
     board::Call c{};
     c.input = input;
+    c.pitch = input_len == SS_BOARD_GRID_INPUT_FLOATS ? input[SS_BOARD_INPUT_FLOATS]
+        : std::max(input[0]/input[2], input[1]/input[3]);
+    if (!(c.pitch > 0 && c.pitch <= 65536)) {
+        write_err(err, err_cap, "Invalid board pixel scale");
+        return SS_LUAU_ERR_INVALID_ARG;
+    }
     board::project(c);
     if (code) {
         vm->ctx = RunContext{};

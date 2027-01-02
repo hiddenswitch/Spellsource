@@ -188,7 +188,7 @@ function stockViews() {
     for (const rank of [slots.friendly,slots.enemy]) {
       for (let i=0;i<12;i++) row.push(...(rank[i] ? rect([...rank[i],42*pitch,25*pitch]) : [0,0,0,0,0]));
     }
-    return {row,aspect:width/height};
+    return {row,aspect:width/height,viewHeight:height/pitch};
   });
 }
 
@@ -197,13 +197,27 @@ function stockViews() {
 export async function boardProof(board: Awaited<ReturnType<typeof prepareView>>) {
   const png = Buffer.from(board.battlefield.base64Png,"base64");
   const height = 288;
-  const tiles = await Promise.all(board.views.map(async ({aspect,row}) => {
+  const {width:artW,height:artH} = board.battlefield;
+  const pixels = await sharp(png).removeAlpha().toColourspace("srgb").raw().toBuffer();
+  const tiles = await Promise.all(board.views.map(async ({aspect,row,viewHeight}) => {
     const width = Math.round(height*aspect);
-    const frame = sharp(png).resize(width,height,{fit:"cover",position:"centre",kernel:"nearest"});
+    const pitch = height / viewHeight;
+    const repeat = viewHeight > 3*artH || viewHeight*aspect > 3*artW;
+    const project = (pos:number, extent:number, size:number) => {
+      const texel = Math.floor((pos+.5-extent/2)/pitch + size/2);
+      const period = repeat ? size : 2*size;
+      const n = ((texel % period) + period) % period;
+      return n < size ? n : period-1-n;
+    };
+    const crop = Buffer.alloc(width*height*3);
+    const columns = Array.from({length:width}, (_,x)=>project(x,width,artW));
+    for (let y=0; y<height; y++) {
+      const line = project(y,height,artH)*artW;
+      for (let x=0; x<width; x++)
+        crop.writeUIntBE(pixels.readUIntBE((line+columns[x])*3,3),(y*width+x)*3,3);
+    }
+    const frame = sharp(crop,{raw:{width,height,channels:3}});
     const layers = [...board.battlefield.billboards ?? []].sort((a,b)=>a.order-b.order);
-    const pitch = board.battlefield.placement === "stock"
-      ? height/(100*stock.profiles.find(p=>p.width/p.height===aspect)!.orthoSize)
-      : height/Math.max(270,344/aspect);
     if (layers.length) frame.composite(await Promise.all(layers.map(async layer=>{
       const [x,y,,,scale] = row.slice(5*regionNames.indexOf(layer.anchor));
       const texture = sharp(Buffer.from(layer.base64Png,"base64"));

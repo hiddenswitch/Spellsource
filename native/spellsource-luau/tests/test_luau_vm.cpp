@@ -590,7 +590,7 @@ return {
     ss_luau_free_buffer(bc);
 
     // Test board_layout v1 (91-in / 235-out) default resolver
-    float bin[SS_BOARD_INPUT_FLOATS]{};
+    float bin[SS_BOARD_GRID_INPUT_FLOATS]{};
     float bout[SS_BOARD_OUTPUT_FLOATS]{};
     bin[0] = 1920; bin[1] = 1080; bin[2] = 1920; bin[3] = 1088; bin[4] = 3; bin[5] = 2;
     for (int i = 0; i < 17; ++i) {
@@ -602,6 +602,12 @@ return {
     }
     CHECK(ss_luau_run_board_layout(vm, nullptr, 0, bin, SS_BOARD_INPUT_FLOATS, bout, SS_BOARD_OUTPUT_FLOATS, err, sizeof(err)) == SS_LUAU_OK, "run board layout default");
     CHECK(bout[17*5 + 4] == 1.0f && bout[(17+3)*5 + 4] == 0.0f, "3 friendly slots populated");
+    bin[0]=1536; bin[1]=864; bin[2]=960; bin[3]=600; bin[6]=.6f;
+    bin[SS_BOARD_INPUT_FLOATS]=2;
+    CHECK(ss_luau_run_board_layout(vm, nullptr, 0, bin, SS_BOARD_GRID_INPUT_FLOATS, bout, SS_BOARD_OUTPUT_FLOATS, err, sizeof(err)) == SS_LUAU_OK, "board grid");
+    CHECK(std::abs(bout[0] - .625f)<.0001f, "project a guide through the same 2x crop as Unity");
+    bin[SS_BOARD_INPUT_FLOATS]=0;
+    CHECK(ss_luau_run_board_layout(vm, nullptr, 0, bin, SS_BOARD_GRID_INPUT_FLOATS, bout, SS_BOARD_OUTPUT_FLOATS, err, sizeof(err)) == SS_LUAU_ERR_INVALID_ARG, "reject invalid pitch");
 
     ss_luau_vm_destroy(vm);
     return 0;

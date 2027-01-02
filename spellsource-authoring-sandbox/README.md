@@ -33,7 +33,7 @@ Before changing the image pin, compare the old and new entrypoint, user, environ
 ## Board and example refresh
 
 The [Unity export procedure](battlefield/CONTRACT.md#unity-scene-captures)
-produces eight full boards, one sparse capture and the two editable starters under
+produces fourteen full boards, one sparse capture and the two editable starters under
 `/opt/battlefield/tools`. `run_workspace_python` can copy the starter files
 directly, and its Blender runtime exposes `battlefield.unity_views()`,
 `battlefield.from_unity(...)` and `battlefield.shot(...)`.
