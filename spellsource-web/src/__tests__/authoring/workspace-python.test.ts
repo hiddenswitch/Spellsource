@@ -186,6 +186,8 @@ for view in views:
             box = next(o for o in hits if o["unity_path"].startswith(name))
             p = world_to_camera_view(scene,scene.camera,box.location)
             assert dist((p.x*view["width"],p.y*view["height"]),slot)<.2, (name,view,p,slot)
+    if view["name"]=="2560x1440":
+        assert board.shot(path).stat().st_size <= 2*1024*1024
     if view["name"]=="1280x720":
         assert board.shot(path,collision=True,overview=True).stat().st_size > 1000
         assert len(board.render(path)["regions"]) == 17

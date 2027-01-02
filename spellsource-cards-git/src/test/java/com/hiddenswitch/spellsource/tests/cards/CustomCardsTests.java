@@ -53,13 +53,28 @@ import static org.junit.jupiter.api.Assertions.*;
 @Execution(ExecutionMode.CONCURRENT)
 public class CustomCardsTests extends TestBase {
 
+	private DebugContext emptyBattlefield(DeckFormat format) {
+		// A random deck can summon units at game start, occupying the slots under test.
+		var context = createContext(HeroClass.TEST, HeroClass.TEST, false, format);
+		for (var player : context.getPlayers()) {
+			var deck = player.getDeck();
+			deck.clear();
+			for (int i = 0; i < 30; i++) {
+				deck.addCard(context.getCardById("minion_neutral_test"));
+			}
+		}
+		context.init();
+		context.getPlayers().forEach(player -> assertTrue(player.getMinions().isEmpty()));
+		return context;
+	}
+
 	@Test
 	public void chooseVacantBattlefieldSlotsAndKeepPositionsAfterDeath() {
 		var format = getDefaultFormat().clone();
 		var rules = new ArrayList<>(format.getRuleCardsList());
 		rules.add("enchantment_rule_six_unit_battlefield");
 		format.setRuleCards(rules.toArray(String[]::new));
-		var context = createContext(HeroClass.TEST, HeroClass.TEST, true, format);
+		var context = emptyBattlefield(format);
 		var player = context.getActivePlayer();
 		var logic = context.getLogic();
 
@@ -91,7 +106,7 @@ public class CustomCardsTests extends TestBase {
 		rules.add("enchantment_rule_six_unit_battlefield");
 		var smaller = standard.clone().setRuleCards(rules.toArray(String[]::new));
 		for (var format : List.of(smaller, standard)) {
-			var context = createContext(HeroClass.TEST, HeroClass.TEST, true, format);
+			var context = emptyBattlefield(format);
 			var logic = context.getLogic();
 			int capacity = format == smaller ? 6 : 7;
 			for (var player : context.getPlayers()) {

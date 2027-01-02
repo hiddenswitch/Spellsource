@@ -249,6 +249,9 @@ def build(output, snapshot="widest", background=None):
     overview.rotation_euler = (center-overview.location).to_track_quat("-Z","Y").to_euler()
     overview.data.ortho_scale = max(12,cam.data.ortho_scale)
     scene.render.engine = "CYCLES"
+    # Keep flat palette colors exact and full-resolution proofs below the
+    # workspace image limit, even on the 2560 × 1440 profile.
+    scene.render.dither_intensity = 0
     scene.cycles.samples = 1
     scene.cycles.use_denoising = False
     scene.cycles.transparent_max_bounces = 48
@@ -302,12 +305,15 @@ def shot(blend, output, *, overview=False, collision=False, guides=True):
     mint = flat("Friendly",(.26,1,.79))
     coral = flat("Enemy",(1,.29,.38))
     gold = flat("Collision",(1,.64,.14))
-    # Unity draws the champion portrait in front of its platform using a sort
-    # layer. Move only this proof along the view ray so the platform stays behind it.
-    if not overview:
-        for obj in bpy.data.collections["Unity · Visible sprites"].objects:
-            if "Character Pivot Point/Character" in obj["unity_path"]:
-                obj.location += scene.camera.matrix_world.to_3x3().col[2]*.25
+    # Unity sorts the champion in front of its platform and silhouette masks
+    # behind the actor. Separate those layers along the original view ray only
+    # for the proof, without changing the stored transforms.
+    towards_camera = bpy.data.objects["Unity · Game camera"].matrix_world.to_3x3().col[2]
+    for obj in bpy.data.collections["Unity · Visible sprites"].objects:
+        if "Character Pivot Point/Character" in obj["unity_path"] and not overview:
+            obj.location += towards_camera*.25
+        if obj["unity_path"].endswith("/Minion Edge"):
+            obj.location -= towards_camera*.005
     if collision:
         for obj in list(bpy.data.collections["Unity · Collision boxes"].objects):
             if obj.get("unity_path") not in ("Floor", "Rightmost Summon"):
