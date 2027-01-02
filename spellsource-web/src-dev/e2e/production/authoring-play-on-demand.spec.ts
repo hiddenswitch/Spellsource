@@ -69,9 +69,9 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   if (candidate) expect(exposedToken).toBe(false);
   const firstTurn = (await queryUnityGameState(page))!.turnNumber;
   await expect(async () => {
-    // Unity anchors End Turn at the right-center of its battlefield.
+    // The stock right-rail target is centered 7% in from the edge.
     const bounds = (await canvas.boundingBox())!;
-    await canvas.click({ position: { x: bounds.width * 0.966, y: bounds.height * 0.502 } });
+    await canvas.click({ position: { x: bounds.width * 0.93, y: bounds.height * 0.5 } });
     await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber,
       { timeout: 3500, intervals: [300] }).toBeGreaterThan(firstTurn);
   }).toPass({ timeout: 15_000 });
