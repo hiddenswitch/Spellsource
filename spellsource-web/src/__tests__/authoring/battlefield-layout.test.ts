@@ -2,7 +2,7 @@
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import sharp from "sharp";
-import {boardProof, boardLayout, boardPrompt, prepareBattlefield, readBoardGuide, regionNames, saveBoard} from "../../server/authoring/battlefield-layout";
+import {boardProof, boardLayout, boardPrompt, prepareBattlefield, prepareBoardPreview, readBoardGuide, regionNames, saveBoard} from "../../server/authoring/battlefield-layout";
 import {prepareComfyRun, runComfyGraph} from "../../server/authoring/comfy-tools";
 import {comfyCatalogue} from "../../server/comfy-client";
 import {compileBoardLayout} from "../../server/authoring/luau-vfx-compiler";
@@ -136,7 +136,7 @@ test("Play pins the actual pixels and the server-compiled program and only creat
   expect(startAuthoringMatch).not.toHaveBeenCalled();
   expect(reply.matchSetup.battlefield.base64Png).toBe(image.toString("base64"));
   expect(reply.matchSetup.battlefield.bytecodeB64.length).toBeGreaterThan(40);
-  expect(reply.layoutValidation.probes).toBe(87);
+  expect(reply.layoutValidation.probes).toBe(120);
   expect(reply.media[0]).toMatchObject({kind:"board_diagram", height:288});
   expect(reply.matchSetup.battlefield.views).toBeUndefined();
   expect(reply.layoutValidation.coverage.missed).toEqual([]);
@@ -167,7 +167,7 @@ test("second-seat art, anchors and program are independently validated and froze
   expect(battlefield.bytecodeB64).toBeUndefined();
   expect(battlefield.opposingView?.base64Png).toEqual(other.toString("base64"));
   expect(battlefield.opposingView?.bytecodeB64).toBeTruthy();
-  expect(alternate?.validation.probes).toBe(87);
+  expect(alternate?.validation.probes).toBe(120);
   expect(JSON.stringify(battlefield)).not.toContain("/workspace/");
   mockFiles.set("artist/battlefield.png",primary);
   await expect(prepareBattlefield(owner,request)).rejects.toThrow(/artwork has changed/);
@@ -204,10 +204,27 @@ test("the layout VM and registration strip use the Unity camera, including a den
   expect(rgb.readUIntBE(3*(4*proof.width+500),3)).toBe(0x3f2b6d);
 });
 
+test("private board links recompile only an owned visual recipe and ignore scenario data", async()=>{
+  const path="/workspace/artifacts/room/play.json";
+  const input = {artPath:"/workspace/artifacts/room/background.png", luauPath:"/workspace/artifacts/room/layout.luau"};
+  const art = await png(1024,576);
+  mockFiles.set("artist/room/background.png",art);
+  mockFiles.set("artist/room/layout.luau",Buffer.from("return {layout=function() return {} end}"));
+  mockFiles.set("artist/room/play.json",Buffer.from(JSON.stringify({operation:"start_match",scenario:{seed:2},battlefield:input})));
+  const preview = await prepareBoardPreview(owner,path);
+  expect(preview.base64Png === art.toString("base64")).toBe(true);
+  expect(preview.bytecodeB64!.length).toBeGreaterThan(12);
+  expect(preview).not.toHaveProperty("scenario");
+  await expect(prepareBoardPreview({userSub:"other"},path)).rejects.toThrow();
+  await expect(prepareBoardPreview(owner,path.replace("room",".."))).rejects.toThrow();
+  mockFiles.set("artist/room/play.json",Buffer.from(JSON.stringify({battlefield:{...input,bytecodeB64:"invalid"}})));
+  await expect(prepareBoardPreview(owner,path)).rejects.toThrow();
+});
+
 test("the shipped room script keeps seven distinct feet per rank and native scale across crops", async()=>{
   const source = readFileSync("skills/spellsource-art/references/responsive-room.luau","utf8");
   const {views,probes} = await compileBoardLayout(source,1024,576,regions);
-  expect(probes).toBe(87);
+  expect(probes).toBe(120);
   for (const {row,aspect,viewHeight} of views) {
     for (const first of [17,29]) {
       for (let i=0;i<7;i++) {

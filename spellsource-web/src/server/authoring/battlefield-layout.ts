@@ -114,8 +114,16 @@ export async function saveBoard(owner: Owner, layout: BoardLayout, png: Buffer, 
   }
 }
 
-// A Play reply pins the validated pixels and program. Replays never resolve a
-// mutable workspace path or accept agent-supplied bytecode.
+// A workspace preview can replace only the visual layer of a saved Play.
+// Treat the file like tool input. Never forward a supplied program or a match setup.
+export async function prepareBoardPreview(owner: Owner, path: string) {
+  const data = await bytes(owner, layoutPath.parse(path), 64 * 1024);
+  const doc = JSON.parse(data.toString("utf8"));
+  const {battlefield} = await prepareBattlefield(owner, doc?.battlefield);
+  return battlefield;
+}
+
+// The normal Play reply pins the validated pixels and program.
 export async function prepareBattlefield(owner: Owner, input: z.input<typeof battlefieldInput>) {
   const {opposingView, ...main} = battlefieldInput.parse(input);
   const primary = await prepareView(owner, main);

@@ -164,6 +164,49 @@ test.each(setups)(
   }
 );
 
+test("a workspace board has a separate Play button and uses the saved match origin", async()=>{
+  const oldFetch=global.fetch;
+  const rootEl=document.createElement("div");
+  const root=createRoot(rootEl);
+  const initial=location.href;
+  const calls:ReturnType<typeof parseGraphQLActionCall>[]=[];
+  const paths:string[]=[];
+  const setup = {projectId:"project",expectedBaseRevisionId:"base",sourceMessageId:"message",mode:"BOT" as const,
+    battlefield:{version:1 as const, width:960,height:600,base64Png:"original",regions:[]}};
+  global.fetch=jest.fn(async (_url: RequestInfo | URL, options?: RequestInit)=>{
+    const parsed=parseGraphQLActionCall(options);
+    if (parsed.operation === "preview_board") {
+      paths.push(String(parsed.payload.boardPath));
+      return makeGraphQLActionResponse(parsed.operationName,{board:{...setup.battlefield,base64Png:"preview"}});
+    }
+    calls.push(parsed);
+    return makeGraphQLActionResponse(parsed.operationName,{webglAccessToken:"token",session:{playerKey:"seat"}});
+  }) as unknown as typeof fetch;
+  try {
+    history.replaceState(null,"","#board=call_room&file=room/play.json");
+    await act(async()=>root.render(<MatchPlayerProvider projectId="project" scope="thread">
+      <MatchReply replyId="other" setup={setup} />
+      <MatchReply replyId="call_room" setup={setup} />
+    </MatchPlayerProvider>));
+    expect(paths).toEqual(["/workspace/artifacts/room/play.json"]);
+    expect(calls).toHaveLength(0);
+    const buttons=Array.from(rootEl.querySelectorAll("button"));
+    expect(buttons).toHaveLength(3);
+    await act(async()=>buttons[2].click());
+    expect(calls).toHaveLength(1);
+    expect(calls[0].payload).toMatchObject({toolCallId:"call_room",sourceMessageId:"message",threadId:"thread",expectedBaseRevisionId:"base"});
+    expect(calls[0].payload).not.toHaveProperty("battlefield");
+    expect(rootEl.querySelector("canvas")?.dataset.board).toBe("preview");
+    expect(setup.battlefield.base64Png).toBe("original");
+    await act(async()=>buttons[1].click());
+    expect(rootEl.querySelector("canvas")?.dataset.board).toBe("original");
+  } finally {
+    await act(async()=>root.unmount());
+    history.replaceState(null,"",initial);
+    global.fetch=oldFetch;
+  }
+});
+
 test.each(["r29", "r30"])("opening %s uses that revision's art and only live drafts follow edits", async revision => {
   const original = global.fetch;
   global.fetch = jest.fn(async () => makeGraphQLActionResponse("MutateAuthoringProjectAction", {

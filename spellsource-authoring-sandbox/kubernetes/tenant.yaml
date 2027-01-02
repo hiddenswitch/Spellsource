@@ -149,7 +149,7 @@ spec:
           emptyDir: {sizeLimit: 128Mi}
         - name: authoring-kit
           image:
-            reference: harbor.appmana.com/appmana/spellsource-authoring-kit:boards-4073-v1@sha256:730e64e3f4a570b028023a610691906fbf34d8efa6acec8212a8d81b094d1ea0
+            reference: harbor.appmana.com/appmana/spellsource-authoring-kit:boards-4073-v2@sha256:5343ef47593fcd41d0c1b22672b9d56d72e0fbc62780a6bdac47b85cd8e27968
             pullPolicy: IfNotPresent
 ---
 apiVersion: v1

@@ -149,6 +149,10 @@ Omit `luauPath` for defaults. For guide-only edits, set `battlefield.layoutPath`
 
 Inspect coverage, warnings and the private strip of desktop, tablet, portrait and landscape views. Gold marks controls, mint marks friendly slots and coral marks enemy slots. Check that both ranks stay on the floor and leave space for targeting. Include a sparse position and a crowded one when the geometry is unusual. Only a real Unity playtest verifies actor sizes, targeting and occlusion. The reply keeps the checked board intact. To revise it, edit the sources and stage a new Play reply.
 
+### Compare against a saved Play
+
+For a private, reversible test on an existing draft, save the normal start_match input as a JSON file under `/workspace/artifacts`. Use the same `battlefield` field as above. When the original reply's tool call ID and thread URL are available, append `#board=TOOL_CALL_ID&file=room/play.json` to that URL, using the real ID and the URL-encoded relative artifact path. The owner sees **Play workspace board** beside the original Play. Only the board is read from the file. The original scenario, revision and thread remain intact. Refresh after edits. To share a frozen copy, stage a new Play reply.
+
 ## Two viewpoints
 
 The default painting, regions and compiled Luau work for both seats. To look back across an asymmetric venue, pass a second complete view in `battlefield.opposingView` with its own `artPath` or `manifestPath` and any layout, layers and visibility rules it needs. Player 1 sees that view. Keep `friendly_*` nearest the viewer in both views. Check both registration strips. For a sprite that changes with ownership, use the [side-specific skin](backgrounds.md#match-wide-art-overrides).

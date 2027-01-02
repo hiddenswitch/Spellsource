@@ -43,6 +43,7 @@ import {
 } from "./workspace-events";
 
 const GUEST_BLOCKED_PROJECT_OPS = new Set([
+  "preview_board",
   "create_project",
   "commit_patch",
   "submit_treasure",
@@ -476,6 +477,7 @@ export async function executeAuthoringProjectAction(params: {
         hierarchyJson?: string;
         statusVisualJson?: string;
         projectId?: string;
+        boardPath?: string;
         webgl?: boolean;
         resumeToken?: string;
         previousResumeToken?: string;
@@ -514,6 +516,16 @@ export async function executeAuthoringProjectAction(params: {
       const { userSub, accessToken } = auth;
 
       try {
+        if (operation === "preview_board") {
+          if (typeof body.boardPath !== "string") return {status:400, error:"Choose a board recipe."};
+          const {prepareBoardPreview} = await import("./battlefield-layout");
+          try {
+            return {status:200, board:await prepareBoardPreview(auth, body.boardPath)};
+          } catch {
+            return {status:422, error:"Check the board and layout files in your workspace."};
+          }
+        }
+
         if (operation === "preview_combat") {
           if (!body.projectId || !body.scenario || typeof body.scenario !== "object") {
             return { status: 400, error: "Choose a project and a combat position." };

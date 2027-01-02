@@ -146,8 +146,12 @@ export async function compileBoardLayout(source: string, width: number, height: 
       .map(([left,right]) => [w,h,left,right,pitch]);
   });
   const gallery = probes.length;
-  for (const [w,h,pitch] of [[1536,864,2],[1921,1080,3],[2048,1152,3],[2560,1440,3],[3840,2160,4]])
-    for (const [a,b] of [[2,1],[2,2],[7,7]]) probes.push([w,h,a,b,pitch]);
+  // Also exercise the short touch and chat layouts, where a full row and
+  // the compact tray leave the least space. The CLI accepts up to 127 probes.
+  const sizes = [[1536,864,2],[1921,1080,3],[2048,1152,3],[2560,1440,3],[3840,2160,4],
+    [1440,900,2],[1078,718,2],[1472,832,3],[1536,1024,4],[1152,2496,3],[2496,1152,4],[1280,720,2]];
+  for (const [w,h,pitch] of sizes)
+    for (const [a,b] of [[2,1],[2,2],[7,7],[12,12]]) probes.push([w,h,a,b,pitch]);
   const rects = regions.flatMap(r => [r.x, r.y, r.width, r.height, r.scale]);
   const result = await runLuauCli(bin, ["board", "-", [width,height].join(" "), rects.join(" "),
     ...probes.map(p => p.join(" "))], source);

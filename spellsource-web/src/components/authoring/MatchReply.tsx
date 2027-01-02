@@ -480,8 +480,45 @@ export function MatchPlayerProvider({children, scope = "", projectId, historical
 }
 
 export default function MatchReply(props: MatchReplyProps) {
-  return useContext(MatchPlayerContext) ? <MatchPlayer {...props} /> :
-    <MatchPlayerProvider><MatchPlayer {...props} /></MatchPlayerProvider>;
+  const players = <>
+    <MatchPlayer {...props} />
+    {(!props.setup.kind || props.setup.kind === "draft") && props.setup.sourceMessageId &&
+      !props.setup.invitation && props.replyId && <WorkspaceBoard {...props} />}
+  </>;
+  return useContext(MatchPlayerContext) ? players : <MatchPlayerProvider>{players}</MatchPlayerProvider>;
+}
+
+// A private link offers a second board beside one saved draft. The original
+// Play keeps its pinned pixels and resume token. Both use the real rules and
+// conversation origin. The fragment carries a relative filename, never art.
+function WorkspaceBoard({setup, replyId, toolCallId = replyId}: MatchReplyProps) {
+  const client = useAuthoringApolloClient();
+  const [file, setFile] = useState("");
+  const [loaded, setLoaded] = useState<{file:string; board?:BattlefieldAuthoringProps["battlefield"]}>();
+  useEffect(() => {
+    const update = () => {
+      const hash = new URLSearchParams(location.hash.slice(1));
+      setFile(hash.get("board") === toolCallId ? (hash.get("file") ?? "") : "");
+    };
+    update();
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, [toolCallId]);
+  useEffect(() => {
+    if (!file) return;
+    const controller = new AbortController();
+    void executeProjectActionGql<{board:BattlefieldAuthoringProps["battlefield"]}>(
+      client, "preview_board", {boardPath:"/workspace/artifacts/" + file}, {signal:controller.signal}
+    )
+      .then(({board}) => { if (!controller.signal.aborted) setLoaded({file, board}); })
+      .catch(() => { if (!controller.signal.aborted) setLoaded({file}); });
+    return () => controller.abort();
+  }, [client, file]);
+  if (!file || (setup.kind && setup.kind !== "draft")) return null;
+  if (loaded?.file !== file) return <span role="status">Preparing workspace board…</span>;
+  if (!loaded.board) return <span role="alert">Could not load this board. Check the files in your workspace.</span>;
+  return <MatchPlayer replyId={replyId + ".preview." + file} toolCallId={toolCallId}
+    label="Play workspace board" setup={{...setup, battlefield:loaded.board}} />;
 }
 
 // Sizes are logical CSS pixels. The framebuffer follows the simulated device

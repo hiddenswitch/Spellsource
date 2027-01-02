@@ -48,27 +48,45 @@ local function layout(c)
         rank("friendly",cx-6,h*.614,w-60)
         put("end_turn",w-23,h*.496,30,34)
         put("friendly_hand",cx,h-46,w-8,92)
+    elseif w < 445 and h < 316 then
+        -- Short touch previews have a closed tray. Give the outer actors a
+        -- full lane by keeping tiers of controls along the top and bottom.
+        put("enemy_hero",26,61,48,56)
+        put("enemy_mana",62,52,22,22)
+        put("enemy_hero_power",99,39,38,32)
+        put("enemy_weapon",137,38,36,32)
+        put("friendly_hero",w-27,h-54,48,56)
+        put("friendly_mana",w-62,h-47,22,22)
+        put("friendly_hero_power",w-101,h-52,38,32)
+        put("friendly_weapon",w-139,h-51,36,32)
+        piles("enemy",w-81,33,w-30,32)
+        piles("friendly",73,h-54,31,h-49)
+        put("enemy_hand",cx+10,26,126,40)
+        rank("enemy",cx+9,110,w-105)
+        rank("friendly",cx-16,h-82,w-105)
+        put("end_turn",w-24,h*.53,30,34)
+        put("friendly_hand",cx,h-25,w-8,50)
     else
         local big = w >= 640 and h >= 360 and c.height >= 864
         local tray = big and 174 or 94
         local room = h - tray
         local gap = math.clamp(room*.26,64,87)
         local tilt = math.min(69,math.max(0,(room-106-gap)/2))
-        local near = room-20-tilt
+        local near = room-20-tilt-(w<515 and h<287 and 5 or 0)
         local far = near-gap
         local drift = math.clamp((w-548)*.18,0,58)
-        local step = math.clamp((w-270)/6,30,46)
+        local step = math.clamp((w-254)/6,30,w<590 and 39 or 46)
         local span = 40+6*step
         rank("enemy",cx-drift,far,span)
         rank("friendly",cx-math.clamp((w-560)*.16,0,27),near,span)
-        local hy = math.max(61,far-24)
-        local fy = math.min(room-19,near+35)
+        local hy = math.max(61,far-24,cy-213+math.min(224,cx-88)/2)
+        local fy = math.min(room-24,near+35)
         local edge = math.min(224,cx-math.clamp((w-400)*.21+54,76,110))
         team("enemy",cx-edge,hy,-1)
         team("friendly",cx+edge,fy,1)
         -- Replace these offsets with those of a landmark in your painting.
-        local deskX = math.max(21,cx-309)
-        local deskY = w >= 730 and cy-65 or math.max(hy+47, near-9)
+        local deskX = math.max(21,cx-317)
+        local deskY = w >= 730 and cy-61 or math.max(hy+47, near-9)
         piles("enemy",deskX,deskY,math.max(33,cx-edge-45),math.max(hy+85,deskY+36))
         local fy2 = w>780 and fy or fy-46
         local right = math.min(w-23,cx+edge+107)
@@ -76,7 +94,7 @@ local function layout(c)
         put("enemy_hand",cx-(room<250 and 53 or 12),math.max(23,far-tilt-67),math.min(214,w*.44),42)
         put("end_turn",w-30,w>780 and h*.49 or math.min(h-25,fy+43),32,32)
         local handW = big and math.min(w,math.max(646,w*.86)) or w-8
-        put("friendly_hand",handW/2,h-tray/2,handW,tray)
+        put("friendly_hand",handW/2,h-tray/2-(w<515 and h<287 and 5 or 0),handW,tray)
     end
     return r
 end
@@ -90,6 +108,8 @@ local function slot(c,side,i,count)
     local rise
     if tall then
         rise = count >= 5 and (i%2==0 and 29 or -29) or k*9
+    elseif w<445 and h<316 then
+        rise = k*math.min(4,20/math.max(1,count-1))
     else
         local room = h - (w>=640 and h>=360 and c.height>=864 and 174 or 94)
         local tilt = math.min(69,math.max(0,(room-106-math.clamp(room*.26,64,87))/2))
