@@ -1,5 +1,16 @@
 fragment art on Art {
     particleHierarchyJson
+    statusIcon
+    statusVisualJson
+    vfxProgramJson
+    skinOverridesJson
+    cardLayoutJson
+    cardSprite {
+        ...artSprite
+    }
+    battlefieldSprite {
+        ...artSprite
+    }
     body {
         vertex {
             r
@@ -48,9 +59,17 @@ fragment art on Art {
         named
     }
     sprite {
-        named
+        ...artSprite
     }
     spriteShadow {
-        named
+        ...artSprite
     }
+}
+
+fragment artSprite on ArtSprite {
+    named
+    pivot
+    flipX
+    flipY
+    overrideFlip
 }

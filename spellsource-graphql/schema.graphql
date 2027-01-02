@@ -3910,6 +3910,13 @@ enum ActionType {
 
 type Art {
   particleHierarchyJson: String
+  statusIcon: String
+  statusVisualJson: String
+  vfxProgramJson: String
+  skinOverridesJson: String
+  cardLayoutJson: String
+  cardSprite: ArtSprite
+  battlefieldSprite: ArtSprite
   body: ArtFont
   highlight: ArtColor
   loop: ArtPrefab
@@ -3942,6 +3949,10 @@ type ArtPrefab {
 
 type ArtSprite {
   named: String
+  pivot: String
+  flipX: Boolean
+  flipY: Boolean
+  overrideFlip: Boolean
 }
 
 input AttributeValueInput {
@@ -3982,6 +3993,7 @@ enum CardType {
   CLASS
   FORMAT
   ROGUE_CHOICE
+  MISC_CONTENT
 }
 
 """
