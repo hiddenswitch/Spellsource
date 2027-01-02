@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { queryUnityGameState } from "./client";
+import { countLaunches, waitForSeat } from "./share-play";
 
 test("a guest opens a shared card, then plays the inline Unity match", async ({ page }, testInfo) => {
   const candidate = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
   const suspension = process.env.SPELLSOURCE_LONG_INVITE_TEST ? 100_000 : 2_000;
   test.setTimeout(240_000 + suspension);
-  let launches = 0;
+  const launches = countLaunches(page);
   let exposedToken = false;
   let resizeLoop = false;
   page.on("websocket", socket => {
@@ -15,22 +16,18 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   page.on("pageerror", error => {
     if (/ResizeObserver loop/.test(error.message)) resizeLoop = true;
   });
-  page.on("request", request => {
-    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/authoring/share-play"
-      && request.postDataJSON()?.operation === "start_shared_match") launches++;
-  });
   await page.goto("/try/minion_beruel" + (candidate ? "?buildId=" + encodeURIComponent(candidate) : ""));
   const play = page.getByRole("button", { name: "Play this card" });
   await expect(play).toBeVisible();
-  expect(launches).toBe(0);
+  expect(launches()).toBe(0);
   await expect(page.getByTestId("spellsource-webgl-embedded-root").locator("canvas")).toHaveCount(0);
-  await play.click();
+  const [original] = await Promise.all([waitForSeat(page, "start_shared_match"), play.click()]);
   await expect.poll(async () => {
     const state = await queryUnityGameState(page);
     return Boolean(state?.authenticated && state.sessionPhase === "Live" && state.totalEntityCount > 4
       && state.localPlayer.hp > 0 && state.legalActions.length > 0);
   }, { timeout: 90_000, intervals: [500] }).toBe(true);
-  expect(launches).toBe(1);
+  expect(launches()).toBe(1);
   const canvas = page.getByTestId("spellsource-webgl-embedded-root").locator("canvas");
   const frame = page.getByTestId("spellsource-webgl-embedded-root");
   for (const width of [480, 1100]) {
@@ -67,7 +64,7 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   await canvas.scrollIntoViewIfNeeded();
   await expect.poll(async () => (await queryUnityGameState(page))?.sessionPhase,
     {timeout: 45_000}).toBe("Live");
-  expect(launches).toBe(1);
+  expect(launches()).toBe(1);
   expect(resizeLoop).toBe(false);
   if (candidate) expect(exposedToken).toBe(false);
   const firstTurn = (await queryUnityGameState(page))!.turnNumber;
@@ -80,22 +77,18 @@ test("a guest opens a shared card, then plays the inline Unity match", async ({ 
   }).toPass({ timeout: 15_000 });
 
   const playingTurn = (await queryUnityGameState(page))!.turnNumber;
-  const resumed = page.waitForResponse(response => response.url().endsWith("/api/authoring/share-play")
-    && response.request().postDataJSON()?.operation === "resume_match" && response.ok());
-  await page.reload();
-  const session = (await (await resumed).json()).session;
+  const [session] = await Promise.all([waitForSeat(page, "resume_match"), page.reload()]);
+  expect(session.playerKey === original.playerKey).toBe(true);
   await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber ?? 0,
     { timeout: 90_000 }).toBeGreaterThanOrEqual(playingTurn);
-  expect(launches).toBe(1);
+  expect(launches()).toBe(1);
 
-  const restarted = page.waitForResponse(response => response.url().endsWith("/api/authoring/share-play")
-    && response.request().postDataJSON()?.operation === "start_shared_match" && response.ok());
-  await page.getByRole("button", { name: "Restart match" }).click();
-  const fresh = await (await restarted).json();
-  const newSeat = fresh.session ?? fresh.match;
-  expect(newSeat.playerKey).toBeTruthy();
-  expect(newSeat.playerKey).not.toEqual(session.playerKey);
+  const [newSeat] = await Promise.all([
+    waitForSeat(page, "start_shared_match"),
+    page.getByRole("button", { name: "Restart match" }).click(),
+  ]);
+  expect(newSeat.playerKey === session.playerKey).toBe(false);
   await expect.poll(async () => (await queryUnityGameState(page))?.turnNumber ?? 0,
     { timeout: 90_000 }).toBeGreaterThan(0);
-  expect(launches).toBe(2);
+  expect(launches()).toBe(2);
 });

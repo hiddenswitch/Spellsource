@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { queryUnityGameState, queryUnityUiTargets, test, type UnityUiTargetSpec } from "./client";
+import { countLaunches, waitForSeat } from "./share-play";
 
 const staged = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
 const pathFor = (url: string) => staged ? url + "?buildId=" + encodeURIComponent(staged) : url;
@@ -29,15 +30,9 @@ test("the Workshop menu keeps Escape and Replay inside the same Unity battlefiel
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(pathFor("/try/spell_lightning_strike"));
   const startSeat = async (press: () => Promise<void>) => {
-    const [response] = await Promise.all([
-      page.waitForResponse(r => r.url().endsWith("/api/authoring/share-play") && r.ok()
-        && r.request().postDataJSON()?.operation === "start_shared_match"),
-      press(),
-    ]);
-    const payload = await response.json();
-    const id = (payload.match ?? payload.session)?.sessionId;
-    expect(id).toBeTruthy();
-    return id;
+    const [seat] = await Promise.all([waitForSeat(page, "start_shared_match"), press()]);
+    expect(seat.sessionId).toBeTruthy();
+    return seat.sessionId;
   };
   const first = await startSeat(() => page.getByRole("button", { name: "Play this card" }).click());
   await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
@@ -100,16 +95,12 @@ for (const loss of [
         server.send(message);
       });
     });
-    let launches = 0;
-    page.on("request", req => {
-      if (req.url().endsWith("/api/authoring/share-play") && req.postDataJSON()?.operation === "start_shared_match") launches++;
-    });
-    const responseFor = (operation: string) => page.waitForResponse(res =>
-      res.url().endsWith("/api/authoring/share-play") && res.request().postDataJSON()?.operation === operation && res.ok());
+    const launches = countLaunches(page);
     await page.goto(pathFor("/try/spell_lightning_strike"));
-    const first = responseFor("start_shared_match");
-    await page.getByRole("button", { name: "Play this card" }).click();
-    const original = (await (await first).json()).match;
+    const [original] = await Promise.all([
+      waitForSeat(page, "start_shared_match"),
+      page.getByRole("button", { name: "Play this card" }).click(),
+    ]);
     await expect.poll(async () => (await queryUnityGameState(page))?.turnCommandsEnabled, { timeout: 90_000 }).toBe(true);
     const turn = (await queryUnityGameState(page))!.turnNumber;
     expect(breakTransport).toBeDefined();
@@ -137,19 +128,20 @@ for (const loss of [
     await page.waitForTimeout(3500);
     expect(gameSubscriptions).toBe(subscriptionsBeforeClose);
     await expect(page.getByTestId("game-recovery")).toHaveCount(0);
-    const restored = responseFor("resume_match");
+    // Maintenance reconnects automatically, so start listening before closing the socket.
+    const restored = waitForSeat(page, "resume_match");
     await breakTransport!();
     await expect(page.getByText(loss.message, { exact: true })).toBeVisible();
     const reconnect = page.getByRole("button", { name: "Reconnect to match" });
     await expect(reconnect).toBeVisible();
     if (loss.code === 1006) await reconnect.click();
-    const seat = (await (await restored).json()).session;
-    expect(seat.playerKey).toBe(original.playerKey);
+    const seat = await restored;
+    expect(seat.playerKey === original.playerKey).toBe(true);
     await expect.poll(() => gameSubscriptions, { timeout: 90_000 }).toBeGreaterThan(subscriptionsBeforeClose);
     await expect.poll(async () => (await queryUnityGameState(page))?.sessionPhase, { timeout: 90_000 }).toBe("Live");
     expect((await queryUnityGameState(page))!.turnNumber).toBe(turn);
     expect(await canvas.evaluate((element, original) => element === original, originalCanvas)).toBe(true);
     await expect(page.getByTestId("game-recovery")).toHaveCount(0);
-    expect(launches).toBe(1);
+    expect(launches()).toBe(1);
   });
 }

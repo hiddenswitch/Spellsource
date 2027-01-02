@@ -17,9 +17,12 @@ test("a failed Unity allocation reports the original error once without a native
   });
   const reports: { message: string; source: string; heapBytes: number }[] = [];
   // Avoid sending deliberately induced failures to production telemetry.
-  await page.route("**/api/authoring/client-error", async route => {
-    reports.push(route.request().postDataJSON());
-    await route.fulfill({ status: 204 });
+  await page.route("**/graphql", async route => {
+    const request = route.request();
+    const body = request.method() === "POST" && request.postDataJSON();
+    if (body?.operationName !== "ReportAuthoringClientError") return route.fallback();
+    reports.push(body.variables.input);
+    await route.fulfill({ json: { data: { reportAuthoringClientError: true } } });
   });
   const build = process.env.SPELLSOURCE_EXPECTED_BUILD_ID;
   await page.goto(build ? "/game?buildId=" + encodeURIComponent(build) : "/game");
@@ -29,7 +32,7 @@ test("a failed Unity allocation reports the original error once without a native
   await expect(page.getByRole("button", {name: "Reload and restore session"})).toBeVisible();
   await page.screenshot({ path: info.outputPath("heap-limit.png") });
   expect(dialogs).toBe(0);
-  expect(reports).toHaveLength(1);
+  await expect.poll(() => reports.length).toBe(1);
   expect(reports[0].source).toBe("unity.boot");
   expect(reports[0].message).toMatch(/OOM|out of memory/i);
   expect(reports[0].heapBytes).toBeGreaterThan(0);

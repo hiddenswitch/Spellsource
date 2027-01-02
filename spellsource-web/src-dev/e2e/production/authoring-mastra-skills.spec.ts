@@ -1,4 +1,14 @@
 import { expect } from "@playwright/test";
+import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
+import { print } from "graphql";
+import { createClient } from "graphql-ws";
+import {
+  AuthoringAgentStatusDocument,
+  AuthoringChatStreamDocument,
+  type AuthoringChatStreamSubscription,
+  CreateAuthoringProjectDocument,
+  SendAuthoringChatMessageDocument,
+} from "../../../src/__generated__/client";
 import { siteURL } from "../../../playwright.production.config";
 import { test, until } from "./client";
 import { graphqlHosts } from "./hosts";
@@ -9,7 +19,7 @@ const graphqlOrigin =
 test.use({trace:"off"});
 
 test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-users sandbox", () => {
-  test("executes live MCP skill prompts, RLS project creation, real spellsource-users K8s sandbox runGym validation, and live Mastra /api/authoring/chat stream", async ({
+  test("executes live MCP skill prompts, RLS project creation, real spellsource-users K8s sandbox runGym validation, and live Mastra GraphQL chat stream", async ({
     page,
     request,
     isMobile,
@@ -17,27 +27,7 @@ test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-u
     test.skip(isMobile, "Backend Mastra + MCP + K8s sandbox integration runs once on desktop");
     test.setTimeout(300_000);
 
-    // 1. Verify GET /api/authoring/chat advertises engine='mastra' and all SKILL.md bundles
-    const chatMetaRes = await request.get(`${siteURL}/api/authoring/chat`);
-    expect(chatMetaRes.ok()).toBe(true);
-    const chatMeta = (await chatMetaRes.json()) as {
-      engine: string;
-      models: Array<{ id: string }>;
-      skills: Array<{ name: string; description: string }>;
-    };
-    expect(chatMeta.engine).toBe("mastra");
-    expect(chatMeta.models.length).toBeGreaterThan(0);
-    expect(chatMeta.skills.map((s) => s.name)).toEqual([
-      "author-card-code",
-      "custom-mechanic-and-card",
-      "live-playtest-and-rebalance",
-      "new-hero-class",
-      "rogue-boss-and-treasures",
-      "set-skeleton-and-bulk-balance",
-      "spellsource-art",
-    ]);
-
-    // 2. Mint a real Keycloak user + Bearer JWT via GraphQL createAccount
+    // AuthoringAgentStatus, like project creation, requires an authenticated user.
     const password = crypto.randomUUID() + "Az9!";
     const createdAccount = await until(
       async () => undefined,
@@ -84,22 +74,38 @@ test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-u
       "Content-Type": "application/json",
     };
 
-    // 3. Create a real RLS-isolated authoring project on CNPG Postgres via POST /api/authoring/projects
-    const createProjRes = await request.post(`${siteURL}/api/authoring/projects`, {
-      headers: authHeaders,
-      data: {
-        title: "Mastra E2E Chronomancer Verification",
-        scope: "HERO_CLASS_OR_SET",
-      },
-    });
-    expect(createProjRes.status()).toBe(201);
-    const createdProjBody = (await createProjRes.json()) as {
-      project: { id: string; headRevisionId: string };
+    const execute = async <Data, Variables extends Record<string, unknown>>(
+      document: TypedDocumentNode<Data, Variables>, variables: Variables
+    ): Promise<Data> => {
+      const res = await request.post(`${graphqlOrigin}/graphql`, {
+        headers: authHeaders, data: { query: print(document), variables },
+      });
+      expect(res.ok(), `GraphQL HTTP ${res.status()}`).toBe(true);
+      const body = await res.json();
+      expect(body.errors?.map((e: { message: string }) => e.message) ?? []).toEqual([]);
+      return body.data;
     };
-    const projectId = createdProjBody.project.id;
-    expect(projectId).toBeTruthy();
 
-    // 4. Read the new-hero-class SKILL.md prompt + class-triad-template.json over live /api/mcp
+    const { authoringAgentStatus } = await execute(AuthoringAgentStatusDocument, {});
+    expect(authoringAgentStatus.models.length).toBeGreaterThan(0);
+    expect(authoringAgentStatus.skillNames.slice().sort()).toEqual([
+      "author-card-code",
+      "custom-mechanic-and-card",
+      "live-playtest-and-rebalance",
+      "new-hero-class",
+      "rogue-boss-and-treasures",
+      "set-skeleton-and-bulk-balance",
+      "spellsource-art",
+    ]);
+
+    const { createAuthoringProject: project } = await execute(CreateAuthoringProjectDocument, {
+      title: "Mastra E2E Chronomancer Verification", scope: "HERO_CLASS_OR_SET",
+    });
+    const projectId = project.id;
+    expect(projectId).toBeTruthy();
+    expect(project.headRevisionId).toBeTruthy();
+
+    // Read the new-hero-class SKILL.md prompt and the triad template over live MCP.
     const mcpPromptRes = await request.post(`${siteURL}/api/mcp`, {
       headers: authHeaders,
       data: {
@@ -172,7 +178,7 @@ test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-u
     expect(read.result).toMatchObject({ commit: hit.commit, path: hit.path, start: hit.start });
     expect(read.result.excerpt).toContain("AddAttributeSpell");
 
-    // 5. Upsert the Chronomancer triad via /api/mcp tools/call -> upsert_cards
+    // Upsert the Chronomancer triad via /api/mcp tools/call -> upsert_cards
     const upsertRes = await request.post(`${siteURL}/api/mcp`, {
       headers: authHeaders,
       data: {
@@ -230,7 +236,7 @@ test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-u
       }),
     }));
 
-    // 6. Compile, JIT & execute a real Groovy TestBase.runGym test in the isolated
+    // Compile, JIT & execute a real Groovy TestBase.runGym test in the isolated
     //    spellsource-users Kubernetes sandbox pod via /api/mcp -> validate_and_test_cards!
     const validateRes = await request.post(`${siteURL}/api/mcp`, {
       headers: authHeaders,
@@ -267,30 +273,43 @@ test.describe("headless Mastra backend, SKILL.md bundles, MCP, and spellsource-u
       "kubernetes-agent-sandbox"
     );
 
-    // 7. Stream a real POST /api/authoring/chat turn through the headless Mastra agent
-    const chatStreamRes = await request.post(`${siteURL}/api/authoring/chat`, {
-      headers: authHeaders,
-      data: {
+    // Exercise the same authenticated mutation and replayable stream used by the composer.
+    const { sendAuthoringChatMessage: started } = await execute(SendAuthoringChatMessageDocument, {
+      input: {
         projectId,
-        messages: [
-          {
-            id: `msg-${crypto.randomUUID().slice(0, 8)}`,
-            role: "user",
-            parts: [
-              {
-                type: "text",
-                text: 'Execute these 3 tool calls in order: (1) Load the "new-hero-class" skill with the `skill` tool. (2) Write "/workspace/chronomancer-audit.txt" containing "Chronomancer TEAL verified" using `mastra_workspace_write_file`. (3) Call `inspect_project_and_catalogue` with mode "design_audit" and primaryKeywords ["Dash"] on this project, then give a 2-sentence summary.',
-              },
-            ],
-          },
-        ],
+        messagesJson: JSON.stringify([{
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          role: "user",
+          parts: [{
+            type: "text",
+            text: 'Load the "new-hero-class" skill, write "Chronomancer TEAL verified" to "/workspace/chronomancer-audit.txt" and run inspect_project_and_catalogue in design_audit mode with primaryKeywords ["Dash"]. Summarize in two sentences.',
+          }],
+        }]),
       },
     });
-    expect(chatStreamRes.ok()).toBe(true);
-    expect(chatStreamRes.headers()["x-spellsource-agent-engine"]).toBe("mastra");
-    const rawSse = await chatStreamRes.text();
-    expect(rawSse).toContain("data:");
-    expect(rawSse).toContain('"type":"finish"');
+    const stream = createClient({
+      url: graphqlOrigin.replace(/^http/, "ws") + "/subscriptions",
+      connectionParams: { Authorization: authHeaders.Authorization },
+      retryAttempts: 0,
+    });
+    let finished = false;
+    try {
+      for await (const result of stream.iterate<AuthoringChatStreamSubscription>({
+        query: print(AuthoringChatStreamDocument),
+        variables: { threadId: started.threadId, messageId: started.messageId },
+      })) {
+        expect(result.errors?.map(e => e.message) ?? []).toEqual([]);
+        const chunk = JSON.parse(result.data!.authoringChatStream.chunkJson);
+        expect(chunk.type).not.toBe("error");
+        if (chunk.type === "finish") {
+          finished = true;
+          break;
+        }
+      }
+    } finally {
+      await stream.dispose();
+    }
+    expect(finished).toBe(true);
 
     // The API bearer above does not sign Chromium into the private project.
     await page.goto("/authoring");
