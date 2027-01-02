@@ -73,7 +73,10 @@ export type ArchiveCardPayload = {
 
 export type Art = {
   __typename?: 'Art';
+  battlefieldSprite?: Maybe<ArtSprite>;
   body?: Maybe<ArtFont>;
+  cardLayoutJson?: Maybe<Scalars['String']['output']>;
+  cardSprite?: Maybe<ArtSprite>;
   highlight?: Maybe<ArtColor>;
   loop?: Maybe<ArtPrefab>;
   missile?: Maybe<ArtPrefab>;
@@ -83,9 +86,13 @@ export type Art = {
   primary?: Maybe<ArtColor>;
   secondary?: Maybe<ArtColor>;
   shadow?: Maybe<ArtColor>;
+  skinOverridesJson?: Maybe<Scalars['String']['output']>;
   spell?: Maybe<ArtPrefab>;
   sprite?: Maybe<ArtSprite>;
   spriteShadow?: Maybe<ArtSprite>;
+  statusIcon?: Maybe<Scalars['String']['output']>;
+  statusVisualJson?: Maybe<Scalars['String']['output']>;
+  vfxProgramJson?: Maybe<Scalars['String']['output']>;
 };
 
 /** ─── Art types ──────────────────────────────────────────────── */
@@ -109,7 +116,11 @@ export type ArtPrefab = {
 
 export type ArtSprite = {
   __typename?: 'ArtSprite';
+  flipX?: Maybe<Scalars['Boolean']['output']>;
+  flipY?: Maybe<Scalars['Boolean']['output']>;
   named?: Maybe<Scalars['String']['output']>;
+  overrideFlip?: Maybe<Scalars['Boolean']['output']>;
+  pivot?: Maybe<Scalars['String']['output']>;
 };
 
 export type AttributeValueInput = {
@@ -337,6 +348,7 @@ export const CardType = {
   Hero: 'HERO',
   HeroPower: 'HERO_POWER',
   Minion: 'MINION',
+  MiscContent: 'MISC_CONTENT',
   RogueChoice: 'ROGUE_CHOICE',
   Spell: 'SPELL',
   Weapon: 'WEAPON'

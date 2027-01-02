@@ -76,7 +76,10 @@ export type ArchiveCardPayload = {
 
 export type Art = {
   __typename?: 'Art';
+  battlefieldSprite?: Maybe<ArtSprite>;
   body?: Maybe<ArtFont>;
+  cardLayoutJson?: Maybe<Scalars['String']['output']>;
+  cardSprite?: Maybe<ArtSprite>;
   highlight?: Maybe<ArtColor>;
   loop?: Maybe<ArtPrefab>;
   missile?: Maybe<ArtPrefab>;
@@ -86,9 +89,13 @@ export type Art = {
   primary?: Maybe<ArtColor>;
   secondary?: Maybe<ArtColor>;
   shadow?: Maybe<ArtColor>;
+  skinOverridesJson?: Maybe<Scalars['String']['output']>;
   spell?: Maybe<ArtPrefab>;
   sprite?: Maybe<ArtSprite>;
   spriteShadow?: Maybe<ArtSprite>;
+  statusIcon?: Maybe<Scalars['String']['output']>;
+  statusVisualJson?: Maybe<Scalars['String']['output']>;
+  vfxProgramJson?: Maybe<Scalars['String']['output']>;
 };
 
 /** ─── Art types ──────────────────────────────────────────────── */
@@ -112,7 +119,11 @@ export type ArtPrefab = {
 
 export type ArtSprite = {
   __typename?: 'ArtSprite';
+  flipX?: Maybe<Scalars['Boolean']['output']>;
+  flipY?: Maybe<Scalars['Boolean']['output']>;
   named?: Maybe<Scalars['String']['output']>;
+  overrideFlip?: Maybe<Scalars['Boolean']['output']>;
+  pivot?: Maybe<Scalars['String']['output']>;
 };
 
 export type AttributeValueInput = {
@@ -672,6 +683,7 @@ export const CardType = {
   Hero: 'HERO',
   HeroPower: 'HERO_POWER',
   Minion: 'MINION',
+  MiscContent: 'MISC_CONTENT',
   RogueChoice: 'ROGUE_CHOICE',
   Spell: 'SPELL',
   Weapon: 'WEAPON'
@@ -5464,7 +5476,10 @@ export type ArchiveCardPayloadResolvers<ContextType = any, ParentType extends Re
 };
 
 export type ArtResolvers<ContextType = any, ParentType extends ResolversParentTypes['Art'] = ResolversParentTypes['Art']> = {
+  battlefieldSprite?: Resolver<Maybe<ResolversTypes['ArtSprite']>, ParentType, ContextType>;
   body?: Resolver<Maybe<ResolversTypes['ArtFont']>, ParentType, ContextType>;
+  cardLayoutJson?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  cardSprite?: Resolver<Maybe<ResolversTypes['ArtSprite']>, ParentType, ContextType>;
   highlight?: Resolver<Maybe<ResolversTypes['ArtColor']>, ParentType, ContextType>;
   loop?: Resolver<Maybe<ResolversTypes['ArtPrefab']>, ParentType, ContextType>;
   missile?: Resolver<Maybe<ResolversTypes['ArtPrefab']>, ParentType, ContextType>;
@@ -5474,9 +5489,13 @@ export type ArtResolvers<ContextType = any, ParentType extends ResolversParentTy
   primary?: Resolver<Maybe<ResolversTypes['ArtColor']>, ParentType, ContextType>;
   secondary?: Resolver<Maybe<ResolversTypes['ArtColor']>, ParentType, ContextType>;
   shadow?: Resolver<Maybe<ResolversTypes['ArtColor']>, ParentType, ContextType>;
+  skinOverridesJson?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   spell?: Resolver<Maybe<ResolversTypes['ArtPrefab']>, ParentType, ContextType>;
   sprite?: Resolver<Maybe<ResolversTypes['ArtSprite']>, ParentType, ContextType>;
   spriteShadow?: Resolver<Maybe<ResolversTypes['ArtSprite']>, ParentType, ContextType>;
+  statusIcon?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  statusVisualJson?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  vfxProgramJson?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
 };
 
 export type ArtColorResolvers<ContextType = any, ParentType extends ResolversParentTypes['ArtColor'] = ResolversParentTypes['ArtColor']> = {
@@ -5495,7 +5514,11 @@ export type ArtPrefabResolvers<ContextType = any, ParentType extends ResolversPa
 };
 
 export type ArtSpriteResolvers<ContextType = any, ParentType extends ResolversParentTypes['ArtSprite'] = ResolversParentTypes['ArtSprite']> = {
+  flipX?: Resolver<Maybe<ResolversTypes['Boolean']>, ParentType, ContextType>;
+  flipY?: Resolver<Maybe<ResolversTypes['Boolean']>, ParentType, ContextType>;
   named?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  overrideFlip?: Resolver<Maybe<ResolversTypes['Boolean']>, ParentType, ContextType>;
+  pivot?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
 };
 
 export type AttributeValueTupleResolvers<ContextType = any, ParentType extends ResolversParentTypes['AttributeValueTuple'] = ResolversParentTypes['AttributeValueTuple']> = {
