@@ -204,8 +204,8 @@
     width: var(--match-width);
     margin-inline: calc((100% - var(--match-width)) / 2);
   }
-  .viewport .matchReply:not([data-effect]) .matchFrame:not([data-resized-match]) [data-testid="spellsource-webgl-embedded-root"] {
-    max-height: clamp(682px, 100dvh - 180px, 932px);
+  .viewport .matchReply:not([data-effect]) .matchFrame:not([data-resized-match], [data-device]) [data-testid="spellsource-webgl-embedded-root"] {
+    max-height: min(78svh, 932px);
   }
 }
 .matchReply { width: 100%; min-width: 0; }
@@ -302,6 +302,21 @@
 }
 .motionHint { margin: 4px 0; color: var(--text-light); font-size: 13px; }
 .matchFrame { position: relative; }
+.matchFrame[data-device] {
+  width: min(100%, var(--device-width), calc(74svh * var(--device-ratio)));
+  aspect-ratio: var(--device-ratio);
+  margin-inline: auto;
+}
+.matchFrame[data-device] > div,
+.matchFrame[data-device] > div > div,
+.matchFrame[data-device] [data-testid="spellsource-webgl-embedded-root"] {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  border: 0 !important;
+  aspect-ratio: auto !important;
+}
 .matchFrame button.matchGrip {
   display: inline-flex;
   justify-content: center;

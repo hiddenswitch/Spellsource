@@ -1,9 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from "next";
+import { websiteVersion } from "../../lib/public-config";
 import { getServerConfig } from "../../server/config";
 
 export interface PublicRuntimeConfigResponse {
   gaMeasurementId: string | null;
   baseUrl: string;
+  version?: string;
 }
 
 export default function handler(
@@ -18,12 +20,14 @@ export default function handler(
 
   const { gaMeasurementId, publicBaseUrl } = getServerConfig();
 
+  // Failed response recovery needs the current deployment, even when the
+  // analytics configuration for this page was previously cached.
+  const checkVersion = req.query?.version === "1";
   res.setHeader(
     "Cache-Control",
-    "public, max-age=60, stale-while-revalidate=300"
+    checkVersion ? "private, no-store, max-age=0" : "public, max-age=60, stale-while-revalidate=300"
   );
-  res.status(200).json({
-    gaMeasurementId,
-    baseUrl: publicBaseUrl,
-  });
+  const config: PublicRuntimeConfigResponse = {gaMeasurementId, baseUrl: publicBaseUrl};
+  if (checkVersion) config.version = websiteVersion;
+  return res.status(200).json(config);
 }

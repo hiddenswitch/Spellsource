@@ -12,6 +12,7 @@ export interface GraphQLAuthoringChatTransportOptions {
   threadId: string;
   storage: ResumableClientStorage;
   getDimetricView?: () => boolean;
+  onSent?: (messageId: string | null) => void;
 }
 
 /**
@@ -153,6 +154,14 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
   async sendMessages(
     options: Parameters<ChatTransport<UIMessage>["sendMessages"]>[0]
   ): Promise<ReadableStream<UIMessageChunk>> {
+    const retryOf = options.body && "retryOf" in options.body ? options.body.retryOf : undefined;
+    const retry = options.trigger === "regenerate-message" && typeof retryOf === "string" && retryOf === options.messageId;
+    // Old tool images can be several MiB each. The server already owns this
+    // thread, including any steps that were saved during a reconnect.
+    const last = options.messages.at(-1);
+    const messages = last?.role === "user" && (retry || options.trigger === "submit-message")
+      ? [{...last, metadata: retry ? {retryOf} : {loadHistory:true}}] : options.messages;
+    this.opts.onSent?.(null);
     const result = await this.opts.client.mutate({
       mutation: SendAuthoringChatMessageDocument,
       variables: {
@@ -160,7 +169,7 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
           projectId: this.opts.projectId,
           threadId: this.opts.threadId,
           dimetricView: this.opts.getDimetricView?.() ?? false,
-          messagesJson: JSON.stringify(options.messages),
+          messagesJson: JSON.stringify(messages),
         },
       },
       context: options.abortSignal
@@ -171,6 +180,7 @@ export class GraphQLAuthoringChatTransport implements ChatTransport<UIMessage> {
     if (!started) {
       throw new Error("GraphQL response contained no started run.");
     }
+    if (!retry) this.opts.onSent?.(started.messageId);
     this.opts.storage.setStreamId(started.messageId);
     return this.subscribeStream(started.threadId, started.messageId, options.abortSignal);
   }

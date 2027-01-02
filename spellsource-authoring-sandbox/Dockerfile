@@ -6,7 +6,7 @@ ARG LUAU_TOOLS_IMAGE=ghcr.io/hiddenswitch/spellsource/web:5891b26-1798783110@sha
 # Keep the regular Python, Besprited, VFX and Gradle environments independent.
 # Build with --build-arg WORKSPACE_BASE=<current sandbox digest> for a Blender-only refresh.
 ARG WORKSPACE_BASE=workspace
-ARG EXAMPLES_BASE=with_blender
+ARG RUNTIME_BASE=with_blender
 FROM ubuntu:26.04 AS blender_kit
 ARG BLENDER_MCP_REV=5181fa06d5c601e910eb680a0012d20d1203b8d5
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -153,10 +153,11 @@ RUN ln -s /opt/battlefield/blender/blender /usr/local/bin/blender \
     && blender --background --factory-startup --version
 USER 1000:1000
 
-# Updating examples against a pinned Blender worker keeps its other runtimes intact.
-FROM ${EXAMPLES_BASE}
-COPY battlefield/ /opt/battlefield/tools/
-COPY build/authoring-examples/ /opt/spellsource-examples/
+# The content volume is mounted read-only and noexec. Keep entry points on the host.
+FROM ${RUNTIME_BASE}
 USER root
-RUN ln -sfn /opt/battlefield/tools/blender-mcp-bridge /usr/local/bin/blender-mcp-bridge
+RUN rm -rf /opt/battlefield/tools /usr/local/bin/blender-mcp-bridge \
+    && mkdir -p /opt/battlefield/tools /opt/spellsource-examples \
+    && echo /opt/battlefield/tools > "$(/opt/spellsource-sandbox/venv/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/battlefield.pth"
+COPY --chmod=755 blender-mcp-bridge /usr/local/bin/blender-mcp-bridge
 USER 1000:1000

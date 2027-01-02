@@ -212,6 +212,18 @@ test.describe("Mobile & WebKit Authoring WebGL Preview UX (Playwright E2E)", () 
       const scrollAfterTouchDrag = await viewport.evaluate((el) => el.scrollTop);
       expect(scrollAfterTouchDrag).toBe(scrollBeforeTouchDrag);
 
+      // A phone can inspect desktop or portrait framing inside the same conversation.
+      const size = page.getByRole("combobox", { name: "Preview size" });
+      const originalCanvas = await canvas.elementHandle();
+      for (const [id, width, height] of [["desktop",1920,1080], ["tablet",1024,768], ["landscape",844,390], ["portrait",390,844]] as const) {
+        await size.selectOption(id);
+        const box = (await canvas.boundingBox())!;
+        expect(box.height).toBeLessThanOrEqual(844 * .74 + 1);
+        expect(box.width).toBeLessThanOrEqual(390);
+        expect(box.width / box.height).toBeCloseTo(width / height, 2);
+        expect(await canvas.evaluate((el, first) => el === first, originalCanvas)).toBe(true);
+      }
+
       // 4. Tap Full screen -> fills the 390x844 mobile viewport without unmounting the WebGL canvas!
       const fullscreenBtn = page.getByTestId("match-fullscreen-toggle-btn");
       await expect(fullscreenBtn).toBeVisible();
@@ -487,6 +499,17 @@ test.describe("Mobile & WebKit Authoring WebGL Preview UX (Playwright E2E)", () 
       const frameResized = (await effectReply.locator("canvas").boundingBox())!;
       expect(frameResized.height).toBeGreaterThan(frameBefore.height + 20);
       await desktopPage.keyboard.press("Enter");
+
+      const preview = actionsRow.getByRole("combobox", {name:"Preview size"});
+      const firstCanvas = await canvas.elementHandle();
+      for (const [id, ratio] of [["portrait",390/844],["desktop",16/9]] as const) {
+        await preview.selectOption(id);
+        const box = (await canvas.boundingBox())!;
+        expect(box.height).toBeLessThanOrEqual(desktopPage.viewportSize()!.height * .74 + 1);
+        expect(box.width / box.height).toBeCloseTo(ratio, 2);
+        expect(await canvas.evaluate((el, first) => el === first, firstCanvas)).toBe(true);
+      }
+      await preview.selectOption("");
 
       // Verify POV dropdown has no "POV" label and options are ["You", "Opponent"]
       const actionsText = await actionsRow.innerText();

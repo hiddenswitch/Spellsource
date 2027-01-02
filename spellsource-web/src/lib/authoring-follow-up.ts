@@ -19,7 +19,7 @@ export function userMessage(item: FollowUp): UIMessage {
 }
 
 /** A resumable response is a single row. Recover the user's turns before converting to model input. */
-export function expandFollowUps(messages: UIMessage[]): UIMessage[] {
+export function expandFollowUps(messages: UIMessage[], initiatorSub?: string): UIMessage[] {
   return messages.flatMap(message => {
     if (message.role !== "assistant") return [message];
     const result: UIMessage[] = [];
@@ -28,7 +28,11 @@ export function expandFollowUps(messages: UIMessage[]): UIMessage[] {
       if (part.type === "data-followUp" && isFollowUp(part.data)) {
         if (parts.length) result.push({...message, parts});
         parts = [];
-        result.push(userMessage(part.data));
+        const item = part.data;
+        const fromCollaborator = initiatorSub && item.authorSub && item.authorSub !== initiatorSub;
+        result.push(userMessage(fromCollaborator ? {
+          ...item, text:`[Steer from ${item.authorDisplayName?.trim() || item.authorSub}]: ${item.text}`,
+        } : item));
       } else parts.push(part);
     }
     if (parts.length) result.push({...message, parts});

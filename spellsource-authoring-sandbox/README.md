@@ -33,15 +33,22 @@ Before changing the image pin, compare the old and new entrypoint, user, environ
 ## Board and example refresh
 
 The [Unity export procedure](battlefield/CONTRACT.md#unity-scene-captures)
-produces the eight board captures and the two editable starters under
+produces eight full boards, one sparse capture and the two editable starters under
 `/opt/battlefield/tools`. `run_workspace_python` can copy the starter files
 directly, and its Blender runtime exposes `battlefield.unity_views()`,
 `battlefield.from_unity(...)` and `battlefield.shot(...)`.
 
 Run `./gradlew :spellsource-authoring-sandbox:authoringExamples` from the
-repository root before building an examples-only image. The task also runs
-with `shadowJar`. Use `--build-arg EXAMPLES_BASE=<pinned Blender worker>`
-to reuse the installed interpreters. Keep runnable files under
+repository root. Then build the independently versioned data image with
+`docker build -f spellsource-authoring-sandbox/Dockerfile.kit -t "$KIT" spellsource-authoring-sandbox`.
+Publish and pin its digest as the `authoring-kit` image volume. Mount subpaths
+`battlefield` at `/opt/battlefield/tools` and `examples` at
+`/opt/spellsource-examples`, both read-only. The host image contains the
+interpreters, import paths and executable bridge. A kit refresh only changes
+the volume digest. Existing claims pick up new content at normal renewal.
+For a local test, extract the two directories into one folder and set
+`SPELLSOURCE_KIT_PATH` along with `SPELLSOURCE_BLENDER_IMAGE` for the
+workspace-python test. Keep runnable files under
 `spellsource-web/skills/<skill>/references`. The build makes these available
 at `/opt/spellsource-examples/<skill>/references`, along with sample cels
 under `assets` and complete game cards under `/opt/spellsource-examples/catalogue`.

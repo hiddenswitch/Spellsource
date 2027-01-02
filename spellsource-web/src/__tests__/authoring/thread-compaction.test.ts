@@ -2,10 +2,15 @@
  * @jest-environment node
  */
 import { convertToModelMessages, type UIMessage } from "ai";
+import {Agent} from "@mastra/core/agent";
+import {referenceHistoricalImages} from "../../server/authoring/chat-attachments";
+import * as files from "../../server/authoring/user-files";
+import {MockLanguageModelV4,convertArrayToReadableStream} from "ai/test";
 import type { GenerationContextJson } from "../../lib/authoring-types";
 import { savedPartsFromChunks } from "../../lib/authoring-chat-stream";
 import {
   DEFAULT_COMPACTION_MAX_ACTIVE_TOKENS,
+  estimateUIMessageTokens,
   injectCompactedObservationsPrefix,
   isContextLengthOverflowError,
   prepareCachePreservingThreadWindow,
@@ -15,6 +20,42 @@ import {
 import { formatToolResultForModel } from "../../server/authoring/tools";
 
 describe("Codex / Mastra Observational-Memory Cache-Boundary Thread Compaction", () => {
+  test("the live model sees a battlefield, the next turn gets a reusable path instead of JSON-encoded PNG", async () => {
+    const png = "iVBORw0KGgo" + "B".repeat(290_000);
+    const output = {media:[{kind:"board_diagram",mimeType:"image/png",base64Data:png}],
+      matchingProjectCards:[{cardDesc:{art:{particleHierarchyJson:JSON.stringify({base64Png:png})}}}],
+      matchSetup:{battlefield:{base64Png:png,bytecodeB64:png}}, summaryText:"Proof ready"};
+    const message: UIMessage = {id:"a",role:"assistant",parts:[{type:"tool-manage_game_session",
+      state:"output-available",toolCallId:"proof",input:{},output}]};
+    expect(estimateUIMessageTokens(message)).toBeLessThan(2000);
+    const converted = await convertToModelMessages([
+      {role:"user",parts:[{type:"text",text:"Stage it"}]},message,
+      {role:"user",parts:[{type:"text",text:"Clean the sofa"}]},
+    ],{tools:{manage_game_session:{inputSchema: {} as never,toModelOutput:formatToolResultForModel}}});
+    expect(JSON.stringify(converted)).toContain(png);
+    const workspacePath = "/workspace/artifacts/preview.png";
+    const putArtifact = jest.fn().mockResolvedValue({workspacePath});
+    const store = jest.spyOn(files,"userUploadStore").mockReturnValue({putArtifact,close:jest.fn()} as never);
+    const messages = stripLeakedBinaryToolOutputs(await referenceHistoricalImages(converted,"viewer","token"));
+    expect(await referenceHistoricalImages(converted,"viewer","token")).toEqual(messages);
+    expect(putArtifact).toHaveBeenCalledTimes(1);
+    expect(putArtifact).toHaveBeenCalledWith("preview.png", Buffer.from(png,"base64"), "image/png");
+    store.mockRestore();
+    const calls: unknown[] = [];
+    const model = new MockLanguageModelV4({doStream:async ({prompt})=>{
+      for (const msg of prompt) if (msg.role === "tool")
+        for (const part of msg.content) if (part.type === "tool-result") calls.push(part.output);
+      return {stream:convertArrayToReadableStream([{type:"finish",finishReason:{unified:"stop",raw:"stop"},
+        usage:{inputTokens:{total:1499,noCache:1499,cacheRead:0,cacheWrite:0},outputTokens:{total:5,text:5,reasoning:0}}}])};
+    }});
+    const agent = new Agent({id:"board-replay",name:"Board replay",model,instructions:"Review the saved image"});
+    await (await agent.stream(messages as Parameters<Agent["stream"]>[0])).text;
+    expect(calls).toEqual([{type:"text",value:expect.stringContaining("Proof ready")}]);
+    expect(JSON.stringify(calls)).toContain(workspacePath);
+    expect(JSON.stringify(calls)).not.toContain(png);
+    expect(output.matchSetup.battlefield.base64Png).toBe(png);
+  });
+
   test("keeps earlier 8x vision turns 100% byte-identical below threshold for KV prompt caching, then compacts once via Mastra summarizeConversation and preserves the compacted prefix across subsequent turns", async () => {
     const turn1Png8x = "iVBORw0KGgo" + "A".repeat(4000);
     const turn2Png8x = "iVBORw0KGgo" + "B".repeat(4000);

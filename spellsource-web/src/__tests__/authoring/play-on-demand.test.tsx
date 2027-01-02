@@ -131,7 +131,17 @@ test.each(setups)(
       expect(container.querySelector("canvas")?.dataset.liveArt).toBe(
         String(operation === "start_match")
       );
-      expect(container.querySelector('select, [aria-label="Opponent invitation"]')).toBeNull();
+      expect(container.querySelector('[aria-label="Opponent invitation"]')).toBeNull();
+      const device = container.querySelector<HTMLSelectElement>('select[aria-label="Preview size"]')!;
+      const player = container.querySelector("canvas")!;
+      for (const [screen, width, height] of [["portrait",390,844], ["landscape",844,390], ["tablet",1024,768], ["desktop",1920,1080], ["",0,0]] as const) {
+        await act(async () => { device.value = screen; device.dispatchEvent(new Event("change",{bubbles:true})); });
+        expect(container.querySelector("canvas")).toBe(player);
+        const frame = player.closest<HTMLElement>("[data-device]");
+        expect(frame?.dataset.deviceWidth).toBe(width ? String(width) : undefined);
+        expect(frame?.dataset.deviceHeight).toBe(height ? String(height) : undefined);
+        expect(!!container.querySelector('[aria-label="Resize match height"]')).toBe(!screen);
+      }
       expect(container.textContent).not.toContain("Invite opponent");
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(String(fetcher.mock.calls[0][0])).toMatch(/\/graphql$/);

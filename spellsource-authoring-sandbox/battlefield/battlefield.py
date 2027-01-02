@@ -105,6 +105,47 @@ def mcp(blend=None, *calls):
     return asyncio.run(session())
 
 
+def retouch(manifest, art, destination):
+    """Bind a reviewed, opaque native painting to the original projected layout."""
+    from hashlib import sha256
+    from PIL import Image
+    original, png, out = [Path(p).resolve() for p in (manifest, art, destination)]
+    if not all(p.is_relative_to("/workspace/artifacts") for p in (original,png,out)):
+        raise ValueError("Use paths in /workspace/artifacts")
+    if out.suffix != ".json" or png.suffix != ".png" or out.exists():
+        raise ValueError("Choose a fresh .json destination and a .png painting")
+    doc = json.loads(original.read_text())
+    if png == Path(doc["artPath"]).resolve():
+        raise ValueError("Keep the original painting and work on a new file")
+    with Image.open(png) as image:
+        if (image.format != "PNG" or image.size != (doc["layout"]["width"],doc["layout"]["height"])
+            or image.convert("RGBA").getchannel("A").getextrema() != (255,255) or getattr(image,"n_frames",1) != 1):
+            raise ValueError("The board must remain the original size and opaque. Separate overlays may be transparent.")
+    doc.update(artPath=str(png), artSha256=sha256(png.read_bytes()).hexdigest())
+    with out.open("x") as handle:
+        json.dump(doc,handle,separators=(",",":"))
+    return str(out)
+
+
+def scale_guide(snapshot="widest", canvas=(512,288), *, person_px=60, height_cm=170):
+    """A standing figure in source pixels, physical display pixels and native background pixels.
+
+    Use for vertical billboard extents. Ground distances need floor projection.
+    Changing the artwork canvas never changes the game actor's scale.
+    """
+    from unity_board import read
+    board = read(snapshot)
+    w,h = board["width"], board["height"]
+    if min(person_px, height_cm, *canvas) <= 0:
+        raise ValueError("Expected positive figure and canvas dimensions")
+    pitch = h / (100 * board["camera"]["orthoSize"])
+    cover = max(w/canvas[0], h/canvas[1])
+    unit = pitch/cover
+    return dict(person_cm=height_cm, source_px=person_px, physical_px=round(person_px*pitch,2),
+                native_px=round(person_px*unit,2), native_px_per_cm=person_px*unit/height_cm,
+                native_seat_width=round(40*unit,2), sprite_pitch=pitch, background_pitch=cover)
+
+
 def unity_views():
     """Available Unity fixture JSON files, starting with the greatest measured rank span."""
     from unity_board import profiles

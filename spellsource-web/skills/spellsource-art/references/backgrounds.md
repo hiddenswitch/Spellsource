@@ -1,6 +1,6 @@
 # Spellsource Battlefield Background & Tile Guide
 
-For a new playable venue, follow [Blender and responsive layouts](battlefield-layout.md). These dimensions and override slots apply to an existing fixed skin or seamless ground tile.
+For a playable painting, follow [Blender and responsive layouts](battlefield-layout.md#finish-the-painting). Use `battlefield.artPath` for the native export. To omit backing cards or hex tiles and place ordered art around an actor, use [tiles and billboards](battlefield-layout.md#stock-placement-and-layered-scenery). These dimensions and override slots apply to an existing fixed skin or seamless ground tile.
 
 ## 1. Dimensions & Cover Resolutions
 Spellsource renders actors and UI on a crisp `50 PPU` pixel grid (`FilterMode.Point`). Match one of two canonical formats:

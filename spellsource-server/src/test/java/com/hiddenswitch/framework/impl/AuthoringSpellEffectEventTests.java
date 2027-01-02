@@ -86,6 +86,26 @@ class AuthoringSpellEffectEventTests extends TestBase {
 	}
 
 	@Test
+	void aMinionsMagicalDamageCarriesItsOwnCastArtAndResolvedVictimToBothSeats() {
+		runGym((ctx, player, opponent) -> {
+			var source = receiveCard(ctx, player, "minion_neutral_test");
+			var art = "{\"actorEvents\":{\"cast\":{\"mode\":\"replace\",\"tag\":\"Throw\"}}}";
+			source.setDesc(source.getDesc().clone().setArt(Spellsource.Art.newBuilder().setParticleHierarchyJson(art).build()));
+			var actor = playMinionCard(ctx, player, source);
+			var victim = opponent.getHero();
+			var missile = new MissileFired(ctx, player.getId(), actor, List.of(victim));
+			for (var viewer : List.of(player, opponent)) {
+				var event = SpellAnimationTargets.spellAnimationEvent(ctx, missile, viewer.getId());
+				assertNotNull(event);
+				assertEquals(GameEventType.MISSILE_FIRED, event.getEventType());
+				assertEquals(actor.getId(), event.getSource().getId());
+				assertEquals(victim.getId(), event.getTarget().getId());
+				assertEquals(art, event.getSource().getArt().getParticleHierarchyJson());
+			}
+		});
+	}
+
+	@Test
 	void onlyVisibleCastsAndMissilesReachEachSeat() {
 		runGym((ctx, player, opponent) -> {
 			var card = receiveCard(ctx, player, "spell_lunstone");

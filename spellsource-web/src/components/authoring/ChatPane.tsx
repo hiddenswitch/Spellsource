@@ -73,7 +73,8 @@ import { groupAssistantRenderBlocks } from "../../lib/authoring-message-blocks";
 import { activeResponseStorage, chatErrorMessage, stopResponse } from "../../lib/authoring-chat-connection";
 import { GraphQLAuthoringChatTransport } from "../../lib/authoring-graphql-transport";
 import { ArtworkResults } from "./ArtworkReply";
-import { CompactionProgressView, ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
+import { newerWebsite, rememberRetry, takeRetry, updateNotice } from "../../lib/website-update";
+import { WebsiteUpdateContext, CompactionProgressView, ResponseOutcome, StepsView, ThinkingSteps, ToolElapsed, WaitingForResponse } from "./ThinkingSteps";
 import { isCompactionProgress } from "../../lib/authoring-chat-stream";
 import AuthoringMultimediaCard, {
   AUTHORING_MULTIMEDIA_TOOL_NAMES,
@@ -704,6 +705,8 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
   );
 
   const [activeResponse] = useState(() => activeResponseStorage(history.active?.messageId));
+  const [sent, setSent] = useState<string | null>(null);
+  const [updating, setUpdating] = useState<string | null>(null);
   const transport = useMemo(
     () =>
       new GraphQLAuthoringChatTransport({
@@ -711,6 +714,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
         projectId,
         threadId,
         storage: activeResponse,
+        onSent: setSent,
         getDimetricView: () => Boolean(requestOptions.current.dimetricView),
       }),
     [activeResponse, apolloClient, projectId, threadId]
@@ -824,6 +828,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
     <ConversationAccessContext.Provider value={accessValue}>
     <ChatToolCallbacksContext.Provider value={callbacksValue}>
       <AssistantRuntimeProvider runtime={runtime}>
+        <WebsiteUpdateContext.Provider value={updating}>
         <SyncExternalHistoryMessages messages={history.messages} />
         <FirstMessage projectId={projectId} />
         <ReferenceComposerBridge />
@@ -860,6 +865,8 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
               <FrameComposerBridge><ThreadPrimitive.Messages components={conversationMessageComponents} /></FrameComposerBridge>
               <PendingResumedResponse activeResponse={activeResponse} />
               <ConnectionStatus activeResponse={activeResponse} />
+              {history.canEdit && <UpdateRecovery threadId={threadId} sent={sent} updating={updating}
+                setUpdating={setUpdating} activeResponse={activeResponse} />}
               {widget}
             </ThreadPrimitive.Viewport>
 
@@ -903,6 +910,7 @@ const AuthoringConversation: React.FC<ChatPaneProps & { history: LoadedConversat
             )}
           </ThreadPrimitive.Root>
         </BespritedChatWorkspaceBridge>
+        </WebsiteUpdateContext.Provider>
       </AssistantRuntimeProvider>
     </ChatToolCallbacksContext.Provider>
     </ConversationAccessContext.Provider>
@@ -1241,6 +1249,53 @@ function SendOrStop({
         aui.thread().cancelRun();
       }
     }}><FiSquare fill="currentColor" size={12} /></button>;
+}
+
+/** Only the originating tab may restart a freshly failed response. A reload
+ * gets a new Apollo cache and reloads the saved user message from the server. */
+function UpdateRecovery({threadId, sent, updating, setUpdating, activeResponse}: {
+  threadId: string;
+  sent: string | null;
+  updating: string | null;
+  setUpdating: (id: string | null) => void;
+  activeResponse: ReturnType<typeof activeResponseStorage>;
+}) {
+  const chat = useAISDKChat();
+  const aui = useAui();
+  const latest = useRef(chat);
+  latest.current = chat;
+  const last = chat?.messages.at(-1);
+  const failure = last?.role === "assistant" && (last.metadata as {outcome?: string} | undefined)?.outcome === "failed"
+    ? last.id : null;
+  const idle = chat?.status === "ready" || chat?.status === "error";
+  useEffect(() => {
+    if (!latest.current || !idle || !last) return;
+    const id = takeRetry(threadId);
+    if (!id || failure !== id || activeResponse.getStreamId() || latest.current?.messages.at(-2)?.role !== "user") return;
+    void latest.current.regenerate({messageId:id, body:{retryOf:id}});
+  }, [threadId, failure, idle, activeResponse, last]);
+  useEffect(() => {
+    setUpdating(null);
+    if (!idle || !sent || failure !== sent) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void newerWebsite(controller.signal).then(changed => {
+      if (!changed || controller.signal.aborted) return;
+      setUpdating(sent);
+      const reload = () => {
+        if (controller.signal.aborted || activeResponse.getStreamId() || latest.current?.messages.at(-1)?.id !== sent) return;
+        const draft = aui.composer().getState();
+        if (draft.text || draft.attachments.length) return;
+        try {
+          rememberRetry(threadId, sent);
+          window.location.reload();
+        } catch { /* Keep the notice and let the user reload manually. */ }
+      };
+      timer = setTimeout(reload, 1500);
+    });
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [threadId, failure, sent, idle, activeResponse, aui, setUpdating]);
+  return updating && updating === failure ? <p role="status" className={studio.status}>{updateNotice}</p> : null;
 }
 
 /** Attaches again after a lost connection. The server replays the response from its start. */

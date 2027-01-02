@@ -144,8 +144,9 @@ def main(path):
         raise ValueError("Choose an active orthographic camera")
     scene.render.resolution_percentage = 100
     w, h = scene.render.resolution_x, scene.render.resolution_y
-    if any(n % 16 or not 256 <= n <= 2560 for n in (w, h)) or scene.render.pixel_aspect_x != scene.render.pixel_aspect_y:
-        raise ValueError("Use square pixels and 16-aligned dimensions from 256 through 2560")
+    if (any(n % 16 or not 256 <= n <= 3840 for n in (w, h)) or w * h > 3840 * 2400
+            or scene.render.pixel_aspect_x != scene.render.pixel_aspect_y):
+        raise ValueError("Use square pixels, 16-aligned dimensions from 256 through 3840 and up to 9,216,000 pixels")
     bpy.context.view_layer.update()
     axis = camera.matrix_world.to_3x3().col[2].normalized()
     dimetric = abs(axis.z-.5) < .001 and abs(abs(axis.x)-abs(axis.y)) < .001

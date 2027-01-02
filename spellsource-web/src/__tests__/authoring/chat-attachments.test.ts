@@ -65,3 +65,12 @@ it("keeps a design document as a mounted input without replacing the image refer
   expect(result.model[0].parts.at(-1)).toEqual({type:"text",text:"Attached document in the coding workspace: /workspace/uploads/" + designName});
   expect(result.attachedImageReference).toBe("data:image/png;base64,aW1hZ2U=");
 });
+
+it("keeps an earlier upload usable without fetching it again when the next turn starts", async () => {
+  const get = jest.fn();
+  (userUploadStore as jest.Mock).mockReturnValue({get, close: jest.fn()});
+  const result = await prepareChatAttachments([msg(owner),{id:"u2",role:"user",parts:[{type:"text",text:"Revise"}]}],owner,"token");
+  expect(result.model[0].parts).toEqual([{type:"text",text:expect.stringContaining("/workspace/uploads/"+name)}]);
+  expect(result.attachedImageReference).toBe(uploadUrl(owner,name));
+  expect(get).not.toHaveBeenCalled();
+});

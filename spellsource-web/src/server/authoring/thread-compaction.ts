@@ -47,6 +47,7 @@ const OBSERVER_BINARY_KEYS = new Set([
   "base64Data",
   "base64Png",
   "pngBase64",
+  "bytecodeB64",
   "asepriteBase64",
   "bytesBase64",
   "diffWebpBase64",
@@ -77,6 +78,7 @@ const AUTHORING_OBSERVER_INSTRUCTIONS = [
   "- Sandbox Besprited `.aseprite` file paths, layer names, last known document revision numbers, active editing mode (in-place fix on Generated base vs scratch), Lua scripts, and visual edits completed.",
   "- Workspace skills/guides already read in this thread (so the agent does not waste turns re-reading them unnecessarily).",
   "- Custom Groovy/Java/AssemblyScript scripts, JUnit test results, `ParticleHierarchySpec` VFX details, and active playtest session/snapshot IDs.",
+  "- For a battlefield retain its source and retouched PNG paths, manifest and layout paths, scene scale, sprite anchors, layer names, approved composition and outstanding fixes.",
   "- Explicit designer preferences, constraints, and unresolved follow-ups.",
 ].join("\n");
 
@@ -97,7 +99,9 @@ function estimateStructuredTokens(value: unknown, depth = 0): number {
     const rec = value as Record<string, unknown>;
     let sum = 4;
     for (const [k, v] of Object.entries(rec)) {
-      if (UI_ONLY_OMITTED_ESTIMATE_KEYS.has(k)) {
+      if (UI_ONLY_OMITTED_ESTIMATE_KEYS.has(k) ||
+          (k === "particleHierarchyJson" && typeof v === "string" && v.length > 256 && /"(?:base64Png|bytecodeB64)"/.test(v)) ||
+          (k === "data" && typeof v === "string" && v.length > 16_000 && /^[A-Za-z0-9+/=]+$/.test(v))) {
         continue;
       }
       sum += Math.ceil(k.length / CHARS_PER_TEXT_TOKEN);

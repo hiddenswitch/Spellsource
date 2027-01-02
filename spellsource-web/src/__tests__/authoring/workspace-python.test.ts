@@ -136,6 +136,11 @@ assert result()["issues"]==["wrong pitch"]
 });
 
 const image = process.env.SPELLSOURCE_BLENDER_IMAGE;
+const kit = process.env.SPELLSOURCE_KIT_PATH;
+const mounts = kit ? [
+  "--mount", "type=bind,src="+kit+"/battlefield,dst=/opt/battlefield/tools,readonly",
+  "--mount", "type=bind,src="+kit+"/examples,dst=/opt/spellsource-examples,readonly",
+] : [];
 (image ? test : test.skip)("the offline image renders and reopens a deterministic battlefield with Blender MCP", () => {
   const code = `
 import json, sys, subprocess, shutil, resource
@@ -168,8 +173,22 @@ assert json.loads((examples/"custom-mechanic-and-card/references/minion_cinderpl
 assert (examples/"spellsource-art/references/ember-recall.luau").is_file()
 assert (examples/"catalogue/weapon_silvershot_pistol.json").is_file()
 views = board.unity_views()
-assert len(views) >= 8 and views[0]["name"] == "1280x720" and views[0]["span"] > 320
+assert len(views) >= 12 and views[0]["name"] == "1920x1080" and views[0]["span"] > 367
 assert (assets/"starter/safe-regions.aseprite").stat().st_size > 1000
+import jaggies
+guide = board.scale_guide()
+assert guide["person_cm"] == 170 and guide["physical_px"] == 120 and guide["native_px"] == 32
+assert guide["native_seat_width"] == 21.33
+assert board.scale_guide(canvas=(960,600))["native_px"] == 60
+assert jaggies.scan(assets/"starter/safe-regions.png")["width"] == 960
+assert not __import__("os").access(assets,__import__("os").W_OK)
+plain = folder/"plain.png"
+img = Image.new("RGB",(512,288))
+img.save(plain)
+manifest = folder/"original.json"
+manifest.write_text(json.dumps(dict(layout=first,artPath=str(folder/"old.png"))))
+retouched = board.retouch(manifest,plain,folder/"retouched.json")
+assert json.loads(Path(retouched).read_text())["artSha256"] == __import__("hashlib").sha256(plain.read_bytes()).hexdigest()
 bpy.ops.wm.open_mainfile(filepath=str(assets/"starter/board.blend"), load_ui=False, use_scripts=False)
 assert all(img.packed_file for img in bpy.data.images if img.type == "IMAGE")
 assert len(bpy.data.collections["GameplayAnchors"].objects) == 17
@@ -193,11 +212,19 @@ for view in views:
         assert len(board.render(path)["regions"]) == 17
 replacement = board.from_unity("/workspace/artifacts/replacement",snapshot="sparse",background=folder/"colored_sketch.png")
 assert board.shot(replacement).stat().st_size > 1000
+# Full city pitch. Prove that the real EXR and PNG pass through sandbox size and memory limits.
+bpy.ops.wm.open_mainfile(filepath=str(folder/"courtyard.blend"),load_ui=False,use_scripts=False)
+bpy.context.scene.render.resolution_x, bpy.context.scene.render.resolution_y = 3840, 2400
+big = folder / "city.blend"
+bpy.ops.wm.save_as_mainfile(filepath=str(big))
+city = board.render(big)
+assert (city["width"],city["height"]) == (960,600)
+assert Image.open(folder/"colored_sketch.png").size == (3840,2400)
 print("passed")
 `;
   const response = JSON.parse(execFileSync("docker", ["run","--rm","-i","--network","none","--read-only",
     "--cap-drop","ALL","--cpus","2","--memory","3g","--tmpfs","/tmp:rw,exec,size=128m,mode=1777",
     "--tmpfs","/workspace:rw,size=128m,uid=1000,gid=1000","--entrypoint","python3",
-    image!, "-I","-c",workspaceBlenderRunner], {input: JSON.stringify({code})+"\n",encoding:"utf8",timeout:90000}));
+    ...mounts, image!, "-I","-c",workspaceBlenderRunner], {input: JSON.stringify({code})+"\n",encoding:"utf8",timeout:90000}));
   expect(response).toMatchObject({exitCode:0, timedOut:false, output:expect.stringContaining("passed")});
 }, 95000);

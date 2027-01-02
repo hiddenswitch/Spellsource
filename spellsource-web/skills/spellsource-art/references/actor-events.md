@@ -13,10 +13,17 @@ The event belongs to the minion whose **card** you are editing. An animation can
 | `hit` | This actor takes damage, including retaliation | Keep the face visible. A replacement can change the debris. The number still rises. |
 | `heal` | This actor receives healing | Rise from the feet with a short, open silhouette. |
 | `summon` | A new actor arrives on the board | Open under its feet once. Loading a board or switching POV must not summon it again. |
+| `cast` | A minion's damage spell resolves its shot and targets | Use the spell launch, flight, impact and recovery plan. Replace the usual missile with the whole action. |
 | `trigger` | This minion fires a trigger | A concise accent near the signature feature. Keep simultaneous triggers readable. |
 | `death` | The actor becomes destroyed | A replacement takes over the tombstone and final puff. A named death pose holds its last cel. Draw the departing ink before the slot is reused. |
 
 Use `"mode":"augment"` (default) for an accent, `"mode":"replace"` to take over that event's presentation. An attack replacement removes the built-in lunge and attacker contact burst. Reactions belong to the defender. Game-state changes, ordinary layout and the amount labels still run. A missing tag alone falls back to normal playback. If you need to draw a new pose, edit the character's existing layered Aseprite source, preserve its canvas, baseline and Idle range, and supply a real tag. Validate the spelling against the file.
+
+## Triggered spells
+
+Read what the rule actually does. For “after you summon a minion, deal 1 damage to a random enemy”, put the action on the **source** minion. Supply `actorEvents.cast = {mode:"replace", hierarchy:spell}`, where `spell` is the same complete SpellVfx object a card would use. A Luau `plan_launch(ctx,p)` can coordinate source poses, movement, props, sounds and contact at the resolved victim. A projectile is optional. Omit any duplicate launch from `trigger`. A physical attack can use a different hierarchy at `attack` on this same minion.
+
+There is one cast binding per actor. It runs on the engine’s MissileFired event, including triggered DamageSpell and MissilesSpell damage. A trigger notification alone does not identify the eventual victim. For verification, validate, attach to the draft and use `manage_game_session` to stage the source, a legal activator and targets on the correct sides. Exercise the actual rule, check the recipient and damage, then view the other seat. An attack study exercises this cast only if attacking fires that rule.
 
 ## Start with an editable study
 

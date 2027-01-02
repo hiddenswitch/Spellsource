@@ -4,7 +4,7 @@ import {
   broadcastProjectRefresh,
   normalizeThreadSummary,
 } from "./workspace-events";
-import { expandFollowUps, userMessage, type FollowUp } from "../../lib/authoring-follow-up";
+import { expandFollowUps, isFollowUp, userMessage, type FollowUp } from "../../lib/authoring-follow-up";
 import { restoreAuthoringMessages } from "../../lib/authoring-chat-history";
 import {
   injectCompactedObservationsPrefix,
@@ -18,7 +18,7 @@ import { ChatQueue } from "./chat-queue";
 import { getAuthoringSharingService } from "./sharing-service";
 import { artworkConsentForTurn } from "./artwork-consent";
 import { readWorkshopArtifact, readWorkshopArtifactInputSchema } from "./workshop-artifact-tools";
-import { prepareChatAttachments } from "./chat-attachments";
+import { prepareChatAttachments, referenceHistoricalImages } from "./chat-attachments";
 import { UserFilesError } from "./user-files";
 import { recordOpenAiQuotaError } from "./openai-credit-metrics";
 import {
@@ -71,6 +71,7 @@ export interface LaunchAuthoringChatParams {
   projectId: string;
   threadId?: string | null;
   dimetricView?: boolean;
+  retryOf?: string;
   messages: UIMessage[];
 }
 
@@ -132,14 +133,44 @@ export async function launchAuthoringChatTurn(
       monotonicSeriesIndex: true,
     });
 
-    const attachments = await prepareChatAttachments(expandFollowUps(uiMessages), userSub, accessToken, async (ref) => {
+    // Claim the thread before validating its tail. A second retry or a new
+    // turn from a collaborator must not overwrite or resend the old message.
+    let historyForTurn = uiMessages;
+    let interrupted: UIMessage[] = [];
+    if (params.retryOf) {
+      const rows = await gqlClient.getThreadMessages(thread.id);
+      const failed = rows.at(-1);
+      const request = rows.at(-2);
+      if (!failed || failed.role !== "assistant" || failed.status !== "ERROR" ||
+          failed.id !== params.retryOf || failed.authorSub !== userSub ||
+          !request || request.role !== "user" || request.authorSub !== userSub ||
+          request.id !== uiMessages.at(-1)?.id) {
+        throw new AuthoringChatLaunchError(409, "This conversation has moved on. Refresh to continue.");
+      }
+      historyForTurn = restoreAuthoringMessages(rows.slice(0,-1));
+      interrupted = restoreAuthoringMessages([failed]);
+    } else if (uiMessages.length === 1 && uiMessages[0].role === "user" &&
+        (uiMessages[0].metadata as {loadHistory?:boolean} | undefined)?.loadHistory === true) {
+      const incoming = uiMessages[0];
+      const id = authoringMessageId(thread.id, incoming.id);
+      const rows = await gqlClient.getThreadMessages(thread.id);
+      historyForTurn = [...restoreAuthoringMessages(rows.filter(row => row.id !== id)), incoming];
+    }
+    const attachments = await prepareChatAttachments(expandFollowUps(historyForTurn, userSub), userSub, accessToken, async (ref) => {
       const parsed = readWorkshopArtifactInputSchema.safeParse(ref);
       if (!parsed.success) throw new UserFilesError(400, "Invalid chat reference.");
       return readWorkshopArtifact(gqlClient, userSub, parsed.data);
     });
     const lastUserMessage = attachments.saved.at(-1);
     let savedUserMessageId: string | undefined;
-    if (lastUserMessage && lastUserMessage.role === "user") {
+    if (params.retryOf) {
+      // Keep completed tools visible to the model so it can continue from
+      // their results. Keep the original user row, timestamp and attachments.
+      for (const message of expandFollowUps(interrupted, userSub)) {
+        const parts = message.parts.filter(part => part.type === "dynamic-tool" || message.role === "user");
+        if (parts.length) attachments.model.push({...message, parts});
+      }
+    } else if (lastUserMessage && lastUserMessage.role === "user") {
       savedUserMessageId = authoringMessageId(thread.id, lastUserMessage.id);
       await gqlClient.upsertChatMessage({
         id: savedUserMessageId,
@@ -208,7 +239,9 @@ export async function launchAuthoringChatTurn(
         }
       );
     let authorizeArtwork = consentFor(lastUserMessage);
-    let taintedByCollaboratorSteer = false;
+    let taintedByCollaboratorSteer = interrupted.some(message =>
+      message.parts.some(part => part.type === "data-followUp" && isFollowUp(part.data) &&
+        !!part.data.authorSub && part.data.authorSub !== userSub));
     const queue = new ChatQueue(thread.id, userSub);
     const deliver = (item: FollowUp) => {
       if (item.authorSub && item.authorSub !== userSub) {
@@ -288,7 +321,7 @@ export async function launchAuthoringChatTurn(
     let lastStepContextTokens = 0;
     const continuedHistory = () => {
       const history = restoreAuthoringMessages([{ ...currentAssistantRow, partsJson: response.savedParts() }]);
-      const previous = expandFollowUps(history).map((message) => ({
+      const previous = expandFollowUps(history, userSub).map((message) => ({
         ...message,
         parts: message.parts.filter((part) => part.type !== "reasoning"),
       }));
@@ -343,7 +376,7 @@ export async function launchAuthoringChatTurn(
         turnSpan.setAttribute("spellsource.compaction.active_tokens_est", windowed.estimatedActiveTokens);
 
         const converted = stripLeakedBinaryToolOutputs(
-          await convertToModelMessages(windowed.activeMessages, { tools })
+          await referenceHistoricalImages(await convertToModelMessages(windowed.activeMessages, { tools }), userSub, accessToken)
         );
         const nextMessages = injectCompactedObservationsPrefix(converted, windowed.observations);
         const latestProjectSummary = buildDeterministicProjectSummary(project, headState.getGenerationContext());
@@ -379,6 +412,10 @@ export async function launchAuthoringChatTurn(
             reasoningSummary: "concise",
             truncation: "auto",
           },
+        },
+        onSteered: async () => {
+          input = continuedHistory();
+          return buildWindowedMessages(false);
         },
         onMalformedInput: async (error) => {
           recordFailure(error, turnSpan);

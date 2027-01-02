@@ -803,7 +803,7 @@ function buildReplicaSchema(getReplica: () => InstanceType<typeof AuthoringShari
         status: "STREAMING",
         createdAt: new Date(Date.now() + 5).toISOString(),
       };
-      await dataClient.upsertChatMessage(userRow);
+      if (!params.retryOf) await dataClient.upsertChatMessage(userRow);
       await dataClient.upsertChatMessage(assistantRow);
 
       const run = await ChatRun.claim({

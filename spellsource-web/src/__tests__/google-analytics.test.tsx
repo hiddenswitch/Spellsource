@@ -238,5 +238,9 @@ describe("GoogleAnalytics (GA4) runtime and build-time integration", () => {
       gaMeasurementId: "G-HJ90S1GCTH",
       baseUrl: "https://spellsource.com",
     });
+    req.query = {version: "1"};
+    publicConfigHandler(req, res);
+    expect(headers["Cache-Control"]).toContain("no-store");
+    expect(body).toMatchObject({version:expect.stringMatching(/^\d+\.\d+\.\d+$/)});
   });
 });

@@ -9,7 +9,7 @@ import InviteOpponent from "./InviteOpponent";
 import {reportClientFailure} from "../../lib/workshop-client-error";
 import {sanitizeWorkshopErrorText} from "../../lib/authoring-error-display";
 import {useArtReview} from "./ArtReview";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { FiMaximize2 } from "@react-icons/all-files/fi/FiMaximize2";
 import { FiMinimize2 } from "@react-icons/all-files/fi/FiMinimize2";
@@ -484,6 +484,15 @@ export default function MatchReply(props: MatchReplyProps) {
     <MatchPlayerProvider><MatchPlayer {...props} /></MatchPlayerProvider>;
 }
 
+// Sizes are logical CSS pixels. The framebuffer follows the simulated device
+// even when the chat column is narrower than that device.
+const screens = [
+  {id:"desktop", label:"Desktop", width:1920, height:1080, dpr:1},
+  {id:"tablet", label:"Tablet", width:1024, height:768, dpr:2},
+  {id:"portrait", label:"Portrait", width:390, height:844, dpr:3},
+  {id:"landscape", label:"Landscape", width:844, height:390, dpr:3},
+];
+
 // Resize the portal's slot, keeping the running player and its seat mounted.
 // Store a ratio so the same reply still fits when the chat column changes width.
 function MatchHeightGrip({slot}: {slot: {readonly current: HTMLDivElement | null}}) {
@@ -544,6 +553,7 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
   const slot = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [screen, setScreen] = useState("");
   const [reviewError, setReviewError] = useState("");
   useLayoutEffect(() => {
     setMounted(true);
@@ -625,10 +635,14 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
         receipt={active && token || ""} pending={Boolean(pending)} label={label}
         start={() => request({...reply, opponentLobby:setup.invitation},"start")}/> : null;
   const isFullscreen = active && fullscreen;
+  const device = active && !isFullscreen ? screens.find(s => s.id === screen) : undefined;
   return <div ref={containerRef} className={studio.matchReply} data-effect={effect || undefined} data-ready={!active || undefined} data-fullscreen={isFullscreen ? "true" : undefined} aria-label={effect ? "Effect preview" : "Playtest"}>
     {mounted && (!token || active) && !isFullscreen && invitation}
-    <div ref={slot} className={studio.matchFrame}>
-      {active && !isFullscreen && <MatchHeightGrip slot={slot} />}
+    <div ref={slot} className={studio.matchFrame}
+      data-device={device?.id} data-device-width={device?.width}
+      data-device-height={device?.height} data-device-dpr={device?.dpr}
+      style={device ? {"--device-ratio":device.width/device.height, "--device-width":device.width+"px"} as CSSProperties : undefined}>
+      {active && !isFullscreen && !device && <MatchHeightGrip slot={slot} />}
     </div>
     {!active && (!invitation || token) && <button className={studio.startMatch} type="button" disabled={Boolean(pending)}
       title={token ? "Resume this match" : undefined} aria-label={token ? `Resume match: ${label}` : undefined}
@@ -638,6 +652,17 @@ function MatchPlayer({setup, replyId, toolCallId = replyId, label = playLabel(se
     {error?.key === key && <p role="alert">{error.message} {token && !active &&
       <button type="button" disabled={Boolean(pending)} onClick={() => void request(reply, "resume")}>Reconnect to match</button>}</p>}
     {(active || token || (effect && (setup.previous || (setup.cardKey && setup.primaryTexture)))) && <div className={studio.matchActions} role="group" aria-label={effect ? "Effect actions" : "Match actions"}>
+      {active && !isFullscreen && <select aria-label="Preview size" value={screen}
+        onChange={event => {
+          if (slot.current) {
+            slot.current.style.removeProperty("--battlefield-aspect");
+            delete slot.current.dataset.resizedMatch;
+          }
+          setScreen(event.currentTarget.value);
+        }}>
+        <option value="">Fit chat</option>
+        {screens.map(s => <option key={s.id} value={s.id}>{s.label} · {s.width}×{s.height}</option>)}
+      </select>}
       {showing && <>
         <div className={studio.motionControls}>
           <label><input type="checkbox" checked={showing.autoPlay !== false} disabled={Boolean(pending)}

@@ -1,5 +1,7 @@
 import {createHash} from "node:crypto";
 import sharp from "sharp";
+import {BOARD_GUIDE_MAX_EDGE, BOARD_GUIDE_MAX_PIXELS} from "../../lib/comfy-graph";
+import stock from "./stock-board.json";
 import {z} from "zod";
 import {readWorkspaceArtBytes} from "./art-proposals";
 import {compileBoardLayout} from "./luau-vfx-compiler";
@@ -10,16 +12,35 @@ const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const artifact = (suffix: string) => z.string().max(200).regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]+$/)
   .refine(path => !path.includes("..") && !path.includes("//") && path.endsWith(suffix), "Use a workspace artifact ending in " + suffix);
 export const layoutPath = artifact(".json");
+const tiles = z.object({
+  friendly_hero:z.boolean().optional(), friendly_hero_power:z.boolean().optional(),
+  enemy_hero:z.boolean().optional(), enemy_hero_power:z.boolean().optional(),
+  friendly_minion_lane:z.boolean().optional(), enemy_minion_lane:z.boolean().optional(),
+}).strict();
+const billboard = z.object({
+  name: z.string().regex(/^[A-Za-z0-9 _.-]{1,48}$/),
+  anchor:z.enum(["friendly_hero","friendly_hero_power","enemy_hero","enemy_hero_power"]),
+  artPath:artifact(".png"),
+  x:z.number().int().min(-256).max(256).default(0),
+  y:z.number().int().min(-256).max(256).default(0),
+  order:z.number().int().min(-999).max(999).refine(n=>n!==0, "Use a negative order behind or a positive order in front."),
+}).strict();
 const viewInput = z.object({
-  manifestPath: layoutPath,
+  placement:z.enum(["stock","custom"]).optional().describe("stock preserves Unity's native anchors, hand and scale. Only showTile patches apply. custom uses the supplied region layout (default)."),
+  tiles:tiles.optional().describe("Set friendly_ or enemy_ hero, hero_power or minion_lane to false to hide that hex or the minions' backing cards. Luau showTile overrides this per region or slot."),
+  billboards:z.array(billboard).max(16).optional().describe("Ordered transparent PNG layers at hero or skill anchors. Offsets are source pixels, Y up."),
+  artPath: artifact(".png").optional().describe("Use any opaque native workspace PNG as the playable background. Without a manifest or layout, use stock Unity placement."),
+  manifestPath: layoutPath.optional(),
   luauPath: artifact(".luau").optional(),
   layoutPath: layoutPath.optional().describe("Optional revised projection for the same sketch, e.g. after moving only the markers."),
 }).strict();
 export const battlefieldInput = viewInput.extend({
   opposingView: viewInput.optional().describe("Optional complete second camera view for player 1. Keep friendly regions nearest that viewer."),
-}).describe("Custom board returned by krea2-battlefield. Include luauPath for responsive placement. Omit for the normal game board.");
+}).describe("Use artPath for a finished PNG or manifestPath for a generated board. Optionally set luauPath, tiles and billboards. Omit for the normal board.");
 
-const dimension = z.number().int().min(64).max(640).multipleOf(4);
+// Unity accepts native board textures from 16 to 8192 pixels per side.
+const dimension = z.number().int().min(16).max(8192);
+const generatedDimension = z.number().int().min(64).max(BOARD_GUIDE_MAX_EDGE / 4).multipleOf(4);
 const fraction = z.number().min(0).max(1);
 const region = z.object({
   name: z.string().max(32), x: fraction, y: fraction,
@@ -37,7 +58,8 @@ export const boardLayout = z.object({
 }).transform(layout => ({...layout, regions:regionNames.map(name => layout.regions.find(r => r.name === name)!)}));
 export type BoardLayout = z.output<typeof boardLayout>;
 type BattlefieldView = Pick<BoardLayout, "version" | "width" | "height" | "regions"> &
-  {base64Png: string; bytecodeB64?: string};
+  {base64Png: string; bytecodeB64?: string; placement?: "stock"|"custom"; tiles?: z.output<typeof tiles>;
+   billboards?: Array<Omit<z.output<typeof billboard>, "artPath"> & {base64Png:string}>};
 export type MatchBattlefield = BattlefieldView & {opposingView?: BattlefieldView};
 
 const manifest = z.object({
@@ -51,8 +73,8 @@ async function bytes(owner: Owner, path: string, max: number) {
   return file.bytes;
 }
 
-async function checkPng(png: Buffer, layout: BoardLayout, scale: number) {
-  const img = sharp(png, {limitInputPixels:2560*2560});
+async function checkPng(png: Buffer, layout: Pick<BoardLayout,"width"|"height">, scale: number) {
+  const img = sharp(png, {limitInputPixels:8192*8192});
   const meta = await img.metadata();
   const w = layout.width*scale, h = layout.height*scale;
   if (meta.format !== "png" || meta.width !== w || meta.height !== h || (meta.pages ?? 1) !== 1 ||
@@ -62,7 +84,11 @@ async function checkPng(png: Buffer, layout: BoardLayout, scale: number) {
 
 export async function readBoardGuide(owner: Owner, path: string) {
   const layout = boardLayout.parse(JSON.parse((await bytes(owner, layoutPath.parse(path), 16384)).toString()));
-  const png = await bytes(owner, path.slice(0, path.lastIndexOf("/")+1)+"colored_sketch.png", 4*1024*1024);
+  // The 4x generation preset has its own latent and alignment constraints.
+  if (![layout.width,layout.height].every(n=>generatedDimension.safeParse(n).success) ||
+      layout.width * layout.height * 16 > BOARD_GUIDE_MAX_PIXELS)
+    throw new Error("Use a 16-aligned 256–3840 px sketch up to 9,216,000 pixels. Pass a finished PNG as battlefield.artPath for native playback.");
+  const png = await bytes(owner, path.slice(0, path.lastIndexOf("/")+1)+"colored_sketch.png", 32*1024*1024);
   if (digest(png) !== layout.sketchSha256) throw new Error("The sketch and markers differ. Render the .blend again.");
   await checkPng(png, layout, 4);
   return {layout, ref0:"data:image/png;base64,"+png.toString("base64")};
@@ -99,21 +125,71 @@ export async function prepareBattlefield(owner: Owner, input: z.input<typeof bat
 }
 
 async function prepareView(owner: Owner, request: z.output<typeof viewInput>) {
-  const saved = manifest.parse(JSON.parse((await bytes(owner, request.manifestPath, 32768)).toString()));
+  const saved = request.manifestPath ? manifest.parse(JSON.parse((await bytes(owner, request.manifestPath, 32768)).toString())) : undefined;
+  const artPath = request.artPath ?? (saved && saved.artPath);
+  if (!artPath) throw new Error("Supply battlefield.artPath or battlefield.manifestPath.");
+  const png = await bytes(owner,artPath,32*1024*1024);
+  if (saved && !request.artPath && digest(png) !== saved.artSha256)
+    throw new Error("The artwork has changed. Update the battlefield manifest.");
   const layout = request.layoutPath ?
-    boardLayout.parse(JSON.parse((await bytes(owner, request.layoutPath, 16384)).toString())) : saved.layout;
-  const {version, width, height, regions} = layout;
-  if (layout.sketchSha256 !== saved.layout.sketchSha256 || width !== saved.layout.width || height !== saved.layout.height)
+    boardLayout.parse(JSON.parse((await bytes(owner, request.layoutPath, 16384)).toString())) : saved ? saved.layout : undefined;
+  if (saved && layout?.sketchSha256 !== saved.layout.sketchSha256)
     throw new Error("These guides belong to a different blockout. Use the matching board manifest.");
-  const png = await bytes(owner, saved.artPath, 2*1024*1024);
-  if (digest(png) !== saved.artSha256) throw new Error("The artwork has changed. Update the battlefield manifest.");
-  await checkPng(png, layout, 1);
+  const meta = await sharp(png,{limitInputPixels:8192*8192}).metadata();
+  const width = dimension.parse(meta.width), height = dimension.parse(meta.height);
+  const placement = request.placement ?? (layout ? undefined : "stock");
+  if (placement === "custom" && !layout) throw new Error("Custom placement needs a layoutPath or a manifest.");
+  if (layout && placement !== "stock" && layout.width*height !== layout.height*width)
+    throw new Error("The custom layout and painting must have the same aspect ratio. Reproject the guides for the new crop.");
+  await checkPng(png, {width,height}, 1);
+  const version = 1;
+  const regions = layout?.regions ?? stockRegions();
+  let total = 0;
+  const billboards: BattlefieldView["billboards"] = [];
+  for (const {artPath,...layer} of request.billboards ?? []) {
+    if (billboards.some(b=>b.name===layer.name || (b.anchor===layer.anchor && b.order===layer.order)))
+      throw new Error("Give each billboard a unique name and each layer at an anchor a unique order.");
+    const image = await bytes(owner,artPath,256*1024);
+    total += image.length;
+    if (total > 1024*1024) throw new Error("Billboards must fit within 1 MiB per view.");
+    const meta = await sharp(image,{limitInputPixels:256*256}).metadata();
+    if (meta.format!=="png" || !meta.width || !meta.height || meta.width>256 || meta.height>256 || (meta.pages??1)!==1)
+      throw new Error("Use a single PNG no larger than 256 × 256 for each billboard.");
+    billboards.push({...layer,base64Png:image.toString("base64")});
+  }
   const source = request.luauPath ? (await bytes(owner, request.luauPath, 16384)).toString() : "";
   if (request.luauPath && !source.trim()) throw new Error("Empty battlefield Luau file.");
   const {bytecodeB64, views, ...validation} = await compileBoardLayout(source, width, height, regions);
   const battlefield: MatchBattlefield = {version, width, height, regions, base64Png:png.toString("base64"),
+    ...(placement && {placement}),
+    ...(request.tiles && {tiles:request.tiles}), ...(billboards.length && {billboards}),
     ...(bytecodeB64 ? {bytecodeB64} : {})};
-  return {battlefield, validation, views};
+  return {battlefield, validation, views: placement==="stock" ? stockViews() : views};
+}
+
+// Seed the visibility VM with native anchors when there is no authored layout.
+// Stock mode leaves geometry to Unity at the actual viewport and unit count.
+function stockRegions() {
+  const {anchors,width,height} = stock.profiles[0];
+  return regionNames.map(name=>{
+    const [x,y] = anchors[name as keyof typeof anchors];
+    if (name.endsWith("_minion_lane")) return {name,x:.5,y:y/height,width:.68,height:.15,scale:1};
+    return {name,x:x/width,y:y/height,width:.02,height:.02,scale:1};
+  });
+}
+
+// Use the same four Game.unity captures as the offline kit for a stock
+// registration proof. The VM's custom distribution is inactive in this mode.
+function stockViews() {
+  return stock.profiles.map(({width,height,anchors,slots,orthoSize})=>{
+    const pitch = height/(100*orthoSize);
+    const rect = ([x,y,w=30*pitch,h=24*pitch]:number[]) => [x/width,y/height,w/width,h/height,1];
+    const row = regionNames.flatMap(name=>rect(anchors[name as keyof typeof anchors]));
+    for (const rank of [slots.friendly,slots.enemy]) {
+      for (let i=0;i<12;i++) row.push(...(rank[i] ? rect([...rank[i],42*pitch,25*pitch]) : [0,0,0,0,0]));
+    }
+    return {row,aspect:width/height};
+  });
 }
 
 // A private registration proof for the model, drawn from resolved VM output.
@@ -123,8 +199,22 @@ export async function boardProof(board: Awaited<ReturnType<typeof prepareView>>)
   const height = 288;
   const tiles = await Promise.all(board.views.map(async ({aspect,row}) => {
     const width = Math.round(height*aspect);
-    const rgb = await sharp(png).resize(width,height,{fit:"cover",position:"centre",kernel:"nearest"})
-      .removeAlpha().toColourspace("srgb").raw().toBuffer();
+    const frame = sharp(png).resize(width,height,{fit:"cover",position:"centre",kernel:"nearest"});
+    const layers = [...board.battlefield.billboards ?? []].sort((a,b)=>a.order-b.order);
+    const pitch = board.battlefield.placement === "stock"
+      ? height/(100*stock.profiles.find(p=>p.width/p.height===aspect)!.orthoSize)
+      : height/Math.max(270,344/aspect);
+    if (layers.length) frame.composite(await Promise.all(layers.map(async layer=>{
+      const [x,y,,,scale] = row.slice(5*regionNames.indexOf(layer.anchor));
+      const texture = sharp(Buffer.from(layer.base64Png,"base64"));
+      const meta = await texture.metadata();
+      const ratio = scale*pitch;
+      const w = Math.min(width,Math.max(1,Math.round(meta.width!*ratio)));
+      const h = Math.min(height,Math.max(1,Math.round(meta.height!*ratio)));
+      const input = await texture.resize(w,h,{fit:"fill",kernel:"nearest"}).png().toBuffer();
+      return {input,left:Math.round(x*width+layer.x*ratio-w/2),top:Math.round((1-y)*height-layer.y*ratio-h/2)};
+    })));
+    const rgb = await frame.removeAlpha().toColourspace("srgb").raw().toBuffer();
     function mark(i:number, color:number) {
       const [x,y,w,h] = row.slice(5*i,5*i+4);
       if (!w) return;

@@ -5,6 +5,11 @@ The Workshop stores a frozen `matchSetup.battlefield` on the Play reply. It send
 `load_visual_snapshot`, including reconnect. Absence means reset to the normal
 board. Keep this presentation separate from gameplay, card frames and actor VFX.
 
+Pass the finished opaque PNG as `battlefield.artPath` for stock geometry, or
+supply a projected layout or manifest alongside it for custom geometry.
+The 4× generator has its own resolution bounds. A finished PNG may be 16
+through 8192 pixels per dimension, up to 32 MiB.
+
 The wire object has `version: 1`, `width`, `height` (native pixel dimensions),
 `base64Png` (opaque native PNG without prefix), `regions` (ordered array) and
 optional `bytecodeB64` (server compiled Luau only). No paths, URLs or source in
@@ -42,9 +47,13 @@ Lengths for float arrays count floats.
 
 * Input is 91 floats. First W, H, native width, native height, friendly count,
   enemy count. Then the 17 regions as x, y, width, height, scale.
-* Output is 205 floats. First 17 resolved viewport regions in the same format.
+* Output is 235 floats. The first 205 retain the original ABI. First 17 resolved viewport regions in the same format.
   Next 12 friendly then 12 enemy minion slots in board order, five floats each.
-  Unused slots are zero. The slots already include the lane scale. Apply all
+  Six visibility flags follow in friendly hero, friendly power, enemy hero,
+  enemy power, friendly lane, enemy lane order. The last 24 flags correspond
+  to the slots. Zero inherits, −1 hides, +1 shows. Legacy 205-float clients
+  receive only the rectangles. Unused slots are zero.
+  The slots already include the lane scale. Apply all
   resolved transforms together. On failure or unsupported counts use stock
   layout, remove the custom backdrop and report the error. Never break play.
 
@@ -53,6 +62,25 @@ that would crop controls it reflows that axis to the original normalized layout.
 Luau may refine regions before slot distribution and reshape individual slots.
 Both callbacks use normalized viewport coordinates. See the art skill's
 `references/battlefield-layout.md` for the author API.
+
+## Backings, props and stock positions
+
+Use `placement: "stock"` to keep Unity's actual responsive transforms and scales.
+Custom placement (the original default) uses the projected rectangles.
+Both support a `tiles` map of booleans by hero, hero_power or minion_lane region
+name, such as `{"friendly_hero":false,"enemy_minion_lane":false}`.
+A Luau layout patch can return `showTile` on those same regions. A slot
+patch overrides its lane. With stock placement, only the visibility flags apply.
+Hide just the plate and its shadow. Keep actors, stats, interaction and guards.
+
+A view accepts up to 16 `billboards` with unique names. Supply
+`{name,anchor,artPath,x,y,order}` to the Workshop. The wire replaces artPath
+with base64Png. Use a single PNG, at most 256×256 and 256 KiB each, 1 MiB
+total per view. Anchor at either side's hero or hero_power. Offset from the
+anchor to the image center in native, Y-up sprite pixels, integers −256 to 256.
+Order −999 to −1 places scenery behind the actor. Order 1 to 999 places
+foreground detail above the actor. Use different orders on the same anchor.
+The layers have no colliders. A replacement or cleared board releases them.
 
 ## Two seats and side-specific art
 
@@ -84,5 +112,5 @@ Run `make_starter.py` with bpy 5.2 and the Aseprite CLI. This rebuilds
 the packed scene and layered guide. The outlines are convex envelopes of
 the default 42×25 minion bases and 45×22 hero trays, enlarged by two art
 pixels in each direction. They map all full-rank captures back into a
-640×360 painting using centered cover. They do not predict every possible
+painting at the widest capture's native pitch using centered cover. They do not predict every possible
 custom layout, animation pose or screen aspect.

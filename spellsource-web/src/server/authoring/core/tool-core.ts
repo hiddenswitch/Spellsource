@@ -556,7 +556,7 @@ const effectClip = z.object({
 });
 
 const buildSpellVfxDescription =
-  "Show one real Unity action, validate VFX or attach reviewed animation to a project card. Use spellsource-art and preview-inputs.md. For an inline turn supply previewOnly:true and battlefieldStudy. A normal attack takes the attacker’s cardKey, action 'attack', attackerIndex and one legal defender. Omit the hierarchy. For a custom minion bind actorEvents to the reacting card. For a spell or hero power include the reviewed hierarchyPath and hierarchySha256. Design from the actual rules and recipients. A vfxStudy in run_workspace_python is optional. Use validateOnly for Luau coverage. A host aura or close-up preview omits battlefieldStudy. To attach the exact reviewed hierarchy set previewOnly:false and omit battlefieldStudy and validateOnly.";
+  "Show one real Unity action, validate VFX or attach reviewed animation to a project card. Use spellsource-art and preview-inputs.md. For an inline turn supply previewOnly:true and battlefieldStudy. A normal attack takes the attacker’s cardKey, action 'attack', attackerIndex and one legal defender. Omit the hierarchy. For a minion use the same SpellVfx hierarchy in actorEvents.cast for triggered damage or actorEvents.attack for physical contact. Use trigger for the source cue. For a spell or hero power include the reviewed hierarchyPath and hierarchySha256. Design from the actual rules and recipients. A vfxStudy in run_workspace_python is optional. Use validateOnly for Luau coverage. A host aura or close-up preview omits battlefieldStudy. To attach the exact reviewed hierarchy set previewOnly:false and omit battlefieldStudy and validateOnly.";
 
 export const buildSpellVfxInputSchema = z.object({
   battlefieldStudy: battlefieldStudyInput.optional(),
@@ -2474,7 +2474,10 @@ export class SpellsourceToolCore {
         : comfyReference(bytes, sprite);
       if (reference === "attached") {
         if (!this.ctx.attachedImageReference) throw new Error("The designer has not attached a picture.");
-        return [id, await encode(Buffer.from(this.ctx.attachedImageReference.split(",")[1], "base64"))] as const;
+        const ref = this.ctx.attachedImageReference;
+        const bytes = ref.startsWith("data:") ? Buffer.from(ref.split(",")[1], "base64") : await privateArtBytes(this.ctx, ref);
+        if (!bytes) throw new Error("The attached image is unavailable.");
+        return [id, await encode(bytes)] as const;
       }
       const guide = particleSize ? await readWorkspaceArtBytes(this.ctx, reference) : undefined;
       if (guide) return [id, await encode(guide.bytes)] as const;
@@ -5732,11 +5735,25 @@ export class SpellsourceToolCore {
         try {
           // Only resolve the signed-in user's artifact keys, never paths on the API host.
           const file = await readWorkspaceArtBytes(this.ctx, filename);
-          if (!file || file.bytes.length > 2 * 1024 * 1024) throw new Error();
-          const meta = await sharp(file.bytes, {limitInputPixels: request.runtime ? 2560*2560 : 4_194_304}).metadata();
-          if (meta.format !== "png") throw new Error();
+          if (!file || file.bytes.length > 32 * 1024 * 1024) throw new Error();
+          const source = sharp(file.bytes, {limitInputPixels: 8192 * 8192});
+          const meta = await source.metadata();
+          if (meta.format !== "png" || meta.width > 8192 || meta.height > 8192) throw new Error();
+          let {width, height} = meta;
+          let preview = file.bytes;
+          // Only shrink the observation. Play reads the original artifact.
+          for (const edge of [1536, 1024, 640]) {
+            if (preview.length <= 2 * 1024 * 1024 && width <= 2048 && height <= 2048) break;
+            const result = await source.clone().resize(edge, edge, {
+              kernel:"nearest", fit:"inside", withoutEnlargement:true,
+            }).png().toBuffer({resolveWithObject:true});
+            preview = result.data;
+            ({width, height} = result.info);
+          }
+          if (width !== meta.width || height !== meta.height)
+            warnings.push(`Showing ${filename} at ${width}×${height}. Original is ${meta.width}×${meta.height}. Inspect a 1:1 crop for pixel details.`);
           media.push({kind: "pixel_art", label: filename, mimeType: "image/png",
-            base64Data: file.bytes.toString("base64"), width: meta.width, height: meta.height});
+            base64Data: preview.toString("base64"), width, height});
         } catch {
           warnings.push(`Could not inspect ${filename}. Check the path and PNG size, then retry with code set to 'pass'.`);
         }

@@ -86,7 +86,7 @@ describe("AuthoringAgentController (instant mid-generation steering + atomic-too
         threadId,
         messageId,
         signal: run.signal,
-        deliver: (item) => delivered.push(item),
+        deliver: (item) => { delivered.push(item); run.append({type:"data-followUp",data:item}); },
       });
 
       // Trigger a steer 40ms into the first generation while zero tools are active
@@ -94,11 +94,18 @@ describe("AuthoringAgentController (instant mid-generation steering + atomic-too
         void queue.add(messageId, { id: "s1", mode: "steer", text: "Actually make it angular" });
       }, 40);
 
-      const chunks = await collectStream(
-        controller.stream({
-          modelMessages: [{ role: "user", content: "Draw Alley Lookout" }],
-        })
-      );
+      const response = controller.stream({
+        modelMessages: [{ role: "user", content: "Draw Alley Lookout" }],
+        onRetryCompaction: async () => null,
+      });
+      const [raw, wire] = response.tee();
+      const [chunks,status] = await Promise.all([collectStream(raw),run.consume(wire)]);
+      expect(status).toBe("COMPLETE");
+      expect(chunks.some(x=>x.type==="abort" || x.type==="error")).toBe(false);
+      const saved = JSON.stringify(run.savedParts());
+      expect(saved).toContain("Starting draft");
+      expect(saved).toContain("Actually make it angular");
+      expect(saved).toContain("Steered cleanly!");
 
       expect(seenPrompts).toHaveLength(2);
       expect(delivered.map((d) => d.id)).toEqual(["s1"]);

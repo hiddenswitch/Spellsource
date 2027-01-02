@@ -22,7 +22,13 @@ def profiles():
         board = json.loads(path.read_text())
         rows.append(dict(name=path.stem, width=board["width"], height=board["height"], dpr=board["dpr"],
                          span=round(span(board), 2), counts=[len(row) for row in board["slots"].values()]))
-    return sorted(rows, key=lambda r: -r["span"])
+    # Projected positions are rounded to a tenth of a screen pixel.
+    # Treat subpixel differences as ties and use the widest source grid.
+    def rank(row):
+        board = read(row["name"])
+        width = 100 * board["camera"]["orthoSize"] * row["width"] / row["height"]
+        return (-round(row["span"]), -width)
+    return sorted(rows, key=rank)
 
 
 def read(snapshot):
@@ -200,6 +206,8 @@ def build(output, snapshot="widest", background=None):
         obj = _mesh(art, name, [xyz(p) for p in plane["corners"]], [(0,1,2,3)])
         obj["unity_path"] = plane["path"]
         obj["sorting_order"] = plane["order"]
+        obj["sorting_layer"] = plane.get("layer","Default")
+        obj["sorting_layer_value"] = plane.get("layerValue",0)
         obj["sprite"] = image.name
         _paint(obj,image,plane["color"],cache)
         # These shader inputs are invisible when Unity composites its outlines.
@@ -215,6 +223,23 @@ def build(output, snapshot="widest", background=None):
         obj.hide_render = True
         if box["path"] == "Floor":
             obj.hide_set(True)
+    # Reference dimensions are screen-facing, like the gameplay art. Never
+    # rescale Unity's transforms or apply the measure to stat icons or bases.
+    scale = group("Scale · 170 cm / 60 px")
+    scene["figure_height_cm"] = 170
+    scene["figure_source_px"] = 60
+    for side in SIDES:
+        x,y = board["anchors"][side+"_hero"][:2]
+        feet = api.on_floor(x/w, y/h)
+        right, up = xyz(camera["right"])/50, xyz(camera["up"])/50
+        outline = [(-20,0),(20,0),(20,60),(-20,60)]
+        measure = _mesh(scale, "Standing adult · "+side, [feet+right*a+up*b for a,b in outline], [(0,1,2,3)])
+        measure.display_type = "WIRE"
+        measure.show_in_front = True
+        measure.hide_render = True
+        measure["height_cm"] = 170
+        measure["sprite_px"] = [40,60]
+        measure.color = (.2,.7,1,1)
     for name, points in safe_areas(w,h).items():
         obj = _mesh(reserve, "Reserve · " + name, [api.on_floor(x/w,1-y/h) for x,y in points],
                     [tuple(range(len(points)))])
@@ -310,6 +335,9 @@ def shot(blend, output, *, overview=False, collision=False, guides=True):
     # for the proof, without changing the stored transforms.
     towards_camera = bpy.data.objects["Unity · Game camera"].matrix_world.to_3x3().col[2]
     for obj in bpy.data.collections["Unity · Visible sprites"].objects:
+        if "Board art · " in obj["unity_path"] and not overview:
+            order = obj["sorting_order"]
+            obj.location += towards_camera*((.3 if order > 0 else -.05) + order*.0001)
         if "Character Pivot Point/Character" in obj["unity_path"] and not overview:
             obj.location += towards_camera*.25
         if obj["unity_path"].endswith("/Minion Edge"):

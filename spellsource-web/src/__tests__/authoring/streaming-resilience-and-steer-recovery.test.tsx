@@ -157,6 +157,9 @@ describe("Long-running streaming resilience, steer recovery, and composer alert 
     const storage = activeResponseStorage();
     const link = new ApolloLink((operation) => {
       if (operation.operationName === "SendAuthoringChatMessage") {
+        expect(JSON.parse(operation.variables.input.messagesJson)).toEqual([
+          expect.objectContaining({id:"u-1", metadata:{loadHistory:true}}),
+        ]);
         return obsOf({
           data: {
             sendAuthoringChatMessage: {
@@ -216,6 +219,7 @@ describe("Long-running streaming resilience, steer recovery, and composer alert 
       chatId: "thread-1",
       messageId: undefined,
       messages: [
+        { id:"old", role:"assistant", parts:[{type:"file",mediaType:"image/png",url:"data:image/png;base64,"+"a".repeat(300_000)}] },
         {
           id: "u-1",
           role: "user",

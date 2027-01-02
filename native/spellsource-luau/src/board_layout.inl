@@ -8,11 +8,11 @@ constexpr const char* names[] = {
     "enemy_hero", "enemy_minion_lane", "enemy_hero_power", "enemy_weapon",
     "enemy_graveyard", "enemy_deck", "enemy_hand", "enemy_mana", "end_turn"
 };
-constexpr const char* fields[] = {"x", "y", "width", "height", "scale"};
+constexpr const char* fields[] = {"x", "y", "width", "height", "scale", "showTile"};
 constexpr int regions = sizeof(names) / sizeof(names[0]);
 constexpr int slots = 12;
 static_assert(6 + regions * 5 == SS_BOARD_INPUT_FLOATS);
-static_assert((regions + 2 * slots) * 5 == SS_BOARD_OUTPUT_FLOATS);
+static_assert((regions + 2 * slots) * 5 == SS_BOARD_RECTS_FLOATS);
 
 struct Call : ProtectedRunArgs {
     const float* input;
@@ -82,11 +82,19 @@ static int key(lua_State* L, const char* const* list, int count) {
     luaL_error(L, "Unknown layout field '%s'", k);
 }
 
-static void patch(lua_State* L, float* r, const char* name) {
+static void patch(lua_State* L, float* r, const char* name, float* tile = nullptr) {
     if (!lua_istable(L, -1)) luaL_error(L, "Return a rectangle for %s", name);
     lua_pushnil(L);
     while (lua_next(L, -2)) {
-        const int field = key(L, fields, 5);
+        const int field = key(L, fields, 6);
+        if (field == 5) {
+            if (!tile)
+                luaL_error(L, "showTile only applies to hero, hero_power, minion_lane and slots");
+            if (!lua_isboolean(L, -1)) luaL_error(L, "Expected a boolean for %s.showTile", name);
+            *tile = lua_toboolean(L, -1) ? 1.f : -1.f;
+            lua_pop(L, 1);
+            continue;
+        }
         if (lua_type(L, -1) != LUA_TNUMBER) luaL_error(L, "Expected a number for %s.%s", name, fields[field]);
         r[field] = float(lua_tonumber(L, -1));
         lua_pop(L, 1);
@@ -114,7 +122,7 @@ static void distribute(Call& c, lua_State* L = nullptr, int hooks = 0) {
             lua_pushinteger(L, count);
             rect(L, r);
             lua_call(L, 5, 1);
-            if (!lua_isnil(L, -1)) patch(L, r, "slot");
+            if (!lua_isnil(L, -1)) patch(L, r, "slot", c.result + SS_BOARD_RECTS_FLOATS + 6 + slots*side + i);
             lua_pop(L, 1);
         }
     }
@@ -150,7 +158,8 @@ static int execute(lua_State* L) {
         lua_pushnil(L);
         while (lua_next(L, -2)) {
             const int i = key(L, names, regions);
-            patch(L, c.result + 5*i, names[i]);
+            const int tile = i == 0 ? 0 : i == 2 ? 1 : i == 8 ? 2 : i == 10 ? 3 : i == 1 ? 4 : i == 9 ? 5 : -1;
+            patch(L, c.result + 5*i, names[i], tile < 0 ? nullptr : c.result + SS_BOARD_RECTS_FLOATS + tile);
             lua_pop(L, 1);
         }
         lua_pop(L, 1);
@@ -180,7 +189,7 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_board_layout(
     SsLuauVm* vm, const uint8_t* code, size_t code_len, const float* input, size_t input_len,
     float* output, size_t output_len, char* err, size_t err_cap) {
     if (!vm || !input || !output || input_len != SS_BOARD_INPUT_FLOATS ||
-        output_len != SS_BOARD_OUTPUT_FLOATS || bool(code) != bool(code_len)) {
+        (output_len != SS_BOARD_OUTPUT_FLOATS && output_len != SS_BOARD_RECTS_FLOATS) || bool(code) != bool(code_len)) {
         write_err(err, err_cap, "Invalid board layout buffers");
         return SS_LUAU_ERR_INVALID_ARG;
     }
@@ -207,6 +216,6 @@ extern "C" SS_LUAU_API int32_t ss_luau_run_board_layout(
         const int rc = dispatch_protected_call(vm, board::run, "board_layout", &c, err, err_cap);
         if (rc != SS_LUAU_OK) return rc;
     } else board::distribute(c);
-    std::memcpy(output, c.result, sizeof(c.result));
+    std::memcpy(output, c.result, output_len * sizeof(float));
     return SS_LUAU_OK;
 }

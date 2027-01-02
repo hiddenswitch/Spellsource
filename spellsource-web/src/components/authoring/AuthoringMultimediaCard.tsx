@@ -1421,12 +1421,14 @@ const AuthoringMultimediaCard: React.FC<AuthoringMultimediaCardProps> = ({
                 marginBottom: 0,
                 maxHeight: 220,
                 overflow: "auto",
-                fontSize: 11,
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
                 color: "#e9ecf8",
-                fontFamily: "monospace",
+                background: "#101017",
+                padding: 12,
               }}
             >
-              <code>{cardJsonPayload}</code>
+              <code style={{color: "inherit", font: "14px/1.55 ui-monospace, monospace"}}>{cardJsonPayload}</code>
             </pre>
           )}
         </div>

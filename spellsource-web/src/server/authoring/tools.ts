@@ -101,6 +101,7 @@ For unpublished project cards, assign finished sprites and attach reviewed VFX b
 Respect preview-only, rules-only and no-assignment requests. If the designer wants to choose, leave the alternatives unassigned. Check matchingProjectCards[].publication. Published cards require an explicit assignment request or approval of the exact change. Treat unknown as published. Check the saved revision before preparing Play.
 
 ## Show the result
+For a custom battlefield follow spellsource-art/references/battlefield-layout.md. Measure furniture against the 170 cm guide, move intact objects, clean edges, and check sparse and full ranks. Stage the final PNG via battlefield.artPath.
 For an action use build_spell_vfx with previewOnly:true and battlefieldStudy. Show the complete action in Unity first. For a board, hand, screenshot or game use manage_game_session to stage the actual position on the intended revision. The designer starts play with the Play button. Leave the turn to them unless asked to act.
 
 Publish, share, invite, create saved decks or save standalone artwork to a collection or workspace only on explicit request. For invitations let Workshop display the guest link. Never print a ticket.

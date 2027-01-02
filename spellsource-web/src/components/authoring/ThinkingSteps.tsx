@@ -243,7 +243,12 @@ const outcomes = {
   interrupted: "The response was interrupted.",
 };
 
+export const WebsiteUpdateContext = React.createContext<string | null>(null);
+
 export function ResponseOutcome() {
   const outcome = useMessageMetadata()?.outcome;
+  const messageId = useAuiState(state => state.message.id);
+  const updating = React.useContext(WebsiteUpdateContext);
+  if (outcome === "failed" && updating === messageId) return null;
   return outcome ? <p className={styles.outcome}>{outcome !== "stopped" && <FiAlertCircle aria-hidden/>}{outcomes[outcome]}</p> : null;
 }

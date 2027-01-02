@@ -154,6 +154,12 @@ export class ChatRun {
 
   append(chunk: UIMessageChunk) {
     if (this.finished) return;
+    if (chunk.type === "data-followUp") {
+      // A provider need not close its text segments when we stop a step.
+      // End them before the new user instruction, never close a running tool.
+      for (const end of Array.from(this.open.values()))
+        if (end.type === "text-end" || end.type === "reasoning-end") this.append(end);
+    }
     let normalized = withoutProviderMetadata(chunk);
     if (
       (normalized.type === "tool-input-error" || normalized.type === "tool-output-error") &&

@@ -26,6 +26,10 @@ export interface ComfyOutput {
 /** Nodes the server adds around an authored graph. Their IDs start with this prefix. */
 export const SERVER_NODE = "workshop_";
 
+// Only the single-image board preset has been evaluated at this size.
+export const BOARD_GUIDE_MAX_EDGE = 3840;
+export const BOARD_GUIDE_MAX_PIXELS = BOARD_GUIDE_MAX_EDGE * 2400;
+
 const MODEL_LOADERS = new Set(["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoader", "LoraLoaderModelOnly"]);
 // Code execution, network and language-model endpoints, unbounded loops, and downloads.
 const DENIED_MODULES = /\.nodes_(eval|open_api|openai|api|language|remote_language|ideogram|loop|webcam|cosmos_upsampling|wan_prompt_expander)$/;
@@ -411,7 +415,9 @@ export function checkGraph(graph: ComfyGraph, catalogue: ComfyCatalogue, images:
       // Only the server-built, single-image battlefield graph uses a larger latent.
       const boardSize = preset === "krea2-battlefield" && id === "latent" && node.class_type === "EmptyLatentImage"
         && node.inputs.batch_size === 1 && (name === "width" || name === "height");
-      const limit = boardSize ? 2560 : LIMITS[name.split(".").at(-1)!];
+      if (boardSize && name === "width" && Number(value) * Number(node.inputs.height) > BOARD_GUIDE_MAX_PIXELS)
+        problems.push("The battlefield sketch exceeds 3840 × 2400 pixels in area.");
+      const limit = boardSize ? BOARD_GUIDE_MAX_EDGE : LIMITS[name.split(".").at(-1)!];
       if (limit && typeof value === "number" && value > limit) problems.push(`${id}.${name}: the limit is ${limit}.`);
     }
   }

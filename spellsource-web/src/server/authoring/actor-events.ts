@@ -10,12 +10,14 @@ const binding = z.strictObject({
   hierarchy: z.record(z.string(), z.unknown()).optional(),
 }).refine(b => b.tag || b.hierarchy, "Supply an Aseprite tag, a SpellVfx hierarchy or both.");
 
-function checkNode(raw: unknown, depth = 0): boolean {
+function checkNode(raw: unknown, depth = 0, spell = false): boolean {
   const node = raw as Record<string, unknown> | null;
   if (depth > 64 || typeof node?.name !== "string" || !node.name.trim() ||
       (node.children != null && !Array.isArray(node.children))) throw new Error("Invalid hierarchy root, children or depth.");
   let hasEmitter = !!node.particleSystem && typeof node.particleSystem === "object" && !Array.isArray(node.particleSystem);
-  if (Array.isArray(node.children)) for (const child of node.children) hasEmitter = checkNode(child, depth + 1) || hasEmitter;
+  if (spell && (node.missileView as {enabled?:boolean})?.enabled === true && !!node.spriteRenderer)
+    hasEmitter = true;
+  if (Array.isArray(node.children)) for (const child of node.children) hasEmitter = checkNode(child, depth + 1, spell) || hasEmitter;
   return hasEmitter;
 }
 
@@ -69,7 +71,7 @@ export async function prepareActorEvents(raw: unknown, cardKey?: string, probeTa
           throw new Error("Use the exact field name luauScript.");
         if (hierarchy.schemaVersion !== "1.0" || hierarchy.effectCategory !== "SpellVfx")
           throw new Error("Use a one-shot SpellVfx hierarchy with schemaVersion 1.0.");
-        if (!checkNode(hierarchy.root) && hierarchy.luauScript == null)
+        if (!checkNode(hierarchy.root, 0, event === "cast") && hierarchy.luauScript == null)
           throw new Error("The hierarchy needs a particleSystem emitter or a Luau plan.");
         const textures = hierarchy.inlineTextures ?? [];
         const spec = {...hierarchy, inlineTextures: textures} as ParticleHierarchySpec;

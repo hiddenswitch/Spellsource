@@ -490,7 +490,7 @@ export interface ParticleHierarchyInlineTextureSpec {
   framesPerSecond?: number;
 }
 
-export const actorEventNames = ["attack", "hit", "summon", "death", "trigger", "heal", "afterAttack"] as const;
+export const actorEventNames = ["attack", "hit", "summon", "death", "trigger", "cast", "heal", "afterAttack"] as const;
 export type ActorEventName = typeof actorEventNames[number];
 export type ActorEvents = Partial<Record<ActorEventName, {
   mode?: "augment" | "replace";

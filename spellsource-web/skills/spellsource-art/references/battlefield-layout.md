@@ -16,11 +16,11 @@ board.shot(scene, overview=True, collision=True)
 
 Request `inspectPng` for `/workspace/artifacts/court/board.png` and `/workspace/artifacts/court/overview.png`. Use `snapshot="sparse"` for two friendly units and one enemy, a listed size for a full board, or the path of an exported Unity scene JSON. Add `background="/workspace/artifacts/my-board.png"` to try any painting with centered cover. Use `guides=False` for an unobstructed shot. Save edits before calling `shot`, which reopens the saved file. Each new scene replaces the working Blender scene.
 
-- Start with the widest measured rank. The 1280×720 fixture fits seven per side. The center-to-center span along the longer rank is about 321 game pixels. The camera is orthographic. One Blender unit is one Unity unit, or 50 source pixels. In Blender, X and Y follow Unity X and Z, and Z is height. Keep the slab at Z = 0.
-- The mint and coral outlines reserve the friendly and enemy bases across the seven measured screens. Keep these areas flat. They include a two-texel allowance. Allow extra headroom above bases for actor silhouettes. Yellow wires in the overview are real Unity box colliders. The separate `GameplayAnchors` collection has 17 editable placement guides. The original anchors are available in each object's `unity_anchor_px` property.
+- Start with the widest measured rank. Read the first entry of `board.unity_views()` for the largest measured span between the outermost units. A full rank fits seven per side. The camera is orthographic. One Blender unit is one Unity unit, or 50 source pixels. In Blender, X and Y follow Unity X and Z, and Z is height. Keep the slab at Z = 0.
+- The mint and coral outlines reserve the friendly and enemy bases across the eleven measured screens. Keep these areas flat. They include a two-texel allowance. Allow extra headroom above bases for actor silhouettes. Yellow wires in the overview are real Unity box colliders. The separate `GameplayAnchors` collection has 17 editable placement guides. The original anchors are available in each object's `unity_anchor_px` property.
 - The sprite and hit-box objects have `unity_path` properties. Use the Blender MCP to inspect world positions or move scenery. Text, hand faces, shader effects and moving particles are omitted. The snapshot is a spatial reference. Test play in Unity after moving anchors or changing the layout program.
 - Ready-made files live at `/opt/battlefield/tools/starter/board.blend` and `/opt/battlefield/tools/starter/safe-regions.aseprite`. The source captures live under `/opt/battlefield/tools/boards/`. Copy files into a fresh artifact path before editing. For Besprited, copy the guide to a unique basename directly in `/workspace/artifacts/` and open it using `besprited_open` with that file path. Paint on the empty layer. The gold guides mark the hands, controls and piles of the widest view. Hide the guides for export.
-- Use `board.render(scene)` to export a clean sketch from the saved geometry. It excludes reference images, actors and colliders. Use a full-rank fixture for the 16-aligned export sizes. Keep the default in-game placement by leaving out `battlefield` on Play. For a custom layout verify the slot program against the guides. The default distributor uses horizontal lanes.
+- Use `board.render(scene)` to export a clean sketch from the saved geometry. It excludes reference images, actors and colliders. Use a full-rank fixture for the 16-aligned export sizes. Use `placement:"stock"` to keep the default in-game placement with your own art. For a custom layout verify the slot program against the guides. The default distributor uses horizontal lanes.
 
 ## Block out the venue
 
@@ -43,7 +43,7 @@ subprocess.run([sys.executable, "-I", "/workspace/artifacts/tides/courtyard.py"]
 
 For a new scene use `board.camera(width=2048, height=1152, span=20, tilt=28)` on an empty scene. Tilt is degrees from overhead, 0–35. Set `dimetric=True` for the 30° elevation, 45° azimuth view. In that view (+X,+Y) goes right, (−X,+Y) goes up. Use one simple local color per mesh. Set the Principled BSDF base color explicitly. The renderer uses one CPU Cycles sample, object IDs, albedo, normal and depth to draw three tones and 1 px contours. The camera stays fixed.
 
-- Choose both guide dimensions in multiples of 16 from 256 through 2560. At 4×, 2048×1152 gives 512×288 native pixels. Other useful canvases include 1280×1024, 1920×1088, 2560×1472 and 2048×2048.
+- Match the stock city with a **3840×2400** guide at 4× for **960×600** native pixels. Use 3840×2160 for a 960×540 full-width desktop frame. For drafts, 2048×1152 gives 512×288 and visibly coarser pixels. Use multiples of 16 from 256 through 3840, at most 9,216,000 pixels total. Use a smaller draft if the worker runs out of memory and disclose the actual size.
 - `board.marker(name, x, y, width, height, scale=1)` makes a hidden guide rectangle in GameplayAnchors. `board.on_floor(x,y)` converts camera fractions to world coordinates. You can also tag a hidden Empty with the exact name and normalized custom properties `width`, `height` and optional `scaleMultiplier`.
 - Use every name in `board.REGIONS`. Each side, `friendly_` and `enemy_`, has `hero`, `minion_lane`, `hero_power`, `weapon`, `graveyard`, `deck`, `hand` and `mana`. There is also one `end_turn`. Friendly means the local viewer.
 - Coordinates run 0–1 from the bottom left, Y up. Each region has a center `x,y`, full `width,height` and a multiplier `scale` on normal game size. Move the guides in Blender and inspect the projected bounds. Check the hand, both hero powers, deck counters and the end-turn target against nearby scenery.
@@ -78,7 +78,36 @@ Call `run_comfy_workflow` once the sketch has the right shapes and clear lanes. 
 }
 ```
 
-The preset uses `krea2-illustrations-s4-sota`, latest by default. Supply a numeric `loraStep` to pin a checkpoint. It conditions on the colored sketch through Qwen vision, uses automatic shift and eight Euler steps, then snaps the 4× lattice with background removal off. The native PNG is fully opaque. Inspect it at 1× and an integer zoom. Diffusion can move a wall. Check the real surface against all guides. Refine the blockout and regenerate when the geography moves. Use the returned `artPath` for inspection and `manifestPath` for Play. The manifest binds the PNG digest, projection, guide digest, prompt, seed and checkpoint name.
+The preset uses `krea2-illustrations-s4-sota`, latest by default. Supply a numeric `loraStep` to pin a checkpoint. It conditions on the colored sketch through Qwen vision, uses automatic shift and eight Euler steps, then snaps the 4× lattice with background removal off. The native PNG is fully opaque. Inspect it at 1× and an integer zoom. Diffusion can move a wall. Check the real surface against all guides. Repair local drift in layers. Regenerate when the whole composition fails. Use the returned `manifestPath` for the unedited export and custom projection. The manifest binds the PNG digest, projection, guide digest, prompt, seed and checkpoint name.
+
+## Finish the painting
+
+Do this pass yourself after generation and after each requested revision. Keep the full-resolution master and an editable layered copy.
+
+1. **Measure.** The stock city is 960×600 at 50 source pixels per Unity unit. A normal standing person of 170 cm is roughly 60 visible pixels tall, ignoring transparent margins. A chair seat is about 40 pixels wide. In the Blender runtime, use `g = board.scale_guide("1920x1080", canvas=(1024,576))` with the actual finished size. Multiply a height in cm by `g["native_px_per_cm"]` for its painted height. Check `native_seat_width` against a hero. Project floor distances with `board.on_floor` in the blockout. A dimetric floor recedes at 2:1. Keep actors at normal size.
+2. **Compare.** Inspect the native painting at 1× and integer zoom. A 512-wide source covering the same 16:9 frame as a 1024-wide source produces twice the pixel pitch. Check `background_pitch` against `sprite_pitch`. Use the true high-detail source when available. Enlarging coarse pixels cannot restore detail. For large images inspect 1:1 crops.
+3. **Move whole objects.** Select the existing prop, including its outlines, interior colors, highlights and feet. Keep the cast shadow on a separate layer. Clear the old object and shadow, restore the floor pattern, move and re-ground them. Preserve distinctive forms and the requested arrangement. For a hero seated behind a sofa, paint the back into the room and place the front edge over the hero as a billboard. Keep badges and click targets clear.
+4. **Check edges.** In the Blender runtime use `import jaggies` then `r = jaggies.scan(path, colors=32, contrast=24)`. Inspect `len(r["findings"])` and a few entries. Coordinates start at the top left. Color pairs include interior borders and silhouettes. Use `colors=0` for an exact palette. For more than 1,048,576 pixels scan overlapping crops and add the crop offsets. Repair accidental one-pixel bumps and reversals in staircase lengths. Preserve deliberate texture, corners and details. Rescan the same areas and inspect visually.
+5. **Recompose.** Check `board.from_unity(..., background=path)` on sparse, full, portrait and widest boards. Inspect front and back order, shadows and controls. Move any collisions and repeat the checks. Test both seats in Play. The preview size menu can change framing without restarting. Only offer the verified export, and state what was actually checked.
+
+## Stock placement and layered scenery
+
+Krea’s 4× sketch and the finished playable file have separate limits. Play accepts an independent opaque PNG from 16 to 8192 pixels per side, up to 32 MiB. Use this field beside `scenario` for the actual finished artwork.
+
+```json
+{"battlefield":{
+  "artPath":"/workspace/artifacts/room/final.png",
+  "placement":"stock",
+  "tiles":{"friendly_hero":false,"friendly_hero_power":false,"friendly_minion_lane":false,"enemy_minion_lane":false},
+  "billboards":[{"name":"Sofa lip","anchor":"friendly_hero","x":0,"y":-6,"order":2,"artPath":"/workspace/artifacts/room/lip.png"}]
+}}
+```
+
+With just `artPath`, Unity retains stock placement. For custom anchors include the matching `layoutPath` or `manifestPath` and keep the projected aspect ratio. For same-size retouching `board.retouch(manifest, art, destination)` also writes a fresh manifest. An existing Play reply keeps its pinned pixels. Stage a new reply after editing.
+
+Use a boolean per side and region for constant visibility. Hiding a minion lane's backing removes its base and shadow while preserving the actor, stats, guard and input. For a conditional exception put a file at `luauPath`. A `layout(ctx)` result can set `friendly_hero_power={showTile=ctx.aspect<1}`. A `slot(ctx,side,i,count,rect)` result of `{showTile=true}` overrides the lane for that one minion. In stock mode only visibility changes apply.
+
+Anchor up to 16 transparent PNGs to either side’s hero or hero_power. Positions are image centers relative to the anchor in source pixels at 50 PPU, Y up, each axis −256 to 256. Give each layer a unique name and each order at that anchor a unique value. Orders −999 to −1 sit behind the actor, 1 to 999 in front. Each layer fits 256×256 and 256 KiB, with 1 MiB total per view. Use flat paint for distant details. Layers have no hit boxes.
 
 ## Reflow with Luau
 
@@ -117,4 +146,4 @@ Inspect coverage, warnings and the private strip of desktop, tablet, portrait an
 
 ## Two viewpoints
 
-The default painting, regions and compiled Luau work for both seats. To look back across an asymmetric venue, pass a second complete view in `battlefield.opposingView` with its own `manifestPath` and optional `layoutPath` and `luauPath`. Player 1 sees that view. Keep `friendly_*` nearest the viewer in both views. Check both registration strips. For a sprite that changes with ownership, use the [side-specific skin](backgrounds.md#match-wide-art-overrides).
+The default painting, regions and compiled Luau work for both seats. To look back across an asymmetric venue, pass a second complete view in `battlefield.opposingView` with its own `artPath` or `manifestPath` and any layout, layers and visibility rules it needs. Player 1 sees that view. Keep `friendly_*` nearest the viewer in both views. Check both registration strips. For a sprite that changes with ownership, use the [side-specific skin](backgrounds.md#match-wide-art-overrides).

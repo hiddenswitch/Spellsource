@@ -163,3 +163,15 @@ test("checked defender override previews from the sandbox, then saves only the r
     expect(commit).toHaveBeenCalledTimes(1);
   } finally {store.mockRestore();cards.mockRestore();}
 });
+
+test("an ability can bind the same complete launch plan independently of physical attacks", async () => {
+  const raw = JSON.stringify({actorEvents:{
+    trigger:{tag:"React"},cast:{mode:"replace",hierarchy},attack:{mode:"augment",tag:"Lunge"},
+  }});
+  const ready = await validateVfxJson(raw, "minion_fixture");
+  const {actorEvents} = JSON.parse(ready.hierarchyJson);
+  expect(actorEvents.cast.hierarchy.luauScript.bytecodeB64).toBeTruthy();
+  expect(ready.actorEventValidation?.cast?.hooks).toEqual(["plan_launch"]);
+  expect(actorEvents.attack.tag).toBe("Lunge");
+  expect(actorEvents.trigger.tag).toBe("React");
+});

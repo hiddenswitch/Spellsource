@@ -49,7 +49,7 @@ export const matchStart = z.object({
 });
 
 export const gameSessionDescription = `Stage a playable position or prepare a match in chat. The designer presses Play to start. Read live-playtest-and-rebalance for a focused board and hand, or references/full-game.json for a regular opening. To demonstrate a single recorded action use build_spell_vfx.
-For an authored environment set battlefield.manifestPath and optionally battlefield.luauPath beside scenario. See spellsource-art/references/battlefield-layout.md.
+For a finished arena set battlefield.artPath to the exact native PNG beside scenario. A generated layout can use battlefield.manifestPath. Optional tiles, billboards, luauPath and opposingView control each side. See spellsource-art/references/battlefield-layout.md.
 For a fresh start_match use BOT or HOTSEAT_STEERED, scenario.seed and both players. Player 0 acts first. Set hp, maxHp, mana and maxMana for each seat. Use verified IDs. Include heroClass, plus heroCardId and heroPowerCardId for custom classes. Put the opening hand in handCardIds and the remaining draw pile in deckCardIds. Empty arrays create empty zones. Choose a random opponent before submitting. Supply catalogueKey and formatName only for a requested alternate library.
 Omit opponentDecks for ordinary Play requests. Only for an explicit invitation set opponentDecks beside scenario using the skill’s assigned, collection or choice policy. A snapshot keeps its original opponent. Workshop provides the guest link.
 For a saved encounter use ROGUE_ENCOUNTER. For a snapshot use fromSnapshotId and compatibilityMode. Omit scenario for either. For saved decks use start_constructed_bot_match. Inspect current state before a requested play_action or steer_match.`;

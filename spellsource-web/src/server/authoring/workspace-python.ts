@@ -13,14 +13,14 @@ const vfxStudy = z.enum(["moon-cut", "jade-benediction", "sunstone-cleave", "gla
 
 export const workspacePythonInput = z.object({
   code: z.string().min(1).max(32768),
-  runtime: z.literal("blender").optional().describe("Use only for 3D work. Python 3.13 with bpy, headless Blender, battlefield and Blender MCP. Omit for the normal art and VFX environment."),
+  runtime: z.literal("blender").optional().describe("Use for 3D work and board inspection. Python 3.13 with bpy, headless Blender, battlefield, jaggies and Blender MCP. Omit for the normal art and VFX environment."),
   vfxStudy: vfxStudy.optional().describe(
     "Optional layered cast starter. Call study = write_vfx_study('/workspace/artifacts/vfx/my-new-folder') once. Run study with sys.executable. See spellsource-art/references/battlefield-casts.md. A scene prints checked build_spell_vfx inputs for the full Unity battlefield."
   ),
   inspectPng: z.array(z.string().regex(/^\/workspace\/artifacts\/[A-Za-z0-9][A-Za-z0-9_./-]{0,180}\.png$/)
     .refine(value => !value.includes("..") && !value.includes("//"), "Use a workspace artifact path."))
     .min(1).max(2).optional().describe(
-      "Inspect up to two PNGs privately after a successful run, e.g. cels.png and review/effect-filmstrip.png. Keep each within 2 MiB and 4 megapixels (up to 2560×2560 in Blender). To show the designer a finished preview, embed its actual path in Markdown, e.g. ![Cels](/workspace/artifacts/cels.png)."
+      "Inspect up to two PNGs privately after a successful run, e.g. cels.png and review/effect-filmstrip.png. Up to 32 MiB and 8192 per side. Large images return a smaller preview. Inspect native crops for pixel details. To show the designer a finished preview, embed its actual path in Markdown, e.g. ![Cels](/workspace/artifacts/cels.png)."
     ),
 });
 

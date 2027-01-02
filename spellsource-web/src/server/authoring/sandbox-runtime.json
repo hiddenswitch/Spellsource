@@ -1,4 +1,5 @@
 {
-  "image": "harbor.appmana.com/appmana/spellsource-authoring-sandbox:unity-board-4069@sha256:c898b66680e3d70f03399a9035ae53cf9fdeb8faf0c87a80feec6af154b3ddde",
+  "image": "harbor.appmana.com/appmana/spellsource-authoring-sandbox:kit-host-v1@sha256:f928dc8b4bb2950fa428786a2c80f669550aac360b347fa3855b47949d36c562",
+  "kitImage": "harbor.appmana.com/appmana/spellsource-authoring-kit:boards-4070-v3@sha256:300c8b80dae07fcc2fa4851728f6bed8f9e521a18eb12cfb0daccb2150d875ef",
   "sourceRevision": "a513df92af028128c11f08e15e8a87e51ad565d8"
 }

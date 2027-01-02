@@ -1201,11 +1201,15 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
           if (!Array.isArray(messages) || messages.length === 0) {
             throw new Error("BAD_REQUEST: messagesJson must be a non-empty array.");
           }
+          const marker = messages.at(-1)?.metadata?.retryOf;
+          const retryOf = typeof marker === "string" && marker ? marker : undefined;
           const profile = sharing.getProfile(auth.userSub, "EDITOR");
           if (input.threadId) {
             const tid = String(input.threadId);
             const active = await getActiveId(tid);
             if (active) {
+              // An automatic retry must never steer a newer conversation.
+              if (retryOf) return {threadId:tid, messageId:active};
               const last = messages[messages.length - 1] as {
                 parts?: Array<{ type?: string; text?: string }>;
                 content?: string;
@@ -1243,6 +1247,7 @@ export function createAuthoringAgentGraphQLSchema(deps: AuthoringSubgraphDeps = 
             projectId: String(input.projectId ?? ""),
             threadId: input.threadId ? String(input.threadId) : undefined,
             dimetricView: input.dimetricView === true,
+            ...(retryOf && {retryOf}),
             messages,
           });
           sharing.setActiveRunOwner(launched.threadId, auth.userSub);

@@ -1,4 +1,7 @@
 -- The courtyard has a wide terrace for each hand and a shallow arc for each rank.
+-- Use placement="stock" for a reskin. E.g. layout may return
+-- {friendly_hero={showTile=false}, friendly_minion_lane={showTile=false}}.
+-- A slot can override its lane with {showTile = i == 1}.
 return {
     layout = function(ctx)
         if ctx.aspect >= 1.22 then return {} end
@@ -25,11 +28,8 @@ return {
     slot = function(ctx, side, i, count, slot)
         local spread = (2*i - count - 1) / math.max(1, count - 1)
         local curve = (side == "friendly" and -1 or 1) * 0.008 * spread^2
-        -- Reserve headroom for tall weapons and a lifted hand. Step down
-        -- by whole display pixels if the camera shows under 320 cells.
-        local pitch = math.max(1, math.floor(math.min(ctx.width/344, ctx.height/250)))
-        local rankPitch = math.clamp(math.floor(ctx.height/320), 1, pitch)
-        local fit = math.min(rankPitch / pitch, 7 / count)
+        -- Leave the normal actor scale intact for a standard rank.
+        local fit = math.min(1, 7 / count)
         return {y = slot.y + curve, scale = slot.scale * fit}
     end,
 }

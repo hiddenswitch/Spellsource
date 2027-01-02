@@ -10,12 +10,12 @@ OUT = ROOT / "starter"
 
 
 def guides(board):
-    width, height = 640,360
     w,h = board["width"],board["height"]
-    assert (w,h) == (1280,720)
+    pitch = h / (100 * board["camera"]["orthoSize"])
+    width, height = round(w/pitch), round(h/pitch)
     slots = {}
     def diamond(x,y,dx,dy):
-        x,y = round(x/2), round(height-y/2)
+        x,y = round(x/pitch), round(height-y/pitch)
         return [(x-dx,y),(x,y-dy),(x+dx,y),(x,y+dy)]
     for side in u.SIDES:
         slots[side+"_minions"] = [diamond(x,y,21,12) for x,y in board["slots"][side]]
@@ -28,10 +28,12 @@ def guides(board):
             role = name.split("_",1)[-1]
             extent = {"hand":(156,76),"graveyard":(34,52),"hero_power":(38,38),
                       "weapon":(38,38),"deck":(42,30)}.get(role,(48,48))
-        dx,dy = extent[0]/4,extent[1]/4
-        x,y = x/2,height-y/2
+            # Above fallback sizes were measured at two display pixels per texel.
+            extent = [n * pitch / 2 for n in extent]
+        dx,dy = (n / (2*pitch) for n in extent)
+        x,y = x/pitch,height-y/pitch
         controls.append([(min(width-1,max(0,round(x+i*dx))),min(height-1,max(0,round(y+j*dy)))) for i,j in ((-1,-1),(1,-1),(1,1),(-1,1))])
-    return dict(width=width,height=height,slots=slots,reserve=u.safe_areas(),controls=controls)
+    return dict(width=width,height=height,slots=slots,reserve=u.safe_areas(width,height),controls=controls)
 
 
 if __name__ == "__main__":

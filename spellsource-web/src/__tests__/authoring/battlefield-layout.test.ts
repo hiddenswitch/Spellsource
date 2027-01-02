@@ -2,12 +2,12 @@
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import sharp from "sharp";
-import {boardLayout, boardPrompt, prepareBattlefield, readBoardGuide, regionNames, saveBoard} from "../../server/authoring/battlefield-layout";
+import {boardProof, boardLayout, boardPrompt, prepareBattlefield, readBoardGuide, regionNames, saveBoard} from "../../server/authoring/battlefield-layout";
 import {prepareComfyRun, runComfyGraph} from "../../server/authoring/comfy-tools";
 import {comfyCatalogue} from "../../server/comfy-client";
 import {compileBoardLayout} from "../../server/authoring/luau-vfx-compiler";
 import {createAuthoringAgentTools, formatToolResultForModel} from "../../server/authoring/tools";
-import {manageGameSessionInputSchema} from "../../server/authoring/core/tool-core";
+import {manageGameSessionInputSchema, SpellsourceToolCore} from "../../server/authoring/core/tool-core";
 import type {ComfyCatalogue} from "../../lib/comfy-graph";
 import fixture from "./fixtures/comfy-catalogue.json";
 
@@ -42,7 +42,7 @@ const png = (w:number,h:number,alpha=1) => sharp({create:{width:w,height:h,chann
   background:{r:46,g:70,b:93,alpha}}}).png().toBuffer();
 
 test("projected camera sets Krea s4 dimensions and opaque measured grid independently of sprite presets", () => {
-  for (const [width,height] of [[480,272],[512,288],[640,368],[320,256],[512,512],[640,640]]) {
+  for (const [width,height] of [[480,272],[512,288],[640,368],[320,256],[512,512],[640,640],[960,600],[960,540]]) {
     const {graph:g} = prepareComfyRun(preset,catalogue,{...layout,width,height});
     expect(g.latent.inputs).toEqual({width:4*width,height:4*height,batch_size:1});
     expect(g.adapter.inputs).toMatchObject({lora_name:lora+"-latest.safetensors",strength_model:1});
@@ -57,12 +57,25 @@ test("projected camera sets Krea s4 dimensions and opaque measured grid independ
   const pinned = prepareComfyRun({...preset,loraStep:3004},catalogue,iso).graph;
   expect(pinned.adapter.inputs.lora_name).toBe(lora+"-global_step3004.safetensors");
   expect(pinned.native.inputs.projection).toBe("iso_2to1");
+  expect(() => prepareComfyRun(preset,catalogue,{...layout,width:960,height:604})).toThrow(/area/);
   const big = prepareComfyRun(preset,catalogue,{...layout,width:640});
   expect(() => prepareComfyRun({workflow:big.graph,images:{ref0:"attached"},outputs:big.outputs},catalogue))
     .toThrow(/latent.width: the limit is 2048/);
   expect(prepareComfyRun({preset:"krea2-pixel-ref",images:{ref0:"attached"}},catalogue).graph.native.inputs.scale).toBe(8);
   for (const bad of [{width:544},{particleSize:5},{workflow:{}},{cardKey:"x"},{backgroundSource:"border" as const}])
     expect(() => prepareComfyRun({...preset,...bad},catalogue,layout)).toThrow(/krea2-battlefield/);
+});
+
+test("a 9.216 MP sketch reaches the 4x preset as an unscaled 960 by 600 city layout", async()=>{
+  const guide = await png(3840,2400);
+  mockFiles.set("artist/arena/colored_sketch.png",guide);
+  const record = {...layout,width:960,height:600,sketchSha256:createHash("sha256").update(guide).digest("hex")};
+  mockFiles.set("artist/arena/layout.json",Buffer.from(JSON.stringify(record)));
+  const input = await readBoardGuide(owner,layoutPath);
+  expect(input.ref0).toBe("data:image/png;base64,"+guide.toString("base64"));
+  expect(prepareComfyRun(preset,catalogue,input.layout).graph.latent.inputs).toMatchObject({width:3840,height:2400});
+  mockFiles.set("artist/arena/layout.json",Buffer.from(JSON.stringify({...record,height:604})));
+  await expect(readBoardGuide(owner,layoutPath)).rejects.toThrow(/9,216,000/);
 });
 
 test("the agent sends the unscaled sketch, charges one image and returns a private playable manifest without card badges", async () => {
@@ -101,7 +114,8 @@ test("guide bytes must match the camera digest and belong to this workspace",asy
   await expect(readBoardGuide(owner,layoutPath)).rejects.toThrow(/sketch and markers/);
   expect(boardLayout.safeParse({...layout,regions:regions.map(r=>({...r,x:0}))}).success).toBe(false);
   expect(boardLayout.safeParse({...layout,regions:[regions[0],...regions.slice(0,-1)]}).success).toBe(false);
-  expect(boardLayout.safeParse({...layout,width:513}).success).toBe(false);
+  expect(boardLayout.safeParse({...layout,width:513}).success).toBe(true);
+  expect(boardLayout.safeParse({...layout,width:8193}).success).toBe(false);
 });
 
 test("Play pins the actual pixels and the server-compiled program and only creates a game when clicked", async()=>{
@@ -167,4 +181,56 @@ test.each([
   ["return {slot=function(c) c.regions.end_turn.x=1 end}", /readonly/],
 ])("invalid Luau fails before the Play reply, %s",async (source, error)=>{
   await expect(compileBoardLayout(source as string,512,288,regions)).rejects.toThrow(error as RegExp);
+});
+
+test("board layers freeze uploaded pixels and preserve per-region and per-slot visibility",async()=>{
+  const {manifestPath} = await saveBoard(owner, layout, await png(512,288),{seed:1,lora,prompt:"workroom"});
+  const artPath = "/workspace/artifacts/back.png", luauPath="/workspace/artifacts/seats.luau";
+  const image = await png(24,16,.75);
+  mockFiles.set("artist/back.png",image);
+  mockFiles.set("artist/seats.luau",Buffer.from(`return {
+    layout=function(c) return {friendly_hero={showTile=false},enemy_hero_power={showTile=true},enemy_minion_lane={showTile=false}} end,
+    slot=function(c,s,i) if i==2 then return {showTile=true} end end}`));
+  const back = {name:"sofa",anchor:"friendly_hero" as const,artPath,order:-8};
+  const front = {...back,name:"arm",order:9,x:12,y:-3};
+  const request = {manifestPath,luauPath,tiles:{friendly_hero_power:false,friendly_minion_lane:false},billboards:[back,front]};
+  const {battlefield,views} = await prepareBattlefield(owner,request);
+  const stock = await prepareBattlefield(owner,{...request,placement:"stock"});
+  expect(stock.battlefield.placement).toBe("stock");
+  expect(stock.views[0].row[0]).not.toBe(views[0].row[0]);
+  expect((await boardProof(stock)).base64Data).toMatch(/^iVBOR/);
+  expect(battlefield.tiles).toEqual(request.tiles);
+  expect(battlefield.billboards?.[0]).toEqual({name:"sofa",anchor:back.anchor,base64Png:image.toString("base64"),order:-8,x:0,y:0});
+  expect(JSON.stringify(battlefield)).not.toContain("/workspace/");
+  expect(views[0].row.slice(205,213)).toEqual([-1,0,0,1,0,-1,0,1]);
+  await expect(prepareBattlefield(owner,{...request,billboards:[back,{...front,order:-8}]})).rejects.toThrow(/unique/);
+  await expect(prepareBattlefield(owner,{...request,billboards:[{...back,order:0}]})).rejects.toThrow(/negative/);
+  mockFiles.set("artist/back.png",await png(257,12));
+  await expect(prepareBattlefield(owner,request)).rejects.toThrow(/256/);
+  await expect(compileBoardLayout("return {layout=function() return {enemy_hand={showTile=false}} end}",512,288,regions)).rejects.toThrow(/showTile/);
+});
+
+test("Play preserves native, unaligned, high-resolution art independently of the generator",async()=>{
+  const artPath = "/workspace/artifacts/large.png";
+  const raw = Buffer.alloc(1613*901*3);
+  let n = 17;
+  for (let i=0;i<raw.length;i++) {n=(Math.imul(1664525,n)+1013904223)>>>0;raw[i]=n>>>24;}
+  const image = await sharp(raw,{raw:{width:1613,height:901,channels:3}}).png().toBuffer();
+  expect(image.length).toBeGreaterThan(2*1024*1024);
+  mockFiles.set("artist/large.png",image);
+  const core = new SpellsourceToolCore({...owner, sandboxClient:{
+    runWorkspacePython:async()=>({exitCode:0,timedOut:false}),
+  }} as never);
+  const observation = await core.runWorkspacePython({code:"pass",inspectPng:[artPath]});
+  const small = Buffer.from(observation.media![0].base64Data!,"base64");
+  expect(small.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  expect(observation.structured.warnings![0]).toContain("1613×901");
+  const prepared = await prepareBattlefield(owner,{artPath,tiles:{friendly_minion_lane:false}});
+  expect(prepared.battlefield).toMatchObject({width:1613,height:901,placement:"stock"});
+  expect(prepared.battlefield.base64Png).toBe(image.toString("base64"));
+  expect((await boardProof(prepared)).height).toBe(288);
+  mockFiles.set("artist/large.png",await png(8193,18));
+  await expect(prepareBattlefield(owner,{artPath})).rejects.toThrow(/8192/);
+  mockFiles.set("artist/large.png",await png(1703,744,.5));
+  await expect(prepareBattlefield(owner,{artPath})).rejects.toThrow(/opaque/);
 });

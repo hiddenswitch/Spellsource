@@ -215,7 +215,11 @@ SS_LUAU_API int32_t ss_luau_compile(
 // then 17 source-image rects [center x, center y, width, height, scale].
 // Output: viewport rects then two banks of 12 slots. Pass null code for defaults.
 #define SS_BOARD_INPUT_FLOATS 91u
-#define SS_BOARD_OUTPUT_FLOATS 205u
+// After the original 41 rectangles: hero and power (friendly, then enemy),
+// friendly and enemy lane, then two banks of 12 per-slot overrides.
+// -1 hides a backing, 0 inherits, 1 shows.
+#define SS_BOARD_RECTS_FLOATS 205u
+#define SS_BOARD_OUTPUT_FLOATS (SS_BOARD_RECTS_FLOATS + 6u + 24u)
 SS_LUAU_API int32_t ss_luau_run_board_layout(
     SsLuauVm* vm, const uint8_t* code, size_t code_len,
     const float* input, size_t input_len, float* output, size_t output_len,

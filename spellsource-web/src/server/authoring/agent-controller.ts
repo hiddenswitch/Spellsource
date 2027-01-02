@@ -36,6 +36,8 @@ export interface AuthoringControllerStreamParams {
   messageMetadata?: (args: { part: { type: string; totalUsage?: StreamUsage } }) => Record<string, unknown> | undefined;
   /** Called after each individual LLM step with that step's single-call token usage (not cumulative across steps). */
   onStepUsage?: (usage: StreamUsage) => void;
+  /** Rebuild from the in-flight response so completed tool work survives a text interruption. */
+  onSteered?: () => Promise<unknown[]>;
   onMalformedInput?: (error: Error) => Promise<unknown[]>;
   onRetryCompaction?: (err: unknown) => Promise<unknown[] | null>;
 }
@@ -169,6 +171,11 @@ export class AuthoringAgentController {
                 if (done) break;
                 if (!value) continue;
 
+                // Aborting a model step to steer is internal. ChatRun treats an
+                // abort chunk as the end of the entire response.
+                if (interruptForSteer && !signal.aborted &&
+                    (value.type === "abort" || value.type === "error" || value.type === "finish")) break;
+
                 if (value.type === "error") {
                   if (!compactedOnce && params.onRetryCompaction && !partialText && stepsExecuted === 0) {
                     const errorText =
@@ -235,10 +242,12 @@ export class AuthoringAgentController {
                 controller.enqueue(value);
               }
             } catch (readErr) {
-              if (!compactedOnce && params.onRetryCompaction && !partialText && stepsExecuted === 0) {
+              if (interruptForSteer && !signal.aborted && isAbortLikeError(readErr)) {
+                // Other providers throw instead of emitting an abort chunk.
+              } else if (!compactedOnce && params.onRetryCompaction && !partialText && stepsExecuted === 0) {
                 retryCompactionErr = readErr;
                 retryFromReadThrow = true;
-              } else if (!(interruptForSteer && !signal.aborted && isAbortLikeError(readErr))) {
+              } else {
                 throw readErr;
               }
             } finally {
@@ -274,8 +283,15 @@ export class AuthoringAgentController {
 
             if (interruptForSteer && !signal.aborted) {
               const steers = await queue.takeSteers(messageId);
-              if (steers.length > 0) {
+              if (steers.length > 0 || params.onSteered) {
                 steerRestarts += 1;
+                // Give the last allowed interruption one step to respond.
+                remainingSteps = Math.max(1,remainingSteps);
+                if (params.onSteered) {
+                  for (const item of steers) deliver(item);
+                  currentMessages = await params.onSteered();
+                  continue;
+                }
                 if (partialText.trim()) {
                   currentMessages = [
                     ...currentMessages,

@@ -168,14 +168,16 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
       expect(delivered[0]?.text).toBe("Make the boom mic smaller");
       await backendPost("/__test/say", {
         chunks: [
-          { type: "text-delta", id: "t1", delta: " Adjusted boom mic per Bob." },
-          { type: "text-end", id: "t1" },
+          { type: "text-start", id: "t2" },
+          { type: "text-delta", id: "t2", delta: "Adjusted boom mic per Bob." },
+          { type: "text-end", id: "t2" },
         ],
       });
       await backendPost("/__test/end-turn");
 
       await expect(alice.page.getByText("Adjusted boom mic per Bob.")).toBeVisible({ timeout: 10_000 });
 
+      await expect(alice.page.getByText("Working on Soundstage 12 lighting...")).toBeVisible();
       // 6b. Owner Delete/Rewind live sync across browsers (Scenario 11): Alice clicks Delete on last response -> disappears in Alice, Bob & Carol!
       const deleteButtons = alice.page.getByRole("button", { name: /Delete response/i });
       await expect(deleteButtons.first()).toBeVisible({ timeout: 10_000 });
@@ -447,6 +449,69 @@ test.describe("Multi-User Real-Browser Authoring Sharing E2E (Playwright)", () =
         await ctx.close();
       }
     }
+  });
+
+  test("card inspector wraps long JSON and copies the unmodified source", async ({ browser }) => {
+    const project = {projectId:"proj-code",threadId:"thread-code",title:"Card inspector"};
+    const key = "minion_sea_glass";
+    const card = {id:key,name:"Sea Glass",type:"MINION",description:"After a friendly unit attacks, give it +1 Health.",
+      baseManaCost:3,baseAttack:3,baseHp:4,art:{sprite:{named:"b9a73d0c".repeat(24)}}};
+    const initialMessages = [{...project,id:"code-1",role:"assistant",status:"COMPLETE",createdAt:new Date().toISOString(),
+      partsJson:[{type:"tool-result",toolName:"upsert_cards",toolCallId:"glass",input:{},output:{
+        cardPreviews:[{cardKey:key}],cardsMap:{[key]:{cardDesc:card}},cardDesc:card,
+      }},{type:"text",text:"Your Sea Glass is ready."}]}];
+    await backendPost("/__test/reset", {...project,initialMessages});
+    const {context,page} = await openUserBrowser(browser,USERS.alice,project);
+    try {
+      await context.grantPermissions(["clipboard-read","clipboard-write"]);
+      await page.getByRole("button",{name:"Inspect Sea Glass"}).first().click({timeout:20_000});
+      const code = page.getByTestId("card-inspector-code");
+      for (const width of [1360,390]) {
+        await page.setViewportSize({width,height:860});
+        await code.scrollIntoViewIfNeeded();
+        await expect(code).toBeVisible();
+        expect(await code.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientWidth > 200)).toBe(true);
+        expect(await code.locator("code").evaluate(el => getComputedStyle(el).fontFamily)).toContain("monospace");
+        if (process.env.WORKSHOP_PROOF) await code.screenshot({path:process.env.WORKSHOP_PROOF+"/inspector-"+width+".png"});
+      }
+      await page.getByRole("button",{name:"Copy code"}).click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(JSON.stringify(card,null,2));
+    } finally { await context.close(); }
+  });
+
+  test("website update reloads once and retries the failed turn without another user row", async ({ browser }) => {
+    const project = { projectId:"proj-e2e-update", threadId:"thread-e2e-update", title:"Update recovery" };
+    await backendPost("/__test/reset", {...project, initialMessages:[]});
+    const {context,page} = await openUserBrowser(browser, USERS.alice, project);
+    try {
+      let probes = 0;
+      await page.route("**/api/public-config?version=1", route => {
+        probes++;
+        return route.fulfill({json:{version:"99.0.0"}});
+      });
+      const composer = page.getByRole("textbox", {name:"Message",exact:true});
+      await composer.fill("Add the sky tile");
+      await composer.press("Enter");
+      await expect.poll(async () => (await backendStatus()).runCount).toBe(1);
+      await backendPost("/__test/say",{chunks:[{type:"text-start",id:"q"},{type:"text-delta",id:"q",delta:"Setting up"}]});
+      await expect(page.getByText("Setting up",{exact:true})).toBeVisible();
+      await backendPost("/__test/fail-turn",{});
+      await expect(page.getByText("Website was updated - reload and retry",{exact:true})).toBeVisible();
+      // This fixture serves the same JS bundle across navigation. Advance
+      // only the stored source version to simulate the prior page.
+      await page.addInitScript(() => {
+        const key = "workshop:retry-after-update:thread-e2e-update";
+        const old = sessionStorage.getItem(key);
+        if (old) sessionStorage.setItem(key,JSON.stringify({...JSON.parse(old),version:"0.0.1"}));
+      });
+      await expect.poll(async () => (await backendStatus()).runCount,{timeout:30_000}).toBe(2);
+      expect((await backendStatus()).messageCount).toBe(3);
+      await backendPost("/__test/fail-turn",{});
+      await expect(composer).toBeEnabled();
+      await page.waitForTimeout(2100);
+      expect(probes).toBe(1);
+      expect((await backendStatus()).runCount).toBe(2);
+    } finally { await context.close(); }
   });
 
   test("Trace-inferred single & multi-user error recovery: tool errors (ComfyUI/JSON Patch/Besprited) & mid-stream interruption unlock composers cleanly for retry", async ({

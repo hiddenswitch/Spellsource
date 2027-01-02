@@ -90,9 +90,10 @@ it("restores steering as user input between assistant outputs after reload", asy
     run.append({type:"text-start",id});
     run.append({type:"text-delta",id,delta:id});
     run.append({type:"text-end",id});
-    if (id === "one") run.append({type:"data-followUp",data:item("now")});
+    if (id === "one") run.append({type:"data-followUp",data:{...item("now"),authorSub:"other",authorDisplayName:"Bob"}});
   }
   const saved = restoreAuthoringMessages([{role:"assistant",id:messageId,status:"COMPLETE",partsJson:run.savedParts()}]);
+  expect(expandFollowUps(saved, "designer")[1].parts).toEqual([{type:"text",text:"[Steer from Bob]: input now"}]);
   expect(await convertToModelMessages(expandFollowUps(saved))).toMatchObject([
     {role:"assistant",content:[{text:"one"}]}, {role:"user",content:[{text:"input now"}]}, {role:"assistant",content:[{text:"two"}]},
   ]);

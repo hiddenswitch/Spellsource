@@ -477,6 +477,15 @@ static int test_board_layout() {
     };
     constexpr int friendly = 17*5, enemy = friendly + 12*5;
     CHECK(run(nullptr) == SS_LUAU_OK, err);
+    CHECK(out[205] == 0 && out[208] == 0, "default tile visibility inherits the board");
+    CHECK(run("return {layout=function(c) return {friendly_hero={showTile=false}, friendly_hero_power={showTile=true}, enemy_hero_power={showTile=c.aspect<1}} end}") == SS_LUAU_OK, err);
+    CHECK(out[205] == -1 && out[206] == 1 && out[207] == 0 && out[208] == -1, "independent platform layers");
+    CHECK(run("return {layout=function() return {enemy_deck={showTile=false}} end}") != SS_LUAU_OK, "tile outside a champion mount");
+    CHECK(run("return {layout=function() return {enemy_hero={showTile=1}} end}") != SS_LUAU_OK, "non-boolean tile");
+    CHECK(run("return {layout=function() return {friendly_minion_lane={showTile=false}} end,slot=function(_,s,i) if i==1 then return {showTile=s=='friendly'} end end}") == SS_LUAU_OK, err);
+    CHECK(out[209] == -1 && out[210] == 0 && out[211] == 1 && out[223] == -1 && out[224] == 0, "lane and slot visibility");
+    CHECK(run("return {slot=function() return {showTile=5} end}") != SS_LUAU_OK, "non-boolean slot tile");
+    CHECK(run(nullptr) == SS_LUAU_OK && out[205] == 0 && out[209] == 0 && out[223] == 0, "tile flags reset");
     CHECK(out[2] > .66f && out[2] < .67f && out[3] == .125f, "project centered cover");
     CHECK(out[friendly] == .5f && !out[friendly+5] && out[enemy] < out[enemy+30], "order and empty slots");
     in[0] = 390; in[1] = 844; in[4] = 12; in[5] = 0;
@@ -580,7 +589,7 @@ return {
     CHECK(cmds[3].target_slot == SS_LUAU_SLOT_TARGET_BASE_CARD, "target_base_card slot");
     ss_luau_free_buffer(bc);
 
-    // Test board_layout v1 (91-in / 205-out) default resolver
+    // Test board_layout v1 (91-in / 235-out) default resolver
     float bin[SS_BOARD_INPUT_FLOATS]{};
     float bout[SS_BOARD_OUTPUT_FLOATS]{};
     bin[0] = 1920; bin[1] = 1080; bin[2] = 1920; bin[3] = 1088; bin[4] = 3; bin[5] = 2;

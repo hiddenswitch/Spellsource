@@ -233,10 +233,21 @@
   margin: 0;
   padding: 14px 16px;
   overflow: auto;
-  font: 400 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #e4e4ef;
-  white-space: pre;
+  background: #101017;
+  color: #d9d9ea;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   tab-size: 2;
+
+  > code {
+    display: block;
+    font: 400 14px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: inherit;
+    white-space: inherit;
+    overflow-wrap: inherit;
+    background: none;
+    padding: 0;
+  }
 }
 
 .tokKey { color: #8ec7ff; }
